@@ -575,32 +575,10 @@ fn nil_object() -> ApiObject {
         },
     }
 }
-unsafe fn array(arena: *mut Arena, length: usize) -> ApiArray {
+unsafe fn arena_alloc_typed<T>(arena: *mut Arena, length: usize) -> *mut T {
+    // SAFETY: Caller provides a valid `Arena*` (or null for heap allocation) for `length` items of `T`.
     unsafe {
-        ApiArray {
-            size: 0,
-            capacity: length,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                length * core::mem::size_of::<ApiObject>(),
-                true,
-            )
-            .cast(),
-        }
-    }
-}
-unsafe fn dict(arena: *mut Arena, length: usize) -> ApiDict {
-    unsafe {
-        ApiDict {
-            size: 0,
-            capacity: length,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                length * core::mem::size_of::<ApiPair>(),
-                true,
-            )
-            .cast(),
-        }
+        allocation::reovim_arena_alloc(arena, length * core::mem::size_of::<T>(), true).cast()
     }
 }
 #[derive(Clone, Copy)]
@@ -722,7 +700,11 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                                 items: ptr::null_mut(),
                             };
                             if props.max_index != 0 {
-                                (*current.object).data.array = array(arena, props.max_index);
+                                (*current.object).data.array = ApiArray {
+                                    size: 0,
+                                    capacity: props.max_index,
+                                    items: arena_alloc_typed::<ApiObject>(arena, props.max_index),
+                                };
                                 current.container = true;
                                 stack.push(current);
                             }
@@ -735,7 +717,11 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                                 items: ptr::null_mut(),
                             };
                             if props.string_keys != 0 {
-                                (*current.object).data.dict = dict(arena, props.string_keys);
+                                (*current.object).data.dict = ApiDict {
+                                    size: 0,
+                                    capacity: props.string_keys,
+                                    items: arena_alloc_typed::<ApiPair>(arena, props.string_keys),
+                                };
                                 current.container = true;
                                 stack.push(current);
                                 lua_pushnil(state);
@@ -826,7 +812,11 @@ unsafe fn pop_array_unchecked(
 ) -> ApiArray {
     unsafe {
         let lua = LuaStack::from_raw(state);
-        let mut result = array(arena, props.max_index);
+        let mut result = ApiArray {
+            size: 0,
+            capacity: props.max_index,
+            items: arena_alloc_typed::<ApiObject>(arena, props.max_index),
+        };
         if props.max_index == 0 {
             lua.pop(1);
             return result;
@@ -877,7 +867,11 @@ unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
 ) -> ApiDict {
     unsafe {
         let lua = LuaStack::from_raw(state);
-        let mut result = dict(arena, props.string_keys);
+        let mut result = ApiDict {
+            size: 0,
+            capacity: props.string_keys,
+            items: arena_alloc_typed::<ApiPair>(arena, props.string_keys),
+        };
         if props.string_keys == 0 {
             lua.pop(1);
             return result;

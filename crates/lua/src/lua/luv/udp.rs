@@ -424,14 +424,13 @@ fn luv_udp_send(s: LuvStack) -> i32 {
         } else {
             super::NOREF
         };
-        let ctx = (*handle::data(raw)).ctx;
-        let native = req::alloc(s, ctx, ReqKind::UdpSend, reference);
+        let native = req::alloc(s, ReqKind::UdpSend, reference);
         buffers.retain(s, &mut *req::data(native));
         let status = libuv::uv_udp_send(
             native,
             raw,
-            buffers.descriptors.cast(),
-            buffers.count,
+            buffers.as_ptr().cast(),
+            buffers.count(),
             addr_ptr,
             Some(stream::complete_cb),
         );
@@ -454,7 +453,7 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
         let buffers = stream::buffers(s, 2);
         let addr_ptr = destination(s, &mut addr, 3, 4, top);
-        libuv::uv_udp_try_send(raw, buffers.descriptors.cast(), buffers.count, addr_ptr)
+        libuv::uv_udp_try_send(raw, buffers.as_ptr().cast(), buffers.count(), addr_ptr)
     };
     s.push_result(status)
 }
@@ -522,21 +521,25 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
         s.create_table(count as i32, 0);
         let roots = s.get_top();
 
+        let mut owned_bufs = Vec::with_capacity(count);
         for slot in 0..count {
             let (data, addr) =
                 batch_message(s, (slot + 1) as i32, roots, &mut *addresses.add(slot));
             address_ptrs.add(slot).write(addr);
-            buffer_counts.add(slot).write(data.count);
-            buffers.add(slot).write(data.descriptors.cast_mut().cast());
+            buffer_counts.add(slot).write(data.count());
+            buffers.add(slot).write(data.as_ptr().cast_mut().cast());
+            owned_bufs.push(data);
         }
-        libuv::uv_udp_try_send2(
+        let status = libuv::uv_udp_try_send2(
             raw,
             count as u32,
             buffers,
             buffer_counts,
             address_ptrs,
             flags,
-        )
+        );
+        drop(owned_bufs);
+        status
     };
     s.push_result(status)
 }

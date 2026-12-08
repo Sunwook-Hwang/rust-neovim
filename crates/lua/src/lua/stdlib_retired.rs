@@ -10,7 +10,7 @@ pub(super) use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_find_scope, reovim_api_indirect_reovim_std_try_enter,
     reovim_api_indirect_reovim_std_try_leave,
 };
-use crate::maps::pmap_get_int;
+pub(super) use crate::maps::pmap_get_int;
 pub(super) use core::ffi::VaList;
 
 pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
@@ -35,23 +35,6 @@ pub(super) const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
 #[repr(C, align(16))]
 struct TryStorage([u8; 512]);
 
-// `static` C callbacks of the retired file, ported one to one. The callbacks that only
-// forwarded to one function of the same signature (`STRICMP`, which is `strcasecmp` here,
-// `apply_cmdmod`, `undo_cmdmod`, `win_execute_before`/`after`, `aucmd_prepbuf`/`restbuf`)
-// are replaced by that function in the table.
-pub(super) unsafe extern "C-unwind" fn reovim_lua_std_buffer(handle: i32) -> *mut c_void {
-    unsafe { pmap_get_int(buffer_handles.get().cast(), handle) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_lua_std_window(handle: i32) -> *mut c_void {
-    unsafe { pmap_get_int(window_handles.get().cast(), handle) }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_error(
-    state: *mut State,
-    format: *const u8,
-    text: *const u8,
-) {
-    unsafe { entry_nlua_push_errstr(state, format, text) }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
     text: *const u8,
     error: *mut ApiError,
@@ -63,15 +46,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
         let result = crate::regex::entry_vim_regcomp(text, REGCOMP_FLAGS).cast();
         reovim_api_indirect_reovim_std_try_leave(state.as_mut_ptr().cast(), error);
         result
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_vformat(
-    state: *mut State,
-    format: *const u8,
-    args: *mut c_void,
-) {
-    unsafe {
-        lua_pushvfstring(state, format, args.cast::<VaList<'_>>().read());
     }
 }
 

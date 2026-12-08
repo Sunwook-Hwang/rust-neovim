@@ -118,6 +118,7 @@ pub(super) enum ReqKind {
 }
 
 /// Public C layout of `luv_ctx_t`. Coroutines look it up in their shared registry.
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct LuvCtx {
     pub(super) loop_: *mut c_void,
@@ -136,19 +137,15 @@ fn context(s: LuvStack) -> *mut LuvCtx {
     s.raw_get(REGISTRY);
     let ctx = if s.type_at(-1) == NIL {
         s.push_cstr(c"luv_context");
-        let ctx = s.inner().new_userdata(size_of::<LuvCtx>()).cast::<LuvCtx>();
-        // SAFETY: `new_userdata` allocated `size_of::<LuvCtx>()` writable bytes.
-        unsafe {
-            ctx.write(LuvCtx {
-                loop_: ptr::null_mut(),
-                state: ptr::null_mut(),
-                event_pcall: None,
-                thread_pcall: None,
-                thread_cpcall: None,
-                mode: 0,
-                extra: ptr::null_mut(),
-            });
-        }
+        let ctx = s.inner().push_copy_userdata(LuvCtx {
+            loop_: ptr::null_mut(),
+            state: ptr::null_mut(),
+            event_pcall: None,
+            thread_pcall: None,
+            thread_cpcall: None,
+            mode: 0,
+            extra: ptr::null_mut(),
+        });
         s.raw_set(REGISTRY);
         s.create_table(0, 0);
         s.set_field(REGISTRY, c"LUV_HANDLES");

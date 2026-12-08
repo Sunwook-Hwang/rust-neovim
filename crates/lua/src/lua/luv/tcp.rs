@@ -6,9 +6,7 @@ use core::mem::{MaybeUninit, size_of};
 
 use crate::ffi::libuv;
 
-use super::{
-    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, req, stream,
-};
+use super::{CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_tcp", luv_new_tcp),
@@ -223,9 +221,8 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     let addr = check_address(s, 2, port);
     // SAFETY: `check_kind` validated `raw`; `req::alloc` roots the request.
     unsafe {
-        let ctx = context(s);
         let cb_ref = req::continuation(s, 4);
-        let raw_req = req::alloc(s, ctx, ReqKind::Connect, cb_ref);
+        let raw_req = req::alloc(s, ReqKind::Connect, cb_ref);
         let ret =
             libuv::uv_tcp_connect(raw_req, raw, (&raw const addr).cast(), stream::complete_cb);
         if ret < 0 {

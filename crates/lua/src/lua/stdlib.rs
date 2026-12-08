@@ -29,10 +29,6 @@ fn find_scope() -> unsafe extern "C-unwind" fn(i32, i32, *mut ApiError) -> *mut 
     retired::reovim_api_indirect_reovim_lua_find_scope
 }
 #[inline(always)]
-fn push_error() -> unsafe extern "C-unwind" fn(*mut State, *const u8, *const u8) {
-    retired::reovim_lua_std_push_error
-}
-#[inline(always)]
 fn clear_error() -> unsafe extern "C-unwind" fn(*mut ApiError) {
     retired::reovim_api_direct_api_clear_error
 }
@@ -50,16 +46,8 @@ fn regcomp() -> unsafe extern "C-unwind" fn(*const u8, *mut ApiError) -> *mut c_
     retired::reovim_lua_std_regcomp
 }
 #[inline(always)]
-fn get_buffer() -> unsafe extern "C-unwind" fn(i32) -> *mut c_void {
-    retired::reovim_lua_std_buffer
-}
-#[inline(always)]
 fn current_buffer() -> *mut *mut c_void {
     retired::curbuf.get().cast()
-}
-#[inline(always)]
-fn get_window() -> unsafe extern "C-unwind" fn(i32) -> *mut c_void {
-    retired::reovim_lua_std_window
 }
 #[inline(always)]
 fn command_modifiers() -> *mut c_void {
@@ -124,20 +112,12 @@ fn diff() -> crate::lua::stack::SafeLuaFn {
     retired::nlua_xdl_diff
 }
 #[inline(always)]
-fn new_json() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
-    super::json::lua_cjson_new
-}
-#[inline(always)]
 fn open_bit() -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32> {
     None
 }
 #[inline(always)]
 fn vendor_bit() -> bool {
     false
-}
-#[inline(always)]
-fn push_vformat() -> unsafe extern "C-unwind" fn(*mut State, *const u8, *mut c_void) {
-    retired::reovim_lua_std_push_vformat
 }
 use crate::ffi::luajit::{
     lua_concat, lua_error, lua_getfield, lua_newuserdata, lua_pcall, lua_pushcclosure,
@@ -219,7 +199,11 @@ unsafe fn scope(state: *mut State) -> *mut Dict {
             }
         };
         if error.kind != super::ERROR_NONE {
-            (push_error())(state, c"scoped variable: %s".as_ptr().cast(), error.message);
+            retired::entry_nlua_push_errstr(
+                state,
+                c"scoped variable: %s".as_ptr().cast(),
+                error.message,
+            );
             (clear_error())(&mut error);
             lua_error(state);
             return ptr::null_mut();
@@ -495,7 +479,7 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     let buffer = if handle == 0 {
         *current_buffer()
     } else {
-        (get_buffer())(handle)
+        retired::pmap_get_int(retired::buffer_handles.get().cast(), handle)
     };
     if buffer.is_null() || (*buffer.byte_add(BUFFER_FILE).cast::<*mut c_void>()).is_null() {
         return luaL_error(state, c"invalid buffer".as_ptr().cast());
@@ -545,7 +529,7 @@ stdlib!(reovim_lua_std_regex,(state:*mut State)->i32,{
     let text = luaL_checklstring(state, 1, ptr::null_mut());
     let program = (regcomp())(text, &mut error);
     if error.kind != super::ERROR_NONE {
-        (push_error())(
+        retired::entry_nlua_push_errstr(
             state,
             c"couldn't parse regex: %s".as_ptr().cast(),
             error.message,
@@ -554,7 +538,11 @@ stdlib!(reovim_lua_std_regex,(state:*mut State)->i32,{
         return lua_error(state);
     }
     if program.is_null() {
-        (push_error())(state, c"couldn't parse regex".as_ptr().cast(), ptr::null());
+        retired::entry_nlua_push_errstr(
+            state,
+            c"couldn't parse regex".as_ptr().cast(),
+            ptr::null::<u8>(),
+        );
         return lua_error(state);
     }
     let storage = lua_newuserdata(state, core::mem::size_of::<*mut c_void>()).cast::<*mut c_void>();
@@ -602,7 +590,7 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         &mut error,
     );
     if error.kind != super::ERROR_NONE {
-        (push_error())(state, c"%s".as_ptr().cast(), error.message);
+        retired::entry_nlua_push_errstr(state, c"%s".as_ptr().cast(), error.message);
         (clear_error())(&mut error);
         lua_error(state);
         return 0;
@@ -684,7 +672,7 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
 });
 stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
     let handle = luaL_checkinteger(state, 1) as i32;
-    let window = (get_window())(handle);
+    let window = retired::pmap_get_int(retired::window_handles.get().cast(), handle);
     if window.is_null() {
         return luaL_error(state, c"invalid window".as_ptr().cast());
     }
@@ -719,8 +707,18 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
             let enabled = lua_toboolean(state, -1) != 0;
             let bytes = std::ffi::CStr::from_ptr(key.cast()).to_bytes();
             match bytes {
-                b"buf" => buffer = (get_buffer())(luaL_checkinteger(state, -1) as i32),
-                b"win" => window = (get_window())(luaL_checkinteger(state, -1) as i32),
+                b"buf" => {
+                    buffer = retired::pmap_get_int(
+                        retired::buffer_handles.get().cast(),
+                        luaL_checkinteger(state, -1) as i32,
+                    )
+                }
+                b"win" => {
+                    window = retired::pmap_get_int(
+                        retired::window_handles.get().cast(),
+                        luaL_checkinteger(state, -1) as i32,
+                    )
+                }
                 b"log_level" => log_level = luaL_checkinteger(state, -1) as i32,
                 _ => {
                     if enabled {
@@ -811,7 +809,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         return lua_error(state);
     }
     if error.kind != super::ERROR_NONE {
-        (push_error())(state, c"%s".as_ptr().cast(), error.message);
+        retired::entry_nlua_push_errstr(state, c"%s".as_ptr().cast(), error.message);
         (clear_error())(&mut error);
         return lua_error(state);
     }
@@ -879,7 +877,7 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua_top.pop(3);
     lua_top.push_cclosure(diff(), 0);
     lua_top.set_field(-2, c"diff");
-    (new_json())(state);
+    super::json::lua_cjson_new_safe(LuaStack::from_raw(state));
     lua_setfield(state, -2, c"json".as_ptr().cast());
     if vendor_bit() {
         let top = lua_gettop(state);
@@ -947,7 +945,7 @@ stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
 
 stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mut c_void)->(),{
     luaL_where(state, 1);
-    (push_vformat())(state, format, args);
+    retired::lua_pushvfstring(state, format, args.cast::<retired::VaList<'_>>().read());
     lua_concat(state, 2);
 });
 

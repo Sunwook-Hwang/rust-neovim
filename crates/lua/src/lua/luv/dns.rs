@@ -248,7 +248,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
             ptr::null()
         };
         let cb_ref = req::continuation(s, 4);
-        let raw_req = req::alloc(s, ctx, ReqKind::GetAddrInfo, cb_ref);
+        let raw_req = req::alloc(s, ReqKind::GetAddrInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             ptr::null()
         } else {
@@ -363,7 +363,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         }
 
         let cb_ref = req::continuation(s, 2);
-        let raw_req = req::alloc(s, ctx, ReqKind::GetNameInfo, cb_ref);
+        let raw_req = req::alloc(s, ReqKind::GetNameInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             None
         } else {

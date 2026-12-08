@@ -773,7 +773,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
             return 1;
         }
         let buf_idx = s.get_top();
-        let raw_req = super::req::alloc(s, ctx, super::ReqKind::Random, cb_ref);
+        let raw_req = super::req::alloc(s, super::ReqKind::Random, cb_ref);
         super::req::root_data(s, &mut *super::req::data(raw_req), buf_idx);
         let ret = crate::ffi::libuv::uv_random(
             (*ctx).loop_,

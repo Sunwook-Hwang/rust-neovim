@@ -1,8 +1,7 @@
 //! Methods shared by Lua pipe, TCP, and TTY userdata.
 
 use super::{
-    CallbackSlot, HandleKind, LuvStack, NOREF, RawHandle, RawReq, ReqKind, SafeMethod, context,
-    handle, req,
+    CallbackSlot, HandleKind, LuvStack, NOREF, RawHandle, RawReq, ReqKind, SafeMethod, handle, req,
 };
 use crate::ffi::libc_ext as mem;
 use crate::runtime_rs::uv::luv_stream as uv;
@@ -71,7 +70,7 @@ fn shutdown(s: LuvStack) -> i32 {
     let (r, status) = unsafe {
         let h = check(s, 1);
         let cb = req::continuation(s, 2);
-        let r = req::alloc(s, context(s), ReqKind::Shutdown, cb);
+        let r = req::alloc(s, ReqKind::Shutdown, cb);
         (r, uv::shutdown(r, h, complete))
     };
     submitted(s, r, status)
@@ -152,10 +151,19 @@ fn read_stop(s: LuvStack) -> i32 {
 /// Buffer descriptors and converted Lua strings are anchored on the caller's stack.
 /// Use their addresses while these stack values are live; use retain for deferred I/O.
 pub(super) struct Buffers {
-    pub(super) descriptors: *const uv::Buffer,
-    pub(super) count: u32,
+    descriptors: Vec<uv::Buffer>,
     values: i32,
     table: bool,
+}
+
+impl Buffers {
+    pub(super) fn as_ptr(&self) -> *const uv::Buffer {
+        self.descriptors.as_ptr()
+    }
+
+    pub(super) fn count(&self) -> u32 {
+        self.descriptors.len() as u32
+    }
 }
 
 #[inline(never)]
@@ -184,45 +192,45 @@ pub(super) fn buffers(s: LuvStack, index: i32) -> Buffers {
     if !is_valid_buffer_count(count) {
         s.raise_error("Failed to allocate buffer array");
     }
-    let descriptors = s
-        .inner()
-        .new_userdata(count * size_of::<uv::Buffer>())
-        .cast::<uv::Buffer>();
     let values = if table {
         s.create_table(count as i32, 0);
         s.get_top()
     } else {
         i
     };
-    for row in 0..count {
-        let source = if table {
-            s.raw_geti(i, (row + 1) as i32);
-            if !s.is_string(-1) {
-                let name = super::lua_type_name(s.type_at(-1));
-                let msg = std::ffi::CString::new(format!(
-                    "expected table of strings, found {name} in the table"
-                ))
-                .unwrap_or_else(|_| std::ffi::CString::new("expected table of strings").unwrap());
-                s.arg_error(index, &msg);
+    let collected: Result<Vec<uv::Buffer>, std::ffi::CString> = (|| {
+        let mut descriptors = Vec::with_capacity(count);
+        for row in 0..count {
+            let source = if table {
+                s.raw_geti(i, (row + 1) as i32);
+                if !s.is_string(-1) {
+                    let name = super::lua_type_name(s.type_at(-1));
+                    let msg = std::ffi::CString::new(format!(
+                        "expected table of strings, found {name} in the table"
+                    ))
+                    .unwrap_or_else(|_| {
+                        std::ffi::CString::new("expected table of strings").unwrap()
+                    });
+                    return Err(msg);
+                }
+                -1
+            } else {
+                i
+            };
+            let bytes = s.bytes_at(source);
+            descriptors.push(uv::Buffer::new(bytes.as_ptr().cast_mut(), bytes.len()));
+            if table {
+                s.raw_seti(values, (row + 1) as i32);
             }
-            -1
-        } else {
-            i
-        };
-        let bytes = s.bytes_at(source);
-        // SAFETY: `descriptors` was allocated by `new_userdata` for `count` `uv::Buffer` elements.
-        unsafe {
-            descriptors
-                .add(row)
-                .write(uv::Buffer::new(bytes.as_ptr().cast_mut(), bytes.len()));
         }
-        if table {
-            s.raw_seti(values, (row + 1) as i32);
-        }
-    }
+        Ok(descriptors)
+    })();
+    let descriptors = match collected {
+        Ok(d) => d,
+        Err(msg) => s.arg_error(index, &msg),
+    };
     Buffers {
         descriptors,
-        count: count as u32,
         values,
         table,
     }
@@ -235,8 +243,8 @@ impl Buffers {
             req::root_data(s, data, self.values);
             return;
         }
-        let mut refs = Vec::with_capacity(self.count as usize);
-        for row in 0..self.count as usize {
+        let mut refs = Vec::with_capacity(self.descriptors.len());
+        for row in 0..self.descriptors.len() {
             s.raw_geti(self.values, (row + 1) as i32);
             refs.push(s.ref_registry());
         }
@@ -261,7 +269,7 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         };
         let bufs = buffers(s, 2);
         if immediate {
-            return s.push_result(uv::try_write(h, bufs.descriptors, bufs.count, send));
+            return s.push_result(uv::try_write(h, bufs.as_ptr(), bufs.count(), send));
         }
         let reference = if cb_supplied {
             s.push_value(cb_index);
@@ -269,12 +277,12 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         } else {
             NOREF
         };
-        let r = req::alloc(s, context(s), ReqKind::Write, reference);
+        let r = req::alloc(s, ReqKind::Write, reference);
         bufs.retain(s, &mut *req::data(r));
         submitted(
             s,
             r,
-            uv::write(r, h, bufs.descriptors, bufs.count, send, complete),
+            uv::write(r, h, bufs.as_ptr(), bufs.count(), send, complete),
         )
     }
 }

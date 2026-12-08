@@ -27,7 +27,6 @@
 use core::cell::RefCell;
 use core::fmt::Write as _;
 
-use super::State;
 use crate::lua::stack::LuaStack;
 
 const CJSON_MODNAME: &[u8] = b"cjson";
@@ -1690,7 +1689,8 @@ extern "C-unwind" fn json_decode(lua: LuaStack) -> i32 {
     1
 }
 
-extern "C-unwind" fn lua_cjson_new_safe(lua: LuaStack) -> i32 {
+/// Entry point registered as `vim.json` (drop-in replacement for C `lua_cjson_new`).
+pub(crate) extern "C-unwind" fn lua_cjson_new_safe(lua: LuaStack) -> i32 {
     lua.create_table(0, 5);
     lua.push_cclosure(json_encode, 0);
     lua.set_field(-2, c"encode");
@@ -1701,12 +1701,6 @@ extern "C-unwind" fn lua_cjson_new_safe(lua: LuaStack) -> i32 {
     lua.set_bytes_field(c"_NAME", CJSON_MODNAME);
     lua.set_bytes_field(c"_VERSION", CJSON_VERSION);
     1
-}
-
-/// Entry point registered as `vim.json` (drop-in replacement for C `lua_cjson_new`).
-pub(crate) unsafe extern "C-unwind" fn lua_cjson_new(state: *mut State) -> i32 {
-    // SAFETY: `state` is a live `lua_State*` passed by LuaJIT for this C entry point.
-    lua_cjson_new_safe(unsafe { LuaStack::from_raw(state) })
 }
 
 #[cfg(test)]

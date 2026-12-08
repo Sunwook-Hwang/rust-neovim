@@ -91,17 +91,9 @@ pub(super) fn continuation(s: LuvStack, index: i32) -> LuaRef {
 }
 
 /// Push inline native request storage and transfer `callback` to its metadata.
-///
-/// # Safety
-/// `s` and `ctx` belong to the same live VM. `callback` is NOREF or an owned
-/// registry reference from that VM. The request metatable is registered.
 #[inline(never)]
-pub(super) unsafe fn alloc(
-    s: LuvStack,
-    ctx: *mut LuvCtx,
-    kind: ReqKind,
-    callback: LuaRef,
-) -> RawReq {
+pub(super) fn alloc(s: LuvStack, kind: ReqKind, callback: LuaRef) -> RawReq {
+    let ctx = super::context(s);
     let req = s.inner().new_userdata(native::size(kind as i32));
     s.get_registry_field(UV_REQ);
     s.set_metatable(-2);
