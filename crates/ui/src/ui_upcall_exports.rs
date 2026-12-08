@@ -142,6 +142,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_
 }
 
 macro_rules! syn_upcall {
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        /// # Safety
+        /// Link-time downcall into L6 `reovim-ui::syntax`.
+        #[unsafe(export_name = stringify!($name))]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         /// # Safety
         /// Link-time downcall into L6 `reovim-ui::syntax`.
@@ -154,7 +162,7 @@ macro_rules! syn_upcall {
 }
 syn_upcall!(reovim_upcall_l3_syn_get_foldlevel, (window: *mut c_void, line: i32) -> i32, crate::syntax::entry_syn_get_foldlevel(window, line));
 syn_upcall!(
-    reovim_upcall_l3_reset_expand_highlight,
+    safe reovim_upcall_l3_reset_expand_highlight,
     (),
     crate::syntax::reovim_reset_expand_highlight()
 );
@@ -164,15 +172,15 @@ syn_upcall!(reovim_upcall_l6u_syn_set_context_echohl, (xp: *mut c_void, arg: *co
 syn_upcall!(reovim_upcall_l6u_syn_set_context_syntax, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_syntax_cmd(xp, arg));
 syn_upcall!(reovim_upcall_l6u_syn_get_info, (a0: *mut i32) -> i32, crate::syntax::entry_get_syntax_info(a0));
 syn_upcall!(reovim_upcall_l6u_syn_get_id, (w: *mut c_void, lnum: i32, col: i32, trans: i32, spellp: *mut bool, keep_state: i32) -> i32, crate::syntax::entry_syn_get_id(w, lnum, col, trans, spellp, keep_state));
-syn_upcall!(reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::entry_syn_get_stack_item(a0));
-syn_upcall!(reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::entry_syn_get_sub_char());
+syn_upcall!(safe reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::reovim_syn_get_stack_item(a0));
+syn_upcall!(safe reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::reovim_syn_get_sub_char());
 syn_upcall!(reovim_upcall_l6u_syn_present, (w: *mut c_void) -> bool, crate::syntax::entry_syntax_present(w));
 syn_upcall!(reovim_upcall_l6u_syn_get_syntax_name, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::entry_get_syntax_name(xp, idx));
 syn_upcall!(reovim_upcall_l6u_syn_get_syntime_arg, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::entry_get_syntime_arg(xp, idx));
 syn_upcall!(
-    reovim_upcall_l6u_syn_maybe_enable,
+    safe reovim_upcall_l6u_syn_maybe_enable,
     (),
-    crate::syntax::direct::syn_maybe_enable()
+    crate::syntax::reovim_syn_maybe_enable()
 );
 syn_upcall!(reovim_upcall_l6u_syn_stack_free_all, (block: *mut c_void), crate::syntax::entry_syn_stack_free_all(block.cast()));
 

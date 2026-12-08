@@ -482,9 +482,7 @@ pub(crate) mod syn_hf {
 
 macro_rules! export {
  (safe_entry $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
- /// # Safety
- /// The caller supplies native layouts and live pointers following the original C contract.
- pub unsafe extern "C" fn $symbol($($n:$ty),*)->$ret {
+ pub fn $symbol($($n:$ty),*)->$ret {
   $kernel($($n),*)
  }
  /// # Safety
