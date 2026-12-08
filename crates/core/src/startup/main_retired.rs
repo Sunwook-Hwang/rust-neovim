@@ -17,13 +17,10 @@ use crate::event::lifecycle::{
 use crate::value::abi_types::CallbackReader;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering};
-use reovim_base::typed_refs::{LiveBuffer, buf, win};
+use reovim_base::typed_refs::{LiveBuffer, MemfileTag, buf, memfile, win};
 
 // Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
 const LOOP_EVENTS_OFFSET: usize = crate::event::runtime::LOOP_EVENTS;
-
-const MEMFILE_MF_FNAME: usize = 0;
 
 pub(super) const VV_PROGNAME: c_int = 27;
 const VV_SWAPCOMMAND: c_int = 49;
@@ -76,11 +73,11 @@ const ERR_EXTRA_CMD: &core::ffi::CStr =
     c"Too many \"+command\", \"-c command\" or \"--cmd command\" arguments";
 const ERR_EMBED_CONFLICT: &core::ffi::CStr = c"--embed conflicts with -es/-Es/-l";
 
-static argv0_storage: AtomicPtr<c_char> = AtomicPtr::new(ptr::null_mut());
+static ARGV0_STORAGE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 
 #[inline]
-pub(super) fn argv0() -> *const c_char {
-    argv0_storage.load(Ordering::Relaxed)
+pub(super) fn argv0() -> Option<&'static CStr> {
+    ARGV0_STORAGE.get().map(std::ffi::CString::as_c_str)
 }
 
 type OptVal = crate::options::OptionValue;
@@ -286,9 +283,8 @@ pub(super) fn startup_time_msg(message: &CStr) {
     }
 }
 
-pub(super) fn startup_config_dirs() -> *mut c_char {
-    // SAFETY: `K_XDG_CONFIG_DIRS` is a valid XDG variable index.
-    unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_CONFIG_DIRS).cast() }
+pub(super) fn startup_config_dirs() -> Option<Vec<u8>> {
+    crate::environment::stdpaths::stdpaths_get_xdg_var_bytes(K_XDG_CONFIG_DIRS as usize)
 }
 
 pub(super) fn startup_conflict(lua: &CStr, vim: &CStr) {
@@ -798,10 +794,7 @@ pub(super) fn event_init() {
 pub(super) fn early_init(params: Option<&StartupParams>) {
     crate::key_trace::init();
     let clean = params.is_some_and(|p| p.clean);
-    let argv0 = argv0_storage.load(Ordering::Relaxed);
-    // SAFETY: `argv0_storage` holds the OS `argv[0]` C string (or NULL) on the main thread.
-    let argv0_cstr = unsafe { (!argv0.is_null()).then(|| CStr::from_ptr(argv0)) };
-    early::early_init(clean, argv0_cstr);
+    early::early_init(clean, argv0());
 }
 
 #[cfg(all(feature = "nvim-main", not(test)))]
@@ -809,7 +802,9 @@ pub(super) fn early_init(params: Option<&StartupParams>) {
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable.
     unsafe {
-        argv0_storage.store(*argv, Ordering::Relaxed);
+        if !(*argv).is_null() {
+            let _ = ARGV0_STORAGE.set(CStr::from_ptr(*argv).to_owned());
+        }
         let mut params = StartupParams::default();
         entry::main_entry(argc, argv, &mut params);
         startup_time_msg(c"before starting main loop");
@@ -867,9 +862,9 @@ pub(crate) fn exit_set_quit_reason() {
 }
 
 pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {
-    let mfp = buf_ref.read(buf::MEMFILE).cast::<u8>();
-    // SAFETY: When `b_ml.ml_mfp` is non-null on a live buffer, `mf_fname` at offset 0 is readable.
-    unsafe { !mfp.is_null() && !(*mfp.add(MEMFILE_MF_FNAME).cast::<*mut c_char>()).is_null() }
+    buf_ref
+        .read_linked::<MemfileTag>(buf::MEMFILE)
+        .is_some_and(|mf| !mf.read(memfile::FNAME).is_null())
 }
 
 pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {

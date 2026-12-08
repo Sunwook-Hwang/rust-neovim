@@ -75,17 +75,16 @@ fn config_name(dir: &[u8], app: &[u8], separator: u8, file: &CStr, system: bool)
 // get_appname returns shared NameBuff. Preserve the native cached length and
 // obtain a fresh view of its contents after each invocation of editor code.
 fn visit_config_dirs<T>(
-    dirs: OwnedPath,
+    dirs: Option<Vec<u8>>,
     mut visit: impl FnMut(&[u8], &[u8]) -> Option<T>,
 ) -> Option<T> {
-    let dirs_cstr = dirs.as_cstr()?;
+    let dirs_bytes = dirs?;
     // SAFETY: Main-thread startup `get_appname(false)` returns valid NUL-terminated `NameBuff`.
     let (app, app_len) = unsafe {
         let app = get_appname(false);
         (app, CStr::from_ptr(app.cast()).to_bytes().len())
     };
-    dirs_cstr
-        .to_bytes()
+    dirs_bytes
         .split(|&byte| byte == b':')
         .take_while(|dir| !dir.is_empty())
         .find_map(|dir| {
@@ -96,7 +95,7 @@ fn visit_config_dirs<T>(
 }
 
 fn do_system_initialization() {
-    let dirs = OwnedPath(host::startup_config_dirs());
+    let dirs = host::startup_config_dirs();
     let loaded = visit_config_dirs(dirs, |dir, app| {
         let path = config_name(dir, app, host::PATHSEP, c"sysinit.vim", true);
         let path_cstr = CStr::from_bytes_until_nul(&path).ok()?;
@@ -223,7 +222,7 @@ fn do_user_initialization() -> bool {
     if let Some(exrc) = load_user_config(user_candidates) {
         return exrc;
     }
-    let dirs = OwnedPath(host::startup_config_dirs());
+    let dirs = host::startup_config_dirs();
     if let Some(exrc) = visit_config_dirs(dirs, |dir, app| {
         let dir_candidates = InitKind::ORDER.map(|kind| InitCandidate {
             kind,

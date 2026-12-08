@@ -4,7 +4,6 @@
 use super::main_retired as host;
 use crate::{
     os_signal::signal_stop,
-    paths::path_tail,
     upcalls::{nlua_init, nlua_pcall},
     upcalls_l4_eval::reovim_upcall_l4e_list_version as list_version,
 };
@@ -16,12 +15,10 @@ use std::io::Write;
 use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
 pub(super) fn print_mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) {
-    // SAFETY: `host::argv0()` is null or a valid NUL-terminated C string from `main`.
-    let name_bytes = unsafe {
-        let name = path_tail(host::argv0().cast());
-        signal_stop();
-        CStr::from_ptr(name.cast()).to_bytes()
-    };
+    let name_bytes =
+        crate::paths::native::path_tail_slice(host::argv0().map_or(b"", CStr::to_bytes));
+    // SAFETY: Called on the main thread during startup error reporting.
+    unsafe { signal_stop() };
     let mut out = std::io::stderr();
     let _ = out.write_all(name_bytes);
     let _ = out.write_all(b": ");

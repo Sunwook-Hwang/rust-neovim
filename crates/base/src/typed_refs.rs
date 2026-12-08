@@ -235,6 +235,7 @@ pub mod memfile {
     use super::{FieldOffset, MemfileTag};
     use crate::window_consts as window;
 
+    pub const FNAME: FieldOffset<MemfileTag, *mut u8> = FieldOffset::new(0);
     pub const DIRTY: FieldOffset<MemfileTag, i32> = FieldOffset::new(window::MEMFILE_DIRTY);
 }
 
