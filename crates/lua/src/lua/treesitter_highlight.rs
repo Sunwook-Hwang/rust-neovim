@@ -1205,8 +1205,7 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
             return 1;
         };
 
-        let tstree = *check_udata(s, 3, TsMeta::Tree, c"treesitter_tree".as_ptr().cast())
-            .cast::<*const c_void>();
+        let tstree = *check_udata(LuaStack::from_raw(s), 3, TsMeta::Tree).cast::<*const c_void>();
         let tsquery = reovim_ts_query_check(s, 4);
         let plan_ptr =
             *luaL_checkudata(s, 5, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
@@ -1907,8 +1906,7 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
             return 1;
         }
 
-        let tstree = *check_udata(s, 2, TsMeta::Tree, c"treesitter_tree".as_ptr().cast())
-            .cast::<*const c_void>();
+        let tstree = *check_udata(LuaStack::from_raw(s), 2, TsMeta::Tree).cast::<*const c_void>();
         let tsquery = reovim_ts_query_check(s, 3);
         let plan_ptr =
             *luaL_checkudata(s, 4, INJ_PLAN_META.as_ptr().cast()).cast::<*mut TsInjectionPlan>();

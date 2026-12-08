@@ -43,7 +43,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_parser(state: *mut State) -> i32 
             let name = luaL_checklstring(state, 1, ptr::null_mut());
             return luaL_error(state, c"Failed to load language : %s".as_ptr().cast(), name);
         }
-        push_meta(state, TsMeta::Parser, c"treesitter_parser".as_ptr().cast());
+        push_meta(LuaStack::from_raw(state), TsMeta::Parser);
         lua_setmetatable(state, -2);
         1
     }
@@ -76,7 +76,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parse_query(state: *mut State) -> i32 
         }
         let userdata = lua_newuserdata(state, size_of::<*mut c_void>()).cast::<*mut c_void>();
         *userdata = query;
-        push_meta(state, TsMeta::Query, c"treesitter_query".as_ptr().cast());
+        push_meta(LuaStack::from_raw(state), TsMeta::Query);
         lua_setmetatable(state, -2);
         1
     }

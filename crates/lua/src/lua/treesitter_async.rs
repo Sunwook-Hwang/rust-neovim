@@ -334,8 +334,8 @@ unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
         let old_tree = if lua_type(state, 2) == LUA_TNIL {
             ptr::null()
         } else {
-            let data = check_udata(state, 2, TsMeta::Tree, c"treesitter_tree".as_ptr().cast())
-                .cast::<*const c_void>();
+            let data =
+                check_udata(LuaStack::from_raw(state), 2, TsMeta::Tree).cast::<*const c_void>();
             if data.is_null() { ptr::null() } else { *data }
         };
         let bufnr = lua_tointeger(state, 3) as i32;
