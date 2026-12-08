@@ -78,13 +78,13 @@ pub(crate) extern "C" fn reovim_cmdcomplete_type_to_str(
 pub(crate) extern "C" fn reovim_cmdcomplete_str_to_type(text: *const u8) -> i32 {
     // SAFETY: Input and borrowed completion table contain readable Native NUL strings.
     unsafe {
-        if has_prefix(text, b"custom,") {
+        let text = bytes(text);
+        if text.starts_with(b"custom,") {
             return retired::EXPAND_USER_DEFINED;
         }
-        if has_prefix(text, b"customlist,") {
+        if text.starts_with(b"customlist,") {
             return retired::EXPAND_USER_LIST;
         }
-        let text = bytes(text);
         let first = text.first().copied().unwrap_or(0);
         for index in 0..retired::COMPLETION_COUNT {
             let candidate = retired::command_complete.0[index];
