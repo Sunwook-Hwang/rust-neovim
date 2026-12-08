@@ -85,7 +85,7 @@ use super::converter::executor::retired::{
     nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref,
 };
 use crate::ffi::luajit::{
-    lua_call, lua_checkstack, lua_concat, lua_createtable, lua_error, lua_getfield,
+    lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_error, lua_getfield,
     lua_getmetatable, lua_gettable, lua_gettop, lua_insert, lua_isnumber, lua_isstring,
     lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean, lua_pushcclosure,
     lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil, lua_pushnumber,
@@ -93,8 +93,8 @@ use crate::ffi::luajit::{
     lua_remove, lua_replace, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
     lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_touserdata, lua_type,
     luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
-    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_ref,
-    luaL_register, luaL_unref, luaL_where,
+    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_newstate,
+    luaL_openlibs, luaL_ref, luaL_register, luaL_unref, luaL_where,
 };
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
@@ -669,6 +669,66 @@ impl LuaStack {
         }
         self.set_field(-2, subtable);
         self.pop(1);
+    }
+}
+
+/// RAII owner of an isolated LuaJIT state (`lua_State*`), closing it automatically on drop.
+pub(crate) struct OwnedLuaState(*mut State);
+
+impl OwnedLuaState {
+    pub(crate) fn try_new() -> Option<Self> {
+        // SAFETY: `luaL_newstate` allocates a fresh independent LuaJIT VM or returns null on OOM.
+        let state = unsafe { luaL_newstate() };
+        if state.is_null() {
+            None
+        } else {
+            Some(Self(state))
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new() -> Self {
+        Self::try_new().expect("luaL_newstate failed")
+    }
+
+    pub(crate) fn open_libs(&self) {
+        // SAFETY: `self.0` is a live owned `lua_State*`.
+        unsafe { luaL_openlibs(self.0) };
+    }
+
+    pub(crate) fn stack(&self) -> LuaStack {
+        // SAFETY: `self.0` is live for the borrow of `self`.
+        unsafe { LuaStack::from_raw(self.0) }
+    }
+
+    /// Transfers ownership of the raw `lua_State*` to a C/FFI caller without closing it.
+    pub(crate) fn into_raw(self) -> *mut State {
+        let this = core::mem::ManuallyDrop::new(self);
+        this.0
+    }
+
+    /// Loads and runs a Lua chunk in protected mode, returning any load or runtime error message.
+    #[cfg(test)]
+    pub(crate) fn eval(&self, chunk: &[u8], name: &core::ffi::CStr) -> Result<(), String> {
+        let s = self.stack();
+        if s.load_buffer(chunk, name) != 0 {
+            let msg = String::from_utf8_lossy(s.bytes_at(-1)).into_owned();
+            s.pop(1);
+            return Err(format!("Lua load error: {msg}"));
+        }
+        if s.pcall(0, 0, 0) != 0 {
+            let msg = String::from_utf8_lossy(s.bytes_at(-1)).into_owned();
+            s.pop(1);
+            return Err(format!("Lua runtime error: {msg}"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for OwnedLuaState {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is uniquely owned by this `OwnedLuaState` and non-null.
+        unsafe { lua_close(self.0) };
     }
 }
 

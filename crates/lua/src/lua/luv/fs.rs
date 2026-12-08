@@ -694,29 +694,29 @@ fn native_request_size() -> usize {
     crate::runtime_rs::uv::luv_req::size(ReqKind::Fs as i32)
 }
 
-pub(super) unsafe extern "C-unwind" fn scandir_gc(l: *mut State) -> i32 {
+pub(super) fn scandir_gc(s: LuvStack) -> i32 {
+    let wrap = s.inner().check_udata(1, SCANDIR).cast::<RawReq>();
+    if s.obj_len(1) != size_of::<RawReq>() {
+        s.arg_error(1, c"Expected uv_fs_t");
+    }
     // SAFETY: a scandir wrapper holds the raw request alive through its registry root.
     // Clear the wrapper first so an explicit __gc call cannot release the same request twice.
     unsafe {
-        let wrap = lua::luaL_checkudata(l, 1, SCANDIR.as_ptr().cast()).cast::<RawReq>();
-        if lua::lua_objlen(l, 1) != size_of::<RawReq>() {
-            return lua::luaL_argerror(l, 1, c"Expected uv_fs_t".as_ptr().cast());
-        }
         let raw = wrap.replace(ptr::null_mut());
         if !raw.is_null() {
             let data = req::data(raw);
             if (*data).data_ref != NOREF {
                 // A worker owns raw until completion. Its callback will release both roots.
-                lua::luaL_unref(l, REGISTRY, (*data).callback_ref);
+                s.inner().unref_registry(REGISTRY, (*data).callback_ref);
                 (*data).callback_ref = NOREF;
             } else {
                 req::detach(raw);
                 uv::cleanup(raw);
-                req::cleanup(l, data);
+                req::cleanup(s.raw(), data);
             }
         }
-        0
     }
+    0
 }
 
 unsafe fn directory(l: *mut State) -> *mut Directory {

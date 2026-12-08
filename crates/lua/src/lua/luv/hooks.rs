@@ -76,20 +76,17 @@ impl Drop for WorkerVm {
 
 #[inline(never)]
 unsafe extern "C-unwind" fn acquire_default_vm() -> *mut State {
-    // SAFETY: This creates an owned Lua state and populates its package.loaded table.
-    unsafe {
-        let state = lua::luaL_newstate();
-        if state.is_null() {
-            return state;
-        }
-        lua::luaL_openlibs(state);
-        lua::lua_getfield(state, GLOBALS, c"package".as_ptr().cast());
-        lua::lua_getfield(state, -1, c"loaded".as_ptr().cast());
-        super::module::open_common(state);
-        lua::lua_setfield(state, -2, c"luv".as_ptr().cast());
-        lua::lua_settop(state, -3);
-        state
-    }
+    let Some(vm) = crate::lua::stack::OwnedLuaState::try_new() else {
+        return core::ptr::null_mut();
+    };
+    vm.open_libs();
+    let s = super::LuvStack::from_lua(vm.stack());
+    s.get_field(GLOBALS, c"package");
+    s.get_field(-1, c"loaded");
+    super::module::open_common_stack(s);
+    s.set_field(-2, c"luv");
+    s.pop(2);
+    vm.into_raw()
 }
 
 pub(in crate::lua) unsafe fn set_callback(l: *mut State, pcall: Option<CfPcall>) {

@@ -2625,14 +2625,14 @@ mod tests {
                 "/usr/share/nvim/runtime",
                 "/usr/share/nvim/runtime/lua/vim/fs.lua"
             ),
-            Some("vim/fs.lua")
+            Some("lua/vim/fs.lua")
         );
         assert_eq!(
             embedded_stdlib_rel_path(
                 "/usr/share/nvim/runtime/",
                 "/usr/share/nvim/runtime/lua/vim/fs.lua"
             ),
-            Some("vim/fs.lua")
+            Some("lua/vim/fs.lua")
         );
         assert_eq!(
             embedded_stdlib_rel_path("/usr/share/nvim/runtime", "/other/lua/vim/fs.lua"),

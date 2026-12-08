@@ -4,15 +4,17 @@ use crate::lua::luv::{
     handle::tests::{event_pcall, run},
     set_loop,
 };
+use crate::lua::stack::OwnedLuaState;
 use crate::runtime_rs::uv::{legacy, luv_handle};
 
 #[test]
 fn sparse_stdio_environment_exit_and_spawn_failure() {
+    let vm = OwnedLuaState::new();
+    vm.open_libs();
+    let s = LuvStack::from_lua(vm.stack());
+    let l = s.raw();
     // SAFETY: the test owns the VM, borrowed loop, and child through process exit and all closes.
     unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
         let mut storage = vec![0u128; luv_handle::loop_size().div_ceil(size_of::<u128>())];
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
@@ -21,21 +23,20 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
         (*ctx).event_pcall = Some(event_pcall);
 
         for key in [c"uv_handle", c"uv_stream"] {
-            lua::lua_createtable(l, 0, 2);
-            lua::lua_setfield(l, REGISTRY, key.as_ptr().cast());
+            s.create_table(0, 2);
+            s.set_field(REGISTRY, key);
         }
-        let s = super::LuvStack::from_raw(l);
         stream::register_metatable_with_safe(s, HandleKind::Pipe, &[], &[]);
-        lua::lua_createtable(l, 0, 5);
+        s.create_table(0, 5);
         s.register_safe_functions(FUNCTIONS);
         handle::register_metatable_with_safe(s, KIND, &[], METHODS);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
+        s.set_field(-10002, c"uv");
         let pipe = handle::alloc(l, HandleKind::Pipe);
         assert_eq!(legacy::init_pipe(loop_, pipe, 0), 0);
         handle::setup(l, ctx, pipe, HandleKind::Pipe);
-        lua::lua_setfield(l, -10002, c"pipe".as_ptr().cast());
+        s.set_field(-10002, c"pipe");
 
-        run(l, br#"
+        run(&vm, br#"
             local bad, desc, code = uv.spawn('/nonexistent/rvi-luv-process-test', {})
             assert(bad == nil and code == 'ENOENT' and desc:match('^ENOENT:'))
             for _, badopt in ipairs({
@@ -79,7 +80,7 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         run(
-            l,
+            &vm,
             br#"
             assert(not callback_error, callback_error)
             assert(seen_exit and eof and bytes == '123:value:/', bytes)
@@ -89,6 +90,5 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
         "#,
         );
         assert_eq!(legacy::close_loop(loop_), 0);
-        lua::lua_close(l);
     }
 }

@@ -3,19 +3,21 @@ use crate::lua::luv::{
     handle::tests::{event_pcall, run},
     set_loop,
 };
+use crate::lua::stack::OwnedLuaState;
 use crate::runtime_rs::uv::{legacy, luv_handle};
 
-unsafe extern "C-unwind" fn unused_scandir_gc(_: *mut State) -> i32 {
+fn unused_scandir_gc(_: LuvStack) -> i32 {
     0
 }
 
 #[test]
 fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
+    let vm = OwnedLuaState::new();
+    vm.open_libs();
+    let s = LuvStack::from_lua(vm.stack());
+    let l = s.raw();
     // SAFETY: the test owns the loop, Lua state and both pipe ends through the last close.
     unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
         let mut storage = vec![0u128; luv_handle::loop_size().div_ceil(size_of::<u128>())];
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
@@ -24,16 +26,15 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
         (*ctx).event_pcall = Some(event_pcall);
 
         for key in [c"uv_handle", c"uv_stream"] {
-            lua::lua_createtable(l, 0, 1);
-            lua::lua_setfield(l, REGISTRY, key.as_ptr().cast());
+            s.create_table(0, 1);
+            s.set_field(REGISTRY, key);
         }
-        req::register_metatables(l, unused_scandir_gc);
-        let s = super::LuvStack::from_raw(l);
+        req::register_metatables(s, unused_scandir_gc);
         register_metatable_with_safe(s, HandleKind::Pipe, &[], &[]);
-        lua::lua_createtable(l, 0, 14);
+        s.create_table(0, 14);
         s.register_safe_functions(METHODS);
         s.register_safe_functions(MODULE_FUNCTIONS);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
+        s.set_field(-10002, c"uv");
 
         let mut fds = [-1; 2];
         assert_eq!(legacy::make_pipe(fds.as_mut_ptr(), 0, 0), 0);
@@ -42,9 +43,9 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
             assert_eq!(legacy::init_pipe(loop_, h, 0), 0);
             handle::setup(l, ctx, h, HandleKind::Pipe);
             assert_eq!(legacy::open_pipe(h, fd), 0);
-            lua::lua_setfield(l, -10002, name.as_ptr().cast());
+            s.set_field(-10002, name);
         }
-        run(l, br#"
+        run(&vm, br#"
             assert(debug.getregistry().uv_stream[getmetatable(reader)])
             assert(rawget(getmetatable(reader).__index, 'write') ~= uv.write)
             assert(type(uv.stream_set_blocking) == 'function' and uv.set_blocking == nil)
@@ -84,7 +85,7 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         run(
-            l,
+            &vm,
             br#"
             assert(not callback_error, callback_error)
             assert(wrote and eof and bytes == 'Qa\000b321' .. string.rep('x', 13))
@@ -92,6 +93,5 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
         "#,
         );
         assert_eq!(legacy::close_loop(loop_), 0);
-        lua::lua_close(l);
     }
 }

@@ -182,7 +182,7 @@ fn check_thread(s: LuvStack, index: i32) -> *mut ThreadHandle {
 /// `join`, `detach`, and the exit notification clear `tid` to 0. Passing that 0 (or the
 /// stale ID) to `pthread_join`/`pthread_detach`/`pthread_*sched*`/`pthread_*affinity_np` is
 /// undefined: macOS returns `ESRCH`, glibc dereferences the descriptor and faults.
-unsafe fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
+fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
     let th = check_thread(s, index);
     // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
     if unsafe { (*th).tid } == 0 {
@@ -426,6 +426,10 @@ fn push_cpumask_table(s: LuvStack, mask: &[u8]) {
 }
 
 fn luv_thread_getaffinity(s: LuvStack) -> i32 {
+    let th = match check_live_thread(s, 1) {
+        Ok(th) => th,
+        Err(ret) => return ret,
+    };
     let default_size = native_thread::uv_cpumask_size();
     if default_size < 0 {
         return s.push_error(default_size);
@@ -439,12 +443,8 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
         s.arg_error(2, c"cpumask size too small");
     };
     let mut mask = vec![0u8; mask_len];
-    // SAFETY: `s.raw()` is a live Lua state with a `uv_thread` userdata at index 1.
+    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` handle and `mask` has `mask.len()` writable bytes.
     let ret = unsafe {
-        let th = match check_live_thread(s, 1) {
-            Ok(th) => th,
-            Err(ret) => return ret,
-        };
         native_thread::uv_thread_getaffinity(&raw mut (*th).tid, mask.as_mut_ptr(), mask.len())
     };
     if ret < 0 {
@@ -455,6 +455,10 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setaffinity(s: LuvStack) -> i32 {
+    let th = match check_live_thread(s, 1) {
+        Ok(th) => th,
+        Err(ret) => return ret,
+    };
     s.check_type(2, 5);
     let get_old = s.to_bool(3);
     let min_size = native_thread::uv_cpumask_size();
@@ -478,12 +482,8 @@ fn luv_thread_setaffinity(s: LuvStack) -> i32 {
     } else {
         ptr::null_mut()
     };
-    // SAFETY: `s.raw()` is a live Lua state with `uv_thread` at 1 and valid mask buffers.
+    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` handle and `mask`/`old_mask` have `mask_size` bytes.
     let ret = unsafe {
-        let th = match check_live_thread(s, 1) {
-            Ok(th) => th,
-            Err(ret) => return ret,
-        };
         native_thread::uv_thread_setaffinity(
             &raw mut (*th).tid,
             mask.as_mut_ptr(),

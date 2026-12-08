@@ -1,8 +1,6 @@
 //! Lua request userdata, registry roots, and the request methods.
 
-use super::{
-    LuaFn, LuaRef, LuvCtx, LuvStack, Method, NOREF, REGISTRY, RawReq, ReqKind, register_functions,
-};
+use super::{LuaRef, LuvCtx, LuvStack, NOREF, REGISTRY, RawReq, ReqKind, SafeLuaFn, SafeMethod};
 use crate::ffi::{libc_ext, luajit as lua};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_req as native;
@@ -167,87 +165,86 @@ pub(super) unsafe fn cleanup(l: *mut State, data: *mut ReqData) {
     }
 }
 
-/// # Safety
-/// `l` is a live Lua state. The luv metatables belong to the VM's request userdata.
-unsafe fn check(l: *mut State, index: i32) -> RawReq {
-    // SAFETY: both paths check the metatable and the size before reading userdata
-    // storage. luv owns the initialized request represented by that userdata.
-    unsafe {
-        if lua::lua_type(l, index) == USERDATA && lua::lua_getmetatable(l, index) != 0 {
-            lua::lua_getfield(l, REGISTRY, UV_FS_SCANDIR.as_ptr().cast());
-            let is_scandir = lua::lua_rawequal(l, -1, -2) != 0;
-            lua::lua_settop(l, -3);
-            if is_scandir {
-                if lua::lua_objlen(l, index) == mem::size_of::<RawReq>() {
-                    let req = lua::lua_touserdata(l, index).cast::<RawReq>().read();
-                    if !req.is_null() {
-                        return req;
-                    }
+fn check(s: LuvStack, index: i32) -> RawReq {
+    if s.type_at(index) == USERDATA && s.inner().get_metatable(index) {
+        s.get_registry_field(UV_FS_SCANDIR);
+        let is_scandir = s.inner().raw_equal(-1, -2);
+        s.pop(2);
+        if is_scandir {
+            if s.obj_len(index) == mem::size_of::<RawReq>() {
+                // SAFETY: Metatable and size match our `uv_fs_scandir` `RawReq` userdata layout.
+                let req = unsafe { s.inner().to_userdata(index).cast::<RawReq>().read() };
+                if !req.is_null() {
+                    return req;
                 }
-                lua::luaL_argerror(l, index, c"Expected uv_req_t".as_ptr().cast());
-                return ptr::null_mut();
             }
+            s.arg_error(index, c"Expected uv_req_t");
         }
-
-        let req = lua::luaL_checkudata(l, index, UV_REQ.as_ptr().cast());
-        if lua::lua_objlen(l, index) < native::size(ReqKind::Req as i32) || data(req).is_null() {
-            lua::luaL_argerror(l, index, c"Expected uv_req_t".as_ptr().cast());
-        }
-        req
     }
+
+    let req = s.inner().check_udata(index, UV_REQ);
+    // SAFETY: `check_udata` validated the `uv_req` metatable; `native::size` and `data` inspect the request header.
+    let invalid =
+        unsafe { s.obj_len(index) < native::size(ReqKind::Req as i32) || data(req).is_null() };
+    if invalid {
+        s.arg_error(index, c"Expected uv_req_t");
+    }
+    req
 }
 
-unsafe extern "C-unwind" fn tostring(l: *mut State) -> i32 {
-    // SAFETY: Lua supplies a live state and check validates the request argument.
-    unsafe {
-        let req = check(l, 1);
+fn tostring(s: LuvStack) -> i32 {
+    let req = check(s, 1);
+    // SAFETY: `check` validated `req` as a live `uv_req_t`; `kind_name` returns a static C string or null.
+    let text = unsafe {
         let name = native::kind_name(native::kind(req));
         if name.is_null() {
-            lua::lua_pushfstring(l, c"uv_req_t: %p".as_ptr().cast(), req);
+            format!("uv_req_t: {req:p}")
         } else {
-            lua::lua_pushfstring(l, c"uv_%s_t: %p".as_ptr().cast(), name, req);
+            let kind_name = CStr::from_ptr(name.cast()).to_string_lossy();
+            format!("uv_{kind_name}_t: {req:p}")
         }
-        1
-    }
+    };
+    s.push_bytes(text.as_bytes());
+    1
 }
 
-pub(super) unsafe extern "C-unwind" fn cancel(l: *mut State) -> i32 {
-    // SAFETY: Lua supplies a live state and check validates the request argument.
-    // The native completion still owns cancellation cleanup.
-    // SAFETY: Caller supplies a live Lua state with a `uv_req` userdata at index 1.
-    unsafe { LuvStack::from_raw(l).push_result(native::cancel(check(l, 1))) }
+pub(super) fn cancel(s: LuvStack) -> i32 {
+    let req = check(s, 1);
+    // SAFETY: `check` validated `req` as a live `uv_req_t`; the native completion still owns cleanup.
+    let status = unsafe { native::cancel(req) };
+    s.push_result(status)
 }
 
-pub(super) unsafe extern "C-unwind" fn get_type(l: *mut State) -> i32 {
-    // SAFETY: Lua supplies a live state and check validates the request argument.
-    unsafe {
-        let kind = native::kind(check(l, 1));
-        lua::lua_pushstring(l, native::kind_name(kind));
-        lua::lua_pushinteger(l, kind as isize);
-        2
-    }
+pub(super) fn get_type(s: LuvStack) -> i32 {
+    let req = check(s, 1);
+    // SAFETY: `check` validated `req` as a live `uv_req_t`; `kind_name` returns a static C string or null.
+    let (kind, name) = unsafe {
+        let kind = native::kind(req);
+        let name_ptr = native::kind_name(kind);
+        let name = if name_ptr.is_null() {
+            b"" as &[u8]
+        } else {
+            CStr::from_ptr(name_ptr.cast()).to_bytes()
+        };
+        (kind, name)
+    };
+    s.push_bytes(name);
+    s.push_integer(kind as isize);
+    2
 }
 
-/// # Safety
-/// `l` is a live Lua state. `scandir_gc` finalizes a luv scandir wrapper.
-pub(super) unsafe fn register_metatables(l: *mut State, scandir_gc: LuaFn) {
-    const METHODS: &[Method] = &[(c"cancel", cancel), (c"get_type", get_type)];
+pub(super) fn register_metatables(s: LuvStack, scandir_gc: SafeLuaFn) {
+    const METHODS: &[SafeMethod] = &[(c"cancel", cancel), (c"get_type", get_type)];
 
-    // SAFETY: the caller provides a live Lua state and the scandir finalizer uses the C-unwind ABI.
-    unsafe {
-        let s = LuvStack::from_raw(l);
-        for (name, gc) in [(UV_REQ, None), (UV_FS_SCANDIR, Some(scandir_gc))] {
-            s.new_metatable(name);
-            lua::lua_pushcclosure(l, tostring, 0);
-            lua::lua_setfield(l, -2, c"__tostring".as_ptr().cast());
-            lua::lua_createtable(l, 0, METHODS.len() as i32);
-            register_functions(l, METHODS);
-            lua::lua_setfield(l, -2, c"__index".as_ptr().cast());
-            if let Some(gc) = gc {
-                lua::lua_pushcclosure(l, gc, 0);
-                lua::lua_setfield(l, -2, c"__gc".as_ptr().cast());
-            }
-            lua::lua_settop(l, -2);
+    for (name, gc) in [(UV_REQ, None), (UV_FS_SCANDIR, Some(scandir_gc))] {
+        s.new_metatable(name);
+        s.register_safe_functions(&[(c"__tostring", tostring)]);
+        s.create_table(0, METHODS.len() as i32);
+        s.register_safe_functions(METHODS);
+        s.set_field(-2, c"__index");
+        if let Some(gc) = gc {
+            s.register_safe_functions(&[(c"__gc", gc)]);
         }
+        s.pop(1);
     }
 }

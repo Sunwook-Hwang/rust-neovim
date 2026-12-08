@@ -1,49 +1,31 @@
 //! End-to-end LuaJIT VM tests for all `f1`-owned native Rust `luv` subsystems.
 
-use crate::ffi::luajit as lua;
-use crate::lua::converter::State;
-use core::ffi::CStr;
+use super::LuvStack;
+use crate::lua::stack::OwnedLuaState;
 
-unsafe fn eval_lua(l: *mut State, chunk: &[u8]) {
-    // SAFETY: `l` is a live isolated Lua state owned by the test.
-    unsafe {
-        let load_rc =
-            lua::luaL_loadbuffer(l, chunk.as_ptr(), chunk.len(), c"f1_test".as_ptr().cast());
-        if load_rc != 0 {
-            let msg = lua::lua_tolstring(l, -1, core::ptr::null_mut());
-            let err = if msg.is_null() {
-                "<load error>"
-            } else {
-                CStr::from_ptr(msg.cast()).to_str().unwrap_or("<non-utf8>")
-            };
-            panic!("Lua load error: {err}");
-        }
-        let call_rc = lua::lua_pcall(l, 0, 0, 0);
-        if call_rc != 0 {
-            let msg = lua::lua_tolstring(l, -1, core::ptr::null_mut());
-            let err = if msg.is_null() {
-                "<runtime error>"
-            } else {
-                CStr::from_ptr(msg.cast()).to_str().unwrap_or("<non-utf8>")
-            };
-            panic!("Lua runtime error: {err}");
-        }
+const LUA_GLOBALSINDEX: i32 = -10002;
+
+fn new_uv_vm() -> OwnedLuaState {
+    let vm = OwnedLuaState::new();
+    vm.open_libs();
+    let s = LuvStack::from_lua(vm.stack());
+    assert_eq!(super::module::open_common_stack(s), 1);
+    s.set_field(LUA_GLOBALSINDEX, c"uv");
+    vm
+}
+
+fn eval_lua(vm: &OwnedLuaState, chunk: &[u8]) {
+    if let Err(err) = vm.eval(chunk, c"f1_test") {
+        panic!("{err}");
     }
 }
 
 #[test]
 fn f1_subsystems_end_to_end() {
-    // SAFETY: Owns an isolated LuaJIT state with its own libuv loop via `module::open_common`.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        assert_eq!(super::module::open_common(l), 1);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
-
-        eval_lua(
-            l,
-            br#"
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
 -- 1. constants & errno & misc & metrics & wtf8
 assert(type(uv.constants) == 'table')
 assert(uv.constants.SIGINT == 2)
@@ -260,10 +242,7 @@ assert(udp_got == 'hello-udp@127.0.0.1', 'udp_got=' .. tostring(udp_got))
 assert(dns_async == '127.0.0.1', 'dns_async=' .. tostring(dns_async))
 assert(work_got == '42:ok', 'work_got=' .. tostring(work_got))
 "#,
-        );
-
-        lua::lua_close(l);
-    }
+    );
 }
 
 #[test]
@@ -278,16 +257,10 @@ fn f1_dns_sync_async_hints_and_errors_match_c_luv() {
     assert_eq!(offset_of!(UvGetNameInfo, host), 252);
     assert_eq!(offset_of!(UvGetNameInfo, service), 1277);
 
-    // SAFETY: Owns an isolated LuaJIT state with its own libuv loop.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        assert_eq!(super::module::open_common(l), 1);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
-        eval_lua(
-            l,
-            br#"
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
 -- Sync getaddrinfo with numeric/string hints, protocol, boolean flags, and port omission
 local r1 = assert(uv.getaddrinfo('127.0.0.1', nil, {
   family = uv.constants.AF_INET,
@@ -340,23 +313,15 @@ end))
 assert(uv.run('default') == false)
 assert(ah == host and as == serv)
 "#,
-        );
-        lua::lua_close(l);
-    }
+    );
 }
 
 #[test]
 fn f1_thread_args_userdata_options_and_notify_lifetime() {
-    // SAFETY: Owns an isolated LuaJIT state with its own libuv loop.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        assert_eq!(super::module::open_common(l), 1);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
-        eval_lua(
-            l,
-            br#"
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
 -- 1. Exact C luv unsupported arg error format (matching upstream thread_spec.lua)
 local ok, err = pcall(function()
   uv.new_thread(function() end, function() end)
@@ -457,23 +422,15 @@ assert(cret == nil and cerr:match('^EINVAL'), tostring(cerr))
 assert(uv.run('default') == false)
 assert(owner_fired == true, 'owner callback must fire without being unreffed by closed:start')
 "#,
-        );
-        lua::lua_close(l);
-    }
+    );
 }
 
 #[test]
 fn f1_constants_and_errno_have_expected_counts() {
-    // SAFETY: Owns an isolated LuaJIT state with its own libuv loop.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        assert_eq!(super::module::open_common(l), 1);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
-        eval_lua(
-            l,
-            br#"
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
 local c_count = 0
 for _ in pairs(uv.constants) do c_count = c_count + 1 end
 assert(c_count >= 75, 'constants count=' .. tostring(c_count))
@@ -484,23 +441,15 @@ for k, v in pairs(uv.errno) do
 end
 assert(e_count >= 80, 'errno count=' .. tostring(e_count))
 "#,
-        );
-        lua::lua_close(l);
-    }
+    );
 }
 
 #[test]
 fn f1_released_thread_id_returns_esrch_without_fault() {
-    // SAFETY: Owns an isolated LuaJIT state with its own libuv loop.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        assert_eq!(super::module::open_common(l), 1);
-        lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
-        eval_lua(
-            l,
-            br#"
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
 local function released(th, label)
   for _, m in ipairs({ 'join', 'detach', 'getpriority' }) do
     local r, msg, name = th[m](th)
@@ -541,7 +490,5 @@ r, _, n = uv.thread_detach(d)
 assert(r == nil and n == 'ESRCH', 'uv.thread_detach after join')
 collectgarbage('collect')
 "#,
-        );
-        lua::lua_close(l);
-    }
+    );
 }

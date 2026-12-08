@@ -1,5 +1,6 @@
 use super::*;
 use crate::lua::luv::{context, set_loop};
+use crate::lua::stack::OwnedLuaState;
 use crate::runtime_rs::uv::legacy;
 
 const GLOBALS: i32 = -10002;
@@ -20,33 +21,20 @@ pub(in crate::lua::luv) unsafe extern "C-unwind" fn event_pcall(
     }
 }
 
-pub(in crate::lua::luv) unsafe fn run(l: *mut State, chunk: &[u8]) {
-    // SAFETY: the test owns l; the byte slice is live for the synchronous compilation.
-    unsafe {
-        assert_eq!(
-            lua::luaL_loadbuffer(
-                l,
-                chunk.as_ptr(),
-                chunk.len(),
-                c"handle test".as_ptr().cast()
-            ),
-            0
-        );
-        if lua::lua_pcall(l, 0, 0, 0) != 0 {
-            let error = lua::lua_tolstring(l, -1, ptr::null_mut());
-            let msg = CStr::from_ptr(error.cast());
-            panic!("Lua handle fixture: {msg:?}");
-        }
+pub(in crate::lua::luv) fn run(vm: &OwnedLuaState, chunk: &[u8]) {
+    if let Err(err) = vm.eval(chunk, c"handle test") {
+        panic!("Lua handle fixture: {err}");
     }
 }
 
 #[test]
 fn close_keeps_callback_and_userdata_alive_until_dispatch() {
+    let vm = OwnedLuaState::new();
+    vm.open_libs();
+    let s = LuvStack::from_lua(vm.stack());
+    let l = s.raw();
     // SAFETY: the test owns one Lua VM and loop, and finishes all closes before releasing either.
     unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
         let mut storage = vec![0u128; uv::loop_size().div_ceil(size_of::<u128>())];
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
@@ -54,23 +42,22 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
         let ctx = context(l);
         (*ctx).event_pcall = Some(event_pcall);
 
-        lua::lua_createtable(l, 0, 3);
-        lua::lua_setfield(l, REGISTRY, c"uv_handle".as_ptr().cast());
-        let s = super::LuvStack::from_raw(l);
+        s.create_table(0, 3);
+        s.set_field(REGISTRY, c"uv_handle");
         register_metatable_with_safe(s, HandleKind::Handle, &[], &[]);
         register_metatable_with_safe(s, HandleKind::Stream, &[], &[]);
         register_metatable_with_safe(s, HandleKind::Timer, &[], &[]);
-        lua::lua_createtable(l, 0, 10);
+        s.create_table(0, 10);
         s.register_safe_functions(METHODS);
         s.register_safe_functions(MODULE_FUNCTIONS);
-        lua::lua_setfield(l, GLOBALS, c"uv".as_ptr().cast());
+        s.set_field(GLOBALS, c"uv");
         let h = alloc(l, HandleKind::Timer);
         assert_eq!(legacy::init_timer(loop_, h), 0);
         setup(l, ctx, h, HandleKind::Timer);
-        lua::lua_setfield(l, GLOBALS, c"timer".as_ptr().cast());
+        s.set_field(GLOBALS, c"timer");
 
         run(
-            l,
+            &vm,
             br#"
             local reg = debug.getregistry()
             assert(reg.uv_handle[reg.uv_timer])
@@ -110,7 +97,7 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
         );
         assert_eq!(legacy::run_loop(loop_, 0), 0);
         run(
-            l,
+            &vm,
             br#"
             assert(not callback_error, callback_error)
             assert(closed)
@@ -120,6 +107,5 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
         "#,
         );
         assert_eq!(legacy::close_loop(loop_), 0);
-        lua::lua_close(l);
     }
 }
