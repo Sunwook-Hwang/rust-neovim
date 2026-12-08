@@ -493,7 +493,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 .field(reovim_state::typed_refs::buf::LINES);
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::FOLDINVALID) = false;
-            small_maybe(
+            reovim_fold_small_maybe(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .field(reovim_state::typed_refs::win::FOLDS)
                     .cast(),

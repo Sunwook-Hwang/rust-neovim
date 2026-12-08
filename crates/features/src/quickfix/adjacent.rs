@@ -1,198 +1,353 @@
 //! Position comparisons and adjacent-entry selection traverse the Rust-owned chain.
 use super::{Entry, List, retired};
 use crate::value::mbyte::Position;
-use core::ptr;
-unsafe fn after(e: *const Entry, p: *const Position, linewise: bool, inclusive: bool) -> bool {
-    unsafe {
-        if linewise {
-            return if inclusive {
-                (*e).line >= (*p).line
+
+/// Safe read-only cursor over a live doubly-linked `Entry` (`qfline_T`) chain.
+#[derive(Clone, Copy)]
+struct EntryNode<'a>(&'a Entry);
+
+/// Head and length of a quickfix `Entry` chain.
+#[derive(Clone, Copy)]
+struct EntryChain<'a> {
+    first: Option<EntryNode<'a>>,
+    count: i32,
+}
+
+impl<'a> EntryNode<'a> {
+    #[inline]
+    fn next(self) -> Option<Self> {
+        if self.0.next.is_null() {
+            None
+        } else {
+            // SAFETY: Non-null `next` link in a live `List` outlives `'a`.
+            Some(Self(unsafe { &*self.0.next }))
+        }
+    }
+
+    #[inline]
+    fn prev(self) -> Option<Self> {
+        if self.0.previous.is_null() {
+            None
+        } else {
+            // SAFETY: Non-null `previous` link in a live `List` outlives `'a`.
+            Some(Self(unsafe { &*self.0.previous }))
+        }
+    }
+
+    #[inline]
+    const fn buffer(self) -> i32 {
+        self.0.buffer
+    }
+
+    #[inline]
+    const fn line(self) -> i32 {
+        self.0.line
+    }
+
+    #[inline]
+    const fn column(self) -> i32 {
+        self.0.column
+    }
+
+    #[inline]
+    const fn is_valid(self) -> bool {
+        self.0.valid != 0
+    }
+}
+
+#[inline]
+fn is_after(e: EntryNode<'_>, p: &Position, linewise: bool, inclusive: bool) -> bool {
+    if linewise {
+        return if inclusive {
+            e.line() >= p.line
+        } else {
+            e.line() > p.line
+        };
+    }
+    e.line() > p.line
+        || (e.line() == p.line
+            && if inclusive {
+                e.column() >= p.col
             } else {
-                (*e).line > (*p).line
-            };
-        }
-        (*e).line > (*p).line
-            || ((*e).line == (*p).line
-                && if inclusive {
-                    (*e).column >= (*p).col
-                } else {
-                    (*e).column > (*p).col
-                })
-    }
+                e.column() > p.col
+            })
 }
-unsafe fn before(e: *const Entry, p: *const Position, linewise: bool, inclusive: bool) -> bool {
-    unsafe {
-        if linewise {
-            return if inclusive {
-                (*e).line <= (*p).line
+
+#[inline]
+fn is_before(e: EntryNode<'_>, p: &Position, linewise: bool, inclusive: bool) -> bool {
+    if linewise {
+        return if inclusive {
+            e.line() <= p.line
+        } else {
+            e.line() < p.line
+        };
+    }
+    e.line() < p.line
+        || (e.line() == p.line
+            && if inclusive {
+                e.column() <= p.col
             } else {
-                (*e).line < (*p).line
-            };
-        }
-        (*e).line < (*p).line
-            || ((*e).line == (*p).line
-                && if inclusive {
-                    (*e).column <= (*p).col
-                } else {
-                    (*e).column < (*p).col
-                })
-    }
+                e.column() < p.col
+            })
 }
-unsafe fn first_buffer(l: *mut List, number: i32, index: *mut i32) -> *mut Entry {
-    unsafe {
-        let mut e = (*l).first;
-        let mut i = 1;
-        while !*retired::got_int_ptr() && i <= (*l).count && !e.is_null() {
-            if (*e).buffer == number {
-                break;
-            }
-            i += 1;
-            e = (*e).next
-        }
-        *index = i;
-        e
-    }
-}
-unsafe fn first_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
-    unsafe {
-        while !*retired::got_int_ptr()
-            && !(*e).previous.is_null()
-            && (*e).buffer == (*(*e).previous).buffer
-            && (*e).line == (*(*e).previous).line
-        {
-            e = (*e).previous;
-            *index = (*index).wrapping_sub(1)
-        }
-        e
-    }
-}
-unsafe fn last_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
-    unsafe {
-        while !*retired::got_int_ptr()
-            && !(*e).next.is_null()
-            && (*e).buffer == (*(*e).next).buffer
-            && (*e).line == (*(*e).next).line
-        {
-            e = (*e).next;
-            *index = (*index).wrapping_add(1)
-        }
-        e
-    }
-}
-unsafe fn find_after(
+
+fn first_buffer<'a>(
+    first: Option<EntryNode<'a>>,
+    count: i32,
     number: i32,
-    p: *const Position,
-    linewise: bool,
-    mut e: *mut Entry,
-    index: *mut i32,
-) -> *mut Entry {
-    unsafe {
-        if after(e, p, linewise, false) {
-            return e;
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) -> Option<EntryNode<'a>> {
+    let mut e = first;
+    let mut i = 1;
+    while !interrupted() && i <= count {
+        let Some(node) = e else {
+            break;
+        };
+        if node.buffer() == number {
+            break;
         }
-        while !(*e).next.is_null()
-            && (*(*e).next).buffer == number
-            && before((*e).next, p, linewise, true)
-        {
-            e = (*e).next;
-            *index = (*index).wrapping_add(1)
+        i += 1;
+        e = node.next();
+    }
+    *index = i;
+    e
+}
+
+fn first_line<'a>(
+    mut e: EntryNode<'a>,
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) -> EntryNode<'a> {
+    while !interrupted() {
+        let Some(prev) = e.prev() else {
+            break;
+        };
+        if e.buffer() != prev.buffer() || e.line() != prev.line() {
+            break;
         }
-        if (*e).next.is_null() || (*(*e).next).buffer != number {
-            return ptr::null_mut();
+        e = prev;
+        *index = (*index).wrapping_sub(1);
+    }
+    e
+}
+
+fn last_line<'a>(
+    mut e: EntryNode<'a>,
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) -> EntryNode<'a> {
+    while !interrupted() {
+        let Some(next) = e.next() else {
+            break;
+        };
+        if e.buffer() != next.buffer() || e.line() != next.line() {
+            break;
         }
-        e = (*e).next;
+        e = next;
         *index = (*index).wrapping_add(1);
-        e
     }
+    e
 }
-unsafe fn find_before(
+
+fn find_after<'a>(
     number: i32,
-    p: *const Position,
+    p: &Position,
     linewise: bool,
-    mut e: *mut Entry,
-    index: *mut i32,
-) -> *mut Entry {
-    unsafe {
-        while !(*e).next.is_null()
-            && (*(*e).next).buffer == number
-            && before((*e).next, p, linewise, false)
-        {
-            e = (*e).next;
-            *index = (*index).wrapping_add(1)
-        }
-        if after(e, p, linewise, true) {
-            return ptr::null_mut();
-        }
-        if linewise {
-            e = first_line(e, index)
-        }
-        e
+    mut e: EntryNode<'a>,
+    index: &mut i32,
+) -> Option<EntryNode<'a>> {
+    if is_after(e, p, linewise, false) {
+        return Some(e);
     }
+    while let Some(next) = e.next() {
+        if next.buffer() != number || !is_before(next, p, linewise, true) {
+            break;
+        }
+        e = next;
+        *index = (*index).wrapping_add(1);
+    }
+    let next = e.next()?;
+    if next.buffer() != number {
+        return None;
+    }
+    *index = (*index).wrapping_add(1);
+    Some(next)
 }
-unsafe fn closest(
-    l: *mut List,
+
+fn find_before<'a>(
     number: i32,
-    p: *const Position,
+    p: &Position,
+    linewise: bool,
+    mut e: EntryNode<'a>,
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) -> Option<EntryNode<'a>> {
+    while let Some(next) = e.next() {
+        if next.buffer() != number || !is_before(next, p, linewise, false) {
+            break;
+        }
+        e = next;
+        *index = (*index).wrapping_add(1);
+    }
+    if is_after(e, p, linewise, true) {
+        return None;
+    }
+    if linewise {
+        e = first_line(e, index, interrupted);
+    }
+    Some(e)
+}
+
+fn closest<'a>(
+    chain: EntryChain<'a>,
+    number: i32,
+    p: &Position,
     direction: i32,
     linewise: bool,
-    index: *mut i32,
-) -> *mut Entry {
-    unsafe {
-        *index = 0;
-        let e = first_buffer(l, number, index);
-        if e.is_null() {
-            return ptr::null_mut();
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) -> Option<EntryNode<'a>> {
+    *index = 0;
+    let e = first_buffer(chain.first, chain.count, number, index, interrupted)?;
+    if direction == 1 {
+        find_after(number, p, linewise, e, index)
+    } else {
+        find_before(number, p, linewise, e, index, interrupted)
+    }
+}
+
+fn step_below(
+    mut e: EntryNode<'_>,
+    mut n: i32,
+    linewise: bool,
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) {
+    loop {
+        let positive = n > 0;
+        n = n.wrapping_sub(1);
+        if !positive || interrupted() {
+            break;
         }
+        let saved = *index;
+        if linewise {
+            e = last_line(e, index, interrupted);
+        }
+        let Some(next) = e.next() else {
+            if linewise {
+                *index = saved;
+            }
+            break;
+        };
+        if next.buffer() != e.buffer() {
+            if linewise {
+                *index = saved;
+            }
+            break;
+        }
+        e = next;
+        *index = (*index).wrapping_add(1);
+    }
+}
+
+fn step_above(
+    mut e: EntryNode<'_>,
+    mut n: i32,
+    linewise: bool,
+    index: &mut i32,
+    interrupted: &dyn Fn() -> bool,
+) {
+    loop {
+        let positive = n > 0;
+        n = n.wrapping_sub(1);
+        if !positive || interrupted() {
+            break;
+        }
+        let Some(prev) = e.prev() else {
+            break;
+        };
+        if prev.buffer() != e.buffer() {
+            break;
+        }
+        e = prev;
+        *index = (*index).wrapping_sub(1);
+        if linewise {
+            e = first_line(e, index, interrupted);
+        }
+    }
+}
+
+fn adjacent_safe(
+    chain: EntryChain<'_>,
+    number: i32,
+    p: &Position,
+    n: i32,
+    direction: i32,
+    linewise: bool,
+    interrupted: &dyn Fn() -> bool,
+) -> i32 {
+    let mut index = 0;
+    let Some(e) = closest(
+        chain,
+        number,
+        p,
+        direction,
+        linewise,
+        &mut index,
+        interrupted,
+    ) else {
+        return 0;
+    };
+    let n = n.wrapping_sub(1);
+    if n > 0 {
         if direction == 1 {
-            find_after(number, p, linewise, e, index)
+            step_below(e, n, linewise, &mut index, interrupted);
         } else {
-            find_before(number, p, linewise, e, index)
+            step_above(e, n, linewise, &mut index, interrupted);
         }
     }
+    index
 }
-unsafe fn below(mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) {
-    unsafe {
-        loop {
-            let positive = n > 0;
-            n = n.wrapping_sub(1);
-            if !positive || *retired::got_int_ptr() {
-                break;
-            }
-            let saved = *index;
-            if linewise {
-                e = last_line(e, index)
-            }
-            if (*e).next.is_null() || (*(*e).next).buffer != (*e).buffer {
-                if linewise {
-                    *index = saved
+
+fn nth_valid_safe(
+    first: Option<EntryNode<'_>>,
+    count: i32,
+    n: usize,
+    files: bool,
+    interrupted: &dyn Fn() -> bool,
+) -> usize {
+    assert!(count >= 0);
+    let mut previous = 0;
+    let mut valid = 0;
+    let mut i = 1;
+    let mut cur = first;
+    while !interrupted() && i <= count {
+        let Some(e) = cur else {
+            break;
+        };
+        if e.is_valid() {
+            if files {
+                if e.buffer() > 0 && e.buffer() != previous {
+                    valid += 1;
+                    previous = e.buffer();
                 }
-                break;
-            }
-            e = (*e).next;
-            *index = (*index).wrapping_add(1);
-        }
-    }
-}
-unsafe fn above(mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) {
-    unsafe {
-        loop {
-            let positive = n > 0;
-            n = n.wrapping_sub(1);
-            if !positive || *retired::got_int_ptr() {
-                break;
-            }
-            if (*e).previous.is_null() || (*(*e).previous).buffer != (*e).buffer {
-                break;
-            }
-            e = (*e).previous;
-            *index = (*index).wrapping_sub(1);
-            if linewise {
-                e = first_line(e, index)
+            } else {
+                valid += 1;
             }
         }
+        if valid == n {
+            break;
+        }
+        i += 1;
+        cur = e.next();
     }
+    if i <= count { i as usize } else { 1 }
 }
-unsafe fn adjacent(
+
+/// # Safety
+/// Entries, positions, and interrupt state follow the original chain contract.
+pub unsafe extern "C" fn reovim_qf_adjacent(
     l: *mut List,
     number: i32,
     p: *mut Position,
@@ -200,82 +355,101 @@ unsafe fn adjacent(
     direction: i32,
     linewise: bool,
 ) -> i32 {
+    // SAFETY: Caller passes valid `l` and `p` pointers on the editor main thread.
     unsafe {
-        let mut index = 0;
-        let e = closest(l, number, p, direction, linewise, &mut index);
-        if e.is_null() {
-            return 0;
-        }
-        let n = n.wrapping_sub(1);
-        if n > 0 {
-            if direction == 1 {
-                below(e, n, linewise, &mut index)
-            } else {
-                above(e, n, linewise, &mut index)
-            }
-        }
-        index
+        let chain = EntryChain {
+            first: (*l).first.as_ref().map(EntryNode),
+            count: (*l).count,
+        };
+        let interrupted = || *retired::got_int_ptr();
+        adjacent_safe(chain, number, &*p, n, direction, linewise, &interrupted)
     }
 }
-unsafe fn nth_valid(l: *mut List, n: usize, files: bool) -> usize {
+
+/// # Safety
+/// `l` points to a valid `qf_list_T` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_nth_file_or_entry(l: *mut List, n: usize, files: bool) -> usize {
+    // SAFETY: Caller passes a valid `l` pointer on the editor main thread.
     unsafe {
         if !super::reovim_qf_list_valid(l) {
             return 1;
         }
-        assert!((*l).count >= 0);
-        let mut previous = 0;
-        let mut valid = 0;
-        let mut i = 1;
-        let mut e = (*l).first;
-        while !*retired::got_int_ptr() && i <= (*l).count && !e.is_null() {
-            if (*e).valid != 0 {
-                if files {
-                    if (*e).buffer > 0 && (*e).buffer != previous {
-                        valid += 1;
-                        previous = (*e).buffer
-                    }
-                } else {
-                    valid += 1
-                }
-            }
-            if valid == n {
-                break;
-            }
-            i += 1;
-            e = (*e).next;
-        }
-        if i <= (*l).count { i as usize } else { 1 }
+        let first = (*l).first.as_ref().map(EntryNode);
+        let interrupted = || *retired::got_int_ptr();
+        nth_valid_safe(first, (*l).count, n, files, &interrupted)
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Entries, positions, index outputs and interrupt state follow the original chain contract.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_first_buffer,first_buffer,(l:*mut List,number:i32,index:*mut i32)->*mut Entry);
-export!(reovim_qf_first_line,first_line,(e:*mut Entry,index:*mut i32)->*mut Entry);
-export!(reovim_qf_last_line,last_line,(e:*mut Entry,index:*mut i32)->*mut Entry);
-macro_rules! comparison {
-    ($name:ident,$inner:ident,$inclusive:expr) => {
-        /// # Safety
-        /// Entry and position pointers refer to live initialized Native records.
-        pub unsafe extern "C" fn $name(
-            e: *const Entry,
-            p: *const Position,
-            linewise: bool,
-        ) -> bool {
-            unsafe { $inner(e, p, linewise, $inclusive) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::{Payload, UNKNOWN, Value};
+    use core::ptr;
+
+    fn make_entry(buffer: i32, line: i32, column: i32, valid: i8) -> Entry {
+        Entry {
+            next: ptr::null_mut(),
+            previous: ptr::null_mut(),
+            line,
+            end_line: 0,
+            buffer,
+            column,
+            end_column: 0,
+            number: 0,
+            filename: ptr::null_mut(),
+            module: ptr::null_mut(),
+            pattern: ptr::null_mut(),
+            text: ptr::null_mut(),
+            visual: 0,
+            valid,
+            kind: 0,
+            cleared: 0,
+            user: Value {
+                kind: UNKNOWN,
+                lock: 0,
+                data: Payload { number: 0 },
+            },
         }
-    };
+    }
+
+    #[test]
+    fn adjacent_and_nth_valid_traverse_linked_entries() {
+        let mut e1 = make_entry(1, 5, 2, 1);
+        let mut e2 = make_entry(1, 10, 4, 0);
+        let mut e3 = make_entry(1, 10, 9, 1);
+        let mut e4 = make_entry(2, 3, 1, 1);
+        e1.next = &raw mut e2;
+        e2.previous = &raw mut e1;
+        e2.next = &raw mut e3;
+        e3.previous = &raw mut e2;
+        e3.next = &raw mut e4;
+        e4.previous = &raw mut e3;
+        assert_eq!(EntryNode(&e4).prev().map(EntryNode::line), Some(10));
+
+        let never = || false;
+        let first = Some(EntryNode(&e1));
+        let chain = EntryChain { first, count: 4 };
+
+        // Forward from (line=5, col=2) non-linewise finds e2 (index 2).
+        let pos = Position {
+            line: 5,
+            col: 2,
+            extra: 0,
+        };
+        assert_eq!(adjacent_safe(chain, 1, &pos, 1, 1, false, &never), 2);
+        // Forward from (line=5, col=2) linewise skips line 5 and lands on e2 (line 10, index 2).
+        assert_eq!(adjacent_safe(chain, 1, &pos, 1, 1, true, &never), 2);
+        // Backward from (line=10, col=9) linewise lands on e1 (line 5, index 1).
+        let pos_after = Position {
+            line: 10,
+            col: 9,
+            extra: 0,
+        };
+        assert_eq!(adjacent_safe(chain, 1, &pos_after, 1, -1, true, &never), 1);
+
+        // nth_valid: valid entries are e1 (idx 1), e3 (idx 3), e4 (idx 4).
+        assert_eq!(nth_valid_safe(first, 4, 2, false, &never), 3);
+        // nth_valid by file: buf 1 at idx 1, buf 2 at idx 4.
+        assert_eq!(nth_valid_safe(first, 4, 2, true, &never), 4);
+    }
 }
-comparison!(reovim_qf_after, after, false);
-comparison!(reovim_qf_before, before, false);
-comparison!(reovim_qf_on_after, after, true);
-comparison!(reovim_qf_on_before, before, true);
-export!(reovim_qf_find_after,find_after,(number:i32,p:*const Position,linewise:bool,e:*mut Entry,index:*mut i32)->*mut Entry);
-export!(reovim_qf_find_before,find_before,(number:i32,p:*const Position,linewise:bool,e:*mut Entry,index:*mut i32)->*mut Entry);
-export!(reovim_qf_closest,closest,(l:*mut List,number:i32,p:*const Position,direction:i32,linewise:bool,index:*mut i32)->*mut Entry);
-export!(reovim_qf_below,below,(e:*mut Entry,n:i32,linewise:bool,index:*mut i32)->());
-export!(reovim_qf_above,above,(e:*mut Entry,n:i32,linewise:bool,index:*mut i32)->());
-export!(reovim_qf_adjacent,adjacent,(l:*mut List,number:i32,p:*mut Position,n:i32,direction:i32,linewise:bool)->i32);
-export!(reovim_qf_nth_file_or_entry,nth_valid,(l:*mut List,n:usize,files:bool)->usize);

@@ -1,37 +1,93 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
 use super::{Entry, List, Stack, control, flow, retired};
+use crate::safe_facade::{DictMut, DictRef, TypvalKind, TypvalRef};
 use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
 use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-unsafe fn find(d: *const Dict, key: *const u8) -> *mut DictItem {
-    unsafe { value::reovim_tv_dict_find(d, key, -1) }
-}
-unsafe fn text(d: *const Dict, key: *const u8, save: bool) -> *mut u8 {
-    unsafe { value::reovim_tv_dict_get_string(d, key, save, retired::dict_number_buffer_ptr()) }
-}
-unsafe fn number(d: *const Dict, key: *const u8) -> i32 {
-    unsafe { value::reovim_tv_dict_get_number_def(d, key, 0) as i32 }
-}
-unsafe fn free(p: *mut u8) {
-    unsafe { crate::allocation::xfree(p.cast()) }
-}
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe {
-        if p.is_null() {
-            return ptr::null_mut();
-        }
-        let n = crate::text::length(p) + 1;
-        let q = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(p, q, n);
-        q
+
+/// Pure Safe Rust comparison checking whether `e` is closer than `other` to `(file, line, col)`.
+pub(crate) fn entry_is_closer(e: &Entry, other: &Entry, file: i32, line: i32, col: i32) -> bool {
+    if file == 0 {
+        return false;
     }
+    let a = e.buffer != 0 && e.buffer == file;
+    let b = other.buffer != 0 && other.buffer == file;
+    if !a && b {
+        return false;
+    } else if a && !b {
+        return true;
+    }
+    if line == 0 {
+        return false;
+    }
+    let distance = |n: i32, target: i32| {
+        if n == 0 {
+            i32::MAX
+        } else {
+            n.wrapping_sub(target).wrapping_abs()
+        }
+    };
+    let a = distance(e.line, line);
+    let b = distance(other.line, line);
+    if a > b {
+        return false;
+    } else if a < b {
+        return true;
+    }
+    if col == 0 {
+        return false;
+    }
+    distance(e.column, col) < distance(other.column, col)
 }
-unsafe fn list(s: *mut Stack, index: i32) -> *mut List {
-    unsafe { (*s).lists.add(index as usize) }
+
+/// Pure Safe Rust resolution of target list index for `setqflist(..., what)`.
+fn resolve_set_index(
+    current: i32,
+    count: i32,
+    what: DictRef<'_>,
+    action: i32,
+    new: &mut bool,
+    lookup_id: impl FnOnce(u32) -> i32,
+) -> i32 {
+    let mut index = current;
+    if let Some(v) = what.find("nr") {
+        if let Some(num) = v.as_number() {
+            if num != 0 {
+                index = (num as i32).wrapping_sub(1);
+            }
+            if (action == 32 || action == 97) && index == count {
+                *new = true;
+                index = if count <= 0 { 0 } else { count - 1 };
+            } else if index < 0 || index >= count {
+                return -1;
+            } else if action != 32 {
+                *new = false;
+            }
+        } else if v.is_dollar_string() {
+            if count > 0 {
+                index = count - 1;
+            } else if *new {
+                index = 0;
+            } else {
+                return -1;
+            }
+        } else {
+            return -1;
+        }
+    }
+    if !*new && let Some(v) = what.find("id") {
+        let Some(num) = v.as_number() else {
+            return -1;
+        };
+        return lookup_id(num as u32);
+    }
+    index
 }
-unsafe fn callback(l: *mut List, di: *mut DictItem) -> i32 {
+
+unsafe fn set_callback(l: *mut List, di: *mut DictItem) -> i32 {
+    // SAFETY: `l` and `di` are valid main-thread pointers; `cb` is initialized only when `cb_from_tv` returns true.
     unsafe {
         if retired::check_secure() {
             return 0;
@@ -42,33 +98,39 @@ unsafe fn callback(l: *mut List, di: *mut DictItem) -> i32 {
             cb.as_mut_ptr(),
             &raw const (*di).value,
         ) {
-            (*l).callback = cb.assume_init()
+            (*l).callback = cb.assume_init();
         }
         1
     }
 }
-unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bool) -> i32 {
+
+unsafe fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool) -> i32 {
+    // SAFETY: `l` and `d_ptr` are valid main-thread quickfix/dict pointers.
     unsafe {
         if first {
-            *retired::reovim_qf_buffer_error_seen.get() = false
+            *retired::reovim_qf_buffer_error_seen.get() = false;
         }
-        let filename = text(d, c"filename".as_ptr().cast(), true);
-        let module = text(d, c"module".as_ptr().cast(), true);
-        let mut buffer = number(d, c"bufnr".as_ptr().cast());
-        let line = number(d, c"lnum".as_ptr().cast());
-        let end = number(d, c"end_lnum".as_ptr().cast());
-        let col = number(d, c"col".as_ptr().cast());
-        let endcol = number(d, c"end_col".as_ptr().cast());
-        let visual = number(d, c"vcol".as_ptr().cast()) as i8;
-        let nr = number(d, c"nr".as_ptr().cast());
-        let kind = text(d, c"type".as_ptr().cast(), false);
-        let pattern = text(d, c"pattern".as_ptr().cast(), true);
-        let mut message = text(d, c"text".as_ptr().cast(), true);
+        let mut dict = DictMut::from_mut_ptr(d_ptr).expect("non-null entry dict");
+        let d = dict.as_ref();
+        let numbuf = retired::dict_number_buffer_ptr();
+        let filename = d.get_string_raw(c"filename", true, numbuf);
+        let module = d.get_string_raw(c"module", true, numbuf);
+        let mut buffer = d.get_number_def(c"bufnr", 0) as i32;
+        let line = d.get_number_def(c"lnum", 0) as i32;
+        let end = d.get_number_def(c"end_lnum", 0) as i32;
+        let col = d.get_number_def(c"col", 0) as i32;
+        let endcol = d.get_number_def(c"end_col", 0) as i32;
+        let visual = d.get_number_def(c"vcol", 0) as i8;
+        let nr = d.get_number_def(c"nr", 0) as i32;
+        let kind = d.get_string_raw(c"type", false, numbuf);
+        let pattern = d.get_string_raw(c"pattern", true, numbuf);
+        let mut message = d.get_string_raw(c"text", true, numbuf);
         if message.is_null() {
-            message = crate::allocation::xcalloc(1, 1).cast()
+            message = crate::allocation::xcalloc(1, 1).cast();
         }
         let mut user: Value = core::mem::zeroed();
-        value::reovim_tv_dict_get_tv(d, c"user_data".as_ptr().cast(), &mut user);
+        dict.get_tv_into(c"user_data", &mut user);
+        let d = dict.as_ref();
         let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
         if buffer != 0 && value::window::reovim_buflist_findnr(buffer).is_null() {
             if !*retired::reovim_qf_buffer_error_seen.get() {
@@ -78,8 +140,8 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
             valid = false;
             buffer = 0;
         }
-        if !find(d, c"valid".as_ptr().cast()).is_null() {
-            valid = value::reovim_tv_dict_get_bool(d, c"valid".as_ptr().cast(), 0) != 0
+        if d.contains("valid") {
+            valid = d.get_bool(c"valid", 0);
         }
         let result = flow::reovim_qf_add_entry(
             l,
@@ -99,58 +161,18 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
             &mut user,
             i8::from(valid),
         );
-        free(filename);
-        free(module);
-        free(pattern);
-        free(message);
+        crate::allocation::xfree(filename.cast());
+        crate::allocation::xfree(module.cast());
+        crate::allocation::xfree(pattern.cast());
+        crate::allocation::xfree(message.cast());
         value::clear_value(&mut user);
         if valid {
-            *valid_entry = true
+            *valid_entry = true;
         }
         result
     }
 }
-pub unsafe extern "C" fn closer(
-    e: *const Entry,
-    other: *const Entry,
-    file: i32,
-    line: i32,
-    col: i32,
-) -> bool {
-    unsafe {
-        if file == 0 {
-            return false;
-        }
-        let a = (*e).buffer != 0 && (*e).buffer == file;
-        let b = (*other).buffer != 0 && (*other).buffer == file;
-        if !a && b {
-            return false;
-        } else if a && !b {
-            return true;
-        }
-        if line == 0 {
-            return false;
-        }
-        let distance = |n: i32, target: i32| {
-            if n == 0 {
-                i32::MAX
-            } else {
-                n.wrapping_sub(target).wrapping_abs()
-            }
-        };
-        let a = distance((*e).line, line);
-        let b = distance((*other).line, line);
-        if a > b {
-            return false;
-        } else if a < b {
-            return true;
-        }
-        if col == 0 {
-            return false;
-        }
-        distance((*e).column, col) < distance((*other).column, col)
-    }
-}
+
 unsafe fn add_entries(
     s: *mut Stack,
     mut index: i32,
@@ -158,8 +180,9 @@ unsafe fn add_entries(
     title: *mut u8,
     action: i32,
 ) -> i32 {
+    // SAFETY: `s`, `items`, and `title` obey Neovim quickfix main-thread contracts.
     unsafe {
-        let mut l = list(s, index);
+        let mut l = (*s).lists.add(index as usize);
         let mut old_last = ptr::null_mut();
         let mut result = 1;
         let mut valid = false;
@@ -175,127 +198,86 @@ unsafe fn add_entries(
             first = true;
             super::reovim_qf_new_list(s, title);
             index = (*s).current;
-            l = list(s, index)
+            l = (*s).lists.add(index as usize);
         } else if action == 97 {
             if (*l).count <= 0 {
-                first = true
+                first = true;
             } else {
-                old_last = (*l).last
+                old_last = (*l).last;
             }
         } else if action == 114 || action == 117 {
             first = action == 114;
             nearest = action == 117;
             super::reovim_qf_free_items(l);
-            super::reovim_qf_title(l, title)
+            super::reovim_qf_title(l, title);
         }
         let mut select: *mut Entry = ptr::null_mut();
         let mut select_index = 0;
-        let mut item = if items.is_null() {
-            ptr::null_mut()
-        } else {
-            (*items).first
-        };
-        while !item.is_null() {
-            if (*item).value.kind == 5 && !(*item).value.data.dict.is_null() {
-                result = add_dict(
-                    l,
-                    (*item).value.data.dict,
-                    item == (*items).first,
-                    &mut valid,
-                );
-                if result == 0 {
-                    break;
-                }
-                let e = (*l).last;
-                if (first && select.is_null())
-                    || (nearest && (select.is_null() || closer(e, select, file, line, col)))
-                {
-                    select = e;
-                    select_index = (*l).count
+        if let Some(list_ref) = crate::safe_facade::ListRef::from_ptr(items) {
+            for (pos, tv) in list_ref.iter().enumerate() {
+                if let Some(d_ptr) = tv.as_dict_ptr() {
+                    result = add_dict(l, d_ptr, pos == 0, &mut valid);
+                    if result == 0 {
+                        break;
+                    }
+                    let e = (*l).last;
+                    if (first && select.is_null())
+                        || (nearest
+                            && (select.is_null()
+                                || entry_is_closer(&*e, &*select, file, line, col)))
+                    {
+                        select = e;
+                        select_index = (*l).count;
+                    }
                 }
             }
-            item = (*item).next;
         }
         if valid {
-            (*l).none_valid = false
+            (*l).none_valid = false;
         } else if (*l).index == 0 {
-            (*l).none_valid = true
+            (*l).none_valid = true;
         }
         if !select.is_null() {
             (*l).current = select;
-            (*l).index = select_index
+            (*l).index = select_index;
         }
         super::buffer::reovim_qf_buffer_update_native(s, old_last);
         result
     }
 }
-unsafe fn index(s: *const Stack, what: *const Dict, action: i32, new: *mut bool) -> i32 {
+
+unsafe fn set_title(s: *mut Stack, index: i32, what: DictRef<'_>, di: *const DictItem) -> i32 {
+    // SAFETY: `s` has valid list at `index`; `di` is a valid `DictItem*` in `what`.
     unsafe {
-        let mut index = (*s).current;
-        let di = find(what, c"nr".as_ptr().cast());
-        if !di.is_null() {
-            let v = &(*di).value;
-            if v.kind == 1 {
-                if v.data.number != 0 {
-                    index = (v.data.number as i32).wrapping_sub(1)
-                }
-                if (action == 32 || action == 97) && index == (*s).count {
-                    *new = true;
-                    index = if (*s).count <= 0 { 0 } else { (*s).count - 1 }
-                } else if index < 0 || index >= (*s).count {
-                    return -1;
-                } else if action != 32 {
-                    *new = false
-                }
-            // an empty string is stored as NULL
-            } else if v.kind == 2
-                && !v.data.string.is_null()
-                && *v.data.string == b'$'
-                && *v.data.string.add(1) == 0
-            {
-                if (*s).count > 0 {
-                    index = (*s).count - 1
-                } else if *new {
-                    index = 0
-                } else {
-                    return -1;
-                }
-            } else {
-                return -1;
-            }
-        }
-        if !*new {
-            let di = find(what, c"id".as_ptr().cast());
-            if !di.is_null() {
-                if (*di).value.kind != 1 {
-                    return -1;
-                }
-                return super::reovim_qf_id_index(s, (*di).value.data.number as u32);
-            }
-        }
-        index
-    }
-}
-unsafe fn title(s: *mut Stack, index: i32, what: *const Dict, di: *const DictItem) -> i32 {
-    unsafe {
-        let l = list(s, index);
-        if (*di).value.kind != 2 {
+        let l = (*s).lists.add(index as usize);
+        if TypvalRef::from_ref(&(*di).value).kind() != TypvalKind::String {
             return 0;
         }
-        free((*l).title);
-        (*l).title = text(what, c"title".as_ptr().cast(), true);
+        crate::allocation::xfree((*l).title.cast());
+        (*l).title = what.get_string_raw(c"title", true, retired::dict_number_buffer_ptr());
         if index == (*s).current {
-            super::buffer::reovim_qf_buffer_titles_native(s)
+            super::buffer::reovim_qf_buffer_titles_native(s);
         }
         1
     }
 }
-unsafe fn items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -> i32 {
+
+unsafe fn set_items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -> i32 {
+    // SAFETY: `s` has valid list at `index`; `di` is a valid `DictItem*`.
     unsafe {
-        if (*di).value.kind != 4 {
+        let tv = TypvalRef::from_ref(&(*di).value);
+        if tv.kind() != TypvalKind::List {
             return 0;
         }
-        let saved = duplicate((*list(s, index)).title);
+        let raw_title = (*(*s).lists.add(index as usize)).title;
+        let saved = if raw_title.is_null() {
+            ptr::null_mut()
+        } else {
+            let n = crate::text::length(raw_title) + 1;
+            let q: *mut u8 = crate::allocation::xmalloc(n).cast();
+            ptr::copy_nonoverlapping(raw_title, q, n);
+            q
+        };
         let result = add_entries(
             s,
             index,
@@ -303,31 +285,32 @@ unsafe fn items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -> i3
             saved,
             if action == 32 { 97 } else { action },
         );
-        free(saved);
+        crate::allocation::xfree(saved.cast());
         result
     }
 }
-unsafe fn lines(
+
+unsafe fn set_lines(
     s: *mut Stack,
     index: i32,
-    what: *const Dict,
+    what: DictRef<'_>,
     di: *mut DictItem,
     action: i32,
 ) -> i32 {
+    // SAFETY: `s` and `di` are valid main-thread pointers; `p_efm_ptr` is initialized.
     unsafe {
         let mut format = *retired::p_efm_ptr();
-        let efm = find(what, c"efm".as_ptr().cast());
-        if !efm.is_null() {
-            if (*efm).value.kind != 2 || (*efm).value.data.string.is_null() {
+        if let Some(efm) = what.find("efm") {
+            let Some(ptr) = efm.as_str_ptr() else {
                 return 0;
-            }
-            format = (*efm).value.data.string
+            };
+            format = ptr.cast_mut();
         }
-        if (*di).value.kind != 4 || (*di).value.data.list.is_null() {
+        if TypvalRef::from_ref(&(*di).value).as_list_ptr().is_none() {
             return 0;
         }
         if action == 114 || action == 117 {
-            super::reovim_qf_free_items(list(s, index))
+            super::reovim_qf_free_items((*s).lists.add(index as usize));
         }
         i32::from(
             control::reovim_qf_initialize(
@@ -346,7 +329,9 @@ unsafe fn lines(
         )
     }
 }
-unsafe fn context(l: *mut List, di: *mut DictItem) -> i32 {
+
+unsafe fn set_context(l: *mut List, di: *mut DictItem) -> i32 {
+    // SAFETY: `l` and `di` are valid main-thread pointers; `p` is zero-initialized `Value`.
     unsafe {
         value::reovim_tv_free((*l).context);
         let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
@@ -355,23 +340,19 @@ unsafe fn context(l: *mut List, di: *mut DictItem) -> i32 {
         1
     }
 }
-unsafe fn current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
+
+unsafe fn set_current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
+    // SAFETY: `s`, `l`, and `di` are valid main-thread pointers.
     unsafe {
-        let v = &(*di).value;
-        let mut index;
-        if v.kind == 2
-            && !v.data.string.is_null()
-            && *v.data.string == b'$'
-            && *v.data.string.add(1) == 0
-        {
-            index = (*l).count
+        let v = TypvalRef::from_ref(&(*di).value);
+        let mut index = if v.is_dollar_string() {
+            (*l).count
         } else {
-            let mut error = false;
-            index = value::reovim_tv_get_number_chk(v, &mut error) as i32;
-            if error {
+            let Some(num) = v.get_number_checked() else {
                 return 0;
-            }
-        }
+            };
+            num as i32
+        };
         if index < 1 {
             return 0;
         }
@@ -383,71 +364,127 @@ unsafe fn current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
         }
         (*l).current = p;
         (*l).index = index;
-        if (*list(s, (*s).current)).id == (*l).id {
+        if (*(*s).lists.add((*s).current as usize)).id == (*l).id {
             super::buffer::reovim_qf_buffer_position_native(s, old);
         }
         1
     }
 }
-unsafe fn properties(s: *mut Stack, what: *const Dict, action: i32, title_text: *mut u8) -> i32 {
+
+unsafe fn properties(
+    s: *mut Stack,
+    what_ptr: *const Dict,
+    action: i32,
+    title_text: *mut u8,
+) -> i32 {
+    // SAFETY: `s`, `what_ptr`, and `title_text` obey Neovim quickfix setter contracts.
     unsafe {
+        let what = DictRef::from_ptr(what_ptr).expect("non-null what dict");
         let mut new = action == 32 || (*s).count <= 0;
-        let mut idx = index(s, what, action, &mut new);
+        let mut idx = resolve_set_index((*s).current, (*s).count, what, action, &mut new, |id| {
+            super::reovim_qf_id_index(s, id)
+        });
         if idx == -1 {
             return 0;
         }
         if new {
             (*s).current = idx;
             super::reovim_qf_new_list(s, title_text);
-            idx = (*s).current
+            idx = (*s).current;
         }
-        let l = list(s, idx);
+        let l = (*s).lists.add(idx as usize);
         let mut result = 0;
         for (key, kind) in [
-            (c"title", 0),
-            (c"items", 1),
-            (c"lines", 2),
-            (c"context", 3),
-            (c"idx", 4),
-            (c"quickfixtextfunc", 5),
+            ("title", 0),
+            ("items", 1),
+            ("lines", 2),
+            ("context", 3),
+            ("idx", 4),
+            ("quickfixtextfunc", 5),
         ] {
-            let di = find(what, key.as_ptr().cast());
-            if di.is_null() {
+            let Some(di) = what.find_item_ptr(key) else {
                 continue;
-            }
+            };
             result = match kind {
-                0 => title(s, idx, what, di),
-                1 => items(s, idx, di, action),
-                2 => lines(s, idx, what, di, action),
-                3 => context(l, di),
-                4 => current(s, l, di),
-                _ => callback(l, di),
+                0 => set_title(s, idx, what, di),
+                1 => set_items(s, idx, di, action),
+                2 => set_lines(s, idx, what, di, action),
+                3 => set_context(l, di),
+                4 => set_current(s, l, di),
+                _ => set_callback(l, di),
             };
         }
         if new || result == 1 {
-            super::reovim_qf_changed(l)
+            super::reovim_qf_changed(l);
         }
         if new {
-            super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut())
+            super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());
         }
         result
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_set_callback,callback,(l:*mut List,di:*mut DictItem)->i32);
-export!(reovim_qf_add_dict,add_dict,(l:*mut List,d:*mut Dict,first:bool,valid:*mut bool)->i32);
-/// # Safety
-/// Entries are live; distances follow Native defined integer inputs.
-pub use self::closer as reovim_qf_closer;
-export!(reovim_qf_add_entries,add_entries,(s:*mut Stack,index:i32,items:*mut Values,title:*mut u8,action:i32)->i32);
-export!(reovim_qf_set_index,index,(s:*const Stack,what:*const Dict,action:i32,new:*mut bool)->i32);
-export!(reovim_qf_set_title,title,(s:*mut Stack,index:i32,what:*const Dict,di:*const DictItem)->i32);
-export!(reovim_qf_set_items,items,(s:*mut Stack,index:i32,di:*mut DictItem,action:i32)->i32);
-export!(reovim_qf_set_lines,lines,(s:*mut Stack,index:i32,what:*const Dict,di:*mut DictItem,action:i32)->i32);
-export!(reovim_qf_set_context,context,(l:*mut List,di:*mut DictItem)->i32);
-export!(reovim_qf_set_current,current,(s:*mut Stack,l:*mut List,di:*const DictItem)->i32);
-export!(reovim_qf_set_properties,properties,(s:*mut Stack,what:*const Dict,action:i32,title:*mut u8)->i32);
+
+macro_rules! export {
+    ($name:ident, $inner:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller obeys the Quickfix setter FFI contract.
+            unsafe { $inner($($arg),*) }
+        }
+    };
+}
+export!(reovim_qf_add_entries, add_entries, (s: *mut Stack, index: i32, items: *mut Values, title: *mut u8, action: i32) -> i32);
+export!(reovim_qf_set_properties, properties, (s: *mut Stack, what: *const Dict, action: i32, title: *mut u8) -> i32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::{Payload, UNKNOWN};
+
+    fn make_entry(buffer: i32, line: i32, column: i32) -> Entry {
+        Entry {
+            next: ptr::null_mut(),
+            previous: ptr::null_mut(),
+            line,
+            end_line: 0,
+            buffer,
+            column,
+            end_column: 0,
+            number: 0,
+            filename: ptr::null_mut(),
+            module: ptr::null_mut(),
+            pattern: ptr::null_mut(),
+            text: ptr::null_mut(),
+            visual: 0,
+            valid: 1,
+            kind: 0,
+            cleared: 0,
+            user: Value {
+                kind: UNKNOWN,
+                lock: 0,
+                data: Payload { number: 0 },
+            },
+        }
+    }
+
+    #[test]
+    fn entry_is_closer_prefers_matching_buffer_then_line_then_col() {
+        let a = make_entry(2, 10, 5);
+        let b = make_entry(3, 10, 5);
+        assert!(entry_is_closer(&a, &b, 2, 10, 5));
+        assert!(!entry_is_closer(&b, &a, 2, 10, 5));
+        assert!(!entry_is_closer(&a, &b, 0, 10, 5));
+
+        let c = make_entry(2, 12, 1);
+        let d = make_entry(2, 20, 1);
+        assert!(entry_is_closer(&c, &d, 2, 10, 1));
+        assert!(!entry_is_closer(&d, &c, 2, 10, 1));
+
+        let e1 = make_entry(2, 10, 6);
+        let e2 = make_entry(2, 10, 15);
+        assert!(entry_is_closer(&e1, &e2, 2, 10, 5));
+        assert!(!entry_is_closer(&e2, &e1, 2, 10, 5));
+        assert!(!entry_is_closer(&e1, &e2, 2, 10, 0));
+    }
+}

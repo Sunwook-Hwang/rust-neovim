@@ -18,6 +18,7 @@ pub mod os_win_pty;
 pub mod profile;
 pub mod profile_retired;
 pub mod quickfix;
+pub mod safe_facade;
 pub mod tag;
 
 /// Link-time downcall shims for `reovim-state` / `reovim-edit` callers (`upcalls_features.rs`).

@@ -202,14 +202,42 @@ unsafe fn level(window: *mut c_void, mut line: i32) -> i32 {
         count
     }
 }
-unsafe fn open_nested(fold: *mut Fold) {
-    unsafe {
-        let array = ptr::addr_of_mut!((*fold).nested);
-        for i in 0..(*array).len as usize {
-            let child = (*array).data.cast::<Fold>().add(i);
-            open_nested(child);
-            (*child).flags = OPEN;
+impl Fold {
+    #[inline]
+    fn children(&self) -> &[Fold] {
+        if self.nested.len <= 0 || self.nested.data.is_null() {
+            &[]
+        } else {
+            // SAFETY: A live `Fold`'s `nested` `GArray` exclusively owns `len` initialized `Fold` entries.
+            unsafe {
+                core::slice::from_raw_parts(
+                    self.nested.data.cast::<Fold>(),
+                    self.nested.len as usize,
+                )
+            }
         }
+    }
+
+    #[inline]
+    fn children_mut(&mut self) -> &mut [Fold] {
+        if self.nested.len <= 0 || self.nested.data.is_null() {
+            &mut []
+        } else {
+            // SAFETY: Exclusive `&mut self` grants exclusive mutable access to `self.nested`.
+            unsafe {
+                core::slice::from_raw_parts_mut(
+                    self.nested.data.cast::<Fold>(),
+                    self.nested.len as usize,
+                )
+            }
+        }
+    }
+}
+
+fn open_nested_safe(fold: &mut Fold) {
+    for child in fold.children_mut() {
+        open_nested_safe(child);
+        child.flags = OPEN;
     }
 }
 unsafe fn delete_tree(array: *mut GArray) {
@@ -258,32 +286,22 @@ unsafe fn delete_entry(array: *mut GArray, index: i32, recursive: bool) {
         }
     }
 }
-unsafe fn deepest(array: *const GArray) -> i32 {
-    unsafe {
-        let mut maximum = 0;
-        for i in 0..(*array).len as usize {
-            let fold = (*array).data.cast::<Fold>().add(i);
-            let depth = if (*fold).nested.len == 0 {
-                1
-            } else {
-                deepest(ptr::addr_of!((*fold).nested)) + 1
-            };
-            maximum = maximum.max(depth);
-        }
-        maximum
+fn deepest_safe(folds: &[Fold]) -> i32 {
+    let mut maximum = 0;
+    for fold in folds {
+        let depth = if fold.children().is_empty() {
+            1
+        } else {
+            deepest_safe(fold.children()) + 1
+        };
+        maximum = maximum.max(depth);
     }
+    maximum
 }
-unsafe fn small_maybe(array: *mut GArray) {
-    unsafe {
-        if (*array).len == 0 {
-            return;
-        }
-        // No callbacks or retained borrows; the array exclusively owns these folds.
-        for fold in
-            core::slice::from_raw_parts_mut((*array).data.cast::<Fold>(), (*array).len as usize)
-        {
-            fold.small = NONE;
-        }
+
+fn small_maybe_safe(folds: &mut [Fold]) {
+    for fold in folds {
+        fold.small = NONE;
     }
 }
 unsafe fn insert(array: *mut GArray, index: i32) {
@@ -480,26 +498,20 @@ unsafe fn merge(first: *mut Fold, array: *mut GArray, second: *mut Fold) {
         *host::changed() = true;
     }
 }
-unsafe fn close_recursive(array: *mut GArray, line: i32, level: i32) -> bool {
-    unsafe {
-        let mut changed = false;
-        for i in 0..(*array).len as usize {
-            let fold = (*array).data.cast::<Fold>().add(i);
-            if (*fold).flags == OPEN {
-                if level <= 0 && (line < (*fold).top || line >= (*fold).top + (*fold).len) {
-                    (*fold).flags = LEVEL;
-                    changed = true;
-                } else {
-                    changed |= close_recursive(
-                        ptr::addr_of_mut!((*fold).nested),
-                        line - (*fold).top,
-                        level - 1,
-                    );
-                }
+fn close_recursive_safe(folds: &mut [Fold], line: i32, level: i32) -> bool {
+    let mut changed = false;
+    for fold in folds {
+        if fold.flags == OPEN {
+            if level <= 0 && (line < fold.top || line >= fold.top + fold.len) {
+                fold.flags = LEVEL;
+                changed = true;
+            } else {
+                let rel = line - fold.top;
+                changed |= close_recursive_safe(fold.children_mut(), rel, level - 1);
             }
         }
-        changed
     }
+    changed
 }
 unsafe fn method(window: *mut c_void, index: usize, character: u8) -> bool {
     unsafe {
@@ -517,11 +529,11 @@ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 export!(reovim_fold_clone,(from:*mut GArray,to:*mut GArray)->(),{clone_tree(from,to)});
 export!(reovim_fold_find,(array:*const GArray,line:i32,result:*mut *mut Fold)->bool,{find(array,line,result)});
 export!(reovim_fold_level_window,(window:*mut c_void,line:i32)->i32,{level(window,line)});
-export!(reovim_fold_open_nested,(fold:*mut Fold)->(),{open_nested(fold)});
+export!(reovim_fold_open_nested,(fold:*mut Fold)->(),{open_nested_safe(&mut *fold)});
 export!(reovim_fold_delete_entry,(window:*mut c_void,array:*mut GArray,index:i32,recursive:bool)->(),{let _=window;delete_entry(array,index,recursive)});
 export!(reovim_fold_delete_tree,(buffer:*mut c_void,array:*mut GArray)->(),{let _=buffer;delete_tree(array)});
-export!(reovim_fold_deepest_tree,(array:*mut GArray)->i32,{deepest(array)});
-export!(reovim_fold_small_maybe,(array:*mut GArray)->(),{small_maybe(array)});
+export!(reovim_fold_deepest_tree,(array:*mut GArray)->i32,{let slice = if (*array).len <= 0 || (*array).data.is_null() { &[] } else { core::slice::from_raw_parts((*array).data.cast::<Fold>(), (*array).len as usize) }; deepest_safe(slice)});
+export!(reovim_fold_small_maybe,(array:*mut GArray)->(),{let slice = if (*array).len <= 0 || (*array).data.is_null() { &mut [] } else { core::slice::from_raw_parts_mut((*array).data.cast::<Fold>(), (*array).len as usize) }; small_maybe_safe(slice)});
 export!(reovim_fold_insert,(array:*mut GArray,index:i32)->(),{insert(array,index)});
 export!(reovim_fold_split,(buffer:*mut c_void,array:*mut GArray,index:i32,top:i32,bottom:i32)->(),{let _=buffer;split(array,index,top,bottom)});
 export!(reovim_fold_remove,(window:*mut c_void,array:*mut GArray,top:i32,bottom:i32)->(),{let _=window;remove(array,top,bottom)});
@@ -530,7 +542,7 @@ export!(reovim_fold_truncate,(window:*mut c_void,fold:*mut Fold,end:i32)->(),{le
 export!(reovim_fold_merge,(window:*mut c_void,first:*mut Fold,array:*mut GArray,second:*mut Fold)->(),{let _=window;merge(first,array,second)});
 export!(reovim_fold_adjust_tree,(window:*mut c_void,array:*mut GArray,line1:i32,line2:i32,amount:i32,after:i32)->(),{let _=window;adjust(array,line1,line2,amount,after)});
 export!(reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);if *host::state()&MODE_INSERT!=0&&amount==1&&line2==i32::MAX{line1-=1;}adjust(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast(),line1,line2,amount,after)});
-export!(reovim_fold_close_tree,(array:*mut GArray,line:i32,level:i32)->bool,{close_recursive(array,line,level)});
+export!(reovim_fold_close_tree,(array:*mut GArray,line:i32,level:i32)->bool,{let slice = if (*array).len <= 0 || (*array).data.is_null() { &mut [] } else { core::slice::from_raw_parts_mut((*array).data.cast::<Fold>(), (*array).len as usize) }; close_recursive_safe(slice,line,level)});
 export!(reovim_fold_copy_state,(from:*mut c_void,to:*mut c_void)->(),{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLD_MANUAL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLD_MANUAL);*reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLDINVALID)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLDINVALID);clone_tree(reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLDS).cast(),reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLDS).cast());});
 export!(reovim_fold_clear,(window:*mut c_void)->(),{delete_tree(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast());*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDINVALID)=false;});
 export!(reovim_fold_init,(window:*mut c_void)->(),{reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>().write(new_garray(mem::size_of::<Fold>() as i32,10))});
@@ -559,7 +571,7 @@ unsafe fn check_small(window: *mut c_void, fold: *mut Fold, offset: i32) {
         if (*fold).small != NONE {
             return;
         }
-        small_maybe(ptr::addr_of_mut!((*fold).nested));
+        small_maybe_safe((*fold).children_mut());
         if i64::from((*fold).len)
             > *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::FOLDMINLINES)
@@ -670,7 +682,7 @@ unsafe fn manual_window(
                     (*fold).flags = OPEN;
                     done |= 1;
                     if recursive {
-                        open_nested(fold);
+                        open_nested_safe(&mut *fold);
                     }
                 }
                 break;
@@ -711,8 +723,8 @@ control_export!(reovim_fold_check_small,(window:*mut c_void,fold:*mut Fold,offse
 control_export!(reovim_fold_check_closed,(window:*mut c_void,fold:*mut Fold,use_level:*mut bool,level:i32,maybe_small:*mut bool,offset:i32)->bool,{check_closed(window,fold,use_level,level,maybe_small,offset)});
 control_export!(reovim_fold_manual_window,(window:*mut c_void,line:i32,opening:bool,recursive:bool,done:*mut i32)->i32,{manual_window(window,line,opening,recursive,done)});
 control_export!(reovim_fold_new_level_window,(window:*mut c_void)->(),{check_update(window);if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLD_MANUAL){let array=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();for i in 0..(*array).len as usize{(*(*array).data.cast::<Fold>().add(i)).flags=LEVEL;}*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLD_MANUAL)=false;}retired::changed_window_setting(window);});
-control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,{check_update(window);deepest(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>())});
-control_export!(reovim_fold_check_close,()->(),{if **host::foldclose()!=0{let window=*host::current();check_update(window);if close_recursive(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast(),*field(window,retired::W_CURSOR),*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL) as i32){retired::changed_window_setting(window);}}});
+control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,{check_update(window);let ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();let slice = if ga.len <= 0 || ga.data.is_null() { &[] } else { core::slice::from_raw_parts(ga.data.cast::<Fold>(), ga.len as usize) };deepest_safe(slice)});
+control_export!(reovim_fold_check_close,()->(),{if **host::foldclose()!=0{let window=*host::current();check_update(window);let ga = &mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();let slice = if ga.len <= 0 || ga.data.is_null() { &mut [] } else { core::slice::from_raw_parts_mut(ga.data.cast::<Fold>(), ga.len as usize) };if close_recursive_safe(slice,*field(window,retired::W_CURSOR),*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL) as i32){retired::changed_window_setting(window);}}});
 control_export!(reovim_fold_level,(line:i32)->i32,{let window=*host::current();if *host::invalid_top()==0{check_update(window);}else if line==*host::previous_line()&&*host::previous_level()>=0{return *host::previous_level();}else if line>=*host::invalid_top()&&line<=*host::invalid_bottom(){return -1;}
 if reovim_fold_any(window)==0{0}else{level(window,line)}});
 
