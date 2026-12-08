@@ -2351,6 +2351,65 @@ fn lookup(table: &HashTable, key: &[u8]) -> *mut HashItem {
 fn is_empty_slot(item: &HashItem) -> bool {
     item.key.is_null() || item.key == crate::value::host::removed()
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarScope {
+    Buffer,
+    Window,
+    Tab,
+    Args,
+    Local,
+    Global,
+    Vim,
+    Script,
+}
+
+impl VarScope {
+    #[inline]
+    const fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            b'b' => Some(Self::Buffer),
+            b'w' => Some(Self::Window),
+            b't' => Some(Self::Tab),
+            b'a' => Some(Self::Args),
+            b'l' => Some(Self::Local),
+            b'g' => Some(Self::Global),
+            b'v' => Some(Self::Vim),
+            b's' => Some(Self::Script),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarNameParse<'a> {
+    Bare(&'a [u8]),
+    Scoped {
+        scope: Option<VarScope>,
+        varname_offset: usize,
+        invalid_suffix: bool,
+    },
+}
+
+fn parse_var_name(bytes: &[u8]) -> Option<VarNameParse<'_>> {
+    let &first = bytes.first()?;
+    if bytes.len() == 1 || bytes[1] != b':' {
+        if matches!(first, b':' | b'#') {
+            return None;
+        }
+        Some(VarNameParse::Bare(bytes))
+    } else {
+        let scope = VarScope::from_byte(first);
+        let suffix = &bytes[2..];
+        let invalid_suffix =
+            scope != Some(VarScope::Global) && suffix.iter().any(|&c| matches!(c, b':' | b'#'));
+        Some(VarNameParse::Scoped {
+            scope,
+            varname_offset: 2,
+            invalid_suffix,
+        })
+    }
+}
+
 evaluation!(find_var_ht_dict, reovim_find_var_ht_dict, (e, name: *const u8, len: usize, varname: *mut *const u8, dict: *mut *mut Dict) -> *mut HashTable, {
     // SAFETY: scope resolution borrows current C dictionaries; script setup may update the current SID.
     unsafe {
@@ -2358,46 +2417,61 @@ evaluation!(find_var_ht_dict, reovim_find_var_ht_dict, (e, name: *const u8, len:
         if len == 0 {
             return ptr::null_mut();
         }
-        if len == 1 || *name.add(1) != b':' {
-            if matches!(*name, b':' | b'#') {
-                return ptr::null_mut();
-            }
-            *varname = name;
-            let item = lookup(&*eval_host::compat_table(), core::slice::from_raw_parts(name, len));
-            if !is_empty_slot(&*item) {
-                return eval_host::compat_table();
-            }
-            *dict = eval_host::scope_dict(i32::from(b'l'));
-            if (*dict).is_null() {
-                *dict = eval_host::global_dict();
-            }
-        } else {
-            *varname = name.add(2);
-            if *name == b'g' {
-                *dict = eval_host::global_dict();
-            } else if len > 2
-                && core::slice::from_raw_parts(name.add(2), len - 2)
-                    .iter()
-                    .any(|&c| matches!(c, b':' | b'#'))
-            {
-                return ptr::null_mut();
-            }
-            match *name {
-                b'b' | b'w' | b't' | b'a' | b'l' => *dict = eval_host::scope_dict(i32::from(*name)),
-                b'v' => *dict = eval_host::vim_dict(),
-                b's' => {
-                    let sid = *eval_host::script_id();
-                    if (sid > 0 || sid == crate::value::expression::evaluator::vars::retired::SID_STR || sid == crate::value::expression::evaluator::vars::retired::SID_LUA)
-                        && sid <= *eval_host::script_count()
-                    {
-                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_resolve_context();
-                        if *eval_host::script_id() == crate::value::expression::evaluator::vars::retired::SID_STR || *eval_host::script_id() == crate::value::expression::evaluator::vars::retired::SID_LUA {
-                            crate::value::expression::evaluator::vars::retired::reovim_evaluator_new_script(eval_host::script_id());
-                        }
-                        *dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(*eval_host::script_id());
-                    }
+        let bytes = core::slice::from_raw_parts(name, len);
+        match parse_var_name(bytes) {
+            None => return ptr::null_mut(),
+            Some(VarNameParse::Bare(bare)) => {
+                *varname = name;
+                let item = lookup(&*eval_host::compat_table(), bare);
+                if !is_empty_slot(&*item) {
+                    return eval_host::compat_table();
                 }
-                _ => {}
+                *dict = eval_host::scope_dict(i32::from(b'l'));
+                if (*dict).is_null() {
+                    *dict = eval_host::global_dict();
+                }
+            }
+            Some(VarNameParse::Scoped {
+                scope,
+                varname_offset,
+                invalid_suffix,
+            }) => {
+                *varname = name.add(varname_offset);
+                if invalid_suffix {
+                    return ptr::null_mut();
+                }
+                match scope {
+                    Some(VarScope::Global) => *dict = eval_host::global_dict(),
+                    Some(
+                        VarScope::Buffer
+                        | VarScope::Window
+                        | VarScope::Tab
+                        | VarScope::Args
+                        | VarScope::Local,
+                    ) => {
+                        *dict = eval_host::scope_dict(i32::from(*name));
+                    }
+                    Some(VarScope::Vim) => *dict = eval_host::vim_dict(),
+                    Some(VarScope::Script) => {
+                        let sid = *eval_host::script_id();
+                        if (sid > 0
+                            || sid == crate::value::expression::evaluator::vars::retired::SID_STR
+                            || sid == crate::value::expression::evaluator::vars::retired::SID_LUA)
+                            && sid <= *eval_host::script_count()
+                        {
+                            crate::value::expression::evaluator::vars::retired::reovim_evaluator_resolve_context();
+                            if *eval_host::script_id()
+                                == crate::value::expression::evaluator::vars::retired::SID_STR
+                                || *eval_host::script_id()
+                                    == crate::value::expression::evaluator::vars::retired::SID_LUA
+                            {
+                                crate::value::expression::evaluator::vars::retired::reovim_evaluator_new_script(eval_host::script_id());
+                            }
+                            *dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(*eval_host::script_id());
+                        }
+                    }
+                    None => {}
+                }
             }
         }
         if (*dict).is_null() {
@@ -2411,32 +2485,36 @@ evaluation!(find_var_in_ht, reovim_find_var_in_ht, (e, table: *mut HashTable, sc
     // SAFETY: autoload invalidates old hash slots, so lookup is repeated after success.
     unsafe {
         if len == 0 {
-            return if matches!(scope, 115 | 103 | 118 | 98 | 119 | 116 | 108 | 97) {
-                match scope as u8 {
-                    b'b' => crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
+            return match VarScope::from_byte(scope as u8) {
+                Some(VarScope::Buffer) => {
+                    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
                         b.field_ptr(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
                             .cast::<DictItem>()
-                    }),
-                    b'w' => crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| {
+                    })
+                }
+                Some(VarScope::Window) => {
+                    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| {
                         w.field_ptr(reovim_state::typed_refs::win::WINVAR)
                             .cast::<DictItem>()
-                    }),
-                    b't' => crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| {
+                    })
+                }
+                Some(VarScope::Tab) => {
+                    crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| {
                         t.field_ptr(reovim_state::typed_refs::tab::WINVAR)
                             .cast::<DictItem>()
-                    }),
-                    b'g' => vars::retired::var_runtime_host::global_scope(),
-                    b'v' => vars::retired::var_runtime_host::vim_scope(),
-                    b'a' => userfunc::reovim_user_get_funccal_args_var(),
-                    b'l' => userfunc::reovim_user_get_funccal_local_var(),
-                    b's' => vars::retired::reovim_evaluator_script_dict(*eval_host::script_id())
+                    })
+                }
+                Some(VarScope::Global) => vars::retired::var_runtime_host::global_scope(),
+                Some(VarScope::Vim) => vars::retired::var_runtime_host::vim_scope(),
+                Some(VarScope::Args) => userfunc::reovim_user_get_funccal_args_var(),
+                Some(VarScope::Local) => userfunc::reovim_user_get_funccal_local_var(),
+                Some(VarScope::Script) => {
+                    vars::retired::reovim_evaluator_script_dict(*eval_host::script_id())
                         .byte_sub(offset_of!(vars::ScriptVars, dict))
                         .byte_add(offset_of!(vars::ScriptVars, item))
-                        .cast::<DictItem>(),
-                    _ => std::process::abort(),
+                        .cast::<DictItem>()
                 }
-            } else {
-                ptr::null_mut()
+                None => ptr::null_mut(),
             };
         }
         let key_bytes = core::slice::from_raw_parts(name, len);
@@ -2796,6 +2874,24 @@ evaluation!(restore_vimvar, reovim_restore_vimvar, (e, index: i32, saved: *const
         }
     }
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VVarSideEffect {
+    SearchForward(i32),
+    HlSearch { no_hlsearch: bool },
+    None,
+}
+
+#[inline]
+fn classify_vvar_side_effect(name: &[u8], number: i64) -> VVarSideEffect {
+    match name {
+        b"searchforward" => VVarSideEffect::SearchForward(if number != 0 { 47 } else { 63 }),
+        b"hlsearch" => VVarSideEffect::HlSearch {
+            no_hlsearch: number == 0,
+        },
+        _ => VVarSideEffect::None,
+    }
+}
+
 evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool, {
     // SAFETY: callback notifications retain old values; diagnostics may reentrantly replace v:errmsg.
     unsafe {
@@ -2823,13 +2919,18 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: 
                     (*tv).data.string = ptr::null_mut();
                 }
             } else {
-                (*target).data.number = safe_tv::get_number(&*tv);
+                let num = safe_tv::get_number(&*tv);
+                (*target).data.number = num;
                 let bytes = CStr::from_ptr(name.cast()).to_bytes();
-                if bytes == b"searchforward" {
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_search_direction(if (*target).data.number != 0 { 47 } else { 63 });
-                } else if bytes == b"hlsearch" {
-                    reovim_base::editor_globals::set_no_hlsearch((*target).data.number == 0);
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_redraw_some();
+                match classify_vvar_side_effect(bytes, num) {
+                    VVarSideEffect::SearchForward(dir) => {
+                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_search_direction(dir);
+                    }
+                    VVarSideEffect::HlSearch { no_hlsearch } => {
+                        reovim_base::editor_globals::set_no_hlsearch(no_hlsearch);
+                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_redraw_some();
+                    }
+                    VVarSideEffect::None => {}
                 }
             }
             if watched {
@@ -3516,7 +3617,72 @@ evaluation!(get_list_line, reovim_get_list_line, (_e, _character: i32, cookie: *
         s.map_or(ptr::null_mut(), |c| duplicate_bytes(c.to_bytes()))
     }
 });
-use crate::value::expression::text::reovim_rem_backslash as evaluator_escape_remove;
+#[inline]
+fn escape_mask_bytes(esc: &[u8]) -> [u64; 4] {
+    let mut mask = [0u64; 4];
+    for i in 0..esc.len() {
+        let b = esc[i];
+        let c = if b < 128 {
+            Some(b)
+        } else if matches!(b, 0xc2 | 0xc3) && i + 1 < esc.len() && esc[i + 1] & 0xc0 == 0x80 {
+            Some(((b & 3) << 6) | (esc[i + 1] & 63))
+        } else {
+            None
+        };
+        if let Some(c) = c {
+            mask[usize::from(c) >> 6] |= 1u64 << (c & 63);
+        }
+    }
+    mask
+}
+
+#[inline]
+const fn mask_contains(mask: &[u64; 4], b: u8) -> bool {
+    mask[(b as usize) >> 6] & (1u64 << (b & 63)) != 0
+}
+
+#[inline]
+fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
+    reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |a, b, state| {
+        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
+    })
+    .max(1)
+}
+
+fn escape_bytes_with(src: &[u8], escapes: &[u8], arabic: bool) -> Vec<u8> {
+    let mask = escape_mask_bytes(escapes);
+    if mask == [0; 4] {
+        return src.to_vec();
+    }
+    let mut out = Vec::with_capacity(src.len());
+    if mask[2] | mask[3] == 0 {
+        let mut run = 0usize;
+        for pos in 0..src.len() {
+            let b = src[pos];
+            let selected = b < 128
+                && mask_contains(&mask, b)
+                && (src.get(pos + 1).copied().unwrap_or(0) < 128
+                    || cluster_len_bytes(&src[pos..], arabic) == 1);
+            if selected {
+                out.extend_from_slice(&src[run..pos]);
+                out.push(b'\\');
+                run = pos;
+            }
+        }
+        out.extend_from_slice(&src[run..]);
+        return out;
+    }
+    let mut pos = 0usize;
+    while pos < src.len() {
+        let n = cluster_len_bytes(&src[pos..], arabic);
+        if n == 1 && mask_contains(&mask, src[pos]) {
+            out.push(b'\\');
+        }
+        out.extend_from_slice(&src[pos..pos + n]);
+        pos += n;
+    }
+    out
+}
 
 pub fn reovim_f_char2nr(args: &mut [Value], ret: &mut Value) {
     if let Some(arg1) = args.get(1)
@@ -3542,20 +3708,12 @@ pub(crate) fn reovim_f_escape(args: &mut [Value], ret: &mut Value) {
         .get(1)
         .and_then(|v| safe_tv::get_string_buf(v, &mut second))
         .unwrap_or(c"");
-    // SAFETY: `s` and `escapes` are valid NUL-terminated CStrs; returned buffer is owned by `ret`.
-    let out = unsafe {
-        crate::text_unicode::reovim_text_escape(
-            s.as_ptr().cast(),
-            escapes.as_ptr().cast(),
-            92,
-            false,
-            evaluator_escape_remove,
-            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-            crate::value::expression::evaluator::retired::hosts::xmalloc,
-        )
-    };
-    ValueMut::from_value(ret).set_owned_string(out);
+    let out = escape_bytes_with(
+        s.to_bytes(),
+        escapes.to_bytes(),
+        crate::value::mbyte::arabic_shaping(),
+    );
+    ValueMut::from_value(ret).set_bytes(&out);
 }
 
 pub(crate) fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
@@ -4309,6 +4467,44 @@ evaluation!(do_lock_var, reovim_do_lock_var, (e, value: *mut LValue, _name_end: 
     }
 });
 pub use crate::value::abi_types::{NativeString, OptionData, OptionValue};
+#[inline]
+const fn coerce_optval_bool(n: i64) -> i32 {
+    if n == 0 {
+        0
+    } else if n >= 1 {
+        1
+    } else {
+        -1
+    }
+}
+
+#[inline]
+fn optval_bool_to_value(boolean: i32, numeric_bool: bool) -> Value {
+    if numeric_bool {
+        Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload {
+                number: i64::from(boolean),
+            },
+        }
+    } else if boolean != -1 {
+        Value {
+            kind: BOOL,
+            lock: 0,
+            data: Payload {
+                small: i32::from(boolean == 1),
+            },
+        }
+    } else {
+        Value {
+            kind: SPECIAL,
+            lock: 0,
+            data: Payload { number: 0 },
+        }
+    }
+}
+
 evaluation!(tv_to_optval, reovim_tv_to_optval, (e, tv: *mut Value, index: i32, option: *const u8, error: *mut bool) -> OptionValue, {
     // SAFETY: active option union member follows queried native type; borrowed strings are copied for ownership.
     unsafe {
@@ -4383,13 +4579,7 @@ evaluation!(tv_to_optval, reovim_tv_to_optval, (e, tv: *mut Value, index: i32, o
                 OptionValue {
                     kind: 0,
                     data: OptionData {
-                        boolean: if n == 0 {
-                            0
-                        } else if n >= 1 {
-                            1
-                        } else {
-                            -1
-                        },
+                        boolean: coerce_optval_bool(n),
                     },
                 }
             };
@@ -4427,33 +4617,29 @@ evaluation!(tv_to_optval, reovim_tv_to_optval, (e, tv: *mut Value, index: i32, o
 evaluation!(optval_as_tv, reovim_optval_as_tv, (_e, value: OptionValue, numeric_bool: bool) -> Value, {
     // SAFETY: native option tag selects exactly one initialized union member.
     unsafe {
-        let mut ret = Value {
-            kind: SPECIAL,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
         match value.kind {
-            -1 => {}
-            0 => {
-                if numeric_bool {
-                    ret.kind = NUMBER;
-                    ret.data.number = i64::from(value.data.boolean);
-                } else if value.data.boolean != -1 {
-                    ret.kind = BOOL;
-                    ret.data.small = i32::from(value.data.boolean == 1);
-                }
-            }
-            1 => {
-                ret.kind = NUMBER;
-                ret.data.number = value.data.number;
-            }
-            2 => {
-                ret.kind = STRING;
-                ret.data.string = value.data.string.data;
-            }
+            -1 => Value {
+                kind: SPECIAL,
+                lock: 0,
+                data: Payload { number: 0 },
+            },
+            0 => optval_bool_to_value(value.data.boolean, numeric_bool),
+            1 => Value {
+                kind: NUMBER,
+                lock: 0,
+                data: Payload {
+                    number: value.data.number,
+                },
+            },
+            2 => Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload {
+                    string: value.data.string.data,
+                },
+            },
             _ => unreachable!(),
         }
-        ret
     }
 });
 fn set_option_from_tv(e: &EvaluatorFrame, name: &CStr, tv: &mut Value) {
@@ -4638,15 +4824,37 @@ evaluation!(setwinvar, reovim_setwinvar, (e, args: *mut Value, offset: i32) -> (
         }
     }
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScopedContainerKind {
+    Buffer,
+    Window,
+    Tab,
+}
+
+impl ScopedContainerKind {
+    #[inline]
+    const fn from_scope(scope: i32) -> Self {
+        match scope as u8 {
+            b'b' => Self::Buffer,
+            b'w' => Self::Window,
+            _ => Self::Tab,
+        }
+    }
+}
+
 evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Value, default: *mut Value, scope: i32, tab: *mut c_void, win: *mut c_void, buffer: *mut c_void) -> (), {
     // SAFETY: optional context switching brackets all lookups and restores even when a lookup fails.
     unsafe {
+        let kind = ScopedContainerKind::from_scope(scope);
         let mut done = false;
-        let change_buffer = !buffer.is_null() && scope == 98;
+        let change_buffer = !buffer.is_null() && kind == ScopedContainerKind::Buffer;
         let _emsg_off = EmsgOffGuard::enter();
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        if !name.is_null() && !tab.is_null() && !win.is_null() && (scope != 98 || !buffer.is_null())
+        if !name.is_null()
+            && !tab.is_null()
+            && !win.is_null()
+            && (kind != ScopedContainerKind::Buffer || !buffer.is_null())
         {
             let curtab =
                 crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
@@ -4655,13 +4863,15 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
             let switch = (tab != curtab || win != curwin) && !change_buffer;
             let mut saved = WindowSwitch::default();
             if !switch || crate::value::window::reovim_switch_win(ptr::addr_of_mut!(saved).cast(), win, tab, true) != 0 {
-                if *name == b'&' && scope != 116 {
+                if *name == b'&' && kind != ScopedContainerKind::Tab {
                     let original = *eval_host::current_buffer();
                     if change_buffer {
                         *eval_host::current_buffer() = buffer;
                     }
                     if *name.add(1) == 0 {
-                        let dict = crate::options::reovim_get_winbuf_options(i32::from(scope == 98));
+                        let dict = crate::options::reovim_get_winbuf_options(i32::from(
+                            kind == ScopedContainerKind::Buffer,
+                        ));
                         if !dict.is_null() {
                             (*ret).kind = DICT;
                             (*ret).data.dict = dict;
@@ -4676,38 +4886,48 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
                     }
                     *eval_host::current_buffer() = original;
                 } else {
-                    let target = if scope == 98 {
-                        buffer
-                    } else if scope == 119 {
-                        win
-                    } else {
-                        tab
+                    let target = match kind {
+                        ScopedContainerKind::Buffer => buffer,
+                        ScopedContainerKind::Window => win,
+                        ScopedContainerKind::Tab => tab,
                     };
                     if *name == 0 {
-                        let item = match scope as u8 {
-                            b'b' => reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
-                                .field(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
-                                .cast::<DictItem>(),
-                            b'w' => reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                                .field(reovim_state::typed_refs::win::WINVAR)
-                                .cast::<DictItem>(),
-                            _ => reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
-                                .field(reovim_state::typed_refs::tab::WINVAR)
-                                .cast::<DictItem>(),
+                        let item = match kind {
+                            ScopedContainerKind::Buffer => {
+                                reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
+                                    .field(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
+                                    .cast::<DictItem>()
+                            }
+                            ScopedContainerKind::Window => {
+                                reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                                    .field(reovim_state::typed_refs::win::WINVAR)
+                                    .cast::<DictItem>()
+                            }
+                            ScopedContainerKind::Tab => {
+                                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
+                                    .field(reovim_state::typed_refs::tab::WINVAR)
+                                    .cast::<DictItem>()
+                            }
                         };
                         safe_tv::copy_temporary(&(*item).value, &mut *ret);
                         done = true;
                     } else {
-                        let dict = match scope as u8 {
-                            b'b' => reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
-                                .read(reovim_state::typed_refs::buf::VARS)
-                                .cast::<Dict>(),
-                            b'w' => reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                                .read(reovim_state::typed_refs::win::VARS)
-                                .cast::<Dict>(),
-                            _ => reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
-                                .read(reovim_state::typed_refs::tab::VARS)
-                                .cast::<Dict>(),
+                        let dict = match kind {
+                            ScopedContainerKind::Buffer => {
+                                reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
+                                    .read(reovim_state::typed_refs::buf::VARS)
+                                    .cast::<Dict>()
+                            }
+                            ScopedContainerKind::Window => {
+                                reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                                    .read(reovim_state::typed_refs::win::VARS)
+                                    .cast::<Dict>()
+                            }
+                            ScopedContainerKind::Tab => {
+                                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
+                                    .read(reovim_state::typed_refs::tab::VARS)
+                                    .cast::<Dict>()
+                            }
                         };
                         let item = find_var_in_ht(
                             e,
@@ -6729,5 +6949,95 @@ mod plain_name_tests {
             Some(PartialQuery::Arity)
         );
         assert_eq!(PartialQuery::from_bytes(b"other"), None);
+    }
+
+    #[test]
+    fn safe_escape_var_scope_vvar_and_optval_helpers() {
+        use super::{
+            BOOL, NUMBER, SPECIAL, ScopedContainerKind, VVarSideEffect, VarNameParse, VarScope,
+            classify_vvar_side_effect, coerce_optval_bool, escape_bytes_with, optval_bool_to_value,
+            parse_var_name,
+        };
+
+        assert_eq!(escape_bytes_with(b"hello", b"", false), b"hello");
+        assert_eq!(escape_bytes_with(b"a\\b c", b"\\ ", false), b"a\\\\b\\ c");
+        assert_eq!(
+            escape_bytes_with("e\u{0301}!".as_bytes(), b"e!", false),
+            "e\u{0301}\\!".as_bytes()
+        );
+        assert_eq!(
+            escape_bytes_with(b"\xe9!", "\u{00e9}".as_bytes(), false),
+            b"\\\xe9!"
+        );
+        assert_eq!(
+            escape_bytes_with("\u{00e9}!".as_bytes(), "\u{00e9}".as_bytes(), false),
+            "\u{00e9}!".as_bytes()
+        );
+
+        assert_eq!(parse_var_name(b"foo"), Some(VarNameParse::Bare(b"foo")));
+        assert_eq!(parse_var_name(b":foo"), None);
+        assert_eq!(parse_var_name(b"#foo"), None);
+        assert_eq!(
+            parse_var_name(b"g:auto#fn"),
+            Some(VarNameParse::Scoped {
+                scope: Some(VarScope::Global),
+                varname_offset: 2,
+                invalid_suffix: false,
+            })
+        );
+        assert_eq!(
+            parse_var_name(b"b:auto#fn"),
+            Some(VarNameParse::Scoped {
+                scope: Some(VarScope::Buffer),
+                varname_offset: 2,
+                invalid_suffix: true,
+            })
+        );
+        assert_eq!(VarScope::from_byte(b's'), Some(VarScope::Script));
+        assert_eq!(VarScope::from_byte(b'x'), None);
+
+        assert_eq!(
+            classify_vvar_side_effect(b"searchforward", 1),
+            VVarSideEffect::SearchForward(47)
+        );
+        assert_eq!(
+            classify_vvar_side_effect(b"searchforward", 0),
+            VVarSideEffect::SearchForward(63)
+        );
+        assert_eq!(
+            classify_vvar_side_effect(b"hlsearch", 0),
+            VVarSideEffect::HlSearch { no_hlsearch: true }
+        );
+        assert_eq!(
+            classify_vvar_side_effect(b"errmsg", 1),
+            VVarSideEffect::None
+        );
+
+        assert_eq!(coerce_optval_bool(0), 0);
+        assert_eq!(coerce_optval_bool(42), 1);
+        assert_eq!(coerce_optval_bool(-1), -1);
+
+        let num_bool = optval_bool_to_value(-1, true);
+        assert_eq!(num_bool.kind, NUMBER);
+        assert_eq!(crate::value::expression::safe_tv::get_number(&num_bool), -1);
+
+        let unset_bool = optval_bool_to_value(-1, false);
+        assert_eq!(unset_bool.kind, SPECIAL);
+
+        let true_bool = optval_bool_to_value(1, false);
+        assert_eq!(true_bool.kind, BOOL);
+
+        assert_eq!(
+            ScopedContainerKind::from_scope(i32::from(b'b')),
+            ScopedContainerKind::Buffer
+        );
+        assert_eq!(
+            ScopedContainerKind::from_scope(i32::from(b'w')),
+            ScopedContainerKind::Window
+        );
+        assert_eq!(
+            ScopedContainerKind::from_scope(i32::from(b't')),
+            ScopedContainerKind::Tab
+        );
     }
 }
