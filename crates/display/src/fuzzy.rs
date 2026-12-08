@@ -185,19 +185,34 @@ fn decode_fuzzy_char(bytes: &[u8]) -> Option<(usize, i32)> {
     }
 }
 
-/// Returns `true` if every character in `needle` appears in `haystack` in order,
-/// matching either exact codepoint or `to_upper(needle_char)`.
-pub fn has_match_with(needle: &[u8], haystack: &[u8], to_upper: impl Fn(i32) -> i32) -> bool {
+/// Decodes the base codepoint of the next grapheme cluster and returns `(base_codepoint, rest)`.
+/// Shared by `has_match_with`, `prepare_match_state`, and word scanning so grapheme boundaries
+/// (combining marks, ZWJ sequences, Arabic shaping) are always interpreted identically.
+#[inline]
+fn next_cluster_char(bytes: &[u8], arabic: bool) -> Option<(i32, &[u8])> {
+    let (_, ch) = decode_fuzzy_char(bytes)?;
+    let step = cluster_len(bytes, arabic);
+    Some((ch, &bytes[step..]))
+}
+
+/// Returns `true` if every grapheme cluster base codepoint in `needle` appears in `haystack`
+/// in order, matching either exact codepoint or `to_upper(needle_char)`.
+pub fn has_match_with(
+    needle: &[u8],
+    haystack: &[u8],
+    arabic: bool,
+    to_upper: impl Fn(i32) -> i32,
+) -> bool {
     if needle.is_empty() {
         return false;
     }
     let mut n = needle;
     let mut h = haystack;
-    while let Some((n_len, character)) = decode_fuzzy_char(n) {
+    while let Some((character, n_rest)) = next_cluster_char(n, arabic) {
         let mut found = false;
         let mut uppercase = None;
-        while let Some((h_len, current)) = decode_fuzzy_char(h) {
-            h = &h[h_len..];
+        while let Some((current, h_rest)) = next_cluster_char(h, arabic) {
+            h = h_rest;
             if character == current
                 || *uppercase.get_or_insert_with(|| to_upper(character)) == current
             {
@@ -208,7 +223,7 @@ pub fn has_match_with(needle: &[u8], haystack: &[u8], to_upper: impl Fn(i32) -> 
         if !found {
             return false;
         }
-        n = &n[n_len..];
+        n = n_rest;
     }
     true
 }
@@ -255,14 +270,13 @@ fn prepare_match_state(
     if !cached {
         let mut i = 0;
         let mut rest = needle;
-        while let Some((_, character)) = decode_fuzzy_char(rest) {
+        while let Some((character, next)) = next_cluster_char(rest, arabic) {
             if i >= MAX {
                 break;
             }
             state.lower_needle[i] = env.to_lower(character);
             i += 1;
-            let step = cluster_len(rest, arabic);
-            rest = &rest[step..];
+            rest = next;
         }
         state.needle_length = i as i32;
         if let Some(flags) = cache_key {
@@ -282,15 +296,14 @@ fn prepare_match_state(
     let mut i = 0;
     let mut rest = haystack;
     let mut previous = b'/' as i32;
-    while let Some((_, character)) = decode_fuzzy_char(rest) {
+    while let Some((character, next)) = next_cluster_char(rest, arabic) {
         if i >= MAX {
             break;
         }
         state.lower_haystack[i] = env.to_lower(character);
         state.bonus[i] = compute_bonus_codepoint_with(previous, character, env);
         previous = character;
-        let step = cluster_len(rest, arabic);
-        rest = &rest[step..];
+        rest = next;
         i += 1;
     }
     state.haystack_length = i as i32;
@@ -588,7 +601,7 @@ fn fuzzy_match_bytes(
         if word_length > MAX || matched + word_length > maximum_matches {
             return (false, i32::MIN, 0);
         }
-        let current = if has_match_with(word, text, |c| env.to_upper(c)) {
+        let current = if has_match_with(word, text, arabic, |c| env.to_upper(c)) {
             let pos_slice = matches
                 .as_deref_mut()
                 .map(|m| &mut m[matched..matched + word_length]);
@@ -1385,16 +1398,113 @@ mod tests {
                 .and_then(|ch| ch.to_uppercase().next())
                 .map_or(c, |ch| ch as i32)
         };
-        assert!(!super::has_match_with(b"", b"abc", to_upper));
-        assert!(super::has_match_with(b"fb", b"FooBar", to_upper));
-        assert!(super::has_match_with(b"FB", b"FooBar", to_upper));
-        assert!(!super::has_match_with(b"FB", b"foobar", to_upper));
-        assert!(!super::has_match_with(b"bf", b"FooBar", to_upper));
+        assert!(!super::has_match_with(b"", b"abc", false, to_upper));
+        assert!(super::has_match_with(b"fb", b"FooBar", false, to_upper));
+        assert!(super::has_match_with(b"FB", b"FooBar", false, to_upper));
+        assert!(!super::has_match_with(b"FB", b"foobar", false, to_upper));
+        assert!(!super::has_match_with(b"bf", b"FooBar", false, to_upper));
         assert!(super::has_match_with(
             "한글".as_bytes(),
             "a한b글c".as_bytes(),
+            false,
             to_upper
         ));
+        // Bug #45: grapheme-cluster consistency for combining marks and ZWJ sequences.
+        assert!(!super::has_match_with(
+            "\u{0301}".as_bytes(),
+            "a\u{0301}b".as_bytes(),
+            false,
+            to_upper
+        ));
+        assert!(super::has_match_with(
+            "\u{0301}".as_bytes(),
+            "\u{0301}b".as_bytes(),
+            false,
+            to_upper
+        ));
+        assert!(super::has_match_with(
+            "a\u{0301}".as_bytes(),
+            "ab".as_bytes(),
+            false,
+            to_upper
+        ));
+        assert!(super::has_match_with(
+            "a\u{0302}b".as_bytes(),
+            "a\u{0301}b".as_bytes(),
+            false,
+            to_upper
+        ));
+        assert!(!super::has_match_with(
+            "\u{0300}".as_bytes(),
+            "a\u{0301}\u{0300}b".as_bytes(),
+            false,
+            to_upper
+        ));
+        assert!(!super::has_match_with(
+            "👩".as_bytes(),
+            "a👨\u{200d}👩b".as_bytes(),
+            false,
+            to_upper
+        ));
+    }
+
+    #[test]
+    fn fuzzy_match_bytes_combining_marks_and_zwj_bug45() {
+        let env = TestFuzzyEnv;
+        let mut pos = [0u32; 8];
+        // Bug #45: combining mark alone must not match base+combining or leak i32::MIN+1
+        let (ok, score, count) = fuzzy_match_bytes(
+            "a\u{0301}b".as_bytes(),
+            "\u{0301}".as_bytes(),
+            false,
+            Some(&mut pos),
+            8,
+            &env,
+        );
+        assert!(!ok);
+        assert_eq!(score, i32::MIN);
+        assert_eq!(count, 0);
+
+        // Leading standalone combining mark matches at cluster 0
+        let (ok, score, count) = fuzzy_match_bytes(
+            "\u{0301}b".as_bytes(),
+            "\u{0301}".as_bytes(),
+            false,
+            Some(&mut pos),
+            8,
+            &env,
+        );
+        assert!(ok);
+        assert_eq!(count, 1);
+        assert_eq!(pos[0], 0);
+        assert!(score > i32::MIN + 1);
+
+        // Combining mark in needle matches plain base in haystack
+        let (ok, _, count) = fuzzy_match_bytes(
+            b"ab",
+            "a\u{0301}".as_bytes(),
+            false,
+            Some(&mut pos),
+            8,
+            &env,
+        );
+        assert!(ok);
+        assert_eq!(count, 1);
+        assert_eq!(pos[0], 0);
+
+        // Different combining marks on same base match as full exact-length match
+        let (ok, score, count) = fuzzy_match_bytes(
+            "a\u{0301}b".as_bytes(),
+            "a\u{0302}b".as_bytes(),
+            false,
+            Some(&mut pos),
+            8,
+            &env,
+        );
+        assert!(ok);
+        assert_eq!(score, i32::MAX);
+        assert_eq!(count, 2);
+        assert_eq!(&pos[..2], &[0, 1]);
     }
 
     struct TestFuzzyEnv;
