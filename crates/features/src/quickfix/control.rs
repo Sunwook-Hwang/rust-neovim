@@ -33,12 +33,11 @@ pub unsafe extern "C" fn reovim_qf_initialize(
 ) -> i32 {
     unsafe {
         let mut state = State::new();
-        let mut fields: Fields = core::mem::zeroed();
+        let mut fields = Fields::new();
         let mut old = ptr::null_mut();
         let mut result = -1;
         crate::allocation::xfree((*retired::qf_last_bufname.get()).cast());
         *retired::qf_last_bufname.get() = ptr::null_mut();
-        parser::reovim_qf_fields_alloc(&mut fields);
         if state.setup(encoding, file, value, buffer, first, last) != 0 {
             let list;
             let adding;
@@ -61,28 +60,24 @@ pub unsafe extern "C" fn reovim_qf_initialize(
             } else {
                 format
             };
-            if (*retired::reovim_qf_last_format.get()).is_null()
-                || CStr::from_ptr((*retired::reovim_qf_last_format.get()).cast()).to_bytes()
-                    != CStr::from_ptr(format.cast()).to_bytes()
-            {
-                crate::allocation::xfree((*retired::reovim_qf_last_format.get()).cast());
-                *retired::reovim_qf_last_format.get() = ptr::null_mut();
-                parser::reovim_qf_efm_free(retired::reovim_qf_format_cache.get());
-                *retired::reovim_qf_format_cache.get() = parser::reovim_qf_efm_parse(format);
-                if !(*retired::reovim_qf_format_cache.get()).is_null() {
-                    *retired::reovim_qf_last_format.get() = duplicate(format);
+            let format_bytes = CStr::from_ptr(format.cast()).to_bytes();
+            let cache = &mut *retired::qf_format_cache.get();
+            let cache_hit = cache
+                .as_ref()
+                .is_some_and(|(cached_fmt, _)| cached_fmt.as_slice() == format_bytes);
+            if !cache_hit {
+                *cache = None;
+                *retired::fmt_start_idx.get() = None;
+                if let Some(parsed) = parser::parse_efm_list(format) {
+                    *cache = Some((format_bytes.to_vec(), parsed));
                 }
             }
-            let mut failed = (*retired::reovim_qf_format_cache.get()).is_null();
-            if !failed {
+            let mut failed = cache.is_none();
+            if let Some((_, formats)) = cache.as_mut() {
                 ptr::write_volatile(retired::got_int_ptr(), false);
                 while !ptr::read_volatile(retired::got_int_ptr()) {
-                    let status = flow::reovim_qf_process_line(
-                        list,
-                        *retired::reovim_qf_format_cache.get(),
-                        &mut state,
-                        &mut fields,
-                    );
+                    let status =
+                        flow::reovim_qf_process_line(list, formats, &mut state, &mut fields);
                     if status == 2 {
                         break;
                     }
@@ -123,7 +118,6 @@ pub unsafe extern "C" fn reovim_qf_initialize(
             super::buffer::reovim_qf_buffer_update_native(stack, old);
         }
         state.cleanup();
-        parser::reovim_qf_fields_free(&mut fields);
         result
     }
 }

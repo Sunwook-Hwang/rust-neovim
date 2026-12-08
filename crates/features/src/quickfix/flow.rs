@@ -224,15 +224,15 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         *b.add(crate::value::window::BUF_NUMBER).cast::<i32>()
     }
 }
-unsafe fn directory_prefix(code: i32, f: *mut Fields, list: *mut List) -> i32 {
-    // SAFETY: `f` and `list` are valid pointers on the editor main thread.
+unsafe fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> i32 {
+    // SAFETY: `list` is a valid pointer on the editor main thread.
     unsafe {
         if code == b'D' as i32 {
-            if *(*f).filename == 0 {
+            if !f.has_filename() {
                 crate::message::emsg(c"E379: Missing or empty directory name".as_ptr().cast());
                 return 0;
             }
-            if push_path((*f).filename, &mut (*list).directories, false).is_null() {
+            if push_path(f.filename_ptr(), &mut (*list).directories, false).is_null() {
                 return 0;
             }
         } else if code == b'X' as i32 {
@@ -241,17 +241,17 @@ unsafe fn directory_prefix(code: i32, f: *mut Fields, list: *mut List) -> i32 {
         1
     }
 }
-unsafe fn file_prefix(code: i32, f: *mut Fields, list: *mut List, tail: *const u8) -> i32 {
-    // SAFETY: `f`, `list`, and optional `tail` are valid pointers on the editor main thread.
+unsafe fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> i32 {
+    // SAFETY: `list` and optional `tail` are valid pointers on the editor main thread.
     unsafe {
-        (*f).valid = false;
-        if *(*f).filename == 0 || crate::filesystem::reovim_os_path_exists((*f).filename) {
-            if *(*f).filename != 0 && code == b'P' as i32 {
-                let _ = push_path((*f).filename, &mut (*list).files, true);
+        f.valid = false;
+        if !f.has_filename() || crate::filesystem::reovim_os_path_exists(f.filename_ptr()) {
+            if f.has_filename() && code == b'P' as i32 {
+                let _ = push_path(f.filename_ptr(), &mut (*list).files, true);
             } else if code == b'Q' as i32 {
                 (*list).files.pop();
             }
-            *(*f).filename = 0;
+            f.clear_filename();
             if !tail.is_null() && *tail != 0 {
                 (*list).scan = true;
                 return 5;
@@ -260,34 +260,32 @@ unsafe fn file_prefix(code: i32, f: *mut Fields, list: *mut List, tail: *const u
         1
     }
 }
-unsafe fn filename(list: &List, f: *const Fields) -> *mut u8 {
-    // SAFETY: `f` is a valid `Fields` with a NUL-terminated `filename` buffer.
-    unsafe {
-        let cur_file = list.current_filename_ptr();
-        if *(*f).filename != 0 || !list.directories.is_empty() {
-            (*f).filename
-        } else if !cur_file.is_null() && (*f).valid {
-            cur_file
-        } else {
-            ptr::null_mut()
-        }
+fn filename(list: &List, f: &mut Fields) -> *mut u8 {
+    let cur_file = list.current_filename_ptr();
+    if f.has_filename() || !list.directories.is_empty() {
+        f.filename_ptr()
+    } else if !cur_file.is_null() && f.valid {
+        cur_file
+    } else {
+        ptr::null_mut()
     }
 }
-unsafe fn multiline(code: i32, list: *mut List, f: *mut Fields) -> i32 {
+unsafe fn multiline(code: i32, list: *mut List, f: &mut Fields) -> i32 {
+    // SAFETY: `list` is a live `List` on the editor main thread.
     unsafe {
         if !(*list).ignore {
             let e = (*list).last;
             if e.is_null() {
                 return 0;
             }
-            if *(*f).message != 0 {
+            if f.has_message() {
                 let n = crate::text::length((*e).text);
-                let m = crate::text::length((*f).message);
+                let m = crate::text::length(f.message_ptr());
                 (*e).text = crate::allocation::xrealloc((*e).text.cast(), n + m + 2).cast();
                 *(*e).text.add(n) = b'\n';
-                ptr::copy_nonoverlapping((*f).message, (*e).text.add(n + 1), m + 1);
+                ptr::copy_nonoverlapping(f.message_ptr(), (*e).text.add(n + 1), m + 1);
             }
-            merge_multiline_metadata(&mut *e, &*f, |ch| {
+            merge_multiline_metadata(&mut *e, f, |ch| {
                 crate::unicode::reovim_isprint(
                     ch,
                     crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
@@ -309,66 +307,63 @@ unsafe fn line(
     list: *mut List,
     mut text: *mut u8,
     mut len: usize,
-    first: *mut Format,
-    f: *mut Fields,
+    formats: &mut [Format],
+    f: &mut Fields,
 ) -> i32 {
+    // SAFETY: `list` is a live `List` and `text` is a mutable NUL-terminated buffer of `len` bytes.
     unsafe {
         let mut tail = ptr::null_mut();
         let mut code = 0;
         loop {
-            let start = retired::fmt_start.get();
-            let mut format = if (*start).is_null() {
-                first
-            } else {
-                let p = *start;
-                *start = ptr::null_mut();
-                p
-            };
-            (*f).valid = true;
-            while !format.is_null() {
-                code = (*format).prefix as u8 as i32;
-                let result = parser::reovim_qf_parse_fields(
+            let start_idx = (*retired::fmt_start_idx.get()).take().unwrap_or(0);
+            f.valid = true;
+            let mut matched_idx = None;
+            for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
+                code = fmt.prefix as u8 as i32;
+                let result = parser::parse_fields(
                     text,
                     len,
-                    format,
+                    fmt,
                     f,
-                    (*list).multiline as i32,
-                    (*list).scan as i32,
+                    (*list).multiline,
+                    (*list).scan,
                     &mut tail,
                 );
                 if result == 3 {
                     return result;
                 }
                 if result == 1 {
+                    matched_idx = Some(idx);
                     break;
                 }
-                format = (*format).next;
             }
             (*list).scan = false;
             let prefix = FormatPrefix::from_byte(code as u8);
-            if format.is_null()
+            if matched_idx.is_none()
                 || matches!(
                     prefix,
                     FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
                 )
             {
-                if !format.is_null() {
+                if matched_idx.is_some() {
                     let result = directory_prefix(code, f, list);
                     if result != 1 {
                         return result;
                     }
                 }
-                let result = parser::reovim_qf_nomatch(text, len, f);
-                if result != 1 {
-                    return result;
-                }
-                if format.is_null() {
+                let text_slice = if len == 0 || text.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(text, len)
+                };
+                f.set_nomatch(text_slice);
+                if matched_idx.is_none() {
                     (*list).multiline = false;
                     (*list).ignore = false;
                 }
-            } else {
-                if (*format).continue_here != 0 {
-                    *start = format;
+            } else if let Some(idx) = matched_idx {
+                if formats[idx].continue_here != 0 {
+                    *retired::fmt_start_idx.get() = Some(idx);
                 }
                 match prefix {
                     FormatPrefix::MultilineStart => {
@@ -395,7 +390,7 @@ unsafe fn line(
                     }
                     _ => {}
                 }
-                if (*format).flags == b'-' as i8 {
+                if formats[idx].flags == b'-' as i8 {
                     if (*list).multiline {
                         (*list).ignore = true;
                     }
@@ -521,17 +516,17 @@ pub(super) unsafe fn reovim_qf_add_entry(
 /// Arguments retain the corresponding Native Quickfix line-processing contract.
 pub(super) unsafe fn reovim_qf_process_line(
     list: *mut List,
-    first: *mut Format,
+    formats: &mut [Format],
     s: *mut State,
-    f: *mut Fields,
+    f: &mut Fields,
 ) -> i32 {
-    // SAFETY: Caller passes valid `List`, `Format`, `State`, and `Fields` pointers on the editor thread.
+    // SAFETY: Caller passes valid `List` and `State` pointers on the editor thread.
     unsafe {
         let result = (*s).next_line();
         if result != 1 {
             return result;
         }
-        let result = line(list, (*s).line, (*s).length, first, f);
+        let result = line(list, (*s).line, (*s).length, formats, f);
         if result != 1 {
             return result;
         }
@@ -539,19 +534,19 @@ pub(super) unsafe fn reovim_qf_process_line(
             list,
             (*list).current_directory_ptr(),
             filename(&*list, f),
-            (*f).module,
-            (*f).buffer,
-            (*f).message,
-            (*f).line,
-            (*f).end_line,
-            (*f).column,
-            (*f).end_column,
-            (*f).visual as i8,
-            (*f).pattern,
-            (*f).number,
-            (*f).kind,
-            (*f).user,
-            (*f).valid as i8,
+            f.module_ptr(),
+            f.buffer,
+            f.message_ptr(),
+            f.line,
+            f.end_line,
+            f.column,
+            f.end_column,
+            f.visual as i8,
+            f.pattern_ptr(),
+            f.number,
+            f.kind,
+            f.user,
+            f.valid as i8,
         )
     }
 }
@@ -603,11 +598,10 @@ mod tests {
             valid: 1,
         };
         let fields = Fields {
-            filename: ptr::null_mut(),
-            module: ptr::null_mut(),
-            message: ptr::null_mut(),
-            message_capacity: 0,
-            pattern: ptr::null_mut(),
+            filename: Vec::new(),
+            module: Vec::new(),
+            message: Vec::new(),
+            pattern: Vec::new(),
             number: 42,
             kind: b'W' as i8,
             valid: true,

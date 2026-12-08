@@ -1,35 +1,139 @@
 //! Errorformat grammar compiles directly into the canonical regex owner.
-use super::retired;
 use crate::regex::Prog;
-use core::{mem::size_of, ptr};
+use core::ptr;
 const COMPILE_FLAGS: i32 = 3;
 const COMMAND_SIZE: usize = 1024;
-#[repr(C)]
+
 pub struct Format {
     pub program: *mut Prog,
-    pub next: *mut Format,
     pub captures: [i8; 14],
     pub prefix: i8,
     pub flags: i8,
     pub continue_here: i32,
 }
-#[repr(C)]
+
+impl Drop for Format {
+    fn drop(&mut self) {
+        if !self.program.is_null() {
+            // SAFETY: `self.program` was compiled by `reovim_vim_regcomp` and is uniquely owned here.
+            unsafe { crate::regex::boundaries::reovim_regex_free_program(self.program) };
+            self.program = ptr::null_mut();
+        }
+    }
+}
+
 pub struct Fields {
-    pub filename: *mut u8,
+    pub filename: Vec<u8>,
     pub buffer: i32,
-    pub module: *mut u8,
-    pub message: *mut u8,
-    pub message_capacity: usize,
+    pub module: Vec<u8>,
+    pub message: Vec<u8>,
     pub line: i32,
     pub end_line: i32,
     pub column: i32,
     pub end_column: i32,
     pub visual: bool,
-    pub pattern: *mut u8,
+    pub pattern: Vec<u8>,
     pub number: i32,
     pub kind: i8,
     pub user: *mut crate::value::Value,
     pub valid: bool,
+}
+
+impl Fields {
+    /// Allocates owned NUL-terminated working buffers for `'errorformat'` parsing.
+    pub(super) fn new() -> Self {
+        Self {
+            filename: vec![0u8; COMMAND_SIZE + 1],
+            buffer: 0,
+            module: vec![0u8; COMMAND_SIZE + 1],
+            message: vec![0u8; COMMAND_SIZE + 1],
+            line: 0,
+            end_line: 0,
+            column: 0,
+            end_column: 0,
+            visual: false,
+            pattern: vec![0u8; COMMAND_SIZE + 1],
+            number: -1,
+            kind: 0,
+            user: ptr::null_mut(),
+            valid: false,
+        }
+    }
+
+    #[inline]
+    pub(super) fn clear_filename(&mut self) {
+        if let Some(first) = self.filename.first_mut() {
+            *first = 0;
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_filename(&self) -> bool {
+        self.filename.first().copied().unwrap_or(0) != 0
+    }
+
+    #[inline]
+    pub(super) fn has_message(&self) -> bool {
+        self.message.first().copied().unwrap_or(0) != 0
+    }
+
+    #[inline]
+    pub(super) fn filename_ptr(&mut self) -> *mut u8 {
+        self.filename.as_mut_ptr()
+    }
+
+    #[inline]
+    pub(super) fn module_ptr(&mut self) -> *mut u8 {
+        self.module.as_mut_ptr()
+    }
+
+    #[inline]
+    pub(super) fn message_ptr(&mut self) -> *mut u8 {
+        self.message.as_mut_ptr()
+    }
+
+    #[inline]
+    pub(super) fn pattern_ptr(&mut self) -> *mut u8 {
+        self.pattern.as_mut_ptr()
+    }
+
+    /// Copies `src` into `self.message` (growing if needed), always NUL-terminating.
+    pub(super) fn copy_message(&mut self, src: &[u8]) {
+        if src.len() >= self.message.len() {
+            self.message.resize(src.len() + 1, 0);
+        }
+        copy_cstr_bounded(&mut self.message, src);
+    }
+
+    /// Resets per-line fields before testing a candidate `Format`.
+    pub(super) fn reset_for_match(&mut self, multiscan: bool) {
+        self.clear_filename();
+        self.buffer = 0;
+        if let Some(first) = self.module.first_mut() {
+            *first = 0;
+        }
+        if let Some(first) = self.pattern.first_mut() {
+            *first = 0;
+        }
+        if !multiscan && let Some(first) = self.message.first_mut() {
+            *first = 0;
+        }
+        self.line = 0;
+        self.end_line = 0;
+        self.column = 0;
+        self.end_column = 0;
+        self.visual = false;
+        self.number = -1;
+        self.kind = 0;
+    }
+
+    /// Records a non-matching line as an invalid entry carrying the raw line text.
+    pub(super) fn set_nomatch(&mut self, src: &[u8]) {
+        self.clear_filename();
+        self.line = 0;
+        self.valid = false;
+        self.copy_message(src);
+    }
 }
 fn format_parser_error(code: i32, c: u8) -> Option<Vec<u8>> {
     let (prefix, suffix): (&[u8], &[u8]) = match code {
@@ -352,125 +456,65 @@ pub(crate) fn copy_cstr_bounded(dst: &mut [u8], src: &[u8]) -> usize {
     copied
 }
 
+/// Compiles a NUL-terminated `'errorformat'` string into an owned `Vec<Format>`.
+/// Returns `None` on empty option or regex compilation error (freeing any compiled entries via `Drop`).
+///
 /// # Safety
-/// `*slot` is a valid singly-linked list of `Format` nodes allocated by `reovim_qf_efm_parse`.
-pub unsafe extern "C" fn reovim_qf_efm_free(slot: *mut *mut Format) {
-    // SAFETY: `*slot` is a valid singly-linked list of `Format` nodes allocated by `reovim_qf_efm_parse`.
+/// `input` is a valid NUL-terminated `'errorformat'` string on the editor main thread.
+pub(super) unsafe fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
+    // SAFETY: `input` is a valid NUL-terminated string on the editor main thread.
     unsafe {
-        while !(*slot).is_null() {
-            let f = *slot;
-            *slot = (*f).next;
-            crate::regex::boundaries::reovim_regex_free_program((*f).program);
-            crate::allocation::xfree(f.cast());
-        }
-        *retired::fmt_start.get() = ptr::null_mut();
-    }
-}
-
-/// # Safety
-/// `input` is a NUL-terminated `'errorformat'` string.
-pub unsafe extern "C" fn reovim_qf_efm_parse(mut input: *mut u8) -> *mut Format {
-    // SAFETY: `input` is a valid NUL-terminated string; each `Format` node is allocated
-    // via `xcalloc` and linked into `first..=last`, freed on any compilation error.
-    unsafe {
-        let mut first: *mut Format = ptr::null_mut();
-        let mut last: *mut Format = ptr::null_mut();
+        let mut formats = Vec::new();
+        let mut saw_any = false;
         while *input != 0 {
-            let f = crate::allocation::xcalloc(1, size_of::<Format>()).cast::<Format>();
-            if first.is_null() {
-                first = f;
-            } else {
-                (*last).next = f;
-            }
-            last = f;
+            saw_any = true;
             let remaining = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
             let len = efm_part_length(remaining);
             let mut state = EfmState::default();
             let compiled = match compile_efm_pattern(remaining, len, &mut state) {
                 Ok(mut pat) => {
-                    (*f).captures = state.captures;
-                    (*f).prefix = state.prefix;
-                    (*f).flags = state.flags;
-                    (*f).continue_here = state.continue_here;
                     pat.push(0);
                     pat
                 }
                 Err(err) => {
                     parser_error(err.code, err.ch);
-                    reovim_qf_efm_free(&mut first);
-                    break;
+                    return None;
                 }
             };
-            (*f).program =
+            let program =
                 crate::regex::reovim_vim_regcomp(compiled.as_ptr().cast_mut(), COMPILE_FLAGS);
-            if (*f).program.is_null() {
-                reovim_qf_efm_free(&mut first);
-                break;
+            if program.is_null() {
+                return None;
             }
+            formats.push(Format {
+                program,
+                captures: state.captures,
+                prefix: state.prefix,
+                flags: state.flags,
+                continue_here: state.continue_here,
+            });
             input = crate::options::reovim_skip_to_option_part(input.add(len));
         }
         // The empty-pattern error only applies to an initially empty option, not parse failures.
-        if last.is_null() {
+        if !saw_any {
             parser_error(378, 0);
+            return None;
         }
-        first
+        Some(formats)
     }
 }
 
-/// # Safety
-/// `fields` is a valid mutable `Fields` struct whose buffers are not currently allocated.
-pub unsafe extern "C" fn reovim_qf_fields_alloc(fields: *mut Fields) {
-    // SAFETY: Caller passes a valid mutable `Fields` pointer on the editor thread.
-    unsafe {
-        (*fields).filename = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
-        (*fields).module = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
-        (*fields).message_capacity = COMMAND_SIZE + 1;
-        (*fields).message = crate::allocation::xmalloc((*fields).message_capacity).cast();
-        (*fields).pattern = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
-    }
-}
-
-/// # Safety
-/// `fields` is a valid mutable `Fields` struct initialized by `reovim_qf_fields_alloc`.
-pub unsafe extern "C" fn reovim_qf_fields_free(fields: *mut Fields) {
-    // SAFETY: Caller passes a valid `Fields` pointer whose buffers were allocated by `xmalloc`/`xrealloc`.
-    unsafe {
-        crate::allocation::xfree((*fields).filename.cast());
-        crate::allocation::xfree((*fields).module.cast());
-        crate::allocation::xfree((*fields).message.cast());
-        crate::allocation::xfree((*fields).pattern.cast());
-    }
-}
-
-unsafe fn copy_message(input: *const u8, len: usize, f: *mut Fields) -> i32 {
-    // SAFETY: `f` is a valid `Fields` struct and `input` is readable for `len` bytes when `len > 0`.
-    unsafe {
-        if len >= (*f).message_capacity {
-            (*f).message = crate::allocation::xrealloc((*f).message.cast(), len + 1).cast();
-            (*f).message_capacity = len + 1;
-        }
-        let src = if len == 0 || input.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(input, len)
-        };
-        let dst = core::slice::from_raw_parts_mut((*f).message, (*f).message_capacity);
-        copy_cstr_bounded(dst, src);
-        1
-    }
-}
 unsafe fn field(
-    m: *mut crate::regex::Match,
+    m: &crate::regex::Match,
     index: i32,
-    f: *mut Fields,
+    f: &mut Fields,
     code: usize,
     prefix: i32,
 ) -> i32 {
-    // SAFETY: `m` is a completed regex match over a live NUL-terminated input buffer,
-    // and `f` holds allocated `Fields` buffers of `COMMAND_SIZE + 1` bytes.
+    // SAFETY: `m` is a completed regex match over a live NUL-terminated input buffer.
     unsafe {
-        let p = (*m).start[index as usize];
-        let end = (*m).end[index as usize];
+        let p = m.start[index as usize];
+        let end = m.end[index as usize];
         if p.is_null() {
             return 0;
         }
@@ -483,7 +527,7 @@ unsafe fn field(
                 *end = 0;
                 crate::environment::expand::reovim_expand_env_esc(
                     p,
-                    (*f).filename,
+                    f.filename_ptr(),
                     COMMAND_SIZE as i32,
                     false,
                     false,
@@ -491,7 +535,7 @@ unsafe fn field(
                 );
                 *end = c;
                 if b"OPQ".contains(&(prefix as u8))
-                    && !crate::filesystem::reovim_os_path_exists((*f).filename)
+                    && !crate::filesystem::reovim_os_path_exists(f.filename_ptr())
                 {
                     return 0;
                 }
@@ -501,100 +545,96 @@ unsafe fn field(
                 if crate::value::window::reovim_buflist_findnr(n).is_null() {
                     return 0;
                 }
-                (*f).buffer = n;
+                f.buffer = n;
             }
-            2 => (*f).number = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            3 => (*f).line = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            4 => (*f).end_line = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            5 => (*f).column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            6 => (*f).end_column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
-            7 => (*f).kind = *p as i8,
+            2 => f.number = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            3 => f.line = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            4 => f.end_line = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            5 => f.column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            6 => f.end_column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
+            7 => f.kind = *p as i8,
             8 => {
                 if end.is_null() {
                     return 0;
                 }
-                return copy_message(p, end.offset_from(p) as usize, f);
+                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                f.copy_message(span);
             }
             10 => {
                 if end.is_null() {
                     return 0;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
-                (*f).column = pointer_visual_column(span);
-                (*f).visual = true;
+                f.column = pointer_visual_column(span);
+                f.visual = true;
             }
             11 => {
-                (*f).column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
-                (*f).visual = true;
+                f.column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
+                f.visual = true;
             }
             12 => {
                 if end.is_null() {
                     return 0;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
-                let out = core::slice::from_raw_parts_mut((*f).pattern, COMMAND_SIZE + 1);
-                format_search_pattern(span, out);
+                format_search_pattern(span, &mut f.pattern);
             }
             13 => {
                 if end.is_null() {
                     return 0;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
-                let dst = core::slice::from_raw_parts_mut((*f).module, COMMAND_SIZE);
-                append_cstr_bounded(dst, span);
+                let cap = f.module.len().min(COMMAND_SIZE);
+                append_cstr_bounded(&mut f.module[..cap], span);
             }
             _ => unreachable!(),
         }
         1
     }
 }
-unsafe fn tail(m: *mut crate::regex::Match, index: i32, slot: *mut *mut u8) -> i32 {
-    // SAFETY: `m` is a valid regex match and `slot` is a valid out-pointer.
-    unsafe {
-        let p = (*m).start[index as usize];
-        if p.is_null() {
-            return 0;
-        }
-        *slot = p;
-        1
-    }
-}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn extract(
-    input: *const u8,
-    len: usize,
-    fmt: *mut Format,
-    m: *mut crate::regex::Match,
-    f: *mut Fields,
-    multiline: i32,
-    multiscan: i32,
-    out: *mut *mut u8,
+    input: &[u8],
+    fmt: &Format,
+    m: &crate::regex::Match,
+    f: &mut Fields,
+    multiline: bool,
+    multiscan: bool,
+    out: &mut *mut u8,
 ) -> i32 {
-    // SAFETY: `fmt`, `m`, `f`, and `out` are valid pointers from `reovim_qf_parse_fields`.
+    // SAFETY: `m` is a completed regex match over `input`.
     unsafe {
-        let prefix = (*fmt).prefix as u8;
-        if matches!(prefix, b'C' | b'Z') && multiline == 0 {
+        let prefix = fmt.prefix as u8;
+        if matches!(prefix, b'C' | b'Z') && !multiline {
             return 0;
         }
-        (*f).kind = if b"EWIN".contains(&prefix) {
+        f.kind = if b"EWIN".contains(&prefix) {
             prefix as i8
         } else {
             0
         };
         for i in 0..14 {
-            let n = i32::from((*fmt).captures[i]);
+            let n = i32::from(fmt.captures[i]);
             let status = if i == 0 && n > 0 {
                 field(m, n, f, 0, i32::from(prefix))
             } else if i == 8 {
-                if (*fmt).flags == b'+' as i8 && multiscan == 0 {
-                    copy_message(input, len, f)
+                if fmt.flags == b'+' as i8 && !multiscan {
+                    f.copy_message(input);
+                    1
                 } else if n > 0 {
                     field(m, n, f, 8, 0)
                 } else {
                     1
                 }
             } else if i == 9 && n > 0 {
-                tail(m, n, out)
+                let p = m.start[n as usize];
+                if p.is_null() {
+                    0
+                } else {
+                    *out = p;
+                    1
+                }
             } else if n > 0 {
                 field(m, n, f, i, 0)
             } else {
@@ -608,66 +648,46 @@ unsafe fn extract(
     }
 }
 
+/// Matches `input` (mutable NUL-terminated buffer of `len` bytes) against `fmt`, populating `fields`.
+///
 /// # Safety
-/// `input`, `fmt`, `fields`, and `tail` follow the quickfix whole-match parser contract.
-#[allow(clippy::too_many_arguments)] // Native whole-match parser arguments.
-pub unsafe extern "C" fn reovim_qf_parse_fields(
+/// `input` is a valid mutable NUL-terminated buffer of at least `len` bytes.
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn parse_fields(
     input: *mut u8,
     len: usize,
-    fmt: *mut Format,
-    fields: *mut Fields,
-    multiline: i32,
-    multiscan: i32,
-    tail: *mut *mut u8,
+    fmt: &mut Format,
+    fields: &mut Fields,
+    multiline: bool,
+    multiscan: bool,
+    tail: &mut *mut u8,
 ) -> i32 {
-    // SAFETY: `fmt`, `fields`, and `tail` are valid pointers and `input` is a NUL-terminated
-    // mutable buffer of at least `len` bytes.
+    // SAFETY: `input` is a valid mutable NUL-terminated buffer of at least `len` bytes.
     unsafe {
-        if multiscan != 0 && !b"OPQ".contains(&((*fmt).prefix as u8)) {
+        if multiscan && !b"OPQ".contains(&(fmt.prefix as u8)) {
             return 0;
         }
-        *(*fields).filename = 0;
-        (*fields).buffer = 0;
-        *(*fields).module = 0;
-        *(*fields).pattern = 0;
-        if multiscan == 0 {
-            *(*fields).message = 0;
-        }
-        (*fields).line = 0;
-        (*fields).end_line = 0;
-        (*fields).column = 0;
-        (*fields).end_column = 0;
-        (*fields).visual = false;
-        (*fields).number = -1;
-        (*fields).kind = 0;
+        fields.reset_for_match(multiscan);
         *tail = ptr::null_mut();
-        let mut m = core::mem::MaybeUninit::<crate::regex::Match>::uninit();
-        let m = m.as_mut_ptr();
-        (*m).ic = true;
-        (*m).prog = (*fmt).program;
-        let matched = crate::regex::boundaries::reovim_regex_exec(m, input, 0);
-        (*fmt).program = (*m).prog;
+        let mut m = crate::regex::Match {
+            prog: fmt.program,
+            start: [ptr::null_mut(); 10],
+            end: [ptr::null_mut(); 10],
+            col: 0,
+            ic: true,
+        };
+        let matched = crate::regex::boundaries::reovim_regex_exec(&raw mut m, input, 0);
+        fmt.program = m.prog;
         if matched {
-            extract(input, len, fmt, m, fields, multiline, multiscan, tail)
+            let input_slice = if len == 0 || input.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(input, len)
+            };
+            extract(input_slice, fmt, &m, fields, multiline, multiscan, tail)
         } else {
             0
         }
-    }
-}
-
-/// # Safety
-/// `input` is readable for `len` bytes and `fields` is an initialized `Fields` struct.
-pub unsafe extern "C" fn reovim_qf_nomatch(
-    input: *const u8,
-    len: usize,
-    fields: *mut Fields,
-) -> i32 {
-    // SAFETY: `fields` is an initialized `Fields` struct and `input` is readable for `len` bytes.
-    unsafe {
-        *(*fields).filename = 0;
-        (*fields).line = 0;
-        (*fields).valid = false;
-        copy_message(input, len, fields)
     }
 }
 
@@ -783,5 +803,32 @@ mod tests {
             Some(b"E378: 'errorformat' contains no pattern".to_vec())
         );
         assert_eq!(super::format_parser_error(999, b'x'), None);
+    }
+
+    #[test]
+    fn fields_owned_buffers_copy_grow_reset_and_nomatch() {
+        let mut f = super::Fields::new();
+        assert!(!f.has_filename());
+        assert!(!f.has_message());
+
+        let big = vec![b'x'; 2048];
+        f.copy_message(&big);
+        assert!(f.has_message());
+        assert_eq!(&f.message[..2048], big.as_slice());
+        assert_eq!(f.message[2048], 0);
+
+        f.line = 42;
+        f.valid = true;
+        f.set_nomatch(b"raw line");
+        assert!(!f.has_filename());
+        assert_eq!(f.line, 0);
+        assert!(!f.valid);
+        assert_eq!(&f.message[..9], b"raw line\0");
+
+        f.reset_for_match(true);
+        assert_eq!(&f.message[..9], b"raw line\0");
+        f.reset_for_match(false);
+        assert!(!f.has_message());
+        assert_eq!(f.number, -1);
     }
 }

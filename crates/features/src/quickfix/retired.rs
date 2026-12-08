@@ -101,12 +101,11 @@ pub(super) static ql_info: SyncCell<*mut Stack> = SyncCell::new(ptr::null_mut())
 pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
 pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);
 pub(super) static qf_delq: SyncCell<Vec<*mut Stack>> = SyncCell::new(Vec::new());
-pub(super) static fmt_start: SyncCell<*mut Format> = SyncCell::new(ptr::null_mut());
+pub(super) static fmt_start_idx: SyncCell<Option<usize>> = SyncCell::new(None);
 pub(super) static qf_last_bufname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 pub(super) static qf_last_bufref: SyncCell<MaybeUninit<buffer::Reference>> =
     SyncCell::new(MaybeUninit::zeroed());
-pub(super) static reovim_qf_format_cache: SyncCell<*mut Format> = SyncCell::new(ptr::null_mut());
-pub(super) static reovim_qf_last_format: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub(super) static qf_format_cache: SyncCell<Option<(Vec<u8>, Vec<Format>)>> = SyncCell::new(None);
 pub(super) static reovim_qf_buffer_error_seen: SyncCell<bool> = SyncCell::new(false);
 pub(super) static qftf_cb: SyncCell<MaybeUninit<Callback>> = SyncCell::new(MaybeUninit::zeroed());
 pub(super) static qfga: SyncCell<MaybeUninit<GArray>> = SyncCell::new(MaybeUninit::zeroed());
