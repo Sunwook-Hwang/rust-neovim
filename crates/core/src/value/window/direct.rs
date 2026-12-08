@@ -599,20 +599,12 @@ pub mod host_fns {
 
     // --- Autocmds ---
     #[inline]
-    fn apply_autocmd_buf(event: i32, buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
-        let buf_ptr = buf.map_or(ptr::null_mut(), |b| b.as_ptr());
-        // SAFETY: `buf_ptr` is null or a live `buf_T` on the editor main thread.
-        unsafe {
-            crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, buf_ptr);
-        }
-    }
-    #[inline]
     pub(crate) fn autocmd(event: i32) {
-        apply_autocmd_buf(event, super::host::curbuf_live());
+        autocmd_named(event, None, super::host::curbuf_live());
     }
     #[inline]
     pub(crate) fn autocmd_null(event: i32) {
-        apply_autocmd_buf(event, None);
+        autocmd_named(event, None, None);
     }
     #[inline]
     pub(crate) fn autocmd_named(
@@ -628,18 +620,27 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn stdin_post(status: &mut i32) {
-        // SAFETY: Runs on the editor main thread with a valid `&mut i32` status out-parameter.
+    fn apply_autocmd_retval(
+        event: i32,
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+        status: &mut i32,
+    ) {
+        let buf_ptr = buffer.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
+        // SAFETY: `buf_ptr` is null or a live `buf_T` and `status` is a writable `i32` on the main thread.
         unsafe {
             crate::autocmd::dispatch::reovim_autocmd_apply_retval(
-                107, // EVENT_STDINREADPOST
+                event,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *super::host::current_buf(),
+                buf_ptr,
                 status,
             );
         }
+    }
+    #[inline]
+    pub(crate) fn stdin_post(status: &mut i32) {
+        apply_autocmd_retval(107, super::host::curbuf_live(), status);
     }
     #[inline]
     pub(crate) fn buffer_event_retval(
@@ -647,17 +648,7 @@ pub mod host_fns {
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
         status: &mut i32,
     ) {
-        // SAFETY: `buffer` is a live `buf_T` and `status` is a writable `i32` on the main thread.
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply_retval(
-                event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                buffer.as_ptr(),
-                status,
-            );
-        }
+        apply_autocmd_retval(event, Some(buffer), status);
     }
     #[inline]
     pub(crate) fn write_event(
@@ -932,10 +923,7 @@ pub mod host_fns {
     // --- Storage: Memline, Change, Undo, Updates ---
     #[inline]
     pub(crate) fn delete_first_line() {
-        // SAFETY: Deletes line 1 of the current buffer on the editor main thread.
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(1, 0);
-        }
+        delete_buffer_line(1);
     }
     #[inline]
     pub(crate) fn delete_buffer_line(line: i32) {
@@ -1388,19 +1376,31 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc as alloc_window_grid;
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all as status_redraw_all;
     #[inline]
-    pub(crate) fn edit_filename(name: &CStr) -> i32 {
-        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread.
+    fn do_ecmd_typed(
+        number: i32,
+        name: Option<&CStr>,
+        lnum: i32,
+        flags: i32,
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    ) -> i32 {
+        let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+        let win_ptr = window.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr);
+        // SAFETY: `name_ptr` is null or NUL-terminated and `win_ptr` is null or a live `win_T` on the main thread.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                0,
-                name.as_ptr().cast_mut().cast(),
+                number,
+                name_ptr,
                 ptr::null_mut(),
                 ptr::null_mut(),
-                0,
-                0x01,
-                ptr::null_mut(),
+                lnum,
+                flags,
+                win_ptr,
             )
         }
+    }
+    #[inline]
+    pub(crate) fn edit_filename(name: &CStr) -> i32 {
+        do_ecmd_typed(0, Some(name), 0, 0x01, None)
     }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buffer_empty;
     #[inline]
@@ -1412,18 +1412,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn edit_scratch(number: i32) -> i32 {
-        // SAFETY: Opens scratch buffer `number` with null filename pointers on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                number,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                1,
-                0x01,
-                ptr::null_mut(),
-            )
-        }
+        do_ecmd_typed(number, None, 1, 0x01, None)
     }
     #[inline]
     pub(crate) fn clear_keymap(
@@ -1512,18 +1501,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn empty_edit(force: i32, window: reovim_base::typed_refs::LiveWindow<'_>) -> i32 {
-        // SAFETY: `window` is a live `win_T` on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                1,
-                if force != 0 { 0x08 } else { 0 },
-                window.as_ptr(),
-            )
-        }
+        do_ecmd_typed(0, None, 1, if force != 0 { 0x08 } else { 0 }, Some(window))
     }
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent as in_indent;
     #[inline]
@@ -1532,22 +1510,7 @@ pub mod host_fns {
         shortname: Option<&CStr>,
         args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     ) -> i32 {
-        let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let short_ptr = shortname.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let args_ptr = args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
-        // SAFETY: `full_ptr`/`short_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full_ptr,
-                short_ptr,
-                0,
-                0,
-                MAXLNUM,
-                args_ptr.cast(),
-                0x01 | 0x10,
-                false,
-            )
-        }
+        read_open_file(full, shortname, args, 0x01 | 0x10, false)
     }
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as buffer_poll;
     #[inline]
