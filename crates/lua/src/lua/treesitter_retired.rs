@@ -4,7 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::deref_addrof)]
 
 use super::{
-    State, language, reovim_ts_has_ancestor, reovim_ts_node_byte_length, reovim_ts_node_child,
+    language, reovim_ts_has_ancestor, reovim_ts_node_byte_length, reovim_ts_node_child,
     reovim_ts_node_child_count, reovim_ts_node_child_with_descendant,
     reovim_ts_node_descendant_for_range, reovim_ts_node_end, reovim_ts_node_eq,
     reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field, reovim_ts_node_has_changes,
@@ -25,8 +25,6 @@ use super::{
     reovim_ts_tree_copy, reovim_ts_tree_edit, reovim_ts_tree_gc, reovim_ts_tree_get_ranges,
     reovim_ts_tree_root, reovim_ts_tree_tostring, runtime,
 };
-use core::{ffi::CStr, mem::size_of, ptr};
-
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
 
 #[allow(unused_imports)]
@@ -49,25 +47,6 @@ pub(super) fn metas() -> &'static [runtime::Meta] {
 pub(super) fn registrations() -> &'static [runtime::Registration] {
     &reovim_ts_registrations
 }
-
-const fn s(text: &CStr) -> *const u8 {
-    text.as_ptr().cast()
-}
-
-/// `struct luaL_Reg` from `lauxlib.h`.
-#[repr(C)]
-struct LuaLReg {
-    name: *const u8,
-    func: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
-}
-// SAFETY: immutable static Lua registration tables.
-unsafe impl Sync for LuaLReg {}
-const _: () = assert!(size_of::<LuaLReg>() == 16);
-
-const LUA_REG_END: LuaLReg = LuaLReg {
-    name: ptr::null(),
-    func: None,
-};
 
 // File-scope state previously owned by `lua/treesitter.c`.
 static LANGS: std::sync::Mutex<Vec<(Vec<u8>, super::TsLanguageRef)>> =
@@ -270,298 +249,114 @@ extern "C-unwind" fn tslua_get_minimum_language_version(lua: crate::lua::stack::
 
 // Lua metatable tables previously in `lua/treesitter.c`.
 
-static parser_meta: [LuaLReg; 9] = [
-    LuaLReg {
-        name: s(c"__gc"),
-        func: Some(reovim_ts_parser_gc),
-    },
-    LuaLReg {
-        name: s(c"__tostring"),
-        func: Some(reovim_ts_parser_tostring),
-    },
-    LuaLReg {
-        name: s(c"parse"),
-        func: Some(reovim_ts_parser_parse),
-    },
-    LuaLReg {
-        name: s(c"reset"),
-        func: Some(reovim_ts_parser_reset),
-    },
-    LuaLReg {
-        name: s(c"set_included_ranges"),
-        func: Some(reovim_ts_parser_set_ranges),
-    },
-    LuaLReg {
-        name: s(c"included_ranges"),
-        func: Some(reovim_ts_parser_get_ranges),
-    },
-    LuaLReg {
-        name: s(c"_set_logger"),
-        func: Some(reovim_ts_parser_set_logger),
-    },
-    LuaLReg {
-        name: s(c"_logger"),
-        func: Some(reovim_ts_parser_get_logger),
-    },
-    LUA_REG_END,
+static parser_meta: &[runtime::RawLuaMethod] = &[
+    (c"__gc", reovim_ts_parser_gc),
+    (c"__tostring", reovim_ts_parser_tostring),
+    (c"parse", reovim_ts_parser_parse),
+    (c"reset", reovim_ts_parser_reset),
+    (c"set_included_ranges", reovim_ts_parser_set_ranges),
+    (c"included_ranges", reovim_ts_parser_get_ranges),
+    (c"_set_logger", reovim_ts_parser_set_logger),
+    (c"_logger", reovim_ts_parser_get_logger),
 ];
 
-static tree_meta: [LuaLReg; 7] = [
-    LuaLReg {
-        name: s(c"__gc"),
-        func: Some(reovim_ts_tree_gc),
-    },
-    LuaLReg {
-        name: s(c"__tostring"),
-        func: Some(reovim_ts_tree_tostring),
-    },
-    LuaLReg {
-        name: s(c"root"),
-        func: Some(reovim_ts_tree_root),
-    },
-    LuaLReg {
-        name: s(c"edit"),
-        func: Some(reovim_ts_tree_edit),
-    },
-    LuaLReg {
-        name: s(c"included_ranges"),
-        func: Some(reovim_ts_tree_get_ranges),
-    },
-    LuaLReg {
-        name: s(c"copy"),
-        func: Some(reovim_ts_tree_copy),
-    },
-    LUA_REG_END,
+static tree_meta: &[runtime::RawLuaMethod] = &[
+    (c"__gc", reovim_ts_tree_gc),
+    (c"__tostring", reovim_ts_tree_tostring),
+    (c"root", reovim_ts_tree_root),
+    (c"edit", reovim_ts_tree_edit),
+    (c"included_ranges", reovim_ts_tree_get_ranges),
+    (c"copy", reovim_ts_tree_copy),
 ];
 
-static node_meta: [LuaLReg; 36] = [
-    LuaLReg {
-        name: s(c"__tostring"),
-        func: Some(reovim_ts_node_tostring),
-    },
-    LuaLReg {
-        name: s(c"__eq"),
-        func: Some(reovim_ts_node_eq),
-    },
-    LuaLReg {
-        name: s(c"__len"),
-        func: Some(reovim_ts_node_child_count),
-    },
-    LuaLReg {
-        name: s(c"id"),
-        func: Some(reovim_ts_node_id),
-    },
-    LuaLReg {
-        name: s(c"range"),
-        func: Some(reovim_ts_node_range),
-    },
-    LuaLReg {
-        name: s(c"start"),
-        func: Some(reovim_ts_node_start),
-    },
-    LuaLReg {
-        name: s(c"end_"),
-        func: Some(reovim_ts_node_end),
-    },
-    LuaLReg {
-        name: s(c"type"),
-        func: Some(reovim_ts_node_type),
-    },
-    LuaLReg {
-        name: s(c"symbol"),
-        func: Some(reovim_ts_node_symbol),
-    },
-    LuaLReg {
-        name: s(c"field"),
-        func: Some(reovim_ts_node_field),
-    },
-    LuaLReg {
-        name: s(c"named"),
-        func: Some(reovim_ts_node_named),
-    },
-    LuaLReg {
-        name: s(c"missing"),
-        func: Some(reovim_ts_node_missing),
-    },
-    LuaLReg {
-        name: s(c"extra"),
-        func: Some(reovim_ts_node_extra),
-    },
-    LuaLReg {
-        name: s(c"has_changes"),
-        func: Some(reovim_ts_node_has_changes),
-    },
-    LuaLReg {
-        name: s(c"has_error"),
-        func: Some(reovim_ts_node_has_error),
-    },
-    LuaLReg {
-        name: s(c"sexpr"),
-        func: Some(reovim_ts_node_sexpr),
-    },
-    LuaLReg {
-        name: s(c"child_count"),
-        func: Some(reovim_ts_node_child_count),
-    },
-    LuaLReg {
-        name: s(c"named_child_count"),
-        func: Some(reovim_ts_node_named_child_count),
-    },
-    LuaLReg {
-        name: s(c"child"),
-        func: Some(reovim_ts_node_child),
-    },
-    LuaLReg {
-        name: s(c"named_child"),
-        func: Some(reovim_ts_node_named_child),
-    },
-    LuaLReg {
-        name: s(c"descendant_for_range"),
-        func: Some(reovim_ts_node_descendant_for_range),
-    },
-    LuaLReg {
-        name: s(c"named_descendant_for_range"),
-        func: Some(reovim_ts_node_named_descendant_for_range),
-    },
-    LuaLReg {
-        name: s(c"parent"),
-        func: Some(reovim_ts_node_parent),
-    },
-    LuaLReg {
-        name: s(c"__has_ancestor"),
-        func: Some(reovim_ts_has_ancestor),
-    },
-    LuaLReg {
-        name: s(c"child_with_descendant"),
-        func: Some(reovim_ts_node_child_with_descendant),
-    },
-    LuaLReg {
-        name: s(c"iter_children"),
-        func: Some(reovim_ts_node_iter_children),
-    },
-    LuaLReg {
-        name: s(c"next_sibling"),
-        func: Some(reovim_ts_node_next_sibling),
-    },
-    LuaLReg {
-        name: s(c"prev_sibling"),
-        func: Some(reovim_ts_node_prev_sibling),
-    },
-    LuaLReg {
-        name: s(c"next_named_sibling"),
-        func: Some(reovim_ts_node_next_named_sibling),
-    },
-    LuaLReg {
-        name: s(c"prev_named_sibling"),
-        func: Some(reovim_ts_node_prev_named_sibling),
-    },
-    LuaLReg {
-        name: s(c"named_children"),
-        func: Some(reovim_ts_node_named_children),
-    },
-    LuaLReg {
-        name: s(c"root"),
-        func: Some(reovim_ts_node_root),
-    },
-    LuaLReg {
-        name: s(c"tree"),
-        func: Some(reovim_ts_node_tree),
-    },
-    LuaLReg {
-        name: s(c"byte_length"),
-        func: Some(reovim_ts_node_byte_length),
-    },
-    LuaLReg {
-        name: s(c"equal"),
-        func: Some(reovim_ts_node_equal),
-    },
-    LUA_REG_END,
+static node_meta: &[runtime::RawLuaMethod] = &[
+    (c"__tostring", reovim_ts_node_tostring),
+    (c"__eq", reovim_ts_node_eq),
+    (c"__len", reovim_ts_node_child_count),
+    (c"id", reovim_ts_node_id),
+    (c"range", reovim_ts_node_range),
+    (c"start", reovim_ts_node_start),
+    (c"end_", reovim_ts_node_end),
+    (c"type", reovim_ts_node_type),
+    (c"symbol", reovim_ts_node_symbol),
+    (c"field", reovim_ts_node_field),
+    (c"named", reovim_ts_node_named),
+    (c"missing", reovim_ts_node_missing),
+    (c"extra", reovim_ts_node_extra),
+    (c"has_changes", reovim_ts_node_has_changes),
+    (c"has_error", reovim_ts_node_has_error),
+    (c"sexpr", reovim_ts_node_sexpr),
+    (c"child_count", reovim_ts_node_child_count),
+    (c"named_child_count", reovim_ts_node_named_child_count),
+    (c"child", reovim_ts_node_child),
+    (c"named_child", reovim_ts_node_named_child),
+    (c"descendant_for_range", reovim_ts_node_descendant_for_range),
+    (
+        c"named_descendant_for_range",
+        reovim_ts_node_named_descendant_for_range,
+    ),
+    (c"parent", reovim_ts_node_parent),
+    (c"__has_ancestor", reovim_ts_has_ancestor),
+    (
+        c"child_with_descendant",
+        reovim_ts_node_child_with_descendant,
+    ),
+    (c"iter_children", reovim_ts_node_iter_children),
+    (c"next_sibling", reovim_ts_node_next_sibling),
+    (c"prev_sibling", reovim_ts_node_prev_sibling),
+    (c"next_named_sibling", reovim_ts_node_next_named_sibling),
+    (c"prev_named_sibling", reovim_ts_node_prev_named_sibling),
+    (c"named_children", reovim_ts_node_named_children),
+    (c"root", reovim_ts_node_root),
+    (c"tree", reovim_ts_node_tree),
+    (c"byte_length", reovim_ts_node_byte_length),
+    (c"equal", reovim_ts_node_equal),
 ];
 
-static query_meta: [LuaLReg; 6] = [
-    LuaLReg {
-        name: s(c"__gc"),
-        func: Some(reovim_ts_query_gc),
-    },
-    LuaLReg {
-        name: s(c"__tostring"),
-        func: Some(reovim_ts_query_tostring),
-    },
-    LuaLReg {
-        name: s(c"inspect"),
-        func: Some(reovim_ts_query_inspect),
-    },
-    LuaLReg {
-        name: s(c"disable_capture"),
-        func: Some(reovim_ts_query_disable_capture),
-    },
-    LuaLReg {
-        name: s(c"disable_pattern"),
-        func: Some(reovim_ts_query_disable_pattern),
-    },
-    LUA_REG_END,
+static query_meta: &[runtime::RawLuaMethod] = &[
+    (c"__gc", reovim_ts_query_gc),
+    (c"__tostring", reovim_ts_query_tostring),
+    (c"inspect", reovim_ts_query_inspect),
+    (c"disable_capture", reovim_ts_query_disable_capture),
+    (c"disable_pattern", reovim_ts_query_disable_pattern),
 ];
 
-static querycursor_meta: [LuaLReg; 5] = [
-    LuaLReg {
-        name: s(c"remove_match"),
-        func: Some(reovim_ts_querycursor_remove_match),
-    },
-    LuaLReg {
-        name: s(c"next_capture"),
-        func: Some(reovim_ts_querycursor_next_capture),
-    },
-    LuaLReg {
-        name: s(c"next_match"),
-        func: Some(reovim_ts_querycursor_next_match),
-    },
-    LuaLReg {
-        name: s(c"__gc"),
-        func: Some(reovim_ts_querycursor_gc),
-    },
-    LUA_REG_END,
+static querycursor_meta: &[runtime::RawLuaMethod] = &[
+    (c"remove_match", reovim_ts_querycursor_remove_match),
+    (c"next_capture", reovim_ts_querycursor_next_capture),
+    (c"next_match", reovim_ts_querycursor_next_match),
+    (c"__gc", reovim_ts_querycursor_gc),
 ];
 
-static querymatch_meta: [LuaLReg; 3] = [
-    LuaLReg {
-        name: s(c"info"),
-        func: Some(reovim_ts_querymatch_info),
-    },
-    LuaLReg {
-        name: s(c"captures"),
-        func: Some(reovim_ts_querymatch_captures),
-    },
-    LUA_REG_END,
+static querymatch_meta: &[runtime::RawLuaMethod] = &[
+    (c"info", reovim_ts_querymatch_info),
+    (c"captures", reovim_ts_querymatch_captures),
 ];
-
-// SAFETY: these metadata arrays are immutable and name process-lifetime items.
-unsafe impl Sync for runtime::Meta {}
-unsafe impl Sync for runtime::Registration {}
 
 static reovim_ts_metas: [runtime::Meta; 6] = [
     runtime::Meta {
-        name: s(c"treesitter_parser"),
-        functions: (&raw const parser_meta).cast(),
+        name: c"treesitter_parser",
+        functions: parser_meta,
     },
     runtime::Meta {
-        name: s(c"treesitter_tree"),
-        functions: (&raw const tree_meta).cast(),
+        name: c"treesitter_tree",
+        functions: tree_meta,
     },
     runtime::Meta {
-        name: s(c"treesitter_node"),
-        functions: (&raw const node_meta).cast(),
+        name: c"treesitter_node",
+        functions: node_meta,
     },
     runtime::Meta {
-        name: s(c"treesitter_query"),
-        functions: (&raw const query_meta).cast(),
+        name: c"treesitter_query",
+        functions: query_meta,
     },
     runtime::Meta {
-        name: s(c"treesitter_querycursor"),
-        functions: (&raw const querycursor_meta).cast(),
+        name: c"treesitter_querycursor",
+        functions: querycursor_meta,
     },
     runtime::Meta {
-        name: s(c"treesitter_querymatch"),
-        functions: (&raw const querymatch_meta).cast(),
+        name: c"treesitter_querymatch",
+        functions: querymatch_meta,
     },
 ];
 

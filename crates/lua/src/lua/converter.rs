@@ -6,8 +6,7 @@ use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair
 use crate::ffi::luajit::{
     lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_next, lua_pushboolean,
     lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue,
-    lua_rawgeti, lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tolstring,
-    lua_tonumber, lua_type,
+    lua_rawgeti, lua_rawseti, lua_settop, lua_toboolean, lua_tolstring, lua_tonumber, lua_type,
 };
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;

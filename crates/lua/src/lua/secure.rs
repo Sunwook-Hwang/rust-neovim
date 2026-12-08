@@ -84,7 +84,11 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
             return false;
         }
         let success = lua.to_bool(-2);
-        let message = lua_tolstring(state, -1, ptr::null_mut());
+        let message = if lua.is_string(-1) {
+            lua.bytes_at(-1).as_ptr()
+        } else {
+            ptr::null()
+        };
         if !message.is_null() {
             if success {
                 if let Some(parsed) = TrustAction::parse_name(action_cstr.to_bytes()) {

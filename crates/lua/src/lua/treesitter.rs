@@ -7,11 +7,7 @@ pub(crate) use crate::ffi::treesitter::{
 pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
     libc_ext::abort,
-    luajit::{
-        lua_concat, lua_error, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen,
-        lua_pushcclosure, lua_setfenv, lua_setfield, lua_tointeger, lua_touserdata, luaL_argerror,
-        luaL_checkinteger, luaL_checklstring, luaL_error,
-    },
+    luajit::{lua_getfenv, lua_setfenv},
     treesitter::{
         ts_node_child, ts_node_child_count, ts_node_child_with_descendant,
         ts_node_descendant_for_point_range, ts_node_end_byte, ts_node_end_point, ts_node_eq,
@@ -35,7 +31,6 @@ use crate::ffi::{
 use crate::lua::stack::LuaStack;
 use core::{
     ffi::CStr,
-    mem::size_of,
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
 const LUA_NOREF: i32 = -2;
@@ -154,319 +149,351 @@ macro_rules! binding {
     };
 }
 binding!(reovim_ts_node_tostring, (s), {
-    let node = node_check(LuaStack::from_raw(s), 1);
-    lua_pushstring(s, c"<node ".as_ptr().cast());
-    lua_pushstring(s, ts_node_type(node));
-    lua_pushstring(s, c">".as_ptr().cast());
-    lua_concat(s, 3);
+    let lua = LuaStack::from_raw(s);
+    let node = node_check(lua, 1);
+    let kind = CStr::from_ptr(ts_node_type(node).cast()).to_bytes();
+    let mut out = Vec::with_capacity(7 + kind.len());
+    out.extend_from_slice(b"<node ");
+    out.extend_from_slice(kind);
+    out.push(b'>');
+    lua.push_bytes(&out);
     1
 });
 binding!(reovim_ts_node_eq, (s), {
-    let a = node_check(LuaStack::from_raw(s), 1);
-    let b = node_check(LuaStack::from_raw(s), 2);
-    lua_pushboolean(s, i32::from(ts_node_eq(a, b)));
+    let lua = LuaStack::from_raw(s);
+    let a = node_check(lua, 1);
+    let b = node_check(lua, 2);
+    lua.push_bool(ts_node_eq(a, b));
     1
 });
 binding!(reovim_ts_node_equal, (s), {
-    let a = node_check(LuaStack::from_raw(s), 1);
-    let b = node_check(LuaStack::from_raw(s), 2);
-    lua_pushboolean(s, i32::from(ts_node_eq(a, b)));
+    let lua = LuaStack::from_raw(s);
+    let a = node_check(lua, 1);
+    let b = node_check(lua, 2);
+    lua.push_bool(ts_node_eq(a, b));
     1
 });
 binding!(reovim_ts_node_id, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushlstring(s, ptr::addr_of!(n.id).cast(), size_of::<*const c_void>());
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_bytes(&(n.id as usize).to_ne_bytes());
     1
 });
 binding!(reovim_ts_node_range, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    let bytes = lua_gettop(s) >= 2 && lua_toboolean(s, 2) != 0;
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    let bytes = lua.get_top() >= 2 && lua.to_bool(2);
     let start = ts_node_start_point(n);
     let end = ts_node_end_point(n);
-    lua_pushinteger(s, start.row as isize);
-    lua_pushinteger(s, start.column as isize);
+    lua.push_integer(start.row as isize);
+    lua.push_integer(start.column as isize);
     if bytes {
-        lua_pushinteger(s, ts_node_start_byte(n) as isize);
+        lua.push_integer(ts_node_start_byte(n) as isize);
     }
-    lua_pushinteger(s, end.row as isize);
-    lua_pushinteger(s, end.column as isize);
+    lua.push_integer(end.row as isize);
+    lua.push_integer(end.column as isize);
     if bytes {
-        lua_pushinteger(s, ts_node_end_byte(n) as isize);
+        lua.push_integer(ts_node_end_byte(n) as isize);
         6
     } else {
         4
     }
 });
 binding!(reovim_ts_node_start, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let p = ts_node_start_point(n);
     let byte = ts_node_start_byte(n);
-    lua_pushinteger(s, p.row as isize);
-    lua_pushinteger(s, p.column as isize);
-    lua_pushinteger(s, byte as isize);
+    lua.push_integer(p.row as isize);
+    lua.push_integer(p.column as isize);
+    lua.push_integer(byte as isize);
     3
 });
 binding!(reovim_ts_node_end, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let p = ts_node_end_point(n);
     let byte = ts_node_end_byte(n);
-    lua_pushinteger(s, p.row as isize);
-    lua_pushinteger(s, p.column as isize);
-    lua_pushinteger(s, byte as isize);
+    lua.push_integer(p.row as isize);
+    lua.push_integer(p.column as isize);
+    lua.push_integer(byte as isize);
     3
 });
 binding!(reovim_ts_node_field, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let count = ts_node_child_count(n);
-    let mut length = 0;
-    let name = luaL_checklstring(s, 2, &mut length);
-    lua_createtable(s, 0, 0);
+    let name_bytes = lua.check_lstring(2);
+    let name_cstr = CStr::from_ptr(name_bytes.as_ptr().cast());
+    lua.create_table(0, 0);
     let mut output = 0;
     for i in 0..count {
         let field = ts_node_field_name_for_child(n, i);
-        if !field.is_null() && CStr::from_ptr(name.cast()) == CStr::from_ptr(field.cast()) {
+        if !field.is_null() && name_cstr == CStr::from_ptr(field.cast()) {
             let child = ts_node_child(n, i);
-            push_node(LuaStack::from_raw(s), child, 1);
+            push_node(lua, child, 1);
             output += 1;
-            lua_rawseti(s, -2, output);
+            lua.raw_seti(-2, output);
         }
     }
     1
 });
 binding!(reovim_ts_node_sexpr, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let text = ts_node_string(n);
-    lua_pushstring(s, text);
+    lua.push_cstr(CStr::from_ptr(text.cast()));
     xfree(text.cast());
     1
 });
 binding!(reovim_ts_node_child_with_descendant, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    let descendant = node_check(LuaStack::from_raw(s), 2);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    let descendant = node_check(lua, 2);
     let child = ts_node_child_with_descendant(n, descendant);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 binding!(reovim_ts_node_named_children, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_createtable(s, 0, 0);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.create_table(0, 0);
     let mut output = 0;
     let count = ts_node_child_count(n);
     for i in 0..count {
         let child = ts_node_child(n, i);
         if ts_node_is_named(child) {
-            push_node(LuaStack::from_raw(s), child, 1);
+            push_node(lua, child, 1);
             output += 1;
-            lua_rawseti(s, -2, output);
+            lua.raw_seti(-2, output);
         }
     }
     1
 });
 binding!(reovim_ts_node_root, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let root = ts_tree_root_node(n.tree);
-    push_node(LuaStack::from_raw(s), root, 1);
+    push_node(lua, root, 1);
     1
 });
 binding!(reovim_ts_node_tree, (s), {
-    node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    node_check(lua, 1);
     lua_getfenv(s, 1);
-    lua_rawgeti(s, 2, 1);
+    lua.raw_geti(2, 1);
     1
 });
 binding!(reovim_ts_node_byte_length, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let start = ts_node_start_byte(n);
     let end = ts_node_end_byte(n);
-    lua_pushinteger(s, end.wrapping_sub(start) as isize);
+    lua.push_integer(end.wrapping_sub(start) as isize);
     1
 });
 binding!(reovim_ts_node_next_child, (s), {
-    let index = lua_touserdata(s, -10003).cast::<u32>();
-    let n = node_check(LuaStack::from_raw(s), -10004);
+    let lua = LuaStack::from_raw(s);
+    let index = lua.to_userdata(-10003).cast::<u32>();
+    let n = node_check(lua, -10004);
     if *index >= ts_node_child_count(n) {
         return 0;
     }
     let child = ts_node_child(n, *index);
-    push_node(LuaStack::from_raw(s), child, -10004);
+    push_node(lua, child, -10004);
     let field = ts_node_field_name_for_child(n, *index);
     if field.is_null() {
-        lua_pushnil(s);
+        lua.push_nil();
     } else {
-        lua_pushstring(s, field);
+        lua.push_cstr(CStr::from_ptr(field.cast()));
     }
     *index = (*index).wrapping_add(1);
     2
 });
 binding!(reovim_ts_node_iter_children, (s), {
-    node_check(LuaStack::from_raw(s), 1);
-    let index = lua_newuserdata(s, size_of::<u32>()).cast::<u32>();
-    *index = 0;
-    lua_pushvalue(s, 1);
-    lua_pushcclosure(s, reovim_ts_node_next_child, 2);
+    let lua = LuaStack::from_raw(s);
+    node_check(lua, 1);
+    lua.push_copy_userdata(0u32);
+    lua.push_value(1);
+    lua.push_raw_cclosure(reovim_ts_node_next_child, 2);
     1
 });
 binding!(reovim_ts_has_ancestor, (s), {
-    let descendant = node_check(LuaStack::from_raw(s), 1);
-    if lua_type(s, 2) != TABLE {
-        lua_pushboolean(s, 0);
+    let lua = LuaStack::from_raw(s);
+    let descendant = node_check(lua, 1);
+    if lua.type_at(2) != TABLE {
+        lua.push_bool(false);
         return 1;
     }
-    let length = lua_objlen(s, 2) as i32;
+    let length = lua.obj_len(2) as i32;
     let mut n = ts_tree_root_node(descendant.tree);
     while n.id != descendant.id && !n.id.is_null() {
         let name = ts_node_type(n);
         let bytes = CStr::from_ptr(name.cast()).to_bytes();
         for i in 3..=length {
-            lua_rawgeti(s, 2, i);
-            if lua_type(s, -1) == STRING {
-                let mut length = 0;
-                let check = lua_tolstring(s, -1, &mut length);
-                if bytes.len() == length && bytes == core::slice::from_raw_parts(check, length) {
-                    lua_pushboolean(s, 1);
-                    return 1;
-                }
+            lua.raw_geti(2, i);
+            if lua.type_at(-1) == STRING && bytes == lua.bytes_at(-1) {
+                lua.push_bool(true);
+                return 1;
             }
-            lua_settop(s, -2);
+            lua.pop(1);
         }
         n = ts_node_child_with_descendant(n, descendant);
     }
-    lua_pushboolean(s, 0);
+    lua.push_bool(false);
     1
 });
 
 binding!(reovim_ts_node_child_count, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushinteger(s, ts_node_child_count(n) as isize);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_integer(ts_node_child_count(n) as isize);
     1
 });
 
 binding!(reovim_ts_node_named_child_count, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushinteger(s, ts_node_named_child_count(n) as isize);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_integer(ts_node_named_child_count(n) as isize);
     1
 });
 
 binding!(reovim_ts_node_symbol, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushinteger(s, ts_node_symbol(n) as isize);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_integer(ts_node_symbol(n) as isize);
     1
 });
 
 binding!(reovim_ts_node_type, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushstring(s, ts_node_type(n));
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_cstr(CStr::from_ptr(ts_node_type(n).cast()));
     1
 });
 
 binding!(reovim_ts_node_named, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushboolean(s, i32::from(ts_node_is_named(n)));
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_bool(ts_node_is_named(n));
     1
 });
 
 binding!(reovim_ts_node_missing, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushboolean(s, i32::from(ts_node_is_missing(n)));
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_bool(ts_node_is_missing(n));
     1
 });
 
 binding!(reovim_ts_node_extra, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushboolean(s, i32::from(ts_node_is_extra(n)));
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_bool(ts_node_is_extra(n));
     1
 });
 
 binding!(reovim_ts_node_has_changes, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushboolean(s, i32::from(ts_node_has_changes(n)));
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_bool(ts_node_has_changes(n));
     1
 });
 
 binding!(reovim_ts_node_has_error, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    lua_pushboolean(s, i32::from(ts_node_has_error(n)));
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    lua.push_bool(ts_node_has_error(n));
     1
 });
 
 binding!(reovim_ts_node_child, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    let i = lua_tointeger(s, 2) as u32;
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    let i = lua.to_integer(2) as u32;
     let child = ts_node_child(n, i);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_named_child, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
-    let i = lua_tointeger(s, 2) as u32;
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
+    let i = lua.to_integer(2) as u32;
     let child = ts_node_named_child(n, i);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_parent, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let child = ts_node_parent(n);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_next_sibling, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let child = ts_node_next_sibling(n);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_prev_sibling, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let child = ts_node_prev_sibling(n);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_next_named_sibling, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let child = ts_node_next_named_sibling(n);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_prev_named_sibling, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let child = ts_node_prev_named_sibling(n);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_descendant_for_range, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let start = Point {
-        row: lua_tointeger(s, 2) as u32,
-        column: lua_tointeger(s, 3) as u32,
+        row: lua.to_integer(2) as u32,
+        column: lua.to_integer(3) as u32,
     };
     let end = Point {
-        row: lua_tointeger(s, 4) as u32,
-        column: lua_tointeger(s, 5) as u32,
+        row: lua.to_integer(4) as u32,
+        column: lua.to_integer(5) as u32,
     };
     let child = ts_node_descendant_for_point_range(n, start, end);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
 binding!(reovim_ts_node_named_descendant_for_range, (s), {
-    let n = node_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let n = node_check(lua, 1);
     let start = Point {
-        row: lua_tointeger(s, 2) as u32,
-        column: lua_tointeger(s, 3) as u32,
+        row: lua.to_integer(2) as u32,
+        column: lua.to_integer(3) as u32,
     };
     let end = Point {
-        row: lua_tointeger(s, 4) as u32,
-        column: lua_tointeger(s, 5) as u32,
+        row: lua.to_integer(4) as u32,
+        column: lua.to_integer(5) as u32,
     };
     let child = ts_node_named_descendant_for_point_range(n, start, end);
-    push_node(LuaStack::from_raw(s), child, 1);
+    push_node(lua, child, 1);
     1
 });
 
@@ -615,44 +642,42 @@ binding!(reovim_ts_tree_gc, (s), {
     0
 });
 binding!(reovim_ts_tree_tostring, (s), {
-    lua_pushstring(s, c"<tree>".as_ptr().cast());
+    LuaStack::from_raw(s).push_cstr(c"<tree>");
     1
 });
 binding!(reovim_ts_tree_root, (s), {
     let lua = LuaStack::from_raw(s);
     let t = tree(lua);
     let root = ts_tree_root_node(t);
-    let node = lua_newuserdata(s, size_of::<Node>()).cast::<Node>();
-    *node = root;
+    lua.push_copy_userdata(root);
     push_meta(lua, TsMeta::Node);
-    lua_setmetatable(s, -2);
-    lua_createtable(s, 1, 0);
-    lua_pushvalue(s, 1);
-    lua_rawseti(s, -2, 1);
+    lua.set_metatable(-2);
+    lua.create_table(1, 0);
+    lua.push_value(1);
+    lua.raw_seti(-2, 1);
     lua_setfenv(s, -2);
     1
 });
 binding!(reovim_ts_tree_edit, (s), {
-    if lua_gettop(s) < 10 {
-        lua_pushstring(s, c"not enough args to tree:edit()".as_ptr().cast());
-        return lua_error(s);
-    }
     let lua = LuaStack::from_raw(s);
+    if lua.get_top() < 10 {
+        lua.raise_error("not enough args to tree:edit()");
+    }
     let t = tree(lua);
-    let start_byte = luaL_checkinteger(s, 2) as u32;
-    let old_end_byte = luaL_checkinteger(s, 3) as u32;
-    let new_end_byte = luaL_checkinteger(s, 4) as u32;
+    let start_byte = lua.check_integer(2) as u32;
+    let old_end_byte = lua.check_integer(3) as u32;
+    let new_end_byte = lua.check_integer(4) as u32;
     let start = Point {
-        row: luaL_checkinteger(s, 5) as u32,
-        column: luaL_checkinteger(s, 6) as u32,
+        row: lua.check_integer(5) as u32,
+        column: lua.check_integer(6) as u32,
     };
     let old_end = Point {
-        row: luaL_checkinteger(s, 7) as u32,
-        column: luaL_checkinteger(s, 8) as u32,
+        row: lua.check_integer(7) as u32,
+        column: lua.check_integer(8) as u32,
     };
     let new_end = Point {
-        row: luaL_checkinteger(s, 9) as u32,
-        column: luaL_checkinteger(s, 10) as u32,
+        row: lua.check_integer(9) as u32,
+        column: lua.check_integer(10) as u32,
     };
     let edit = Edit {
         start_byte,
@@ -724,7 +749,7 @@ binding!(reovim_ts_tree_get_ranges, (s), {
     1
 });
 binding!(reovim_ts_parser_tostring, (s), {
-    lua_pushstring(s, c"<parser>".as_ptr().cast());
+    LuaStack::from_raw(s).push_cstr(c"<parser>");
     1
 });
 binding!(reovim_ts_parser_reset, (s), {
@@ -939,20 +964,21 @@ binding!(reovim_ts_query_gc, (s), {
     0
 });
 binding!(reovim_ts_query_tostring, (s), {
-    lua_pushstring(s, c"<query>".as_ptr().cast());
+    LuaStack::from_raw(s).push_cstr(c"<query>");
     1
 });
 binding!(reovim_ts_query_disable_capture, (s), {
-    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
-    let mut length = 0;
-    let name = luaL_checklstring(s, 2, &mut length);
-    ts_query_disable_capture(q, name, length as u32);
+    let lua = LuaStack::from_raw(s);
+    let q = reovim_ts_query_check(lua, 1);
+    let name = lua.check_lstring(2);
+    ts_query_disable_capture(q, name.as_ptr(), name.len() as u32);
     highlight::purge_ts_hl_cache_query(q as usize);
     0
 });
 binding!(reovim_ts_query_disable_pattern, (s), {
-    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
-    let index = luaL_checkinteger(s, 2) as u32;
+    let lua = LuaStack::from_raw(s);
+    let q = reovim_ts_query_check(lua, 1);
+    let index = lua.check_integer(2) as u32;
     ts_query_disable_pattern(q, index.wrapping_sub(1));
     highlight::purge_ts_hl_cache_query(q as usize);
     0
@@ -963,19 +989,22 @@ binding!(reovim_ts_querycursor_gc, (s), {
     0
 });
 binding!(reovim_ts_querycursor_remove_match, (s), {
-    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
-    let id = luaL_checkinteger(s, 2) as u32;
+    let lua = LuaStack::from_raw(s);
+    let c = reovim_ts_querycursor_check(lua, 1);
+    let id = lua.check_integer(2) as u32;
     ts_query_cursor_remove_match(c, id);
     0
 });
 binding!(reovim_ts_querymatch_info, (s), {
-    let m = &*check_udata(LuaStack::from_raw(s), 1, TsMeta::QueryMatch).cast::<QueryMatch>();
-    lua_pushinteger(s, m.id as isize);
-    lua_pushinteger(s, m.pattern as isize + 1);
+    let lua = LuaStack::from_raw(s);
+    let m = &*check_udata(lua, 1, TsMeta::QueryMatch).cast::<QueryMatch>();
+    lua.push_integer(m.id as isize);
+    lua.push_integer(m.pattern as isize + 1);
     2
 });
 binding!(reovim_ts_querymatch_captures, (s), {
-    let m = &*check_udata(LuaStack::from_raw(s), 1, TsMeta::QueryMatch).cast::<QueryMatch>();
+    let lua = LuaStack::from_raw(s);
+    let m = &*check_udata(lua, 1, TsMeta::QueryMatch).cast::<QueryMatch>();
     // Use a bounded array hint for the final capture ID, leaving sparse IDs in the hash.
     let array = if m.count == 0 {
         0
@@ -983,28 +1012,28 @@ binding!(reovim_ts_querymatch_captures, (s), {
         let index = (*m.captures.add(m.count as usize - 1)).index;
         if index < 3 { (index + 1) as i32 } else { 0 }
     };
-    lua_createtable(s, array, 0);
+    lua.create_table(array, 0);
     let mut lengths = [0i32; 16];
     let mut i = 0;
     while i < m.count as usize {
         let capture = *m.captures.add(i);
         let index = (capture.index as i32).wrapping_add(1);
-        lua_rawgeti(s, -1, index);
-        let mut next = if lua_type(s, -1) == NIL {
-            lua_settop(s, -2);
-            lua_createtable(s, 3, 0);
+        lua.raw_geti(-1, index);
+        let mut next = if lua.type_at(-1) == NIL {
+            lua.pop(1);
+            lua.create_table(3, 0);
             1
         } else if (capture.index as usize) < lengths.len() {
             lengths[capture.index as usize].wrapping_add(1)
         } else {
-            (lua_objlen(s, -1) as i32).wrapping_add(1)
+            (lua.obj_len(-1) as i32).wrapping_add(1)
         };
         // Keep only this group's table on the stack while consecutive captures append.
         // Each node still owns a userdata and the original tree environment.
         loop {
             let capture = *m.captures.add(i);
-            push_node(LuaStack::from_raw(s), capture.node, 1);
-            lua_rawseti(s, -2, next);
+            push_node(lua, capture.node, 1);
+            lua.raw_seti(-2, next);
             next = next.wrapping_add(1);
             i += 1;
             if i == m.count as usize || (*m.captures.add(i)).index != capture.index {
@@ -1014,7 +1043,7 @@ binding!(reovim_ts_querymatch_captures, (s), {
         if (capture.index as usize) < lengths.len() {
             lengths[capture.index as usize] = next.wrapping_sub(1);
         }
-        lua_rawseti(s, -2, index);
+        lua.raw_seti(-2, index);
     }
     1
 });
@@ -1053,56 +1082,67 @@ binding!(reovim_ts_querycursor_next_match, (s), {
     1
 });
 binding!(reovim_ts_query_inspect, (s), {
-    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
-    lua_createtable(s, 0, 2);
+    let lua = LuaStack::from_raw(s);
+    let q = reovim_ts_query_check(lua, 1);
+    lua.create_table(0, 2);
     let patterns = ts_query_pattern_count(q);
-    lua_createtable(s, patterns as i32, 1);
+    lua.create_table(patterns as i32, 1);
     for i in 0..patterns {
         let mut length = 0;
         let steps = ts_query_predicates_for_pattern(q, i, &mut length);
         if length == 0 {
             continue;
         }
-        lua_createtable(s, length as i32 / 4, 1);
-        lua_createtable(s, 3, 0);
+        lua.create_table(length as i32 / 4, 1);
+        lua.create_table(3, 0);
         let mut nextpred = 1;
         let mut nextitem = 1;
         for k in 0..length as usize {
             let step = &*steps.add(k);
             match step.kind {
                 0 => {
-                    lua_rawseti(s, -2, nextpred);
+                    lua.raw_seti(-2, nextpred);
                     nextpred += 1;
-                    lua_createtable(s, 3, 0);
+                    lua.create_table(3, 0);
                     nextitem = 1;
                     continue;
                 }
                 2 => {
                     let mut length = 0;
                     let text = ts_query_string_value_for_id(q, step.value, &mut length);
-                    lua_pushlstring(s, text, length as usize);
+                    let bytes = if text.is_null() || length == 0 {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(text, length as usize)
+                    };
+                    lua.push_bytes(bytes);
                 }
                 1 => {
-                    lua_pushinteger(s, step.value.wrapping_add(1) as isize);
+                    lua.push_integer(step.value.wrapping_add(1) as isize);
                 }
                 _ => abort(),
             }
-            lua_rawseti(s, -2, nextitem);
+            lua.raw_seti(-2, nextitem);
             nextitem += 1;
         }
-        lua_settop(s, -2);
-        lua_rawseti(s, -2, i as i32 + 1);
+        lua.pop(1);
+        lua.raw_seti(-2, i as i32 + 1);
     }
-    lua_setfield(s, -2, c"patterns".as_ptr().cast());
+    lua.set_field(-2, c"patterns");
     let captures = ts_query_capture_count(q);
-    lua_createtable(s, captures as i32, 0);
+    lua.create_table(captures as i32, 0);
     for i in 0..captures {
         let mut length = 0;
         let name = ts_query_capture_name_for_id(q, i, &mut length);
-        lua_pushlstring(s, name, length as usize);
-        lua_rawseti(s, -2, i as i32 + 1);
+        let bytes = if name.is_null() || length == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(name, length as usize)
+        };
+        lua.push_bytes(bytes);
+        lua.raw_seti(-2, i as i32 + 1);
     }
-    lua_setfield(s, -2, c"captures".as_ptr().cast());
+    lua.set_field(-2, c"captures");
     1
 });
 
@@ -1119,28 +1159,29 @@ pub(crate) use crate::ffi::treesitter::{
 /// # Safety
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.
 pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32 {
+    // SAFETY: Caller supplies a live `lua_State*` with Tree-sitter parser/tree/buffer arguments.
     unsafe {
         let lua = LuaStack::from_raw(state);
         let p = reovim_ts_parser_check(lua, 1);
-        let old_tree = if lua_type(state, 2) == NIL {
+        let old_tree = if lua.type_at(2) == NIL {
             ptr::null()
         } else {
-            let data =
-                check_udata(LuaStack::from_raw(state), 2, TsMeta::Tree).cast::<*const c_void>();
+            let data = check_udata(lua, 2, TsMeta::Tree).cast::<*const c_void>();
             if data.is_null() { ptr::null() } else { *data }
         };
-        let new_tree = match lua_type(state, 3) {
+        let new_tree = match lua.type_at(3) {
             STRING => {
-                let mut length = 0;
-                let text = lua_tolstring(state, 3, &mut length);
-                ts_parser_parse_string(p, old_tree, text, length as u32)
+                let text = lua.bytes_at(3);
+                ts_parser_parse_string(p, old_tree, text.as_ptr(), text.len() as u32)
             }
             NUMBER => {
-                let number = lua_tointeger(state, 3) as i32;
+                let number = lua.to_integer(3) as i32;
                 let buffer = crate::api::helpers::find_buffer(number);
                 if buffer.is_null() {
-                    let message = format!("invalid buffer handle: {number}\0");
-                    return luaL_argerror(state, 3, message.as_ptr());
+                    let message =
+                        std::ffi::CString::new(format!("invalid buffer handle: {number}"))
+                            .expect("decimal number cannot contain NUL");
+                    return lua.arg_error(3, &message);
                 }
                 let input = Input {
                     payload: buffer,
@@ -1149,8 +1190,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
                     decode: None,
                 };
                 let t0 = crate::key_trace::enter_stage();
-                let tree = if lua_type(state, 5) != NIL {
-                    let timeout = lua_tointeger(state, 5) as u64;
+                let tree = if lua.type_at(5) != NIL {
+                    let timeout = lua.to_integer(5) as u64;
                     let mut payload = [crate::os_time::reovim_os_hrtime(), timeout];
                     let options = ParseOptions {
                         payload: payload.as_mut_ptr().cast(),
@@ -1163,23 +1204,12 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
                 crate::key_trace::record_ts_parse(t0);
                 tree
             }
-            _ => {
-                return luaL_argerror(
-                    state,
-                    3,
-                    c"expected either string or buffer handle".as_ptr().cast(),
-                );
-            }
+            _ => return lua.arg_error(3, c"expected either string or buffer handle"),
         };
-        let bytes = lua_gettop(state) >= 4 && lua_toboolean(state, 4) != 0;
+        let bytes = lua.get_top() >= 4 && lua.to_bool(4);
         if new_tree.is_null() {
             if ts_parser_language(p).is_null() {
-                return luaL_error(
-                    state,
-                    c"Language was unset, or has an incompatible ABI."
-                        .as_ptr()
-                        .cast(),
-                );
+                lua.raise_error("Language was unset, or has an incompatible ABI.");
             }
             return 0;
         }

@@ -31,7 +31,6 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
     if lua.type_at(1) != STRING {
         lua.arg_error(1, c"expected string");
     }
-    let state = lua.as_ptr();
     // SAFETY: Native window option and syntax offsets are audited; Lua stack owns arg 1 string.
     unsafe {
         let window = crate::startup::globals_retired::curwin
@@ -40,7 +39,7 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
         let spell = OFF_W_P_SPELL;
         let syntax_off = OFF_W_S;
         let language_off = OFF_B_P_SPL;
-        let mut text = lua_tolstring(state, 1, ptr::null_mut());
+        let mut text = lua.bytes_at(1).as_ptr();
         let saved = *(*window).byte_add(spell).cast::<i32>();
         if saved == 0 {
             crate::spell::language::reovim_spell_language_parse_direct(*window);

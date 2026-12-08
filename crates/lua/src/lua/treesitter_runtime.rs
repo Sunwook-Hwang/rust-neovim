@@ -1,18 +1,19 @@
 //! Parser/query construction and library lifetime retain Native Lua ownership.
 use super::*;
-#[repr(C)]
+pub type RawLuaMethod = (
+    &'static CStr,
+    unsafe extern "C-unwind" fn(*mut State) -> i32,
+);
+
 pub struct Meta {
-    pub(super) name: *const u8,
-    pub(super) functions: *const c_void,
+    pub(super) name: &'static CStr,
+    pub(super) functions: &'static [RawLuaMethod],
 }
 pub struct Registration {
     pub(super) name: &'static CStr,
     pub(super) callback: crate::lua::stack::SafeLuaFn,
 }
-use crate::ffi::{
-    luajit::{luaL_newmetatable, luaL_register},
-    treesitter::{ts_query_new, ts_set_allocator},
-};
+use crate::ffi::treesitter::{ts_query_new, ts_set_allocator};
 pub fn reovim_ts_load_wasm(lua: LuaStack) -> ! {
     lua.raise_error("Not supported")
 }
@@ -61,20 +62,9 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
 /// Native registrations stay live and operate on the library table atop the Lua stack.
 pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
     // SAFETY: `state` is a live `lua_State*` with the library table at stack top;
-    // `reovim_ts_metas` and allocator callbacks are static.
+    // allocator callbacks are static.
     let lua = unsafe {
         let lua = LuaStack::from_raw(state);
-        for (idx, m) in retired::metas().iter().enumerate() {
-            if luaL_newmetatable(state, m.name) != 0 {
-                luaL_register(state, ptr::null(), m.functions);
-                lua.push_value(-1);
-                lua.set_field(-2, c"__index");
-            }
-            lua.pop(1);
-            lua_getfield(state, -10000, m.name);
-            let reference = lua.ref_registry(-10000);
-            set_meta_ref(state, idx, reference);
-        }
         ts_set_allocator(
             retired::xmalloc,
             retired::xcalloc,
@@ -83,6 +73,19 @@ pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
         );
         lua
     };
+    for (idx, m) in retired::metas().iter().enumerate() {
+        if lua.new_metatable(m.name) {
+            for &(fname, func) in m.functions {
+                lua.register_raw_fn(-2, fname, func);
+            }
+            lua.push_value(-1);
+            lua.set_field(-2, c"__index");
+        }
+        lua.pop(1);
+        lua.get_field(-10000, m.name);
+        let reference = lua.ref_registry(-10000);
+        set_meta_ref(state, idx, reference);
+    }
     for r in retired::registrations() {
         lua.push_cclosure(r.callback, 0);
         lua.set_field(-2, r.name);
