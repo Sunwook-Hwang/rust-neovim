@@ -308,34 +308,26 @@ pub(super) use crate::value::window::retired::goto_tabpage;
 pub(super) use crate::value::window::retired::goto_tabpage_lastused;
 pub(super) use reovim_display::diff::retired::{diff_move_to, diff_set_topline, nv_diffgetput};
 
-// The command and host tables hold "C-unwind" pointers while these Rust definitions use the C
-// ABI (same calling convention); only the pointer type changes, the address is the same.
-type CmdFn = unsafe fn(*mut c_void);
-type MouseCmd = *mut crate::cursor::mouse::control::Command;
 type ExLine = unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-const nv_mouse: CmdFn =
-    unsafe { core::mem::transmute::<unsafe extern "C" fn(MouseCmd), CmdFn>(entry_nv_mouse) };
-const nv_mousescroll: CmdFn =
-    unsafe { core::mem::transmute::<unsafe extern "C" fn(MouseCmd), CmdFn>(entry_nv_mousescroll) };
-pub(crate) const beep_flush: unsafe extern "C-unwind" fn() = unsafe {
-    core::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C-unwind" fn()>(
-        crate::input::buffer::retired::beep_flush,
-    )
-};
-pub(crate) const get_cursor_line_ptr: unsafe extern "C-unwind" fn() -> *mut c_char = unsafe {
-    core::mem::transmute::<
-        unsafe extern "C" fn() -> *mut u8,
-        unsafe extern "C-unwind" fn() -> *mut c_char,
-    >(entry_get_cursor_line_ptr)
-};
-pub(crate) const get_cursor_line_len: unsafe extern "C-unwind" fn() -> i32 = unsafe {
-    core::mem::transmute::<unsafe extern "C" fn() -> i32, unsafe extern "C-unwind" fn() -> i32>(
-        entry_get_cursor_line_len,
-    )
-};
+unsafe fn nv_mouse(cap: *mut c_void) {
+    // SAFETY: Normal-mode dispatch passes a live `Command` pointer matching `entry_nv_mouse`.
+    unsafe { entry_nv_mouse(cap.cast()) }
+}
+unsafe fn nv_mousescroll(cap: *mut c_void) {
+    // SAFETY: Normal-mode dispatch passes a live `Command` pointer matching `entry_nv_mousescroll`.
+    unsafe { entry_nv_mousescroll(cap.cast()) }
+}
+pub(crate) use crate::input::buffer::retired::beep_flush;
+pub(crate) unsafe fn get_cursor_line_ptr() -> *mut c_char {
+    // SAFETY: Caller upholds the `get_cursor_line_ptr` live buffer/window contract.
+    unsafe { entry_get_cursor_line_ptr().cast() }
+}
+pub(crate) use crate::cursor::retired::entry_get_cursor_line_len as get_cursor_line_len;
+// SAFETY: `getcmdkeycmd` and `c_getexline` share the C calling convention with `LineGetter`.
 const getcmdkeycmd: LineGetter = unsafe {
     core::mem::transmute::<ExLine, LineGetter>(crate::input::buffer::retired::getcmdkeycmd)
 };
+// SAFETY: `c_getexline` shares the C calling convention with `LineGetter`.
 const getexline: LineGetter = unsafe { core::mem::transmute::<ExLine, LineGetter>(c_getexline) };
 
 /// `struct nv_cmd` of normal.c.
