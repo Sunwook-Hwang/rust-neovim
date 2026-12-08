@@ -2901,6 +2901,7 @@ pub mod eval_retired;
 pub mod frame;
 pub mod frame_store;
 pub mod retired;
+pub mod tabpage_store;
 pub use consts::*;
 mod refs;
 pub use frame::{
