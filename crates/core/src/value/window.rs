@@ -1177,11 +1177,9 @@ fn get_win_info_live(
     win: i16,
 ) -> Option<DictMut<'static>> {
     let mut d = DictMut::alloc()?;
+    host::validate_botline_win_live(wp);
     // SAFETY: `wp` is a liveness-validated `win_T` on the editor main thread.
-    let textoff = unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(wp.as_ptr());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp.as_ptr())
-    };
+    let textoff = unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp.as_ptr()) };
     d.add_number(b"tabnr", i64::from(tab));
     d.add_number(b"winnr", i64::from(win));
     d.add_number(b"winid", i64::from(wp.handle()));
@@ -1467,7 +1465,7 @@ fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
             .buffer()
             .is_some_and(|b| host::buffer_type_live(b, false));
         let is_command = win.as_ptr() == host::command_win_ptr();
-        let is_autocmd = host::is_aucmd_win_live(win);
+        let is_autocmd = host::is_window_aucmd(win);
         WindowTypeFlags {
             exists: true,
             is_autocmd,
@@ -1767,17 +1765,17 @@ export!(switch_win reovim_switch_win, switch_win_live);
 
 /// Safe kernel restoring the window/tabpage saved by `switch_win_noblock_live`.
 pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
-    if !s.tab.is_null() && frame::valid_tabpage(s.tab) {
-        // SAFETY: `valid_tabpage(s.tab)` just verified `s.tab` is a live `tabpage_T`.
-        let restored_tab = unsafe { LiveTabpage::from_raw(s.tab) };
+    if let Some(target_tab) = TabpageRef::from_raw(s.tab)
+        && let Some(tab) = host::tabpages_live_iter().find(|t| t.raw() == target_tab)
+    {
         if no_display {
             let saved = host::curtab_live().expect("live curtab").read(tab::CURRENT);
             if let Some(mut cur_tab) = host::curtab_live_mut() {
                 unuse_tabpage_live(&mut cur_tab);
                 cur_tab.write(tab::CURRENT, saved);
             }
-            use_tabpage_live(restored_tab);
-        } else if let Some(tab) = restored_tab {
+            use_tabpage_live(Some(tab));
+        } else {
             host::goto_tabpage_live(tab, false, false);
         }
     }
@@ -1831,9 +1829,7 @@ fn win_execute_before_live(
         let cur_buf = host::curbuf_live().expect("live curbuf");
         let short = cur_buf.read(buf::SFNAME);
         if !short.is_null() && cur_buf.read(buf::FNAME) == short {
-            let short_len = cur_buf.read_cstr_bytes(buf::SFNAME).len();
-            // SAFETY: `short` is a live NUL-terminated buffer filename of length `short_len`.
-            ctx.short_name = unsafe { duplicate(short, short_len) };
+            ctx.short_name = duplicate_bytes(cur_buf.read_cstr_bytes(buf::SFNAME));
         }
         host::autochdir();
         let mut autocwd = vec![0u8; ctx.cwd.len()];
@@ -1992,7 +1988,7 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     } else {
         (0, 0)
     };
-    let disallowed = host::is_aucmd_win_live(wp)
+    let disallowed = host::is_window_aucmd(wp)
         || host::locked()
         || crate::value::window::frame::check_split_disallowed_live(Some(wp)) == 0;
     if disallowed {
@@ -2265,69 +2261,78 @@ fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
 pub fn reovim_win_find_tabpage(target: *mut c_void) -> *mut c_void {
     win_find_tabpage(target)
 }
+/// Pure Safe Rust helper appending `fr_mut` immediately after `after_mut` in a sibling list.
+fn frame_append_live(mut after_mut: LiveFrameMut<'_>, mut fr_mut: LiveFrameMut<'_>) {
+    let after_ref = after_mut.raw();
+    let fr_ref = fr_mut.raw();
+    let next_ref = after_mut.as_ref().next().map(LiveFrame::raw);
+    if let Some(mut next_mut) = after_mut.linked_mut::<FrameTag>(frame_field::NEXT) {
+        next_mut.set_prev(Some(fr_ref));
+    }
+    fr_mut.set_next(next_ref);
+    after_mut.set_next(Some(fr_ref));
+    fr_mut.set_prev(Some(after_ref));
+}
+
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
 pub unsafe extern "C" fn reovim_frame_append(after: *mut c_void, fr: *mut c_void) {
-    // SAFETY: Caller guarantees `after` and `fr` are live `frame_T` on the main thread.
-    unsafe {
-        let (Some(mut after_mut), Some(mut fr_mut)) =
-            (LiveFrameMut::from_raw(after), LiveFrameMut::from_raw(fr))
-        else {
-            return;
-        };
-        let next_ref = after_mut.as_ref().next().map(LiveFrame::raw);
-        let fr_ref = fr_mut.raw();
-        fr_mut.set_next(next_ref);
-        after_mut.set_next(Some(fr_ref));
-        if let Some(mut next_mut) = next_ref.map(|r| r.as_live_mut()) {
-            next_mut.set_prev(Some(fr_ref));
-        }
-        fr_mut.set_prev(Some(after_mut.raw()));
-    }
+    // SAFETY: Caller guarantees `after` and `fr` are live writable `frame_T` on the main thread.
+    let (Some(after_mut), Some(fr_mut)) =
+        (unsafe { (LiveFrameMut::from_raw(after), LiveFrameMut::from_raw(fr)) })
+    else {
+        return;
+    };
+    frame_append_live(after_mut, fr_mut);
 }
+
+/// Pure Safe Rust helper inserting `fr_mut` immediately before `before_mut` in a sibling list.
+fn frame_insert_live(mut before_mut: LiveFrameMut<'_>, mut fr_mut: LiveFrameMut<'_>) {
+    let before_ref = before_mut.raw();
+    let fr_ref = fr_mut.raw();
+    let prev_ref = before_mut.as_ref().prev().map(LiveFrame::raw);
+    fr_mut.set_next(Some(before_ref));
+    fr_mut.set_prev(prev_ref);
+    if let Some(mut prev_mut) = before_mut.linked_mut::<FrameTag>(frame_field::PREV) {
+        prev_mut.set_next(Some(fr_ref));
+    } else if let Some(mut parent_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::PARENT) {
+        parent_mut.set_child(Some(fr_ref));
+    }
+    before_mut.set_prev(Some(fr_ref));
+}
+
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
 pub unsafe extern "C" fn reovim_frame_insert(before: *mut c_void, fr: *mut c_void) {
-    // SAFETY: Caller guarantees `before` and `fr` are live `frame_T` on the main thread.
-    unsafe {
-        let (Some(mut before_mut), Some(mut fr_mut)) =
-            (LiveFrameMut::from_raw(before), LiveFrameMut::from_raw(fr))
-        else {
-            return;
-        };
-        let prev_ref = before_mut.as_ref().prev().map(LiveFrame::raw);
-        let fr_ref = fr_mut.raw();
-        fr_mut.set_next(Some(before_mut.raw()));
-        fr_mut.set_prev(prev_ref);
-        before_mut.set_prev(Some(fr_ref));
-        if let Some(mut prev_mut) = prev_ref.map(|r| r.as_live_mut()) {
-            prev_mut.set_next(Some(fr_ref));
-        } else if let Some(mut parent_mut) = fr_mut.as_ref().parent().map(|p| p.raw().as_live_mut())
-        {
-            parent_mut.set_child(Some(fr_ref));
-        }
+    // SAFETY: Caller guarantees `before` and `fr` are live writable `frame_T` on the main thread.
+    let (Some(before_mut), Some(fr_mut)) =
+        (unsafe { (LiveFrameMut::from_raw(before), LiveFrameMut::from_raw(fr)) })
+    else {
+        return;
+    };
+    frame_insert_live(before_mut, fr_mut);
+}
+
+/// Pure Safe Rust helper unlinking `fr_mut` from its sibling and parent links.
+fn frame_remove_live(mut fr_mut: LiveFrameMut<'_>) {
+    let prev_ref = fr_mut.as_ref().prev().map(LiveFrame::raw);
+    let next_ref = fr_mut.as_ref().next().map(LiveFrame::raw);
+    if let Some(mut prev_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::PREV) {
+        prev_mut.set_next(next_ref);
+    } else if let Some(mut parent_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::PARENT) {
+        parent_mut.set_child(next_ref);
+    }
+    if let Some(mut next_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::NEXT) {
+        next_mut.set_prev(prev_ref);
     }
 }
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_frame_remove(fr: *mut c_void) {
-    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
-    unsafe {
-        let Some(live_fr) = LiveFrame::from_raw(fr) else {
-            return;
-        };
-        let prev_ref = live_fr.prev().map(LiveFrame::raw);
-        let next_ref = live_fr.next().map(LiveFrame::raw);
-        if let Some(mut prev_mut) = prev_ref.map(|r| r.as_live_mut()) {
-            prev_mut.set_next(next_ref);
-        } else if let Some(mut parent_mut) = live_fr.parent().map(|p| p.raw().as_live_mut()) {
-            parent_mut.set_child(next_ref);
-        }
-        if let Some(mut next_mut) = next_ref.map(|r| r.as_live_mut()) {
-            next_mut.set_prev(prev_ref);
-        }
+
+fn frame_remove_opt(fr: Option<LiveFrameMut<'_>>) {
+    if let Some(fr_mut) = fr {
+        frame_remove_live(fr_mut);
     }
 }
+export!(live_frame_mut reovim_frame_remove, frame_remove_opt, () -> ());
 /// Pure Safe Rust cursor vertical fraction computation for `set_fraction`.
 fn compute_window_fraction(wrow: i32, view_height: i32) -> Option<i32> {
     (view_height > 1).then(|| (wrow * FRACTION_MULT + FRACTION_MULT / 2) / view_height)
@@ -2532,17 +2537,34 @@ fn get_snapshot_curwin_rec_live<'a>(
     }
     fr.win()
 }
+const TAB_SNAPSHOT_SLOTS: [reovim_base::typed_refs::FieldOffset<
+    reovim_base::typed_refs::TabpageTag,
+    *mut c_void,
+>; SNAPSHOT_COUNT as usize] = [
+    reovim_base::typed_refs::FieldOffset::new(tab::SNAPSHOT.offset()),
+    reovim_base::typed_refs::FieldOffset::new(
+        tab::SNAPSHOT.offset() + core::mem::size_of::<*mut c_void>(),
+    ),
+    reovim_base::typed_refs::FieldOffset::new(
+        tab::SNAPSHOT.offset() + 2 * core::mem::size_of::<*mut c_void>(),
+    ),
+];
+
+const _: () = assert!(SNAPSHOT_COUNT == 3);
+
+/// Pure Safe Rust typed field offset for `tp_snapshot[index]` when `index` is in `0..SNAPSHOT_COUNT`.
+#[inline]
+fn tab_snapshot_slot_offset(
+    index: i32,
+) -> Option<reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::TabpageTag, *mut c_void>>
+{
+    let idx = usize::try_from(index).ok()?;
+    TAB_SNAPSHOT_SLOTS.get(idx).copied()
+}
+
 /// Returns the live snapshot root frame for `index` in `tab`'s `tp_snapshot[SNAPSHOT_COUNT]` array.
 fn tab_snapshot_frame<'a>(tab: LiveTabpage<'a>, index: i32) -> Option<LiveFrame<'a>> {
-    let idx = usize::try_from(index).ok()?;
-    // SAFETY: `tab` is a live `tabpage_T` whose `tp_snapshot` array has `SNAPSHOT_COUNT` entries,
-    // and each non-null entry points to a live snapshot `frame_T` owned by `tab`.
-    unsafe {
-        let slots =
-            core::slice::from_raw_parts(tab.field_ptr(tab::SNAPSHOT), SNAPSHOT_COUNT as usize);
-        let ptr = slots.get(idx).copied().unwrap_or(ptr::null_mut());
-        LiveFrame::from_raw(ptr)
-    }
+    tab_snapshot_slot_offset(index).and_then(|offset| tab.read_linked(offset))
 }
 
 /// Pure Safe Rust lookup of the saved current window in snapshot `index` of the current tabpage.
@@ -2879,11 +2901,10 @@ export!(live_frame_mut reovim_frame_set_vsep, frame_set_vsep_opt, (add: bool) ->
 
 /// Safe kernel clearing a tabpage snapshot slot at `index` (if in range).
 pub(super) fn clear_snapshot_live(tab_mut: &mut LiveTabpageMut<'_>, index: i32) {
-    if let Some(slot) = host::tab_snapshot_slot_mut(tab_mut, index) {
-        // SAFETY: `*slot` is null or an owned snapshot `frame_T` tree stored in `tp_snapshot[index]`.
-        let snap = unsafe { LiveFrame::from_raw(*slot) };
+    if let Some(offset) = tab_snapshot_slot_offset(index) {
+        let snap = tab_mut.as_ref().read_linked::<FrameTag>(offset);
         clear_snapshot_rec_live(snap);
-        *slot = ptr::null_mut();
+        tab_mut.write(offset, ptr::null_mut());
     }
 }
 
@@ -2899,9 +2920,9 @@ pub(super) fn make_snapshot_live(index: i32) {
     if let Some(mut cur_tab) = host::curtab_live_mut() {
         clear_snapshot_live(&mut cur_tab, index);
         if let Some(top) = host::topframe_live()
-            && let Some(slot) = host::tab_snapshot_slot_mut(&mut cur_tab, index)
+            && let Some(offset) = tab_snapshot_slot_offset(index)
         {
-            *slot = make_snapshot_rec_live(top);
+            cur_tab.write(offset, make_snapshot_rec_live(top));
         }
     }
 }
@@ -3409,12 +3430,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn is_aucmd_win_live(win: LiveWindow<'_>) -> bool {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe { crate::value::window::eval_retired::reovim_window_aucmd(win.as_ptr()) }
-    }
-
-    #[inline]
     pub(crate) fn check_cursor_live(win: LiveWindow<'_>) {
         // SAFETY: `win` is a live `win_T` on the editor main thread.
         unsafe {
@@ -3539,18 +3554,6 @@ pub mod host {
         unsafe { super::eval_retired::reovim_window_has_event(event) }
     }
 
-    #[inline]
-    pub(crate) fn tab_snapshot_slot_mut<'a>(
-        tp: &'a mut LiveTabpageMut<'_>,
-        index: i32,
-    ) -> Option<&'a mut *mut c_void> {
-        let idx = usize::try_from(index).ok()?;
-        // SAFETY: `tp_snapshot` in `tabpage_T` is an inline array of `SNAPSHOT_COUNT` frame pointers.
-        let slots = unsafe {
-            core::slice::from_raw_parts_mut(tp.field_ptr(tab::SNAPSHOT), SNAPSHOT_COUNT as usize)
-        };
-        slots.get_mut(idx)
-    }
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol as validate_virtual_column;
 
     #[inline]
@@ -3560,14 +3563,6 @@ pub mod host {
         // SAFETY: Editor global pointer slots (`curwin`, `curbuf`, `firstwin`, `firstbuf`,
         // `lastbuf`, `curtab`, `firsttab`) always hold null or a live native struct on the main thread.
         unsafe { reovim_base::typed_refs::LiveRef::from_raw(*slot) }
-    }
-
-    #[inline]
-    fn iter_global<Tag: reovim_base::typed_refs::LinkedListTag>(
-        slot: *const *mut c_void,
-    ) -> reovim_base::typed_refs::ListIter<Tag> {
-        // SAFETY: Editor global list heads always point to a live, non-cyclic intrusive list on the main thread.
-        unsafe { reovim_base::typed_refs::ListIter::from_raw(*slot) }
     }
 
     #[inline]
@@ -3824,18 +3819,18 @@ pub mod host {
     }
 
     #[inline]
-    pub fn tabpages_iter() -> reovim_base::typed_refs::TabpageIter {
-        iter_global(first_tab())
+    pub fn tabpages_iter() -> impl Iterator<Item = TabpageRef> {
+        tabpages_live_iter().map(LiveTabpage::raw)
     }
 
     #[inline]
-    pub fn windows_iter() -> reovim_base::typed_refs::WindowIter {
-        iter_global(first_win())
+    pub fn windows_iter() -> impl Iterator<Item = WindowRef> {
+        windows_live_iter().map(LiveWindow::raw)
     }
 
     #[inline]
-    pub fn buffers_iter() -> reovim_base::typed_refs::BufferIter {
-        iter_global(first_buffer())
+    pub fn buffers_iter() -> impl Iterator<Item = reovim_base::typed_refs::BufferRef> {
+        buffers_live_iter().map(reovim_base::typed_refs::LiveBuffer::raw)
     }
 
     #[inline]
@@ -4216,5 +4211,16 @@ mod window_layout_tests {
         assert!(sw.tab.is_null());
         assert!(!sw.same);
         assert!(!sw.visual);
+    }
+
+    #[test]
+    fn tab_snapshot_slot_offset_validates_bounds_and_stride() {
+        assert!(tab_snapshot_slot_offset(-1).is_none());
+        assert!(tab_snapshot_slot_offset(SNAPSHOT_COUNT).is_none());
+        let ptr_size = core::mem::size_of::<*mut c_void>();
+        for idx in 0..SNAPSHOT_COUNT {
+            let offset = tab_snapshot_slot_offset(idx).expect("in-range snapshot slot");
+            assert_eq!(offset.offset(), TAB_SNAPSHOT + (idx as usize) * ptr_size);
+        }
     }
 }
