@@ -497,6 +497,16 @@ impl<'a, Tag> LiveRef<'a, Tag> {
         self.raw.as_ptr()
     }
 
+    /// Returns a typed raw pointer to the field described by `offset`.
+    #[inline(always)]
+    pub fn field_ptr<T>(self, offset: FieldOffset<Tag, T>) -> *mut T {
+        self.raw
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(offset.offset())
+            .cast()
+    }
+
     /// Safely reads a `Copy` field described by `offset`.
     #[inline(always)]
     pub fn read<T: Copy>(self, offset: FieldOffset<Tag, T>) -> T {
@@ -549,6 +559,12 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     #[inline(always)]
     pub fn as_ptr(&self) -> *mut c_void {
         self.raw.as_ptr()
+    }
+
+    /// Returns a typed raw pointer to the field described by `offset`.
+    #[inline(always)]
+    pub fn field_ptr<T>(&self, offset: FieldOffset<Tag, T>) -> *mut T {
+        self.as_ref().field_ptr(offset)
     }
 
     /// Safely reads a `Copy` field described by `offset`.
@@ -620,6 +636,36 @@ impl<'a> LiveBuffer<'a> {
     #[inline(always)]
     pub fn prev(self) -> Option<LiveBuffer<'a>> {
         self.read_linked(buf::PREV)
+    }
+
+    #[inline(always)]
+    pub fn changedtick(self) -> i64 {
+        self.read(buf::CHANGEDTICK)
+    }
+
+    #[inline(always)]
+    pub fn is_help(self) -> bool {
+        self.read(buf::HELP)
+    }
+
+    #[inline(always)]
+    pub fn is_loaded(self) -> bool {
+        !self.read(buf::MEMFILE).is_null()
+    }
+
+    #[inline(always)]
+    pub fn updates_active(self) -> bool {
+        self.read(buf::UPDATE_CHANNELS_SIZE) != 0 || self.read(buf::UPDATE_CALLBACKS_SIZE) != 0
+    }
+
+    #[inline(always)]
+    pub fn terminal_channel(self) -> Option<u64> {
+        (!self.read(buf::TERMINAL).is_null()).then(|| self.read(buf::CHANNEL) as u64)
+    }
+
+    #[inline(always)]
+    pub fn buftype_ptr(self) -> *const u8 {
+        self.read(buf::BUFTYPE).cast_const()
     }
 }
 

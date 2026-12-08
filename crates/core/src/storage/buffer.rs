@@ -11,11 +11,8 @@ use crate::{
         },
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use reovim_base::typed_refs::{BufferRef, WindowRef};
+use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 
 #[repr(C)]
 pub struct Reference {
@@ -83,10 +80,6 @@ fn changedtick_entry(tick: i64) -> Changedtick {
     }
 }
 
-/// `offsetof(buf_T, changedtick_di)`.
-pub(crate) const CHANGEDTICK: usize = 216;
-/// `offsetof(buf_T, b_p_channel)`.
-pub(crate) const CHANNEL: usize = 10176;
 /// `DOBUF_FORCEIT`.
 pub(crate) const FORCE: i32 = 1;
 
@@ -99,44 +92,30 @@ pub(crate) fn free_count() -> *const i32 {
     super::buffer_retired::free_count_ptr()
 }
 
-#[inline(always)]
-unsafe fn buf_field<T>(buf: BufferRef, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `offset` matches a valid `T` field inside `buf_T`.
-    unsafe { buf.as_ptr().cast::<u8>().add(offset).cast() }
-}
-
-#[inline(always)]
-unsafe fn win_field<T>(win: WindowRef, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `offset` matches a valid `T` field inside `win_T`.
-    unsafe { win.as_ptr().cast::<u8>().add(offset).cast() }
-}
-
-/// # Safety
-/// `buf` must be a live `buf_T` whose `'buftype'` option string is valid NUL-terminated memory.
-pub unsafe fn buffer_type_ref(buf: BufferRef, kind: BufferTypeKind) -> bool {
-    // SAFETY: `buf` is a live `buf_T` with initialized `b_help` and `b_p_bt` fields.
-    unsafe {
-        if kind == BufferTypeKind::Help {
-            return *buf_field::<bool>(buf, crate::value::window::BUFFER_HELP);
-        }
-        let text = *buf_field::<*const u8>(buf, crate::value::window::CLEANUP_B_P_BT);
-        let bytes = if text.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(text.cast()).to_bytes()
-        };
-        matches_buftype_bytes(kind, false, bytes)
+/// Classifies `buf` against `kind` in Safe Rust via [`LiveBuffer`].
+#[inline]
+pub fn buffer_type_live(buf: LiveBuffer<'_>, kind: BufferTypeKind) -> bool {
+    if kind == BufferTypeKind::Help {
+        return buf.is_help();
     }
+    let text = buf.buftype_ptr();
+    let bytes = if text.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: `LiveBuffer` guarantees `b_p_bt` is a valid NUL-terminated option string.
+        unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() }
+    };
+    matches_buftype_bytes(kind, false, bytes)
 }
 
 /// # Safety
 /// Buffer may be NULL; live Native option fields obey buftype's valid-value contract.
 pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32) -> bool {
-    let (Some(buf), Some(kind)) = (BufferRef::from_raw(b), BufferTypeKind::from_code(kind)) else {
+    let Some(kind) = BufferTypeKind::from_code(kind) else {
         return false;
     };
-    // SAFETY: `buf` is non-null and caller guarantees it points to a live `buf_T`.
-    unsafe { buffer_type_ref(buf, kind) }
+    // SAFETY: When non-null, caller guarantees `b` points to a live `buf_T`.
+    unsafe { LiveBuffer::from_raw(b) }.is_some_and(|buf| buffer_type_live(buf, kind))
 }
 
 /// # Safety
@@ -145,25 +124,15 @@ pub unsafe extern "C" fn reovim_buffer_reference(r: *mut Reference, b: *mut c_vo
     // SAFETY: Caller passes writable `r` and null or live `buf_T` on the main thread.
     unsafe {
         (*r).buffer = b;
-        (*r).number = match BufferRef::from_raw(b) {
-            Some(buf) => *buf_field::<i32>(buf, crate::value::window::BUF_NUMBER),
-            None => 0,
-        };
+        (*r).number = LiveBuffer::from_raw(b).map_or(0, LiveBuffer::number);
         (*r).free_count = *free_count();
     }
 }
 
-/// Reads `buf->changedtick` via typed `BufferRef`.
-/// # Safety
-/// `buf` is a live `buf_T` with an initialized `changedtick` field.
+/// Reads `buf->changedtick` in pure Safe Rust via [`LiveBuffer`].
 #[inline]
-pub unsafe fn buf_changedtick_ref(buf: BufferRef) -> i64 {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T` with initialized `changedtick`.
-    unsafe {
-        (*buf_field::<Value>(buf, crate::value::window::BUFFER_TICK_VALUE))
-            .data
-            .number
-    }
+pub fn buf_changedtick_live(buf: LiveBuffer<'_>) -> i64 {
+    buf.changedtick()
 }
 
 /// Reads `buf->changedtick` directly (`RS-141`).
@@ -172,63 +141,43 @@ pub unsafe fn buf_changedtick_ref(buf: BufferRef) -> i64 {
 #[inline]
 pub unsafe fn buf_changedtick(b: *mut c_void) -> i64 {
     // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe { buf_changedtick_ref(BufferRef::from_raw_unchecked(b)) }
-}
-
-/// # Safety
-/// `buf` owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
-pub unsafe fn buffer_increment_tick_ref(buf: BufferRef) {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T` with initialized `changedtick`.
-    unsafe {
-        let tick = buf_changedtick_ref(buf);
-        reovim_buf_set_changedtick(buf.as_ptr(), tick.wrapping_add(1));
-    }
+    unsafe { LiveBuffer::from_raw(b) }.map_or(0, buf_changedtick_live)
 }
 
 /// # Safety
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe { buffer_increment_tick_ref(BufferRef::from_raw_unchecked(b)) }
-}
-
-/// # Safety
-/// `buf` owns its fixed changedtick dictionary item and `b:` dictionary.
-pub unsafe fn buffer_init_tick_ref(buf: BufferRef) {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T` with initialized `changedtick_di` and `b_vars`.
+    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` with initialized `changedtick`.
     unsafe {
-        let tick = buf_changedtick_ref(buf);
-        let item = buf_field::<Changedtick>(buf, CHANGEDTICK);
-        item.write(changedtick_entry(tick));
-        reovim_tv_dict_add(
-            *buf_field::<*mut Dict>(buf, crate::value::window::BUFFER_VARS),
-            item.cast::<DictItem>(),
-        );
+        if let Some(buf) = LiveBuffer::from_raw(b) {
+            reovim_buf_set_changedtick(buf.as_ptr(), buf.changedtick().wrapping_add(1));
+        }
     }
 }
 
 /// # Safety
 /// b owns its fixed changedtick dictionary item and b: dictionary; initialized number is read before replacement.
 pub unsafe extern "C" fn reovim_storage_buffer_init_tick(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe { buffer_init_tick_ref(BufferRef::from_raw_unchecked(b)) }
-}
-
-/// # Safety
-/// `buf` and its memline are live; line access may invalidate an earlier cached line pointer.
-pub unsafe fn buffer_empty_ref(buf: BufferRef) -> bool {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T` with initialized memline.
+    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` with initialized `changedtick_di` and `b_vars`.
     unsafe {
-        let lines = buf_field::<super::memline::Lines>(buf, super::memline::LINES_OFFSET);
-        (*lines).count == 1 && *reovim_ml_get_impl(buf.as_ptr(), 1, false) == 0
+        if let Some(buf) = LiveBufferMut::from_raw(b) {
+            let tick = buf.as_ref().changedtick();
+            let item = buf.field_ptr(buf::TICK_VALUE).cast::<Changedtick>();
+            item.write(changedtick_entry(tick));
+            reovim_tv_dict_add(buf.read(buf::VARS).cast::<Dict>(), item.cast::<DictItem>());
+        }
     }
 }
 
 /// # Safety
 /// Buffer and its memline are live; line access may invalidate an earlier cached line pointer.
 pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe { buffer_empty_ref(BufferRef::from_raw_unchecked(b)) }
+    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` with initialized memline.
+    unsafe {
+        LiveBuffer::from_raw(b).is_some_and(|buf| {
+            buf.line_count() == 1 && *reovim_ml_get_impl(buf.as_ptr(), 1, false) == 0
+        })
+    }
 }
 
 pub use reovim_buffer_empty as is_empty;
@@ -236,16 +185,21 @@ pub(crate) use reovim_buffer_empty as buf_is_empty;
 
 /// # Safety
 /// Window and current buffer are live; their history uses the existing Rust setfpos implementation.
-pub unsafe extern "C" fn reovim_buffer_alt_position(win: *mut c_void) {
-    // SAFETY: Caller guarantees `win` is a live non-null `win_T` on the main thread.
+pub unsafe extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
+    // SAFETY: Caller guarantees `w` is a live non-null `win_T` on the main thread.
     unsafe {
-        let win_ref = WindowRef::from_raw_unchecked(win);
-        let p = win_field::<Position>(win_ref, crate::value::window::host::win_cursor());
+        let (Some(live_win), Some(cur_buf)) = (
+            LiveWindow::from_raw(w),
+            crate::value::window::host::curbuf_live(),
+        ) else {
+            return;
+        };
+        let cursor = live_win.read(win::CURSOR);
         reovim_buflist_setfpos(
-            *crate::value::window::host::current_buf(),
-            win_ref.as_ptr(),
-            (*p).line,
-            (*p).col,
+            cur_buf.as_ptr(),
+            live_win.as_ptr(),
+            cursor.line,
+            cursor.col,
             true,
         );
     }
@@ -312,24 +266,15 @@ pub unsafe extern "C" fn reovim_buffer_highest_number() -> i32 {
 }
 
 /// # Safety
-/// `buf` and its terminal channel are live; the error primitive preserves the original message.
-pub unsafe fn buffer_no_write_ref(buf: BufferRef, bang: bool) {
-    // SAFETY: `buf` is a live `buf_T` with initialized `b_terminal` and `b_p_channel` fields.
-    unsafe {
-        let running = !(*buf_field::<*mut c_void>(buf, crate::value::window::BUF_TERMINAL))
-            .is_null()
-            && crate::event::channel::reovim_channel_job_running_native(*buf_field::<i64>(
-                buf, CHANNEL,
-            ) as u64);
-        super::buffer_retired::storage_no_write_error(no_write_error_code(running, bang));
-    }
-}
-
-/// # Safety
 /// Buffer/terminal channel is live; the error primitive preserves the original message.
 pub unsafe extern "C-unwind" fn reovim_buffer_no_write(b: *mut c_void, bang: bool) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe { buffer_no_write_ref(BufferRef::from_raw_unchecked(b), bang) }
+    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` with initialized terminal/channel fields.
+    unsafe {
+        let running = LiveBuffer::from_raw(b)
+            .and_then(LiveBuffer::terminal_channel)
+            .is_some_and(|ch| crate::event::channel::reovim_channel_job_running_native(ch));
+        super::buffer_retired::storage_no_write_error(no_write_error_code(running, bang));
+    }
 }
 
 /// # Safety
