@@ -11,18 +11,8 @@ use reovim_state::typed_refs::{
 fn is_prompt_buf(b: LiveBuffer<'_>) -> bool {
     crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
 }
-#[inline]
-fn is_pathsep_nocolon(c: i32) -> bool {
-    #[cfg(windows)]
-    {
-        c == b'/' as i32 || c == b'\\' as i32
-    }
-    #[cfg(not(windows))]
-    {
-        c == b'/' as i32
-    }
-}
 pub use crate::decoration::{ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+use crate::paths::native::is_pathsep_nocolon;
 pub use crate::value::abi_types::{ExtendedMark, Mark, MarkView as View};
 
 /// Safe RAII representation of a mark's display text or file name.
@@ -239,12 +229,6 @@ fn live_buf_mut_from_raw<'a>(raw: *mut c_void) -> Option<LiveBufferMut<'a>> {
 }
 
 #[inline]
-fn live_win_mut_from_raw<'a>(raw: *mut c_void) -> Option<LiveWindowMut<'a>> {
-    // SAFETY: `raw` is null or a live writable `win_T*` on the main editor thread.
-    unsafe { LiveWindowMut::from_raw(raw) }
-}
-
-#[inline]
 fn find_buf_live_mut<'a>(num: i32) -> Option<LiveBufferMut<'a>> {
     live_buf_mut_from_raw(crate::value::window::reovim_buflist_findnr(num))
 }
@@ -256,7 +240,8 @@ fn buf_live_mut<'a>(b: BufferRef) -> LiveBufferMut<'a> {
 
 #[inline]
 fn win_live_mut<'a>(w: WindowRef) -> LiveWindowMut<'a> {
-    live_win_mut_from_raw(w.as_ptr()).expect("WindowRef is non-null")
+    // SAFETY: `w` is a non-null live `win_T` handle on the main editor thread.
+    unsafe { w.as_live_mut() }
 }
 
 #[inline]
@@ -282,14 +267,34 @@ fn for_each_wininfo_mut(b: &LiveBufferMut<'_>, mut f: impl FnMut(LiveWinInfoMut<
     }
 }
 
+std::thread_local! {
+    /// Thread-local scratch `Mark` returned by `pos_to_mark` and local-mark helpers.
+    static SCRATCH_MARK: core::cell::Cell<Mark> = const {
+        core::cell::Cell::new(Mark {
+            position: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+            number: 0,
+            timestamp: 0,
+            view: View {
+                top_offset: MAXCOL,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        })
+    };
+}
+
 #[inline]
 fn with_scratch_mark(f: impl FnOnce(&mut Mark)) -> *mut Mark {
-    // SAFETY: Single-threaded editor runtime; `POSITION_MARK` scratch slot is not reentrantly borrowed.
-    unsafe {
-        let target = host::scratch_mark();
-        f(&mut *target);
-        target
-    }
+    SCRATCH_MARK.with(|cell| {
+        let mut target = cell.get();
+        f(&mut target);
+        cell.set(target);
+        cell.as_ptr()
+    })
 }
 
 #[inline]
@@ -1351,18 +1356,21 @@ pub fn reovim_mark_view_restore(m: Option<&Mark>) {
     let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
         return;
     };
+    let curwin_raw = curwin.raw();
     let w_ptr = curwin.as_ptr();
     // SAFETY: `w_ptr` is the live `curwin` pointer and `top >= 1`.
-    let skip = unsafe {
+    let has_fold = unsafe {
         host::topline(w_ptr, top);
-        if m.view.skipcol > 0
-            && !crate::fold::reovim_fold_has(w_ptr, top, ptr::null_mut(), ptr::null_mut())
-            && m.view.skipcol < host::tabsize(w_ptr, top)
-        {
-            m.view.skipcol
-        } else {
-            0
-        }
+        m.view.skipcol > 0
+            && crate::fold::reovim_fold_has(w_ptr, top, ptr::null_mut(), ptr::null_mut())
+    };
+    let skip = if m.view.skipcol > 0
+        && !has_fold
+        && m.view.skipcol < crate::cursor::plines::linetabsize_eol(curwin_raw, top)
+    {
+        m.view.skipcol
+    } else {
+        0
     };
     curwin.write(win::SKIPCOL, skip);
 }
@@ -1896,54 +1904,61 @@ pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
 /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
 pub use mark_mb_adjustpos as reovim_mark_mb_adjustpos;
 
-fn add_mark(l: &mut List, name: &CStr, p: &Position, num: i32, fname: Option<&CStr>) -> i32 {
+fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Option<&CStr>) -> i32 {
     if p.line <= 0 {
         return 1;
     }
-    // SAFETY: `l` is a live `List`, `name`/`fname` are NUL-terminated `CStr`s, and dict/list APIs are live.
-    unsafe {
-        let d = dict_alloc();
-        list_append_dict(l, d);
-        let pos = list_alloc(-3);
+    let Some(mut d) = DictMut::alloc() else {
+        return 0;
+    };
+    let d_ptr = d.as_ptr();
+    let ok_pos = d.add_new_list(b"pos", -3, |pos| {
         for n in [
             i64::from(num),
             i64::from(p.line),
             i64::from(if p.col < MAXCOL { p.col + 1 } else { MAXCOL }),
             i64::from(p.extra),
         ] {
-            list_append_number(pos, n);
+            pos.append_number(n);
         }
-        if dict_add_str_len(d, b"mark".as_ptr(), 4, name.as_ptr().cast(), -1) == 0
-            || dict_add_list(d, b"pos".as_ptr(), 3, pos) == 0
-            || fname.is_some_and(|f| {
-                dict_add_str_len(d, b"file".as_ptr(), 4, f.as_ptr().cast(), -1) == 0
+    }) != 0;
+    l.append_dict(d);
+    // SAFETY: `d_ptr` is a live `Dict` just attached to `l`, and `name`/`fname` are NUL-terminated `CStr`s.
+    let ok_strs = unsafe {
+        dict_add_str_len(d_ptr, b"mark".as_ptr(), 4, name.as_ptr().cast(), -1) != 0
+            && fname.is_none_or(|f| {
+                dict_add_str_len(d_ptr, b"file".as_ptr(), 4, f.as_ptr().cast(), -1) != 0
             })
-        {
-            return 0;
-        }
-        1
-    }
+    };
+    i32::from(ok_pos && ok_strs)
 }
 
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
     // SAFETY: Caller passes valid live `buf_T*` `b` and writable `List*` `l`.
-    let (live_b, l_ref) = unsafe { (BufferRef::from_raw_unchecked(b).as_live(), &mut *l) };
+    let (live_b, Some(mut list)) = (unsafe {
+        (
+            BufferRef::from_raw_unchecked(b).as_live(),
+            ListMut::from_raw(l),
+        )
+    }) else {
+        return;
+    };
     let num = live_b.number();
     let mut name = [b'\'', b' ', 0];
     for i in 0..26 {
         name[1] = b'a' + i as u8;
         let label = CStr::from_bytes_with_nul(&name).unwrap_or(c"");
         let pos = live_b.read(buf_named_mark_pos_offset(i));
-        add_mark(l_ref, label, &pos, num, None);
+        add_mark(&mut list, label, &pos, num, None);
     }
     if let (Some(cw), Some(cb)) = (
         crate::value::window::host::curwin_live(),
         crate::value::window::host::curbuf_live(),
     ) {
         let pcmark = cw.read(win::PCMARK);
-        add_mark(l_ref, c"''", &pcmark, cb.number(), None);
+        add_mark(&mut list, c"''", &pcmark, cb.number(), None);
     }
     for (key, off) in [
         (b'"', BUF_LAST_CURSOR_POS),
@@ -1957,7 +1972,7 @@ pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
         name[1] = key;
         let label = CStr::from_bytes_with_nul(&name).unwrap_or(c"");
         let pos = live_b.read(off);
-        add_mark(l_ref, label, &pos, num, None);
+        add_mark(&mut list, label, &pos, num, None);
     }
 }
 use reovim_get_buf_local_marks as get_buf_local_marks;
@@ -1966,7 +1981,9 @@ use reovim_get_buf_local_marks as get_buf_local_marks;
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_get_global_marks(l: *mut List) {
     // SAFETY: Caller passes a valid writable `List*` `l`.
-    let l_ref = unsafe { &mut *l };
+    let Some(mut list) = (unsafe { ListMut::from_raw(l) }) else {
+        return;
+    };
     let mut name = [b'\'', b' ', 0];
     for i in 0..GLOBAL_MARKS_COUNT {
         let m = global_mark_read(i);
@@ -1979,7 +1996,7 @@ pub unsafe fn reovim_get_global_marks(l: *mut List) {
             name[1] = global_mark_char(i).unwrap_or(0);
             let label = CStr::from_bytes_with_nul(&name).unwrap_or(c"");
             add_mark(
-                l_ref,
+                &mut list,
                 label,
                 &m.mark.position,
                 m.mark.number,
