@@ -80,11 +80,8 @@ fn address_ptr(w: *mut c_void) -> *const u8 {
 fn set_primary() {
     let first = SERVERS.with(|s| s.borrow().first());
     // SAFETY: Called on the main thread; first registered watcher (if any) owns a live NUL-terminated address.
-    unsafe {
-        super::libuv_proc::retired::reovim_server_primary_set(
-            first.map_or(ptr::null(), address_ptr),
-        );
-    }
+    let addr = unsafe { first.map(|w| core::ffi::CStr::from_ptr(address_ptr(w).cast())) };
+    super::libuv_proc::retired::reovim_server_primary_set(addr);
 }
 unsafe extern "C" fn free_native(w: *mut c_void, _data: *mut c_void) {
     // SAFETY: Invoked by `socket_watcher_close` when heap-allocated `SocketWatcher` `w` is ready to be freed.

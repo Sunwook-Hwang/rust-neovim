@@ -819,10 +819,10 @@ pub(super) fn event_init() {
 pub(super) fn early_init(params: Option<&StartupParams>) {
     crate::key_trace::init();
     let clean = params.is_some_and(|p| p.clean);
+    let argv0 = argv0_storage.load(Ordering::Relaxed);
     // SAFETY: `argv0_storage` holds the OS `argv[0]` C string (or NULL) on the main thread.
-    unsafe {
-        early::early_init(clean, argv0_storage.load(Ordering::Relaxed));
-    }
+    let argv0_cstr = unsafe { (!argv0.is_null()).then(|| CStr::from_ptr(argv0)) };
+    early::early_init(clean, argv0_cstr);
 }
 
 #[cfg(all(feature = "nvim-main", not(test)))]

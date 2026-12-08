@@ -240,7 +240,7 @@ impl Reader {
                 && !kind.is_readable_directly()
                 && !(kind == FileInputKind::CharSpecial
                     && !name.is_null()
-                    && names::reovim_fileio_is_dev_fd(name))
+                    && names::reovim_fileio_is_dev_fd(CStr::from_ptr(name.cast())))
             {
                 return if kind == FileInputKind::Directory {
                     reject(FileInputMsg::IsDirectory, 2)

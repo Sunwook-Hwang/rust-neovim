@@ -53,10 +53,8 @@ fn build_modname_bytes(
     out
 }
 
-pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated path pointer.
-    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
-    is_dev_fd_bytes(bytes)
+pub(super) fn reovim_fileio_is_dev_fd(name: &CStr) -> bool {
+    is_dev_fd_bytes(name.to_bytes())
 }
 
 pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
@@ -91,14 +89,14 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
+pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
     use reovim_base::typed_refs::{LiveBuffer, buf as bf};
-    // SAFETY: Caller provides a `MAXPATHL`-byte scratch buffer `dir` on the main thread.
+    // SAFETY: `dir` provides `dir.len()` writable scratch bytes on the main thread.
     unsafe {
-        crate::paths::native::cwd(dir, retired::MAXPATHL);
+        crate::paths::native::cwd(dir.as_mut_ptr(), dir.len());
         let mut buf = *crate::value::window::host::first_buffer();
         while let Some(live_buf) = LiveBuffer::from_raw(buf) {
-            shorten(buf, dir, force);
+            shorten(buf, dir.as_mut_ptr(), force);
             reovim_mf_fullname(live_buf.read(bf::MEMFILE).cast::<MemFile>());
             buf = live_buf.read(bf::NEXT);
         }

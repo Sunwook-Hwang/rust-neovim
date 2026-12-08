@@ -9,7 +9,7 @@
 //! `tests/storage_retired_buffer_verify.py` checks the table and the helpers against the
 //! original C definitions.
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::buffer::{reovim_buffer_highest_number, reovim_buffer_no_write, reovim_buffer_type};
+use super::buffer::{reovim_buffer_highest_number, reovim_buffer_type};
 use crate::value::window::frame;
 use core::{
     ffi::c_void,
@@ -158,12 +158,6 @@ pub use super::buffer::{
     reovim_buffer_reference as set_bufref, reovim_buffer_reset_title as resettitle,
 };
 
-/// # Safety
-/// Pinned C contract of `no_write_message_nobang`.
-pub unsafe extern "C-unwind" fn no_write_message_nobang(buffer: *mut c_void) {
-    // SAFETY: Caller passes a valid `buf_T*` (or NULL, handled by `reovim_buffer_no_write`).
-    unsafe { reovim_buffer_no_write(buffer, false) }
-}
 macro_rules! buffer_type {
     ($($name:ident = $kind:literal,)*) => {$(
         /// # Safety

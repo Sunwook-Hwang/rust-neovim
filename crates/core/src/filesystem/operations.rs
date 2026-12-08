@@ -70,9 +70,8 @@ pub(crate) unsafe extern "C" fn reovim_os_file_settime(
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { UvError::status(fs::utime(CStr::from_ptr(path.cast()), atime, mtime)) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
-    // SAFETY: the editor passes NUL-terminated paths.
-    unsafe { i32::from(fs::rename(CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())).is_ok()) }
+pub(crate) fn reovim_os_rename(from: &CStr, to: &CStr) -> i32 {
+    i32::from(fs::rename(from, to).is_ok())
 }
 pub unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.

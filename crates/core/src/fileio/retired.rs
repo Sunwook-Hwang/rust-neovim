@@ -715,11 +715,8 @@ pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
 }
 pub use names::shorten as c_shorten_buf_fname;
 pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
-    // SAFETY: Global buffer list is initialized.
-    unsafe {
-        let mut dirname = vec![0u8; MAXPATHL];
-        names::shorten_all(force, dirname.as_mut_ptr());
-    }
+    let mut dirname = vec![0u8; MAXPATHL];
+    names::shorten_all(force, &mut dirname);
 }
 pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtime_ns: i64) -> bool {
     // SAFETY: Caller passes a valid `Stat` pointer.
@@ -754,7 +751,7 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
         i32::from(copied)
     }
 }
-pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
+pub fn c_vim_deltempdir() {
     let Some(dir) = crate::filesystem::tempdir::take_dir_for_delete() else {
         return;
     };
@@ -796,21 +793,24 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
             use_tmp = true;
         }
         if use_tmp {
-            let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
+            let from_cstr = CStr::from_ptr(from.cast());
+            let to_cstr = CStr::from_ptr(to.cast());
+            let from_bytes = from_cstr.to_bytes();
             for n in 0u8..10 {
                 let tmp = rename_temp_candidate(from_bytes, n);
-                if stat_path(tmp.as_ptr()).is_none() && os_rename(from, tmp.as_ptr()) != 0 {
-                    if os_rename(tmp.as_ptr(), to) != 0 {
+                let tmp_cstr = CStr::from_ptr(tmp.as_ptr().cast());
+                if stat_path(tmp.as_ptr()).is_none() && os_rename(from_cstr, tmp_cstr) != 0 {
+                    if os_rename(tmp_cstr, to_cstr) != 0 {
                         return 0;
                     }
-                    os_rename(tmp.as_ptr(), from);
+                    os_rename(tmp_cstr, from_cstr);
                     return -1;
                 }
             }
             return -1;
         }
         reovim_os_remove(to);
-        if os_rename(from, to) != 0 {
+        if os_rename(CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) != 0 {
             return 0;
         }
         if c_vim_copyfile(from, to) == 0 {

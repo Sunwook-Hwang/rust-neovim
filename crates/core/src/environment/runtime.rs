@@ -2,7 +2,6 @@
 use super::access::{getenv_bytes, reovim_os_getenv, reovim_os_setenv};
 use crate::allocation::{xmemdupz, xstrdup};
 use crate::filesystem::reovim_os_isdir as os_isdir;
-use crate::message::reovim_internal_error;
 use crate::paths::{after_pathsep, path_tail, path_tail_with_sep};
 use crate::text::reovim_text_strlcpy;
 use core::{ffi::CStr, ptr};
@@ -264,33 +263,6 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
             }
         }
         path
-    }
-}
-
-#[allow(dead_code)]
-pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
-    // SAFETY: Called on the main thread with a valid NUL-terminated path `name`.
-    unsafe {
-        if !crate::paths::native::is_absolute(name) {
-            reovim_internal_error(c"os_setenv_append_path()".as_ptr().cast());
-            return false;
-        }
-        let dirlen = path_tail_with_sep(name.cast_mut()).offset_from_unsigned(name);
-        if dirlen >= MAXPATHL {
-            return false;
-        }
-        let dir = core::slice::from_raw_parts(name, dirlen);
-        let old = getenv_bytes(c"PATH");
-        let maximum = if cfg!(windows) {
-            8192
-        } else {
-            i32::MAX as usize
-        };
-        let Some(joined) = append_env_path(old.as_deref(), dir, ENV_SEPCHAR, maximum) else {
-            return false;
-        };
-        reovim_os_setenv(c"PATH".as_ptr().cast(), joined.as_ptr(), 1);
-        true
     }
 }
 

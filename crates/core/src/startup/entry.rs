@@ -152,9 +152,9 @@ unsafe fn prespawn_tui_server(params: &Params) -> bool {
         }
         let argv0 = *params.argv;
         let exename = if argv0.is_null() {
-            c"nvim".as_ptr()
+            c"nvim"
         } else {
-            argv0.cast_const()
+            CStr::from_ptr(argv0)
         };
         let mut exepath = [0 as c_char; host::MAXPATHL];
         early::resolve_exepath(exename, &mut exepath, true);

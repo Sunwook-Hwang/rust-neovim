@@ -188,7 +188,7 @@ pub(crate) unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
+pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
     // SAFETY: Logging formatted stream pointer and pending byte count on the main thread.
     unsafe {
         crate::logging::log_fmt(
@@ -212,9 +212,10 @@ pub fn reovim_server_primary() -> *const u8 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER).cast_const() }
 }
 
-pub(crate) unsafe extern "C" fn reovim_server_primary_set(value: *const u8) {
-    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; `value` is null or NUL-terminated.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_SEND_SERVER, value, -1) }
+pub(crate) fn reovim_server_primary_set(value: Option<&core::ffi::CStr>) {
+    let ptr = value.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; `ptr` is null or NUL-terminated.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_SEND_SERVER, ptr, -1) }
 }
 
 /// Pure Safe Rust truncation of a server address for diagnostic logging (max 40 bytes).

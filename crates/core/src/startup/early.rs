@@ -46,19 +46,15 @@ use crate::upcalls_l4_eval::{
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
 
-pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
-    // SAFETY: Runs once on the main thread during editor startup with valid `argv0` or NULL.
+pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
+    // SAFETY: Runs once on the main thread during editor startup.
     unsafe {
         os_hint_priority();
         estack_init();
         cmdline_init();
         eval_init();
         set_vim_var_nr(host::VV_STARTTIME, os_realtime());
-        init_path(if argv0.is_null() {
-            c"nvim".as_ptr()
-        } else {
-            argv0
-        });
+        init_path(argv0.unwrap_or(c"nvim"));
         init_normal_cmds();
         runtime_init();
         highlight_init();
@@ -78,12 +74,12 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     }
 }
 
-pub(super) unsafe fn resolve_exepath(
-    exename: *const c_char,
+pub(super) fn resolve_exepath(
+    exename: &core::ffi::CStr,
     exepath: &mut [c_char; host::MAXPATHL],
     unset_launcher: bool,
 ) {
-    // SAFETY: `exename` is a valid NUL-terminated C string; `exepath` is a writable `MAXPATHL` buffer.
+    // SAFETY: `exename` is a valid NUL-terminated CStr; `exepath` is a writable `MAXPATHL` buffer.
     unsafe {
         let path = exepath.as_mut_ptr();
         let capacity = exepath.len();
@@ -96,19 +92,19 @@ pub(super) unsafe fn resolve_exepath(
                 os_unsetenv(key.as_ptr().cast());
             }
         } else if os_exepath(path.cast(), &mut len) != 0 {
-            entry_path_guess_exepath(exename.cast(), path.cast(), capacity);
+            entry_path_guess_exepath(exename.as_ptr().cast(), path.cast(), capacity);
         }
         xfree(launcher.cast());
     }
 }
 
-unsafe fn init_path(exename: *const c_char) {
-    // SAFETY: `exename` is a valid NUL-terminated C string on the main thread.
+fn init_path(exename: &core::ffi::CStr) {
+    let mut exepath = [0 as c_char; host::MAXPATHL];
+    resolve_exepath(exename, &mut exepath, true);
+    // SAFETY: `exepath` and `exename` are valid NUL-terminated C strings on the main thread.
     unsafe {
-        let mut exepath = [0 as c_char; host::MAXPATHL];
-        resolve_exepath(exename, &mut exepath, true);
         set_vim_var_string(host::VV_PROGPATH, exepath.as_ptr().cast(), -1);
-        set_vim_var_string(host::VV_PROGNAME, path_tail(exename.cast()), -1);
+        set_vim_var_string(host::VV_PROGNAME, path_tail(exename.as_ptr().cast()), -1);
     }
 }
 
