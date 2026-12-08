@@ -4422,15 +4422,16 @@ unsafe fn win_free_all() {
         *super::host::cmdwin_buffer() = ptr::null_mut();
         *super::host::command_win() = ptr::null_mut();
         *super::host::cmdwin_old_win() = ptr::null_mut();
-        while !load::<*mut c_void>(*super::host::first_tab(), crate::value::window::TAB_NEXT)
-            .is_null()
+        while super::host::firsttab_live()
+            .and_then(reovim_base::typed_refs::LiveTabpage::next)
+            .is_some()
         {
             super::host::close_current_tab();
         }
-        while !(*super::host::last_win()).is_null()
-            && load::<bool>(*super::host::last_win(), crate::value::window::WIN_FLOATING)
+        while let Some(lw) = super::host::lastwin_live()
+            && lw.is_floating()
         {
-            let window = *super::host::last_win();
+            let window = lw.as_ptr();
             win_remove(window, ptr::null_mut());
             let mut direction = 0;
             win_free_mem(window, &mut direction, ptr::null_mut());
@@ -4504,41 +4505,43 @@ unsafe fn clear_float_config(config: *mut c_void, free_fields: bool) {
 export!(reovim_clear_float_config,clear_float_config,(config:*mut c_void,free_fields:bool)->());
 
 unsafe fn alloc_tabpage() -> *mut c_void {
+    use reovim_base::typed_refs::{LiveTabpageMut, tab};
     static LAST_HANDLE: SyncCell<i32> = SyncCell::new(0);
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Main-thread allocation and registration of a new `tabpage_T`.
     unsafe {
-        let tab = crate::allocation::xcalloc(1, super::TAB_SIZE);
+        let raw = crate::allocation::xcalloc(1, super::TAB_SIZE);
+        let Some(mut tp) = LiveTabpageMut::from_raw(raw) else {
+            return ptr::null_mut();
+        };
         *LAST_HANDLE.get() = (*LAST_HANDLE.get()).wrapping_add(1);
-        *field::<i32>(tab, crate::value::window::TAB_HANDLE) = *LAST_HANDLE.get();
-        retired::reovim_window_register_tab(tab);
+        tp.write(tab::HANDLE, *LAST_HANDLE.get());
+        retired::reovim_window_register_tab(tp.as_ptr());
         let vars = reovim_tv_dict_alloc();
-        *field::<*mut Dict>(tab, crate::value::window::TAB_VARS) = vars;
-        super::host::init_vars(
-            vars,
-            field::<u8>(tab, crate::value::window::TAB_WINVAR).cast(),
-        );
-        *field::<i32>(tab, crate::value::window::TAB_DIFF_INVALID) = 1;
-        *field::<i64>(tab, super::TAB_CH_USED) = *super::host::command_height();
-        tab
+        tp.write(tab::VARS, vars.cast());
+        super::host::init_vars(vars, tp.field_ptr(tab::WINVAR));
+        tp.write(tab::DIFF_INVALID, 1);
+        tp.write(tab::CH_USED, *super::host::command_height());
+        tp.as_ptr()
     }
 }
 export!(reovim_alloc_tabpage,alloc_tabpage,()->*mut c_void);
 unsafe fn win_alloc(after: *mut c_void, hidden: bool) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveWindowMut, win};
+    // SAFETY: Main-thread allocation and initialization of a new `win_T`.
     unsafe {
-        let window = crate::allocation::xcalloc(1, super::WIN_SIZE);
+        let raw = crate::allocation::xcalloc(1, super::WIN_SIZE);
+        let Some(mut w) = LiveWindowMut::from_raw(raw) else {
+            return ptr::null_mut();
+        };
         let id = retired::reovim_window_last_win_id();
         *id = id.read().wrapping_add(1);
-        *field::<i32>(window, crate::value::window::WIN_HANDLE) = *id;
-        retired::reovim_window_register_window(window);
-        *field::<bool>(window, super::GRID_MOUSE) = true;
-        super::host::assign_grid(field::<u8>(window, crate::value::window::WIN_GRID).cast());
+        w.write(win::HANDLE, *id);
+        retired::reovim_window_register_window(w.as_ptr());
+        w.write(win::GRID_MOUSE, true);
+        super::host::assign_grid(w.field_ptr(win::GRID));
         let vars = reovim_tv_dict_alloc();
-        *field::<*mut Dict>(window, crate::value::window::WIN_VARS) = vars;
-        super::host::init_vars(
-            vars,
-            field::<u8>(window, crate::value::window::WIN_WINVAR).cast(),
-        );
+        w.write(win::VARS, vars.cast());
+        super::host::init_vars(vars, w.field_ptr(win::WINVAR));
         crate::value::window::eval_retired::reovim_window_block(true);
         if !hidden {
             let mut tab = ptr::null_mut();
@@ -4548,90 +4551,94 @@ unsafe fn win_alloc(after: *mut c_void, hidden: bool) -> *mut c_void {
                     tab = ptr::null_mut();
                 }
             }
-            win_append(after, window, tab);
+            win_append(after, w.as_ptr(), tab);
         }
-        *field::<i32>(window, crate::value::window::WIN_COL) = 0;
-        *field::<i32>(window, crate::value::window::WIN_WIDTH) = *super::host::columns();
-        *field::<i32>(window, crate::value::window::WIN_TOPLINE) = 1;
-        *field::<i32>(window, crate::value::window::WIN_TOPFILL) = 0;
-        *field::<i32>(window, crate::value::window::WIN_BOTLINE) = 2;
-        (*field::<crate::value::mbyte::Position>(window, super::host::win_cursor())).line = 1;
-        *field::<i32>(window, crate::value::window::WIN_SCBIND_POS) = 1;
-        *field::<bool>(window, crate::value::window::WIN_FLOATING) = false;
-        crate::value::window::eval_retired::reovim_window_init_config(
-            field::<u8>(window, crate::value::window::WIN_CONFIG).cast(),
-        );
-        *field::<bool>(window, super::WIN_VIEWPORT_INVALID) = true;
-        *field::<i32>(window, super::WIN_VIEWPORT_TOPLINE) = 1;
-        *field::<i32>(window, crate::value::window::WIN_NS_HL) = -1;
-        eval_retired::reovim_window_init_namespace_set(window);
-        for offset in [
-            crate::value::window::WIN_SCROLLOFF,
-            super::WIN_ALL_SCROLLOFF,
-            super::WIN_SIDESCROLLOFF,
-            super::WIN_ALL_SIDESCROLLOFF,
+        w.write(win::COL, 0);
+        w.write(win::WIDTH, *super::host::columns());
+        w.write(win::TOPLINE, 1);
+        w.write(win::TOPFILL, 0);
+        w.write(win::BOTLINE, 2);
+        let mut cursor = w.read(win::CURSOR);
+        cursor.line = 1;
+        w.write(win::CURSOR, cursor);
+        w.write(win::SCBIND_POS, 1);
+        w.write(win::FLOATING, false);
+        crate::value::window::eval_retired::reovim_window_init_config(w.field_ptr(win::CONFIG));
+        w.write(win::VIEWPORT_INVALID, true);
+        w.write(win::VIEWPORT_TOPLINE, 1);
+        w.write(win::NS_HL, -1);
+        eval_retired::reovim_window_init_namespace_set(w.as_ptr());
+        for opt in [
+            win::SCROLLOFF,
+            win::ALL_SCROLLOFF,
+            win::SIDE_SCROLL,
+            win::ALL_SIDESCROLLOFF,
         ] {
-            *field::<i64>(window, offset) = -1;
+            w.write(opt, -1);
         }
-        *field::<i32>(window, super::WIN_FRACTION) = 0;
-        *field::<i32>(window, super::WIN_PREV_FRACTION_ROW) = -1;
-        super::host::init_folds(window);
+        w.write(win::FRACTION, 0);
+        w.write(win::PREV_FRACTION_ROW, -1);
+        super::host::init_folds(w.as_ptr());
         crate::value::window::eval_retired::reovim_window_block(false);
-        *field::<i32>(window, super::WIN_NEXT_MATCH_ID) = 1000;
-        window
+        w.write(win::NEXT_MATCH_ID, 1000);
+        w.as_ptr()
     }
 }
 export!(reovim_win_alloc,win_alloc,(after:*mut c_void,hidden:bool)->*mut c_void);
 unsafe fn new_frame(window: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveFrameMut, LiveWindowMut, frame as fr, win};
+    // SAFETY: Caller passes a live writable `win_T*` on the editor main thread.
     unsafe {
-        let frame = crate::allocation::xcalloc(1, super::FRAME_SIZE);
-        *field::<*mut c_void>(window, crate::value::window::WIN_FRAME) = frame;
-        *field::<u8>(frame, crate::value::window::FRAME_LAYOUT) = 0;
-        *field::<*mut c_void>(frame, crate::value::window::FRAME_WIN) = window;
+        let Some(mut w) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        let raw_frame = crate::allocation::xcalloc(1, super::FRAME_SIZE);
+        let Some(mut f) = LiveFrameMut::from_raw(raw_frame) else {
+            return;
+        };
+        w.write(win::FRAME, f.as_ptr());
+        f.write(fr::LAYOUT, 0);
+        f.write(fr::WIN, w.as_ptr());
     }
 }
 export!(reovim_new_frame,new_frame,(window:*mut c_void)->());
 unsafe fn win_alloc_firstwin(old: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{
+        LiveBufferMut, LiveFrameMut, LiveWindowMut, buf, frame as fr, win,
+    };
+    // SAFETY: Main-thread initialization of the first window, buffer, and top frame.
     unsafe {
-        *super::host::current_win() = win_alloc(ptr::null_mut(), false);
+        let first_win_ptr = win_alloc(ptr::null_mut(), false);
+        *super::host::current_win() = first_win_ptr;
+        let Some(mut cw) = LiveWindowMut::from_raw(first_win_ptr) else {
+            return 0;
+        };
         if old.is_null() {
-            *super::host::current_buf() = super::host::new_buffer();
-            if (*super::host::current_buf()).is_null() {
+            let new_buf_ptr = super::host::new_buffer();
+            *super::host::current_buf() = new_buf_ptr;
+            let Some(mut cb) = LiveBufferMut::from_raw(new_buf_ptr) else {
                 return 0;
-            }
-            *field::<*mut c_void>(
-                *super::host::current_win(),
-                crate::value::window::WIN_BUFFER,
-            ) = *super::host::current_buf();
-            *field::<*mut c_void>(*super::host::current_win(), super::WIN_SYNTAX) =
-                field::<u8>(*super::host::current_buf(), super::BUF_SYNTAX).cast();
-            *field::<i32>(
-                *super::host::current_buf(),
-                crate::value::window::BUF_WINDOWS,
-            ) = 1;
-            *field::<*mut c_void>(*super::host::current_win(), crate::value::window::WIN_ALIST) =
-                super::GLOBAL_ALIST;
-            crate::value::window::frame::reovim_win_init_empty(*super::host::current_win());
+            };
+            cw.write(win::BUFFER, cb.as_ptr());
+            cw.write(win::SYNTAX, cb.field_ptr(buf::SYNBLOCK));
+            cb.write(buf::WINDOWS, 1);
+            cw.write(win::ALIST, super::GLOBAL_ALIST);
+            crate::value::window::frame::reovim_win_init_empty(cw.as_ptr());
         } else {
-            win_init(*super::host::current_win(), old, 0);
-            *field::<i32>(
-                *super::host::current_win(),
-                crate::value::window::WIN_SCROLLBIND,
-            ) = 0;
-            *field::<i32>(
-                *super::host::current_win(),
-                crate::value::window::WIN_CURSORBIND,
-            ) = 0;
+            win_init(cw.as_ptr(), old, 0);
+            cw.write(win::SCROLLBIND, 0);
+            cw.write(win::CURSORBIND, 0);
         }
-        new_frame(*super::host::current_win());
-        *super::host::topframe() =
-            load(*super::host::current_win(), crate::value::window::WIN_FRAME);
-        *field::<i32>(*super::host::topframe(), crate::value::window::FRAME_WIDTH) =
-            *super::host::columns();
-        *field::<i32>(*super::host::topframe(), crate::value::window::FRAME_HEIGHT) =
-            *super::host::rows() - *super::host::command_height() as i32 - global_stl_height();
+        new_frame(cw.as_ptr());
+        let top_ptr = cw.read(win::FRAME);
+        *super::host::topframe() = top_ptr;
+        if let Some(mut top) = LiveFrameMut::from_raw(top_ptr) {
+            top.write(fr::WIDTH, *super::host::columns());
+            top.write(
+                fr::HEIGHT,
+                *super::host::rows() - *super::host::command_height() as i32 - global_stl_height(),
+            );
+        }
         1
     }
 }

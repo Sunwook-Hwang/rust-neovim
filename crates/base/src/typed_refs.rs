@@ -1748,6 +1748,9 @@ pub mod win {
     pub const GRID_CHARS: FieldOffset<WindowTag, *mut c_void> =
         FieldOffset::new(window::GRID_CHARS);
     pub const GRID_PENDING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::GRID_PENDING);
+    pub const GRID_MOUSE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::GRID_MOUSE);
+    pub const SCBIND_POS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCBIND_POS);
+    pub const NS_HL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NS_HL);
     pub const FOLDS: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WINDOW_FOLDS);
     pub const FOLD_MANUAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WINDOW_MANUAL);
     pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);
@@ -2588,6 +2591,12 @@ mod tests {
             win::GRID_PENDING.offset(),
             crate::window_consts::GRID_PENDING
         );
+        assert_eq!(win::GRID_MOUSE.offset(), crate::window_consts::GRID_MOUSE);
+        assert_eq!(
+            win::SCBIND_POS.offset(),
+            crate::window_consts::WIN_SCBIND_POS
+        );
+        assert_eq!(win::NS_HL.offset(), crate::window_consts::WIN_NS_HL);
         assert_eq!(
             win::ARG_IDX_INVALID.offset(),
             crate::window_consts::ARGUMENT_INVALID
