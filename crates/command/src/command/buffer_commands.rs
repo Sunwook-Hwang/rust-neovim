@@ -191,6 +191,7 @@ fn confirmed() -> bool {
 /// # Safety
 /// Native buffer remains live until a write callback; buffer references track deletion.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, force: bool) -> i32 {
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(b);
         if (*autowrite() == 0 && *autowrite_all() == 0)
@@ -287,6 +288,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
 /// # Safety
 /// Dialog callbacks follow the original Native buffer lifetime and overwrite contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void, all: bool) {
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread; buffer refs guard reentry.
     unsafe {
         let mut text = [0u8; 1000];
         let mut e = super::ex_docmd_retired::empty_exarg();
@@ -368,6 +370,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
 /// # Safety
 /// The terminal name is borrowed for the duration of the Native dialog.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(b: *mut c_void) -> bool {
+    // SAFETY: Caller supplies a live `buf_T*` with null or NUL-terminated `b_fname`.
     unsafe {
         let mut text = [0u8; 1000];
         let name = BufferRef::from_raw_unchecked(b).read(buf::FNAME);
@@ -383,6 +386,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(b: *mut c_void)
 /// # Safety
 /// Buffer and Native write callbacks obey abandonment contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_can_abandon(b: *mut c_void, force: bool) -> bool {
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe {
         super::ex_cmds_retired::buf_hide(b)
             || !super::ex_cmds_retired::bufIsChanged(b)
@@ -400,6 +404,7 @@ fn push_unique_buf_nr(numbers: &mut Vec<i32>, number: i32) {
 /// # Safety
 /// Buffer names and line count are reread before entering the Native write service.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, force: bool) -> i32 {
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe {
         let old = current();
         let buf_ref = BufferRef::from_raw_unchecked(b);

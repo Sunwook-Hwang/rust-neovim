@@ -5,8 +5,7 @@
     unused_imports,
     non_upper_case_globals,
     non_snake_case,
-    clippy::missing_safety_doc,
-    clippy::missing_transmute_annotations
+    clippy::missing_safety_doc
 )]
 
 pub(super) use crate::upcalls_l6_api::{
@@ -25,8 +24,12 @@ pub(super) use crate::{
     },
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     garray::{GArray, string_len},
+    options::{OptionData, OptionString, OptionValue},
     regex::Prog,
-    value::{List, Value, expression::evaluator::parser::ScriptContext, mbyte::Position},
+    value::{
+        Callback, CallbackPayload, List, Value, abi_types::CallbackReader,
+        expression::evaluator::parser::ScriptContext, mbyte::Position,
+    },
 };
 use core::{
     cell::{Cell, UnsafeCell},
@@ -34,25 +37,47 @@ use core::{
     ptr,
 };
 
-/// `OptVal` holding a `String` (`CSTR_AS_OPTVAL`).
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: ApiString,
+#[inline(always)]
+const fn string_optval(data: ApiString) -> OptionValue {
+    OptionValue {
+        kind: OPT_VAL_STRING,
+        data: OptionData {
+            string: OptionString {
+                data: data.data.cast(),
+                size: data.size,
+            },
+        },
+    }
 }
 
-/// `Callback` (`eval/typval_defs.h`), 16 bytes, 8-byte aligned.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Callback {
-    data: *mut c_void,
-    kind: i32,
+#[inline(always)]
+const fn empty_callback() -> Callback {
+    Callback {
+        data: CallbackPayload {
+            pointer: ptr::null_mut(),
+        },
+        kind: 0,
+    }
 }
 
-/// `CallbackReader` (`channel_defs.h`), 64 bytes, 8-byte aligned (`fwd_err` at offset 50).
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct CallbackReader([u8; 64]);
+#[inline(always)]
+const fn empty_callback_reader() -> CallbackReader {
+    CallbackReader {
+        callback: empty_callback(),
+        dict: ptr::null_mut(),
+        buffer: GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: 0,
+            growsize: 0,
+            data: ptr::null_mut(),
+        },
+        eof: false,
+        buffered: false,
+        forward_error: false,
+        kind: ptr::null(),
+    }
+}
 
 /// Stack buffer matching `sizeof(exarg_T) == 192`, align 8.
 #[repr(C, align(8))]
@@ -154,10 +179,7 @@ impl ExDocmdRuntimeState {
             dollar_command: UnsafeCell::new([b'$', 0]),
             ex_error_buf: UnsafeCell::new([0; MSG_BUF_LEN]),
             exmode_plus: UnsafeCell::new([b'+', 0]),
-            ffu_cb: Cell::new(Callback {
-                data: ptr::null_mut(),
-                kind: 0,
-            }),
+            ffu_cb: Cell::new(empty_callback()),
             filetype_detect: Cell::new(-1), // kNone
             filetype_plugin: Cell::new(-1), // kNone
             filetype_indent: Cell::new(-1), // kNone
@@ -678,15 +700,10 @@ pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throw
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
 pub(super) use crate::value::typval_retired::entry_tv_dict_add_str as tv_dict_add_str;
 #[inline]
-fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32) {
-    // SAFETY: `OptVal` matches `OptionValue` C layout on the editor main thread.
+fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: i32) {
+    // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
     unsafe {
-        crate::options::option_retired::c_set_option_direct(
-            opt_idx,
-            core::mem::transmute(value),
-            opt_flags,
-            set_sid,
-        )
+        crate::options::option_retired::c_set_option_direct(opt_idx, value, opt_flags, set_sid)
     }
 }
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
@@ -727,11 +744,13 @@ pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_col
 /// The one `getexline` identity. `do_cmdline` and friends compare line getters by
 /// address (Neovim's `getline_equal(..., getexline)`), and normal mode passes
 /// `c_getexline` itself, so this must be the same function, not a wrapper.
-const getexline: Getter = unsafe {
-    core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, Getter>(
-        crate::completion::ex_getln_retired::c_getexline,
-    )
-};
+const getexline: Getter =
+    // SAFETY: `c_getexline` shares the C ABI of `Getter` and never unwinds across C.
+    unsafe {
+        core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, Getter>(
+            crate::completion::ex_getln_retired::c_getexline,
+        )
+    };
 pub(crate) use crate::autocmd::retired::do_doautocmd;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use crate::runtime::retired::c_getsourceline as getsourceline;
@@ -762,14 +781,10 @@ pub(crate) extern "C-unwind" fn eval_to_string(
 }
 pub(crate) use crate::message::reovim_msg as msg;
 #[inline]
-fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32) {
-    // SAFETY: `OptVal` matches `OptionValue` C layout on the editor main thread.
+fn set_option_value_give_err(opt_idx: i32, value: OptionValue, opt_flags: i32) {
+    // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
     unsafe {
-        crate::options::option_retired::c_set_option_value_give_err(
-            opt_idx,
-            core::mem::transmute(value),
-            opt_flags,
-        )
+        crate::options::option_retired::c_set_option_value_give_err(opt_idx, value, opt_flags)
     }
 }
 pub(super) use crate::autocmd::retired::do_augroup;
@@ -830,7 +845,8 @@ pub(super) extern "C-unwind" fn ExpandGeneric(
     func: Option<CompleteGetter>,
     escaped: bool,
 ) {
-    // SAFETY: Caller passes valid expand context, pattern, and output pointers on editor thread.
+    // SAFETY: Caller passes valid expand context, pattern, and output pointers on editor thread;
+    // `Option<CompleteGetter>` has the same C ABI representation as a nullable function pointer.
     unsafe {
         crate::completion::retired::ExpandGeneric(
             pat,
@@ -838,7 +854,10 @@ pub(super) extern "C-unwind" fn ExpandGeneric(
             regmatch.cast(),
             matches,
             num_matches,
-            core::mem::transmute(func),
+            core::mem::transmute::<
+                Option<CompleteGetter>,
+                unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
+            >(func),
             escaped,
         )
     }
@@ -886,9 +905,9 @@ fn channel_job_start(
         crate::event::channel::retired::channel_job_start(
             argv,
             exepath,
-            core::mem::transmute(on_stdout),
-            core::mem::transmute(on_stderr),
-            core::mem::transmute(on_exit),
+            on_stdout,
+            on_stderr,
+            on_exit,
             pty,
             rpc,
             overlapped,
@@ -957,15 +976,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
 }
 
 pub(super) extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8) {
-    let data = borrowed(arg);
-    set_option_value_give_err(
-        OPT_FILETYPE,
-        OptVal {
-            kind: OPT_VAL_STRING,
-            data,
-        },
-        OPT_LOCAL,
-    );
+    set_option_value_give_err(OPT_FILETYPE, string_optval(borrowed(arg)), OPT_LOCAL);
 }
 
 pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
@@ -1173,21 +1184,16 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
 }
 
 pub(crate) extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
-    let data = borrowed(value);
-    set_option_direct(
-        OPT_EVENTIGNORE,
-        OptVal {
-            kind: OPT_VAL_STRING,
-            data,
-        },
-        0,
-        SID_NONE,
-    );
+    set_option_direct(OPT_EVENTIGNORE, string_optval(borrowed(value)), 0, SID_NONE);
 }
 
 pub(crate) extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bool {
-    // SAFETY: Caller passes a valid `buf_T*` whose `b_p_ma` sits at byte offset 10584.
-    unsafe { *(buffer.cast::<u8>().add(10584)) != 0 }
+    // SAFETY: Caller passes a valid `buf_T*`.
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer.cast_mut())
+            .read(reovim_state::typed_refs::buf::MODIFIABLE)
+            != 0
+    }
 }
 
 pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
@@ -1197,7 +1203,10 @@ pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
 
 pub(super) extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
     // SAFETY: Caller passes a valid `buf_T*`.
-    unsafe { *(buf.cast::<u8>().add(224).cast::<i64>()) }
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut())
+            .read(reovim_state::typed_refs::buf::CHANGEDTICK)
+    }
 }
 
 pub(super) fn reovim_editing_cmdline_ui() -> bool {
@@ -1278,13 +1287,10 @@ pub(super) extern "C-unwind" fn reovim_command_restart_job(
     forward: bool,
     status: *mut i64,
 ) -> *mut c_void {
-    let on_out = CallbackReader([0u8; 64]);
-    let mut on_err = CallbackReader([0u8; 64]);
-    on_err.0[50] = u8::from(forward); // offsetof(CallbackReader, fwd_err) == 50
-    let on_exit = Callback {
-        data: ptr::null_mut(),
-        kind: 0,
-    };
+    let on_out = empty_callback_reader();
+    let mut on_err = empty_callback_reader();
+    on_err.forward_error = forward;
+    let on_exit = empty_callback();
     channel_job_start(
         argv,
         path,
@@ -1464,11 +1470,7 @@ pub(crate) mod setting_native {
     /// Former `SettingHost.kind`.
     pub(crate) fn kind(kind: *const u8) {
         // SAFETY: `msg_ext_set_kind` accepts a NUL-terminated kind string on the editor thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*const u8) =
-                core::mem::transmute(msg_ext_set_kind as *const ());
-            f(kind)
-        }
+        unsafe { msg_ext_set_kind(kind) }
     }
     #[inline(always)]
     pub(crate) fn detect() -> *mut i32 {
@@ -1613,19 +1615,11 @@ pub(crate) mod directory_native {
     pub(crate) const NO_SYMLINKS: u8 = 126; // CPO_NOSYMLINKS
     pub(crate) fn chdir(dir: *mut u8) -> i32 {
         // SAFETY: `vim_chdir` accepts a NUL-terminated path string on the editor main thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*mut u8) -> i32 =
-                core::mem::transmute(vim_chdir as *const ());
-            f(dir)
-        }
+        unsafe { vim_chdir(dir) }
     }
     pub(crate) fn shorten(force: i32) {
         // SAFETY: Main-thread filename shortening via `shorten_fnames`.
-        unsafe {
-            let f: unsafe extern "C-unwind" fn(i32) =
-                core::mem::transmute(shorten_fnames as *const ());
-            f(force)
-        }
+        unsafe { shorten_fnames(force) }
     }
 }
 
@@ -1721,26 +1715,15 @@ pub mod filename_native {
     }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         // SAFETY: Main-thread quickfix grep command dispatch.
-        unsafe {
-            let f: unsafe extern "C" fn(i32) -> i32 =
-                core::mem::transmute(super::grep_internal as *const ());
-            f(cmdidx)
-        }
+        unsafe { super::grep_internal(cmdidx) }
     }
     pub unsafe fn error(text: *const u8) -> bool {
-        unsafe {
-            let f: unsafe extern "C-unwind" fn(*const u8) -> bool =
-                core::mem::transmute(emsg as *const ());
-            f(text)
-        }
+        // SAFETY: Caller passes a valid NUL-terminated error message on the editor main thread.
+        unsafe { emsg(text) }
     }
     pub(crate) fn cursor_filename(options: i32, count: i32, lnum: *mut i32) -> *mut u8 {
         // SAFETY: `file_name_at_cursor` runs on the editor main thread with valid `lnum` out-ptr.
-        unsafe {
-            let f: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8 =
-                core::mem::transmute(file_name_at_cursor as *const ());
-            f(options, count, lnum)
-        }
+        unsafe { file_name_at_cursor(options, count, lnum) }
     }
     pub(crate) use super::reovim_filename_source_name as sourcing_name;
     pub(crate) fn modify(
@@ -1752,17 +1735,7 @@ pub mod filename_native {
         length: *mut usize,
     ) -> i32 {
         // SAFETY: `modify_fname` runs on the editor main thread with valid output pointers.
-        unsafe {
-            let f: unsafe extern "C" fn(
-                *mut u8,
-                bool,
-                *mut usize,
-                *mut *mut u8,
-                *mut *mut u8,
-                *mut usize,
-            ) -> i32 = core::mem::transmute(modify_fname as *const ());
-            f(src, tilde, used, result, owned, length)
-        }
+        unsafe { modify_fname(src, tilde, used, result, owned, length) }
     }
     pub(crate) fn callback_call(
         callback: *mut ValueCallback,
@@ -1771,31 +1744,15 @@ pub mod filename_native {
         result: *mut Value,
     ) -> bool {
         // SAFETY: `callback_call` invokes a live callback on the editor main thread.
-        unsafe {
-            let f: unsafe extern "C-unwind" fn(
-                *mut ValueCallback,
-                i32,
-                *mut Value,
-                *mut Value,
-            ) -> bool = core::mem::transmute(super::callback_call as *const ());
-            f(callback, argc, argv, result)
-        }
+        unsafe { super::callback_call(callback.cast(), argc, argv.cast(), result.cast()) }
     }
     pub(crate) fn set_callback(option: *mut u8, callback: *mut ValueCallback) -> i32 {
         // SAFETY: `option_set_callback_func` updates an option callback on the editor thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*mut u8, *mut ValueCallback) -> i32 =
-                core::mem::transmute(option_set_callback_func as *const ());
-            f(option, callback)
-        }
+        unsafe { option_set_callback_func(option, callback) }
     }
     pub(crate) fn free_callback(callback: *mut ValueCallback) {
         // SAFETY: `callback_free` releases a live callback on the editor main thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*mut ValueCallback) =
-                core::mem::transmute(callback_free as *const ());
-            f(callback)
-        }
+        unsafe { callback_free(callback) }
     }
     pub(crate) fn reference(
         callback: *mut ValueCallback,
@@ -1804,11 +1761,7 @@ pub mod filename_native {
         list_stack: *mut c_void,
     ) -> bool {
         // SAFETY: `set_ref_in_callback` marks GC references on the editor main thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*mut ValueCallback, i32, *mut c_void, *mut c_void) -> bool =
-                core::mem::transmute(set_ref_in_callback as *const ());
-            f(callback, copy, ht_stack, list_stack)
-        }
+        unsafe { set_ref_in_callback(callback.cast(), copy, ht_stack, list_stack) }
     }
 }
 
@@ -1973,19 +1926,11 @@ pub(crate) mod ui_native {
     }
     pub(crate) fn detach(channel: u64, force: bool, error: *mut ApiError) {
         // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.
-        unsafe {
-            let f: unsafe extern "C" fn(u64, bool, *mut ApiError) =
-                core::mem::transmute(reovim_api_direct_nvim__chan_set_detach as *const ());
-            f(channel, force, error)
-        }
+        unsafe { reovim_api_direct_nvim__chan_set_detach(channel, force, error) }
     }
     pub(crate) fn kind(kind: *const u8) {
         // SAFETY: `msg_ext_set_kind` accepts a NUL-terminated kind string on the editor thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*const u8) =
-                core::mem::transmute(msg_ext_set_kind as *const ());
-            f(kind)
-        }
+        unsafe { msg_ext_set_kind(kind) }
     }
     pub(crate) fn home_replace(
         buffer: *const c_void,
@@ -2099,20 +2044,11 @@ pub(crate) mod editing_native {
         Some(getexline)
     }
     pub(crate) fn can_set_buffer(forceit: i32) -> bool {
-        // SAFETY: Main-thread buffer switchability check.
-        unsafe {
-            let f: unsafe extern "C-unwind" fn(i32) -> bool =
-                core::mem::transmute(check_can_set_curbuf_forceit as *const ());
-            f(forceit)
-        }
+        check_can_set_curbuf_forceit(forceit)
     }
     pub(crate) fn leave_cmdline() {
         // SAFETY: Main-thread UI cmdline block leave notification.
-        unsafe {
-            let f: unsafe extern "C-unwind" fn() =
-                core::mem::transmute(ui_ext_cmdline_block_leave as *const ());
-            f()
-        }
+        unsafe { ui_ext_cmdline_block_leave() }
     }
     pub(crate) use super::win_split as split;
 }
@@ -2177,20 +2113,11 @@ pub(crate) mod commandline_native {
     #[inline]
     pub(crate) fn find_breakpoint(file: bool, name: *const u8, line: i32) -> i32 {
         // SAFETY: `dbg_find_breakpoint` accepts a NUL-terminated name on the editor main thread.
-        unsafe {
-            let f: unsafe extern "C" fn(bool, *const u8, i32) -> i32 =
-                core::mem::transmute(dbg_find_breakpoint as *const ());
-            f(file, name, line)
-        }
+        unsafe { dbg_find_breakpoint(file, name.cast_mut(), line) }
     }
     #[inline]
     pub(crate) fn breakpoint(name: *const u8, line: i32) {
-        // SAFETY: `dbg_breakpoint` accepts a NUL-terminated name on the editor main thread.
-        unsafe {
-            let f: unsafe extern "C" fn(*const u8, i32) =
-                core::mem::transmute(dbg_breakpoint as *const ());
-            f(name, line)
-        }
+        dbg_breakpoint(name.cast_mut(), line);
     }
     pub(crate) use crate::message::reovim_wait_return as wait_return;
 }

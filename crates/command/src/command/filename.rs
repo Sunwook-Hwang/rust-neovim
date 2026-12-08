@@ -309,6 +309,7 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
     replacement: *mut u8,
     cmdline: *mut *mut u8,
 ) -> *mut u8 {
+    // SAFETY: `e` is valid, `src` points inside `*cmdline`, and `replacement` is NUL-terminated.
     unsafe {
         let len = string_len(replacement);
         let offset = src.offset_from(*cmdline) as usize;
@@ -356,6 +357,7 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
     mut arg: *mut u8,
     cmdline: *mut *mut u8,
 ) -> *mut u8 {
+    // SAFETY: `e`, `arg`, and `*cmdline` are valid NUL-terminated command pointers on the main thread.
     unsafe {
         let grep = (0..4).any(|i| (*e).cmdidx == id(i));
         if (grep || (*e).cmdidx == id(4) || (*e).cmdidx == id(5))
@@ -407,6 +409,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
     escaped: *mut i32,
     empty_error: bool,
 ) -> *mut u8 {
+    // SAFETY: `src >= start` is a NUL-terminated buffer; `used` and `error` are valid out-pointers.
     unsafe {
         *error = ptr::null();
         if !escaped.is_null() {
@@ -643,6 +646,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
 /// # Safety
 /// Input is terminated; each replacement transfers Native allocation ownership and repositions scan pointers.
 pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
+    // SAFETY: `arg` is a NUL-terminated C string on the editor main thread.
     unsafe {
         let mut result = duplicate(arg);
         let mut p = result;
@@ -693,6 +697,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
 /// # Safety
 /// Exarg's argument is terminated and regex helper returns a pointer into it or NULL.
 pub unsafe extern "C" fn reovim_skip_grep_pattern(e: *mut Exarg) -> *mut u8 {
+    // SAFETY: `e` is a valid `Exarg*` with a NUL-terminated `arg` pointer.
     unsafe {
         let mut p = (*e).arg;
         if *p != 0
@@ -709,6 +714,7 @@ pub unsafe extern "C" fn reovim_skip_grep_pattern(e: *mut Exarg) -> *mut u8 {
 /// # Safety
 /// Argument is writable; expression and character callbacks borrow live Native state synchronously.
 pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
+    // SAFETY: `e` is a valid `Exarg*` with a writable NUL-terminated `arg` buffer.
     unsafe {
         let mut p = reovim_skip_grep_pattern(e);
         while *p != 0 {
@@ -762,6 +768,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
     cmdline: *mut *mut u8,
     error: *mut *const u8,
 ) -> i32 {
+    // SAFETY: `e`, `*cmdline`, and `error` are valid pointers on the editor main thread.
     unsafe {
         let mut p = reovim_skip_grep_pattern(e);
         let mut wild = super::ex_docmd_retired::path_has_wildcard(p);
@@ -899,6 +906,7 @@ pub fn reovim_find_callback() -> *mut Callback {
 /// # Safety
 /// Callback invocation may reenter; original script context and textlock are restored before result processing.
 pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete: i32) -> *mut List {
+    // SAFETY: `pattern` is NUL-terminated and main-thread findfunc callback state is initialized.
     unsafe {
         let saved = *native::context();
         let mut args = [super::ex_docmd_retired::empty_value(); 3];
@@ -941,6 +949,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
     files: *mut *mut *mut u8,
     count: *mut i32,
 ) -> i32 {
+    // SAFETY: `pattern` is NUL-terminated and `files`/`count` are valid writable out-pointers.
     unsafe {
         *count = 0;
         *files = ptr::null_mut();
@@ -975,6 +984,7 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
     len: usize,
     count: i32,
 ) -> *mut u8 {
+    // SAFETY: `arg` is writable at `arg[len]` and NUL-terminated after restoring `old`.
     unsafe {
         let old = *arg.add(len);
         *arg.add(len) = 0;

@@ -163,6 +163,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
     win: *mut c_void,
     tab: *mut c_void,
 ) {
+    // SAFETY: `win` is a live `win_T*` and `tab` is null or a live `tabpage_T*` on the main thread.
     unsafe {
         if super::ex_docmd_retired::is_aucmd_win(win) {
             emsg(editing_error_text(3));
@@ -367,6 +368,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
 /// # Safety
 /// Editing/autocommand callbacks may replace current state; cleanup state is initialized by the matching Native callback before use.
 pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void) {
+    // SAFETY: `e` is a valid `Exarg*` and `old` is null or a live `win_T*` on the main thread.
     unsafe {
         if reovim_base::editor_globals::exmode_active() && matches_command((*e).cmdidx, &[11, 12]) {
             reovim_base::editor_globals::set_exmode_active(false);

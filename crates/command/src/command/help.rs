@@ -395,6 +395,7 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
     matches: *mut *mut *mut u8,
     keep: bool,
 ) -> i32 {
+    // SAFETY: `arg` is a NUL-terminated query, and `count`/`matches` are valid writable out-slots.
     unsafe {
         // SAFETY: `arg` is the NUL-terminated `:help` argument the C caller passes.
         let word = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
@@ -433,6 +434,7 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
 /// # Safety
 /// Match entries and helplang are terminated; Native sequential trimming order is retained.
 pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
+    // SAFETY: `files` holds `count` mutable NUL-terminated strings and `helplang` is initialized.
     unsafe {
         let lang = *language();
         let default = if *lang != 0 && (*lang != b'e' || *lang.add(1) != b'n') {
@@ -524,6 +526,7 @@ fn native_error(message: &str) {
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
 pub extern "C-unwind" fn reovim_help_local_additions() {
+    // SAFETY: Main-thread Lua help service initializes and frees `ApiError`/`Object` consistently.
     unsafe {
         let mut error = ApiError {
             kind: -1,
@@ -558,6 +561,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
 /// # Safety
 /// Borrowed arguments and tag allocations retain Native ownership across window callbacks.
 pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
+    // SAFETY: `e` is null or a live `Exarg*` on the editor main thread.
     unsafe {
         let old_key = *key_typed();
         let mut arg = if e.is_null() {

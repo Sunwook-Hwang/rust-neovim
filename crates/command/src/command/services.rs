@@ -115,6 +115,7 @@ pub fn reovim_do_cmdline_end() {
 /// # Safety
 /// Command is borrowed and the Native command-line service owns any returned parser state.
 pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(command: *const u8) -> i32 {
+    // SAFETY: `command` is null or a NUL-terminated Ex command string; `do_cmdline` does not mutate it.
     unsafe {
         super::commandline::do_cmdline(
             command.cast_mut(),

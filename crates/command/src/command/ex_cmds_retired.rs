@@ -182,14 +182,15 @@ pub(super) fn set_option_direct(
     flags: i32,
     sid: i32,
 ) {
-    const _: () = assert!(
-        core::mem::size_of::<super::sub_preview::OptVal>()
-            == core::mem::size_of::<crate::options::OptionValue>()
-            && core::mem::align_of::<super::sub_preview::OptVal>()
-                == core::mem::align_of::<crate::options::OptionValue>()
-    );
-    // SAFETY: `OptVal` and `OptionValue` share the C `OptVal` layout (`{ i32, ApiString }`).
-    let value: crate::options::OptionValue = unsafe { core::mem::transmute(value) };
+    let value = crate::options::OptionValue {
+        kind: value.kind,
+        data: crate::options::OptionData {
+            string: crate::options::OptionString {
+                data: value.data.data.cast(),
+                size: value.data.size,
+            },
+        },
+    };
     // SAFETY: Main-thread option update with valid option ID and value payload.
     unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
 }
@@ -237,8 +238,8 @@ pub(super) fn getcmdline_prompt(
             && core::mem::align_of::<super::substitute_controller::Callback>()
                 == core::mem::align_of::<crate::value::Callback>()
     );
-    // SAFETY: both `Callback` types match Neovim's `Callback` C struct layout.
     let highlight_callback: crate::value::Callback =
+        // SAFETY: both `Callback` types match Neovim's `Callback` C struct layout.
         unsafe { core::mem::transmute(highlight_callback) };
     // SAFETY: Main-thread cmdline prompt with valid prompt/arg/mouse_used pointers.
     unsafe {

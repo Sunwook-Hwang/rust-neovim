@@ -242,6 +242,7 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
 /// # Safety
 /// Message globals are refreshed across Native callbacks and filtering retains early-return behavior.
 pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool) {
+    // SAFETY: Main-thread message globals and memline `line` storage are initialized.
     unsafe {
         let saved = reovim_base::editor_globals::silent_mode();
         if crate::message::reovim_message_filtered(crate::storage::memline::reovim_ml_get(line)) {
@@ -413,6 +414,7 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
 /// # Safety
 /// Undo/append callbacks preserve borrowed source line lifetimes and refresh current cursor.
 pub(crate) fn reovim_ex_copy(mut first: i32, mut last: i32, destination: i32) {
+    // SAFETY: Main-thread `curbuf`/`curwin` and memline range `first..=last` are valid.
     unsafe {
         let count = last - first + 1;
         if *super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {
@@ -459,6 +461,7 @@ pub(crate) fn reovim_ex_copy(mut first: i32, mut last: i32, destination: i32) {
 /// # Safety
 /// Marked-line iteration and command execution may mutate current buffer/window state.
 pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(cmd: *mut u8, line: i32) {
+    // SAFETY: `cmd` is a NUL-terminated Ex command string and `line` is valid in `curbuf`.
     unsafe {
         (*position()).line = line;
         (*position()).col = 0;
@@ -477,6 +480,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(cmd: *mut u8, l
 /// # Safety
 /// Current buffer may change during global commands; line delta is reported only for the original buffer.
 pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
+    // SAFETY: `cmd` is a NUL-terminated Ex command string on the editor main thread.
     unsafe {
         let original = buffer();
         crate::command::ex_docmd_retired::setpcmark();
@@ -519,6 +523,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
 /// # Safety
 /// Preview-window globals and option services retain Native split/entry contracts.
 pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
+    // SAFETY: Main-thread window list and option globals are initialized.
     unsafe {
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
             .read(reovim_state::typed_refs::win::PREVIEW)
@@ -552,6 +557,7 @@ pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
 /// # Safety
 /// Swap-command allocations and variable setter retain original borrowed lifetime contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, line: i32) -> bool {
+    // SAFETY: `command` is null or a NUL-terminated Ex command string on the editor main thread.
     unsafe {
         if (command.is_null() && line <= 0) || *super::ex_cmds_retired::get_vim_var_str(id(10)) != 0
         {
@@ -670,6 +676,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
     a: *const c_void,
     b: *const c_void,
 ) -> i32 {
+    // SAFETY: `a` and `b` are valid NUL-terminated C strings.
     unsafe {
         use crate::ffi::libc_ext::{strcasecmp, strcoll};
         if *super::ex_cmds_retired::printing_native::locale_sort() {

@@ -177,8 +177,7 @@ fn selected(e: &Exarg) -> *mut c_void {
     }
 }
 fn last_tab() -> i32 {
-    // SAFETY: Null tab pointer counts all tabpages on the editor main thread.
-    unsafe { reovim_cmd_current_tab(ptr::null()) }
+    reovim_cmd_current_tab(ptr::null())
 }
 fn current_tab() -> i32 {
     // SAFETY: Main-thread `curtab` global is initialized.
@@ -239,9 +238,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
         );
     }
 }
-/// # Safety
-/// Saved window is checked for validity before use after autocommands.
-pub unsafe extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
+pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
+    // SAFETY: `saved` is compared by pointer identity and validated with `win_valid` before use.
     unsafe {
         if *super::ranges::window() != saved && super::ex_docmd_retired::win_valid(saved) {
             super::ex_docmd_retired::validate_cursor(*super::ranges::window());
@@ -264,13 +262,10 @@ pub fn reovim_ex_prepare_preview() {
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let saved = *super::ranges::window();
-        reovim_ex_prepare_preview();
-        reovim_ex_do_buffer(e);
-        reovim_ex_back_window(saved);
-    }
+    let saved = super::ranges::cur_window();
+    reovim_ex_prepare_preview();
+    reovim_ex_do_buffer(e);
+    reovim_ex_back_window(saved);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
@@ -491,6 +486,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg) {
 /// # Safety
 /// Tab pointers may be invalidated by close callbacks; validity is checked before reuse.
 pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, force: i32) {
+    // SAFETY: `tab` is a live `tabpage_T*` on the editor main thread and revalidated after each close.
     unsafe {
         if super::ex_docmd_retired::window_layout_locked(super::lookup::count()) {
             return;
@@ -521,6 +517,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, forc
 /// # Safety
 /// Live tab/window state is reacquired after autocommands; Native close ordering is retained.
 pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
+    // SAFETY: Main-thread `curtab`/`curwin`/`firstwin`/`lastwin` globals are initialized.
     unsafe {
         if super::ex_docmd_retired::window_layout_locked(id(13)) {
             return;

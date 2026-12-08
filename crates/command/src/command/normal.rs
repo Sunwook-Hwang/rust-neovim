@@ -211,6 +211,7 @@ pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
 /// # Safety
 /// Debugger state stores each active global; Native variable setters transfer borrowed values as before.
 pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
+    // SAFETY: `saved` points to valid `DebugState` storage and main-thread debug globals are live.
     unsafe {
         ptr::addr_of_mut!((*saved).try_level).write(*ex_exc::try_level());
         *ex_exc::try_level() = 0;
@@ -240,6 +241,7 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
 /// # Safety
 /// Debugger storage follows the original struct dbg_stuff layout and matching save lifetime.
 pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
+    // SAFETY: `saved` came from `reovim_save_debug` on the editor main thread.
     unsafe {
         *ex_life::suppress() = false;
         *ex_exc::try_level() = (*saved).try_level;
@@ -290,6 +292,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
 /// # Safety
 /// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
 pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
+    // SAFETY: Main-thread typeahead and interrupt globals are initialized.
     unsafe {
         let mut op = Operator::default();
         *native::finish() = false;
@@ -316,6 +319,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
     remap: i32,
     silent: bool,
 ) {
+    // SAFETY: `cmd` is a NUL-terminated key sequence on the editor main thread.
     unsafe {
         super::ex_docmd_retired::ins_typebuf(cmd, remap, 0, true, silent);
         reovim_execute_normal(false, false);
@@ -411,6 +415,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
 /// # Safety
 /// Scrollbind iteration follows live Native window lists and refreshes current-window options across callbacks.
 pub extern "C" fn reovim_ex_syncbind() {
+    // SAFETY: Main-thread `curwin` and `firstwin` lists are initialized.
     unsafe {
         let old = (*cursor()).line;
         crate::command::ex_docmd_retired::setpcmark();
@@ -475,6 +480,7 @@ pub extern "C" fn reovim_ex_syncbind() {
 /// # Safety
 /// Verbose callbacks borrow the original command and preserve scroll/no-wait accounting.
 pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) {
+    // SAFETY: `cmd` is a NUL-terminated command string and main-thread message globals are live.
     unsafe {
         *ex_life::no_wait() += 1;
         super::ex_docmd_retired::verbose_enter_scroll();
@@ -502,6 +508,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
     getter: Option<Getter>,
     cookie: *mut c_void,
 ) {
+    // SAFETY: `e` and `stack` are valid `Exarg` / `ConditionalStack` pointers on the main thread.
     unsafe {
         let cstack = &*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
         let index = cstack.index;
@@ -537,6 +544,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
 /// # Safety
 /// Exception/message ownership transfers exactly once; diagnostics can reenter and change the live exception stack.
 pub extern "C-unwind" fn reovim_handle_did_throw() {
+    // SAFETY: Main-thread exception globals and stack state are initialized and non-null on throw.
     unsafe {
         assert!(!(*ex_exc::current()).is_null());
         let mut text: Option<Vec<u8>> = None;

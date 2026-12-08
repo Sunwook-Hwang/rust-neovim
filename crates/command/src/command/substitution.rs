@@ -281,6 +281,7 @@ pub(crate) fn build_filter_command_bytes(
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
 pub unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
+    // SAFETY: `output` is a valid writable `Replacement*` and `native::replacement()` is initialized.
     unsafe {
         *output = *native::replacement();
     }
@@ -304,6 +305,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
     capacity: *mut i32,
     mut needed: i32,
 ) -> *mut u8 {
+    // SAFETY: `start` and `capacity` are valid writable out-pointers for an `xcalloc`-managed buffer.
     unsafe {
         if (*start).is_null() {
             *capacity = needed + 50;
@@ -367,6 +369,7 @@ pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
 /// # Safety
 /// Replacement is writable through NUL and the composed-character service preserves Native stepping.
 pub(crate) unsafe extern "C" fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) -> *mut u8 {
+    // SAFETY: `p` is a writable NUL-terminated C string.
     unsafe {
         while *p != 0 {
             if i32::from(*p as i8) == delimiter {
@@ -388,6 +391,7 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
     subject: *mut *mut u8,
     flags: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: `p` is a writable NUL-terminated C string; `subject`/`flags` are null or writable.
     unsafe {
         if super::ex_cmds_retired::vim_isIDc(i32::from(*p)) {
             if !subject.is_null() {

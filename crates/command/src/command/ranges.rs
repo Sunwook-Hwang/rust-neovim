@@ -91,8 +91,7 @@ pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
     }
 }
 fn arguments() -> i32 {
-    // SAFETY: Main-thread `curwin` has a valid arglist pointer and length.
-    unsafe { win_arglist_len(*self::window()) }
+    win_arglist_len(cur_window())
 }
 fn loaded(b: LiveBuffer<'_>) -> bool {
     !b.read(buf::MEMFILE).is_null()
@@ -100,10 +99,8 @@ fn loaded(b: LiveBuffer<'_>) -> bool {
 fn number(b: LiveBuffer<'_>) -> i32 {
     b.read(buf::NUMBER)
 }
-/// # Safety
-/// Host globals and list links obey Native lifetime and address-domain contracts.
-pub unsafe extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
-    // SAFETY: Main-thread `firstwin` list is initialized.
+pub(crate) extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
+    // SAFETY: Main-thread `firstwin` list is initialized; `win` is only compared by pointer identity.
     unsafe {
         let mut p = *self::first_window();
         let mut nr = 0;
@@ -117,10 +114,8 @@ pub unsafe extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
         nr
     }
 }
-/// # Safety
-/// Host globals and list links obey Native lifetime contracts.
-pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
-    // SAFETY: Main-thread `first_tabpage` list is initialized.
+pub(crate) extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
+    // SAFETY: Main-thread `first_tabpage` list is initialized; `tab` is only compared by pointer identity.
     unsafe {
         let mut p = *self::first_tab();
         let mut nr = 0;
@@ -267,12 +262,13 @@ pub unsafe extern "C" fn reovim_cmd_window_address(arg: *const u8, e: *mut Exarg
 /// # Safety
 /// Exarg and command table are valid; callbacks retain Native reentry semantics.
 pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8) {
+    // SAFETY: `e` is a valid writable `Exarg`, `p` is null or NUL-terminated, and `cmdidx` indexes `CMDNAMES`.
     unsafe {
         if (*e).cmdidx < 0 {
             return;
         }
         (*e).addr_type = if (*e).cmdidx != super::lookup::count() {
-            (*super::lookup::commands().add((*e).cmdidx as usize)).address
+            super::ex_docmd_retired::CMDNAMES.0[(*e).cmdidx as usize].address
         } else {
             LINES
         };
@@ -289,6 +285,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8
 /// # Safety
 /// Live Native window, buffer, tab and quickfix state are valid.
 pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
+    // SAFETY: `e` is a valid `Exarg`, and main-thread `curwin`/`curbuf`/`curtab` are initialized.
     unsafe {
         match (*e).addr_type {
             LINES | OTHER => LiveWindow::from_raw(*self::window())
@@ -316,6 +313,7 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
 /// # Safety
 /// Exarg and Native address-domain storage obey the original DFLALL contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
+    // SAFETY: `e` is a valid writable `Exarg` and main-thread buffer/window/tab globals are initialized.
     unsafe {
         (*e).line1 = 1;
         match (*e).addr_type {
@@ -391,6 +389,7 @@ pub unsafe extern "C" fn reovim_cmd_set_count(e: *mut Exarg, count: i32, validat
 /// # Safety
 /// Nonempty argument arrays belong to Native allocation services; strings are borrowed.
 pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg) {
+    // SAFETY: `e` is a valid `Exarg` with non-null `args`/`arglens` allocated via `xcalloc` and `argc > 0`.
     unsafe {
         assert!(!(*e).args.is_null() && (*e).argc > 0);
         let oldargs = (*e).args;
@@ -470,6 +469,7 @@ pub unsafe extern "C" fn reovim_cmd_correct_range(e: *mut Exarg) {
 /// # Safety
 /// Exarg and Native address-domain globals/callbacks retain original lifetime contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut u8 {
+    // SAFETY: `e` is a valid `Exarg` and main-thread buffer/window/tab/quickfix state is initialized.
     unsafe {
         if (*e).line1 < 0 || (*e).line2 < 0 || (*e).line1 > (*e).line2 {
             return super::ex_docmd_retired::reovim_ex_range_error(0);

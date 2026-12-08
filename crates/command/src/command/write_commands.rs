@@ -123,6 +123,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8) {
 /// # Safety
 /// Exarg and name are valid for the synchronous filesystem callback.
 pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(e: *mut Exarg, name: *mut u8) -> i32 {
+    // SAFETY: `e` is a valid `Exarg*` and `name` is a NUL-terminated path.
     unsafe {
         i32::from(
             (*e).mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0,
@@ -183,6 +184,7 @@ pub(crate) fn reovim_ex_wnext(e: *mut Exarg) {
 /// # Safety
 /// Name and buffer ownership follow Native setfname/autocommand reentry contracts.
 pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
+    // SAFETY: `name` is a NUL-terminated path pointer and `curbuf`/`curwin` are live.
     unsafe {
         let original = buf();
         crate::autocmd::apply_autocmds(id(2), ptr::null(), ptr::null(), false, buf());
@@ -256,6 +258,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
     line: i32,
     force: bool,
 ) -> i32 {
+    // SAFETY: `full`/`short` are null or NUL-terminated paths and `curbuf`/`curwin` are live.
     unsafe {
         if !super::ex_cmds_retired::check_can_set_curbuf_forceit(i32::from(force))
             || crate::value::window::host::text_locked()

@@ -159,6 +159,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
 /// # Safety
 /// Native filename/file-id storage is borrowed without ownership transfer.
 pub unsafe extern "C" fn reovim_ex_other_file(number: i32, name: *mut u8) -> bool {
+    // SAFETY: `name` is null or NUL-terminated, and main-thread `curbuf` is initialized.
     unsafe {
         if number != 0 {
             return number

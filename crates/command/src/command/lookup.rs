@@ -39,22 +39,16 @@ pub(crate) fn index2() -> *const u8 {
     super::ex_docmd_retired::CMDIDXS2.as_ptr().cast()
 }
 #[inline(always)]
-pub(crate) fn modifiers() -> *const Modifier {
-    super::ex_docmd_retired::cmdmods.0.as_ptr()
+pub(crate) fn modifiers() -> &'static [Modifier] {
+    &super::ex_docmd_retired::cmdmods.0
 }
 #[inline(always)]
-pub(crate) fn modifier_count() -> usize {
-    24
+pub(crate) fn ids() -> &'static [i32] {
+    &super::ex_docmd_retired::reovim_ex_lookup_ids
 }
 #[inline(always)]
-pub(crate) fn ids() -> *const i32 {
-    super::ex_docmd_retired::reovim_ex_lookup_ids.as_ptr()
-}
-#[inline(always)]
-pub(crate) fn functions() -> *const *const c_void {
-    super::ex_docmd_retired::reovim_ex_lookup_functions
-        .0
-        .as_ptr()
+pub(crate) fn functions() -> &'static [*const c_void] {
+    &super::ex_docmd_retired::reovim_ex_lookup_functions.0
 }
 #[inline(always)]
 pub(crate) fn user_index() -> usize {
@@ -124,6 +118,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
     e: *mut c_void,
     full: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: `e` is a valid `Exarg*`, `full` is null or writable, and `(*eap).cmd` is NUL-terminated.
     unsafe {
         let eap = e.cast::<super::ranges::Exarg>();
         let mut p = (*eap).cmd;
@@ -153,9 +148,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 }
                 index
             } else if first.is_ascii_uppercase() {
-                *self::ids()
+                self::ids()[0]
             } else {
-                *self::ids().add(1)
+                self::ids()[1]
             };
             (*eap).cmdidx = index;
             assert!(index >= 0);
@@ -163,10 +158,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 (*eap).cmdidx = self::count();
             }
             while (*eap).cmdidx < self::count() {
-                let entry = self::commands().add((*eap).cmdidx as usize);
-                let entry_name = core::ffi::CStr::from_ptr((*entry).name.cast()).to_bytes();
+                let entry = &super::ex_docmd_retired::CMDNAMES.0[(*eap).cmdidx as usize];
+                let entry_name = core::ffi::CStr::from_ptr(entry.name.cast()).to_bytes();
                 if matches_c_prefix(entry_name, cmd_bytes, length as usize) {
-                    if !full.is_null() && *(*entry).name.add(length as usize) == 0 {
+                    if !full.is_null() && *entry.name.add(length as usize) == 0 {
                         *full = 1;
                     }
                     break;
@@ -191,8 +186,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_voi
     unsafe {
         let eap = e.cast::<super::ranges::Exarg>();
         let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        for i in 0..self::modifier_count() {
-            let m = &*self::modifiers().add(i);
+        for m in self::modifiers() {
             let mod_name = core::ffi::CStr::from_ptr(m.name.cast()).to_bytes();
             if let Some(status) = match_modifier_name(input, mod_name, m.minimum) {
                 return status;
@@ -211,7 +205,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_voi
         if p.is_null() {
             return 3;
         }
-        if (*name).is_ascii_digit() && (*eap).cmdidx != *self::ids().add(2) {
+        if (*name).is_ascii_digit() && (*eap).cmdidx != self::ids()[2] {
             return 0;
         }
         if *reovim_text_skipwhite(p) != 0 {
@@ -229,6 +223,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_voi
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: usize) -> i32 {
+    // SAFETY: `cmd` is a NUL-terminated C string of at least `length` bytes (or shorter if NUL-terminated).
     unsafe {
         let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
         if length == 3 && cmd_bytes.starts_with(b"def") {
@@ -237,9 +232,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: us
         let mut index = 0;
         if reovim_cmd_one_letter(cmd, &mut index) == 0 {
             while index < self::count() {
-                let entry_name =
-                    core::ffi::CStr::from_ptr((*self::commands().add(index as usize)).name.cast())
-                        .to_bytes();
+                let entry_name = core::ffi::CStr::from_ptr(
+                    super::ex_docmd_retired::CMDNAMES.0[index as usize]
+                        .name
+                        .cast(),
+                )
+                .to_bytes();
                 if matches_c_prefix(entry_name, cmd_bytes, length) {
                     break;
                 }
@@ -250,40 +248,32 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: us
     }
 }
 pub extern "C-unwind" fn reovim_cmd_get_argt(index: i32) -> u32 {
-    // SAFETY: Reads the static Ex command table entry at `index`.
-    unsafe { (*self::commands().add(index as usize)).flags }
+    super::ex_docmd_retired::CMDNAMES.0[index as usize].flags
 }
 pub extern "C-unwind" fn reovim_cmd_is_loclist(index: i32) -> bool {
-    // SAFETY: Bounds-checks `index` before reading the static Ex command table.
-    unsafe {
-        if index < 0 || index >= self::count() {
-            false
-        } else {
-            *(*self::commands().add(index as usize)).name == b'l'
-        }
+    if index < 0 || index >= self::count() {
+        false
+    } else {
+        // SAFETY: Bounds-checked `index` indexes static `CMDNAMES` whose `name` is NUL-terminated.
+        unsafe { *super::ex_docmd_retired::CMDNAMES.0[index as usize].name == b'l' }
     }
 }
 pub extern "C-unwind" fn reovim_cmd_is_map(index: i32) -> bool {
-    // SAFETY: Reads the static Ex command table and map handler table.
-    unsafe {
-        if index < 0 {
-            return false;
-        }
-        let function = (*self::commands().add(index as usize)).function;
-        core::slice::from_raw_parts(self::functions(), 5).contains(&function)
+    if index < 0 {
+        return false;
     }
+    let function = super::ex_docmd_retired::CMDNAMES.0[index as usize].function;
+    self::functions()[..5].contains(&function)
 }
 pub extern "C-unwind" fn reovim_cmd_is_ni(index: i32) -> bool {
-    // SAFETY: Reads the static Ex command table and `ex_ni` handler table.
-    unsafe {
-        index >= 0
-            && core::slice::from_raw_parts(self::functions().add(5), 2)
-                .contains(&(*self::commands().add(index as usize)).function)
-    }
+    index >= 0
+        && self::functions()[5..7]
+            .contains(&super::ex_docmd_retired::CMDNAMES.0[index as usize].function)
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_after_range(e: *mut c_void) -> *mut u8 {
+    // SAFETY: `e` is a valid `Exarg*` with a NUL-terminated `cmd` string.
     unsafe {
         let eap = e.cast::<super::ranges::Exarg>();
         let saved = (*eap).cmd;
@@ -328,7 +318,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
                 index,
             )
         } else {
-            (*self::commands().add(index as usize)).name
+            super::ex_docmd_retired::CMDNAMES.0[index as usize].name
         };
         (*result).data.string = reovim_xstrdup(name);
     }
@@ -336,12 +326,11 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_get_name(_context: *mut c_void, index: i32) -> *mut u8 {
-    unsafe {
-        if index >= self::count() {
-            reovim_expand_user_command_name(index)
-        } else {
-            (*self::commands().add(index as usize)).name
-        }
+    if index >= self::count() {
+        // SAFETY: Caller supplies a valid user-command index on the editor main thread.
+        unsafe { reovim_expand_user_command_name(index) }
+    } else {
+        super::ex_docmd_retired::CMDNAMES.0[index as usize].name
     }
 }
 

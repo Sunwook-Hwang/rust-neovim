@@ -58,6 +58,7 @@ pub unsafe fn reovim_do_cmdline(
     cookie: *mut c_void,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller satisfies `reovim_do_cmdline` invariants; main-thread globals are live.
     unsafe {
         let mut copy: *mut u8 = ptr::null_mut();
         let mut used_getter = false;

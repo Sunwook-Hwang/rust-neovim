@@ -51,8 +51,7 @@ fn findpat_action(command: &[u8]) -> i32 {
 }
 
 fn name(e: &Exarg) -> *mut u8 {
-    // SAFETY: `e.cmdidx` indexes the static Ex command table.
-    unsafe { (*super::lookup::commands().add(e.cmdidx as usize)).name }
+    super::ex_docmd_retired::CMDNAMES.0[e.cmdidx as usize].name
 }
 pub(crate) extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.

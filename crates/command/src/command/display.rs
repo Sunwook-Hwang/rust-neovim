@@ -194,6 +194,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg) {
 /// # Safety
 /// Current window is reacquired after cursor/topline callbacks.
 pub unsafe extern "C" fn reovim_update_topline_cursor() {
+    // SAFETY: Main-thread `curwin` is live across cursor and topline callbacks.
     unsafe {
         self::check_cursor(window());
         super::ex_docmd_retired::update_topline(window());

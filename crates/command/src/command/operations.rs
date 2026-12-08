@@ -249,9 +249,11 @@ pub(crate) extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
         reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }
-fn put(e: &mut Exarg, indent: bool) {
-    // SAFETY: `curwin` and cursor state are live on the editor main thread; `do_put` does not alias `e`.
+fn put(e: *mut Exarg, indent: bool) {
+    // SAFETY: `e` is a valid main-thread `Exarg*`, `curwin` and cursor state are live,
+    // and `do_put` does not alias `e`.
     unsafe {
+        let e = &mut *e;
         if e.line2 == 0 {
             e.line2 = 1;
             e.forceit = 1;
@@ -268,16 +270,10 @@ fn put(e: &mut Exarg, indent: bool) {
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_put(e: *mut Exarg) {
-    // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
-    unsafe {
-        put(&mut *e, false);
-    }
+    put(e, false);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg) {
-    // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
-    unsafe {
-        put(&mut *e, true);
-    }
+    put(e, true);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_join(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
