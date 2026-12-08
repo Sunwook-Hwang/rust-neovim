@@ -320,6 +320,9 @@ pub(crate) unsafe extern "C-unwind" fn luv_translate_sys_error(l: *mut State) ->
     unsafe {
         let sys_err = luajit::luaL_checkinteger(l, 1) as c_int;
         let code = libuv::uv_translate_sys_error(sys_err);
+        if code == 0 {
+            return 0;
+        }
         let name_ptr = libuv::uv_err_name(code);
         let desc_ptr = libuv::uv_strerror(code);
         let name = if name_ptr.is_null() {

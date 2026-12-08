@@ -117,14 +117,14 @@ pub(super) fn luv_cwd(s: LuvStack) -> i32 {
 pub(super) fn luv_chdir(s: LuvStack) -> i32 {
     let slice = s.check_lstring(1);
     let Ok(cpath) = CString::new(slice) else {
-        return s.push_uv_error(-libc::EINVAL, Some(slice));
+        return s.push_uv_error(-libc::EINVAL, None);
     };
     match os::chdir(&cpath) {
         Ok(()) => {
             s.push_bool(true);
             1
         }
-        Err(err) => s.push_uv_err(err, Some(slice)),
+        Err(err) => s.push_uv_err(err, None),
     }
 }
 

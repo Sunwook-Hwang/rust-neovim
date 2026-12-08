@@ -176,7 +176,7 @@ fn luv_tcp_nodelay(s: LuvStack) -> i32 {
 fn luv_tcp_keepalive(s: LuvStack) -> i32 {
     s.check_type(2, 1); // LUA_TBOOLEAN
     let enable = i32::from(s.to_bool(2));
-    let delay = if enable != 0 && s.get_top() >= 3 && s.type_at(3) > 0 {
+    let delay = if enable != 0 {
         s.check_integer(3) as u32
     } else {
         0
