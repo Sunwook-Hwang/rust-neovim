@@ -4,6 +4,7 @@ use super::{Highlighted, MessageData};
 use crate::script::api_object::{ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
 use core::ptr;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
 use reovim_base::SyncCell;
 
 // Exact compile-time constants verified against Neovim C headers.
@@ -77,32 +78,32 @@ const K_OBJECT_TYPE_INTEGER: i32 = 2;
 const PROGRESS_TARGET_CMD: i32 = 0x01;
 
 // File-static state previously defined in `message.c`.
-static MSG_FLAGS: SyncCell<i32> =
-    SyncCell::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
-static MSG_WAIT: SyncCell<i32> = SyncCell::new(0);
-static PROGRESS_MSG_TARGET: SyncCell<i32> = SyncCell::new(PROGRESS_TARGET_CMD);
+static MSG_FLAGS: AtomicI32 =
+    AtomicI32::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
+static MSG_WAIT: AtomicI32 = AtomicI32::new(0);
+static PROGRESS_MSG_TARGET: AtomicI32 = AtomicI32::new(PROGRESS_TARGET_CMD);
 static VERBOSE_FD: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static VERBOSE_DID_OPEN: SyncCell<bool> = SyncCell::new(false);
-static KEEP_MSG_MORE: SyncCell<bool> = SyncCell::new(false);
+static VERBOSE_DID_OPEN: AtomicBool = AtomicBool::new(false);
+static KEEP_MSG_MORE: AtomicBool = AtomicBool::new(false);
 static MSG_EXT_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
 static MSG_EXT_TRIGGER: SyncCell<*const u8> = SyncCell::new(ptr::null());
 static MSG_EXT_ID: SyncCell<ApiObject> = SyncCell::new(ApiObject {
     kind: K_OBJECT_TYPE_INTEGER,
     data: ApiData { integer: 1 },
 });
-static MSG_EXT_HISTORY: SyncCell<bool> = SyncCell::new(false);
-static MSG_EXT_APPEND: SyncCell<bool> = SyncCell::new(false);
-static MSG_GRID_POS_AT_FLUSH: SyncCell<i32> = SyncCell::new(0);
-static MSG_ID_NEXT: SyncCell<i64> = SyncCell::new(1);
-static IS_MULTIHL: SyncCell<i32> = SyncCell::new(0);
+static MSG_EXT_HISTORY: AtomicBool = AtomicBool::new(false);
+static MSG_EXT_APPEND: AtomicBool = AtomicBool::new(false);
+static MSG_GRID_POS_AT_FLUSH: AtomicI32 = AtomicI32::new(0);
+static MSG_ID_NEXT: AtomicI64 = AtomicI64::new(1);
+static IS_MULTIHL: AtomicI32 = AtomicI32::new(0);
 static PRE_VERBOSE_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
 static VERBOSE_KIND_PTR: SyncCell<*const u8> = SyncCell::new(c"verbose".as_ptr().cast());
-static REDIR_COL: SyncCell<i32> = SyncCell::new(0);
+static REDIR_COL: AtomicI32 = AtomicI32::new(0);
 static MESSAGE_SPECIAL_BUFFER: SyncCell<[u8; 7]> = SyncCell::new([0; 7]);
-static MESSAGE_SHOWMODE_CLEAR: SyncCell<bool> = SyncCell::new(false);
-static MESSAGE_MORE_ENTERED: SyncCell<bool> = SyncCell::new(false);
-static MESSAGE_KEEP_ENTERED: SyncCell<i32> = SyncCell::new(0);
-static MESSAGE_SOURCE_RECURSIVE: SyncCell<bool> = SyncCell::new(false);
+static MESSAGE_SHOWMODE_CLEAR: AtomicBool = AtomicBool::new(false);
+static MESSAGE_MORE_ENTERED: AtomicBool = AtomicBool::new(false);
+static MESSAGE_KEEP_ENTERED: AtomicI32 = AtomicI32::new(0);
+static MESSAGE_SOURCE_RECURSIVE: AtomicBool = AtomicBool::new(false);
 static MESSAGE_ERROR_BUFFER: SyncCell<[u8; IOSIZE]> = SyncCell::new([0; IOSIZE]);
 static MESSAGE_MULTILINE_BUFFER: SyncCell<[u8; 8192]> = SyncCell::new([0; 8192]);
 
@@ -281,12 +282,12 @@ pub mod host_fns {
         super::MSG_EXT_KIND.get()
     }
     #[inline(always)]
-    pub(crate) fn append() -> *mut bool {
-        super::MSG_EXT_APPEND.get()
+    pub(crate) fn append() -> &'static AtomicBool {
+        &super::MSG_EXT_APPEND
     }
     #[inline(always)]
-    pub(crate) fn history_added() -> *mut bool {
-        super::MSG_EXT_HISTORY.get()
+    pub(crate) fn history_added() -> &'static AtomicBool {
+        &super::MSG_EXT_HISTORY
     }
     #[inline(always)]
     pub(crate) fn special_buffer() -> *mut u8 {
@@ -301,8 +302,8 @@ pub mod host_fns {
         super::MSG_EXT_TRIGGER.get()
     }
     #[inline(always)]
-    pub(crate) fn redirection_column() -> *mut i32 {
-        super::REDIR_COL.get()
+    pub(crate) fn redirection_column() -> &'static AtomicI32 {
+        &super::REDIR_COL
     }
     #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {
@@ -383,12 +384,12 @@ pub mod host_fns {
         super::MSG_EXT_ID.get()
     }
     #[inline(always)]
-    pub(crate) fn next_id() -> *mut i64 {
-        super::MSG_ID_NEXT.get()
+    pub(crate) fn next_id() -> &'static AtomicI64 {
+        &super::MSG_ID_NEXT
     }
     #[inline(always)]
-    pub(crate) fn showmode_clear() -> *mut bool {
-        super::MESSAGE_SHOWMODE_CLEAR.get()
+    pub(crate) fn showmode_clear() -> &'static AtomicBool {
+        &super::MESSAGE_SHOWMODE_CLEAR
     }
     #[inline(always)]
     pub fn scrolled() -> *mut i32 {
@@ -423,8 +424,8 @@ pub mod host_fns {
         super::VERBOSE_FD.get()
     }
     #[inline(always)]
-    pub(crate) fn verbose_opened() -> *mut bool {
-        super::VERBOSE_DID_OPEN.get()
+    pub(crate) fn verbose_opened() -> &'static AtomicBool {
+        &super::VERBOSE_DID_OPEN
     }
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut crate::value::Callback {
@@ -459,8 +460,8 @@ pub mod host_fns {
         super::msg_grid_pos.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn position_flushed() -> *mut i32 {
-        super::MSG_GRID_POS_AT_FLUSH.get()
+    pub(crate) fn position_flushed() -> &'static AtomicI32 {
+        &super::MSG_GRID_POS_AT_FLUSH
     }
     #[inline(always)]
     pub fn rows() -> *const i32 {
@@ -500,8 +501,8 @@ pub mod host_fns {
         super::keep_msg.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn kept_more() -> *mut bool {
-        super::KEEP_MSG_MORE.get()
+    pub(crate) fn kept_more() -> &'static AtomicBool {
+        &super::KEEP_MSG_MORE
     }
     #[inline(always)]
     pub(crate) unsafe fn set_mouse() {
@@ -512,8 +513,8 @@ pub mod host_fns {
         }
     }
     #[inline(always)]
-    pub(crate) fn pager_entered() -> *mut bool {
-        super::MESSAGE_MORE_ENTERED.get()
+    pub(crate) fn pager_entered() -> &'static AtomicBool {
+        &super::MESSAGE_MORE_ENTERED
     }
     #[inline(always)]
     pub(crate) fn resize_events() -> *const *mut c_void {
@@ -544,20 +545,20 @@ pub mod host_fns {
         MODE_CMDLINE
     }
     #[inline(always)]
-    pub(crate) fn multihl() -> *mut i32 {
-        super::IS_MULTIHL.get()
+    pub(crate) fn multihl() -> &'static AtomicI32 {
+        &super::IS_MULTIHL
     }
     #[inline(always)]
-    pub(crate) fn message_entered() -> *mut i32 {
-        super::MESSAGE_KEEP_ENTERED.get()
+    pub(crate) fn message_entered() -> &'static AtomicI32 {
+        &super::MESSAGE_KEEP_ENTERED
     }
     #[inline(always)]
-    pub(crate) fn message_flags() -> *mut i32 {
-        super::MSG_FLAGS.get()
+    pub(crate) fn message_flags() -> &'static AtomicI32 {
+        &super::MSG_FLAGS
     }
     #[inline(always)]
-    pub(crate) fn message_wait() -> *mut i32 {
-        super::MSG_WAIT.get()
+    pub(crate) fn message_wait() -> &'static AtomicI32 {
+        &super::MSG_WAIT
     }
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 12] {
@@ -568,8 +569,8 @@ pub mod host_fns {
         super::exestack.get().cast_const()
     }
     #[inline(always)]
-    pub(crate) fn source_recursive() -> *mut bool {
-        super::MESSAGE_SOURCE_RECURSIVE.get()
+    pub(crate) fn source_recursive() -> &'static AtomicBool {
+        &super::MESSAGE_SOURCE_RECURSIVE
     }
     #[inline(always)]
     pub(crate) fn debug_option() -> *const *const u8 {
@@ -623,8 +624,8 @@ pub mod host_fns {
         }
     }
     #[inline(always)]
-    pub(crate) fn progress_target() -> *mut i32 {
-        super::PROGRESS_MSG_TARGET.get()
+    pub(crate) fn progress_target() -> &'static AtomicI32 {
+        &super::PROGRESS_MSG_TARGET
     }
     #[inline(always)]
     pub(crate) fn messages_option() -> *const *mut u8 {
@@ -723,7 +724,9 @@ msg_wrap!(msg_grid_validate, reovim_msg_grid_validate, () -> ());
 msg_wrap!(msg_hist_clear, reovim_msg_hist_clear, (keep: i32) -> ());
 msg_wrap!(msg_hist_clear_temp, reovim_msg_hist_clear_temp, () -> ());
 msg_wrap!(msg_home_replace, reovim_msg_home_replace, (name: *const u8) -> ());
-msg_wrap!(msg_id_exists, reovim_msg_id_exists, (id: i64) -> bool);
+pub extern "C" fn msg_id_exists(id: i64) -> bool {
+    super::reovim_msg_id_exists(id)
+}
 msg_wrap!(msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool);
 msg_wrap!(msg_line_flush, reovim_msg_line_flush, () -> ());
 msg_wrap!(msg_make, reovim_msg_make, (text: *const u8) -> ());
