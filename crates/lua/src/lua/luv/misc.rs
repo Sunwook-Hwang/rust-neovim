@@ -199,7 +199,13 @@ pub(super) fn luv_getgid(s: LuvStack) -> i32 {
 pub(super) fn luv_os_getenv(s: LuvStack) -> i32 {
     let name_bytes = s.check_lstring(1);
     if s.type_at(2) > 0 {
-        let _ = s.check_integer(2);
+        let requested = s.check_integer(2);
+        if requested < 0 {
+            s.raise_error("Failed to allocate env buffer");
+        }
+        if requested == 0 {
+            return s.push_uv_error(-libc::EINVAL, None);
+        }
     }
     let Ok(cname) = CString::new(name_bytes) else {
         return s.push_uv_error(-libc::EINVAL, None);

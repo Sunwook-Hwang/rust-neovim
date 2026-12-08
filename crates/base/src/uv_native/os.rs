@@ -862,8 +862,11 @@ pub unsafe fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i
     if name.is_null() || buf.is_null() || size.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller guarantees `name` is NUL-terminated.
+    // SAFETY: Caller guarantees `name` is NUL-terminated and `size` is valid.
     unsafe {
+        if *size == 0 {
+            return -EINVAL;
+        }
         let val = getenv(name.cast());
         if val.is_null() {
             return -ENOENT;
@@ -1141,32 +1144,14 @@ pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
     }
 }
 
-fn process_title_store() -> &'static Mutex<String> {
-    static TITLE: OnceLock<Mutex<String>> = OnceLock::new();
-    TITLE.get_or_init(|| {
-        let initial = std::env::args().next().unwrap_or_default();
-        Mutex::new(initial)
-    })
-}
-
 /// # Safety
 /// `buf` must be writable for `size` bytes.
 pub unsafe fn uv_get_process_title(buf: *mut c_char, size: usize) -> i32 {
     if buf.is_null() || size == 0 {
         return -EINVAL;
     }
-    let title = process_title_store()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let bytes = title.as_bytes();
-    if bytes.len() + 1 > size {
-        return -ENOBUFS;
-    }
-    // SAFETY: `buf` is writable for `size >= bytes.len() + 1`.
-    let dst = unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), size) };
-    dst[..bytes.len()].copy_from_slice(bytes);
-    dst[bytes.len()] = 0;
-    0
+    // Match libuv 1.52.1 when `uv_setup_args` was never called (Neovim never calls it).
+    -ENOBUFS
 }
 
 /// # Safety
@@ -1175,15 +1160,8 @@ pub unsafe fn uv_set_process_title(title: *const c_char) -> i32 {
     if title.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller supplies a NUL-terminated C string.
-    let s = unsafe { CStr::from_ptr(title) }
-        .to_string_lossy()
-        .into_owned();
-    let mut guard = process_title_store()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *guard = s;
-    0
+    // Match libuv 1.52.1 when `uv_setup_args` was never called (Neovim never calls it).
+    -ENOBUFS
 }
 
 /// # Safety
