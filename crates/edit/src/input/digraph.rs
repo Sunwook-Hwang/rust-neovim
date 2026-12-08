@@ -532,31 +532,26 @@ fn format_digraph_codepoint(code: i32) -> [u8; 30] {
     buffer
 }
 
+fn find_digraph_header(
+    previous: i32,
+    code: i32,
+    table: &[retired::HeaderEntry],
+) -> Option<&'static CStr> {
+    table.windows(2).find_map(|w| {
+        let text = w[0].text?;
+        (previous < w[0].start && code >= w[0].start && code < w[1].start).then_some(text)
+    })
+}
+
 fn print(entry: &Digraph, previous: Option<&mut i32>) {
     if entry.result == 0 {
         return;
     }
     if let Some(previous) = previous {
-        // SAFETY: `retired::header_table` is a null-terminated static `[Header; 27]` array of static C strings.
-        let matched = unsafe {
-            let mut section = (&raw const retired::header_table).cast::<Header>();
-            let mut found = None;
-            while !(*section).text.is_null() {
-                if *previous < (*section).start
-                    && entry.result >= (*section).start
-                    && entry.result < (*section.add(1)).start
-                {
-                    found = Some(retired::reovim_digraph_translate(CStr::from_ptr(
-                        (*section).text.cast(),
-                    )));
-                    break;
-                }
-                section = section.add(1);
-            }
-            found
-        };
-        if let Some(title) = matched {
-            header(title);
+        if let Some(raw_title) =
+            find_digraph_header(*previous, entry.result, &retired::HEADER_TABLE)
+        {
+            header(retired::reovim_digraph_translate(raw_title));
         }
         *previous = entry.result;
     }
@@ -847,8 +842,9 @@ pub unsafe fn reovim_f_digraph_setlist(
 
 #[inline]
 fn curbuf_ref() -> BufferRef {
-    // SAFETY: Main-thread editor runtime; `curbuf` is initialized and non-null.
-    unsafe { BufferRef::from_raw_unchecked(*retired::curbuf_ptr()) }
+    crate::value::window::host::curbuf_live()
+        .expect("curbuf is live")
+        .raw()
 }
 
 fn copy_parts_slice(out: &mut [u8], parts: &[&[u8]]) {
@@ -1388,5 +1384,18 @@ mod tests {
             result: 0x00e6,
         };
         assert_eq!(&format_digraph_pair(&d), b"ae \0");
+
+        assert_eq!(
+            super::find_digraph_header(0, 0x00a1, &super::retired::HEADER_TABLE),
+            Some(c"Latin supplement")
+        );
+        assert_eq!(
+            super::find_digraph_header(0x00a1, 0x00a2, &super::retired::HEADER_TABLE),
+            None
+        );
+        assert_eq!(
+            super::find_digraph_header(0x00ff, 0x0391, &super::retired::HEADER_TABLE),
+            Some(c"Greek and Coptic")
+        );
     }
 }

@@ -112,21 +112,22 @@ const DG_START_KATAKANA: i32 = 0x30a1;
 const DG_START_BOPOMOFO: i32 = 0x3105;
 const DG_START_OTHER3: i32 = 0x3220;
 
-/// `header_table[]`; its texts are only read.
-#[repr(transparent)]
-pub(super) struct Headers([Header; 27]);
-// SAFETY: all pointers point to static byte literals.
-unsafe impl Sync for Headers {}
+/// `header_table[]`; safe typed entries replacing raw `*const u8` + `unsafe impl Sync`.
+#[derive(Clone, Copy)]
+pub(super) struct HeaderEntry {
+    pub(super) start: i32,
+    pub(super) text: Option<&'static core::ffi::CStr>,
+}
 
 macro_rules! headers {
     ($($start:ident $text:literal,)*) => {
-        Headers([
-            $(Header { start: $start, text: $text.as_ptr().cast() },)*
-            Header { start: 0x0010_ffff, text: ptr::null() },
-        ])
+        [
+            $(HeaderEntry { start: $start, text: Some($text) },)*
+            HeaderEntry { start: 0x0010_ffff, text: None },
+        ]
     };
 }
-pub(super) static header_table: Headers = headers! {
+pub(super) static HEADER_TABLE: [HeaderEntry; 27] = headers! {
     DG_START_LATIN c"Latin supplement",
     DG_START_GREEK c"Greek and Coptic",
     DG_START_CYRILLIC c"Cyrillic",
