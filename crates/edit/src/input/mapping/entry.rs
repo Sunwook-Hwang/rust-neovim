@@ -2,7 +2,8 @@
 use super::*;
 /// # Safety
 /// Strings and mapping state remain live through keycode expansion and table insertion.
-pub unsafe extern "C" fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
+pub unsafe fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
+    // SAFETY: Caller passes valid NUL-terminated `lhs`/`rhs` strings and editor globals are live.
     unsafe {
         let mut args = MapArguments {
             lua_reference: -2,
@@ -25,12 +26,13 @@ pub unsafe extern "C" fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i3
 }
 /// # Safety
 /// Command/argument strings obey Native map syntax and the current buffer is live.
-pub unsafe extern "C" fn reovim_mapping_clear(
+pub unsafe fn reovim_mapping_clear(
     mut command: *mut u8,
     argument: *mut u8,
     force: i32,
     abbreviation: i32,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `command`/`argument` strings; `curbuf` is live.
     unsafe {
         let local = CStr::from_ptr(argument.cast()).to_bytes() == b"<buffer>";
         if !local && *argument != 0 {
@@ -48,7 +50,8 @@ pub unsafe extern "C" fn reovim_mapping_clear(
 }
 /// # Safety
 /// Ex command fields and secure state are initialized and Native UI callbacks remain live.
-pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c_void) {
+pub unsafe fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c_void) {
+    // SAFETY: Caller passes a valid `exarg_T` pointer on the editor thread.
     unsafe {
         if kind == 0 {
             reovim_do_exmap(command, 1);

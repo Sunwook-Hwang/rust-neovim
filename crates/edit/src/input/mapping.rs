@@ -244,7 +244,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value as dict_to_value;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer as find_buffer;
     #[inline]
-    pub(crate) unsafe fn set_script(channel: u64) -> MappingScriptContext {
+    pub(crate) fn set_script(channel: u64) -> MappingScriptContext {
+        // SAFETY: Single-threaded editor runtime; `api_set_sctx` returns a layout-compatible `sctx_T`.
         unsafe {
             core::mem::transmute(
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx(channel),
@@ -253,21 +254,22 @@ pub(crate) mod host {
     }
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error as api_error;
     #[inline]
-    pub(crate) unsafe fn clear_lua(reference: *mut i32) {
-        unsafe {
-            if *reference != -2 {
-                free_lua(*reference);
-                *reference = -2;
-            }
+    pub(crate) fn clear_lua(reference: &mut i32) {
+        if *reference != -2 {
+            // SAFETY: Single-threaded editor runtime; `*reference` is a live Lua ref.
+            unsafe { free_lua(*reference) };
+            *reference = -2;
         }
     }
 
     #[inline]
     pub(crate) unsafe fn word_character(text: *const u8) -> bool {
+        // SAFETY: Caller passes a valid UTF-8 pointer; `curbuf` is live on the editor thread.
         unsafe { crate::value::expression::text::reovim_vim_iswordp_buf(text, *current_buffer()) }
     }
     #[inline]
-    pub(crate) unsafe fn last_set(context: MappingScriptContext) {
+    pub(crate) fn last_set(context: MappingScriptContext) {
+        // SAFETY: Single-threaded editor runtime; `MappingScriptContext` matches `ScriptContext` layout.
         unsafe {
             crate::value::expression::evaluator::message::reovim_message_last_set(
                 evaluation_messages(),
@@ -280,7 +282,8 @@ pub(crate) mod host {
     }
     pub(crate) use crate::ex_session::reovim_put_eol as put_end_of_line;
     #[inline]
-    pub(crate) unsafe fn missing_mapping(abbreviation: bool) {
+    pub(crate) fn missing_mapping(abbreviation: bool) {
+        // SAFETY: Single-threaded editor runtime; static NUL-terminated message strings are live.
         unsafe {
             crate::message::reovim_msg(
                 translate(
@@ -427,8 +430,11 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(crate) unsafe fn lua_script(context: *mut MappingScriptContext) {
-        unsafe { crate::upcalls::reovim_lua_set_sctx(context.cast()) }
+    pub(crate) fn lua_script(context: &mut MappingScriptContext) {
+        // SAFETY: Single-threaded editor runtime; `context` is a valid mutable `MappingScriptContext`.
+        unsafe {
+            crate::upcalls::reovim_lua_set_sctx((context as *mut MappingScriptContext).cast())
+        }
     }
     #[inline]
     pub(crate) unsafe fn lua_description(reference: i32, arena: *mut c_void) -> *mut u8 {
@@ -438,10 +444,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls::reovim_lua_copy_ref as retain_lua;
     pub(crate) use crate::upcalls::reovim_lua_free_ref as free_lua;
     #[inline]
-    pub(crate) unsafe fn call_lua(
-        reference: i32,
-        error: *mut crate::decoration::ApiError,
-    ) -> ApiObject {
+    pub(crate) fn call_lua(reference: i32, error: &mut crate::decoration::ApiError) -> ApiObject {
+        // SAFETY: Single-threaded editor runtime; `error` is a valid mutable `ApiError`.
         unsafe {
             crate::upcalls::reovim_lua_call_ref(
                 reference,
@@ -483,11 +487,18 @@ pub(crate) mod host {
 }
 
 macro_rules! export {
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    (@emit [$($uns:tt)*] $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Native mapping tables and arguments satisfy the original mapping contract.
         #[allow(non_snake_case, clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg:$typ),*) -> $ret {
+        pub $($uns)* fn $name($($arg:$typ),*) -> $ret {
+            // SAFETY: Caller / single-threaded editor runtime upholds the mapping contract.
             unsafe { $body }
         }
     };
@@ -696,7 +707,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                                         if !(*entry).alternate.is_null() {
                                             (*(*entry).alternate).alternate=ptr::null_mut();(*entry).alternate=ptr::null_mut();
                                         } else {
-                                            host::clear_lua(ptr::addr_of_mut!((*entry).lua_reference));
+                                            host::clear_lua(&mut (*entry).lua_reference);
                                             crate::input::free((*entry).text.cast());
                                             crate::input::free((*entry).original.cast());
                                             crate::input::free((*entry).description.cast());
@@ -709,7 +720,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                                         (*entry).replace_keycodes=(*args).replace_keycodes;
                                         (*entry).script= *host::current_script();
                                         (*entry).script.line=(*entry).script.line.wrapping_add(retired::reovim_mapping_source_line());
-                                        host::lua_script(ptr::addr_of_mut!((*entry).script));
+                                        host::lua_script(&mut (*entry).script);
                                         (*entry).description=(*args).description;
                                         *result_slot=entry;did_it=true;
                                     }
@@ -839,7 +850,7 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
     } else {
         (*entry).script= *host::current_script();
         (*entry).script.line=(*entry).script.line.wrapping_add(retired::reovim_mapping_source_line());
-        host::lua_script(ptr::addr_of_mut!((*entry).script));
+        host::lua_script(&mut (*entry).script);
     }
     (*entry).description=(*args).description;
     let link=if abbreviation {abbreviations} else {maps.add(hash(mode,*(*entry).keys as i32))};
@@ -1051,7 +1062,7 @@ unsafe fn free(link: *mut *mut MapBlock) {
         if !(*entry).alternate.is_null() {
             (*(*entry).alternate).alternate = ptr::null_mut();
         } else {
-            host::clear_lua(ptr::addr_of_mut!((*entry).lua_reference));
+            host::clear_lua(&mut (*entry).lua_reference);
             crate::input::free((*entry).text.cast());
             crate::input::free((*entry).original.cast());
             crate::input::free((*entry).description.cast());
@@ -1061,8 +1072,8 @@ unsafe fn free(link: *mut *mut MapBlock) {
     }
 }
 export!(reovim_mapblock_free,(link:*mut *mut MapBlock)->(),h,{free(link);});
-export!(reovim_get_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*host::global_maps().add(hash(mode,first))});
-export!(reovim_get_buf_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*head(*host::current_buffer(),true,false,hash(mode,first))});
+export!(safe reovim_get_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*host::global_maps().add(hash(mode,first))});
+export!(safe reovim_get_buf_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*head(*host::current_buffer(),true,false,hash(mode,first))});
 export!(reovim_map_mode_to_chars,(mode:i32,buffer:*mut u8)->(),_h,{
     let mut length=0;
     let mut push=|byte:u8| { *buffer.add(length)=byte;length+=1; };
@@ -1204,17 +1215,15 @@ export!(reovim_check_map,(keys:*const u8,mode:i32,exact:bool,ignore_modifier:boo
     }
     ptr::null_mut()
 });
-/// # Safety
-/// Updates the main-thread multi-byte `'langmap'` table; retains the C ABI entry point.
-pub unsafe fn reovim_langmap_set_entry(from: i32, to: i32) {
+/// Updates the main-thread multi-byte `'langmap'` table.
+pub fn reovim_langmap_set_entry(from: i32, to: i32) {
     LANGMAP_TABLE.with(|t| t.borrow_mut().set_entry(from, to));
 }
-/// # Safety
-/// Queries the main-thread multi-byte `'langmap'` table; retains the C ABI entry point.
-pub unsafe fn reovim_langmap_adjust_mb(character: i32) -> i32 {
+/// Queries the main-thread multi-byte `'langmap'` table.
+pub fn reovim_langmap_adjust_mb(character: i32) -> i32 {
     LANGMAP_TABLE.with(|t| t.borrow().adjust_mb(character))
 }
-export!(reovim_langmap_init,()->(),h,{
+export!(safe reovim_langmap_init,()->(),h,{
     for index in 0..256 { *host::language_characters().add(index)=index as u8; }
     LANGMAP_TABLE.with(|t| t.borrow_mut().clear());
 });

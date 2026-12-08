@@ -68,8 +68,8 @@ const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 
 /// `static linenr_T reovim_mapping_source_line(void) { return SOURCING_LNUM; }`
-pub(super) unsafe fn reovim_mapping_source_line() -> i32 {
-    // SAFETY: Caller ensures `exestack` is non-empty when querying `SOURCING_LNUM`.
+pub(super) fn reovim_mapping_source_line() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `exestack` is non-empty when querying `SOURCING_LNUM`.
     unsafe {
         let stack = crate::runtime::retired::exestack.get().cast_const();
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
@@ -176,18 +176,30 @@ pub(crate) mod host_retired {
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
+    (safe $name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty; $($rest:tt)*) => {
+        entry!(@emit [] $name => $kernel($($arg: $ty),*) -> $ret, super::$kernel($($arg),*));
+        entry!($($rest)*);
+    };
+    ($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty; $($rest:tt)*) => {
+        entry!(@emit [unsafe] $name => $kernel($($arg: $ty),*) -> $ret, {
+            // SAFETY: Caller upholds the C entry-point contract of the retired `mapping.c`.
+            unsafe { super::$kernel($($arg),*) }
+        });
+        entry!($($rest)*);
+    };
+    () => {};
+    (@emit [$($uns:tt)*] $name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$kernel($($arg),*) }
+        pub $($uns)* extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
         }
-    )*};
+    };
 }
 entry! {
-    get_maphash_list => reovim_get_maphash_list(state: i32, c: i32) -> *mut MapBlock;
-    get_buf_maphash_list => reovim_get_buf_maphash_list(state: i32, c: i32) -> *mut MapBlock;
+    safe get_maphash_list => reovim_get_maphash_list(state: i32, c: i32) -> *mut MapBlock;
+    safe get_buf_maphash_list => reovim_get_buf_maphash_list(state: i32, c: i32) -> *mut MapBlock;
     map_mode_to_chars => reovim_map_mode_to_chars(mode: i32, buf: *mut u8) -> ();
     do_map => reovim_do_map(maptype: i32, arg: *mut u8, mode: i32, is_abbrev: bool) -> i32;
     map_clear_mode => reovim_map_clear_mode(buf: *mut c_void, mode: i32, local: bool,
@@ -214,8 +226,8 @@ entry! {
         fptr: HistoryFunctionData) -> ();
     f_mapcheck => reovim_f_mapcheck(argvars: *mut Value, rettv: *mut Value,
         fptr: HistoryFunctionData) -> ();
-    langmap_adjust_mb => reovim_langmap_adjust_mb(c: i32) -> i32;
-    langmap_init => reovim_langmap_init() -> ();
+    safe langmap_adjust_mb => reovim_langmap_adjust_mb(c: i32) -> i32;
+    safe langmap_init => reovim_langmap_init() -> ();
     did_set_langmap => reovim_did_set_langmap(args: *mut OptionSet) -> *const u8;
     modify_keymap => reovim_modify_keymap(channel_id: u64, buffer: i32, is_unmap: bool,
         mode: ApiString, lhs: ApiString, rhs: ApiString, opts: *mut super::KeymapOptions,
