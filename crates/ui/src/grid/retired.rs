@@ -20,11 +20,7 @@ use reovim_base::SyncCell;
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
 
-/// `DEFAULT_GRID_HANDLE`.
-const DEFAULT_GRID_HANDLE: i32 = 1;
-
 // File-scope state of the retired file.
-pub(crate) static linebuf_size: SyncCell<usize> = SyncCell::new(0);
 static glyph_cache: SyncCell<Set> = SyncCell::new(Set {
     hash: MapHash {
         buckets: 0,
@@ -37,17 +33,6 @@ static glyph_cache: SyncCell<Set> = SyncCell::new(Set {
     },
     keys: ptr::null_mut(),
 });
-pub(crate) static grid_line_grid: SyncCell<*mut Grid> = SyncCell::new(ptr::null_mut());
-pub(crate) static grid_line_row: SyncCell<i32> = SyncCell::new(-1);
-pub(crate) static grid_line_coloff: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static grid_line_maxcol: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static grid_line_first: SyncCell<i32> = SyncCell::new(i32::MAX);
-pub(crate) static grid_line_last: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static grid_line_clear_to: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static grid_line_bg_attr: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static grid_line_clear_attr: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static grid_line_flags: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static reovim_grid_last_handle: SyncCell<i32> = SyncCell::new(DEFAULT_GRID_HANDLE);
 
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32 {

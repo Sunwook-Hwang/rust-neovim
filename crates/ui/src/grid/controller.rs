@@ -1,8 +1,9 @@
 //! Grid storage and buffered row controllers borrow Native-owned allocations.
 use crate::compositor::Grid;
 pub use crate::value::abi_types::GridView as View;
-use core::{ffi::c_void, ptr};
+use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_state::typed_refs::{WindowRef, win as win_fields};
+const DEFAULT_GRID_HANDLE: i32 = 1;
 const RDB_INVALID: u32 = 4;
 const RDB_NODELTA: u32 = 8;
 const SLF_RIGHTLEFT: i32 = 1;
@@ -13,13 +14,139 @@ const CONFIG_OFFSETS: [usize; 10] = [356, 66, 388, 424, 392, 400, 428, 464, 432,
 const LINE_SIZE: usize = 16;
 const BORDER_HL: [i32; 2] = [68, 69];
 
+/// Safe Rust snapshot produced when flushing a buffered grid line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GridLineFlush {
+    grid: *mut Grid,
+    row: i32,
+    coloff: i32,
+    first: i32,
+    last: i32,
+    clear_to: i32,
+    bg_attr: i32,
+    clear_attr: i32,
+    flags: i32,
+}
+
+/// Safe Rust state machine for buffered `grid_line_*` editing, linebuf capacity, and grid handle
+/// allocation — replacing 12 raw `SyncCell` globals in `grid/retired.rs`.
+struct GridLineState {
+    linebuf_size: usize,
+    grid: *mut Grid,
+    row: i32,
+    coloff: i32,
+    maxcol: i32,
+    first: i32,
+    last: i32,
+    clear_to: i32,
+    bg_attr: i32,
+    clear_attr: i32,
+    flags: i32,
+    last_handle: i32,
+}
+
+impl GridLineState {
+    const fn new() -> Self {
+        Self {
+            linebuf_size: 0,
+            grid: ptr::null_mut(),
+            row: -1,
+            coloff: 0,
+            maxcol: 0,
+            first: i32::MAX,
+            last: 0,
+            clear_to: 0,
+            bg_attr: 0,
+            clear_attr: 0,
+            flags: 0,
+            last_handle: DEFAULT_GRID_HANDLE,
+        }
+    }
+
+    fn start(&mut self, grid: *mut Grid, grid_cols: i32, row: i32, col: i32) {
+        assert!(self.grid.is_null());
+        self.row = row;
+        self.grid = grid;
+        self.coloff = col;
+        self.first = self.linebuf_size as i32;
+        self.maxcol = grid_cols.min(grid_cols - col);
+        self.last = 0;
+        self.clear_to = 0;
+        self.bg_attr = 0;
+        self.clear_attr = 0;
+        self.flags = 0;
+        assert!(self.maxcol as usize <= self.linebuf_size);
+    }
+
+    fn record_write(&mut self, start_col: i32, end_col: i32) {
+        self.first = self.first.min(start_col);
+        self.last = self.last.max(end_col);
+    }
+
+    fn clear_end(&mut self, start: i32, end: i32, bg: i32, clear_attr: i32) {
+        if self.first > start {
+            self.first = start;
+            self.last = start;
+        }
+        self.clear_to = end;
+        self.bg_attr = bg;
+        self.clear_attr = clear_attr;
+    }
+
+    fn prepare_mirror(&mut self) -> Option<(i32, i32, i32)> {
+        self.clear_to = self.last.max(self.clear_to);
+        if self.first >= self.clear_to {
+            return None;
+        }
+        Some((self.first, self.last, self.clear_to))
+    }
+
+    fn finish_mirror(&mut self, first: i32, last: i32, clear_to: i32) {
+        self.first = first;
+        self.last = last;
+        self.clear_to = clear_to;
+        self.flags |= SLF_RIGHTLEFT;
+    }
+
+    fn take_flush(&mut self) -> Option<GridLineFlush> {
+        let grid = self.grid;
+        self.grid = ptr::null_mut();
+        self.clear_to = self.last.max(self.clear_to);
+        assert!(self.clear_to <= self.maxcol);
+        if self.first >= self.clear_to {
+            return None;
+        }
+        Some(GridLineFlush {
+            grid,
+            row: self.row,
+            coloff: self.coloff,
+            first: self.first,
+            last: self.last,
+            clear_to: self.clear_to,
+            bg_attr: self.bg_attr,
+            clear_attr: self.clear_attr,
+            flags: self.flags,
+        })
+    }
+
+    fn next_handle(&mut self) -> i32 {
+        self.last_handle += 1;
+        self.last_handle
+    }
+}
+
+std::thread_local! {
+    static GRID_LINE: RefCell<GridLineState> = const { RefCell::new(GridLineState::new()) };
+}
+
+#[inline]
+fn with_grid_line<R>(f: impl FnOnce(&mut GridLineState) -> R) -> R {
+    GRID_LINE.with(|state| f(&mut state.borrow_mut()))
+}
+
 pub struct GridCtl;
 
 impl GridCtl {
-    #[inline(always)]
-    pub(crate) fn size(&self) -> *mut usize {
-        crate::grid::retired::linebuf_size.get()
-    }
     #[inline(always)]
     pub(crate) fn chars(&self) -> *mut *mut u32 {
         crate::startup::globals_retired::linebuf_char.get().cast()
@@ -37,46 +164,6 @@ impl GridCtl {
         crate::startup::globals_retired::linebuf_scratch
             .get()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn grid(&self) -> *mut *mut Grid {
-        crate::grid::retired::grid_line_grid.get()
-    }
-    #[inline(always)]
-    pub(crate) fn row(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_row.get()
-    }
-    #[inline(always)]
-    pub(crate) fn col(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_coloff.get()
-    }
-    #[inline(always)]
-    pub(crate) fn max(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_maxcol.get()
-    }
-    #[inline(always)]
-    pub(crate) fn first(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_first.get()
-    }
-    #[inline(always)]
-    pub(crate) fn last(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_last.get()
-    }
-    #[inline(always)]
-    pub(crate) fn clear(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_clear_to.get()
-    }
-    #[inline(always)]
-    pub(crate) fn bg(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_bg_attr.get()
-    }
-    #[inline(always)]
-    pub(crate) fn clear_attr(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_clear_attr.get()
-    }
-    #[inline(always)]
-    pub(crate) fn flags(&self) -> *mut i32 {
-        crate::grid::retired::grid_line_flags.get()
     }
     #[inline(always)]
     pub(crate) fn debug(&self) -> *const u32 {
@@ -102,10 +189,6 @@ impl GridCtl {
             .get()
             .cast_const()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn last_handle(&self) -> *mut i32 {
-        crate::grid::retired::reovim_grid_last_handle.get()
     }
     #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut Grid {
@@ -445,39 +528,33 @@ pub unsafe extern "C" fn grid_getchar(g: *mut Grid, row: i32, col: i32, attr: *m
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn screengrid_line_start(g: *mut Grid, row: i32, col: i32) {
+    // SAFETY: Caller guarantees `g` is a live `Grid` and line buffers are allocated for `linebuf_size`.
     unsafe {
-        *GridCtl.max() = (*g).cols;
-        assert!((*GridCtl.grid()).is_null());
-        *GridCtl.row() = row;
-        *GridCtl.grid() = g;
-        *GridCtl.col() = col;
-        *GridCtl.first() = *GridCtl.size() as i32;
-        *GridCtl.max() = (*GridCtl.max()).min((*g).cols - *GridCtl.col());
-        *GridCtl.last() = 0;
-        *GridCtl.clear() = 0;
-        *GridCtl.bg() = 0;
-        *GridCtl.clear_attr() = 0;
-        *GridCtl.flags() = 0;
-        assert!(*GridCtl.max() as usize <= *GridCtl.size());
+        let cols = (*g).cols;
+        let linebuf_size = with_grid_line(|s| {
+            s.start(g, cols, row, col);
+            s.linebuf_size
+        });
         if reovim_base::editor_globals::full_screen() && *GridCtl.debug() & RDB_INVALID != 0 {
             assert!(!(*GridCtl.chars()).is_null());
-            ptr::write_bytes(*GridCtl.chars(), 255, *GridCtl.size());
-            ptr::write_bytes(*GridCtl.attrs(), 255, *GridCtl.size());
+            ptr::write_bytes(*GridCtl.chars(), 255, linebuf_size);
+            ptr::write_bytes(*GridCtl.attrs(), 255, linebuf_size);
         }
     }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_getchar(mut col: i32, attr: *mut i32) -> u32 {
+    // SAFETY: Caller guarantees an active `grid_line_start` grid and valid `attr` if non-null.
     unsafe {
-        if col < *GridCtl.max() {
-            col += *GridCtl.col();
-            let g = *GridCtl.grid();
-            let off = *(*g).line_offset.offset(*GridCtl.row() as isize) + col as usize;
+        let (maxcol, coloff, grid, row) = with_grid_line(|s| (s.maxcol, s.coloff, s.grid, s.row));
+        if col < maxcol {
+            col += coloff;
+            let off = *(*grid).line_offset.offset(row as isize) + col as usize;
             if !attr.is_null() {
-                *attr = *(*g).attrs.add(off);
+                *attr = *(*grid).attrs.add(off);
             }
-            *(*g).chars.add(off)
+            *(*grid).chars.add(off)
         } else {
             ascii(b' ')
         }
@@ -486,23 +563,28 @@ pub unsafe extern "C" fn grid_line_getchar(mut col: i32, attr: *mut i32) -> u32 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
+    // SAFETY: Caller guarantees an active `grid_line_start` session and allocated line buffers.
     unsafe {
-        assert!(!(*GridCtl.grid()).is_null());
-        if col >= *GridCtl.max() {
+        let maxcol = with_grid_line(|s| {
+            assert!(!s.grid.is_null());
+            s.maxcol
+        });
+        if col >= maxcol {
             return;
         }
         *(*GridCtl.chars()).offset(col as isize) = sc;
         *(*GridCtl.attrs()).offset(col as isize) = attr;
         *(*GridCtl.vcols()).offset(col as isize) = -1;
-        *GridCtl.first() = (*GridCtl.first()).min(col);
-        *GridCtl.last() = (*GridCtl.last()).max(col + 1);
+        with_grid_line(|s| s.record_write(col, col + 1));
     }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32) -> i32 {
+    // SAFETY: Caller guarantees an active `grid_line_start` session and allocated line buffers.
     unsafe {
-        end = end.min(*GridCtl.max());
+        let maxcol = with_grid_line(|s| s.maxcol);
+        end = end.min(maxcol);
         if start >= end {
             return end;
         }
@@ -510,29 +592,22 @@ pub unsafe extern "C" fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr:
         core::slice::from_raw_parts_mut((*GridCtl.chars()).offset(start as isize), n).fill(sc);
         core::slice::from_raw_parts_mut((*GridCtl.attrs()).offset(start as isize), n).fill(attr);
         ptr::write_bytes((*GridCtl.vcols()).offset(start as isize), 255, n);
-        *GridCtl.first() = (*GridCtl.first()).min(start);
-        *GridCtl.last() = (*GridCtl.last()).max(end);
+        with_grid_line(|s| s.record_write(start, end));
         end
     }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32) {
-    unsafe {
-        if *GridCtl.first() > start {
-            *GridCtl.first() = start;
-            *GridCtl.last() = start;
-        }
-        *GridCtl.clear() = end;
-        *GridCtl.bg() = bg;
-        *GridCtl.clear_attr() = clear;
-    }
+    with_grid_line(|s| s.clear_end(start, end, bg, clear));
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_cursor_goto(col: i32) {
+    // SAFETY: Caller guarantees an active `grid_line_start` grid pointer.
     unsafe {
-        crate::ui::reovim_ui_grid_cursor_goto((**GridCtl.grid()).handle, *GridCtl.row(), col);
+        let (grid, row) = with_grid_line(|s| (s.grid, s.row));
+        crate::ui::reovim_ui_grid_cursor_goto((*grid).handle, row, col);
     }
 }
 /// # Safety
@@ -566,13 +641,12 @@ pub unsafe extern "C" fn linebuf_mirror(
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_mirror(width: i32) {
-    unsafe {
-        *GridCtl.clear() = (*GridCtl.last()).max(*GridCtl.clear());
-        if *GridCtl.first() >= *GridCtl.clear() {
-            return;
+    if let Some((mut first, mut last, mut clear)) = with_grid_line(GridLineState::prepare_mirror) {
+        // SAFETY: Line buffers are allocated for at least `width` entries.
+        unsafe {
+            linebuf_mirror(&mut first, &mut last, &mut clear, width);
         }
-        linebuf_mirror(GridCtl.first(), GridCtl.last(), GridCtl.clear(), width);
-        *GridCtl.flags() |= SLF_RIGHTLEFT;
+        with_grid_line(|s| s.finish_mirror(first, last, clear));
     }
 }
 /// # Safety
@@ -616,7 +690,7 @@ pub unsafe extern "C" fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bo
         }
         grid_free(g);
         ptr::write(g, n);
-        if *GridCtl.size() < cols as usize {
+        if with_grid_line(|s| s.linebuf_size < cols as usize) {
             free(&GridCtl, (*GridCtl.chars()).cast());
             free(&GridCtl, (*GridCtl.attrs()).cast());
             free(&GridCtl, (*GridCtl.vcols()).cast());
@@ -625,7 +699,7 @@ pub unsafe extern "C" fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bo
             *GridCtl.attrs() = malloc(&GridCtl, cols as usize * 4).cast();
             *GridCtl.vcols() = malloc(&GridCtl, cols as usize * 4).cast();
             *GridCtl.scratch() = malloc(&GridCtl, cols as usize * 4);
-            *GridCtl.size() = cols as usize;
+            with_grid_line(|s| s.linebuf_size = cols as usize);
         }
     }
 }
@@ -921,37 +995,35 @@ pub unsafe extern "C" fn grid_put_linebuf(
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_flush() {
-    unsafe {
-        let g = *GridCtl.grid();
-        *GridCtl.grid() = ptr::null_mut();
-        *GridCtl.clear() = (*GridCtl.last()).max(*GridCtl.clear());
-        assert!(*GridCtl.clear() <= *GridCtl.max());
-        if *GridCtl.first() >= *GridCtl.clear() {
-            return;
+    if let Some(flush) = with_grid_line(GridLineState::take_flush) {
+        // SAFETY: `flush` came from an active `screengrid_line_start` session with valid bounds.
+        unsafe {
+            grid_put_linebuf(
+                flush.grid,
+                flush.row,
+                flush.coloff,
+                flush.first,
+                flush.last,
+                flush.clear_to,
+                flush.bg_attr,
+                flush.clear_attr,
+                -1,
+                flush.flags,
+            );
         }
-        grid_put_linebuf(
-            g,
-            *GridCtl.row(),
-            *GridCtl.col(),
-            *GridCtl.first(),
-            *GridCtl.last(),
-            *GridCtl.clear(),
-            *GridCtl.bg(),
-            *GridCtl.clear_attr(),
-            -1,
-            *GridCtl.flags(),
-        );
     }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_flush_if_valid_row() {
+    // SAFETY: Caller guarantees an active `grid_line_start` grid pointer.
     unsafe {
-        if *GridCtl.row() < 0 || *GridCtl.row() >= (**GridCtl.grid()).rows {
+        let (row, grid) = with_grid_line(|s| (s.row, s.grid));
+        if row < 0 || row >= (*grid).rows {
             if *GridCtl.debug() & RDB_INVALID != 0 {
                 abort();
             } else {
-                *GridCtl.grid() = ptr::null_mut();
+                with_grid_line(|s| s.grid = ptr::null_mut());
                 return;
             }
         }
@@ -968,6 +1040,7 @@ pub unsafe extern "C" fn grid_clear(
     mut end_col: i32,
     attr: i32,
 ) {
+    // SAFETY: Caller guarantees `v` is a valid `GridView`.
     unsafe {
         for row in start_row..end_row {
             {
@@ -976,9 +1049,10 @@ pub unsafe extern "C" fn grid_clear(
                 let __g = grid_adjust(v, &mut __row, &mut __col);
                 screengrid_line_start(__g, __row, __col);
             }
-            end_col = end_col.min(*GridCtl.max());
-            if *GridCtl.row() >= (**GridCtl.grid()).rows || start_col >= end_col {
-                *GridCtl.grid() = ptr::null_mut();
+            let (maxcol, cur_row, grid) = with_grid_line(|s| (s.maxcol, s.row, s.grid));
+            end_col = end_col.min(maxcol);
+            if cur_row >= (*grid).rows || start_col >= end_col {
+                with_grid_line(|s| s.grid = ptr::null_mut());
                 return;
             }
             grid_line_clear_end(start_col, end_col, attr, 0);
@@ -1008,10 +1082,10 @@ pub unsafe extern "C" fn schar_cells(sc: u32) -> i32 {
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_assign_handle(g: *mut Grid) {
+    // SAFETY: Caller guarantees `g` is a valid writable `Grid` pointer.
     unsafe {
         if (*g).handle == 0 {
-            *GridCtl.last_handle() += 1;
-            (*g).handle = *GridCtl.last_handle();
+            (*g).handle = with_grid_line(GridLineState::next_handle);
         }
     }
 }
@@ -1029,10 +1103,13 @@ unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &GridCtl) -> i32 {
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32) -> i32 {
+    // SAFETY: Caller guarantees an active `grid_line_start` session and valid `text` pointer.
     unsafe {
-        assert!(!(*GridCtl.grid()).is_null());
+        let (max, first, last) = with_grid_line(|s| {
+            assert!(!s.grid.is_null());
+            (s.maxcol, s.first, s.last)
+        });
         let start = col;
-        let max = *GridCtl.max();
         let mut p = text;
         let chars = *GridCtl.chars();
         let attrs = *GridCtl.attrs();
@@ -1040,8 +1117,8 @@ pub unsafe extern "C" fn grid_line_puts(mut col: i32, text: *const u8, len: i32,
         if col < max
             && len != 0
             && *p != 0
-            && col > *GridCtl.first()
-            && col < *GridCtl.last()
+            && col > first
+            && col < last
             && *chars.offset(col as isize) == 0
         {
             *chars.offset((col - 1) as isize) = ascii(b'>');
@@ -1114,8 +1191,7 @@ pub unsafe extern "C" fn grid_line_puts(mut col: i32, text: *const u8, len: i32,
             p = p.add(blen as usize);
         }
         if col > start {
-            *GridCtl.first() = (*GridCtl.first()).min(start);
-            *GridCtl.last() = (*GridCtl.last()).max(col);
+            with_grid_line(|s| s.record_write(start, col));
         }
         col - start
     }
@@ -1588,5 +1664,41 @@ mod tests {
         assert_eq!(right_border_char_index(0, 1, 1), 3);
         assert_eq!(bottom_border_char_index(0, 0, 1), 6);
         assert_eq!(bottom_border_char_index(1, 0, 1), 5);
+    }
+
+    #[test]
+    fn grid_line_state_lifecycle_mirror_and_handle_allocation() {
+        let mut state = GridLineState::new();
+        assert_eq!(state.next_handle(), 2);
+        assert_eq!(state.next_handle(), 3);
+
+        state.linebuf_size = 80;
+        let fake_grid = core::ptr::dangling_mut::<Grid>();
+        state.start(fake_grid, 40, 3, 5);
+        assert_eq!(state.maxcol, 35);
+        assert_eq!(state.first, 80);
+
+        state.record_write(4, 10);
+        state.record_write(2, 6);
+        assert_eq!((state.first, state.last), (2, 10));
+
+        state.clear_end(1, 20, 7, 9);
+        assert_eq!((state.first, state.last, state.clear_to), (1, 1, 20));
+
+        assert_eq!(state.prepare_mirror(), Some((1, 1, 20)));
+        state.finish_mirror(0, 19, 19);
+        assert_eq!(state.flags & SLF_RIGHTLEFT, SLF_RIGHTLEFT);
+
+        let flushed = state.take_flush().expect("dirty line flushes");
+        assert!(state.grid.is_null());
+        assert_eq!(flushed.row, 3);
+        assert_eq!(flushed.coloff, 5);
+        assert_eq!((flushed.first, flushed.last, flushed.clear_to), (0, 19, 19));
+        assert_eq!((flushed.bg_attr, flushed.clear_attr), (7, 9));
+
+        // Clean line with no writes produces no flush.
+        state.start(fake_grid, 40, 4, 0);
+        assert!(state.take_flush().is_none());
+        assert!(state.grid.is_null());
     }
 }
