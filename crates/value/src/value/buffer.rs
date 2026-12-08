@@ -7,20 +7,12 @@ fn current_buf() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline(always)]
-fn first_buf() -> *mut *mut c_void {
-    crate::startup::globals_retired::firstbuf.get().cast()
-}
-#[inline(always)]
 fn current_win() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline(always)]
 fn current_tab() -> *mut *mut c_void {
     crate::startup::globals_retired::curtab.get().cast()
-}
-#[inline(always)]
-fn first_tab() -> *mut *mut c_void {
-    crate::startup::globals_retired::first_tabpage.get().cast()
 }
 #[inline(always)]
 fn command_buf() -> *mut *mut c_void {
@@ -33,10 +25,6 @@ fn visual_active() -> *mut bool {
 #[inline(always)]
 fn did_emsg() -> *mut i32 {
     crate::startup::globals_retired::did_emsg.get().cast()
-}
-#[inline(always)]
-fn buf_next() -> usize {
-    120
 }
 #[inline(always)]
 fn buf_name() -> usize {
@@ -95,28 +83,8 @@ fn win_buffer() -> usize {
     8
 }
 #[inline(always)]
-fn win_next() -> usize {
-    112
-}
-#[inline(always)]
-fn win_handle() -> usize {
-    0
-}
-#[inline(always)]
 fn win_cursor_line() -> usize {
     136
-}
-#[inline(always)]
-fn tab_next() -> usize {
-    8
-}
-#[inline(always)]
-fn tab_firstwin() -> usize {
-    40
-}
-#[inline(always)]
-fn first_win() -> *mut *mut c_void {
-    crate::startup::globals_retired::firstwin.get().cast()
 }
 #[inline(always)]
 fn cob_window() -> usize {
@@ -191,16 +159,17 @@ unsafe fn find_buffer(arg: *mut Value) -> *mut c_void {
         if !found.is_null() {
             return found;
         }
-        let mut b = *first_buf();
-        while !b.is_null() {
-            let s: *const u8 = load(b, buf_name());
+        let mut cur = crate::value::window::host::firstbuf_live();
+        while let Some(buf) = cur {
+            let s: *const u8 = buf.read(reovim_base::typed_refs::buf::SFNAME).cast_const();
+            let b = buf.as_ptr();
             if !s.is_null()
                 && (retired::native_url(s) || retired::native_nofilename(b))
                 && equal(s, name)
             {
                 return b;
             }
-            b = load(b, buf_next());
+            cur = buf.next();
         }
         ptr::null_mut()
     }
@@ -312,26 +281,23 @@ unsafe fn buf_win_common(a: *mut Value, ret: *mut Value, get_nr: bool) {
             return;
         }
         let tab = *current_tab();
-        let mut w = *first_win();
+        let mut cur = crate::value::window::host::firstwin_live();
         let mut nr = 0;
-        while !w.is_null() {
+        while let Some(win) = cur {
+            let w = win.as_ptr();
             let eligible = !get_nr || retired::native_has_winnr(w, tab);
             if get_nr && eligible {
                 nr += 1;
             }
-            if eligible && load::<*mut c_void>(w, win_buffer()) == b {
-                (*ret).data.number = i64::from(if get_nr {
-                    nr
-                } else {
-                    load::<i32>(w, win_handle())
-                });
+            if eligible && win.buffer().is_some_and(|wb| wb.as_ptr() == b) {
+                (*ret).data.number = i64::from(if get_nr { nr } else { win.handle() });
                 break;
             }
-            w = load(w, win_next());
+            cur = win.next();
         }
     }
 }
-fn all_windows(mut visit: impl FnMut(*mut c_void)) {
+fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
     let cur_tab = crate::value::window::host::curtab_live();
     let mut tab = crate::value::window::host::firsttab_live();
     while let Some(live_tab) = tab {
@@ -341,7 +307,7 @@ fn all_windows(mut visit: impl FnMut(*mut c_void)) {
             live_tab.first_win()
         };
         while let Some(live_win) = win {
-            visit(live_win.as_ptr());
+            visit(live_win);
             win = live_win.next();
         }
         tab = live_tab.next();
@@ -404,8 +370,8 @@ unsafe fn get_buffer_info_windows(
             }
         } else {
             all_windows(|w| {
-                if load::<*mut c_void>(w, win_buffer()) == b {
-                    list_append_number(windows, i64::from(load::<i32>(w, win_handle())));
+                if w.buffer().is_some_and(|wb| wb.as_ptr() == b) {
+                    list_append_number(windows, i64::from(w.handle()));
                 }
             });
         }
@@ -447,40 +413,38 @@ unsafe fn f_getbufinfo(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
         // Snapshot only handles and buffer identities within this non-callback query.
         // The ordinal preserves Native tab/window order after grouping by buffer.
         let mut snapshot = Vec::new();
-        let first = *first_buf();
-        let multiple = !first.is_null() && !load::<*mut c_void>(first, buf_next()).is_null();
+        let first = crate::value::window::host::firstbuf_live();
+        let multiple = first
+            .and_then(reovim_base::typed_refs::LiveBuffer::next)
+            .is_some();
         if multiple {
             all_windows(|w| {
-                snapshot.push((
-                    load::<*mut c_void>(w, win_buffer()) as usize,
-                    snapshot.len(),
-                    load::<i32>(w, win_handle()),
-                ));
+                let buf_addr = w.buffer().map_or(0usize, |wb| wb.as_ptr() as usize);
+                snapshot.push((buf_addr, snapshot.len(), w.handle()));
             });
             snapshot.sort_unstable_by_key(|&(buffer, ordinal, _)| (buffer, ordinal));
         }
-        let mut b = *first_buf();
-        while !b.is_null() {
-            if !(flags[0] && load::<i32>(b, buf_listed()) == 0
-                || flags[1] && load::<*mut c_void>(b, buf_loaded()).is_null()
-                || flags[2] && load::<i32>(b, buf_changed()) == 0)
-            {
+        let filter = BufInfoFilter {
+            listed: flags[0],
+            loaded: flags[1],
+            modified: flags[2],
+        };
+        let mut cur = first;
+        while let Some(buf) = cur {
+            let is_listed = buf.read(reovim_base::typed_refs::buf::LISTED) != 0;
+            let is_loaded = !buf.read(reovim_base::typed_refs::buf::MEMFILE).is_null();
+            let is_changed = buf.read(reovim_base::typed_refs::buf::CHANGED) != 0;
+            if filter.matches(is_listed, is_loaded, is_changed) {
                 list_append_dict(
                     l,
-                    get_buffer_info_windows(b, multiple.then_some(snapshot.as_slice())),
+                    get_buffer_info_windows(buf.as_ptr(), multiple.then_some(snapshot.as_slice())),
                 );
             }
-            b = load(b, buf_next());
+            cur = buf.next();
         }
     }
 }
-unsafe fn get_buffer_lines(
-    b: *mut c_void,
-    mut start: i32,
-    mut end: i32,
-    retlist: bool,
-    ret: *mut Value,
-) {
+unsafe fn get_buffer_lines(b: *mut c_void, start: i32, end: i32, retlist: bool, ret: *mut Value) {
     unsafe {
         (*ret).kind = if retlist { LIST } else { STRING };
         (*ret).data.string = ptr::null_mut();
@@ -493,13 +457,12 @@ unsafe fn get_buffer_lines(
         }
         let count: i32 = load(b, buf_lines());
         if retlist {
-            start = start.max(1);
-            end = end.min(count);
-            let l = list_alloc_ret(ret, (end - start + 1) as isize);
-            while start <= end {
-                let s = retired::native_line(b, start);
-                list_append_string(l, s, retired::native_line_len(b, start) as isize);
-                start += 1;
+            let (mut s_line, e_line) = clamp_buf_line_range(start, end, count);
+            let l = list_alloc_ret(ret, (e_line - s_line + 1) as isize);
+            while s_line <= e_line {
+                let s = retired::native_line(b, s_line);
+                list_append_string(l, s, retired::native_line_len(b, s_line) as isize);
+                s_line += 1;
             }
         } else if start >= 1 && start <= count {
             let s = retired::native_line(b, start);
@@ -579,16 +542,18 @@ unsafe fn f_deletebufline(
                 retired::native_delete_line(first);
             }
             all_windows(|w| {
-                let wb = load::<*mut c_void>(w, win_buffer());
-                if wb == b {
-                    let line = field::<i32>(w, win_cursor_line());
+                if let Some(wb) = w.buffer()
+                    && wb.as_ptr() == b
+                {
+                    let line = field::<i32>(w.as_ptr(), win_cursor_line());
                     if *line > last {
                         *line -= count;
                     } else if *line > first {
                         *line = first;
                     }
-                    if *line > load::<i32>(wb, buf_lines()) {
-                        *line = load(wb, buf_lines());
+                    let line_count = wb.read(reovim_base::typed_refs::buf::LINES);
+                    if *line > line_count {
+                        *line = line_count;
                     }
                 }
             });
@@ -704,13 +669,14 @@ unsafe fn set_buffer_lines(
             if added > 0 {
                 retired::appended_lines_mark(append_number, added);
                 all_windows(|window| {
-                    let wb = load::<*mut c_void>(window, win_buffer());
-                    let cursor = field::<i32>(window, win_cursor_line());
-                    if wb == buffer
-                        && (wb != *current_buf() || window == *current_win())
-                        && *cursor > append_number
+                    if let Some(wb) = window.buffer()
+                        && wb.as_ptr() == buffer
+                        && (wb.as_ptr() != *current_buf() || window.as_ptr() == *current_win())
                     {
-                        *cursor = (*cursor).wrapping_add(added);
+                        let cursor = field::<i32>(window.as_ptr(), win_cursor_line());
+                        if *cursor > append_number {
+                            *cursor = (*cursor).wrapping_add(added);
+                        }
                     }
                 });
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(*current_win());
@@ -1014,4 +980,61 @@ unsafe fn f_prompt_setprompt(args: *mut Value, _result: *mut Value, _data: *mut 
 
 pub unsafe fn buf_arg(arg: *mut Value) -> *mut c_void {
     unsafe { retired::native_buf_arg(arg) }
+}
+
+/// Filter flags for `getbufinfo({buflisted, bufloaded, bufmodified})`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct BufInfoFilter {
+    listed: bool,
+    loaded: bool,
+    modified: bool,
+}
+
+impl BufInfoFilter {
+    const fn matches(self, is_listed: bool, is_loaded: bool, is_changed: bool) -> bool {
+        (!self.listed || is_listed) && (!self.loaded || is_loaded) && (!self.modified || is_changed)
+    }
+}
+
+/// Clamps a 1-based `[start, end]` buffer line range against `line_count`.
+const fn clamp_buf_line_range(start: i32, end: i32, line_count: i32) -> (i32, i32) {
+    let clamped_start = if start < 1 { 1 } else { start };
+    let clamped_end = if end > line_count { line_count } else { end };
+    (clamped_start, clamped_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufInfoFilter, clamp_buf_line_range};
+
+    #[test]
+    fn buf_info_filter_matches_all_flag_combinations() {
+        let none = BufInfoFilter::default();
+        assert!(none.matches(false, false, false));
+        assert!(none.matches(true, true, true));
+
+        let listed_only = BufInfoFilter {
+            listed: true,
+            ..Default::default()
+        };
+        assert!(!listed_only.matches(false, true, true));
+        assert!(listed_only.matches(true, false, false));
+
+        let loaded_and_mod = BufInfoFilter {
+            listed: false,
+            loaded: true,
+            modified: true,
+        };
+        assert!(!loaded_and_mod.matches(true, true, false));
+        assert!(!loaded_and_mod.matches(true, false, true));
+        assert!(loaded_and_mod.matches(false, true, true));
+    }
+
+    #[test]
+    fn clamp_buf_line_range_clamps_bounds_to_buffer_lines() {
+        assert_eq!(clamp_buf_line_range(0, 10, 5), (1, 5));
+        assert_eq!(clamp_buf_line_range(2, 4, 10), (2, 4));
+        assert_eq!(clamp_buf_line_range(6, 8, 5), (6, 5));
+        assert_eq!(clamp_buf_line_range(1, 0, 5), (1, 0));
+    }
 }
