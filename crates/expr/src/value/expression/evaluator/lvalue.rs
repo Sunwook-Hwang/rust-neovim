@@ -1,7 +1,6 @@
 //! Lvalue traversal keeps recursive parsing and container lookup in Rust.
 use super::retired::hosts;
 use super::*;
-use crate::allocation::xmemdupz;
 use reovim_features::safe_facade::TypvalRef;
 
 pub type LValueHost = u8;
@@ -38,6 +37,16 @@ impl OwnedValue {
     #[inline]
     pub(super) const fn empty() -> Self {
         Self(userfunc::empty_value())
+    }
+
+    #[inline]
+    pub(super) fn as_ref(&self) -> &Value {
+        &self.0
+    }
+
+    #[inline]
+    pub(super) fn as_mut(&mut self) -> &mut Value {
+        &mut self.0
     }
 
     #[inline]
@@ -127,21 +136,33 @@ fn is_compound_op(op_byte: Option<u8>) -> bool {
     op_byte.is_some_and(|b| b != b'=')
 }
 
+/// Returns `true` when `tv` (or its List/Dict container, excluding Blob) has `lock == 1`.
+#[inline]
+fn is_value_locked(tv: &Value) -> bool {
+    tv.lock == 1
+        || match tv.kind {
+            LIST => safe_tv::list_lock_val(tv) == 1,
+            DICT => safe_tv::dict_lock_val(tv) == 1,
+            _ => false,
+        }
+}
+
 unsafe fn get_lval_dict_item(lp: *mut LValue, args: DictLookup<'_>) -> DictLookupStatus {
     // SAFETY: Caller guarantees `lp`, `args.name`, `args.key`/`args.first`, and `args.end` satisfy the lvalue ABI.
     unsafe {
         let p = *args.end;
         let mut buffer = [0u8; 65];
         let key = if args.length == -1 {
-            crate::value::reovim_tv_get_string_buf_chk(args.first, buffer.as_mut_ptr()).cast_mut()
+            TypvalRef::from_ref(&*args.first)
+                .to_cstr_ptr(&mut buffer)
+                .unwrap_or(ptr::null())
+                .cast_mut()
         } else {
             args.key
         };
         (*lp).list = ptr::null_mut();
         if (*(*lp).tv).data.dict.is_null() {
-            let dict = crate::value::reovim_tv_dict_alloc();
-            (*(*lp).tv).data.dict = dict;
-            (*dict).refs += 1;
+            let _ = (*(*lp).tv).alloc_dict();
         }
         (*lp).dict = (*(*lp).tv).data.dict;
         (*lp).dict_item = crate::value::reovim_tv_dict_find((*lp).dict, key, args.length as isize);
@@ -189,12 +210,14 @@ unsafe fn get_lval_dict_item(lp: *mut LValue, args: DictLookup<'_>) -> DictLooku
                 }
                 return DictLookupStatus::Error;
             }
-            let key_len = if args.length == -1 {
-                garray::string_len(key)
+            let key_bytes = if args.length != -1 {
+                core::slice::from_raw_parts(key, args.length as usize)
+            } else if key.is_null() {
+                &[]
             } else {
-                args.length as usize
+                core::ffi::CStr::from_ptr(key.cast()).to_bytes()
             };
-            (*lp).key = xmemdupz(key.cast(), key_len);
+            (*lp).key = crate::value::duplicate_bytes(key_bytes);
             *args.end = p;
             return DictLookupStatus::NewKey;
         }
@@ -230,22 +253,25 @@ fn get_lval_blob(
     } else {
         safe_tv::get_number(first) as i32
     };
-    // SAFETY: `lp` and `len` match a live `Blob` on the editor main thread.
-    unsafe {
-        if crate::value::reovim_tv_blob_check_index(len, i64::from(lp.first), quiet) == 0 {
-            return false;
-        }
-        if lp.range && !lp.empty_end {
-            lp.last = safe_tv::get_number(last) as i32;
-            if crate::value::reovim_tv_blob_check_range(
-                len,
+    if !crate::value::validate_blob_index(len, i64::from(lp.first)) {
+        if !quiet {
+            safe_tv::emit_number_error(
+                c"E979: Blob index out of range: %lld",
                 i64::from(lp.first),
-                i64::from(lp.last),
-                quiet,
-            ) == 0
-            {
-                return false;
+            );
+        }
+        return false;
+    }
+    if lp.range && !lp.empty_end {
+        lp.last = safe_tv::get_number(last) as i32;
+        if !crate::value::validate_blob_range(len, i64::from(lp.first), i64::from(lp.last)) {
+            if !quiet {
+                safe_tv::emit_number_error(
+                    c"E979: Blob index out of range: %lld",
+                    i64::from(lp.last),
+                );
             }
+            return false;
         }
     }
     lp.blob = blob.map_or(ptr::null_mut(), |b| ptr::from_ref(b).cast_mut());
@@ -262,15 +288,15 @@ fn get_lval_list(
     quiet: bool,
 ) -> bool {
     let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `first`, `last`, `list_ptr`, and `lp` are valid on the editor main thread.
+    lp.first = if empty {
+        0
+    } else {
+        safe_tv::get_number(first) as i32
+    };
+    lp.dict = ptr::null_mut();
+    lp.list = list_ptr;
+    // SAFETY: `last`, `list_ptr`, and `lp` are valid on the editor main thread.
     unsafe {
-        lp.first = if empty {
-            0
-        } else {
-            crate::value::reovim_tv_get_number_chk(first, ptr::null_mut()) as i32
-        };
-        lp.dict = ptr::null_mut();
-        lp.list = list_ptr;
         lp.item = crate::value::reovim_tv_list_check_range_index_one(
             lp.list,
             ptr::addr_of_mut!(lp.first),
@@ -280,7 +306,7 @@ fn get_lval_list(
             return false;
         }
         if lp.range && !lp.empty_end {
-            lp.last = crate::value::reovim_tv_get_number_chk(last, ptr::null_mut()) as i32;
+            lp.last = safe_tv::get_number(last) as i32;
             if crate::value::reovim_tv_list_check_range_index_two(
                 lp.list,
                 ptr::addr_of_mut!(lp.first),
@@ -305,12 +331,12 @@ unsafe fn get_lval_subscript(
     unlet: bool,
     flags: i32,
 ) -> *mut u8 {
+    let quiet = flags & GLV_QUIET != 0;
+    let mut first = OwnedValue::empty();
+    let mut last = OwnedValue::empty();
+    let mut empty = false;
     // SAFETY: Caller guarantees `lp`, `cursor`, `name`, and optional `result` are valid lvalue pointers.
     unsafe {
-        let quiet = flags & GLV_QUIET != 0;
-        let mut first = OwnedValue::empty();
-        let mut last = OwnedValue::empty();
-        let mut empty = false;
         while *cursor != 0 && is_subscript_start(*cursor, *cursor.add(1)) {
             if *cursor == b'.' && (*(*lp).tv).kind != DICT {
                 if !quiet {
@@ -324,10 +350,11 @@ unsafe fn get_lval_subscript(
                 }
                 return ptr::null_mut();
             }
-            if (*(*lp).tv).kind == LIST && (*(*lp).tv).data.list.is_null() {
-                crate::value::reovim_tv_list_alloc_ret((*lp).tv, -1);
-            } else if (*(*lp).tv).kind == BLOB && (*(*lp).tv).data.blob.is_null() {
-                crate::value::reovim_tv_blob_alloc_ret((*lp).tv);
+            let kind = (*(*lp).tv).kind;
+            if kind == LIST && (*(*lp).tv).data.list.is_null() {
+                let _ = (*(*lp).tv).alloc_list(-1);
+            } else if kind == BLOB && (*(*lp).tv).data.blob.is_null() {
+                let _ = (*(*lp).tv).alloc_blob();
             }
             if (*lp).range {
                 if !quiet {
@@ -358,7 +385,7 @@ unsafe fn get_lval_subscript(
                     let mut context = EvalArg::parsing();
                     context.flags = 1;
                     if reovim_eval1(&mut cursor, first.as_mut_ptr(), &mut context) == 0
-                        || !crate::value::expression::reovim_tv_check_str(first.as_mut_ptr())
+                        || !safe_tv::check_str(first.as_ref())
                     {
                         return ptr::null_mut();
                     }
@@ -388,7 +415,7 @@ unsafe fn get_lval_subscript(
                         let mut context = EvalArg::parsing();
                         context.flags = 1;
                         if reovim_eval1(&mut cursor, last.as_mut_ptr(), &mut context) == 0
-                            || !crate::value::expression::reovim_tv_check_str(last.as_mut_ptr())
+                            || !safe_tv::check_str(last.as_ref())
                         {
                             return ptr::null_mut();
                         }
@@ -428,8 +455,8 @@ unsafe fn get_lval_subscript(
                 if !get_lval_blob(
                     &mut *lp,
                     blob,
-                    &*first.as_mut_ptr(),
-                    &*last.as_mut_ptr(),
+                    first.as_ref(),
+                    last.as_ref(),
                     empty,
                     quiet,
                 ) {
@@ -441,8 +468,8 @@ unsafe fn get_lval_subscript(
                 if !get_lval_list(
                     &mut *lp,
                     list,
-                    &*first.as_mut_ptr(),
-                    &*last.as_mut_ptr(),
+                    first.as_ref(),
+                    last.as_ref(),
                     empty,
                     quiet,
                 ) {
@@ -524,10 +551,10 @@ pub(super) unsafe fn get_lval(
             return ptr::null_mut();
         }
         (*lp).tv = ptr::addr_of_mut!((*item).value);
-        if (*(*lp).tv).kind == PARTIAL
-            && (*(*lp).tv).data.pointer.cast::<Partial>()
-                == super::vars::reovim_vars_get_partial(VV_LUA_INDEX)
-        {
+        if is_lua_partial_ref(
+            TypvalRef::from_ref(&*(*lp).tv),
+            super::vars::reovim_vars_get_partial(VV_LUA_INDEX),
+        ) {
             return cursor;
         }
         cursor = get_lval_subscript(lp, cursor, name, result, unlet, flags);
@@ -705,26 +732,27 @@ pub(super) unsafe fn set_var_lval(
             (*lp).tv = ptr::addr_of_mut!((*item).value);
         } else {
             if watched {
-                crate::value::reovim_tv_copy((*lp).tv, old.as_mut_ptr());
+                (*(*lp).tv).clone_into(old.as_mut());
             }
             if is_compound_op(op_byte) {
                 (crate::value::expression::executor::entry_eexe_mod_op)((*lp).tv, result, op);
                 modify = true;
             } else {
-                crate::value::typval_retired::entry_tv_clear((*lp).tv);
+                (*(*lp).tv).clear();
             }
         }
         if !modify {
             if copy {
-                crate::value::reovim_tv_copy(result, (*lp).tv);
+                (*result).clone_into(&mut *(*lp).tv);
             } else {
-                ptr::copy(result, (*lp).tv, 1);
-                (*(*lp).tv).lock = 0;
+                let moved = *result;
                 *result = userfunc::empty_value();
+                *(*lp).tv = moved;
+                (*(*lp).tv).lock = 0;
             }
         }
         if watched {
-            if (*old.as_ptr()).kind == UNKNOWN {
+            if old.as_ref().kind == UNKNOWN {
                 crate::value::expression::reovim_tv_dict_watcher_notify(
                     dict,
                     (*lp).key,
@@ -747,9 +775,9 @@ pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(-1);
     let mut buffer = [0u8; 65];
     let name = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
-    // SAFETY: `name` and `ret` are valid references on the editor main thread.
+    let mut lv = OwnedLValue::new();
+    // SAFETY: `name`, `lv`, and `ret` are valid references on the editor main thread.
     unsafe {
-        let mut lv = OwnedLValue::new();
         let end = get_lval(
             name.as_ptr().cast_mut().cast(),
             ptr::null_mut(),
@@ -767,32 +795,26 @@ pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
                 } else {
                     c"E488: Trailing characters: %s"
                 };
-                (crate::value::typval_retired::reovim_value_string_error)(fmt.as_ptr().cast(), end);
+                safe_tv::emit_string_error(fmt, core::ffi::CStr::from_ptr(end.cast()));
             } else if state.tv.is_null() {
                 let di = reovim_find_var(state.name, state.len, ptr::null_mut(), 1);
                 if !di.is_null() {
-                    ret.data.number = i64::from(
-                        (*di).flags & 8 != 0
-                            || crate::value::reovim_tv_islocked(ptr::addr_of!((*di).value)),
+                    safe_tv::set_number(
+                        ret,
+                        i64::from((*di).flags & 8 != 0 || is_value_locked(&(*di).value)),
                     );
                 }
             } else if state.range {
                 safe_tv::emit_error(c"E786: Range not allowed");
             } else if !state.key.is_null() {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E716: Key not present in Dictionary: \"%s\""
-                        .as_ptr()
-                        .cast(),
-                    state.key,
+                safe_tv::emit_string_error(
+                    c"E716: Key not present in Dictionary: \"%s\"",
+                    core::ffi::CStr::from_ptr(state.key.cast()),
                 );
             } else if !state.list.is_null() {
-                ret.data.number = i64::from(crate::value::reovim_tv_islocked(ptr::addr_of!(
-                    (*state.item).value
-                )));
+                safe_tv::set_number(ret, i64::from(is_value_locked(&(*state.item).value)));
             } else {
-                ret.data.number = i64::from(crate::value::reovim_tv_islocked(ptr::addr_of!(
-                    (*state.dict_item).value
-                )));
+                safe_tv::set_number(ret, i64::from(is_value_locked(&(*state.dict_item).value)));
             }
         }
     }
@@ -801,9 +823,10 @@ pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
 #[cfg(test)]
 mod lvalue_safe_tests {
     use super::{
-        blob_byte_from_number, is_compound_op, is_subscript_start, is_valid_unlet_tail,
-        scan_dot_key_len,
+        OwnedValue, blob_byte_from_number, is_compound_op, is_subscript_start, is_valid_unlet_tail,
+        is_value_locked, scan_dot_key_len,
     };
+    use crate::value::{BLOB, DICT, LIST, ScalarSnapshot, UNKNOWN, Value};
 
     #[test]
     fn subscript_and_dot_key_helpers_match_vimscript_rules() {
@@ -833,5 +856,31 @@ mod lvalue_safe_tests {
         assert!(!is_compound_op(Some(b'=')));
         assert!(is_compound_op(Some(b'+')));
         assert!(is_compound_op(Some(b'.')));
+    }
+
+    #[test]
+    fn value_locked_and_owned_value_helpers_are_pure_safe() {
+        let unlocked = Value::from_scalar(ScalarSnapshot::Number(7), 0);
+        let locked = Value::from_scalar(ScalarSnapshot::Number(7), 1);
+        let fixed = Value::from_scalar(ScalarSnapshot::Number(7), 2);
+        let null_list = Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0);
+        let null_dict = Value::from_scalar(ScalarSnapshot::NullContainer(DICT), 0);
+        let null_blob_unlocked = Value::from_scalar(ScalarSnapshot::NullContainer(BLOB), 0);
+        let null_blob_locked = Value::from_scalar(ScalarSnapshot::NullContainer(BLOB), 1);
+
+        assert!(!is_value_locked(&unlocked));
+        assert!(is_value_locked(&locked));
+        assert!(!is_value_locked(&fixed));
+        assert!(!is_value_locked(&null_list));
+        assert!(!is_value_locked(&null_dict));
+        assert!(!is_value_locked(&null_blob_unlocked));
+        assert!(is_value_locked(&null_blob_locked));
+
+        let mut owned = OwnedValue::empty();
+        assert_eq!(owned.as_ref().kind, UNKNOWN);
+        *owned.as_mut() = unlocked;
+        assert_eq!(owned.as_ref().scalar_snapshot(), Some(ScalarSnapshot::Number(7)));
+        owned.reset();
+        assert_eq!(owned.as_ref().kind, UNKNOWN);
     }
 }

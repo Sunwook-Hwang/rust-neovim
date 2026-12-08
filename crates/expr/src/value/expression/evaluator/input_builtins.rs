@@ -1,16 +1,61 @@
 //! Input builtins use the existing Rust prompt and typeahead implementations directly.
 use self::input_builtins_funcs_retired::{
-    Rows, cmdline_row, ga_userinput_ptr, inputsecret_get, inputsecret_set, msg_row, p_verbose,
+    cmdline_row, inputsecret_get, inputsecret_set,
 };
 use super::*;
-use crate::value::ValueMut;
-use crate::value::abi_types::SavedTypeahead;
+use crate::value::abi_types::{InputBlock, InputBuffer, SavedTypeahead, TypeBuffer};
 use crate::value::expression::safe_tv;
 
-const VERBOSE: *const i64 = p_verbose.get().cast_const().cast();
-const ROW: *mut i32 = msg_row.get().cast();
-const ROWS: *const i32 = Rows.get().cast_const().cast();
 const COMMAND_ROW: *const i32 = cmdline_row.get().cast_const().cast();
+
+thread_local! {
+    static USER_INPUT_STACK: core::cell::RefCell<Vec<SavedTypeahead>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+fn empty_saved_typeahead() -> SavedTypeahead {
+    let empty_ib = InputBuffer {
+        first: InputBlock {
+            next: ptr::null_mut(),
+            length: 0,
+            string: [0],
+        },
+        current: ptr::null_mut(),
+        index: 0,
+        space: 0,
+        create_block: false,
+    };
+    SavedTypeahead {
+        type_buffer: TypeBuffer {
+            bytes: ptr::null_mut(),
+            noremap: ptr::null_mut(),
+            capacity: 0,
+            offset: 0,
+            length: 0,
+            mapped: 0,
+            silent: 0,
+            no_abbreviation: 0,
+            changed: 0,
+        },
+        valid: false,
+        old_character: 0,
+        old_modifiers: 0,
+        read_one: empty_ib,
+        read_two: empty_ib,
+        input: reovim_base::options_consts::OptionString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+    }
+}
+
+fn fnameescape_bytes(path: &[u8], arabic: bool) -> Vec<u8> {
+    let mut out = escape_bytes_with(path, b" \t\n*?[{`$\\%#'\"|!<", arabic);
+    if matches!(out.first(), Some(b'>' | b'+')) || out == b"-" {
+        out.insert(0, b'\\');
+    }
+    out
+}
 
 pub(crate) unsafe fn reovim_f_input(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
@@ -38,12 +83,13 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     }
     let item_count = safe_tv::list_ref(&args[0]).map_or(0, |l| l.len);
     let mut mouse = false;
-    // SAFETY: `args[0]` is a live `LIST` and message globals are valid on the editor main thread.
+    // SAFETY: `args[0]` is a live `LIST` and message hooks/`COMMAND_ROW` are valid on the editor main thread.
     let selected = unsafe {
         funcs_retired::native::msg_ext_set_kind(c"confirm".as_ptr().cast());
         funcs_retired::native::msg_start();
-        *ROW = *ROWS - 1;
-        reovim_base::editor_globals::set_lines_left(*ROWS);
+        let rows = crate::value::window::host::rows_val();
+        crate::value::window::host::set_message_row(rows - 1);
+        reovim_base::editor_globals::set_lines_left(rows);
         reovim_base::editor_globals::set_msg_scroll(1);
         funcs_retired::native::msg_clr_eos();
         let ui_messages = input_builtins_funcs_retired::reovim_evaluator_input_messages();
@@ -66,37 +112,37 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
-    // SAFETY: Saves typeahead buffer into ga_userinput_ptr() array via L5 input downcall.
+    let mut saved = empty_saved_typeahead();
+    // SAFETY: `saved` is a valid writable `SavedTypeahead` populated via L5 input downcall.
     unsafe {
-        let p = garray::reovim_ga_append_via_ptr(
-            ga_userinput_ptr(),
-            core::mem::size_of::<SavedTypeahead>(),
-        )
-        .cast::<SavedTypeahead>();
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(p.cast());
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead((&raw mut saved).cast());
     }
+    USER_INPUT_STACK.with(|stack| stack.borrow_mut().push(saved));
 }
 
 pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
-    // SAFETY: Restores typeahead buffer from ga_userinput_ptr() array via L5 input downcall.
+    let mut popped = USER_INPUT_STACK.with(|stack| stack.borrow_mut().pop());
+    let should_warn = popped.is_none() && super::retired::hosts::p_verbose() > 1;
+    if popped.is_none() && !should_warn {
+        return;
+    }
+    // SAFETY: Either `popped` holds a valid `SavedTypeahead` from `inputsave()`, or `should_warn`
+    // logs a static NUL-terminated C string via `verb_msg` on the editor main thread.
     unsafe {
-        if (*ga_userinput_ptr()).len != 0 {
-            (*ga_userinput_ptr()).len -= 1;
+        if let Some(ref mut saved) = popped {
             crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
-                (*ga_userinput_ptr())
-                    .data
-                    .cast::<SavedTypeahead>()
-                    .offset((*ga_userinput_ptr()).len as isize)
-                    .cast(),
+                (&raw mut *saved).cast(),
             );
-        } else if *VERBOSE > 1 {
+        } else {
             funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(
                 c"called inputrestore() more often than inputsave()"
                     .as_ptr()
                     .cast(),
             ));
-            safe_tv::set_number(ret, 1);
         }
+    }
+    if should_warn {
+        safe_tv::set_number(ret, 1);
     }
 }
 
@@ -122,11 +168,28 @@ pub(crate) fn reovim_f_feedkeys(args: &mut [Value], _ret: &mut Value) {
 pub(crate) fn reovim_f_fnameescape(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let path = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
-    // SAFETY: `path` is a valid NUL-terminated CStr on the editor main thread.
-    let escaped =
-        unsafe { crate::completion::reovim_vim_strsave_fnameescape(path.as_ptr().cast(), 0) };
-    ValueMut::from_value(ret).set_owned_string(escaped);
+    let escaped = fnameescape_bytes(path.to_bytes(), crate::value::mbyte::arabic_shaping());
+    safe_tv::set_string_bytes(ret, &escaped);
 }
 
 #[path = "input_builtins_funcs_retired.rs"]
 pub(crate) mod input_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::fnameescape_bytes;
+
+    #[test]
+    fn fnameescape_escapes_special_chars_and_leading_command_prefixes() {
+        assert_eq!(fnameescape_bytes(b"", false), b"");
+        assert_eq!(fnameescape_bytes(b"plain.txt", false), b"plain.txt");
+        assert_eq!(
+            fnameescape_bytes(b"a b\t\n*?[{`$\\#%#'\"|!<", false),
+            b"a\\ b\\\t\\\n\\*\\?\\[\\{\\`\\$\\\\\\#\\%\\#\\'\\\"\\|\\!\\<"
+        );
+        assert_eq!(fnameescape_bytes(b">out", false), b"\\>out");
+        assert_eq!(fnameescape_bytes(b"+cmd", false), b"\\+cmd");
+        assert_eq!(fnameescape_bytes(b"-", false), b"\\-");
+        assert_eq!(fnameescape_bytes(b"-file", false), b"-file");
+    }
+}

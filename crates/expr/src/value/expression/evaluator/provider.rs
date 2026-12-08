@@ -1,8 +1,9 @@
 //! Provider dispatch preserves caller scope across reentrant Vimscript calls.
 use super::*;
-use crate::value::ListMut;
+use crate::value::{ListMut, ScalarSnapshot};
 pub use crate::value::expr_types::StackEntry;
 use crate::value::expression::safe_tv;
+use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 
 #[repr(C)]
@@ -55,23 +56,15 @@ fn format_provider_name(buffer: &mut [u8], prefix: &[u8], middle: &[u8], suffix:
     count as i32
 }
 
-/// # Safety
-/// `feature` must be a valid NUL-terminated C string on the main thread.
-pub unsafe extern "C" fn reovim_provider_has(
-    _host: *const ProviderHost,
-    feature: *const u8,
-    throw_fast: bool,
-) -> bool {
-    // SAFETY: Caller supplies a valid NUL-terminated `feature` string on the main thread.
-    let bytes = unsafe { std::ffi::CStr::from_ptr(feature.cast()).to_bytes() };
-    let Some(norm_slice) = normalize_provider_feature(bytes) else {
+fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
+    let Some(norm_slice) = normalize_provider_feature(feature) else {
         return false;
     };
     let mut normalized = [0u8; 32];
     format_provider_name(&mut normalized, b"", norm_slice, b"");
     let mut buffer = [0u8; 256];
-    let mut tv = userfunc::empty_value();
-    // SAFETY: `norm_slice` is ASCII provider identifier; evaluator/autoload globals are live on the main thread.
+    let mut tv = Value::unknown();
+    // SAFETY: `norm_slice` is an ASCII provider name and evaluator/autoload globals are live on the main thread.
     unsafe {
         if throw_fast && !super::retired::hosts::nlua_is_deferred_safe() {
             super::retired::hosts::reovim_provider_diagnostic(0, ptr::null(), ptr::null());
@@ -122,75 +115,108 @@ pub unsafe extern "C" fn reovim_provider_has(
 }
 
 /// # Safety
-/// `key`, `method`, and `arguments` must obey main-thread provider dispatch contracts.
-pub unsafe extern "C" fn reovim_provider_call(
+/// `feature` must be a valid NUL-terminated C string on the main thread.
+pub unsafe extern "C" fn reovim_provider_has(
     _host: *const ProviderHost,
-    key: *mut u8,
-    method: *mut u8,
-    arguments: *mut List,
+    feature: *const u8,
+    throw_fast: bool,
+) -> bool {
+    if feature.is_null() {
+        return false;
+    }
+    // SAFETY: Caller supplies a non-null NUL-terminated `feature` string on the main thread.
+    let bytes = unsafe { CStr::from_ptr(feature.cast()).to_bytes() };
+    provider_has(bytes, throw_fast)
+}
+
+fn provider_call(
+    key: &CStr,
+    method: Option<&CStr>,
+    mut arguments: Option<ListMut<'_>>,
     discard: bool,
 ) -> Value {
     use super::retired::hosts;
-    // SAFETY: Caller supplies valid NUL-terminated `key`/`method` and optional `arguments` list.
-    let mut ret = unsafe {
-        if !reovim_provider_has(ptr::null(), key, false) {
-            hosts::reovim_provider_diagnostic(3, key, ptr::null());
-            return Value {
-                kind: NUMBER,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
+    if !provider_has(key.to_bytes(), false) {
+        // SAFETY: `key` is a valid NUL-terminated `CStr` for diagnostic code 3.
+        unsafe {
+            hosts::reovim_provider_diagnostic(3, key.as_ptr().cast(), ptr::null());
         }
+        return Value::from_scalar(ScalarSnapshot::Number(0), 0);
+    }
+    let mut buffer = [0u8; 256];
+    let len = format_provider_name(&mut buffer, b"provider#", key.to_bytes(), b"#Call");
+    let arg_ptr = arguments.as_mut().map_or(ptr::null_mut(), ListMut::as_ptr);
+    let mut args = [
+        match method {
+            Some(m) => Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload {
+                    string: m.as_ptr().cast_mut().cast(),
+                },
+            },
+            None => Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0),
+        },
+        if arg_ptr.is_null() {
+            Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0)
+        } else {
+            Value {
+                kind: LIST,
+                lock: 0,
+                data: Payload { list: arg_ptr },
+            }
+        },
+        Value::unknown(),
+    ];
+    let line = crate::value::expression::evaluator::eval_host::cursor_line();
+    let mut execution = FuncExec {
+        firstline: line,
+        lastline: line,
+        ..FuncExec::evaluated()
+    };
+    let mut entry = empty_saved_call();
+    let autocmd_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
+    let autocmd_buf = reovim_base::editor_globals::autocmd_bufnr();
+    let current_funccal = userfunc::reovim_user_get_current_funccal().cast();
+    let mut ret = Value::unknown();
+
+    // SAFETY: Main-thread provider dispatch; `hosts::*` globals, `exestack`, `arg_ptr`, and `args` are live.
+    unsafe {
         let scope = hosts::provider_caller_scope.get().cast::<CallerScope>();
         let script = hosts::current_sctx
             .get()
             .cast_const()
             .cast::<parser::ScriptContext>();
-        let stack = hosts::exestack.get().cast_const().cast::<GArray>();
-        let key_bytes = std::ffi::CStr::from_ptr(key.cast()).to_bytes();
-        let mut buffer = [0u8; 256];
-        let len = format_provider_name(&mut buffer, b"provider#", key_bytes, b"#Call");
+        let stack = &*hosts::exestack.get().cast_const().cast::<GArray>();
+        let stack_len = usize::try_from(stack.len).unwrap_or(0);
+        let stack_entries = if stack.data.is_null() || stack_len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(stack.data.cast::<StackEntry>(), stack_len)
+        };
+        let top_entry = stack_entries.last().copied().unwrap_or(StackEntry {
+            line: 0,
+            name: ptr::null_mut(),
+            kind: 0,
+            info: ptr::null_mut(),
+        });
         let saved = *scope;
         *scope = CallerScope {
             script: *script,
-            entry: *(*stack)
-                .data
-                .cast::<StackEntry>()
-                .add(((*stack).len - 1) as usize),
+            entry: top_entry,
             filename: *hosts::autocmd_fname_ptr(),
             pattern: *hosts::autocmd_match_ptr(),
-            full: reovim_base::editor_globals::autocmd_fname_full() != 0,
-            buffer: reovim_base::editor_globals::autocmd_bufnr(),
-            call: userfunc::reovim_user_get_current_funccal().cast(),
+            full: autocmd_full,
+            buffer: autocmd_buf,
+            call: current_funccal,
         };
-        let mut entry = empty_saved_call();
         userfunc::reovim_user_save_funccal(&mut entry);
         reovim_base::editor_globals::set_provider_call_nesting(
             reovim_base::editor_globals::provider_call_nesting() + 1,
         );
-        let mut args = [
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string: method },
-            },
-            Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list: arguments },
-            },
-            userfunc::empty_value(),
-        ];
-        let mut ret = userfunc::empty_value();
-        if !arguments.is_null() {
-            (*arguments).refs += 1;
+        if let Some(list) = arg_ptr.as_mut() {
+            list.refs += 1;
         }
-        let line = crate::value::expression::evaluator::eval_host::cursor_line();
-        let mut execution = FuncExec {
-            firstline: line,
-            lastline: line,
-            ..FuncExec::evaluated()
-        };
         userfunc::reovim_user_call_func(
             buffer.as_ptr(),
             len,
@@ -199,22 +225,44 @@ pub unsafe extern "C" fn reovim_provider_call(
             args.as_mut_ptr(),
             &mut execution,
         );
-        crate::value::reovim_tv_list_unref(arguments);
+        crate::value::reovim_tv_list_unref(arg_ptr);
         userfunc::reovim_user_restore_funccal();
         *scope = saved;
-        reovim_base::editor_globals::set_provider_call_nesting(
-            reovim_base::editor_globals::provider_call_nesting() - 1,
-        );
-        assert!(reovim_base::editor_globals::provider_call_nesting() >= 0);
-        ret
-    };
+    }
+    reovim_base::editor_globals::set_provider_call_nesting(
+        reovim_base::editor_globals::provider_call_nesting() - 1,
+    );
+    assert!(reovim_base::editor_globals::provider_call_nesting() >= 0);
     if discard {
         safe_tv::clear_val(&mut ret);
     }
     ret
 }
 
-pub(crate) fn script_host_eval(key: &core::ffi::CStr, arg0: &Value, ret: &mut Value) {
+/// # Safety
+/// `key`, `method`, and `arguments` must obey main-thread provider dispatch contracts.
+pub unsafe extern "C" fn reovim_provider_call(
+    _host: *const ProviderHost,
+    key: *mut u8,
+    method: *mut u8,
+    arguments: *mut List,
+    discard: bool,
+) -> Value {
+    if key.is_null() {
+        return Value::from_scalar(ScalarSnapshot::Number(0), 0);
+    }
+    // SAFETY: Caller supplies valid NUL-terminated `key`/`method` and optional live `arguments` list.
+    let (key_cstr, method_cstr, args) = unsafe {
+        (
+            CStr::from_ptr(key.cast()),
+            (!method.is_null()).then(|| CStr::from_ptr(method.cast())),
+            ListMut::from_raw(arguments),
+        )
+    };
+    provider_call(key_cstr, method_cstr, args, discard)
+}
+
+pub(crate) fn script_host_eval(key: &CStr, arg0: &Value, ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
@@ -222,23 +270,13 @@ pub(crate) fn script_host_eval(key: &core::ffi::CStr, arg0: &Value, ret: &mut Va
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
     };
-    // SAFETY: `reovim_tv_list_alloc(1)` returns a fresh live `List` on the editor main thread.
-    let list_ptr = unsafe { crate::value::reovim_tv_list_alloc(1) };
-    // SAFETY: `list_ptr` was just returned by `reovim_tv_list_alloc(1)` and is live for this call.
-    let Some(mut list) = (unsafe { ListMut::from_raw(list_ptr) }) else {
+    let mut arg_list = Value::unknown();
+    let Some(mut list) = arg_list.alloc_list(1) else {
         return;
     };
     list.append_bytes(bytes);
-    // SAFETY: `key` is a valid NUL-terminated `CStr`, `eval` is static, and `list` is a live `List`.
-    *ret = unsafe {
-        reovim_provider_call(
-            ptr::null(),
-            key.as_ptr().cast_mut().cast(),
-            c"eval".as_ptr().cast_mut().cast(),
-            list.as_ptr(),
-            false,
-        )
-    };
+    *ret = provider_call(key, Some(c"eval"), Some(list), false);
+    safe_tv::clear_val(&mut arg_list);
 }
 
 pub(crate) fn reovim_f_py3eval(args: &mut [Value], ret: &mut Value) {
