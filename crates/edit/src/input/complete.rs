@@ -1430,8 +1430,8 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn all_buffers() -> impl Iterator<Item = BufferRef> {
-        crate::value::window::host::buffers_live_iter().map(|b| b.raw())
+    pub(super) fn all_buffers<'a>() -> impl Iterator<Item = LiveBuffer<'a>> {
+        crate::value::window::host::buffers_live_iter()
     }
 
     #[inline]
@@ -1721,14 +1721,14 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn preview_window_ref() -> Option<WindowRef> {
+    pub(super) fn preview_window_live<'a>() -> Option<LiveWindow<'a>> {
         let mut cur = crate::value::window::host::lastwin_live();
         while let Some(w) = cur {
             if !w.is_floating() {
                 break;
             }
             if w.read(win::FLOAT_INFO) {
-                return Some(w.raw());
+                return Some(w);
             }
             cur = w.prev();
         }
@@ -1818,8 +1818,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn changed_line(win: WindowRef) {
-        // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-        unsafe { crate::cursor::viewport::reovim_changed_cline_bef_curs(win.as_ptr()) }
+        win_flags_and_not(win, 1 | 2 | 4 | 16 | 8 | 128);
     }
 
     #[inline]
@@ -2800,11 +2799,8 @@ pub(crate) mod host {
         if start.is_null() {
             return None;
         }
-        // SAFETY: `reovim_regexec_nl` sets `start[0]` inside `line_buf`.
-        let off = unsafe { start.offset_from(line_buf.as_ptr()) };
-        (0..=line_buf.len() as isize)
-            .contains(&off)
-            .then_some(off as usize)
+        let off = (start as usize).checked_sub(line_buf.as_ptr() as usize)?;
+        (off <= line_buf.len()).then_some(off)
     }
 
     #[inline]
@@ -2906,11 +2902,11 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn win_id(win: WindowRef) -> i32 {
+    pub(super) fn win_id(win: LiveWindow<'_>) -> i32 {
         let id_off = FieldOffset::<WindowTag, i32>::new(
             crate::input::buffer::buffer_hf::window_mouse_offsets()[1],
         );
-        live_ref(win).read(id_off)
+        win.read(id_off)
     }
 
     #[inline]
@@ -5182,8 +5178,7 @@ fn get_next_bufname_token() {
     let g = host::ComplGlobals::read();
     let orig_bytes = api_bytes(host::original_api());
     let add_flags = if g.ignore_case { 16 } else { 0 };
-    for bref in host::all_buffers() {
-        let lb = host::live_ref(bref);
+    for lb in host::all_buffers() {
         if lb.read(buf::LISTED) != 0 && !lb.read(buf::SFNAME).is_null() {
             let name_bytes = lb.read_cstr_bytes(buf::SFNAME);
             let tail =
@@ -5796,7 +5791,7 @@ fn compl_line_matches(expected: &[u8]) -> bool {
 
 fn cpt_only_builtin_word_sources() -> bool {
     let cur = curbuf();
-    let lb = host::live_ref(cur);
+    let lb = host::live_curbuf();
     let source = lb.read(host::buf_cpt());
     if source.is_null() {
         return false;
@@ -6400,11 +6395,9 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
         }
         if result == 1 && flags & 8 != 0 {
             result = dict.add_number(b"selected", selected as i64);
-            if let Some(win) = host::preview_window_ref() {
+            if let Some(win) = host::preview_window_live() {
                 let handle = host::win_id(win);
-                let number = host::live_ref(win)
-                    .buffer()
-                    .map_or(0, |b| b.read(host::buf_handle()));
+                let number = win.buffer().map_or(0, |b| b.read(host::buf_handle()));
                 dict.add_number(b"preview_winid", handle as i64);
                 dict.add_number(b"preview_bufnr", number as i64);
             }
@@ -7372,7 +7365,7 @@ pub fn reovim_ins_ctrl_x() {
 
 pub fn reovim_check_compl_option(dictionary: bool) -> bool {
     let cur = curbuf();
-    let lb = host::live_ref(cur);
+    let lb = host::live_curbuf();
     let local_empty = if dictionary {
         lb.read_cstr_bytes(host::buf_dict()).is_empty()
     } else {
@@ -7418,7 +7411,7 @@ fn get_next_dict_tsr_completion(kind: i32, dictionary: Option<&[u8]>, flags: i32
         expand_by_function(kind, compl_pattern(), ptr::null_mut());
         return;
     }
-    let lb = host::live_ref(cur);
+    let lb = host::live_curbuf();
     let local_bytes = if thesaurus {
         lb.read_cstr_bytes(host::buf_tsr())
     } else {
@@ -7868,7 +7861,7 @@ fn set_ctrl_x_mode(character: i32) -> bool {
 
 pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: bool) -> bool {
     let win = curwin();
-    let win_buf = host::live_ref(win).buffer();
+    let win_buf = host::live_curwin().buffer();
     let active = compl_state(|s| {
         s.started.get()
             && win.as_ptr() == s.curr_win.get()
@@ -8280,7 +8273,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
         0
     };
     let win = curwin();
-    let lw = host::live_ref(win);
+    let lw = host::live_curwin();
     let win_buf = lw.buffer();
     let row = lw.read(host::win_row_scan());
     let left = lw.read(host::win_col_scan());
@@ -8334,7 +8327,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
         loop {
             if super::buffer::reovim_char_avail() {
                 let w = curwin();
-                let wb = host::live_ref(w).buffer();
+                let wb = host::live_curwin().buffer();
                 let active = compl_state(|s| {
                     s.started.get()
                         && w.as_ptr() == s.curr_win.get()
@@ -8649,7 +8642,7 @@ fn process_next_cpt_value(
     let source = rem_bytes.first().copied().unwrap_or(0);
     let cur = curbuf();
     let expired = compl_state(|s| s.time_expired.get());
-    if source == b'.' && !host::live_ref(cur).read(host::buf_scanned()) && !skip && !expired {
+    if source == b'.' && !host::live_curbuf().read(host::buf_scanned()) && !skip && !expired {
         let mut first_pos = *start;
         if compl_state(|s| s.mode.get()) == 0
             && !fuzzy_collect
@@ -9109,8 +9102,8 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
     let mut advance = false;
     let mut start = initial;
     if !compl_state(|s| s.started.get()) {
-        for bref in host::all_buffers() {
-            host::live_ref_mut(bref).write(host::buf_scanned(), false);
+        for lb in host::all_buffers() {
+            host::live_ref_mut(lb.raw()).write(host::buf_scanned(), false);
         }
         if !compl_state(|s| s.next_state_cleared.replace(true)) {
             state.update(|ns| *ns = NextState::zeroed());
