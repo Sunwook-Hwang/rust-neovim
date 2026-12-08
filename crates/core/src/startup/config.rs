@@ -183,7 +183,7 @@ fn maybe_emit_rvim_migration_hint() {
         {
             return;
         }
-        let rvim_dir = OwnedPath(stdpaths_user_conf_subpath(c"".as_ptr().cast()).cast());
+        let rvim_dir = OwnedPath(stdpaths_user_conf_subpath(c"").cast());
         let Some(rvim_cstr) = rvim_dir.as_cstr() else {
             return;
         };
@@ -216,10 +216,9 @@ fn do_user_initialization() -> bool {
     }
     let user_candidates = InitKind::ORDER.map(|kind| InitCandidate {
         kind,
-        // SAFETY: `kind.filename()` is a static NUL-terminated C string literal.
-        path: ConfigPath::CAlloc(OwnedPath(unsafe {
-            stdpaths_user_conf_subpath(kind.filename().as_ptr().cast()).cast()
-        })),
+        path: ConfigPath::CAlloc(OwnedPath(
+            stdpaths_user_conf_subpath(kind.filename()).cast(),
+        )),
     });
     if let Some(exrc) = load_user_config(user_candidates) {
         return exrc;

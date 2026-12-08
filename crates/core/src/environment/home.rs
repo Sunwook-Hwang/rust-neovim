@@ -135,7 +135,7 @@ fn home_replace_bytes(
     written
 }
 
-pub(crate) unsafe extern "C" fn reovim_init_homedir() {
+pub(crate) fn reovim_init_homedir() {
     clear_homedir();
     let env = getenv_bytes(c"HOME");
     #[cfg(windows)]

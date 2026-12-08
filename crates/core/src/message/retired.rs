@@ -316,7 +316,7 @@ pub mod host_fns {
     #[cfg(test)]
     #[inline(always)]
     pub(crate) fn breaks() -> crate::grapheme::Break {
-        unsafe extern "C" fn test_breaks(_a: i32, _b: i32, _state: *mut i32) -> bool {
+        extern "C" fn test_breaks(_a: i32, _b: i32, _state: *mut i32) -> bool {
             true
         }
         test_breaks

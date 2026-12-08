@@ -167,7 +167,7 @@ fn get_mess_env() -> *mut u8 {
 
 /// # Safety
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
-pub unsafe extern "C" fn set_lang_var() {
+pub fn set_lang_var() {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_CTYPE, get_locale_val(LC_CTYPE), -1);
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_LANG, get_mess_env(), -1);
@@ -193,7 +193,7 @@ fn numeric_c() {
 
 /// # Safety
 /// Initializes process locale per Neovim's `init_locale`.
-pub unsafe extern "C" fn init_locale() {
+pub fn init_locale() {
     unsafe {
         setlocale(LC_ALL, c"".as_ptr().cast());
         numeric_c();
@@ -385,7 +385,7 @@ fn init_locales() {
 }
 
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_free_locales() {
+pub fn reovim_free_locales() {
     LOCALES.with(|l| l.borrow_mut().clear());
 }
 

@@ -315,9 +315,8 @@ fn user_subpath_bytes(index: usize, name_bytes: &[u8]) -> Vec<u8> {
     )
 }
 
-pub unsafe extern "C" fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `name`.
-    let bytes = user_subpath_bytes(CONFIG, unsafe { CStr::from_ptr(name.cast()).to_bytes() });
+pub fn stdpaths_user_conf_subpath(name: &CStr) -> *mut u8 {
+    let bytes = user_subpath_bytes(CONFIG, name.to_bytes());
     // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
     unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
