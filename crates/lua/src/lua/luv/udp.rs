@@ -238,7 +238,7 @@ fn parse_udp_open_flags(s: LuvStack, idx: i32) -> u32 {
 fn luv_udp_open(s: LuvStack) -> i32 {
     let sock = s.check_integer(2) as i32;
     let flags = parse_udp_open_flags(s, 3);
-    handle::run_handle_op_i32_u32(s, HandleKind::Udp, sock, flags, libuv::uv_udp_open_ex)
+    handle::run_handle_op_arg2(s, HandleKind::Udp, sock, flags, libuv::uv_udp_open_ex)
 }
 
 fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
@@ -268,10 +268,9 @@ fn luv_udp_bind(s: LuvStack) -> i32 {
 fn luv_udp_connect(s: LuvStack) -> i32 {
     let mut addr = MaybeUninit::zeroed();
     let top = s.get_top();
-    let raw = handle::check_kind(s, 1, HandleKind::Udp);
+    let _ = handle::check_kind(s, 1, HandleKind::Udp);
     let dest = destination(s, &mut addr, 2, 3, top);
-    // SAFETY: `check_kind` validated `raw`; `destination` initialized `addr` when non-null.
-    let status = unsafe { libuv::uv_udp_connect(raw, dest) };
+    let status = handle::call_handle_arg(s, HandleKind::Udp, dest, libuv::uv_udp_connect);
     s.push_result(status)
 }
 

@@ -86,10 +86,16 @@ fn listen(s: LuvStack) -> i32 {
     s.push_result(status)
 }
 
-fn accept(s: LuvStack) -> i32 {
-    // SAFETY: both stream arguments are checked before invoking libuv.
-    let status = unsafe { uv::accept_stream(check(s, 1), check(s, 2)) };
+fn run_stream_op_arg<A>(s: LuvStack, arg: A, op: unsafe extern "C" fn(RawHandle, A) -> i32) -> i32 {
+    // SAFETY: `check` validates the live stream handle on this stack before invoking `op`.
+    let status = unsafe { op(check(s, 1), arg) };
     s.push_result(status)
+}
+
+fn accept(s: LuvStack) -> i32 {
+    let _ = check(s, 1);
+    let client = check(s, 2);
+    run_stream_op_arg(s, client, uv::accept_stream)
 }
 
 unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_void) {
@@ -311,9 +317,7 @@ fn writable(s: LuvStack) -> i32 {
 fn set_blocking(s: LuvStack) -> i32 {
     s.check_type(2, 1);
     let blocking = i32::from(s.to_bool(2));
-    // SAFETY: `check` validates the live stream handle on this stack.
-    let status = unsafe { uv::set_blocking(check(s, 1), blocking) };
-    s.push_result(status)
+    run_stream_op_arg(s, blocking, uv::set_blocking)
 }
 
 pub(super) fn queue_size(s: LuvStack) -> i32 {

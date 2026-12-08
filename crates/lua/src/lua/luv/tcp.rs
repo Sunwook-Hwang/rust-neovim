@@ -167,7 +167,7 @@ fn luv_tcp_keepalive(s: LuvStack) -> i32 {
     } else {
         0
     };
-    handle::run_handle_op_i32_u32(s, HandleKind::Tcp, enable, delay, libuv::uv_tcp_keepalive)
+    handle::run_handle_op_arg2(s, HandleKind::Tcp, enable, delay, libuv::uv_tcp_keepalive)
 }
 
 fn luv_tcp_simultaneous_accepts(s: LuvStack) -> i32 {
@@ -201,11 +201,9 @@ pub(super) fn bind_sockaddr(
     op: unsafe extern "C" fn(*mut c_void, *const c_void, u32) -> i32,
 ) -> i32 {
     let port = s.check_integer(3) as i32;
-    let raw = handle::check_kind(s, 1, kind);
+    let _ = handle::check_kind(s, 1, kind);
     let addr = check_address(s, 2, port);
-    // SAFETY: `check_kind` validated `raw` and `check_address` initialized `addr`.
-    let status = unsafe { op(raw, (&raw const addr).cast(), flags) };
-    s.push_result(status)
+    handle::run_handle_op_arg2(s, kind, (&raw const addr).cast(), flags, op)
 }
 
 fn luv_tcp_bind(s: LuvStack) -> i32 {

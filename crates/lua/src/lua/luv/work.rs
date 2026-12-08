@@ -199,11 +199,10 @@ unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
         s.raw_get(REGISTRY);
         if s.type_at(-1) != FUNCTION {
             s.pop(1);
-            if luajit::luaL_loadbuffer(l, code.as_ptr(), code.len(), c"=pool".as_ptr().cast()) != 0
-            {
+            if s.inner().load_buffer(code, c"=pool") != 0 {
                 let message = String::from_utf8_lossy(s.bytes_at(-1));
                 eprintln!("Uncaught Error in work callback: {message}");
-                return luajit::lua_error(l);
+                s.inner().rethrow_error();
             }
             s.push_bytes(code);
             s.push_value(-2);

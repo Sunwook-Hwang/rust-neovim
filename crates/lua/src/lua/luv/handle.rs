@@ -601,13 +601,13 @@ pub(super) fn run_handle_op_i32(
     s.push_result(call_handle_arg(s, kind, arg, op))
 }
 
-/// Invoke a libuv handle operation taking `(i32, u32)` parameters (`tcp_keepalive`, `udp_open_ex`).
-pub(super) fn run_handle_op_i32_u32(
+/// Invoke a libuv handle operation taking two parameters (`tcp_keepalive`, `udp_open_ex`, `bind`).
+pub(super) fn run_handle_op_arg2<A, B>(
     s: LuvStack,
     kind: HandleKind,
-    a: i32,
-    b: u32,
-    op: unsafe extern "C" fn(*mut c_void, i32, u32) -> i32,
+    a: A,
+    b: B,
+    op: unsafe extern "C" fn(*mut c_void, A, B) -> i32,
 ) -> i32 {
     // SAFETY: `check_kind` validates the live handle before invoking `op`.
     let status = unsafe { op(check_kind(s, 1, kind), a, b) };

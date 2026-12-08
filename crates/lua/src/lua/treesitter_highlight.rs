@@ -1076,11 +1076,11 @@ impl TsQueryRef {
         self.query_u32(ts_query_pattern_count)
     }
 
-    fn query_str_by_id(
+    fn query_slice_by_id<T>(
         &self,
         id: u32,
-        fetch: unsafe extern "C-unwind" fn(*const c_void, u32, *mut u32) -> *const u8,
-    ) -> &[u8] {
+        fetch: unsafe extern "C-unwind" fn(*const c_void, u32, *mut u32) -> *const T,
+    ) -> &[T] {
         let mut len = 0u32;
         // SAFETY: `self.0` is a live `TSQuery*` and `id` is within the query's table bounds.
         unsafe {
@@ -1094,24 +1094,15 @@ impl TsQueryRef {
     }
 
     fn string_value(&self, id: u32) -> &[u8] {
-        self.query_str_by_id(id, ts_query_string_value_for_id)
+        self.query_slice_by_id(id, ts_query_string_value_for_id)
     }
 
     fn predicates_for_pattern(&self, p: u32) -> &[PredicateStep] {
-        let mut step_count = 0u32;
-        // SAFETY: `self.0` is a live `TSQuery*` and `p < self.pattern_count()`.
-        unsafe {
-            let ptr = ts_query_predicates_for_pattern(self.0, p, &mut step_count);
-            if ptr.is_null() || step_count == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(ptr, step_count as usize)
-            }
-        }
+        self.query_slice_by_id(p, ts_query_predicates_for_pattern)
     }
 
     fn capture_name(&self, id: u32) -> &[u8] {
-        self.query_str_by_id(id, ts_query_capture_name_for_id)
+        self.query_slice_by_id(id, ts_query_capture_name_for_id)
     }
 }
 
