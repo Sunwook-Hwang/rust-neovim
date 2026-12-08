@@ -1,5 +1,4 @@
 //! Process enumeration, process-group termination and liveness.
-use crate::allocation::xrealloc;
 #[allow(unused_imports)]
 use core::{ffi::c_void, ptr};
 
@@ -18,16 +17,40 @@ const SIGTERM: i32 = 15;
     target_os = "dragonfly"
 ))]
 use crate::ffi::libc_ext::sysctl;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-use crate::ffi::libc_ext::{fclose, fopen, fscanf};
 use crate::runtime_rs::uv::{error::UvError, os};
 
-unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
-    unsafe {
-        *list = xrealloc((*list).cast(), (*count + 1) * size_of::<i32>()).cast();
-        (*list).add(*count).write(pid);
-        *count += 1;
+/// Pure Safe Rust parser for BSD/Apple `kinfo_proc` byte buffers: extracts whether `pid`
+/// exists in the process table and collects all direct child PIDs whose `ppid == pid`.
+#[allow(dead_code)]
+pub(crate) fn extract_children_from_kinfo(
+    buf: &[u8],
+    pid: i32,
+    row_size: usize,
+    pid_offset: usize,
+    ppid_offset: usize,
+) -> (bool, Vec<i32>) {
+    if row_size == 0 || pid_offset + 4 > row_size || ppid_offset + 4 > row_size {
+        return (false, Vec::new());
     }
+    let mut exists = false;
+    let mut children = Vec::new();
+    for row in buf.chunks_exact(row_size) {
+        let child = i32::from_ne_bytes(row[pid_offset..pid_offset + 4].try_into().unwrap());
+        let parent = i32::from_ne_bytes(row[ppid_offset..ppid_offset + 4].try_into().unwrap());
+        exists |= child == pid;
+        if parent == pid {
+            children.push(child);
+        }
+    }
+    (exists, children)
+}
+
+/// Pure Safe Rust parser for Linux `/proc/<pid>/task/<pid>/children` whitespace-delimited PIDs.
+#[allow(dead_code)]
+pub(crate) fn parse_proc_children_text(text: &str) -> Vec<i32> {
+    text.split_whitespace()
+        .filter_map(|tok| tok.parse::<i32>().ok())
+        .collect()
 }
 
 #[cfg(any(
@@ -37,8 +60,7 @@ unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
     target_os = "openbsd",
     target_os = "dragonfly"
 ))]
-unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-    use crate::allocation::{xfree, xmalloc};
+fn children(pid: i32) -> Result<Vec<i32>, i32> {
     struct Table {
         size: usize,
         pid: usize,
@@ -78,10 +100,10 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
         mib_count: 3,
         mib: [1, 14, 0, 0, 0, 0],
     };
-    // SAFETY: sysctl first reports the needed length, the buffer is then allocated with exactly that length, and each row read stays inside len.
-    unsafe {
-        let mut len = 0;
-        let load = |out, len| {
+    let mut len = 0usize;
+    let load = |out: *mut c_void, len: *mut usize| {
+        // SAFETY: `TABLE.mib` has at least `TABLE.mib_count` entries and `out` has `*len` writable bytes (or is null for size query).
+        unsafe {
             sysctl(
                 TABLE.mib.as_ptr(),
                 TABLE.mib_count,
@@ -90,43 +112,25 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
                 ptr::null_mut(),
                 0,
             )
-        };
-        if load(ptr::null_mut(), &mut len) != 0 {
-            return 2;
         }
-        let procs = xmalloc(len);
-        if load(procs, &mut len) != 0 {
-            xfree(procs);
-            return 2;
-        }
-        let mut exists = false;
-        for i in 0..len / TABLE.size {
-            let row = procs.byte_add(i * TABLE.size);
-            let child = row.byte_add(TABLE.pid).cast::<i32>().read();
-            exists |= child == pid;
-            if row.byte_add(TABLE.ppid).cast::<i32>().read() == pid {
-                add_child(list, count, child);
-            }
-        }
-        xfree(procs);
-        i32::from(!exists)
+    };
+    if load(ptr::null_mut(), &mut len) != 0 {
+        return Err(2);
     }
+    let mut procs = vec![0u8; len];
+    if load(procs.as_mut_ptr().cast(), &mut len) != 0 {
+        return Err(2);
+    }
+    procs.truncate(len);
+    let (exists, list) =
+        extract_children_from_kinfo(&procs, pid, TABLE.size, TABLE.pid, TABLE.ppid);
+    if exists { Ok(list) } else { Err(1) }
 }
 #[cfg(any(target_os = "linux", target_os = "android"))]
-unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-    unsafe {
-        let path = format!("/proc/{pid}/task/{pid}/children\0");
-        let file = fopen(path.as_ptr(), c"r".as_ptr().cast());
-        if file.is_null() {
-            return 2;
-        }
-        let mut child = 0i32;
-        while fscanf(file, c"%d".as_ptr().cast(), &mut child as *mut i32) > 0 {
-            add_child(list, count, child);
-        }
-        fclose(file);
-        0
-    }
+fn children(pid: i32) -> Result<Vec<i32>, i32> {
+    let path = format!("/proc/{pid}/task/{pid}/children");
+    let text = std::fs::read_to_string(path).map_err(|_| 2)?;
+    Ok(parse_proc_children_text(&text))
 }
 #[cfg(not(any(
     target_os = "linux",
@@ -138,8 +142,8 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
     target_os = "openbsd",
     target_os = "dragonfly"
 )))]
-unsafe fn children(_: i32, _: &mut *mut i32, _: &mut usize) -> i32 {
-    0
+fn children(_: i32) -> Result<Vec<i32>, i32> {
+    Ok(Vec::new())
 }
 
 /// # Safety
@@ -148,19 +152,26 @@ pub unsafe extern "C" fn os_proc_children(pid: i32, out: *mut *mut i32, count: *
     if pid < 0 {
         return 2;
     }
+    #[cfg(windows)]
+    use win::children;
+    // SAFETY: Caller passes valid writable `out` and `count` pointers; `xmalloc` allocation
+    // transfers ownership to the C/Neovim caller when status == 0.
     unsafe {
         *out = ptr::null_mut();
         *count = 0;
-        let mut list = ptr::null_mut();
-        #[cfg(windows)]
-        use win::children;
-        let status = children(pid, &mut list, &mut *count);
-        if status == 0 {
-            *out = list;
-        } else if !list.is_null() {
-            crate::allocation::xfree(list.cast());
+        match children(pid) {
+            Ok(pids) => {
+                if !pids.is_empty() {
+                    let buf =
+                        crate::allocation::xmalloc(pids.len() * size_of::<i32>()).cast::<i32>();
+                    ptr::copy_nonoverlapping(pids.as_ptr(), buf, pids.len());
+                    *out = buf;
+                    *count = pids.len();
+                }
+                0
+            }
+            Err(status) => status,
         }
-        status
     }
 }
 
@@ -315,22 +326,21 @@ mod win {
             killed
         }
     }
-    pub(super) unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-        unsafe {
+    pub(super) fn children(pid: i32) -> Result<Vec<i32>, i32> {
+        let mut list = Vec::new();
+        // SAFETY: `Snapshot` wraps a valid Toolhelp32 snapshot handle.
+        let ok = unsafe {
             let Some(snapshot) = Snapshot::new() else {
-                return 2;
+                return Err(2);
             };
-            if snapshot.visit(|entry| {
+            snapshot.visit(|entry| {
                 if entry.ppid == pid as u32 {
-                    add_child(list, count, entry.pid as i32);
+                    list.push(entry.pid as i32);
                 }
                 true
-            }) {
-                0
-            } else {
-                2
-            }
-        }
+            })
+        };
+        if ok { Ok(list) } else { Err(2) }
     }
     pub(super) unsafe extern "C" fn reovim_os_proc_tree_kill_rec(proc: Handle, sig: i32) -> bool {
         unsafe {
@@ -387,5 +397,45 @@ mod win {
             });
             out
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_children_from_kinfo, parse_proc_children_text};
+
+    #[test]
+    fn extract_children_from_kinfo_finds_parent_and_direct_children() {
+        let row_size = 16;
+        let mut buf = vec![0u8; row_size * 3];
+        // Row 0: pid=100, ppid=1
+        buf[4..8].copy_from_slice(&100i32.to_ne_bytes());
+        buf[8..12].copy_from_slice(&1i32.to_ne_bytes());
+        // Row 1: pid=101, ppid=100
+        buf[row_size + 4..row_size + 8].copy_from_slice(&101i32.to_ne_bytes());
+        buf[row_size + 8..row_size + 12].copy_from_slice(&100i32.to_ne_bytes());
+        // Row 2: pid=102, ppid=100
+        buf[row_size * 2 + 4..row_size * 2 + 8].copy_from_slice(&102i32.to_ne_bytes());
+        buf[row_size * 2 + 8..row_size * 2 + 12].copy_from_slice(&100i32.to_ne_bytes());
+
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 100, row_size, 4, 8),
+            (true, vec![101, 102])
+        );
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 999, row_size, 4, 8),
+            (false, vec![])
+        );
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 100, 0, 4, 8),
+            (false, vec![])
+        );
+    }
+
+    #[test]
+    fn parse_proc_children_text_parses_whitespace_separated_pids() {
+        assert_eq!(parse_proc_children_text(""), Vec::<i32>::new());
+        assert_eq!(parse_proc_children_text("12 34\t56\n"), vec![12, 34, 56]);
+        assert_eq!(parse_proc_children_text("10 bad 20"), vec![10, 20]);
     }
 }

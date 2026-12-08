@@ -1,7 +1,7 @@
 //! Ex commands that select, display and edit argument-list entries.
 use super::edit::{ADD, DELETE, SET, reovim_arglist_edit};
 use super::{Host, current_list, entry, list_of, retired};
-use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
+use crate::allocation::{reovim_xfree, reovim_xstrdup};
 use crate::command::{
     buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
 };
@@ -31,19 +31,52 @@ unsafe fn count(h: &Host) -> i32 {
     unsafe { (*current_list(h)).entries.len }
 }
 
+/// Pure Safe Rust error-code classifier when an arglist index is out of range.
+#[inline]
+pub(super) fn argfile_range_error(count: i32, arg: i32) -> Option<i32> {
+    if (0..count).contains(&arg) {
+        None
+    } else if count <= 1 {
+        Some(0)
+    } else if arg < 0 {
+        Some(1)
+    } else {
+        Some(2)
+    }
+}
+
+/// Pure Safe Rust arglist index update after deleting 1-based range `line1..=line2`.
+#[inline]
+pub(super) fn adjust_index_after_delete(
+    cur_idx: i32,
+    line1: i32,
+    line2: i32,
+    new_count: i32,
+) -> i32 {
+    let n = line2 - line1 + 1;
+    let next = if cur_idx >= line2 {
+        cur_idx - n
+    } else if cur_idx > line1 {
+        line1
+    } else {
+        cur_idx
+    };
+    if new_count == 0 {
+        0
+    } else if next >= new_count {
+        new_count - 1
+    } else {
+        next
+    }
+}
+
 pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
     unsafe {
         let h = super::retired::state_host();
         let split = *(*e).cmd == b's';
         let saved = *index(h);
-        if !(0..count(h)).contains(&arg) {
-            super::retired::command_error(if count(h) <= 1 {
-                0
-            } else if arg < 0 {
-                1
-            } else {
-                2
-            });
+        if let Some(err) = argfile_range_error(count(h), arg) {
+            super::retired::command_error(err);
             return;
         }
         if !split
@@ -197,15 +230,13 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg) {
             if len <= 0 {
                 return;
             }
-            let items = reovim_xmalloc(len as usize * size_of::<*mut u8>()).cast::<*mut u8>();
             crate::completion::reovim_gotocmdline(true);
-            let mut i = 0;
-            while i < count(h) {
-                *items.add(i as usize) = retired::alist_name(entry(current_list(h), i));
-                i += 1;
-            }
-            super::retired::list_in_columns(items, count(h), *index(h));
-            reovim_xfree(items.cast());
+            let mut items: Vec<*mut u8> = (*current_list(h))
+                .entries()
+                .iter()
+                .map(|item| retired::alist_name(item))
+                .collect();
+            super::retired::list_in_columns(items.as_mut_ptr(), items.len() as i32, *index(h));
         } else if (*e).cmdidx == CMD_ARGLOCAL {
             let dest = list_of(*crate::value::window::host::current_win(), h);
             crate::garray::grow(&raw mut (*dest).entries, (*h.global).entries.len);
@@ -290,16 +321,7 @@ pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg) {
             } else {
                 super::index::delete_range((*e).line1 - 1, (*e).line2, h);
                 let i = index(h);
-                if *i >= (*e).line2 {
-                    *i -= n;
-                } else if *i > (*e).line1 {
-                    *i = (*e).line1;
-                }
-                if count(h) == 0 {
-                    *i = 0;
-                } else if *i >= count(h) {
-                    *i = count(h) - 1;
-                }
+                *i = adjust_index_after_delete(*i, (*e).line1, (*e).line2, count(h));
             }
         } else {
             reovim_arglist_edit((*e).arg, DELETE, 0, false, h);
