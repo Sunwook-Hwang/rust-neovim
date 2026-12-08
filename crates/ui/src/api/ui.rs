@@ -69,56 +69,140 @@ const EVENT_BUF_SIZE: usize = 256;
 const MAX_SCHAR_SIZE: usize = 32;
 const NO_SCREEN: i32 = 2;
 const CHAN_STDIO: u64 = 1;
-#[inline]
-unsafe fn byte(buf: *mut *mut u8, n: u8) {
-    unsafe {
-        **buf = n;
-        *buf = (*buf).add(1)
-    }
+/// Bounds-checked Safe Rust MessagePack writer over a mutable byte slice.
+struct MpackWriter<'a> {
+    buf: &'a mut [u8],
+    pos: usize,
 }
-#[inline]
-unsafe fn word(buf: *mut *mut u8, n: u32) {
-    unsafe {
-        ptr::copy_nonoverlapping((n as u16).to_be_bytes().as_ptr(), *buf, 2);
-        *buf = (*buf).add(2)
+
+impl<'a> MpackWriter<'a> {
+    #[inline]
+    fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, pos: 0 }
     }
-}
-#[inline]
-unsafe fn array(buf: *mut *mut u8, n: u32) {
-    unsafe {
-        if n < 16 {
-            byte(buf, 0x90 | n as u8);
-        } else if n < 65536 {
-            byte(buf, 0xdc);
-            word(buf, n);
+
+    #[inline]
+    const fn written(&self) -> usize {
+        self.pos
+    }
+
+    #[inline]
+    fn write_byte(&mut self, value: u8) {
+        self.buf[self.pos] = value;
+        self.pos += 1;
+    }
+
+    #[inline]
+    fn write_u16_be(&mut self, value: u16) {
+        self.buf[self.pos..self.pos + 2].copy_from_slice(&value.to_be_bytes());
+        self.pos += 2;
+    }
+
+    #[inline]
+    fn write_array_header(&mut self, len: u32) {
+        if len < 16 {
+            self.write_byte(0x90 | len as u8);
+        } else if len < 65536 {
+            self.write_byte(0xdc);
+            self.write_u16_be(len as u16);
         } else {
-            byte(buf, 0xdd);
-            ptr::copy_nonoverlapping(n.to_be_bytes().as_ptr(), *buf, 4);
-            *buf = (*buf).add(4);
+            self.write_byte(0xdd);
+            self.buf[self.pos..self.pos + 4].copy_from_slice(&len.to_be_bytes());
+            self.pos += 4;
         }
     }
+
+    #[inline]
+    fn write_uint(&mut self, value: u32) {
+        let mut encoded = [0u8; 9];
+        let len = packer::encode_uint(value, &mut encoded);
+        self.buf[self.pos..self.pos + len].copy_from_slice(&encoded[..len]);
+        self.pos += len;
+    }
+
+    #[inline]
+    fn write_bool(&mut self, value: bool) {
+        self.write_byte(if value { 0xc3 } else { 0xc2 });
+    }
+
+    /// Writes a 16-bit dynamic array header (`0xdc` + 2-byte placeholder) and
+    /// returns the byte offset of the 2-byte length slot so it can be patched later.
+    #[inline]
+    fn write_dynamic_array16(&mut self) -> usize {
+        self.write_byte(0xdc);
+        let slot_offset = self.pos;
+        self.write_u16_be(0xffef);
+        slot_offset
+    }
+
+    #[inline]
+    fn write_fixstr(&mut self, bytes: &[u8]) {
+        debug_assert!(bytes.len() < 32);
+        self.write_byte(0xa0 | bytes.len() as u8);
+        if !bytes.is_empty() {
+            self.buf[self.pos..self.pos + bytes.len()].copy_from_slice(bytes);
+            self.pos += bytes.len();
+        }
+    }
+
+    /// Writes a `grid_line` 5-element header `[grid, row, col, <dynamic cells>, ...]`
+    /// and returns the byte offset of the 16-bit cells-array length slot.
+    #[inline]
+    fn write_grid_line_header(&mut self, grid: u32, row: u32, col: u32) -> usize {
+        self.write_array_header(5);
+        self.write_uint(grid);
+        self.write_uint(row);
+        self.write_uint(col);
+        self.write_dynamic_array16()
+    }
+
+    /// Writes a clear-space cell tuple `[" ", attr, repeat]`.
+    #[inline]
+    fn write_clear_chunk(&mut self, attr: u32, repeat: u32) {
+        self.write_array_header(3);
+        self.write_fixstr(b" ");
+        self.write_uint(attr);
+        self.write_uint(repeat);
+    }
+
+    /// Writes an ASCII run tuple `[bytes, attr, 0]` (`rvi_ascii_runs`).
+    #[inline]
+    fn write_ascii_run(&mut self, bytes: &[u8], attr: u32) {
+        self.write_array_header(3);
+        self.write_fixstr(bytes);
+        self.write_uint(attr);
+        self.write_uint(0);
+    }
 }
-use packer::uint;
+
+/// Patches a 16-bit big-endian length slot in-place.
 #[inline]
-unsafe fn boolean(buf: *mut *mut u8, n: bool) {
-    unsafe { byte(buf, if n { 0xc3 } else { 0xc2 }) }
+fn patch_u16_be(slot: &mut [u8; 2], value: u16) {
+    *slot = value.to_be_bytes();
 }
+
 unsafe fn dynamic(buf: *mut *mut u8) -> *mut u8 {
+    // SAFETY: Caller provides `*buf` with at least 3 writable bytes.
     unsafe {
-        byte(buf, 0xdc);
-        let pos = *buf;
-        word(buf, 0xffef);
-        pos
+        let start = *buf;
+        let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, 3));
+        let slot_offset = w.write_dynamic_array16();
+        *buf = start.add(w.written());
+        start.add(slot_offset)
     }
 }
 unsafe fn small(buf: *mut *mut u8, p: *const u8, n: usize) {
+    // SAFETY: Caller provides `*buf` with at least `n + 1` writable bytes and `p` readable for `n`.
     unsafe {
-        debug_assert!(n < 32);
-        byte(buf, 0xa0 | n as u8);
-        if n > 0 {
-            ptr::copy_nonoverlapping(p, *buf, n);
-        }
-        *buf = (*buf).add(n)
+        let start = *buf;
+        let bytes = if n == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(p, n)
+        };
+        let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, n + 1));
+        w.write_fixstr(bytes);
+        *buf = start.add(w.written());
     }
 }
 fn integer(n: i64) -> Object {
@@ -180,7 +264,10 @@ unsafe fn destroy(ui: *mut RemoteUi) {
 unsafe fn finish_event(ui: *mut RemoteUi) {
     unsafe {
         if !(*ui).current_event.is_null() {
-            word(ptr::addr_of_mut!((*ui).calls_pos), 1 + (*ui).calls);
+            patch_u16_be(
+                &mut *(*ui).calls_pos.cast::<[u8; 2]>(),
+                (1 + (*ui).calls) as u16,
+            );
             (*ui).current_event = ptr::null();
             (*ui).calls_pos = ptr::null_mut();
             (*ui).calls = 0;
@@ -213,7 +300,10 @@ unsafe fn flush_buffer(ui: *mut RemoteUi, incomplete: bool) {
         (*ui).incomplete_event = incomplete;
         finish_event(ui);
         if !(*ui).events_pos.is_null() {
-            word(ptr::addr_of_mut!((*ui).events_pos), (*ui).events);
+            patch_u16_be(
+                &mut *(*ui).events_pos.cast::<[u8; 2]>(),
+                (*ui).events as u16,
+            );
             (*ui).events = 0;
             (*ui).events_pos = ptr::null_mut();
         }
@@ -245,18 +335,28 @@ unsafe fn prepare(ui: *mut RemoteUi, name: *const u8) {
                 && core::ffi::CStr::from_ptr((*ui).current_event.cast()).to_bytes()
                     != core::ffi::CStr::from_ptr(name.cast()).to_bytes())
         {
-            let buf = ptr::addr_of_mut!((*ui).packer.cursor);
+            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
             if (*ui).events_pos.is_null() {
-                array(buf, 3);
-                uint(buf, 2);
-                small(buf, c"redraw".as_ptr().cast(), 6);
-                (*ui).events_pos = dynamic(buf);
+                let start = (*ui).packer.cursor;
+                let avail = (*ui).packer.end.offset_from(start) as usize;
+                let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
+                w.write_array_header(3);
+                w.write_uint(2);
+                w.write_fixstr(b"redraw");
+                let events_off = w.write_dynamic_array16();
+                (*ui).packer.cursor = start.add(w.written());
+                (*ui).events_pos = start.add(events_off);
                 debug_assert!((*ui).current_event.is_null());
             }
             finish_event(ui);
             (*ui).current_event = name;
-            (*ui).calls_pos = dynamic(buf);
-            small(buf, name, CStr::from_ptr(name.cast()).to_bytes().len());
+            let start = (*ui).packer.cursor;
+            let avail = (*ui).packer.end.offset_from(start) as usize;
+            let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
+            let calls_off = w.write_dynamic_array16();
+            w.write_fixstr(name_bytes);
+            (*ui).packer.cursor = start.add(w.written());
+            (*ui).calls_pos = start.add(calls_off);
             (*ui).events += 1;
             (*ui).calls = 1;
         } else {
@@ -537,15 +637,6 @@ unsafe fn put_cell(ui: *mut RemoteUi, cell: *const u8) {
         push(ui, c"put".as_ptr().cast(), borrowed_array(&mut args));
     }
 }
-unsafe fn clear_chunk(ui: *mut RemoteUi, buf: *mut *mut u8, attr: i64, repeat: u32) {
-    unsafe {
-        (*ui).pending_cells += 1;
-        array(buf, 3);
-        small(buf, c" ".as_ptr().cast(), 1);
-        uint(buf, attr as u32);
-        uint(buf, repeat);
-    }
-}
 /// Longest ASCII run sent as one `grid_line` element; fits a msgpack fixstr.
 const ASCII_RUN_MAX: usize = 31;
 const SPACE_SCHAR: u32 = u32::from_ne_bytes([b' ', 0, 0, 0]);
@@ -589,18 +680,8 @@ struct LineEncoder {
     was_space: bool,
 }
 
-unsafe fn grid_line_header(buf: *mut *mut u8, grid: u32, row: u32, col: u32) -> *mut u8 {
-    unsafe {
-        array(buf, 5);
-        uint(buf, grid);
-        uint(buf, row);
-        uint(buf, col);
-        dynamic(buf)
-    }
-}
-
 impl LineEncoder {
-    unsafe fn put(&mut self, ui: *mut RemoteUi, buf: *mut *mut u8, element: Element) {
+    unsafe fn put(&mut self, ui: *mut RemoteUi, element: Element) {
         unsafe {
             // A lone byte goes out as an upstream cell: `[c, attr, 0]` means "no cell".
             let element = match element {
@@ -619,16 +700,27 @@ impl LineEncoder {
             if UI_BUF_SIZE - position(ui) < 2 * (1 + 2 + payload + 5 + 5) + 1
                 || (*ui).pending_cells >= 500
             {
+                let start = (*ui).packer.cursor;
+                let avail = (*ui).packer.end.offset_from(start) as usize;
+                let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
                 if self.was_space {
                     self.nelem += 1;
-                    clear_chunk(ui, buf, self.clear_attr, 0);
+                    (*ui).pending_cells += 1;
+                    w.write_clear_chunk(self.clear_attr as u32, 0);
                 }
-                word(&mut self.lenpos, self.nelem);
-                boolean(buf, false);
+                patch_u16_be(&mut *self.lenpos.cast::<[u8; 2]>(), self.nelem as u16);
+                w.write_bool(false);
+                (*ui).packer.cursor = start.add(w.written());
                 flush_buffer(ui, false);
                 prepare(ui, c"grid_line".as_ptr().cast());
                 let col = self.start.wrapping_add(first as u32);
-                self.lenpos = grid_line_header(buf, self.grid, self.row, col);
+                let hdr_start = (*ui).packer.cursor;
+                let hdr_avail = (*ui).packer.end.offset_from(hdr_start) as usize;
+                let mut hw =
+                    MpackWriter::new(core::slice::from_raw_parts_mut(hdr_start, hdr_avail));
+                let len_off = hw.write_grid_line_header(self.grid, self.row, col);
+                (*ui).packer.cursor = hdr_start.add(hw.written());
+                self.lenpos = hdr_start.add(len_off);
                 self.nelem = 0;
                 self.last_hl = -1;
             }
@@ -644,26 +736,34 @@ impl LineEncoder {
                     } else {
                         1
                     };
-                    array(buf, size);
-                    let size_byte = *buf;
-                    *buf = (*buf).add(1);
-                    let len = grid::schar_get_adv(buf, cell);
+                    let start = (*ui).packer.cursor;
+                    let avail = (*ui).packer.end.offset_from(start) as usize;
+                    let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
+                    w.write_array_header(size);
+                    let size_byte = start.add(w.written());
+                    let mut adv = size_byte.add(1);
+                    let len = grid::schar_get_adv(&raw mut adv, cell);
                     *size_byte = 0xa0 | len as u8;
+                    let rest_avail = (*ui).packer.end.offset_from(adv) as usize;
+                    let mut tail =
+                        MpackWriter::new(core::slice::from_raw_parts_mut(adv, rest_avail));
                     if size >= 2 {
-                        uint(buf, attr as u32);
+                        tail.write_uint(attr as u32);
                         if size >= 3 {
-                            uint(buf, repeat);
+                            tail.write_uint(repeat);
                         }
                     }
+                    (*ui).packer.cursor = adv.add(tail.written());
                     (*ui).pending_cells += repeat.min(2) as usize;
                     self.last_hl = attr;
                     self.was_space = cell == SPACE_SCHAR;
                 }
                 Element::Run(run) => {
-                    array(buf, 3);
-                    small(buf, run.bytes.as_ptr(), run.len);
-                    uint(buf, run.attr as u32);
-                    uint(buf, 0);
+                    let start = (*ui).packer.cursor;
+                    let avail = (*ui).packer.end.offset_from(start) as usize;
+                    let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
+                    w.write_ascii_run(&run.bytes[..run.len], run.attr as u32);
+                    (*ui).packer.cursor = start.add(w.written());
                     (*ui).pending_cells += run.len;
                     self.last_hl = run.attr;
                     self.was_space = run.bytes[run.len - 1] == b' ';
@@ -687,37 +787,51 @@ unsafe fn raw_line(
 ) {
     unsafe {
         const { assert!(MAX_SCHAR_SIZE - 1 < 32) };
+        let ncells = (end - start).max(0) as usize;
+        let chunk_slice = if ncells == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(chunk, ncells)
+        };
+        let attrs_slice = if ncells == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(attrs, ncells)
+        };
         if (*ui).extensions[5] {
             prepare(ui, c"grid_line".as_ptr().cast());
-            let buf = ptr::addr_of_mut!((*ui).packer.cursor);
+            let hdr_start = (*ui).packer.cursor;
+            let hdr_avail = (*ui).packer.end.offset_from(hdr_start) as usize;
+            let mut hw = MpackWriter::new(core::slice::from_raw_parts_mut(hdr_start, hdr_avail));
+            let len_off = hw.write_grid_line_header(grid as u32, row as u32, start as u32);
+            (*ui).packer.cursor = hdr_start.add(hw.written());
             let mut line = LineEncoder {
                 grid: grid as u32,
                 row: row as u32,
                 start: start as u32,
                 clear_attr,
-                lenpos: grid_line_header(buf, grid as u32, row as u32, start as u32),
+                lenpos: hdr_start.add(len_off),
                 nelem: 0,
                 last_hl: -1,
                 was_space: false,
             };
-            let ncells = (end - start) as usize;
             let ascii_runs = (*ui).ascii_runs;
             let mut run = AsciiRun::default();
             let mut repeat = 0u32;
             for i in 0..ncells {
                 repeat += 1;
                 if i == ncells - 1
-                    || *attrs.add(i) != *attrs.add(i + 1)
-                    || *chunk.add(i) != *chunk.add(i + 1)
+                    || attrs_slice[i] != attrs_slice[i + 1]
+                    || chunk_slice[i] != chunk_slice[i + 1]
                 {
-                    let cell = *chunk.add(i);
-                    let attr = *attrs.add(i);
+                    let cell = chunk_slice[i];
+                    let attr = attrs_slice[i];
                     if ascii_runs
                         && repeat == 1
                         && let Some(byte) = run_byte(cell)
                     {
                         if run.len > 0 && (run.attr != attr || run.len == ASCII_RUN_MAX) {
-                            line.put(ui, buf, Element::Run(&run));
+                            line.put(ui, Element::Run(&run));
                             run.len = 0;
                         }
                         if run.len == 0 {
@@ -728,13 +842,12 @@ unsafe fn raw_line(
                         run.len += 1;
                     } else {
                         if run.len > 0 {
-                            line.put(ui, buf, Element::Run(&run));
+                            line.put(ui, Element::Run(&run));
                             run.len = 0;
                         }
                         let first = i + 1 - repeat as usize;
                         line.put(
                             ui,
-                            buf,
                             Element::Cell {
                                 first,
                                 cell,
@@ -747,20 +860,25 @@ unsafe fn raw_line(
                 }
             }
             if run.len > 0 {
-                line.put(ui, buf, Element::Run(&run));
+                line.put(ui, Element::Run(&run));
             }
+            let tail_start = (*ui).packer.cursor;
+            let tail_avail = (*ui).packer.end.offset_from(tail_start) as usize;
+            let mut tw = MpackWriter::new(core::slice::from_raw_parts_mut(tail_start, tail_avail));
             if end < clear || line.was_space {
                 line.nelem += 1;
-                clear_chunk(ui, buf, clear_attr, (clear - end) as u32);
+                (*ui).pending_cells += 1;
+                tw.write_clear_chunk(clear_attr as u32, (clear - end) as u32);
             }
-            word(&mut line.lenpos, line.nelem);
-            boolean(buf, flags & 1 != 0);
+            patch_u16_be(&mut *line.lenpos.cast::<[u8; 2]>(), line.nelem as u16);
+            tw.write_bool(flags & 1 != 0);
+            (*ui).packer.cursor = tail_start.add(tw.written());
         } else {
-            for i in 0..(end - start) as i32 {
+            for i in 0..ncells {
                 cursor(ui, row, start + i as i64);
-                highlight_set(ui, *attrs.add(i as usize));
+                highlight_set(ui, attrs_slice[i]);
                 let mut cell = [0u8; 32];
-                grid::abi::reovim_grid_schar_get(cell.as_mut_ptr(), *chunk.add(i as usize));
+                grid::abi::reovim_grid_schar_get(cell.as_mut_ptr(), chunk_slice[i]);
                 put_cell(ui, cell.as_ptr());
                 if crate::unicode::reovim_utf_ambiguous(cell.as_ptr(), reovim_unicode_property) {
                     (*ui).client_col = -1;
@@ -1530,3 +1648,87 @@ event!(remote_ui_msg_set_pos,c"msg_set_pos",(grid:i64=>integer(grid),row:i64=>in
 event!(remote_ui_win_viewport,c"win_viewport",(grid:i64=>integer(grid),win:i32=>window_object(win),topline:i64=>integer(topline),botline:i64=>integer(botline),curline:i64=>integer(curline),curcol:i64=>integer(curcol),line_count:i64=>integer(line_count),scroll_delta:i64=>integer(scroll_delta)));
 event!(remote_ui_win_viewport_margins,c"win_viewport_margins",(grid:i64=>integer(grid),win:i32=>window_object(win),top:i64=>integer(top),bottom:i64=>integer(bottom),left:i64=>integer(left),right:i64=>integer(right)));
 event!(remote_ui_error_exit,c"error_exit",(status:i64=>integer(status)));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mpack_writer_array_headers_and_uints() {
+        let mut buf = [0u8; 32];
+        let mut w = MpackWriter::new(&mut buf);
+        w.write_array_header(0);
+        w.write_array_header(15);
+        w.write_array_header(16);
+        w.write_array_header(65536);
+        w.write_uint(0);
+        w.write_uint(127);
+        w.write_uint(128);
+        w.write_uint(256);
+        w.write_uint(70000);
+        w.write_bool(true);
+        w.write_bool(false);
+        let written = w.written();
+        assert_eq!(
+            &buf[..written],
+            &[
+                0x90, // fixarray(0)
+                0x9f, // fixarray(15)
+                0xdc, 0x00, 0x10, // array16(16)
+                0xdd, 0x00, 0x01, 0x00, 0x00, // array32(65536)
+                0x00, // fixint(0)
+                0x7f, // fixint(127)
+                0xcc, 0x80, // uint8(128)
+                0xcd, 0x01, 0x00, // uint16(256)
+                0xce, 0x00, 0x01, 0x11, 0x70, // uint32(70000)
+                0xc3, // true
+                0xc2, // false
+            ]
+        );
+    }
+
+    #[test]
+    fn mpack_writer_grid_line_clear_and_ascii_run() {
+        let mut buf = [0u8; 64];
+        let mut w = MpackWriter::new(&mut buf);
+        let len_slot = w.write_grid_line_header(1, 2, 3);
+        w.write_ascii_run(b"hi", 7);
+        w.write_clear_chunk(0, 5);
+        w.write_bool(true);
+        let written = w.written();
+        let slot: &mut [u8; 2] = (&mut buf[len_slot..len_slot + 2]).try_into().unwrap();
+        patch_u16_be(slot, 2);
+        assert_eq!(
+            &buf[..written],
+            &[
+                0x95, 0x01, 0x02, 0x03, // [grid=1, row=2, col=3,
+                0xdc, 0x00, 0x02, // array16(2):
+                0x93, 0xa2, b'h', b'i', 0x07, 0x00, // ["hi", 7, 0]
+                0x93, 0xa1, b' ', 0x00, 0x05, // [" ", 0, 5]
+                0xc3, // wrap=true]
+            ]
+        );
+    }
+
+    #[test]
+    fn mpack_writer_fixstr_empty_and_nonempty() {
+        let mut buf = [0u8; 16];
+        let mut w = MpackWriter::new(&mut buf);
+        w.write_fixstr(b"");
+        w.write_fixstr(b"redraw");
+        let written = w.written();
+        assert_eq!(
+            &buf[..written],
+            &[0xa0, 0xa6, b'r', b'e', b'd', b'r', b'a', b'w']
+        );
+    }
+
+    #[test]
+    fn run_byte_accepts_only_printable_single_byte_ascii() {
+        assert_eq!(run_byte(SPACE_SCHAR), Some(b' '));
+        assert_eq!(run_byte(u32::from_ne_bytes([b'~', 0, 0, 0])), Some(b'~'));
+        assert_eq!(run_byte(u32::from_ne_bytes([0x1f, 0, 0, 0])), None);
+        assert_eq!(run_byte(u32::from_ne_bytes([0x7f, 0, 0, 0])), None);
+        assert_eq!(run_byte(u32::from_ne_bytes([b'a', 1, 0, 0])), None);
+    }
+}
