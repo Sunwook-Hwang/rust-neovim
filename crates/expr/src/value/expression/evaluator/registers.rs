@@ -334,10 +334,7 @@ pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
 
         if let Some(arg2) = args.get(2) {
             if kind != MAUTO {
-                safe_tv::emit_string_error(
-                    c"E118: Too many arguments for function: %s",
-                    c"setreg",
-                );
+                safe_tv::emit_string_error(c"E118: Too many arguments for function: %s", c"setreg");
                 return;
             }
             let mut optionbuf = [0u8; 65];

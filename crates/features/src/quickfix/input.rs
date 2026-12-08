@@ -235,12 +235,7 @@ impl State {
         LineStatus::Line
     }
 
-    fn read_buffer(
-        &mut self,
-        buf: Option<NonNull<c_void>>,
-        current: i32,
-        last: i32,
-    ) -> LineStatus {
+    fn read_buffer(&mut self, buf: Option<NonNull<c_void>>, current: i32, last: i32) -> LineStatus {
         if current > last {
             return LineStatus::Eof;
         }
@@ -401,8 +396,7 @@ impl State {
                         pos: 0,
                     },
                     TypvalKind::List => {
-                        let first_item =
-                            tv.as_list_ptr().and_then(|l| NonNull::new((*l).first));
+                        let first_item = tv.as_list_ptr().and_then(|l| NonNull::new((*l).first));
                         InputSource::List(first_item)
                     }
                     _ => InputSource::UnsupportedValue,

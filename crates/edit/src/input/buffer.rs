@@ -575,7 +575,8 @@ impl BufferPool {
     }
 
     fn get(&self, id: usize) -> Option<&SafeInputBuffer> {
-        id.checked_sub(1).and_then(|idx| self.slots.get(idx)?.as_ref())
+        id.checked_sub(1)
+            .and_then(|idx| self.slots.get(idx)?.as_ref())
     }
 
     fn get_mut(&mut self, id: usize) -> Option<&mut SafeInputBuffer> {
@@ -617,7 +618,8 @@ thread_local! {
 
 fn is_buffer_empty(buffer: &Buffer) -> bool {
     buffer.index == 0
-        || BUFFER_POOL.with_borrow(|pool| pool.get(buffer.index).is_none_or(SafeInputBuffer::is_empty))
+        || BUFFER_POOL
+            .with_borrow(|pool| pool.get(buffer.index).is_none_or(SafeInputBuffer::is_empty))
 }
 
 fn clone_buffer(src: &Buffer) -> Buffer {

@@ -130,8 +130,7 @@ pub(crate) fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
     let mut arena = ApiArena::new();
     let array = convert_arguments(tail, &mut arena, &mut storage, true);
     // SAFETY: `chan_id`, `name`, and `array` are valid on the editor main thread.
-    let ok =
-        unsafe { funcs_retired::native::rpc_send_event(chan_id, name.as_ptr().cast(), array) };
+    let ok = unsafe { funcs_retired::native::rpc_send_event(chan_id, name.as_ptr().cast(), array) };
     drop(arena);
     if !ok {
         rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist");
@@ -363,7 +362,10 @@ mod tests {
         assert_eq!(parse_rpc_channel(&pos, true), Some(7));
         assert_eq!(parse_rpc_channel(&pos, false), Some(7));
 
-        let non_num = [Value::from_scalar(ScalarSnapshot::NullContainer(crate::value::DICT), 0)];
+        let non_num = [Value::from_scalar(
+            ScalarSnapshot::NullContainer(crate::value::DICT),
+            0,
+        )];
         assert_eq!(parse_rpc_channel(&non_num, true), None);
     }
 

@@ -901,27 +901,57 @@ mod tests {
 
         assert_eq!(bounded_cells_slice(b"a", &table, prop), 1);
         assert_eq!(bounded_cells_slice(b"\x80", &table, prop), 4);
-        assert_eq!(bounded_cells_slice("\u{2600}\u{fe0f}".as_bytes(), &table, prop), 2);
-        assert_eq!(bounded_cells_slice(&"\u{2600}\u{fe0f}".as_bytes()[..5], &table, prop), 1);
+        assert_eq!(
+            bounded_cells_slice("\u{2600}\u{fe0f}".as_bytes(), &table, prop),
+            2
+        );
+        assert_eq!(
+            bounded_cells_slice(&"\u{2600}\u{fe0f}".as_bytes()[..5], &table, prop),
+            1
+        );
 
         assert_eq!(
             string_cells_slice::<false>(b"abc", &table, prop, join_combining, false),
             3
         );
         assert_eq!(
-            string_cells_slice::<false>("a\u{0301}b".as_bytes(), &table, prop, join_combining, false),
+            string_cells_slice::<false>(
+                "a\u{0301}b".as_bytes(),
+                &table,
+                prop,
+                join_combining,
+                false
+            ),
             2
         );
         assert_eq!(
-            string_cells_slice::<false>("\u{2600}\u{fe0f}".as_bytes(), &table, prop, join_combining, false),
+            string_cells_slice::<false>(
+                "\u{2600}\u{fe0f}".as_bytes(),
+                &table,
+                prop,
+                join_combining,
+                false
+            ),
             2
         );
         assert_eq!(
-            string_cells_slice::<false>("\u{0644}\u{0627}".as_bytes(), &table, prop, join_combining, false),
+            string_cells_slice::<false>(
+                "\u{0644}\u{0627}".as_bytes(),
+                &table,
+                prop,
+                join_combining,
+                false
+            ),
             2
         );
         assert_eq!(
-            string_cells_slice::<false>("\u{0644}\u{0627}".as_bytes(), &table, prop, join_combining, true),
+            string_cells_slice::<false>(
+                "\u{0644}\u{0627}".as_bytes(),
+                &table,
+                prop,
+                join_combining,
+                true
+            ),
             1
         );
         assert_eq!(

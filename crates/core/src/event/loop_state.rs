@@ -1,8 +1,8 @@
 //! Loop scheduling and shutdown own their queue transitions in Rust.
 use super::{multiqueue as q, runtime};
+use crate::allocation::reovim_xfree;
 pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
-use crate::allocation::reovim_xfree;
 use core::{
     ffi::c_void,
     marker::PhantomData,
@@ -359,10 +359,7 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
         for offset in [runtime::CHILDREN_WATCHER, runtime::CHILDREN_KILL_TIMER] {
             legacy::close_handle(lp.field_ptr(offset), None);
         }
-        legacy::close_handle(
-            lp.poll_timer_ptr(),
-            Some(legacy::loop_poll_timer_closed),
-        );
+        legacy::close_handle(lp.poll_timer_ptr(), Some(legacy::loop_poll_timer_closed));
         for offset in [runtime::EXIT_DELAY_TIMER, runtime::ASYNC_HANDLE] {
             legacy::close_handle(lp.field_ptr(offset), None);
         }
@@ -493,9 +490,18 @@ mod tests {
     fn event_loop_layout_and_poll_timer_tracking_match_contract() {
         assert_eq!(core::mem::size_of::<EventLoop>(), 1928);
         assert_eq!(offset_of!(EventLoop, events), runtime::LOOP_EVENTS);
-        assert_eq!(offset_of!(EventLoop, thread_events), runtime::LOOP_THREAD_EVENTS);
-        assert_eq!(offset_of!(EventLoop, fast_events), runtime::LOOP_FAST_EVENTS);
-        assert_eq!(offset_of!(EventLoop, children_items), runtime::CHILDREN_ITEMS);
+        assert_eq!(
+            offset_of!(EventLoop, thread_events),
+            runtime::LOOP_THREAD_EVENTS
+        );
+        assert_eq!(
+            offset_of!(EventLoop, fast_events),
+            runtime::LOOP_FAST_EVENTS
+        );
+        assert_eq!(
+            offset_of!(EventLoop, children_items),
+            runtime::CHILDREN_ITEMS
+        );
         assert_eq!(offset_of!(EventLoop, poll_timer), runtime::POLL_TIMER);
         assert_eq!(offset_of!(EventLoop, mutex), runtime::MUTEX);
         assert_eq!(offset_of!(EventLoop, recursive), runtime::RECURSIVE);

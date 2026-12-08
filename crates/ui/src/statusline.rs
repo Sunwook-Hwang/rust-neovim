@@ -1586,19 +1586,13 @@ fn stl_postprocess_buf_with(
     } = params;
     let out_base = out_buf.as_mut_ptr();
     let out_len = out_buf.len();
-    let ptr_to_offset = |p: *mut u8| -> usize {
-        (p as usize)
-            .saturating_sub(out_base as usize)
-            .min(out_len)
-    };
+    let ptr_to_offset =
+        |p: *mut u8| -> usize { (p as usize).saturating_sub(out_base as usize).min(out_len) };
     let mut width = slice_text_width_with(&out_buf[..output_length], table, arabic);
     let mut new_count = active_items.len();
     let mut truncated_cut = None;
 
-    if maximum > 0
-        && width > maximum
-        && (!is_statuscolumn || width > MAXIMUM_STATUS_WIDTH)
-    {
+    if maximum > 0 && width > maximum && (!is_statuscolumn || width > MAXIMUM_STATUS_WIDTH) {
         let (item_index, trunc_ptr) =
             find_stl_truncation_item(active_items, start).unwrap_or((start, out_base));
         let mut trunc_pos = ptr_to_offset(trunc_ptr);
@@ -1656,14 +1650,13 @@ fn stl_postprocess_buf_with(
                 if width >= maximum || fill_pos + fill_len > out_buf.len() {
                     break;
                 }
-                fill_pos += crate::grid::controller::schar_write_into(fill, &mut out_buf[fill_pos..]);
+                fill_pos +=
+                    crate::grid::controller::schar_write_into(fill, &mut out_buf[fill_pos..]);
             }
         }
         width = maximum;
     } else if width < maximum
-        && output_length
-            + (maximum - width) as usize * crate::grid::controller::schar_len(fill)
-            + 1
+        && output_length + (maximum - width) as usize * crate::grid::controller::schar_len(fill) + 1
             < out_buf.len()
     {
         let separator_count = collect_stl_separators(active_items, start, separators);
@@ -1688,10 +1681,8 @@ fn stl_postprocess_buf_with(
                 shift_stl_slice_right(sep_slice, live_with_nul, displacement);
                 let mut offset = 0usize;
                 while offset < displacement {
-                    offset += crate::grid::controller::schar_write_into(
-                        fill,
-                        &mut sep_slice[offset..],
-                    );
+                    offset +=
+                        crate::grid::controller::schar_write_into(fill, &mut sep_slice[offset..]);
                 }
                 for item in &mut active_items[rel + 1..] {
                     item.start = item.start.wrapping_add(displacement);
@@ -1790,7 +1781,10 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
             None
         } else {
             *clicks = click_records;
-            Some(core::slice::from_raw_parts_mut(click_records, active_len + 1))
+            Some(core::slice::from_raw_parts_mut(
+                click_records,
+                active_len + 1,
+            ))
         };
         let hl_len_slot = if highlight_length.is_null() {
             None
@@ -4002,7 +3996,15 @@ mod layout_tests {
                 kind: 0,
             },
         ];
-        stl_close_group_buf_with(&mut grp_buf, &mut grp_pos, &mut grp_items, 0, grp_ptr, fill, (&table, false));
+        stl_close_group_buf_with(
+            &mut grp_buf,
+            &mut grp_pos,
+            &mut grp_items,
+            0,
+            grp_ptr,
+            fill,
+            (&table, false),
+        );
         assert_eq!(grp_pos, 5);
         assert_eq!(&grp_buf[..5], b"   hi");
         assert_eq!(grp_items[1].start, grp_ptr.wrapping_add(3));

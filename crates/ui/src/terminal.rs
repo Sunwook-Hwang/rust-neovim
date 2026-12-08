@@ -21,8 +21,8 @@ use crate::{
     ui::vim_beep,
 };
 use core::{ffi::c_void, ptr, slice};
-use std::borrow::Cow;
 pub(crate) use reovim_base::vterm;
+use std::borrow::Cow;
 type Terminal = *mut c_void;
 type Writer = unsafe extern "C" fn(*const u8, usize, *mut c_void);
 
@@ -60,8 +60,9 @@ const EXITING: *const bool = globals::exiting.get().cast_const().cast();
 const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
 fn current() -> Terminal {
-    crate::value::window::host::curbuf_live()
-        .map_or(ptr::null_mut(), |b| b.read(reovim_base::typed_refs::buf::TERMINAL))
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
+        b.read(reovim_base::typed_refs::buf::TERMINAL)
+    })
 }
 /// `vterm_keyboard_start_paste` / `vterm_keyboard_end_paste`.
 unsafe fn paste_bracket(term: Terminal, start: bool) {
@@ -99,7 +100,11 @@ const fn is_filter_char(c: i32, flags: u32) -> bool {
 fn tpf_flags() -> u32 {
     // SAFETY: `tpf_flags` is a main-thread-owned `SyncCell<u32>` global; reading through
     // `.get()` produces a valid aligned pointer to its `u32` value.
-    unsafe { *crate::startup::globals_retired::tpf_flags.get().cast::<u32>() }
+    unsafe {
+        *crate::startup::globals_retired::tpf_flags
+            .get()
+            .cast::<u32>()
+    }
 }
 
 fn filter_paste_line(bytes: &[u8], flags: u32, out: &mut Vec<u8>) {

@@ -153,8 +153,8 @@ fn curwin_arglist_len() -> i32 {
 }
 
 fn current_window_number() -> i32 {
-    let cur = crate::value::window::host::curwin_live()
-        .map_or(ptr::null(), |w| w.as_ptr().cast_const());
+    let cur =
+        crate::value::window::host::curwin_live().map_or(ptr::null(), |w| w.as_ptr().cast_const());
     reovim_cmd_current_window(cur)
 }
 
@@ -163,8 +163,8 @@ fn window_count() -> i32 {
 }
 
 fn current_tab_number() -> i32 {
-    let cur = crate::value::window::host::curtab_live()
-        .map_or(ptr::null(), |t| t.as_ptr().cast_const());
+    let cur =
+        crate::value::window::host::curtab_live().map_or(ptr::null(), |t| t.as_ptr().cast_const());
     reovim_cmd_current_tab(cur)
 }
 
@@ -257,7 +257,9 @@ fn classify_window_cmd_domain(ch: u8) -> Option<AddrDomain> {
             Some(AddrDomain::Other)
         }
         30 | b'^' => Some(AddrDomain::Buffers),
-        17 | b'q' | 3 | b'c' | 15 | b'o' | 23 | b'w' | b'W' | b'x' | 24 => Some(AddrDomain::Windows),
+        17 | b'q' | 3 | b'c' | 15 | b'o' | 23 | b'w' | b'W' | b'x' | 24 => {
+            Some(AddrDomain::Windows)
+        }
         26 | b'z' | b'P' | b't' | 20 | b'b' | 2 | b'p' | 16 | b'=' | 13 => Some(AddrDomain::None),
         _ => None,
     }
@@ -556,9 +558,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
         }
         if should_reject_zero_count(argt, n) {
             if !error.is_null() {
-                *error = super::ex_docmd_retired::reovim_ex_range_error(
-                    RangeError::ZeroCount.as_raw(),
-                );
+                *error =
+                    super::ex_docmd_retired::reovim_ex_range_error(RangeError::ZeroCount.as_raw());
             }
             return 0;
         }
@@ -593,7 +594,7 @@ fn check_invalid_range(ex: &Exarg, qf_valid_size: usize) -> Option<RangeError> {
         }
         Some(AddrDomain::Buffers) => (ex.line1 < 1
             || ex.line2 > super::ex_docmd_retired::get_highest_fnum())
-            .then_some(RangeError::InvalidRange),
+        .then_some(RangeError::InvalidRange),
         Some(AddrDomain::Loaded) => {
             let (Some(first), Some(last)) = (first_loaded_buffer(), last_loaded_buffer()) else {
                 return Some(RangeError::InvalidRange);
@@ -601,7 +602,9 @@ fn check_invalid_range(ex: &Exarg, qf_valid_size: usize) -> Option<RangeError> {
             (ex.line1 < first.number() || ex.line2 > last.number())
                 .then_some(RangeError::InvalidRange)
         }
-        Some(AddrDomain::Windows) => (ex.line2 > window_count()).then_some(RangeError::InvalidRange),
+        Some(AddrDomain::Windows) => {
+            (ex.line2 > window_count()).then_some(RangeError::InvalidRange)
+        }
         Some(AddrDomain::Tabs) => (ex.line2 > tab_count()).then_some(RangeError::InvalidRange),
         Some(AddrDomain::Quickfix) => (ex.line2 <= 0).then_some(if ex.addr_count == 0 {
             RangeError::NoErrors
@@ -677,7 +680,10 @@ mod tests {
             window_cmd_addr_domain(b'q'),
             Some(AddrDomain::Windows.as_raw())
         );
-        assert_eq!(window_cmd_addr_domain(b'='), Some(AddrDomain::None.as_raw()));
+        assert_eq!(
+            window_cmd_addr_domain(b'='),
+            Some(AddrDomain::None.as_raw())
+        );
         assert_eq!(window_cmd_addr_domain(b'?'), None);
     }
 
