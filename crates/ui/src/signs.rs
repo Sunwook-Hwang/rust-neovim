@@ -6,7 +6,6 @@ use crate::{
     decoration::{ApiString, NativeVec, SignHighlight},
     garray::{self},
     highlight_group,
-    maps::{self, Map},
     value::{self, Dict, List},
 };
 use core::{
@@ -197,10 +196,6 @@ pub(super) const BUFFER_NAME: usize = 176;
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
 #[inline(always)]
-pub(super) fn host_namespaces() -> *mut Map {
-    retired::namespace_ids.get().cast()
-}
-#[inline(always)]
 pub(super) fn host_items() -> *mut NativeVec<SignHighlight> {
     retired::decor_items.get().cast()
 }
@@ -269,24 +264,11 @@ pub unsafe extern "C" fn group_get_ns(group: *const u8) -> i64 {
         if group.is_null() {
             return 0;
         }
-        if is_wildcard_sign_group(CStr::from_ptr(group.cast()).to_bytes()) {
+        let bytes = CStr::from_ptr(group.cast()).to_bytes();
+        if is_wildcard_sign_group(bytes) {
             return u32::MAX as i64;
         }
-        let key = ApiString {
-            data: group.cast_mut(),
-            size: garray::string_len(group),
-        };
-        let empty = 0i32;
-        let ns = *maps::reovim_map_get(
-            host_namespaces(),
-            ptr::addr_of!(key).cast(),
-            mem::size_of::<ApiString>(),
-            3,
-            4,
-            ptr::addr_of!(empty).cast(),
-        )
-        .cast::<i32>();
-        if ns == 0 { -1 } else { i64::from(ns) }
+        crate::api::extmark::lookup_namespace_id(bytes).map_or(-1, i64::from)
     }
 }
 /// # Safety

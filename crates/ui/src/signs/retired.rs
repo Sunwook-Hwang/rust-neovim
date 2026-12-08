@@ -8,7 +8,7 @@ use super::{Definition, builtins, commands};
 pub(super) use crate::grapheme::utf8proc_grapheme_break;
 pub(super) use crate::startup::globals_retired::{
     decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
-    e_trailing_arg, firstbuf, namespace_ids,
+    e_trailing_arg, firstbuf,
 };
 use crate::{
     value::abi_types::Exarg,

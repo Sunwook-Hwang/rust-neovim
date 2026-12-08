@@ -12,9 +12,11 @@ use crate::{
     marktree::{self, Pair},
 };
 use core::{
+    cell::RefCell,
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use std::collections::{HashMap, HashSet};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct GetOne {
@@ -83,7 +85,83 @@ pub struct ProviderOptions {
     pub present: u64,
     pub refs: [i32; 9],
 }
-use crate::startup::globals_retired::{namespace_ids, namespace_localscope};
+use crate::startup::globals_retired::namespace_localscope;
+
+/// Owned Safe Rust namespace registry replacing the C `namespace_ids` `Map`
+/// and `next_namespace_id` global.
+///
+/// Each named namespace stores a heap-allocated NUL-terminated `Box<[u8]>` so
+/// pointers returned by `describe_ns` and `nvim_get_namespaces` stay stable
+/// across table growth until `clear()` at process shutdown.
+struct NamespaceTable {
+    next_id: i32,
+    entries: Vec<(Box<[u8]>, i32)>,
+    by_name: HashMap<Box<[u8]>, i32>,
+    by_id: HashMap<i32, usize>,
+}
+
+impl NamespaceTable {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            entries: Vec::new(),
+            by_name: HashMap::new(),
+            by_id: HashMap::new(),
+        }
+    }
+
+    fn is_valid(&self, ns: u32) -> bool {
+        ns >= 1 && ns < self.next_id as u32
+    }
+
+    fn lookup_by_name(&self, name: &[u8]) -> Option<i32> {
+        self.by_name.get(name).copied().filter(|&id| id > 0)
+    }
+
+    fn create(&mut self, name: &[u8]) -> i64 {
+        if let Some(existing) = self.lookup_by_name(name) {
+            return i64::from(existing);
+        }
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        if !name.is_empty() {
+            let mut nul_terminated = Vec::with_capacity(name.len() + 1);
+            nul_terminated.extend_from_slice(name);
+            nul_terminated.push(0);
+            let nul_box = nul_terminated.into_boxed_slice();
+            let key_box: Box<[u8]> = name.into();
+            let idx = self.entries.len();
+            self.entries.push((nul_box, id));
+            self.by_name.insert(key_box, id);
+            self.by_id.insert(id, idx);
+        }
+        i64::from(id)
+    }
+
+    fn describe_ptr(&self, ns: i32) -> Option<*const u8> {
+        let &idx = self.by_id.get(&ns)?;
+        let (name_nul, _) = &self.entries[idx];
+        (name_nul.len() > 1).then_some(name_nul.as_ptr())
+    }
+
+    fn entries(&self) -> &[(Box<[u8]>, i32)] {
+        &self.entries
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.by_name.clear();
+        self.by_id.clear();
+    }
+}
+
+thread_local! {
+    static NAMESPACES: RefCell<NamespaceTable> = RefCell::new(NamespaceTable::new());
+}
+
+pub(crate) fn lookup_namespace_id(name: &[u8]) -> Option<i32> {
+    NAMESPACES.with(|table| table.borrow().lookup_by_name(name))
+}
 const ONE_HL_NAME: usize = 1;
 const MANY_LIMIT: usize = 0;
 const MANY_HL_NAME: usize = 2;
@@ -150,15 +228,8 @@ unsafe fn put(d: &mut Dict, name: &CStr, o: Object) {
         d.size += 1;
     }
 }
-unsafe fn valid(ns: u32) -> bool {
-    unsafe {
-        ns >= 1
-            && ns
-                < *crate::startup::globals_retired::next_namespace_id
-                    .get()
-                    .cast_const()
-                    .cast::<i32>() as u32
-    }
+fn valid(ns: u32) -> bool {
+    NAMESPACES.with(|table| table.borrow().is_valid(ns))
 }
 unsafe fn validate_namespace(ns: i64, err: *mut Error) -> bool {
     unsafe {
@@ -196,104 +267,39 @@ unsafe fn push<T>(v: &mut NativeVec<T>, item: T) {
     }
 }
 unsafe fn free_all() {
+    NAMESPACES.with(|table| table.borrow_mut().clear());
+    // SAFETY: Process-shutdown teardown of the global localscope set.
     unsafe {
-        let n = (*namespace_ids.get().cast::<crate::maps::Map>())
-            .set
-            .hash
-            .keys as usize;
-        for i in 0..n {
-            let name = *(*namespace_ids.get().cast::<crate::maps::Map>())
-                .set
-                .keys
-                .cast::<String>()
-                .add(i);
-            allocation::reovim_xfree(name.data.cast());
-        }
-        maps::reovim_map_destroy(namespace_ids.get().cast::<crate::maps::Map>());
         maps::reovim_set_destroy(namespace_localscope.get().cast::<crate::maps::Set>());
     }
 }
 pub unsafe fn create_namespace(name: String) -> i64 {
-    unsafe {
-        let found = maps::reovim_map_ref(
-            namespace_ids.get().cast::<crate::maps::Map>(),
-            ptr::addr_of!(name).cast(),
-            mem::size_of::<String>(),
-            3,
-            4,
-            ptr::null_mut(),
-        );
-        if !found.is_null() && *found.cast::<i32>() > 0 {
-            return *found.cast::<i32>() as i64;
-        }
-        let id = *crate::startup::globals_retired::next_namespace_id
-            .get()
-            .cast_const()
-            .cast::<i32>();
-        *crate::startup::globals_retired::next_namespace_id
-            .get()
-            .cast::<i32>() = id.wrapping_add(1);
-        if name.size > 0 {
-            let key = helpers::copy_string(name, ptr::null_mut());
-            maps::reovim_map_put_ref(
-                namespace_ids.get().cast::<crate::maps::Map>(),
-                ptr::addr_of!(key).cast(),
-                mem::size_of::<String>(),
-                3,
-                4,
-                ptr::addr_of!(id).cast(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-        }
-        id as i64
-    }
+    let bytes = if name.size == 0 || name.data.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller passes a valid `ApiString` with `name.size` readable bytes.
+        unsafe { core::slice::from_raw_parts(name.data, name.size) }
+    };
+    NAMESPACES.with(|table| table.borrow_mut().create(bytes))
 }
 unsafe fn namespaces(arena: *mut Arena) -> Dict {
-    unsafe {
-        let count = (*namespace_ids.get().cast::<crate::maps::Map>())
-            .set
-            .hash
-            .keys as usize;
-        let mut out = helpers::arena_dict(arena, count);
-        for i in 0..count {
-            let name = *(*namespace_ids.get().cast::<crate::maps::Map>())
-                .set
-                .keys
-                .cast::<String>()
-                .add(i);
-            let id = *(*namespace_ids.get().cast::<crate::maps::Map>())
-                .values
-                .cast::<i32>()
-                .add(i);
-            let name = CStr::from_ptr(name.data.cast());
-            put(&mut out, name, integer(id as i64));
-        }
-        out
-    }
-}
-unsafe fn describe(ns: i32, unknown: *const u8) -> *const u8 {
-    unsafe {
-        for i in 0..(*namespace_ids.get().cast::<crate::maps::Map>())
-            .set
-            .hash
-            .keys as usize
-        {
-            let name = *(*namespace_ids.get().cast::<crate::maps::Map>())
-                .set
-                .keys
-                .cast::<String>()
-                .add(i);
-            let id = *(*namespace_ids.get().cast::<crate::maps::Map>())
-                .values
-                .cast::<i32>()
-                .add(i);
-            if id == ns && name.size > 0 {
-                return name.data;
+    NAMESPACES.with(|table| {
+        let table = table.borrow();
+        let entries = table.entries();
+        // SAFETY: Caller passes a valid arena pointer; entries store stable NUL-terminated names.
+        unsafe {
+            let mut out = helpers::arena_dict(arena, entries.len());
+            for (name_nul, id) in entries {
+                if let Ok(cstr) = CStr::from_bytes_until_nul(name_nul) {
+                    put(&mut out, cstr, integer(i64::from(*id)));
+                }
             }
+            out
         }
-        unknown
-    }
+    })
+}
+fn describe(ns: i32, unknown: *const u8) -> *const u8 {
+    NAMESPACES.with(|table| table.borrow().describe_ptr(ns).unwrap_or(unknown))
 }
 pub unsafe fn virtual_to_array(
     vt: NativeVec<VirtChunk>,
@@ -829,29 +835,17 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
         let mut scoped = true;
         if opts.present & [1u64 << 1][NS_WINS] != 0 {
             scoped = opts.wins.size > 0;
-            let mut windows: Set = mem::zeroed();
+            let mut windows = HashSet::with_capacity(opts.wins.size);
             for i in 0..opts.wins.size {
                 let id = (*opts.wins.items.add(i)).data.integer as i32;
                 let win = helpers::reovim_api_find_window_by_handle(id, err);
                 if win.is_null() {
-                    maps::reovim_set_destroy(&mut windows);
                     return;
                 }
-                maps::reovim_set_put(
-                    &mut windows,
-                    ptr::addr_of!(win).cast(),
-                    mem::size_of::<*mut c_void>(),
-                    1,
-                    ptr::null_mut(),
-                );
+                windows.insert(win as usize);
             }
             each_window(|win| {
-                let wanted = maps::reovim_set_has(
-                    &mut windows,
-                    ptr::addr_of!(win).cast(),
-                    mem::size_of::<*mut c_void>(),
-                    1,
-                );
+                let wanted = windows.contains(&(win as usize));
                 let set = field::<Set>(win, 48usize);
                 let present = has(set, ns);
                 if wanted && !present {
@@ -867,7 +861,6 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     }
                 }
             });
-            maps::reovim_set_destroy(&mut windows);
         }
         let present = has(namespace_localscope.get().cast::<crate::maps::Set>(), ns);
         if scoped && !present {
@@ -932,7 +925,11 @@ pub(crate) unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$kernel($($arg),*)}}
 export!(reovim_api_extmark_free_all,free_all,()->());
 export!(reovim_api_create_namespace,create_namespace,(name:String)->i64);
 export!(reovim_api_virt_text_to_array,virtual_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array);
-export!(reovim_api_ns_initialized,valid,(ns:u32)->bool);
+/// # Safety
+/// Host and arguments obey the original public extmark API ABI and ownership.
+pub(crate) unsafe fn reovim_api_ns_initialized(ns: u32) -> bool {
+    valid(ns)
+}
 export!(reovim_api_clear_namespace,clear,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->());
 export!(reovim_api_parse_virt_text,parse_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>);
 unsafe fn range(err: *mut Error, name: &CStr) -> bool {
@@ -1517,12 +1514,12 @@ pub use create_namespace as reovim_api_create_namespace_native;
 /// # Safety
 /// Called within the editor's namespace lifecycle.
 pub unsafe extern "C" fn reovim_api_create_anonymous_namespace_native() -> i32 {
-    unsafe { create_namespace(helpers::empty_string()) as i32 }
+    NAMESPACES.with(|table| table.borrow_mut().create(&[]) as i32)
 }
 /// # Safety
 /// Namespace metadata and fallback string are borrowed.
 pub unsafe extern "C" fn reovim_api_describe_ns_native(ns: i32, unknown: *const u8) -> *const u8 {
-    unsafe { describe(ns, unknown) }
+    describe(ns, unknown)
 }
 /// # Safety
 /// Virtual text and arena obey Native decoration ownership.
@@ -1545,8 +1542,16 @@ macro_rules! entry_export {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$
 entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,free_all,()->());
 entry_export!("nvim_create_namespace",entry_nvim_create_namespace,create_namespace,(name:String)->i64);
 entry!("nvim_get_namespaces",entry_nvim_get_namespaces,namespaces,(arena:*mut Arena)->Dict);
-entry!("describe_ns",entry_describe_ns,describe,(ns:i32,unknown:*const u8)->*const u8);
-entry!("ns_initialized",entry_ns_initialized,valid,(ns:u32)->bool);
+/// # Safety
+/// Retains the C entry point of the retired `api/extmark.c`.
+pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *const u8 {
+    describe(ns, unknown)
+}
+/// # Safety
+/// Retains the C entry point of the retired `api/extmark.c`.
+pub unsafe extern "C" fn entry_ns_initialized(ns: u32) -> bool {
+    valid(ns)
+}
 entry!("virt_text_to_array",entry_virt_text_to_array,virtual_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array);
 entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,get_one,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array);
 entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,get_many,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array);
@@ -2643,5 +2648,71 @@ pub unsafe fn apply_diag_show_batch(
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NamespaceTable;
+    use core::ffi::CStr;
+
+    #[test]
+    fn namespace_table_named_dedup_and_anonymous_ids() {
+        let mut table = NamespaceTable::new();
+        assert!(!table.is_valid(0));
+        assert!(!table.is_valid(1));
+        assert_eq!(table.lookup_by_name(b"lsp"), None);
+
+        let id1 = table.create(b"lsp");
+        assert_eq!(id1, 1);
+        assert!(table.is_valid(1));
+        assert!(!table.is_valid(2));
+        assert_eq!(table.create(b"lsp"), 1);
+        assert_eq!(table.lookup_by_name(b"lsp"), Some(1));
+
+        let anon1 = table.create(b"");
+        let anon2 = table.create(b"");
+        assert_eq!(anon1, 2);
+        assert_eq!(anon2, 3);
+        assert!(table.is_valid(2));
+        assert!(table.is_valid(3));
+        assert_eq!(table.describe_ptr(2), None);
+        assert_eq!(table.describe_ptr(3), None);
+
+        let id4 = table.create(b"diag");
+        assert_eq!(id4, 4);
+        assert_eq!(table.entries().len(), 2);
+        assert_eq!(
+            CStr::from_bytes_until_nul(&table.entries()[0].0)
+                .unwrap()
+                .to_bytes(),
+            b"lsp"
+        );
+        assert_eq!(table.entries()[0].1, 1);
+        assert_eq!(
+            CStr::from_bytes_until_nul(&table.entries()[1].0)
+                .unwrap()
+                .to_bytes(),
+            b"diag"
+        );
+        assert_eq!(table.entries()[1].1, 4);
+    }
+
+    #[test]
+    fn namespace_table_describe_ptr_stability_and_clear() {
+        let mut table = NamespaceTable::new();
+        let id = table.create(b"stable_ns") as i32;
+        let ptr_before = table.describe_ptr(id).expect("named namespace has ptr");
+        for i in 0..64 {
+            let name = format!("ns_{i}");
+            table.create(name.as_bytes());
+        }
+        let ptr_after = table.describe_ptr(id).expect("still present after growth");
+        assert_eq!(ptr_before, ptr_after);
+
+        table.clear();
+        assert!(table.entries().is_empty());
+        assert_eq!(table.lookup_by_name(b"stable_ns"), None);
+        assert_eq!(table.describe_ptr(id), None);
     }
 }
