@@ -155,7 +155,7 @@ impl Arguments {
     }
 }
 
-unsafe fn initialize(m: &mut MultiMatch, s: *mut u8) {
+fn initialize(m: &mut MultiMatch, s: *mut u8) {
     // SAFETY: `m` is a valid writable `MultiMatch` and `s` is null or NUL-terminated.
     unsafe {
         m.prog = ptr::null_mut();
@@ -173,7 +173,7 @@ unsafe fn initialize(m: &mut MultiMatch, s: *mut u8) {
     }
 }
 
-unsafe fn display(name: *mut u8) {
+fn display(name: *mut u8) {
     // SAFETY: `name` is a valid NUL-terminated filename on the editor main thread.
     unsafe {
         crate::message::reovim_msg_start();
@@ -190,7 +190,7 @@ unsafe fn display(name: *mut u8) {
     }
 }
 
-unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {
+fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {
     // SAFETY: `name`, `start`, and `now` are valid main-thread buffers for dummy buffer loading.
     unsafe {
         let saved = dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast());
@@ -203,7 +203,7 @@ unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {
     }
 }
 
-unsafe fn valid(win: *mut c_void, s: *mut Stack, id: u32, title: *mut u8) -> bool {
+fn valid(win: *mut c_void, s: *mut Stack, id: u32, title: *mut u8) -> bool {
     // SAFETY: `s` is a valid quickfix/loclist `Stack` and `win` is null or a valid `win_T*`.
     unsafe {
         if !window_state::reovim_qf_valid_id(win, id) {
@@ -219,7 +219,7 @@ unsafe fn valid(win: *mut c_void, s: *mut Stack, id: u32, title: *mut u8) -> boo
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn match_line_regex(
+fn match_line_regex(
     list: *mut List,
     name: *mut u8,
     b: *mut c_void,
@@ -292,7 +292,7 @@ unsafe fn match_line_regex(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn matches(
+fn matches(
     list: *mut List,
     name: *mut u8,
     b: *mut c_void,
@@ -414,7 +414,7 @@ unsafe fn matches(
     }
 }
 
-unsafe fn jump_match(
+fn jump_match(
     s: *mut Stack,
     force: i32,
     redraw: &mut bool,
@@ -439,7 +439,7 @@ unsafe fn jump_match(
     }
 }
 
-unsafe fn arguments(e: &Exarg, a: &mut Arguments) -> bool {
+fn arguments(e: &Exarg, a: &mut Arguments) -> bool {
     // SAFETY: `e` is a valid Ex command `Exarg` on the editor main thread.
     unsafe {
         let title = command::reovim_qf_command_title(*e.cmdlinep);
@@ -471,7 +471,7 @@ unsafe fn arguments(e: &Exarg, a: &mut Arguments) -> bool {
     }
 }
 
-unsafe fn files(
+fn files(
     win: *mut c_void,
     s: *mut Stack,
     a: &mut Arguments,

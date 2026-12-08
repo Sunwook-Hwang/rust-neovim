@@ -223,7 +223,7 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
         super::reovim_qf_decrement_busy();
     }
 }
-unsafe fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferRef> {
+fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferRef> {
     // SAFETY: Caller guarantees `e` and `e.arg` are valid on the editor main thread.
     unsafe {
         let arg_bytes = core::ffi::CStr::from_ptr(e.arg.cast()).to_bytes();
@@ -316,7 +316,7 @@ pub(crate) fn reovim_qf_intake_buffer(e: *mut Exarg) {
         super::reovim_qf_decrement_busy();
     }
 }
-unsafe fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
+fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
     // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
     unsafe {
         let mut win = ptr::null_mut();

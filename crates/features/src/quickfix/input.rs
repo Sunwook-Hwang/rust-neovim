@@ -148,7 +148,7 @@ impl State {
         }
     }
 
-    unsafe fn read_string(&mut self, p: *mut u8, rem: usize) -> LineStatus {
+    fn read_string(&mut self, p: *mut u8, rem: usize) -> LineStatus {
         if p.is_null() || rem == 0 {
             return LineStatus::Eof;
         }
@@ -167,7 +167,7 @@ impl State {
         }
     }
 
-    unsafe fn read_list(&mut self, mut p: *mut ListItem) -> LineStatus {
+    fn read_list(&mut self, mut p: *mut ListItem) -> LineStatus {
         // SAFETY: `p` walks a live `List` owned by the input `Value` on the editor thread.
         unsafe {
             while !p.is_null() && ((*p).value.kind != 2 || (*p).value.data.string.is_null()) {
@@ -187,7 +187,7 @@ impl State {
         }
     }
 
-    unsafe fn read_buffer(&mut self, buf: *mut c_void, current: i32, last: i32) -> LineStatus {
+    fn read_buffer(&mut self, buf: *mut c_void, current: i32, last: i32) -> LineStatus {
         if current > last {
             return LineStatus::Eof;
         }
@@ -210,7 +210,7 @@ impl State {
         }
     }
 
-    unsafe fn read_file(&mut self, file: *mut c_void) -> LineStatus {
+    fn read_file(&mut self, file: *mut c_void) -> LineStatus {
         // SAFETY: `file` is an open C `FILE*` and `iobuff_ptr()` has `IOSIZE` writable bytes.
         unsafe {
             let io = retired::iobuff_ptr();
@@ -327,7 +327,7 @@ impl State {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) unsafe fn setup(
+    pub(super) fn setup(
         &mut self,
         enc: *mut u8,
         path: *const u8,

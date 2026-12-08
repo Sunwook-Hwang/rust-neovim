@@ -76,7 +76,7 @@ fn location(new: &mut bool) -> *mut Stack {
         s
     }
 }
-unsafe fn file(list: *mut List, name: *mut u8, m: &mut Match) {
+fn file(list: *mut List, name: *mut u8, m: &mut Match) {
     // SAFETY: Caller supplies live `list` and NUL-terminated `name` on the editor main thread.
     unsafe {
         let fd = crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast());
@@ -118,7 +118,7 @@ unsafe fn file(list: *mut List, name: *mut u8, m: &mut Match) {
         crate::ffi::libc_ext::fclose(fd);
     }
 }
-unsafe fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) {
+fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) {
     // SAFETY: `dir` points to `NameBuff` (4096 bytes), `list` and `m` are live main-thread pointers.
     unsafe {
         crate::paths::retired::entry_add_pathsep(dir);
@@ -152,7 +152,7 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&
         }
     }
 }
-unsafe fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
+fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
     // SAFETY: `p_rtp` and `NameBuff` are live on the editor main thread; `list` is valid.
     unsafe {
         let mut p = *crate::startup::globals_retired::p_rtp

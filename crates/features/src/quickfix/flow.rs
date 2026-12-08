@@ -134,7 +134,7 @@ fn guess_dir_stack_safe(
     }
 }
 
-unsafe fn push_path(name: *mut u8, stack: &mut Vec<Vec<u8>>, file: bool) -> *mut u8 {
+fn push_path(name: *mut u8, stack: &mut Vec<Vec<u8>>, file: bool) -> *mut u8 {
     // SAFETY: `name` is a valid NUL-terminated C string on the editor main thread.
     unsafe {
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
@@ -160,7 +160,7 @@ unsafe fn push_path(name: *mut u8, stack: &mut Vec<Vec<u8>>, file: bool) -> *mut
     }
 }
 
-unsafe fn guess(list: &mut List, name: *mut u8) -> *mut u8 {
+fn guess(list: &mut List, name: *mut u8) -> *mut u8 {
     // SAFETY: `name` and entries in `list.directories` are valid NUL-terminated C strings.
     unsafe {
         let matched = guess_dir_stack_safe(&mut list.directories, |ancestor| {
@@ -175,7 +175,7 @@ unsafe fn guess(list: &mut List, name: *mut u8) -> *mut u8 {
     }
 }
 
-unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
+fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
     // SAFETY: `list` is a live `List`; `directory` and `name` are null or NUL-terminated C strings.
     unsafe {
         if name.is_null() || *name == 0 {
@@ -218,7 +218,7 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         *b.add(crate::value::window::BUF_NUMBER).cast::<i32>()
     }
 }
-unsafe fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> i32 {
+fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> i32 {
     // SAFETY: `list` is a valid pointer on the editor main thread.
     unsafe {
         if code == b'D' as i32 {
@@ -235,7 +235,7 @@ unsafe fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> i32 {
         1
     }
 }
-unsafe fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> i32 {
+fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> i32 {
     // SAFETY: `list` and optional `tail` are valid pointers on the editor main thread.
     unsafe {
         f.valid = false;
@@ -264,7 +264,7 @@ fn filename(list: &List, f: &mut Fields) -> *mut u8 {
         ptr::null_mut()
     }
 }
-unsafe fn multiline(code: i32, list: *mut List, f: &mut Fields) -> i32 {
+fn multiline(code: i32, list: *mut List, f: &mut Fields) -> i32 {
     // SAFETY: `list` is a live `List` on the editor main thread.
     unsafe {
         if !(*list).ignore {
@@ -297,7 +297,7 @@ unsafe fn multiline(code: i32, list: *mut List, f: &mut Fields) -> i32 {
         4
     }
 }
-unsafe fn line(
+fn line(
     list: *mut List,
     mut text: *mut u8,
     mut len: usize,
@@ -395,10 +395,8 @@ unsafe fn line(
         }
     }
 }
-/// # Safety
-/// Arguments retain the corresponding Native Quickfix entry-addition contract.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_qf_add_entry(
+pub(super) fn reovim_qf_add_entry(
     list: *mut List,
     dir: *mut u8,
     name: *mut u8,
@@ -506,9 +504,7 @@ pub(super) unsafe fn reovim_qf_add_entry(
         1
     }
 }
-/// # Safety
-/// Arguments retain the corresponding Native Quickfix line-processing contract.
-pub(super) unsafe fn reovim_qf_process_line(
+pub(super) fn reovim_qf_process_line(
     list: *mut List,
     formats: &mut [Format],
     s: &mut State,

@@ -17,21 +17,23 @@ pub struct ExpansionState {
     pub single_argument: bool,
     pub modifiers: CommandModifiers,
 }
-unsafe fn emit(output: *mut u8, position: &mut usize, text: &[u8]) {
+fn emit(output: *mut u8, position: &mut usize, text: &[u8]) {
     if !output.is_null() {
+        // SAFETY: `output` has sufficient capacity for `*position + text.len()` bytes.
         unsafe {
             ptr::copy_nonoverlapping(text.as_ptr(), output.add(*position), text.len());
         }
     }
     *position += text.len();
 }
-unsafe fn quote_argument<const WRITE: bool, const BATCH: bool>(
+fn quote_argument<const WRITE: bool, const BATCH: bool>(
     mut input: *const u8,
     end: Option<*const u8>,
     output: *mut u8,
     position: &mut usize,
     arabic: bool,
 ) {
+    // SAFETY: `input` is a valid NUL-terminated or `end`-bounded byte string and `output` is writable when `WRITE`.
     unsafe {
         while end.map_or(*input != 0, |end| input < end) {
             let byte = *input;
@@ -98,13 +100,14 @@ unsafe fn quote_argument<const WRITE: bool, const BATCH: bool>(
         }
     }
 }
-unsafe fn quote_selected<const WRITE: bool>(
+fn quote_selected<const WRITE: bool>(
     input: *const u8,
     end: Option<*const u8>,
     output: *mut u8,
     position: &mut usize,
     arabic: bool,
 ) {
+    // SAFETY: `input` is a valid NUL-terminated or `end`-bounded byte string.
     unsafe {
         if *input != 0 && *input < 128 && *input.add(1) < 128 {
             quote_argument::<WRITE, true>(input, end, output, position, arabic);
@@ -113,7 +116,7 @@ unsafe fn quote_selected<const WRITE: bool>(
         }
     }
 }
-unsafe fn split<const WRITE: bool>(
+fn split<const WRITE: bool>(
     argument: *const u8,
     arguments: *const *const u8,
     lengths: *const usize,
@@ -121,6 +124,7 @@ unsafe fn split<const WRITE: bool>(
     output: *mut u8,
     arabic: bool,
 ) -> usize {
+    // SAFETY: `argument`/`arguments`/`lengths` match `count` and `output` is writable when `WRITE`.
     unsafe {
         let mut position = 0;
         emit(output, &mut position, b"\"");

@@ -133,7 +133,7 @@ fn set_callback(l: &mut List, di: &DictItem) -> i32 {
     }
 }
 
-unsafe fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool) -> i32 {
+fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool) -> i32 {
     // SAFETY: `l` and `d_ptr` are valid main-thread quickfix/dict pointers.
     unsafe {
         if first {

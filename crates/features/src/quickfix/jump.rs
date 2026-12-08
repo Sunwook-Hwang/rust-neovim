@@ -51,7 +51,7 @@ fn jump_error(err: JumpError) {
     }
 }
 use crate::options::field;
-unsafe fn help_window(s: *mut Stack, new: bool, opened: &mut bool) -> i32 {
+fn help_window(s: *mut Stack, new: bool, opened: &mut bool) -> i32 {
     // SAFETY: Caller supplies a live `Stack*` on the editor main thread.
     unsafe {
         let p = if *crate::value::window::host::tab_modifier() != 0 || new {
@@ -138,7 +138,7 @@ fn usable_window(number: i32, new: bool, opened: &mut bool) -> i32 {
         1
     }
 }
-unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
+fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
     // SAFETY: `curwin`/`curbuf` are live on the editor main thread; `pattern` is null or NUL-terminated.
     unsafe {
         if pattern.is_null() {
@@ -205,13 +205,7 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
         }
     }
 }
-unsafe fn edit_buffer(
-    s: *mut Stack,
-    e: *mut Entry,
-    force: i32,
-    previous: i32,
-    opened: &mut bool,
-) -> i32 {
+fn edit_buffer(s: *mut Stack, e: *mut Entry, force: i32, previous: i32, opened: &mut bool) -> i32 {
     // SAFETY: Caller supplies live `Stack*` and `Entry*` on the editor main thread.
     unsafe {
         let l = (*s).current_list_ptr();
@@ -311,7 +305,7 @@ unsafe fn edit_buffer(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn to_buffer(
+fn to_buffer(
     s: *mut Stack,
     index: i32,
     e: *mut Entry,
@@ -349,7 +343,7 @@ unsafe fn to_buffer(
         result
     }
 }
-unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: &mut bool) -> i32 {
+fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: &mut bool) -> i32 {
     // SAFETY: Caller supplies live `Stack*` and `Entry*` on the editor main thread.
     unsafe {
         let l = (*s).current_list_ptr();

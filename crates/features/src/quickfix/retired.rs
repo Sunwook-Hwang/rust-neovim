@@ -39,7 +39,7 @@ use core::{
 };
 
 #[inline]
-pub(super) unsafe fn get_region_bytecount(
+pub(super) fn get_region_bytecount(
     buf: *mut c_void,
     start_row: i32,
     end_row: i32,

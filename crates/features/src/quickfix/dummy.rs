@@ -25,7 +25,7 @@ fn swap_name_needs_unload(name: &[u8]) -> bool {
     !name.ends_with(b"wp")
 }
 
-unsafe fn restore(start: *mut u8) {
+fn restore(start: *mut u8) {
     // SAFETY: `start` is a valid NUL-terminated path and `curwin` is live on the editor thread.
     unsafe {
         let mut now = vec![0u8; 4096];
@@ -45,7 +45,8 @@ unsafe fn restore(start: *mut u8) {
         }
     }
 }
-pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
+pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
+    // SAFETY: `b` is a live dummy `buf_T*` and `start` is null or a NUL-terminated path.
     unsafe {
         let nw = jump::BUFFER_WINDOWS;
         while *field::<i32>(b, nw) > 0 {
@@ -90,7 +91,8 @@ pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
             .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
     }
 }
-pub(super) unsafe fn unload(b: *mut c_void, start: *mut u8) {
+pub(super) fn unload(b: *mut c_void, start: *mut u8) {
+    // SAFETY: `b` is a live dummy `buf_T*` and `start` is a NUL-terminated path.
     unsafe {
         if *crate::value::window::host::current_buf() == b {
             return;
@@ -99,7 +101,8 @@ pub(super) unsafe fn unload(b: *mut c_void, start: *mut u8) {
         restore(start);
     }
 }
-pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_void {
+pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_void {
+    // SAFETY: `name`, `start`, and `result` are valid main-thread paths for dummy buffer loading.
     unsafe {
         let mut b = window::reovim_buflist_new(
             ptr::null_mut(),
@@ -189,7 +192,7 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
         b
     }
 }
-pub(super) unsafe fn swap(b: *const c_void) -> bool {
+pub(super) fn swap(b: *const c_void) -> bool {
     // SAFETY: `b` is a valid `buf_T*` on the editor main thread.
     unsafe {
         let m = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.cast_mut())
@@ -202,7 +205,8 @@ pub(super) unsafe fn swap(b: *const c_void) -> bool {
         false
     }
 }
-pub unsafe fn wipe_stack(s: *mut Stack) {
+pub(crate) fn wipe_stack(s: *mut Stack) {
+    // SAFETY: `s` is a valid quickfix/loclist `Stack*` on the editor main thread.
     unsafe {
         if (*s).buffer == 0 {
             return;
@@ -266,7 +270,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_dummy_free_all() {
 }
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.
-pub use wipe_stack as reovim_qf_dummy_wipe_stack_native;
+pub(crate) use wipe_stack as reovim_qf_dummy_wipe_stack_native;
 
 #[cfg(test)]
 mod tests {

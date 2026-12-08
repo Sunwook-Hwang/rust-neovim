@@ -458,10 +458,7 @@ pub(crate) fn copy_cstr_bounded(dst: &mut [u8], src: &[u8]) -> usize {
 
 /// Compiles a NUL-terminated `'errorformat'` string into an owned `Vec<Format>`.
 /// Returns `None` on empty option or regex compilation error (freeing any compiled entries via `Drop`).
-///
-/// # Safety
-/// `input` is a valid NUL-terminated `'errorformat'` string on the editor main thread.
-pub(super) unsafe fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
+pub(super) fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
     // SAFETY: `input` is a valid NUL-terminated string on the editor main thread.
     unsafe {
         let mut formats = Vec::new();
@@ -588,7 +585,7 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn extract(
+fn extract(
     input: &[u8],
     fmt: &Format,
     m: &crate::regex::Match,
@@ -640,11 +637,8 @@ unsafe fn extract(
 }
 
 /// Matches `input` (mutable NUL-terminated buffer of `len` bytes) against `fmt`, populating `fields`.
-///
-/// # Safety
-/// `input` is a valid mutable NUL-terminated buffer of at least `len` bytes.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn parse_fields(
+pub(super) fn parse_fields(
     input: *mut u8,
     len: usize,
     fmt: &mut Format,
