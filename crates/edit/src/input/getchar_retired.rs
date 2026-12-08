@@ -9,13 +9,13 @@ use super::{
 };
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
-    allocation::{xfree, xmalloc, xrealloc},
     input::HistoryFunctionData,
     value::{Value, mbyte::Position},
 };
 use core::{
+    cell::RefCell,
     ffi::{CStr, c_void},
-    mem::size_of,
+    mem::{size_of, take},
     ptr,
 };
 use reovim_base::SyncCell;
@@ -34,11 +34,67 @@ const _: () = assert!(size_of::<TypeBuffer>() == 48);
 struct FileDescriptor([u8; FILE_DESCRIPTOR_SIZE]);
 const _: () = assert!(size_of::<FileDescriptor>() == FILE_DESCRIPTOR_SIZE);
 
-#[repr(C)]
-struct OnKeyBuf {
-    size: usize,
-    capacity: usize,
-    items: *mut u8,
+/// Safe Rust keystroke accumulator for `vim.on_key` (`on_key_buf`), replacing
+/// the manual `xmalloc`/`xrealloc`/`xfree` + `kv_roundup32` C dynamic array.
+struct OnKeyBuffer {
+    buf: Vec<u8>,
+}
+
+impl OnKeyBuffer {
+    const fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.buf.capacity() == 0 {
+            self.buf.reserve(ON_KEY_INIT_CAP);
+        }
+        self.buf.extend_from_slice(bytes);
+    }
+
+    fn pop_tail(&mut self, count: usize) {
+        if self.buf.len() >= count {
+            self.buf.truncate(self.buf.len() - count);
+        }
+    }
+
+    fn take_cstr(&mut self) -> Vec<u8> {
+        self.buf.push(0);
+        take(&mut self.buf)
+    }
+
+    fn reset_with(&mut self, mut used: Vec<u8>) {
+        self.buf.clear();
+        if used.capacity() <= ON_KEY_INIT_CAP {
+            used.clear();
+            self.buf = used;
+        } else if self.buf.capacity() > ON_KEY_INIT_CAP {
+            self.buf = Vec::new();
+        }
+    }
+}
+
+std::thread_local! {
+    static ON_KEY_BUF: RefCell<OnKeyBuffer> = const { RefCell::new(OnKeyBuffer::new()) };
+}
+
+pub(super) fn on_key_append(bytes: &[u8]) {
+    ON_KEY_BUF.with_borrow_mut(|b| b.append(bytes));
+}
+
+pub(super) fn on_key_pop_tail(count: usize) {
+    ON_KEY_BUF.with_borrow_mut(|b| b.pop_tail(count));
+}
+
+pub(super) fn on_key_take_cstr() -> Vec<u8> {
+    ON_KEY_BUF.with_borrow_mut(OnKeyBuffer::take_cstr)
+}
+
+pub(super) fn on_key_reset_with(used: Vec<u8>) {
+    ON_KEY_BUF.with_borrow_mut(|b| b.reset_with(used));
 }
 
 const EMPTY_BUFFER: Buffer = Buffer {
@@ -86,12 +142,6 @@ static old_redobuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
 static recordbuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
 static readbuf1: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
 static readbuf2: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
-static on_key_init_array: SyncCell<[u8; ON_KEY_INIT_CAP]> = SyncCell::new([0; ON_KEY_INIT_CAP]);
-static on_key_buf: SyncCell<OnKeyBuf> = SyncCell::new(OnKeyBuf {
-    size: 0,
-    capacity: ON_KEY_INIT_CAP,
-    items: on_key_init_array.get().cast(),
-});
 static on_key_ignore_len: SyncCell<usize> = SyncCell::new(0);
 static typeahead_char: SyncCell<i32> = SyncCell::new(0);
 static block_redo: SyncCell<bool> = SyncCell::new(false);
@@ -115,69 +165,6 @@ static reovim_script_count: SyncCell<i32> = SyncCell::new(0);
 static reovim_last_get_recorded: SyncCell<usize> = SyncCell::new(0);
 static reovim_showcmd_state: SyncCell<RecordingState> = SyncCell::new(EMPTY_RECORDING);
 pub(crate) static reovim_reader_previous_normal_key: SyncCell<i32> = SyncCell::new(0);
-
-#[inline]
-const fn kv_roundup32(mut x: usize) -> usize {
-    x = x.wrapping_sub(1);
-    x |= x >> 1;
-    x |= x >> 2;
-    x |= x >> 4;
-    x |= x >> 8;
-    x |= x >> 16;
-    x.wrapping_add(1)
-}
-
-pub(super) unsafe extern "C" fn reovim_on_key_append(bytes: *const u8, length: usize) {
-    if length == 0 {
-        return;
-    }
-    unsafe {
-        let init_ptr = on_key_init_array.get().cast::<u8>();
-        if (*on_key_buf.get()).capacity < (*on_key_buf.get()).size + length {
-            let mut new_cap = kv_roundup32((*on_key_buf.get()).size + length);
-            if new_cap < ON_KEY_INIT_CAP {
-                new_cap = ON_KEY_INIT_CAP;
-            }
-            if new_cap == ON_KEY_INIT_CAP {
-                if (*on_key_buf.get()).items != init_ptr {
-                    ptr::copy_nonoverlapping(
-                        (*on_key_buf.get()).items,
-                        init_ptr,
-                        (*on_key_buf.get()).size,
-                    );
-                    xfree((*on_key_buf.get()).items.cast());
-                    (*on_key_buf.get()).items = init_ptr;
-                }
-            } else if (*on_key_buf.get()).items == init_ptr {
-                let dst = xmalloc(new_cap).cast::<u8>();
-                ptr::copy_nonoverlapping((*on_key_buf.get()).items, dst, (*on_key_buf.get()).size);
-                (*on_key_buf.get()).items = dst;
-            } else {
-                (*on_key_buf.get()).items =
-                    xrealloc((*on_key_buf.get()).items.cast(), new_cap).cast::<u8>();
-            }
-            (*on_key_buf.get()).capacity = new_cap;
-        }
-        ptr::copy_nonoverlapping(
-            bytes,
-            (*on_key_buf.get()).items.add((*on_key_buf.get()).size),
-            length,
-        );
-        (*on_key_buf.get()).size += length;
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_buffer_reset_on_key() {
-    unsafe {
-        let init_ptr = on_key_init_array.get().cast::<u8>();
-        if (*on_key_buf.get()).items != init_ptr {
-            xfree((*on_key_buf.get()).items.cast());
-        }
-        (*on_key_buf.get()).capacity = ON_KEY_INIT_CAP;
-        (*on_key_buf.get()).size = 0;
-        (*on_key_buf.get()).items = init_ptr;
-    }
-}
 
 pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error: i32) {
     unsafe {
@@ -481,16 +468,6 @@ pub mod buffer_hf {
         [-15869, -16125, -14122, -22781, -14144]
     }
     #[inline(always)]
-    pub(crate) fn on_key_size() -> *mut usize {
-        // SAFETY: `on_key_buf` is initialized static `SyncCell` storage; raw field projection does not dereference.
-        unsafe { &raw mut (*on_key_buf.get()).size }
-    }
-    #[inline(always)]
-    pub(crate) fn on_key_bytes() -> *mut *mut u8 {
-        // SAFETY: `on_key_buf` is initialized static `SyncCell` storage; raw field projection does not dereference.
-        unsafe { &raw mut (*on_key_buf.get()).items }
-    }
-    #[inline(always)]
     pub(crate) fn message_row() -> *const i32 {
         crate::startup::globals_retired::msg_row
             .get()
@@ -586,4 +563,41 @@ pub unsafe extern "C" fn getcmdkeycmd(
 ) -> *mut u8 {
     // SAFETY: Passed as `extern "C"` getline callback to `do_cmdline`; caller obeys contract.
     unsafe { reovim_getcmdkeycmd(promptc, cookie, indent, do_concat) }
+}
+
+#[cfg(test)]
+mod on_key_buffer_tests {
+    use super::{ON_KEY_INIT_CAP, OnKeyBuffer};
+
+    #[test]
+    fn on_key_buffer_append_pop_tail_take_cstr_and_reset() {
+        let mut buf = OnKeyBuffer::new();
+        buf.append(b"");
+        assert_eq!(buf.buf.len(), 0);
+        buf.append(b"abc");
+        buf.append(b"de");
+        buf.pop_tail(2);
+        assert_eq!(&buf.buf, b"abc");
+        // Popping more than current length is a no-op (matches original guard).
+        buf.pop_tail(10);
+        assert_eq!(&buf.buf, b"abc");
+
+        let cstr = buf.take_cstr();
+        assert_eq!(&cstr, b"abc\0");
+        assert!(buf.buf.is_empty());
+
+        // Reentrant append during callback is cleared by reset_with.
+        buf.append(b"stale");
+        buf.reset_with(cstr);
+        assert!(buf.buf.is_empty());
+        assert!(buf.buf.capacity() <= ON_KEY_INIT_CAP);
+
+        // Oversized buffer is dropped on reset rather than retained.
+        let mut big = OnKeyBuffer::new();
+        big.append(&[b'x'; ON_KEY_INIT_CAP * 2]);
+        let big_cstr = big.take_cstr();
+        assert!(big_cstr.capacity() > ON_KEY_INIT_CAP);
+        big.reset_with(big_cstr);
+        assert_eq!(big.buf.capacity(), 0);
+    }
 }

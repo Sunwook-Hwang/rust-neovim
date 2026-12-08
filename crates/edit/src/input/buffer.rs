@@ -1249,10 +1249,9 @@ unsafe fn record(characters: *const u8, length: usize) {
                 update_script((*state).bytes[byte] as i32);
             }
             if (*state).length > *buffer_hf::on_key_ignore() {
-                retired::reovim_on_key_append(
-                    (*state).bytes.as_ptr().add(*buffer_hf::on_key_ignore()),
-                    (*state).length - *buffer_hf::on_key_ignore(),
-                );
+                let ignore = *buffer_hf::on_key_ignore();
+                let bytes = &(*state).bytes;
+                retired::on_key_append(&bytes[ignore..(*state).length]);
                 *buffer_hf::on_key_ignore() = 0;
             } else {
                 *buffer_hf::on_key_ignore() -= (*state).length;
@@ -1585,7 +1584,7 @@ export!(reovim_vgetc,()->i32,h,{
             if *buffer_hf::no_mapping()==0 && *buffer_hf::key_typed() && reovim_base::editor_globals::mod_mask()==buffer_hf::modifier_flags()[0] && *crate::input::state::state_hf::mode() & 128==0 && !crate::cursor::mouse::reovim_is_mouse_key(character) {
                 reovim_base::editor_globals::set_mod_mask(0);let length=reovim_ins_char_typebuf(character,0,false);reovim_ins_char_typebuf(27,0,false);
                 let old_length=length+3;reovim_ungetchars(old_length);
-                if *buffer_hf::on_key_size()>=old_length as usize {*buffer_hf::on_key_size()-=old_length as usize;}
+                retired::on_key_pop_tail(old_length as usize);
                 continue;
             }
             if reovim_base::editor_globals::vgetc_char()==0 {reovim_base::editor_globals::set_vgetc_mod_mask(reovim_base::editor_globals::mod_mask());reovim_base::editor_globals::set_vgetc_char(character);}
@@ -1600,14 +1599,14 @@ export!(reovim_vgetc,()->i32,h,{
         *buffer_hf::last_get_recorded()= *buffer_hf::last_recorded();
     }
     reovim_base::editor_globals::set_may_garbage_collect(false);
-    retired::reovim_on_key_append(c"".as_ptr().cast(),1);
-    if host::on_key(character,*buffer_hf::on_key_bytes()) {
+    let on_key_cstr = retired::on_key_take_cstr();
+    if host::on_key(character, on_key_cstr.as_ptr().cast_mut()) {
         if character==buffer_hf::command_keys()[0] {let command=reovim_getcmdkeycmd(0,ptr::null_mut(),0,false);crate::input::free(command.cast());}
         else if character==crate::input::complete::host::deferred_keys()[2] {reovim_map_execute_lua(false,true);}
         else if character==buffer_hf::paste_keys()[0] {reovim_paste_repeat(0);}
         character=buffer_hf::ignored_keys()[0];
     }
-    retired::reovim_buffer_reset_on_key();
+    retired::on_key_reset_with(on_key_cstr);
     if character!=buffer_hf::ignored_keys()[0] {reovim_state_no_longer_safe(c"key typed".as_ptr().cast());}
     character
 });
