@@ -615,9 +615,8 @@ pub unsafe extern "C" fn schar_get_adv(out: *mut *mut u8, sc: u32) -> usize {
         }
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_len(sc: u32) -> usize {
+/// Returns the UTF-8 byte length of screen character `sc`.
+pub fn schar_len(sc: u32) -> usize {
     if schar_high(sc) {
         super::retired::glyph_len(index(sc))
     } else {
@@ -632,7 +631,7 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
         0
     }
 }
-unsafe fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
+fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
     if schar_high(sc) {
         super::retired::glyph_with_cstr(index(sc), |cstr| f(cstr.as_ptr()))
     } else {
@@ -641,27 +640,30 @@ unsafe fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -
         f(bytes.as_ptr())
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_get_first_codepoint(sc: u32) -> i32 {
-    unsafe { glyph_with(sc, &GridCtl, |p| crate::utf8::reovim_utf_ptr2char(p)) }
+/// Returns the first Unicode codepoint encoded in `sc`.
+pub fn schar_get_first_codepoint(sc: u32) -> i32 {
+    glyph_with(sc, &GridCtl, |p| {
+        // SAFETY: `glyph_with` supplies a valid NUL-terminated UTF-8 pointer.
+        unsafe { crate::utf8::reovim_utf_ptr2char(p) }
+    })
 }
-unsafe fn schar_get_first_two_codepoints(sc: u32, c0: *mut i32, c1: *mut i32, _h: &GridCtl) {
-    unsafe {
-        glyph_with(sc, &GridCtl, |p| {
-            *c0 = crate::utf8::reovim_utf_ptr2char(p);
+fn schar_get_first_two_codepoints(sc: u32, _h: &GridCtl) -> (i32, i32) {
+    glyph_with(sc, &GridCtl, |p| {
+        // SAFETY: `glyph_with` supplies a valid NUL-terminated UTF-8 pointer.
+        unsafe {
+            let c0 = crate::utf8::reovim_utf_ptr2char(p);
             let n = crate::utf8::reovim_utf_ptr2len(p);
-            *c1 = if *c0 == 0 {
+            let c1 = if c0 == 0 {
                 0
             } else {
                 crate::utf8::reovim_utf_ptr2char(p.add(n as usize))
             };
-        });
-    }
+            (c0, c1)
+        }
+    })
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_from_char(c: i32) -> u32 {
+/// Encodes a single Unicode codepoint `c` as a screen character.
+pub fn schar_from_char(c: i32) -> u32 {
     // SAFETY: `b` has 32 bytes for UTF-8 encoding and `len` is returned by `reovim_utf_char2bytes`.
     unsafe {
         let c = sanitize_codepoint(c);
@@ -670,20 +672,20 @@ pub unsafe extern "C" fn schar_from_char(c: i32) -> u32 {
         schar_from_buf(b.as_ptr(), len as usize)
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_cache_clear_if_full() -> bool {
-    unsafe {
-        if super::retired::glyph_bytes_count() > 1 << 21 {
+/// Clears the glyph cache if it has exceeded the 2 MiB threshold.
+pub fn schar_cache_clear_if_full() -> bool {
+    if super::retired::glyph_bytes_count() > 1 << 21 {
+        // SAFETY: Main-thread decoration and option globals are initialized.
+        unsafe {
             crate::decoration::reovim_decor_check_invalid_glyphs();
             super::retired::glyph_clear();
             if !crate::options::reovim_check_chars_options().is_null() {
                 abort();
             }
-            true
-        } else {
-            false
         }
+        true
+    } else {
+        false
     }
 }
 /// # Safety
@@ -774,10 +776,9 @@ pub unsafe extern "C" fn grid_line_getchar(mut col: i32, attr: *mut i32) -> u32 
         ascii(b' ')
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
-    // SAFETY: Caller guarantees an active `grid_line_start` session and allocated line buffers.
+/// Writes a single screen character and attribute into the active grid line buffer.
+pub fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
+    // SAFETY: Active `grid_line_start` session guarantees line buffers are allocated for `linebuf_size`.
     unsafe {
         let (maxcol, linebuf_size) = with_grid_line(|s| {
             assert!(!s.grid.is_null());
@@ -792,10 +793,9 @@ pub unsafe extern "C" fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
         with_grid_line(|s| s.record_write(col, col + 1));
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32) -> i32 {
-    // SAFETY: Caller guarantees an active `grid_line_start` session and allocated line buffers.
+/// Fills `[start, end)` in the active grid line buffer with `sc` and `attr`.
+pub fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32) -> i32 {
+    // SAFETY: Active `grid_line_start` session guarantees line buffers are allocated for `linebuf_size`.
     unsafe {
         let (maxcol, linebuf_size) = with_grid_line(|s| (s.maxcol, s.linebuf_size));
         end = end.min(maxcol);
@@ -809,19 +809,16 @@ pub unsafe extern "C" fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr:
         end
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32) {
+/// Marks `[start, end)` in the active grid line buffer as cleared with `bg` and `clear` attributes.
+pub fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32) {
     with_grid_line(|s| s.clear_end(start, end, bg, clear));
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_cursor_goto(col: i32) {
-    // SAFETY: Caller guarantees an active `grid_line_start` grid pointer.
-    unsafe {
-        let (grid, row) = with_grid_line(|s| (s.grid, s.row));
-        crate::ui::reovim_ui_grid_cursor_goto((*grid).handle, row, col);
-    }
+/// Moves the pending UI cursor to `(row, col)` on the active grid line's grid.
+pub fn grid_line_cursor_goto(col: i32) {
+    let (grid, row) = with_grid_line(|s| (s.grid, s.row));
+    // SAFETY: Active `grid_line_start` session holds a live `Grid` pointer.
+    let handle = unsafe { (*grid).handle };
+    crate::ui::reovim_ui_grid_cursor_goto(handle, row, col);
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -851,9 +848,8 @@ pub unsafe extern "C" fn linebuf_mirror(
         *clear = new_clear;
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_mirror(width: i32) {
+/// Mirrors the active grid line buffer for right-to-left display within `width`.
+pub fn grid_line_mirror(width: i32) {
     if let Some((mut first, mut last, mut clear)) = with_grid_line(GridLineState::prepare_mirror) {
         // SAFETY: Line buffers are allocated for at least `width` entries.
         unsafe {
@@ -1008,12 +1004,13 @@ pub unsafe extern "C" fn grid_del_lines(
     }
 }
 #[inline(always)]
-unsafe fn combine(a: i32, b: i32) -> i32 {
+fn combine(a: i32, b: i32) -> i32 {
     if a == 0 {
         b
     } else if b == 0 {
         a
     } else {
+        // SAFETY: Main-thread highlight attribute combination table is initialized.
         unsafe { crate::highlight::core::hl_combine_attr(a, b) }
     }
 }
@@ -1208,9 +1205,8 @@ pub unsafe extern "C" fn grid_put_linebuf(
         }
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_flush() {
+/// Flushes the active grid line buffer into its target `ScreenGrid`.
+pub fn grid_line_flush() {
     if let Some(flush) = with_grid_line(GridLineState::take_flush) {
         // SAFETY: `flush` came from an active `screengrid_line_start` session with valid bounds.
         unsafe {
@@ -1229,22 +1225,20 @@ pub unsafe extern "C" fn grid_line_flush() {
         }
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_flush_if_valid_row() {
-    // SAFETY: Caller guarantees an active `grid_line_start` grid pointer.
-    unsafe {
-        let (row, grid) = with_grid_line(|s| (s.row, s.grid));
-        if row < 0 || row >= (*grid).rows {
-            if *GridCtl.debug() & RDB_INVALID != 0 {
-                abort();
-            } else {
-                with_grid_line(|s| s.grid = ptr::null_mut());
-                return;
-            }
+/// Flushes the active grid line buffer if its row is within bounds, otherwise discards it.
+pub fn grid_line_flush_if_valid_row() {
+    let (row, grid) = with_grid_line(|s| (s.row, s.grid));
+    // SAFETY: Active `grid_line_start` session holds a live `Grid` pointer and `rdb_flags` global is initialized.
+    let (rows, debug) = unsafe { ((*grid).rows, *GridCtl.debug()) };
+    if row < 0 || row >= rows {
+        if debug & RDB_INVALID != 0 {
+            std::process::abort();
+        } else {
+            with_grid_line(|s| s.grid = ptr::null_mut());
+            return;
         }
-        grid_line_flush();
     }
+    grid_line_flush();
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -1278,22 +1272,23 @@ pub unsafe extern "C" fn grid_clear(
 }
 #[path = "abi.rs"]
 pub mod abi;
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_cells(sc: u32) -> i32 {
-    unsafe {
-        if schar_get_ascii(sc) != 0 || sc == 0 {
-            return 1;
-        }
-        let w = crate::value::mbyte::retired::reovim_width_options();
-        glyph_with(sc, &GridCtl, |p| {
+/// Returns the display cell width of screen character `sc`.
+pub fn schar_cells(sc: u32) -> i32 {
+    if schar_get_ascii(sc) != 0 || sc == 0 {
+        return 1;
+    }
+    // SAFETY: Main-thread width options and Unicode property tables are initialized.
+    let w = unsafe { crate::value::mbyte::retired::reovim_width_options() };
+    glyph_with(sc, &GridCtl, |p| {
+        // SAFETY: `glyph_with` supplies a valid NUL-terminated UTF-8 pointer.
+        unsafe {
             crate::unicode::reovim_unicode_ptr2cells(
                 p,
                 &w,
                 crate::options::host::unicode_property(),
             )
-        })
-    }
+        }
+    })
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -1441,20 +1436,14 @@ pub unsafe extern "C" fn line_do_arabic_shape(buf: *mut u32, cols: i32) {
             return;
         }
         let mut previous = 0;
-        let mut c0 = 0;
-        let mut c1 = 0;
-        schar_get_first_two_codepoints(*buf.offset(i as isize), &mut c0, &mut c1, &GridCtl);
+        let (mut c0, mut c1) = schar_get_first_two_codepoints(*buf.offset(i as isize), &GridCtl);
         while i < cols {
-            let mut next = 0;
-            let mut next1 = 0;
-            schar_get_first_two_codepoints(
+            let (next, next1) = schar_get_first_two_codepoints(
                 if i + 1 < cols {
                     *buf.offset((i + 1) as isize)
                 } else {
                     0
                 },
-                &mut next,
-                &mut next1,
                 &GridCtl,
             );
             if c0 & 0xff00 == 0x0600 {
@@ -1558,10 +1547,9 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
         }
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn get_win_by_grid_handle(handle: i32) -> *mut c_void {
-    // SAFETY: Window list pointers are valid `win_T` pointers.
+/// Looks up the window pointer owning grid handle `handle`, or null if none.
+pub fn get_win_by_grid_handle(handle: i32) -> *mut c_void {
+    // SAFETY: Window list pointers are valid `win_T` pointers on the main thread.
     unsafe {
         let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
@@ -1573,9 +1561,9 @@ pub unsafe extern "C" fn get_win_by_grid_handle(handle: i32) -> *mut c_void {
         ptr::null_mut()
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_free_all_mem() {
+/// Frees all grid buffers and glyph caches during shutdown.
+pub fn grid_free_all_mem() {
+    // SAFETY: Main-thread shutdown frees process-owned grid and line buffers.
     unsafe {
         grid_free(GridCtl.default());
         grid_free(GridCtl.message_grid());
@@ -1759,7 +1747,8 @@ pub unsafe extern "C" fn grid_draw_border(
     }
 }
 
-unsafe fn malloc(_h: &GridCtl, n: usize) -> *mut c_void {
+fn malloc(_h: &GridCtl, n: usize) -> *mut c_void {
+    // SAFETY: `reovim_xmalloc` allocates `n` bytes or aborts on OOM.
     unsafe { crate::allocation::reovim_xmalloc(n) }
 }
 unsafe fn free(_h: &GridCtl, p: *mut c_void) {

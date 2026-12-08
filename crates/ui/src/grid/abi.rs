@@ -30,9 +30,8 @@ pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) 
 pub use super::grid_clear_line as reovim_grid_grid_clear_line;
 pub use super::grid_getchar as reovim_grid_grid_getchar;
 pub use super::grid_invalidate as reovim_grid_grid_invalidate;
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_get_ascii(sc: u32) -> i8 {
+/// Returns the ASCII byte of `sc`, or `0` if non-ASCII.
+pub fn reovim_grid_schar_get_ascii(sc: u32) -> i8 {
     schar_get_ascii(sc)
 }
 pub use super::schar_get_adv as reovim_grid_schar_get_adv;
@@ -48,14 +47,13 @@ pub unsafe extern "C" fn reovim_grid_schar_get(buf_out: *mut u8, sc: u32) -> usi
         len
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_high(sc: u32) -> bool {
+/// Reports whether `sc` refers to a multi-byte cached glyph.
+pub fn reovim_grid_schar_high(sc: u32) -> bool {
     schar_high(sc)
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_cache_clear() {
+/// Clears the screen-character glyph cache and re-validates char options.
+pub fn reovim_grid_schar_cache_clear() {
+    // SAFETY: Main-thread decoration and option globals are initialized.
     unsafe {
         crate::decoration::reovim_decor_check_invalid_glyphs();
         crate::grid::retired::glyph_clear();

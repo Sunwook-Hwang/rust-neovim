@@ -123,29 +123,43 @@ pub(super) fn glyph_destroy() {
 }
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `grid.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    (safe $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `grid.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `grid.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the retired `grid.c` C ABI contract.
+            unsafe { $body }
+        }
+    };
+}
 type Window = *mut c_void;
 entry!("grid_adjust",entry_grid_adjust,(grid:*mut View,row_off:*mut i32,col_off:*mut i32)->*mut Grid,
     abi::reovim_grid_grid_adjust(grid,row_off,col_off));
 entry!("schar_from_str",entry_schar_from_str,(s:*const u8)->u32,abi::reovim_grid_schar_from_str(s));
 entry!("schar_from_buf",entry_schar_from_buf,(buf:*const u8,len:usize)->u32,
     abi::reovim_grid_schar_from_buf(buf,len));
-entry!("schar_cache_clear_if_full",entry_schar_cache_clear_if_full,()->bool,
+entry!(safe "schar_cache_clear_if_full",entry_schar_cache_clear_if_full,()->bool,
     abi::reovim_grid_schar_cache_clear_if_full());
-entry!("schar_cache_clear",entry_schar_cache_clear,()->(),abi::reovim_grid_schar_cache_clear());
-entry!("schar_high",entry_schar_high,(sc:u32)->bool,abi::reovim_grid_schar_high(sc));
+entry!(safe "schar_cache_clear",entry_schar_cache_clear,()->(),abi::reovim_grid_schar_cache_clear());
+entry!(safe "schar_high",entry_schar_high,(sc:u32)->bool,abi::reovim_grid_schar_high(sc));
 entry!("schar_get",entry_schar_get,(buf_out:*mut u8,sc:u32)->usize,abi::reovim_grid_schar_get(buf_out,sc));
 entry!("schar_get_adv",entry_schar_get_adv,(buf_out:*mut *mut u8,sc:u32)->usize,
     abi::reovim_grid_schar_get_adv(buf_out,sc));
-entry!("schar_len",entry_schar_len,(sc:u32)->usize,abi::reovim_grid_schar_len(sc));
-entry!("schar_cells",entry_schar_cells,(sc:u32)->i32,abi::reovim_grid_schar_cells(sc));
-entry!("schar_get_first_codepoint",entry_schar_get_first_codepoint,(sc:u32)->i32,
+entry!(safe "schar_len",entry_schar_len,(sc:u32)->usize,abi::reovim_grid_schar_len(sc));
+entry!(safe "schar_cells",entry_schar_cells,(sc:u32)->i32,abi::reovim_grid_schar_cells(sc));
+entry!(safe "schar_get_first_codepoint",entry_schar_get_first_codepoint,(sc:u32)->i32,
     abi::reovim_grid_schar_get_first_codepoint(sc));
-entry!("schar_get_ascii",entry_schar_get_ascii,(sc:u32)->c_char,abi::reovim_grid_schar_get_ascii(sc) as c_char);
+entry!(safe "schar_get_ascii",entry_schar_get_ascii,(sc:u32)->c_char,abi::reovim_grid_schar_get_ascii(sc) as c_char);
 entry!("line_do_arabic_shape",entry_line_do_arabic_shape,(buf:*mut u32,cols:i32)->(),
     abi::reovim_grid_line_do_arabic_shape(buf,cols));
 entry!("grid_clear_line",entry_grid_clear_line,(grid:*mut Grid,off:usize,width:i32,valid:bool)->(),
@@ -159,21 +173,21 @@ entry!("screengrid_line_start",entry_screengrid_line_start,(grid:*mut Grid,row:i
     abi::reovim_grid_screengrid_line_start(grid,row,col));
 entry!("grid_line_getchar",entry_grid_line_getchar,(col:i32,attr:*mut i32)->u32,
     abi::reovim_grid_grid_line_getchar(col,attr));
-entry!("grid_line_put_schar",entry_grid_line_put_schar,(col:i32,schar:u32,attr:i32)->(),
+entry!(safe "grid_line_put_schar",entry_grid_line_put_schar,(col:i32,schar:u32,attr:i32)->(),
     abi::reovim_grid_grid_line_put_schar(col,schar,attr));
 entry!("grid_line_puts",entry_grid_line_puts,(col:i32,text:*const u8,textlen:i32,attr:i32)->i32,
     abi::reovim_grid_grid_line_puts(col,text,textlen,attr));
-entry!("grid_line_fill",entry_grid_line_fill,(start_col:i32,end_col:i32,sc:u32,attr:i32)->i32,
+entry!(safe "grid_line_fill",entry_grid_line_fill,(start_col:i32,end_col:i32,sc:u32,attr:i32)->i32,
     abi::reovim_grid_grid_line_fill(start_col,end_col,sc,attr));
-entry!("grid_line_clear_end",entry_grid_line_clear_end,(start_col:i32,end_col:i32,bg_attr:i32,clear_attr:i32)->(),
+entry!(safe "grid_line_clear_end",entry_grid_line_clear_end,(start_col:i32,end_col:i32,bg_attr:i32,clear_attr:i32)->(),
     abi::reovim_grid_grid_line_clear_end(start_col,end_col,bg_attr,clear_attr));
-entry!("grid_line_cursor_goto",entry_grid_line_cursor_goto,(col:i32)->(),
+entry!(safe "grid_line_cursor_goto",entry_grid_line_cursor_goto,(col:i32)->(),
     abi::reovim_grid_grid_line_cursor_goto(col));
-entry!("grid_line_mirror",entry_grid_line_mirror,(width:i32)->(),abi::reovim_grid_grid_line_mirror(width));
+entry!(safe "grid_line_mirror",entry_grid_line_mirror,(width:i32)->(),abi::reovim_grid_grid_line_mirror(width));
 entry!("linebuf_mirror",entry_linebuf_mirror,(firstp:*mut i32,lastp:*mut i32,clearp:*mut i32,width:i32)->(),
     abi::reovim_grid_linebuf_mirror(firstp,lastp,clearp,width));
-entry!("grid_line_flush",entry_grid_line_flush,()->(),abi::reovim_grid_grid_line_flush());
-entry!("grid_line_flush_if_valid_row",entry_grid_line_flush_if_valid_row,()->(),
+entry!(safe "grid_line_flush",entry_grid_line_flush,()->(),abi::reovim_grid_grid_line_flush());
+entry!(safe "grid_line_flush_if_valid_row",entry_grid_line_flush_if_valid_row,()->(),
     abi::reovim_grid_grid_line_flush_if_valid_row());
 entry!("grid_clear",entry_grid_clear,(grid:*mut View,start_row:i32,end_row:i32,start_col:i32,end_col:i32,attr:i32)->(),
     abi::reovim_grid_grid_clear(grid,start_row,end_row,start_col,end_col,attr));
@@ -184,7 +198,7 @@ entry!("grid_alloc",entry_grid_alloc,(grid:*mut Grid,rows:i32,columns:i32,copy:b
     abi::reovim_grid_grid_alloc(grid,rows,columns,copy,valid));
 entry!("grid_free",entry_grid_free,(grid:*mut Grid)->(),abi::reovim_grid_grid_free(grid));
 // `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
-entry!("grid_free_all_mem",entry_grid_free_all_mem,()->(),abi::reovim_grid_grid_free_all_mem());
+entry!(safe "grid_free_all_mem",entry_grid_free_all_mem,()->(),abi::reovim_grid_grid_free_all_mem());
 entry!("win_grid_alloc",entry_win_grid_alloc,(wp:Window)->(),abi::reovim_grid_win_grid_alloc(wp));
 entry!("grid_assign_handle",entry_grid_assign_handle,(grid:*mut Grid)->(),
     abi::reovim_grid_grid_assign_handle(grid));
@@ -194,9 +208,9 @@ entry!("grid_del_lines",entry_grid_del_lines,(grid:*mut Grid,row:i32,line_count:
     abi::reovim_grid_grid_del_lines(grid,row,line_count,end,col,width));
 entry!("grid_draw_border",entry_grid_draw_border,(grid:*mut Grid,config:*mut c_void,adj:*mut i32,winbl:i32,hl_attr:*mut i32)->(),
     abi::reovim_grid_grid_draw_border(grid,config,adj,winbl,hl_attr));
-entry!("get_win_by_grid_handle",entry_get_win_by_grid_handle,(handle:i32)->Window,
+entry!(safe "get_win_by_grid_handle",entry_get_win_by_grid_handle,(handle:i32)->Window,
     abi::reovim_grid_get_win_by_grid_handle(handle));
-entry!("schar_from_char",entry_schar_from_char,(c:i32)->u32,abi::reovim_grid_schar_from_char(c));
+entry!(safe "schar_from_char",entry_schar_from_char,(c:i32)->u32,abi::reovim_grid_schar_from_char(c));
 
 #[cfg(test)]
 mod tests {
