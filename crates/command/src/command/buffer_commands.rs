@@ -463,13 +463,10 @@ fn argument_count() -> i32 {
     super::ranges::win_arglist_len(window())
 }
 fn tab_first(t: LiveTabpage<'_>) -> *mut c_void {
-    // SAFETY: Main-thread `curtab`/`firstwin` globals are initialized; `LiveTabpage` guarantees `t` is live.
-    unsafe {
-        if t.as_ptr() == *super::ranges::tab() {
-            *super::ranges::first_window()
-        } else {
-            t.read(tab::FIRST)
-        }
+    if Some(t) == crate::value::window::host::curtab_live() {
+        crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
+    } else {
+        t.read(tab::FIRST)
     }
 }
 /// # Safety
