@@ -352,11 +352,11 @@ pub(crate) mod os_hf {
     use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn stream() -> *mut c_void {
-        retired::READ_STREAM.get().cast()
+        retired::read_stream_ptr()
     }
     #[inline(always)]
     pub(crate) fn stream_closed() -> *const bool {
-        retired::READ_STREAM.get().cast_const().cast()
+        retired::read_stream_closed_ptr()
     }
     #[inline(always)]
     pub(crate) fn loop_state() -> *mut c_void {

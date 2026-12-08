@@ -1397,7 +1397,7 @@ unsafe fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
                 .get()
                 .cast_const()
                 .cast::<*mut u8>(),
-            retired::opfunc_cb.get(),
+            retired::opfunc_cb_ptr(),
         ) == 0
         {
             return ops_hf::e_invarg();

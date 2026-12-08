@@ -10,8 +10,7 @@
 
 use super::{reovim_cursorhold_event, reovim_input_read_cb};
 use crate::event::multiqueue::Event;
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::{cell::UnsafeCell, ffi::c_void, ptr};
 
 pub(super) const EVENT_CURSORHOLD: i32 = 37;
 pub(super) const EVENT_CURSORHOLDI: i32 = 38;
@@ -51,10 +50,30 @@ const _: () = assert!(core::mem::size_of::<ReadStreamStorage>() == 464);
 const _: () = assert!(core::mem::align_of::<ReadStreamStorage>() == 8);
 const _: () = assert!(core::mem::offset_of!(ReadStreamStorage, closed) == 0);
 
-pub(super) static READ_STREAM: SyncCell<ReadStreamStorage> = SyncCell::new(ReadStreamStorage {
-    closed: true,
-    rest: [0; 463],
-});
+impl ReadStreamStorage {
+    pub(super) const fn closed_default() -> Self {
+        Self {
+            closed: true,
+            rest: [0; 463],
+        }
+    }
+}
+
+// Thread-local `RStream` storage (0 `SyncCell`s in `os_retired.rs`).
+thread_local! {
+    static OS_READ_STREAM: UnsafeCell<ReadStreamStorage> =
+        const { UnsafeCell::new(ReadStreamStorage::closed_default()) };
+}
+
+#[inline]
+pub(super) fn read_stream_ptr() -> *mut c_void {
+    OS_READ_STREAM.with(|cell| cell.get().cast())
+}
+
+#[inline]
+pub(super) fn read_stream_closed_ptr() -> *const bool {
+    OS_READ_STREAM.with(|cell| cell.get().cast_const().cast())
+}
 
 pub(super) use crate::event::lifecycle::leave::getout;
 
@@ -108,3 +127,18 @@ pub use super::{
     reovim_os_breakcheck as os_breakcheck, reovim_os_char_avail as os_char_avail,
     reovim_os_isatty as os_isatty,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{ReadStreamStorage, read_stream_closed_ptr, read_stream_ptr};
+
+    #[test]
+    fn read_stream_storage_defaults_closed_and_stable_address() {
+        let storage = ReadStreamStorage::closed_default();
+        assert!(storage.closed);
+        assert!(storage.rest.iter().all(|&b| b == 0));
+        let p = read_stream_ptr();
+        assert!(!p.is_null());
+        assert_eq!(p.cast_const(), read_stream_closed_ptr().cast());
+    }
+}

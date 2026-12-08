@@ -8,8 +8,7 @@ use super::Header;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
 use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::{cell::Cell, ffi::c_void, ptr};
 
 mod table;
 pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
@@ -66,7 +65,24 @@ pub(super) const B_P_KEYMAP: usize = 10792;
 pub(super) const B_P_IMINSERT: usize = 7840;
 pub(super) const W_BUFFER: usize = 8;
 
-pub(super) static reovim_digraph_result: SyncCell<[u8; 3]> = SyncCell::new([0; 3]);
+/// Encode a 2-byte digraph pair into a NUL-terminated 3-byte buffer.
+pub(super) const fn encode_digraph_result(first: u8, second: u8) -> [u8; 3] {
+    [first, second, 0]
+}
+
+// Thread-local scratch buffer for `get_digraph_for_char` (0 `SyncCell`s in `digraph/retired.rs`).
+thread_local! {
+    static DIGRAPH_RESULT: Cell<[u8; 3]> = const { Cell::new([0; 3]) };
+}
+
+/// Store a 2-byte digraph pair in the thread-local NUL-terminated scratch buffer
+/// and return its pointer for C callers.
+pub(super) fn store_digraph_result(first: u8, second: u8) -> *mut u8 {
+    DIGRAPH_RESULT.with(|cell| {
+        cell.set(encode_digraph_result(first, second));
+        cell.as_ptr().cast()
+    })
+}
 
 // `DG_START_*` of the retired file.
 const DG_START_LATIN: i32 = 0xa1;
@@ -152,6 +168,12 @@ pub(super) unsafe fn reovim_digraph_translate(text: *const u8) -> *const u8 {
 }
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {
+    (safe $($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
+            super::$kernel($($arg),*)
+        }
+    )*};
     ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
@@ -162,10 +184,13 @@ macro_rules! entry {
     )*};
 }
 entry! {
-    do_digraph => reovim_do_digraph(c: i32) -> i32;
+    safe
     get_digraph_for_char => reovim_get_digraph_for_char(val_arg: i32) -> *mut u8;
-    get_digraph => reovim_get_digraph(cmdline: bool) -> i32;
     digraph_get => reovim_digraph_get(char1: i32, char2: i32, meta_char: bool) -> i32;
+}
+entry! {
+    do_digraph => reovim_do_digraph(c: i32) -> i32;
+    get_digraph => reovim_get_digraph(cmdline: bool) -> i32;
     check_digraph_chars_valid => reovim_check_digraph_chars_valid(char1: i32, char2: i32)
         -> bool;
     putdigraph => reovim_putdigraph(str: *mut u8) -> ();
@@ -188,3 +213,17 @@ entry! {
 }
 
 pub static reovim_digraph_host: u8 = 0;
+
+#[cfg(test)]
+mod tests {
+    use super::{encode_digraph_result, store_digraph_result};
+
+    #[test]
+    fn digraph_result_encodes_and_uses_stable_thread_local_slot() {
+        assert_eq!(encode_digraph_result(b'a', b'e'), [b'a', b'e', 0]);
+        let p1 = store_digraph_result(b'a', b'e');
+        let p2 = store_digraph_result(b'O', b'E');
+        assert!(!p1.is_null());
+        assert_eq!(p1, p2);
+    }
+}

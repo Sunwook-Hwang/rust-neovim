@@ -8,10 +8,10 @@
 use super::{YankRegister, controller, put};
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{
+    cell::UnsafeCell,
     ffi::{c_char, c_void},
     ptr,
 };
-use reovim_base::SyncCell;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 pub(super) use crate::paths::file_search::file_name_at_cursor;
@@ -69,18 +69,26 @@ pub(super) const EMPTY: YankRegister = YankRegister {
     additional: ptr::null_mut(),
 };
 
-// File-scope state of the retired file.
-/// `static yankreg_T y_regs[NUM_REGISTERS]`
-pub(super) static y_regs: SyncCell<[YankRegister; NUM_REGISTERS]> =
-    SyncCell::new([EMPTY; NUM_REGISTERS]);
-pub(super) static reovim_empty_register: SyncCell<YankRegister> = SyncCell::new(EMPTY);
+// Thread-local register storage replacing `y_regs` and `reovim_empty_register` `SyncCell`s
+// (0 `SyncCell`s in `register/retired.rs`).
+thread_local! {
+    static Y_REGS: UnsafeCell<[YankRegister; NUM_REGISTERS]> =
+        const { UnsafeCell::new([EMPTY; NUM_REGISTERS]) };
+    static EMPTY_REGISTER: UnsafeCell<YankRegister> = const { UnsafeCell::new(EMPTY) };
+}
+
+#[inline]
+pub(super) fn registers_ptr() -> *mut YankRegister {
+    Y_REGS.with(|cell| cell.get().cast())
+}
+
+#[inline]
+pub(super) fn empty_register_ptr() -> *mut YankRegister {
+    EMPTY_REGISTER.with(UnsafeCell::get)
+}
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
-pub(super) extern "C" fn reovim_register_plural(
-    one: *const u8,
-    many: *const u8,
-    count: usize,
-) -> *const u8 {
+pub(super) fn reovim_register_plural(one: *const u8, many: *const u8, count: usize) -> *const u8 {
     if count == 1 { one } else { many }
 }
 
@@ -88,20 +96,28 @@ pub(super) extern "C" fn reovim_register_plural(
 // process-lifetime C/Rust objects that Neovim only touches from the main thread.
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `register.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `register.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
+            // SAFETY: Caller upholds the C entry-point contract of the retired `register.c`.
+            unsafe{$body}
+        }
+    };
+}
 type Register = *mut YankRegister;
 entry!("get_unname_register",entry_get_unname_register,()->i32,super::reovim_get_unname_register());
 entry!("get_y_register",entry_get_y_register,(reg:i32)->Register,super::reovim_get_y_register(reg));
-entry!("get_y_previous",entry_get_y_previous,()->Register,super::reovim_get_y_previous());
+entry!(safe "get_y_previous",entry_get_y_previous,()->Register,super::reovim_get_y_previous());
 entry!("get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
 entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),super::reovim_set_expr_line(new_line));
 entry!("get_expr_line",entry_get_expr_line,()->*mut u8,super::reovim_get_expr_line());
 entry!("get_expr_line_src",entry_get_expr_line_src,()->*mut u8,super::reovim_get_expr_line_src());
-entry!("valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bool,
+entry!(safe "valid_yank_reg",entry_valid_yank_reg,(regname:i32,writing:bool)->bool,
     super::reovim_valid_yank_reg(regname,writing));
 entry!("get_default_register_name",entry_get_default_register_name,()->i32,
     super::reovim_get_default_register_name());
@@ -167,12 +183,26 @@ entry!("finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:Regist
 
 #[cfg(test)]
 mod tests {
-    use super::reovim_register_plural;
+    use super::{EMPTY, NUM_REGISTERS, empty_register_ptr, registers_ptr, reovim_register_plural};
+
     #[test]
     fn plural_matches_ngettext_fallback() {
         let (one, many) = (c"one".as_ptr().cast(), c"many".as_ptr().cast());
         assert_eq!(reovim_register_plural(one, many, 1), one);
         assert_eq!(reovim_register_plural(one, many, 0), many);
         assert_eq!(reovim_register_plural(one, many, 2), many);
+    }
+
+    #[test]
+    fn register_table_slots_are_disjoint_and_stable() {
+        assert_eq!(NUM_REGISTERS, 39);
+        assert!(EMPTY.lines.is_null() && EMPTY.count == 0);
+        let regs = registers_ptr();
+        let empty = empty_register_ptr();
+        assert!(!regs.is_null());
+        assert!(!empty.is_null());
+        assert_ne!(regs, empty);
+        assert_eq!(regs, registers_ptr());
+        assert_eq!(empty, empty_register_ptr());
     }
 }

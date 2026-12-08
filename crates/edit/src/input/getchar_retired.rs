@@ -13,12 +13,11 @@ use crate::{
     value::{Value, mbyte::Position},
 };
 use core::{
-    cell::RefCell,
+    cell::{RefCell, UnsafeCell},
     ffi::{CStr, c_void},
     mem::{size_of, take},
     ptr,
 };
-use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::{fprintf, stderr};
 
@@ -306,19 +305,25 @@ const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-// File-scope statics previously owned by `getchar.c` that are shared by raw buffer pointers.
-static scriptin: SyncCell<[FileDescriptor; NSCRIPT]> =
-    SyncCell::new([FileDescriptor([0; FILE_DESCRIPTOR_SIZE]); NSCRIPT]);
-static redobuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
-static old_redobuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
-static recordbuff: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
-static readbuf1: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
-static readbuf2: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
-static typebuf_init: SyncCell<[u8; TYPELEN_INIT]> = SyncCell::new([0; TYPELEN_INIT]);
-static noremapbuf_init: SyncCell<[u8; TYPELEN_INIT]> = SyncCell::new([0; TYPELEN_INIT]);
-static saved_typebuf: SyncCell<[TypeBuffer; NSCRIPT]> = SyncCell::new([EMPTY_TYPE_BUFFER; NSCRIPT]);
+// Thread-local input/redo/script buffer storage replacing all 9 `SyncCell`s in
+// `getchar_retired.rs` (0 `SyncCell`s remaining in `getchar_retired.rs`).
+thread_local! {
+    static SCRIPTIN: UnsafeCell<[FileDescriptor; NSCRIPT]> =
+        const { UnsafeCell::new([FileDescriptor([0; FILE_DESCRIPTOR_SIZE]); NSCRIPT]) };
+    static REDOBUFF: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
+    static OLD_REDOBUFF: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
+    static RECORDBUFF: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
+    static READBUF1: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
+    static READBUF2: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
+    static TYPEBUF_INIT: UnsafeCell<[u8; TYPELEN_INIT]> = const { UnsafeCell::new([0; TYPELEN_INIT]) };
+    static NOREMAPBUF_INIT: UnsafeCell<[u8; TYPELEN_INIT]> =
+        const { UnsafeCell::new([0; TYPELEN_INIT]) };
+    static SAVED_TYPEBUF: UnsafeCell<[TypeBuffer; NSCRIPT]> =
+        const { UnsafeCell::new([EMPTY_TYPE_BUFFER; NSCRIPT]) };
+}
 
-pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error: i32) {
+pub(super) unsafe fn reovim_script_stdin_error(name: *const u8, error: i32) {
+    // SAFETY: Caller passes a valid NUL-terminated path `name` and libuv error code.
     unsafe {
         let fmt =
             crate::input::prompt::prompt_hf::translate(s(c"Cannot open for reading: \"%s\": %s\n"));
@@ -331,23 +336,23 @@ pub mod buffer_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn redo() -> *mut Buffer {
-        redobuff.get()
+        REDOBUFF.with(UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn old_redo() -> *mut Buffer {
-        old_redobuff.get()
+        OLD_REDOBUFF.with(UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn recorded() -> *mut Buffer {
-        recordbuff.get()
+        RECORDBUFF.with(UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn read_one() -> *mut Buffer {
-        readbuf1.get()
+        READBUF1.with(UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn read_two() -> *mut Buffer {
-        readbuf2.get()
+        READBUF2.with(UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn visual() -> *mut Position {
@@ -382,11 +387,11 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn initial_bytes() -> *mut u8 {
-        typebuf_init.get().cast()
+        TYPEBUF_INIT.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub(crate) fn initial_noremap() -> *mut u8 {
-        noremapbuf_init.get().cast()
+        NOREMAPBUF_INIT.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub fn filled() -> *mut bool {
@@ -403,7 +408,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn saved_typebuffers() -> *mut TypeBuffer {
-        saved_typebuf.get().cast()
+        SAVED_TYPEBUF.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub(crate) fn complex_error() -> *const u8 {
@@ -446,7 +451,7 @@ pub mod buffer_hf {
     }
     #[inline(always)]
     pub(crate) fn script_files() -> *mut c_void {
-        scriptin.get().cast()
+        SCRIPTIN.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub(crate) fn name_buffer() -> *mut u8 {
@@ -723,5 +728,28 @@ mod on_key_buffer_tests {
             panic!("simulated getchar panic");
         });
         assert_eq!(with_getchar_state(|s| s.no_reduce_keys), 0);
+    }
+
+    #[test]
+    fn getchar_buffer_slots_are_disjoint_and_stable() {
+        let ptrs = [
+            super::buffer_hf::redo() as usize,
+            super::buffer_hf::old_redo() as usize,
+            super::buffer_hf::recorded() as usize,
+            super::buffer_hf::read_one() as usize,
+            super::buffer_hf::read_two() as usize,
+            super::buffer_hf::initial_bytes() as usize,
+            super::buffer_hf::initial_noremap() as usize,
+            super::buffer_hf::saved_typebuffers() as usize,
+            super::buffer_hf::script_files() as usize,
+        ];
+        for (i, &p) in ptrs.iter().enumerate() {
+            assert_ne!(p, 0);
+            for &q in &ptrs[i + 1..] {
+                assert_ne!(p, q);
+            }
+        }
+        assert_eq!(super::buffer_hf::redo() as usize, ptrs[0]);
+        assert_eq!(super::buffer_hf::script_files() as usize, ptrs[8]);
     }
 }

@@ -96,18 +96,28 @@ pub(crate) unsafe fn format_keymap(
     format: *const u8,
     name: *const u8,
 ) -> i32 {
+    let mut args = [
+        Value {
+            kind: 2,
+            lock: 0,
+            data: crate::value::Payload {
+                string: name.cast_mut(),
+            },
+        },
+        Value {
+            kind: 0,
+            lock: 0,
+            data: crate::value::Payload { number: 0 },
+        },
+    ];
+    // SAFETY: Caller passes valid `out`/`format`/`name` pointers and `capacity`.
     unsafe {
-        format_value(
+        crate::format::output::reovim_vsnprintf_typval(
             out,
             capacity,
             format,
-            Value {
-                kind: 2,
-                lock: 0,
-                data: crate::value::Payload {
-                    string: name.cast_mut(),
-                },
-            },
+            ptr::null_mut(),
+            args.as_mut_ptr(),
         )
     }
 }
@@ -119,25 +129,6 @@ pub(crate) unsafe fn source_getter(command: *mut c_void) -> bool {
             e.ea_getline,
             e.cookie,
             retired::getsourceline as *const c_void,
-        )
-    }
-}
-unsafe fn format_value(out: *mut u8, capacity: usize, format: *const u8, value: Value) -> i32 {
-    unsafe {
-        let mut args = [
-            value,
-            Value {
-                kind: 0,
-                lock: 0,
-                data: crate::value::Payload { number: 0 },
-            },
-        ];
-        crate::format::output::reovim_vsnprintf_typval(
-            out,
-            capacity,
-            format,
-            ptr::null_mut(),
-            args.as_mut_ptr(),
         )
     }
 }
@@ -296,31 +287,61 @@ fn lookup(first: i32, second: i32, meta: bool) -> i32 {
     DIGRAPH_STATE.with_borrow(|s| s.lookup(first, second, meta, &retired::DIGRAPHDEFAULT))
 }
 
-pub unsafe fn reovim_digraph_get(first: i32, second: i32, meta: bool) -> i32 {
+pub fn reovim_digraph_get(first: i32, second: i32, meta: bool) -> i32 {
     lookup(first, second, meta)
 }
 export!(reovim_do_digraph,(character:i32)->i32,h,{
     let enabled = *retired::p_dg_ptr() != 0;
     DIGRAPH_STATE.with_borrow_mut(|s| s.do_digraph(character, enabled, retired::K_BS, &retired::DIGRAPHDEFAULT))
 });
-export!(reovim_get_digraph_for_char,(character:i32)->*mut u8,h,{
-    if let Some((first, second)) = DIGRAPH_STATE.with_borrow(|s| s.find_for_char(character, &retired::DIGRAPHDEFAULT)) {
-        let buf = retired::reovim_digraph_result.get().cast::<u8>();
-        *buf = first;
-        *buf.add(1) = second;
-        *buf.add(2) = 0;
-        return buf;
+pub fn reovim_get_digraph_for_char(character: i32) -> *mut u8 {
+    if let Some((first, second)) =
+        DIGRAPH_STATE.with_borrow(|s| s.find_for_char(character, &retired::DIGRAPHDEFAULT))
+    {
+        return retired::store_digraph_result(first, second);
     }
     ptr::null_mut()
-});
+}
+/// Unwind-safe RAII guard that increments `no_mapping` and `allow_keys` while reading a digraph key.
+struct DigraphKeyGuard {
+    no_mapping: *mut i32,
+    allow_keys: *mut i32,
+}
+
+impl DigraphKeyGuard {
+    /// # Safety
+    /// Caller must be on the main thread with initialized `no_mapping` and `allow_keys` globals.
+    unsafe fn enter() -> Self {
+        let no_mapping = retired::no_mapping_ptr();
+        let allow_keys = retired::allow_keys_ptr();
+        // SAFETY: Caller upholds main-thread access to initialized `no_mapping`/`allow_keys`.
+        unsafe {
+            *no_mapping += 1;
+            *allow_keys += 1;
+        }
+        Self {
+            no_mapping,
+            allow_keys,
+        }
+    }
+}
+
+impl Drop for DigraphKeyGuard {
+    fn drop(&mut self) {
+        // SAFETY: Same initialized main-thread globals acquired in `DigraphKeyGuard::enter`.
+        unsafe {
+            *self.no_mapping -= 1;
+            *self.allow_keys -= 1;
+        }
+    }
+}
+
 unsafe fn read_key() -> i32 {
+    // SAFETY: Caller upholds main-thread Neovim runtime invariants for `no_mapping`,
+    // `allow_keys`, and `reovim_plain_vgetc`.
     unsafe {
-        (*retired::no_mapping_ptr()) += 1;
-        (*retired::allow_keys_ptr()) += 1;
-        let key = super::buffer::reovim_plain_vgetc();
-        (*retired::no_mapping_ptr()) -= 1;
-        (*retired::allow_keys_ptr()) -= 1;
-        key
+        let _guard = DigraphKeyGuard::enter();
+        super::buffer::reovim_plain_vgetc()
     }
 }
 export!(reovim_get_digraph,(command_line:bool)->i32,h,{

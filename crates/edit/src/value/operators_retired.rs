@@ -11,11 +11,11 @@ use super::{BlockDef, reovim_did_set_operatorfunc};
 use crate::options::OptionSet;
 use crate::value::{Callback, CallbackPayload, mbyte::Position};
 use core::{
+    cell::UnsafeCell,
     ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
     ptr,
 };
-use reovim_base::SyncCell;
 
 use crate::cursor::CharSize;
 use crate::input::edit::text::CharacterSizeContext as CharsizeArg;
@@ -407,12 +407,67 @@ static opchars: [[u8; 3]; 30] = [
     [24, 0, OPF_CHANGE],                  // OP_NR_SUB (Ctrl_X)
 ];
 
-pub(super) static opfunc_cb: SyncCell<Callback> = SyncCell::new(Callback {
-    data: CallbackPayload {
-        pointer: ptr::null_mut(),
-    },
-    kind: 0,
-});
+/// Pure Safe Rust default empty `'operatorfunc'` callback.
+pub(super) const fn empty_opfunc_callback() -> Callback {
+    Callback {
+        data: CallbackPayload {
+            pointer: ptr::null_mut(),
+        },
+        kind: 0,
+    }
+}
+
+// Thread-local `'operatorfunc'` callback storage (0 `SyncCell`s in `operators_retired.rs`).
+thread_local! {
+    static OPFUNC_CB: UnsafeCell<Callback> = const { UnsafeCell::new(empty_opfunc_callback()) };
+}
+
+#[inline]
+pub(super) fn opfunc_cb_ptr() -> *mut Callback {
+    OPFUNC_CB.with(UnsafeCell::get)
+}
+
+/// Unwind-safe RAII guard that saves and restores `virtual_op` and `finish_op`
+/// across `'operatorfunc'` callback invocation.
+struct OpfuncCallGuard {
+    virtual_op_ptr: *mut i32,
+    finish_op_ptr: *mut bool,
+    saved_virtual_op: i32,
+    saved_finish_op: bool,
+}
+
+impl OpfuncCallGuard {
+    /// # Safety
+    /// Caller must be on the main thread with initialized `virtual_op` and `finish_op` globals.
+    unsafe fn enter() -> Self {
+        let virtual_op_ptr = virtual_op();
+        let finish_op_ptr = finish_op();
+        // SAFETY: Caller upholds main-thread access to initialized operator globals.
+        let (saved_virtual_op, saved_finish_op) = unsafe {
+            let v = *virtual_op_ptr;
+            *virtual_op_ptr = K_NONE;
+            let f = *finish_op_ptr;
+            *finish_op_ptr = false;
+            (v, f)
+        };
+        Self {
+            virtual_op_ptr,
+            finish_op_ptr,
+            saved_virtual_op,
+            saved_finish_op,
+        }
+    }
+}
+
+impl Drop for OpfuncCallGuard {
+    fn drop(&mut self) {
+        // SAFETY: Same initialized main-thread globals acquired in `OpfuncCallGuard::enter`.
+        unsafe {
+            *self.virtual_op_ptr = self.saved_virtual_op;
+            *self.finish_op_ptr = self.saved_finish_op;
+        }
+    }
+}
 
 // Static callbacks previously owned by `ops.c`.
 
@@ -1217,21 +1272,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_call(motion_type: i32) 
                 vval: TypvalPayload { _raw: 0 },
             },
         ];
-        let save_virtual_op = *virtual_op();
-        (*virtual_op()) = K_NONE;
-        let save_finish_op = *finish_op();
-        (*finish_op()) = false;
+        let _guard = OpfuncCallGuard::enter();
         let mut rettv = Typval::default();
         if callback_call(
-            opfunc_cb.get().cast(),
+            opfunc_cb_ptr().cast(),
             1,
             argv.as_mut_ptr().cast(),
             ptr::addr_of_mut!(rettv).cast(),
         ) {
             tv_clear(ptr::addr_of_mut!(rettv).cast());
         }
-        (*virtual_op()) = save_virtual_op;
-        (*finish_op()) = save_finish_op;
     }
 }
 
@@ -1262,13 +1312,15 @@ pub(crate) fn reovim_ops_is_command_key(c: i32) -> bool {
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_free() {
-    unsafe { callback_free(opfunc_cb.get()) };
+    // SAFETY: Main-thread callback teardown for `'operatorfunc'`.
+    unsafe { callback_free(opfunc_cb_ptr()) };
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {
+    // SAFETY: Main-thread GC mark pass for `'operatorfunc'`.
     unsafe {
         set_ref_in_callback(
-            opfunc_cb.get().cast(),
+            opfunc_cb_ptr().cast(),
             copy_id,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -1687,9 +1739,20 @@ pub(super) fn encode_ve_state(f: u32) -> u32 {
 #[cfg(test)]
 mod operators_retired_safe_tests {
     use super::{
-        K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, encode_ve_state,
-        reovim_ops_alpha_upper, reovim_ops_is_command_key, reovim_ops_is_lua_key,
+        K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, empty_opfunc_callback,
+        encode_ve_state, opfunc_cb_ptr, reovim_ops_alpha_upper, reovim_ops_is_command_key,
+        reovim_ops_is_lua_key,
     };
+
+    #[test]
+    fn opfunc_callback_defaults_empty_and_thread_local_slot_is_stable() {
+        let cb = empty_opfunc_callback();
+        assert_eq!(cb.kind, 0);
+        let p1 = opfunc_cb_ptr();
+        let p2 = opfunc_cb_ptr();
+        assert!(!p1.is_null());
+        assert_eq!(p1, p2);
+    }
 
     #[test]
     fn encode_ve_state_packs_onemore_and_all_bits() {

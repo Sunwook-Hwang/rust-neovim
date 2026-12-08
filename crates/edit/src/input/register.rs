@@ -199,11 +199,11 @@ pub mod reg_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn registers() -> *mut YankRegister {
-        retired::y_regs.get().cast()
+        retired::registers_ptr()
     }
     #[inline(always)]
     pub(crate) fn empty() -> *mut YankRegister {
-        retired::reovim_empty_register.get()
+        retired::empty_register_ptr()
     }
     #[inline(always)]
     pub(crate) fn clipboard() -> *const c_void {
@@ -573,7 +573,9 @@ unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
 }
 export!(reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
 export!(reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
-export!(reovim_get_y_previous,()->*mut YankRegister,h,{previous_reg_get()});
+pub fn reovim_get_y_previous() -> *mut YankRegister {
+    previous_reg_get()
+}
 export!(reovim_set_expr_line,(line:*mut u8)->(),h,{
     let content=if line.is_null() {None} else {Some(CStr::from_ptr(line.cast()).to_bytes())};
     REG_STATE.with(|s| s.expr_line.borrow_mut().set(content));
@@ -670,9 +672,9 @@ fn reedit_typebuf_bytes(restart: i32) -> [u8; 3] {
     bytes
 }
 
-export!(reovim_valid_yank_reg,(register:i32,writing:bool)->bool,_h,{
-    is_valid_yank_register(register,writing)
-});
+pub fn reovim_valid_yank_reg(register: i32, writing: bool) -> bool {
+    is_valid_yank_register(register, writing)
+}
 export!(reovim_get_default_register_name,()->i32,_h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false);name});
 export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
     *output_name=0;
