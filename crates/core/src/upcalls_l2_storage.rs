@@ -129,3 +129,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_update_free(b: *mut c_void);
     pub fn reovim_upcall_l2s_attach_listener(buf: i32, cb: UpdateCallbacks) -> bool;
 }
+
+/// Safe L1 -> L2 wrapper for checking a live buffer's `buftype` kind.
+#[inline]
+pub(crate) fn buffer_type_live(b: reovim_base::typed_refs::LiveBuffer<'_>, kind: i32) -> bool {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread; `reovim_upcall_l2s_buffer_type`
+    // reads `b_p_bt` without mutating or retaining the pointer.
+    unsafe { reovim_upcall_l2s_buffer_type(b.as_ptr(), kind) }
+}

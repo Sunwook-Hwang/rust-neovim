@@ -146,16 +146,11 @@ pub mod host_fns {
         b: reovim_base::typed_refs::LiveBuffer<'_>,
         terminal: bool,
     ) -> bool {
-        let kind = if terminal {
-            crate::storage::buffer::BufferTypeKind::Terminal
-        } else {
-            crate::storage::buffer::BufferTypeKind::Quickfix
-        };
-        crate::storage::buffer::buffer_type_live(b, kind)
+        crate::upcalls_l2_storage::buffer_type_live(b, if terminal { 3 } else { 2 })
     }
     #[inline]
     pub(crate) fn prompt(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-        crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
+        crate::upcalls_l2_storage::buffer_type_live(b, 4)
     }
     pub(crate) use super::frame::reovim_buf_hide as buffer_hide;
     pub(crate) use super::frame::reovim_do_autochdir as autochdir;
