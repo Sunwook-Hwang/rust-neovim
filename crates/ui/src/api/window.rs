@@ -218,28 +218,28 @@ pub fn update_folds(id: i32, last: i32) {
     }
 }
 
+use reovim_state::typed_refs::{
+    BufferRef, TabpageRef, WindowRef, buf as buf_fields, tab as tab_fields, win as win_fields,
+};
+
 fn number(n: i64) -> Object {
     Object {
         kind: 2,
         data: ApiData { integer: n },
     }
 }
-unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
+fn get_buf(id: i32, e: &mut Error) -> i32 {
+    // SAFETY: Window lookup and buffer-number field read run on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            0
-        } else {
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(read(
-                p,
-                crate::value::window::WIN_BUFFER,
-            ))
-            .read(reovim_state::typed_refs::buf::NUMBER)
-        }
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
+            return 0;
+        };
+        BufferRef::from_raw_unchecked(wref.read(win_fields::BUFFER)).read(buf_fields::NUMBER)
     }
 }
 
-unsafe fn set_buf(id: i32, bid: i32, e: *mut Error) {
+fn set_buf(id: i32, bid: i32, e: &mut Error) {
+    // SAFETY: Window/buffer handle lookups and `reovim_win_set_buf` run on the main thread.
     unsafe {
         let p = win(id, e);
         let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
@@ -256,10 +256,11 @@ unsafe fn set_buf(id: i32, bid: i32, e: *mut Error) {
             );
             return;
         }
-        window::reovim_win_set_buf(p, b, e.cast());
+        window::reovim_win_set_buf(p, b, ptr::from_mut(e).cast());
     }
 }
-unsafe fn get_cursor(id: i32, a: *mut Arena, e: *mut Error) -> Array {
+fn get_cursor(id: i32, a: *mut Arena, e: &mut Error) -> Array {
+    // SAFETY: Window lookup and arena array allocation run on the main thread.
     unsafe {
         let p = win(id, e);
         if p.is_null() {
@@ -295,22 +296,20 @@ pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
         Ok((pos.line as i64, pos.col as i64))
     }
 }
-unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
+fn set_cursor(id: i32, pos: Array, e: &mut Error) {
+    // SAFETY: Window lookup, cursor validation, and temporary window switch run on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
             return;
-        }
+        };
+        let p = wref.as_ptr();
         let items = if pos.items.is_null() || pos.size == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(pos.items, pos.size)
         };
-        let max_line = reovim_state::typed_refs::BufferRef::from_raw_unchecked(read(
-            p,
-            crate::value::window::WIN_BUFFER,
-        ))
-        .read(reovim_state::typed_refs::buf::LINES) as i64;
+        let max_line = BufferRef::from_raw_unchecked(wref.read(win_fields::BUFFER))
+            .read(buf_fields::LINES) as i64;
         let max_col = crate::api::helpers::helpers_hf::max_column();
         let (row, col) = match parse_and_validate_cursor_pos(items, max_line, max_col) {
             Ok(coords) => coords,
@@ -338,36 +337,31 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             extra: 0,
         };
         cursor::reovim_check_cursor_col(p);
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-            .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
+        *wref.field(win_fields::SET_CURSWANT) = 1;
         let mut saved = mem::MaybeUninit::<window::SwitchWin>::uninit();
         window::reovim_switch_win(saved.as_mut_ptr(), p, ptr::null_mut(), true);
         cursor::viewport::scroll::reovim_update_topline(*crate::value::window::host::current_win());
         cursor::viewport::reovim_validate_cursor(*crate::value::window::host::current_win());
         window::reovim_restore_win(saved.as_mut_ptr(), true);
         screen::reovim_redraw_later(p, 10i32);
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-            .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
+        *wref.field(win_fields::REDR_STATUS) = true;
     }
 }
-unsafe fn dimension<const HEIGHT: bool>(id: i32, e: *mut Error) -> i64 {
+fn dimension<const HEIGHT: bool>(id: i32, e: &mut Error) -> i64 {
+    // SAFETY: Window handle lookup and dimension field read run on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            0
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
+            return 0;
+        };
+        if HEIGHT {
+            wref.read(win_fields::HEIGHT) as i64
         } else {
-            read::<i32>(
-                p,
-                if HEIGHT {
-                    crate::value::window::WIN_HEIGHT
-                } else {
-                    crate::value::window::WIN_WIDTH
-                },
-            ) as i64
+            wref.read(win_fields::WIDTH) as i64
         }
     }
 }
-unsafe fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: *mut Error) {
+fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: &mut Error) {
+    // SAFETY: Window lookup and resize run inside `try_enter`/`try_leave` on the main thread.
     unsafe {
         let p = win(id, e);
         if p.is_null() {
@@ -383,19 +377,20 @@ unsafe fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: *mut Error) {
         helpers::reovim_api_try_leave(&saved, e);
     }
 }
-unsafe fn get_height(id: i32, e: *mut Error) -> i64 {
-    unsafe { dimension::<true>(id, e) }
+fn get_height(id: i32, e: &mut Error) -> i64 {
+    dimension::<true>(id, e)
 }
-unsafe fn get_width(id: i32, e: *mut Error) -> i64 {
-    unsafe { dimension::<false>(id, e) }
+fn get_width(id: i32, e: &mut Error) -> i64 {
+    dimension::<false>(id, e)
 }
-unsafe fn set_height(id: i32, n: i64, e: *mut Error) {
-    unsafe { set_dimension::<true>(id, n, e) }
+fn set_height(id: i32, n: i64, e: &mut Error) {
+    set_dimension::<true>(id, n, e)
 }
-unsafe fn set_width(id: i32, n: i64, e: *mut Error) {
-    unsafe { set_dimension::<false>(id, n, e) }
+fn set_width(id: i32, n: i64, e: &mut Error) {
+    set_dimension::<false>(id, n, e)
 }
-unsafe fn vars<const TAB: bool>(id: i32, e: *mut Error) -> *mut crate::value::Dict {
+fn vars<const TAB: bool>(id: i32, e: &mut Error) -> *mut crate::value::Dict {
+    // SAFETY: Tabpage/window handle lookup and vars dict load run on the main thread.
     unsafe {
         let p = if TAB { tab(id, e) } else { win(id, e) };
         if p.is_null() {
@@ -412,119 +407,96 @@ unsafe fn vars<const TAB: bool>(id: i32, e: *mut Error) -> *mut crate::value::Di
         }
     }
 }
-unsafe fn get_var<const TAB: bool>(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
-    unsafe {
-        let d = vars::<TAB>(id, e);
-        if d.is_null() {
-            helpers::nil()
-        } else {
-            helpers::reovim_api_dict_get_value(d, n, a, e)
-        }
+fn get_var<const TAB: bool>(id: i32, n: String, a: *mut Arena, e: &mut Error) -> Object {
+    let d = vars::<TAB>(id, e);
+    if d.is_null() {
+        helpers::nil()
+    } else {
+        // SAFETY: `d` is a live vars dict returned by `vars` and `a` is a valid/null arena.
+        unsafe { helpers::reovim_api_dict_get_value(d, n, a, e) }
     }
 }
-unsafe fn set_var<const TAB: bool, const DELETE: bool>(
-    id: i32,
-    n: String,
-    v: Object,
-    e: *mut Error,
-) {
-    unsafe {
-        let d = vars::<TAB>(id, e);
-        if !d.is_null() {
-            helpers::reovim_api_dict_set_var(d, n, v, DELETE, false, ptr::null_mut(), e);
-        }
+fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e: &mut Error) {
+    let d = vars::<TAB>(id, e);
+    if !d.is_null() {
+        // SAFETY: `d` is a live vars dict returned by `vars` on the main thread.
+        unsafe { helpers::reovim_api_dict_set_var(d, n, v, DELETE, false, ptr::null_mut(), e) };
     }
 }
 /// Non-erroring window variable lookup (zero allocations on miss).
-///
-/// # Safety
-/// Runs on the main editor thread; `n` is a live `ApiString` and `a` is caller-owned.
-pub unsafe fn try_win_get_var(id: i32, n: String, a: *mut Arena) -> Option<Object> {
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let d = vars::<false>(id, &mut err);
-        if d.is_null() {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return None;
+pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Object> {
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let d = vars::<false>(id, &mut err);
+    if d.is_null() {
+        if err.kind != -1 {
+            // SAFETY: `err` is a local `Error` initialized above and populated by `vars`.
+            unsafe { helpers::api_clear_error(&mut err) };
         }
-        helpers::try_dict_get_value(d, n, a)
+        return None;
     }
+    let arena = a.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `d` is a live window vars dict and `n`/`arena` follow the API lookup contract.
+    unsafe { helpers::try_dict_get_value(d, n, arena) }
 }
 
-unsafe fn win_get_var(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
-    unsafe { get_var::<false>(id, n, a, e) }
+fn win_get_var(id: i32, n: String, a: *mut Arena, e: &mut Error) -> Object {
+    get_var::<false>(id, n, a, e)
 }
-unsafe fn win_set_var(id: i32, n: String, v: Object, e: *mut Error) {
-    unsafe { set_var::<false, false>(id, n, v, e) }
+fn win_set_var(id: i32, n: String, v: Object, e: &mut Error) {
+    set_var::<false, false>(id, n, v, e)
 }
-unsafe fn win_del_var(id: i32, n: String, e: *mut Error) {
-    unsafe { set_var::<false, true>(id, n, helpers::nil(), e) }
+fn win_del_var(id: i32, n: String, e: &mut Error) {
+    set_var::<false, true>(id, n, helpers::nil(), e)
 }
-unsafe fn get_position(id: i32, a: *mut Arena, e: *mut Error) -> Array {
+fn get_position(id: i32, a: *mut Arena, e: &mut Error) -> Array {
+    // SAFETY: Window lookup, position field reads, and arena array allocation run on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            helpers::empty_array()
-        } else {
-            helpers::arena_array_from_slice(
-                a,
-                &[
-                    number(
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                            .read(reovim_state::typed_refs::win::ROW)
-                            as i64,
-                    ),
-                    number(
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                            .read(reovim_state::typed_refs::win::COL)
-                            as i64,
-                    ),
-                ],
-            )
-        }
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
+            return helpers::empty_array();
+        };
+        helpers::arena_array_from_slice(
+            a,
+            &[
+                number(wref.read(win_fields::ROW) as i64),
+                number(wref.read(win_fields::COL) as i64),
+            ],
+        )
     }
 }
-unsafe fn get_tabpage(id: i32, e: *mut Error) -> i32 {
+fn get_tabpage(id: i32, e: &mut Error) -> i32 {
+    // SAFETY: Window lookup and tabpage handle read run on the main thread.
     unsafe {
         let p = win(id, e);
         if p.is_null() {
             0
         } else {
-            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-                window::reovim_win_find_tabpage(p),
-            )
-            .read(reovim_state::typed_refs::tab::HANDLE)
+            TabpageRef::from_raw_unchecked(window::reovim_win_find_tabpage(p))
+                .read(tab_fields::HANDLE)
         }
     }
 }
-unsafe fn get_number(id: i32, e: *mut Error) -> i64 {
+fn get_number(id: i32, e: &mut Error) -> i64 {
+    // SAFETY: Window lookup and tabwin query run on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
             return 0;
-        }
+        };
         let mut t = 0;
         let mut n = 0;
-        window::reovim_win_get_tabwin(
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::HANDLE),
-            &mut t,
-            &mut n,
-        );
+        window::reovim_win_get_tabwin(wref.read(win_fields::HANDLE), &mut t, &mut n);
         n as i64
     }
 }
-unsafe fn valid<const TAB: bool>(id: i32) -> bool {
+fn valid<const TAB: bool>(id: i32) -> bool {
+    let mut e = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: Handle lookup and local error cleanup run on the main thread.
     unsafe {
-        let mut e = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
         let p = if TAB {
             tab(id, &mut e)
         } else {
@@ -534,13 +506,14 @@ unsafe fn valid<const TAB: bool>(id: i32) -> bool {
         !p.is_null()
     }
 }
-unsafe fn is_valid(id: i32) -> bool {
-    unsafe { valid::<false>(id) }
+fn is_valid(id: i32) -> bool {
+    valid::<false>(id)
 }
-unsafe fn hide(id: i32, e: *mut Error) {
+fn hide(id: i32, e: &mut Error) {
+    // SAFETY: Window lookup and close/hide operations run on the main thread.
     unsafe {
         let p = win(id, e);
-        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, e.cast()) {
+        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, ptr::from_mut(e).cast()) {
             return;
         }
         let t = window::reovim_win_find_tabpage(p);
@@ -558,10 +531,11 @@ unsafe fn hide(id: i32, e: *mut Error) {
         helpers::reovim_api_try_leave(&saved, e);
     }
 }
-unsafe fn close(id: i32, force: bool, e: *mut Error) {
+fn close(id: i32, force: bool, e: &mut Error) {
+    // SAFETY: Window lookup and close operations run on the main thread.
     unsafe {
         let p = win(id, e);
-        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, e.cast()) {
+        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, ptr::from_mut(e).cast()) {
             return;
         }
         let t = window::reovim_win_find_tabpage(p);
@@ -579,7 +553,9 @@ unsafe fn close(id: i32, force: bool, e: *mut Error) {
         helpers::reovim_api_try_leave(&saved, e);
     }
 }
-unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object {
+fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut WinExecute) -> Object {
+    let scratch_ptr: *mut c_void = ptr::from_mut(scratch).cast();
+    // SAFETY: `scratch` has `win_execute_T` layout and lives across the synchronous call.
     unsafe {
         let p = win(id, e);
         if p.is_null() {
@@ -589,27 +565,28 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
         let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let mut result = helpers::nil();
-        if window::reovim_win_execute_before(scratch, p, t) {
+        if window::reovim_win_execute_before(scratch_ptr, p, t) {
             result = executor::reovim_lua_call_ref(
                 fun,
                 ptr::null(),
                 helpers::empty_array(),
                 2,
                 ptr::null_mut(),
-                e.cast(),
+                ptr::from_mut(e).cast(),
             );
         }
-        window::reovim_win_execute_after(scratch);
+        window::reovim_win_execute_after(scratch_ptr);
         helpers::reovim_api_try_leave(&saved, e);
         result
     }
 }
-unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
+fn set_hl_ns(id: i32, ns: i64, e: &mut Error) {
+    // SAFETY: Window lookup and highlight namespace mutation run on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
             return;
-        }
+        };
+        let p = wref.as_ptr();
         if ns < -1 {
             helpers::reovim_api_api_err_invalid(
                 e,
@@ -620,37 +597,34 @@ unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
             );
             return;
         }
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-            .field(reovim_state::typed_refs::win::HIGHLIGHT_NAMESPACE) = ns as i32;
+        *wref.field(win_fields::HIGHLIGHT_NAMESPACE) = ns as i32;
         *field::<i32>(p, 100usize) = 1;
         screen::reovim_redraw_later(p, 40i32);
     }
 }
-unsafe fn put(d: *mut Dict, key: &CStr, value: Object) {
+unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
+    // SAFETY: Caller pre-allocated `d.items` with `d.size < d.capacity`.
     unsafe {
-        (*d).items.add((*d).size).write(Pair {
+        d.items.add(d.size).write(Pair {
             key: String {
                 data: key.as_ptr().cast_mut().cast(),
                 size: key.to_bytes().len(),
             },
             value,
         });
-        (*d).size += 1
+        d.size += 1
     }
 }
-unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mut Error) -> Dict {
+fn text_height(id: i32, o: &HeightOptions, a: *mut Arena, e: &mut Error) -> Dict {
+    // SAFETY: Window lookup, line count, and arena dict population run on the main thread.
     unsafe {
         let mut r = helpers::reovim_api_arena_dict(a, 4);
-        let p = win(id, e);
-        if p.is_null() {
+        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
             return r;
-        }
-        let b = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .read(reovim_state::typed_refs::buf::LINES);
-        let o = &*opts;
+        };
+        let p = wref.as_ptr();
+        let b = wref.read(win_fields::BUFFER).cast();
+        let count = BufferRef::from_raw_unchecked(b).read(buf_fields::LINES);
         let mut start = 1;
         let mut end = count;
         let mut oob = false;
@@ -714,96 +688,92 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
         r
     }
 }
-unsafe fn first(t: *mut c_void) -> *mut c_void {
+fn first(tref: TabpageRef) -> *mut c_void {
+    // SAFETY: `tref` is a live `TabpageRef` on the main thread.
     unsafe {
-        if t == *crate::value::window::host::current_tab() {
+        if tref.as_ptr() == *crate::value::window::host::current_tab() {
             *crate::value::window::host::first_win()
         } else {
-            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                .read(reovim_state::typed_refs::tab::FIRST)
-                .cast()
+            tref.read(tab_fields::FIRST).cast()
         }
     }
 }
-unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
+fn list_wins(id: i32, a: *mut Arena, e: &mut Error) -> Array {
+    // SAFETY: Tabpage lookup and window list traversal run on the main thread.
     unsafe {
-        let t = tab(id, e);
-        if t.is_null() || !window::reovim_valid_tabpage(t) {
+        let Some(tref) = TabpageRef::from_raw(tab(id, e)) else {
+            return helpers::empty_array();
+        };
+        if !window::reovim_valid_tabpage(tref.as_ptr()) {
             return helpers::empty_array();
         }
-        let mut p = first(t);
+        let mut p = first(tref);
         let mut n = 0;
-        while !p.is_null() {
+        while let Some(wref) = WindowRef::from_raw(p) {
             n += 1;
-            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast()
+            p = wref.read(win_fields::NEXT).cast();
         }
         let mut r = helpers::reovim_api_arena_array(a, n);
         if n > 0 {
             let slots = core::slice::from_raw_parts_mut(r.items, n);
-            p = first(t);
+            p = first(tref);
             for slot in slots {
+                let wref = WindowRef::from_raw_unchecked(p);
                 *slot = Object {
                     kind: WINDOW_KIND,
                     data: ApiData {
-                        integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                            .read(reovim_state::typed_refs::win::HANDLE)
-                            as i64,
+                        integer: wref.read(win_fields::HANDLE) as i64,
                     },
                 };
-                p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .read(reovim_state::typed_refs::win::NEXT)
-                    .cast();
+                p = wref.read(win_fields::NEXT).cast();
             }
             r.size = n;
         }
         r
     }
 }
-unsafe fn tab_get_var(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
-    unsafe { get_var::<true>(id, n, a, e) }
+fn tab_get_var(id: i32, n: String, a: *mut Arena, e: &mut Error) -> Object {
+    get_var::<true>(id, n, a, e)
 }
-unsafe fn tab_set_var(id: i32, n: String, v: Object, e: *mut Error) {
-    unsafe { set_var::<true, false>(id, n, v, e) }
+fn tab_set_var(id: i32, n: String, v: Object, e: &mut Error) {
+    set_var::<true, false>(id, n, v, e)
 }
-unsafe fn tab_del_var(id: i32, n: String, e: *mut Error) {
-    unsafe { set_var::<true, true>(id, n, helpers::nil(), e) }
+fn tab_del_var(id: i32, n: String, e: &mut Error) {
+    set_var::<true, true>(id, n, helpers::nil(), e)
 }
-unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
+fn tab_get_win(id: i32, e: &mut Error) -> i32 {
+    // SAFETY: Tabpage lookup and window chain traversal run on the main thread.
     unsafe {
-        let t = tab(id, e);
-        if t.is_null() || !window::reovim_valid_tabpage(t) {
+        let Some(tref) = TabpageRef::from_raw(tab(id, e)) else {
+            return 0;
+        };
+        let t = tref.as_ptr();
+        if !window::reovim_valid_tabpage(t) {
             return 0;
         }
         if t == *crate::value::window::host::current_tab() {
-            return reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .read(reovim_state::typed_refs::win::HANDLE);
+            return WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
+                .read(win_fields::HANDLE);
         }
-        let current = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-            .read(reovim_state::typed_refs::tab::CURRENT);
-        let mut p = first(t);
-        while !p.is_null() {
+        let current = tref.read(tab_fields::CURRENT);
+        let mut p = first(tref);
+        while let Some(wref) = WindowRef::from_raw(p) {
             if p == current {
-                return reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .read(reovim_state::typed_refs::win::HANDLE);
+                return wref.read(win_fields::HANDLE);
             }
-            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast()
+            p = wref.read(win_fields::NEXT).cast();
         }
         abort()
     }
 }
 use crate::ffi::libc_ext::abort;
-unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
+fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
+    // SAFETY: Tabpage/window handle lookups and current-window updates run on the main thread.
     unsafe {
-        let t = tab(id, e);
-        if t.is_null() {
+        let Some(tref) = TabpageRef::from_raw(tab(id, e)) else {
             return;
-        }
+        };
+        let t = tref.as_ptr();
         let p = win(wid, e);
         if p.is_null() {
             return;
@@ -811,8 +781,7 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
         if !window::reovim_tabpage_win_valid(t, p) {
             let message = format!(
                 "Window does not belong to tabpage {}",
-                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                    .read(reovim_state::typed_refs::tab::HANDLE)
+                tref.read(tab_fields::HANDLE)
             );
             error(e, message.as_bytes());
             return;
@@ -822,21 +791,14 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
             helpers::reovim_api_try_enter(&mut saved);
             window::reovim_win_goto(p);
             helpers::reovim_api_try_leave(&saved, e);
-        } else if reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-            .read(reovim_state::typed_refs::tab::CURRENT)
-            != p
-        {
-            *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                .field(reovim_state::typed_refs::tab::PREV) =
-                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                    .read(reovim_state::typed_refs::tab::CURRENT)
-                    .cast();
-            *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                .field(reovim_state::typed_refs::tab::CURRENT) = p;
+        } else if tref.read(tab_fields::CURRENT) != p {
+            *tref.field(tab_fields::PREV) = tref.read(tab_fields::CURRENT).cast();
+            *tref.field(tab_fields::CURRENT) = p;
         }
     }
 }
-unsafe fn tab_number(id: i32, e: *mut Error) -> i64 {
+fn tab_number(id: i32, e: &mut Error) -> i64 {
+    // SAFETY: Tabpage lookup and index query run on the main thread.
     unsafe {
         let t = tab(id, e);
         if t.is_null() {
@@ -846,10 +808,11 @@ unsafe fn tab_number(id: i32, e: *mut Error) -> i64 {
         }
     }
 }
-unsafe fn tab_valid(id: i32) -> bool {
-    unsafe { valid::<true>(id) }
+fn tab_valid(id: i32) -> bool {
+    valid::<true>(id)
 }
-unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error) -> i32 {
+fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
+    // SAFETY: Buffer lookup and tabpage creation run on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
         if b.is_null() {
@@ -864,32 +827,30 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
             );
             return 0;
         }
-        let after = (*opts).after_index();
+        let after = opts.after_index();
         let mut p = ptr::null_mut();
         let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let t = window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p);
         helpers::reovim_api_try_leave(&saved, e);
-        if t.is_null() {
-            if (*e).kind == -1 {
+        let Some(tref) = TabpageRef::from_raw(t) else {
+            if e.kind == -1 {
                 error(e, b"Failed to create new tabpage")
             }
             return 0;
-        }
+        };
         if !window::reovim_valid_tabpage(t) {
             helpers::reovim_api_api_clear_error(e);
             error(e, b"Tabpage was closed immediately");
             return 0;
         }
         if window::reovim_tabpage_win_valid(t, p)
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::BUFFER)
-                != b
+            && WindowRef::from_raw_unchecked(p).read(win_fields::BUFFER) != b
         {
             let block = *crate::value::window::host::current_win() != p;
             {
                 let _autocmd_guard = AutocmdBlockGuard::enter(block);
-                window::reovim_win_set_buf(p, b, e.cast());
+                window::reovim_win_set_buf(p, b, ptr::from_mut(e).cast());
             }
             if !window::reovim_valid_tabpage(t) {
                 helpers::reovim_api_api_clear_error(e);
@@ -897,30 +858,37 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
                 return 0;
             }
         }
-        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-            .read(reovim_state::typed_refs::tab::HANDLE)
+        tref.read(tab_fields::HANDLE)
     }
 }
 macro_rules! export {
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+    (entry $c_name:literal, $entry:ident, safe, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    (entry $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the Neovim C tabpage API entry point contract.
-            unsafe { $kernel($($arg),*) }
+            unsafe { $body }
         }
     };
 }
-export!(entry "nvim_tabpage_list_wins", entry_nvim_tabpage_list_wins, list_wins, (tabpage: i32, arena: *mut Arena, err: *mut Error) -> Array);
-export!(entry "nvim_tabpage_get_var", entry_nvim_tabpage_get_var, tab_get_var, (tabpage: i32, name: String, arena: *mut Arena, err: *mut Error) -> Object);
-export!(entry "nvim_tabpage_set_var", entry_nvim_tabpage_set_var, tab_set_var, (tabpage: i32, name: String, value: Object, err: *mut Error) -> ());
-export!(entry "nvim_tabpage_del_var", entry_nvim_tabpage_del_var, tab_del_var, (tabpage: i32, name: String, err: *mut Error) -> ());
-export!(entry "nvim_tabpage_get_win", entry_nvim_tabpage_get_win, tab_get_win, (tabpage: i32, err: *mut Error) -> i32);
-export!(entry "nvim_tabpage_set_win", entry_nvim_tabpage_set_win, tab_set_win, (tabpage: i32, win: i32, err: *mut Error) -> ());
-export!(entry "nvim_tabpage_get_number", entry_nvim_tabpage_get_number, tab_number, (tabpage: i32, err: *mut Error) -> i64);
-export!(entry "nvim_tabpage_is_valid", entry_nvim_tabpage_is_valid, tab_valid, (tabpage: i32) -> bool);
-export!(entry "nvim_open_tabpage", entry_nvim_open_tabpage, open_tab, (buf: i32, enter: bool, config: *const TabOptions, err: *mut Error) -> i32);
+export!(entry "nvim_tabpage_list_wins", entry_nvim_tabpage_list_wins, (tabpage: i32, arena: *mut Arena, err: *mut Error) -> Array, list_wins(tabpage, arena, &mut *err));
+export!(entry "nvim_tabpage_get_var", entry_nvim_tabpage_get_var, (tabpage: i32, name: String, arena: *mut Arena, err: *mut Error) -> Object, tab_get_var(tabpage, name, arena, &mut *err));
+export!(entry "nvim_tabpage_set_var", entry_nvim_tabpage_set_var, (tabpage: i32, name: String, value: Object, err: *mut Error) -> (), tab_set_var(tabpage, name, value, &mut *err));
+export!(entry "nvim_tabpage_del_var", entry_nvim_tabpage_del_var, (tabpage: i32, name: String, err: *mut Error) -> (), tab_del_var(tabpage, name, &mut *err));
+export!(entry "nvim_tabpage_get_win", entry_nvim_tabpage_get_win, (tabpage: i32, err: *mut Error) -> i32, tab_get_win(tabpage, &mut *err));
+export!(entry "nvim_tabpage_set_win", entry_nvim_tabpage_set_win, (tabpage: i32, win: i32, err: *mut Error) -> (), tab_set_win(tabpage, win, &mut *err));
+export!(entry "nvim_tabpage_get_number", entry_nvim_tabpage_get_number, (tabpage: i32, err: *mut Error) -> i64, tab_number(tabpage, &mut *err));
+export!(entry "nvim_tabpage_is_valid", entry_nvim_tabpage_is_valid, safe, (tabpage: i32) -> bool, tab_valid(tabpage));
+export!(entry "nvim_open_tabpage", entry_nvim_open_tabpage, (buf: i32, enter: bool, config: *const TabOptions, err: *mut Error) -> i32, open_tab(buf, enter, &*config, &mut *err));
 
 // Retired `api/window.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
@@ -933,41 +901,59 @@ impl WinExecute {
         Self([0u8; 4160])
     }
 }
-macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains the C entry point of the retired `api/window.c`.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-macro_rules! entry_export {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains the C entry point of the retired `api/window.c`.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-entry!("nvim_win_get_buf",entry_nvim_win_get_buf,get_buf,(id:i32,e:*mut Error)->i32);
-entry!("nvim_win_set_buf",entry_nvim_win_set_buf,set_buf,(id:i32,bid:i32,e:*mut Error)->());
-entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,set_cursor,(id:i32,pos:Array,e:*mut Error)->());
-entry!("nvim_win_get_height",entry_nvim_win_get_height,get_height,(id:i32,e:*mut Error)->i64);
-entry!("nvim_win_set_height",entry_nvim_win_set_height,set_height,(id:i32,n:i64,e:*mut Error)->());
-entry!("nvim_win_get_width",entry_nvim_win_get_width,get_width,(id:i32,e:*mut Error)->i64);
-entry!("nvim_win_set_width",entry_nvim_win_set_width,set_width,(id:i32,n:i64,e:*mut Error)->());
-entry!("nvim_win_get_var",entry_nvim_win_get_var,win_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object);
-entry!("nvim_win_set_var",entry_nvim_win_set_var,win_set_var,(id:i32,n:String,v:Object,e:*mut Error)->());
-entry!("nvim_win_del_var",entry_nvim_win_del_var,win_del_var,(id:i32,n:String,e:*mut Error)->());
-entry!("nvim_win_get_position",entry_nvim_win_get_position,get_position,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,get_tabpage,(id:i32,e:*mut Error)->i32);
-entry!("nvim_win_get_number",entry_nvim_win_get_number,get_number,(id:i32,e:*mut Error)->i64);
-entry!("nvim_win_is_valid",entry_nvim_win_is_valid,is_valid,(id:i32)->bool);
-entry!("nvim_win_hide",entry_nvim_win_hide,hide,(id:i32,e:*mut Error)->());
-entry!("nvim_win_close",entry_nvim_win_close,close,(id:i32,force:bool,e:*mut Error)->());
-entry_export!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,set_hl_ns,(id:i32,ns:i64,e:*mut Error)->());
-entry!("nvim_win_text_height",entry_nvim_win_text_height,text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict);
+macro_rules! entry {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `api/window.c`.
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `api/window.c`.
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: C API caller satisfies Neovim's `api/window.c` entry-point contract.
+            unsafe { $body }
+        }
+    };
+}
+macro_rules! entry_export {
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `api/window.c`.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: C API caller satisfies Neovim's `api/window.c` entry-point contract.
+            unsafe { $body }
+        }
+    };
+}
+entry!("nvim_win_get_buf",entry_nvim_win_get_buf,(id:i32,e:*mut Error)->i32,get_buf(id,&mut *e));
+entry!("nvim_win_set_buf",entry_nvim_win_set_buf,(id:i32,bid:i32,e:*mut Error)->(),set_buf(id,bid,&mut *e));
+entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array,get_cursor(id,a,&mut *e));
+entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,(id:i32,pos:Array,e:*mut Error)->(),set_cursor(id,pos,&mut *e));
+entry!("nvim_win_get_height",entry_nvim_win_get_height,(id:i32,e:*mut Error)->i64,get_height(id,&mut *e));
+entry!("nvim_win_set_height",entry_nvim_win_set_height,(id:i32,n:i64,e:*mut Error)->(),set_height(id,n,&mut *e));
+entry!("nvim_win_get_width",entry_nvim_win_get_width,(id:i32,e:*mut Error)->i64,get_width(id,&mut *e));
+entry!("nvim_win_set_width",entry_nvim_win_set_width,(id:i32,n:i64,e:*mut Error)->(),set_width(id,n,&mut *e));
+entry!("nvim_win_get_var",entry_nvim_win_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object,win_get_var(id,n,a,&mut *e));
+entry!("nvim_win_set_var",entry_nvim_win_set_var,(id:i32,n:String,v:Object,e:*mut Error)->(),win_set_var(id,n,v,&mut *e));
+entry!("nvim_win_del_var",entry_nvim_win_del_var,(id:i32,n:String,e:*mut Error)->(),win_del_var(id,n,&mut *e));
+entry!("nvim_win_get_position",entry_nvim_win_get_position,(id:i32,a:*mut Arena,e:*mut Error)->Array,get_position(id,a,&mut *e));
+entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,(id:i32,e:*mut Error)->i32,get_tabpage(id,&mut *e));
+entry!("nvim_win_get_number",entry_nvim_win_get_number,(id:i32,e:*mut Error)->i64,get_number(id,&mut *e));
+entry!("nvim_win_is_valid",entry_nvim_win_is_valid,safe,(id:i32)->bool,is_valid(id));
+entry!("nvim_win_hide",entry_nvim_win_hide,(id:i32,e:*mut Error)->(),hide(id,&mut *e));
+entry!("nvim_win_close",entry_nvim_win_close,(id:i32,force:bool,e:*mut Error)->(),close(id,force,&mut *e));
+entry_export!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,(id:i32,ns:i64,e:*mut Error)->(),set_hl_ns(id,ns,&mut *e));
+entry!("nvim_win_text_height",entry_nvim_win_text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict,text_height(id,&*opts,a,&mut *e));
 /// # Safety
 /// Retains the C entry point of the retired `api/window.c` (stack `win_execute_T` scratch).
 pub unsafe extern "C-unwind" fn entry_nvim_win_call(id: i32, fun: i32, e: *mut Error) -> Object {
     let mut scratch = WinExecute::new();
     // SAFETY: `scratch` is stack-owned with `win_execute_T` layout; caller upholds C-unwind ABI.
-    unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
+    unsafe { call(id, fun, &mut *e, &mut scratch) }
 }
 
 #[allow(dead_code)]
