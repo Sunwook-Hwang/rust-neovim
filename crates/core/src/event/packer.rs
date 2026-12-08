@@ -524,8 +524,10 @@ pub unsafe extern "C" fn reovim_rpc_mpack_raw(data: *const u8, len: usize, buffe
     let slice = if len == 0 {
         &[]
     } else {
+        // SAFETY: Caller guarantees `data` is valid for `len` bytes for this FFI call.
         unsafe { core::slice::from_raw_parts(data, len) }
     };
+    // SAFETY: Caller guarantees `buffer` points to a valid mutable `PackerBuffer`.
     let mut writer = unsafe { PackWriter::new(&mut *buffer) };
     writer.write_raw(slice);
 }
@@ -706,6 +708,7 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object_inner(
     let active = if container.is_null() {
         None
     } else {
+        // SAFETY: Non-null `container` points to a valid mutable `Object` owned by the caller.
         match view_object_mut(unsafe { &mut *container }) {
             ObjectViewMut::Array(items) if index < items.len() => {
                 Some(Frame::Array(&mut items[index..]))
@@ -716,6 +719,7 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object_inner(
             _ => None,
         }
     };
+    // SAFETY: Caller guarantees `current` points to a valid mutable `Object`.
     pack_object_inner(unsafe { &mut *current }, active, &mut writer);
 }
 
@@ -1000,8 +1004,10 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mu
     let items = if value.size == 0 {
         &mut []
     } else {
+        // SAFETY: Caller guarantees `value.items` is valid for `value.size` mutable `Object`s.
         unsafe { core::slice::from_raw_parts_mut(value.items, value.size) }
     };
+    // SAFETY: Caller guarantees `buffer` points to a valid mutable `PackerBuffer`.
     let mut writer = unsafe { PackWriter::new(&mut *buffer) };
     pack_object_array(items, &mut writer);
 }
@@ -1071,8 +1077,9 @@ pub unsafe extern "C" fn reovim_rpc_packer_take_string(buffer: *mut Buffer) -> S
 /// # Safety
 /// Native object/buffer/host layouts and flush callback lifetime remain valid.
 pub unsafe extern "C" fn reovim_rpc_mpack_object(value: *mut Object, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `value` and `buffer` obey Neovim `mpack_object` C ABI.
+    // SAFETY: Caller guarantees `buffer` obeys Neovim `mpack_object` C ABI.
     let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    // SAFETY: Caller guarantees `value` points to a valid mutable `Object`.
     pack_object(unsafe { &mut *value }, &mut writer);
 }
 
