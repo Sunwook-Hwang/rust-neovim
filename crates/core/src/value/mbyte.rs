@@ -292,7 +292,44 @@ fn mb_tolower(c: i32) -> i32 {
         }
     }
 }
+/// Pure Safe Rust grapheme-cluster break predicate used by `utf_head_off`.
+#[inline]
+fn should_always_break_cluster(prev_bc: i32, bc: i32) -> bool {
+    (prev_bc != 13 && bc == 1)
+        || (2..=4).contains(&prev_bc)
+        || (bc == 19 && matches!(prev_bc, 1 | 19))
+}
+
+/// Pure Safe Rust formatter for `ga` (`show_utf8`) hex byte dump of a UTF-8 cluster.
+fn format_utf8_hex_bytes(
+    bytes: &[u8],
+    mut char_len_at: impl FnMut(usize) -> usize,
+    max_len: usize,
+) -> Vec<u8> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity((bytes.len() * 4).min(max_len + 8));
+    let mut remaining = 0usize;
+    for (i, &raw) in bytes.iter().enumerate() {
+        if remaining == 0 {
+            if i > 0 {
+                out.extend_from_slice(b"+ ");
+            }
+            remaining = char_len_at(i).max(1);
+        }
+        let c = if raw == b'\n' { 0 } else { raw };
+        out.push(HEX[(c >> 4) as usize]);
+        out.push(HEX[(c & 0x0f) as usize]);
+        out.push(b' ');
+        remaining -= 1;
+        if out.len() > max_len {
+            break;
+        }
+    }
+    out
+}
+
 unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
+    // SAFETY: Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
     unsafe {
         if *p < 128 {
             return 0;
@@ -331,9 +368,7 @@ unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
                 break;
             }
             let prev_bc = retired::reovim_mbyte_boundclass(previous);
-            let always_break = (prev_bc != 13 && bc == 1)
-                || (2..=4).contains(&prev_bc)
-                || (bc == 19 && matches!(prev_bc, 1 | 19));
+            let always_break = should_always_break_cluster(prev_bc, bc);
             let arabic = grapheme::reovim_arabic_combine(previous, current, arabic_shaping());
             if always_break && !arabic {
                 start = current_pos;
@@ -385,30 +420,18 @@ unsafe fn show_utf8() {
             retired::mbyte_hf::show(c"NUL".as_ptr().cast());
             return;
         }
+        let bytes = core::slice::from_raw_parts(line, len as usize);
+        let formatted = format_utf8_hex_bytes(
+            bytes,
+            |i| utf8::reovim_utf_ptr2len(line.add(i)) as usize,
+            crate::value::mbyte::retired::IOSIZE - 20,
+        );
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        let mut n = 0usize;
-        let mut remaining = 0;
-        let hex = b"0123456789abcdef";
-        for i in 0..len as usize {
-            if remaining == 0 {
-                if i > 0 {
-                    *io.add(n) = b'+';
-                    *io.add(n + 1) = b' ';
-                    n += 2;
-                }
-                remaining = utf8::reovim_utf_ptr2len(line.add(i));
-            }
-            let c = if *line.add(i) == 10 { 0 } else { *line.add(i) };
-            *io.add(n) = hex[(c >> 4) as usize];
-            *io.add(n + 1) = hex[(c & 15) as usize];
-            *io.add(n + 2) = b' ';
-            *io.add(n + 3) = 0;
-            n += 3;
-            remaining -= 1;
-            if n > crate::value::mbyte::retired::IOSIZE - 20 {
-                break;
-            }
-        }
+        let copy_len = formatted
+            .len()
+            .min(crate::value::mbyte::retired::IOSIZE - 1);
+        ptr::copy_nonoverlapping(formatted.as_ptr(), io, copy_len);
+        *io.add(copy_len) = 0;
         retired::mbyte_hf::show(io);
     }
 }
@@ -486,6 +509,99 @@ unsafe fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
         fd
     }
 }
+/// Built-in conversion strategy selected from source/target encoding properties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BuiltinConversion {
+    Latin1ToUtf8,
+    Latin9ToUtf8,
+    Utf8ToLatin1,
+    Utf8ToLatin9,
+    Iconv { from_utf8: bool, to_utf8: bool },
+}
+
+/// Pure Safe Rust selection of built-in vs iconv encoding conversion strategy.
+fn classify_conversion(
+    from_props: i32,
+    from_unicode: bool,
+    to_props: i32,
+    to_unicode: bool,
+) -> BuiltinConversion {
+    let from_utf8 = if from_unicode {
+        from_props & 4 != 0
+    } else {
+        from_props == 4
+    };
+    let to_utf8 = if to_unicode {
+        to_props & 4 != 0
+    } else {
+        to_props == 4
+    };
+    if from_props & 0x200 != 0 && to_utf8 {
+        BuiltinConversion::Latin1ToUtf8
+    } else if from_props & 0x400 != 0 && to_utf8 {
+        BuiltinConversion::Latin9ToUtf8
+    } else if from_utf8 && to_props & 0x200 != 0 {
+        BuiltinConversion::Utf8ToLatin1
+    } else if from_utf8 && to_props & 0x400 != 0 {
+        BuiltinConversion::Utf8ToLatin9
+    } else {
+        BuiltinConversion::Iconv { from_utf8, to_utf8 }
+    }
+}
+
+/// Pure Safe Rust ISO-8859-15 (latin9) byte -> Unicode scalar value mapping.
+#[inline]
+fn latin9_byte_to_unicode(b: u8) -> i32 {
+    match b {
+        0xa4 => 0x20ac,
+        0xa6 => 0x160,
+        0xa8 => 0x161,
+        0xb4 => 0x17d,
+        0xb8 => 0x17e,
+        0xbc => 0x152,
+        0xbd => 0x153,
+        0xbe => 0x178,
+        _ => i32::from(b),
+    }
+}
+
+/// Pure Safe Rust Unicode scalar value -> ISO-8859-15 (latin9) byte mapping.
+/// Returns `0x100` for Latin-1 code points removed in Latin-9 so callers treat them as unmappable.
+#[inline]
+fn unicode_to_latin9_codepoint(c: i32) -> i32 {
+    match c {
+        0x20ac => 0xa4,
+        0x160 => 0xa6,
+        0x161 => 0xa8,
+        0x17d => 0xb4,
+        0x17e => 0xb8,
+        0x152 => 0xbc,
+        0x153 => 0xbd,
+        0x178 => 0xbe,
+        0xa4 | 0xa6 | 0xa8 | 0xb4 | 0xb8 | 0xbc | 0xbd | 0xbe => 0x100,
+        _ => c,
+    }
+}
+
+/// Pure Safe Rust conversion of Latin-1 (`latin9 = false`) or Latin-9 (`latin9 = true`) bytes to UTF-8.
+fn convert_single_byte_to_utf8(input: &[u8], latin9: bool) -> Vec<u8> {
+    let prefix = input.iter().take_while(|&&b| b < 0x80).count();
+    let mut out = Vec::with_capacity(input.len() + (input.len() - prefix));
+    out.extend_from_slice(&input[..prefix]);
+    let mut enc = [0u8; 4];
+    for &b in &input[prefix..] {
+        let cp = if latin9 {
+            latin9_byte_to_unicode(b)
+        } else {
+            i32::from(b)
+        };
+        if let Some(ch) = char::from_u32(cp as u32) {
+            out.extend_from_slice(ch.encode_utf8(&mut enc).as_bytes());
+        }
+    }
+    out
+}
+
 unsafe fn convert_setup_ext(
     conv: *mut Conversion,
     from: *mut u8,
@@ -515,34 +631,38 @@ unsafe fn convert_setup_ext(
         }
         let a = enc_canon_props(from);
         let b = enc_canon_props(to);
-        let from_utf8 = if from_unicode { a & 4 != 0 } else { a == 4 };
-        let to_utf8 = if to_unicode { b & 4 != 0 } else { b == 4 };
-        if a & 0x200 != 0 && to_utf8 {
-            (*conv).kind = 1;
-            (*conv).factor = 2;
-        } else if a & 0x400 != 0 && to_utf8 {
-            (*conv).kind = 2;
-            (*conv).factor = 3;
-        } else if from_utf8 && b & 0x200 != 0 {
-            (*conv).kind = 3;
-        } else if from_utf8 && b & 0x400 != 0 {
-            (*conv).kind = 4;
-        } else {
-            (*conv).fd = my_iconv_open(
-                if to_utf8 {
-                    c"utf-8".as_ptr().cast_mut().cast()
-                } else {
-                    to
-                },
-                if from_utf8 {
-                    c"utf-8".as_ptr().cast_mut().cast()
-                } else {
-                    from
-                },
-            );
-            if (*conv).fd != usize::MAX as *mut c_void {
-                (*conv).kind = 5;
-                (*conv).factor = 4;
+        match classify_conversion(a, from_unicode, b, to_unicode) {
+            BuiltinConversion::Latin1ToUtf8 => {
+                (*conv).kind = 1;
+                (*conv).factor = 2;
+            }
+            BuiltinConversion::Latin9ToUtf8 => {
+                (*conv).kind = 2;
+                (*conv).factor = 3;
+            }
+            BuiltinConversion::Utf8ToLatin1 => {
+                (*conv).kind = 3;
+            }
+            BuiltinConversion::Utf8ToLatin9 => {
+                (*conv).kind = 4;
+            }
+            BuiltinConversion::Iconv { from_utf8, to_utf8 } => {
+                (*conv).fd = my_iconv_open(
+                    if to_utf8 {
+                        c"utf-8".as_ptr().cast_mut().cast()
+                    } else {
+                        to
+                    },
+                    if from_utf8 {
+                        c"utf-8".as_ptr().cast_mut().cast()
+                    } else {
+                        from
+                    },
+                );
+                if (*conv).fd != usize::MAX as *mut c_void {
+                    (*conv).kind = 5;
+                    (*conv).factor = 4;
+                }
             }
         }
         i32::from((*conv).kind != 0)
@@ -640,32 +760,19 @@ unsafe fn string_convert_ext(
             3 | 4 => 1,
             _ => return ptr::null_mut(),
         };
+        if kind <= 2 {
+            let input = core::slice::from_raw_parts(text, len);
+            let encoded = convert_single_byte_to_utf8(input, kind == 2);
+            let result =
+                crate::allocation::xmemdupz(encoded.as_ptr().cast(), encoded.len()).cast::<u8>();
+            if !lenp.is_null() {
+                *lenp = encoded.len();
+            }
+            return result;
+        }
         let result = crate::allocation::xmalloc(len * factor + 1).cast::<u8>();
         let mut dst = result;
-        if kind <= 2 {
-            let prefix = crate::text_unicode::ascii_run(text, len);
-            ptr::copy_nonoverlapping(text, dst, prefix);
-            dst = dst.add(prefix);
-            for i in prefix..len {
-                let c = *text.add(i) as i32;
-                let c = if kind == 2 {
-                    match c {
-                        0xa4 => 0x20ac,
-                        0xa6 => 0x160,
-                        0xa8 => 0x161,
-                        0xb4 => 0x17d,
-                        0xb8 => 0x17e,
-                        0xbc => 0x152,
-                        0xbd => 0x153,
-                        0xbe => 0x178,
-                        _ => c,
-                    }
-                } else {
-                    c
-                };
-                dst = dst.add(crate::unicode::reovim_utf_char2bytes(c, dst) as usize);
-            }
-        } else {
+        {
             let mut i = 0;
             while i < len {
                 let n = utf8::reovim_utf_ptr2len_len(text.add(i), (len - i) as i32);
@@ -687,18 +794,7 @@ unsafe fn string_convert_ext(
                 } else {
                     let mut c = utf8::reovim_utf_ptr2char(text.add(i));
                     if kind == 4 {
-                        c = match c {
-                            0x20ac => 0xa4,
-                            0x160 => 0xa6,
-                            0x161 => 0xa8,
-                            0x17d => 0xb4,
-                            0x17e => 0xb8,
-                            0x152 => 0xbc,
-                            0x153 => 0xbd,
-                            0x178 => 0xbe,
-                            0xa4 | 0xa6 | 0xa8 | 0xb4 | 0xb8 | 0xbc | 0xbd | 0xbe => 0x100,
-                            _ => c,
-                        };
+                        c = unicode_to_latin9_codepoint(c);
                     }
                     if !retired::utf_iscomposing_legacy(c) {
                         if c < 256 {
@@ -877,6 +973,60 @@ unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void
         }
     }
 }
+/// Pure Safe Rust validation error for `setcellwidths()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellWidthError {
+    EndBeforeStart(i64),
+    InvalidWidth(i64),
+    BelowAscii,
+    Overlap(i64),
+}
+
+impl CellWidthError {
+    fn to_code_and_arg(self) -> (i32, i64) {
+        match self {
+            Self::EndBeforeStart(index) => (3, index),
+            Self::InvalidWidth(index) => (4, index),
+            Self::BelowAscii => (5, 0),
+            Self::Overlap(first) => (6, first),
+        }
+    }
+}
+
+/// Pure Safe Rust validation of a single `[start, end, width]` cellwidth row.
+fn validate_cellwidth_row(
+    start: i64,
+    end: i64,
+    width: i64,
+    index: i64,
+) -> Result<unicode::CellInterval, CellWidthError> {
+    if start < 128 {
+        return Err(CellWidthError::BelowAscii);
+    }
+    if end < start {
+        return Err(CellWidthError::EndBeforeStart(index));
+    }
+    if !(1..=2).contains(&width) {
+        return Err(CellWidthError::InvalidWidth(index));
+    }
+    Ok(unicode::CellInterval {
+        first: start,
+        last: end,
+        width: width as i8,
+    })
+}
+
+/// Pure Safe Rust sort and overlap check for `setcellwidths()` intervals.
+fn sort_and_verify_cellwidths(rows: &mut [unicode::CellInterval]) -> Result<(), CellWidthError> {
+    rows.sort_unstable_by_key(|r| r.first);
+    for pair in rows.windows(2) {
+        if pair[1].first <= pair[0].last {
+            return Err(CellWidthError::Overlap(pair[1].first));
+        }
+    }
+    Ok(())
+}
+
 unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -886,9 +1036,9 @@ unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void
         }
         let list = (*args).data.list;
         let len = (*list).len as usize;
-        let mut rows = Vec::<*mut List>::with_capacity(len);
+        let mut rows = Vec::<unicode::CellInterval>::with_capacity(len);
         let mut item = (*list).first;
-        let mut index = 0;
+        let mut index = 0i64;
         while !item.is_null() {
             let value = &raw const (*item).value;
             if (*value).kind != LIST || (*value).data.list.is_null() {
@@ -896,27 +1046,26 @@ unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void
                 return;
             }
             let row = (*value).data.list;
-            rows.push(row);
             let mut number = (*row).first;
-            let mut count = 0;
-            let mut start = 0;
+            let mut vals = [0i64; 3];
+            let mut count = 0usize;
             while !number.is_null() {
                 if (*number).value.kind != NUMBER {
                     break;
                 }
                 let n = (*number).value.data.number;
-                if count == 0 {
-                    start = n;
-                    if n < 128 {
-                        retired::mbyte_hf::width_error(5, 0);
-                        return;
-                    }
-                } else if count == 1 && n < start {
+                if count == 0 && n < 128 {
+                    retired::mbyte_hf::width_error(5, 0);
+                    return;
+                } else if count == 1 && n < vals[0] {
                     retired::mbyte_hf::width_error(3, index);
                     return;
                 } else if count == 2 && !(1..=2).contains(&n) {
                     retired::mbyte_hf::width_error(4, index);
                     return;
+                }
+                if count < 3 {
+                    vals[count] = n;
                 }
                 number = (*number).next;
                 count += 1;
@@ -925,47 +1074,38 @@ unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void
                 retired::mbyte_hf::width_error(2, index);
                 return;
             }
+            match validate_cellwidth_row(vals[0], vals[1], vals[2], index) {
+                Ok(interval) => rows.push(interval),
+                Err(err) => {
+                    let (code, arg) = err.to_code_and_arg();
+                    retired::mbyte_hf::width_error(code, arg);
+                    return;
+                }
+            }
             index += 1;
             item = (*item).next;
         }
-        fn cmp_cellwidth_row(a: &*mut u8, b: &*mut u8) -> core::cmp::Ordering {
-            // SAFETY: Both pointers are valid `*mut List` entries with initialized `first` items.
-            unsafe {
-                let ka = (*(*a.cast::<List>()).first).value.data.number;
-                let kb = (*(*b.cast::<List>()).first).value.data.number;
-                ka.cmp(&kb)
-            }
+        if let Err(err) = sort_and_verify_cellwidths(&mut rows) {
+            let (code, arg) = err.to_code_and_arg();
+            retired::mbyte_hf::width_error(code, arg);
+            return;
         }
-        // SAFETY: `*mut List` and `*mut u8` have identical pointer layout; sharing the
-        // `fn(&*mut u8, &*mut u8)` comparator avoids a dedicated `core::slice::sort` instantiation.
-        let raw_rows =
-            core::slice::from_raw_parts_mut(rows.as_mut_ptr().cast::<*mut u8>(), rows.len());
-        let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering = cmp_cellwidth_row;
-        raw_rows.sort_unstable_by(cmp);
-        let table = if len == 0 {
+        let table = if rows.is_empty() {
             ptr::null_mut()
         } else {
-            crate::allocation::xmalloc(len * core::mem::size_of::<unicode::CellInterval>())
-                .cast::<unicode::CellInterval>()
+            let buf = crate::allocation::xmalloc(
+                rows.len() * core::mem::size_of::<unicode::CellInterval>(),
+            )
+            .cast::<unicode::CellInterval>();
+            ptr::copy_nonoverlapping(rows.as_ptr(), buf, rows.len());
+            buf
         };
-        for (i, row) in rows.iter().enumerate() {
-            let first = (**row).first;
-            let n = (*first).value.data.number;
-            if i > 0 && n <= (*table.add(i - 1)).last {
-                retired::mbyte_hf::width_error(6, n);
-                crate::allocation::xfree(table.cast());
-                return;
-            }
-            (*table.add(i)).first = n;
-            let last = (*first).next;
-            (*table.add(i)).last = (*last).value.data.number;
-            (*table.add(i)).width = (*(*last).next).value.data.number as i8;
-        }
+        let table_len = rows.len();
         drop(rows);
         let old = *retired::mbyte_hf::widths();
         let old_len = *retired::mbyte_hf::widths_len();
         *retired::mbyte_hf::widths() = table;
-        *retired::mbyte_hf::widths_len() = len;
+        *retired::mbyte_hf::widths_len() = table_len;
         let error = retired::mbyte_hf::check_options();
         if !error.is_null() {
             (crate::value::typval_retired::reovim_value_message)(error);
@@ -1227,8 +1367,11 @@ pub mod direct {
 #[cfg(test)]
 mod tests {
     use super::{
-        encoding_prefix_len, fallback_encoding_props, normalize_encoding_name,
-        normalize_locale_encoding,
+        BuiltinConversion, CellWidthError, classify_conversion, convert_single_byte_to_utf8,
+        encoding_prefix_len, fallback_encoding_props, format_utf8_hex_bytes,
+        latin9_byte_to_unicode, normalize_encoding_name, normalize_locale_encoding,
+        should_always_break_cluster, sort_and_verify_cellwidths, unicode_to_latin9_codepoint,
+        validate_cellwidth_row,
     };
 
     #[test]
@@ -1277,5 +1420,111 @@ mod tests {
             .unwrap()
             .to_bytes();
         assert_eq!(plain_str, b"utf-8");
+    }
+
+    #[test]
+    fn format_utf8_hex_bytes_formats_clusters_newlines_and_truncates() {
+        assert_eq!(format_utf8_hex_bytes(b"A", |_| 1, 100), b"41 ");
+        assert_eq!(format_utf8_hex_bytes(b"\n", |_| 1, 100), b"00 ");
+        // 'e' + U+0301 (0xcc 0x81)
+        let cluster = [b'e', 0xcc, 0x81];
+        assert_eq!(
+            format_utf8_hex_bytes(&cluster, |i| if i == 0 { 1 } else { 2 }, 100),
+            b"65 + cc 81 "
+        );
+        // Truncates once length exceeds max_len.
+        assert_eq!(
+            format_utf8_hex_bytes(&cluster, |i| if i == 0 { 1 } else { 2 }, 3),
+            b"65 + cc "
+        );
+    }
+
+    #[test]
+    fn latin9_conversion_tables_and_utf8_encoding_roundtrip() {
+        let pairs = [
+            (0xa4u8, 0x20aci32),
+            (0xa6, 0x160),
+            (0xa8, 0x161),
+            (0xb4, 0x17d),
+            (0xb8, 0x17e),
+            (0xbc, 0x152),
+            (0xbd, 0x153),
+            (0xbe, 0x178),
+        ];
+        for (byte, cp) in pairs {
+            assert_eq!(latin9_byte_to_unicode(byte), cp);
+            assert_eq!(unicode_to_latin9_codepoint(cp), i32::from(byte));
+            assert_eq!(unicode_to_latin9_codepoint(i32::from(byte)), 0x100);
+        }
+        assert_eq!(
+            convert_single_byte_to_utf8(b"abc\xa4", false),
+            "abc¤".as_bytes()
+        );
+        assert_eq!(
+            convert_single_byte_to_utf8(b"abc\xa4", true),
+            "abc€".as_bytes()
+        );
+    }
+
+    #[test]
+    fn classify_conversion_selects_builtin_and_iconv_paths() {
+        assert_eq!(
+            classify_conversion(0x200, true, 4, true),
+            BuiltinConversion::Latin1ToUtf8
+        );
+        assert_eq!(
+            classify_conversion(0x400, true, 4, true),
+            BuiltinConversion::Latin9ToUtf8
+        );
+        assert_eq!(
+            classify_conversion(4, true, 0x200, true),
+            BuiltinConversion::Utf8ToLatin1
+        );
+        assert_eq!(
+            classify_conversion(4, true, 0x400, true),
+            BuiltinConversion::Utf8ToLatin9
+        );
+        assert_eq!(
+            classify_conversion(0x0c, false, 0x200, true),
+            BuiltinConversion::Iconv {
+                from_utf8: false,
+                to_utf8: false,
+            }
+        );
+        assert!(should_always_break_cluster(2, 5));
+        assert!(!should_always_break_cluster(13, 1));
+        assert!(should_always_break_cluster(19, 19));
+    }
+
+    #[test]
+    fn cellwidth_validation_sorting_and_overlap_detection() {
+        assert_eq!(
+            validate_cellwidth_row(0x7f, 0x80, 2, 0).err(),
+            Some(CellWidthError::BelowAscii)
+        );
+        assert_eq!(
+            validate_cellwidth_row(0x200, 0x1ff, 2, 3).err(),
+            Some(CellWidthError::EndBeforeStart(3))
+        );
+        assert_eq!(
+            validate_cellwidth_row(0x200, 0x210, 3, 4).err(),
+            Some(CellWidthError::InvalidWidth(4))
+        );
+
+        let mut rows = vec![
+            validate_cellwidth_row(0x300, 0x310, 2, 0).unwrap(),
+            validate_cellwidth_row(0x100, 0x1ff, 1, 1).unwrap(),
+        ];
+        assert_eq!(sort_and_verify_cellwidths(&mut rows), Ok(()));
+        assert_eq!((rows[0].first, rows[1].first), (0x100, 0x300));
+
+        let mut overlapping = vec![
+            validate_cellwidth_row(0x100, 0x200, 2, 0).unwrap(),
+            validate_cellwidth_row(0x200, 0x250, 1, 1).unwrap(),
+        ];
+        assert_eq!(
+            sort_and_verify_cellwidths(&mut overlapping),
+            Err(CellWidthError::Overlap(0x200))
+        );
     }
 }
