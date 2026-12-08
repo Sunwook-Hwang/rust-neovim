@@ -626,14 +626,7 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
             };
             super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
         }
-        crate::storage::change::views::changed_lines(
-            buf_ptr,
-            ex.line1,
-            0,
-            ex.line2 + 1,
-            0,
-            true,
-        );
+        crate::storage::change::views::changed_lines(buf_ptr, ex.line1, 0, ex.line2 + 1, 0, true);
         set_current_cursor(saved);
         crate::command::ex_docmd_retired::beginline(id(6));
     }
@@ -1132,26 +1125,11 @@ mod tests {
         );
         assert_eq!(parse_z_arg(b"+abc"), Err(()));
 
-        assert_eq!(
-            resolve_z_window_size(true, 40, true, 12, 30),
-            39
-        );
-        assert_eq!(
-            resolve_z_window_size(false, 40, true, 12, 30),
-            24
-        );
-        assert_eq!(
-            resolve_z_window_size(false, 40, false, 12, 2),
-            1
-        );
-        assert_eq!(
-            clamp_z_explicit_size(5, 10, ZKind::CenterWithRules),
-            (7, 5)
-        );
-        assert_eq!(
-            clamp_z_explicit_size(99, 10, ZKind::Default),
-            (20, 20)
-        );
+        assert_eq!(resolve_z_window_size(true, 40, true, 12, 30), 39);
+        assert_eq!(resolve_z_window_size(false, 40, true, 12, 30), 24);
+        assert_eq!(resolve_z_window_size(false, 40, false, 12, 2), 1);
+        assert_eq!(clamp_z_explicit_size(5, 10, ZKind::CenterWithRules), (7, 5));
+        assert_eq!(clamp_z_explicit_size(99, 10, ZKind::Default), (20, 20));
 
         assert_eq!(
             compute_z_range(20, 100, 1, 10, ZKind::CenterWithRules, 1),

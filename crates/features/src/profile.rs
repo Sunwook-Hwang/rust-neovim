@@ -423,9 +423,7 @@ fn script_lines_mut(lines: &mut GArray) -> &mut [ScriptLine] {
         return &mut [];
     }
     // SAFETY: `lines` was initialized with `ScriptLine` itemsize and holds `len` entries.
-    unsafe {
-        core::slice::from_raw_parts_mut(lines.data.cast::<ScriptLine>(), lines.len as usize)
-    }
+    unsafe { core::slice::from_raw_parts_mut(lines.data.cast::<ScriptLine>(), lines.len as usize) }
 }
 
 /// Records `exec` into `lines[idx]` and updates `line_start` when `idx` is in bounds.
@@ -530,8 +528,12 @@ impl Script {
 
     #[inline]
     fn compute_line_exec(&self, now: u64, wait: u64) -> Option<(u64, u64)> {
-        (self.line_executed != 0)
-            .then(|| (net_elapsed_ns(now, self.line_start, wait, self.line_wait), self.line_children))
+        (self.line_executed != 0).then(|| {
+            (
+                net_elapsed_ns(now, self.line_start, wait, self.line_wait),
+                self.line_children,
+            )
+        })
     }
 
     /// Ends profiling the active line and accumulates its execution metrics into `lines`.
@@ -1068,9 +1070,17 @@ mod tests {
         };
         si.init_profiling();
         assert!(si.profiling);
-        assert_eq!((si.count, si.total, si.own, si.nesting, si.line_index), (0, 0, 0, 0, -1));
         assert_eq!(
-            (si.lines.len, si.lines.maxlen, si.lines.itemsize, si.lines.growsize),
+            (si.count, si.total, si.own, si.nesting, si.line_index),
+            (0, 0, 0, 0, -1)
+        );
+        assert_eq!(
+            (
+                si.lines.len,
+                si.lines.maxlen,
+                si.lines.itemsize,
+                si.lines.growsize
+            ),
             (0, 0, size_of::<ScriptLine>() as i32, 100)
         );
         assert!(si.lines.data.is_null());

@@ -368,19 +368,14 @@ impl PutSpec {
     const PUT_LINE_FORWARD: i32 = 8;
 
     const fn resolve(line2: i32, forceit: i32, indent: bool) -> Self {
-        let (line, effective_forceit) = if line2 == 0 {
-            (1, 1)
-        } else {
-            (line2, forceit)
-        };
+        let (line, effective_forceit) = if line2 == 0 { (1, 1) } else { (line2, forceit) };
         let direction = if effective_forceit != 0 {
             PutDirection::Backward
         } else {
             PutDirection::Forward
         };
-        let flags = Self::PUT_LINE
-            | Self::PUT_LINE_FORWARD
-            | if indent { Self::PUT_FIXINDENT } else { 0 };
+        let flags =
+            Self::PUT_LINE | Self::PUT_LINE_FORWARD | if indent { Self::PUT_FIXINDENT } else { 0 };
         Self {
             line,
             forceit: effective_forceit,
@@ -1138,7 +1133,12 @@ mod tests {
             }
         );
 
-        assert_eq!(plan_equal_action(b""), EqualAction::PrintLine { nextcmd_offset: None });
+        assert_eq!(
+            plan_equal_action(b""),
+            EqualAction::PrintLine {
+                nextcmd_offset: None
+            }
+        );
         assert_eq!(
             plan_equal_action(b"|echo 1"),
             EqualAction::PrintLine {

@@ -255,7 +255,11 @@ fn line_tail(line: &[u8], col: i32) -> &[u8] {
 fn advance_empty_match(s: &mut Search, line: &[u8]) {
     if s.start == s.end {
         let tail = line_tail(line, s.end);
-        let step = if tail.is_empty() { 1 } else { cluster_len(tail) };
+        let step = if tail.is_empty() {
+            1
+        } else {
+            cluster_len(tail)
+        };
         s.end = s.end.wrapping_add(step);
     }
 }
@@ -691,7 +695,11 @@ fn reset_search_for_line(s: &mut Search) {
 }
 
 fn apply_prepared_line_bounds(win: LiveWindow<'_>, s: &mut Search, n: i32, is_global: bool) {
-    s.start = if s.line == n { s.regexp.start[0].col } else { 0 };
+    s.start = if s.line == n {
+        s.regexp.start[0].col
+    } else {
+        0
+    };
     let end_line = s
         .line
         .wrapping_add(s.regexp.end[0].line)
@@ -782,8 +790,7 @@ pub(crate) fn update_search_hl(
                     item_ref.position = 0;
                 }
                 let mut progressing = true;
-                while !target.search().regexp.prog.is_null()
-                    || (!target.is_global() && progressing)
+                while !target.search().regexp.prog.is_null() || (!target.is_global() && progressing)
                 {
                     let (start, end) = {
                         let s = target.search();
