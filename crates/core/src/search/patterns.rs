@@ -238,7 +238,7 @@ export!(reovim_restore_last_search_pattern,restore_last_search_pattern,() -> ())
 unsafe fn set_last_csearch(c: i32, s: *mut u8, len: i32) {
     // SAFETY: Caller passes `s` readable for `len` bytes on the main thread.
     unsafe {
-        *retired::last_char() = c as u8;
+        retired::last_char().store(c as u8, core::sync::atomic::Ordering::Relaxed);
         retired::char_len().store(len, core::sync::atomic::Ordering::Relaxed);
         if len != 0 {
             ptr::copy_nonoverlapping(s, retired::char_bytes(), len as usize);
@@ -772,7 +772,7 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
         let mut stop = true;
         if c != 0 {
             if !reovim_base::editor_globals::key_stuffed() {
-                *retired::last_char() = c as u8;
+                retired::last_char().store(c as u8, core::sync::atomic::Ordering::Relaxed);
                 retired::last_direction().store(dir, core::sync::atomic::Ordering::Relaxed);
                 retired::last_until().store(until, core::sync::atomic::Ordering::Relaxed);
                 let len = ptr::read(cap.add(SEARCHHOST_CAP_LENGTH).cast::<i32>());
@@ -791,15 +791,14 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
                 }
             }
         } else {
-            if *retired::last_char() == 0
-                && retired::char_len().load(core::sync::atomic::Ordering::Relaxed) <= 1
-            {
+            let last_c = retired::last_char().load(core::sync::atomic::Ordering::Relaxed);
+            if last_c == 0 && retired::char_len().load(core::sync::atomic::Ordering::Relaxed) <= 1 {
                 return 0;
             }
             let prev_dir = retired::last_direction().load(core::sync::atomic::Ordering::Relaxed);
             dir = if dir != 0 { -prev_dir } else { prev_dir };
             until = retired::last_until().load(core::sync::atomic::Ordering::Relaxed);
-            c = i32::from(*retired::last_char());
+            c = i32::from(last_c);
             if count == 1 && until {
                 let mut p = *retired::cpo();
                 while *p != 0 && *p != b';' {

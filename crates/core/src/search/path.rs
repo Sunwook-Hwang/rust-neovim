@@ -194,8 +194,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if kind != 3 && action == 4 && file.matched {
                                     super::message_char(10);
                                     if !*crate::value::host::got_int() {
-                                        super::retired::reovim_path_ui(4, new_name);
-                                        super::retired::reovim_path_ui(5, ptr::null_mut());
+                                        super::retired::emit_path_ui(
+                                            super::retired::PathUiEvent::HomeReplace(new_name),
+                                        );
+                                        super::retired::emit_path_ui(
+                                            super::retired::PathUiEvent::PreviouslyListedNote,
+                                        );
                                         previous_name = ptr::null_mut();
                                     }
                                 }
@@ -211,11 +215,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             super::message_char(10);
                         } else {
                             super::goto_cmdline(true);
-                            super::retired::reovim_path_ui(0, ptr::null_mut());
+                            super::retired::emit_path_ui(
+                                super::retired::PathUiEvent::IncludedFilesHeader,
+                            );
                             if action != 4 {
-                                super::retired::reovim_path_ui(2, ptr::null_mut());
+                                super::retired::emit_path_ui(
+                                    super::retired::PathUiEvent::NotFoundInHeader,
+                                );
                             }
-                            super::retired::reovim_path_ui(3, ptr::null_mut());
+                            super::retired::emit_path_ui(super::retired::PathUiEvent::InPathHeader);
                         }
                         shown = true;
                         while displayed_depth < (active.len() as i32 - 1)
@@ -223,20 +231,21 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         {
                             displayed_depth += 1;
                             for _ in 0..displayed_depth {
-                                super::retired::reovim_path_ui(1, ptr::null_mut());
+                                super::retired::emit_path_ui(super::retired::PathUiEvent::Indent);
                             }
-                            super::retired::reovim_path_ui(
-                                4,
+                            super::retired::emit_path_ui(super::retired::PathUiEvent::HomeReplace(
                                 active[displayed_depth as usize].name,
-                            );
-                            super::retired::reovim_path_ui(6, ptr::null_mut());
+                            ));
+                            super::retired::emit_path_ui(super::retired::PathUiEvent::ArrowNewline);
                         }
                         if !*crate::value::host::got_int() {
                             for _ in 0..=displayed_depth {
-                                super::retired::reovim_path_ui(1, ptr::null_mut());
+                                super::retired::emit_path_ui(super::retired::PathUiEvent::Indent);
                             }
                             if !new_name.is_null() {
-                                super::retired::reovim_path_ui(7, new_name);
+                                super::retired::emit_path_ui(
+                                    super::retired::PathUiEvent::OutTrans(new_name),
+                                );
                             } else {
                                 let mut p = from;
                                 let mut n = if use_match {
@@ -267,14 +276,17 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 }
                                 let saved = *p.add(n);
                                 *p.add(n) = 0;
-                                super::retired::reovim_path_ui(7, p);
+                                super::retired::emit_path_ui(
+                                    super::retired::PathUiEvent::OutTrans(p),
+                                );
                                 *p.add(n) = saved;
                             }
                             if new_name.is_null() && action == 4 {
-                                super::retired::reovim_path_ui(
-                                    if seen { 8 } else { 9 },
-                                    ptr::null_mut(),
-                                );
+                                super::retired::emit_path_ui(if seen {
+                                    super::retired::PathUiEvent::AlreadyListed
+                                } else {
+                                    super::retired::PathUiEvent::NotFound
+                                });
                             }
                         }
                     }
@@ -294,9 +306,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             });
                             current_name = new_name;
                             if action == 5 && !super::short_message(b'C') && !silent {
-                                super::retired::reovim_path_ui(10, new_name);
+                                super::retired::emit_path_ui(
+                                    super::retired::PathUiEvent::ScanningFile(new_name),
+                                );
                             } else if *crate::spell::retired::p_verbose_ptr() >= 5 {
-                                super::retired::reovim_path_ui(11, new_name);
+                                super::retired::emit_path_ui(
+                                    super::retired::PathUiEvent::SearchingVerbose(new_name),
+                                );
                             }
                         }
                     }
@@ -496,7 +512,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     super::message_char(10);
                                 }
                                 if !*crate::value::host::got_int() {
-                                    super::retired::reovim_path_ui(4, current_name);
+                                    super::retired::emit_path_ui(
+                                        super::retired::PathUiEvent::HomeReplace(current_name),
+                                    );
                                 }
                                 previous_name = current_name;
                             }
@@ -521,7 +539,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     && line_number == curwin_cursor_line()
                                     && preview == 0
                                 {
-                                    super::retired::reovim_path_ui(12, ptr::null_mut());
+                                    super::retired::emit_path_ui(
+                                        super::retired::PathUiEvent::ErrMatchOnCurrentLine,
+                                    );
                                 } else if action == 1 {
                                     let (file, lnum) = if let Some(last) = active.last_mut() {
                                         (last.file, &mut last.line as *mut i32)
@@ -533,13 +553,17 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 } else {
                                     if preview != 0 {
                                         saved_window = *retired::current_win();
-                                        super::retired::reovim_path_prepare(0);
+                                        super::retired::prepare_path_window(
+                                            super::retired::PathPrepareAction::TagPreview,
+                                        );
                                     }
                                     if action == 3 {
                                         if !split_window() {
                                             break 'lines;
                                         }
-                                        super::retired::reovim_path_prepare(1);
+                                        super::retired::prepare_path_window(
+                                            super::retired::PathPrepareAction::ClearScrollCursorBind,
+                                        );
                                     }
                                     if active.is_empty() {
                                         if preview != 0 {
@@ -567,7 +591,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             super::previous_mark();
                                         }
                                         set_curwin_cursor_line(line_number);
-                                        super::retired::reovim_path_prepare(2);
+                                        super::retired::prepare_path_window(
+                                            super::retired::PathPrepareAction::CheckCursor,
+                                        );
                                     } else {
                                         let last = active.last().unwrap();
                                         if crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
@@ -591,7 +617,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     && *retired::current_win() != saved_window
                                     && valid_window(saved_window)
                                 {
-                                    super::retired::reovim_path_prepare(3);
+                                    super::retired::prepare_path_window(
+                                        super::retired::PathPrepareAction::ValidateAndRedraw,
+                                    );
                                     enter_window(saved_window);
                                 }
                                 break 'lines;
@@ -655,10 +683,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             }
             if kind == 3 {
                 if !shown {
-                    super::retired::reovim_path_ui(
-                        if action != 4 { 13 } else { 14 },
-                        ptr::null_mut(),
-                    );
+                    super::retired::emit_path_ui(if action != 4 {
+                        super::retired::PathUiEvent::AllIncludedFound
+                    } else {
+                        super::retired::PathUiEvent::NoIncludedFiles
+                    });
                 }
             } else if !found && action != 5 && !silent {
                 if *crate::value::host::got_int()
@@ -666,14 +695,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 {
                     super::search_error(1, ptr::null());
                 } else {
-                    super::retired::reovim_path_ui(
-                        if kind == 2 { 15 } else { 16 },
-                        ptr::null_mut(),
-                    );
+                    super::retired::emit_path_ui(if kind == 2 {
+                        super::retired::PathUiEvent::ErrNoDefinition
+                    } else {
+                        super::retired::PathUiEvent::ErrNoPattern
+                    });
                 }
             }
             if action == 1 || action == 4 {
-                super::retired::reovim_path_ui(17, ptr::null_mut());
+                super::retired::emit_path_ui(super::retired::PathUiEvent::MsgEnd);
             }
         }
         crate::regex::entry_vim_regfree(matched.prog);

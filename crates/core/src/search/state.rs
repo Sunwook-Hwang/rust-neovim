@@ -1,8 +1,9 @@
 //! Pattern slots and incremental highlights retain their canonical Native storage.
-use super::Pattern;
+use super::{Pattern, retired::PatternSlot};
 use core::{
     ffi::{CStr, c_void},
     ptr,
+    sync::atomic::Ordering,
 };
 /// `LSIZE`.
 pub(crate) const LINE_CAPACITY: usize = 512;
@@ -47,25 +48,25 @@ export!(reovim_search_free_patterns, () -> (), {
     for i in 0..2 {
         super::free_pattern(super::retired::patterns().add(i));
     }
-    ptr::write_bytes(super::retired::patterns(), 0, 2);
-    let old = super::retired::pattern().swap(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+    super::retired::clear_pattern_slots();
+    let old = super::retired::pattern().swap(ptr::null_mut(), Ordering::Relaxed);
     crate::allocation::xfree(old.cast());
-    super::retired::pattern_len().store(0, core::sync::atomic::Ordering::Relaxed);
+    super::retired::pattern_len().store(0, Ordering::Relaxed);
 });
 export!(reovim_search_save_incremental, () -> (), {
-    super::retired::saved_endcol().store(*super::retired::match_endcol(), core::sync::atomic::Ordering::Relaxed);
-    super::retired::saved_lines().store(*super::retired::match_lines(), core::sync::atomic::Ordering::Relaxed);
+    super::retired::saved_endcol().store(*super::retired::match_endcol(), Ordering::Relaxed);
+    super::retired::saved_lines().store(*super::retired::match_lines(), Ordering::Relaxed);
 });
 export!(reovim_search_restore_incremental, () -> (), {
-    *super::retired::match_endcol() = super::retired::saved_endcol().load(core::sync::atomic::Ordering::Relaxed);
-    *super::retired::match_lines() = super::retired::saved_lines().load(core::sync::atomic::Ordering::Relaxed);
+    *super::retired::match_endcol() = super::retired::saved_endcol().load(Ordering::Relaxed);
+    *super::retired::match_lines() = super::retired::saved_lines().load(Ordering::Relaxed);
 });
-export!(reovim_search_last_pattern, () -> *mut u8, {
-    (*super::retired::patterns()).pattern
-});
-export!(reovim_search_last_pattern_len, () -> usize, {
-    (*super::retired::patterns()).len
-});
+pub fn reovim_search_last_pattern() -> *mut u8 {
+    super::retired::pattern_slot(PatternSlot::Search).pattern
+}
+pub fn reovim_search_last_pattern_len() -> usize {
+    super::retired::pattern_slot(PatternSlot::Search).len
+}
 export!(reovim_search_ignorecase, (pat: *mut u8) -> i32, {
     super::reovim_ignorecase_opt(pat, *super::retired::ignorecase(), *super::retired::smartcase())
 });
@@ -73,34 +74,32 @@ pub fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()
 }
 pub fn reovim_search_character_forward() -> i32 {
-    i32::from(super::retired::last_direction().load(core::sync::atomic::Ordering::Relaxed) == 1)
+    i32::from(super::retired::last_direction().load(Ordering::Relaxed) == 1)
 }
 pub fn reovim_search_character_until() -> i32 {
-    i32::from(super::retired::last_until().load(core::sync::atomic::Ordering::Relaxed))
+    i32::from(super::retired::last_until().load(Ordering::Relaxed))
 }
 pub fn reovim_search_set_character_direction(direction: i32) {
-    super::retired::last_direction().store(direction, core::sync::atomic::Ordering::Relaxed);
+    super::retired::last_direction().store(direction, Ordering::Relaxed);
 }
 pub fn reovim_search_set_character_until(until: i32) {
-    super::retired::last_until().store(until != 0, core::sync::atomic::Ordering::Relaxed);
+    super::retired::last_until().store(until != 0, Ordering::Relaxed);
 }
-export!(reovim_search_last_used_pattern, () -> *mut u8, {
-    (*super::retired::patterns().add(
-        super::retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize,
-    ))
-    .pattern
-});
+pub fn reovim_search_last_used_pattern() -> *mut u8 {
+    let slot = PatternSlot::from_index(super::retired::last_index().load(Ordering::Relaxed));
+    super::retired::pattern_slot(slot).pattern
+}
 export!(reovim_search_reset_direction, () -> (), {
-    (*super::retired::patterns()).offset.dir = b'/';
+    super::retired::set_pattern_dir(PatternSlot::Search, b'/');
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(super::retired::VV_SEARCHFORWARD, 1);
 });
-export!(reovim_search_set_direction, (direction: i32) -> (), {
-    (*super::retired::patterns()).offset.dir = direction as u8;
-});
+pub fn reovim_search_set_direction(direction: i32) {
+    super::retired::set_pattern_dir(PatternSlot::Search, direction as u8);
+}
 export!(reovim_search_set_forward, () -> (), {
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(
         super::retired::VV_SEARCHFORWARD,
-        i64::from((*super::retired::patterns()).offset.dir == b'/'),
+        i64::from(super::retired::pattern_slot(PatternSlot::Search).offset.dir == b'/'),
     );
 });
 export!(reovim_search_find_match_default, (oap: *mut c_void, initial: i32) -> *mut crate::value::mbyte::Position, {
@@ -118,30 +117,34 @@ export!(reovim_search_copy_line, (line: i32, buffer: *mut u8) -> *mut u8, {
     buffer
 });
 export!(reovim_search_get_pattern, (pat: *mut Pattern) -> (), {
-    ptr::copy(super::retired::patterns(), pat, 1);
+    *pat = super::retired::pattern_slot(PatternSlot::Search);
 });
 export!(reovim_search_get_substitute, (pat: *mut Pattern) -> (), {
-    ptr::copy(super::retired::patterns().add(1), pat, 1);
-    ptr::write_bytes(ptr::addr_of_mut!((*pat).offset), 0, 1);
+    let mut sub = super::retired::pattern_slot(PatternSlot::Substitute);
+    sub.offset = super::retired::ZERO_OFFSET;
+    *pat = sub;
 });
-export!(reovim_search_pattern_timestamp, (substitute: bool) -> u64, {
-    (*super::retired::patterns().add(usize::from(substitute))).timestamp
-});
-export!(reovim_search_pattern_cleared, (substitute: bool) -> bool, {
-    (*super::retired::patterns().add(usize::from(substitute))).pattern.is_null()
-});
+pub fn reovim_search_pattern_timestamp(substitute: bool) -> u64 {
+    super::retired::pattern_slot(PatternSlot::from_is_substitute(substitute)).timestamp
+}
+pub fn reovim_search_pattern_cleared(substitute: bool) -> bool {
+    super::retired::pattern_slot(PatternSlot::from_is_substitute(substitute))
+        .pattern
+        .is_null()
+}
 export!(reovim_search_set_pattern, (pat: Pattern) -> (), {
     super::free_pattern(super::retired::patterns());
-    super::retired::patterns().write(pat);
+    super::retired::write_pattern_slot(PatternSlot::Search, pat);
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(
         super::retired::VV_SEARCHFORWARD,
-        i64::from((*super::retired::patterns()).offset.dir == b'/'),
+        i64::from(pat.offset.dir == b'/'),
     );
 });
 export!(reovim_search_set_substitute, (pat: Pattern) -> (), {
-    super::free_pattern(super::retired::patterns().add(1));
-    super::retired::patterns().add(1).write(pat);
-    ptr::write_bytes(ptr::addr_of_mut!((*super::retired::patterns().add(1)).offset), 0, 1);
+    super::free_pattern(super::retired::patterns().add(PatternSlot::Substitute as usize));
+    let mut pat = pat;
+    pat.offset = super::retired::ZERO_OFFSET;
+    super::retired::write_pattern_slot(PatternSlot::Substitute, pat);
 });
 pub fn reovim_search_set_last_used(substitute: bool) {
     super::retired::last_index()
@@ -195,5 +198,56 @@ mod tests {
         assert_eq!(&dst, b"abcde\0");
         assert_eq!(copy_cstr_bounded(b"xy\0z", &mut dst), 2);
         assert_eq!(&dst[..3], b"xy\0");
+    }
+
+    #[test]
+    fn pattern_slot_safe_accessors_and_lastc_atomic_round_trip() {
+        use super::{
+            PatternSlot, reovim_search_last_pattern, reovim_search_last_pattern_len,
+            reovim_search_last_used_pattern, reovim_search_pattern_cleared,
+            reovim_search_pattern_timestamp, reovim_search_set_direction,
+            reovim_search_set_last_used,
+        };
+        use core::sync::atomic::Ordering;
+
+        assert_eq!(PatternSlot::from_is_substitute(false), PatternSlot::Search);
+        assert_eq!(
+            PatternSlot::from_is_substitute(true),
+            PatternSlot::Substitute
+        );
+        assert_eq!(PatternSlot::from_index(0), PatternSlot::Search);
+        assert_eq!(PatternSlot::from_index(1), PatternSlot::Substitute);
+
+        let saved_search = super::super::retired::pattern_slot(PatternSlot::Search);
+        let saved_sub = super::super::retired::pattern_slot(PatternSlot::Substitute);
+        let saved_lastc = super::super::retired::last_char().load(Ordering::Relaxed);
+
+        let mut p = saved_search;
+        p.len = 12;
+        p.timestamp = 99;
+        super::super::retired::write_pattern_slot(PatternSlot::Search, p);
+        reovim_search_set_direction(i32::from(b'?'));
+        assert_eq!(reovim_search_last_pattern_len(), 12);
+        assert_eq!(reovim_search_pattern_timestamp(false), 99);
+        assert!(reovim_search_pattern_cleared(false));
+        assert_eq!(
+            super::super::retired::pattern_slot(PatternSlot::Search)
+                .offset
+                .dir,
+            b'?'
+        );
+        reovim_search_set_last_used(false);
+        assert!(reovim_search_last_used_pattern().is_null());
+        assert!(reovim_search_last_pattern().is_null());
+
+        super::super::retired::last_char().store(b'x', Ordering::Relaxed);
+        assert_eq!(
+            super::super::retired::last_char().load(Ordering::Relaxed),
+            b'x'
+        );
+
+        super::super::retired::write_pattern_slot(PatternSlot::Search, saved_search);
+        super::super::retired::write_pattern_slot(PatternSlot::Substitute, saved_sub);
+        super::super::retired::last_char().store(saved_lastc, Ordering::Relaxed);
     }
 }

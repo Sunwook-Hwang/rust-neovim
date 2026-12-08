@@ -8,7 +8,7 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicUsize};
 use reovim_base::SyncCell;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
@@ -37,24 +37,54 @@ const EMPTY_PATTERN: Pattern = Pattern {
     additional: ptr::null_mut(),
 };
 
+pub(super) const ZERO_OFFSET: Offset = Offset {
+    dir: 0,
+    line: false,
+    end: false,
+    amount: 0,
+};
+
 const ZERO_PATTERN: Pattern = Pattern {
     pattern: ptr::null_mut(),
     len: 0,
     magic: false,
     no_scs: false,
     timestamp: 0,
-    offset: Offset {
-        dir: 0,
-        line: false,
-        end: false,
-        amount: 0,
-    },
+    offset: ZERO_OFFSET,
     additional: ptr::null_mut(),
 };
 
+/// Typed index into Neovim's two canonical search pattern slots (`spats[0..2]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+pub(super) enum PatternSlot {
+    Search = 0,
+    Substitute = 1,
+}
+
+impl PatternSlot {
+    #[inline]
+    pub(super) const fn from_is_substitute(is_substitute: bool) -> Self {
+        if is_substitute {
+            Self::Substitute
+        } else {
+            Self::Search
+        }
+    }
+
+    #[inline]
+    pub(super) const fn from_index(index: i32) -> Self {
+        if index == 1 {
+            Self::Substitute
+        } else {
+            Self::Search
+        }
+    }
+}
+
 static spats: SyncCell<[Pattern; 2]> = SyncCell::new([EMPTY_PATTERN, EMPTY_PATTERN]);
 static last_idx: AtomicI32 = AtomicI32::new(0);
-static lastc: SyncCell<[u8; 2]> = SyncCell::new([0, 0]);
+static LASTC: AtomicU8 = AtomicU8::new(0);
 static lastcdir: AtomicI32 = AtomicI32::new(1);
 static last_t_cmd: AtomicBool = AtomicBool::new(true);
 static lastc_bytes: SyncCell<[u8; 33]> = SyncCell::new([0; 33]);
@@ -143,36 +173,78 @@ pub(super) unsafe fn reovim_path_resolve(
     }
 }
 
-pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
-    // SAFETY: Caller passes valid NUL-terminated `text` when required by `kind` on the main thread.
+/// Typed UI events emitted during `:ilist` / `:checkpath` / include-file path search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PathUiEvent {
+    IncludedFilesHeader,
+    Indent,
+    NotFoundInHeader,
+    InPathHeader,
+    HomeReplace(*const u8),
+    PreviouslyListedNote,
+    ArrowNewline,
+    OutTrans(*const u8),
+    AlreadyListed,
+    NotFound,
+    ScanningFile(*const u8),
+    SearchingVerbose(*const u8),
+    ErrMatchOnCurrentLine,
+    AllIncludedFound,
+    NoIncludedFiles,
+    ErrNoDefinition,
+    ErrNoPattern,
+    MsgEnd,
+}
+
+/// Typed window/cursor preparation actions during include-file jump / preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PathPrepareAction {
+    TagPreview,
+    ClearScrollCursorBind,
+    CheckCursor,
+    ValidateAndRedraw,
+}
+
+pub(super) unsafe fn emit_path_ui(event: PathUiEvent) {
+    // SAFETY: Caller passes valid NUL-terminated path pointers when required by `event` on the main thread.
     unsafe {
-        match kind {
-            0 => crate::message::reovim_msg_puts_title(c"--- Included files ".as_ptr().cast()),
-            1 => crate::message::reovim_msg_puts(c"  ".as_ptr().cast()),
-            2 => crate::message::reovim_msg_puts_title(c"not found ".as_ptr().cast()),
-            3 => crate::message::reovim_msg_puts_title(c"in path ---\n".as_ptr().cast()),
-            4 => crate::message::reovim_msg_home_replace(text),
-            5 => crate::message::reovim_msg_puts(
+        match event {
+            PathUiEvent::IncludedFilesHeader => {
+                crate::message::reovim_msg_puts_title(c"--- Included files ".as_ptr().cast())
+            }
+            PathUiEvent::Indent => crate::message::reovim_msg_puts(c"  ".as_ptr().cast()),
+            PathUiEvent::NotFoundInHeader => {
+                crate::message::reovim_msg_puts_title(c"not found ".as_ptr().cast())
+            }
+            PathUiEvent::InPathHeader => {
+                crate::message::reovim_msg_puts_title(c"in path ---\n".as_ptr().cast())
+            }
+            PathUiEvent::HomeReplace(text) => crate::message::reovim_msg_home_replace(text),
+            PathUiEvent::PreviouslyListedNote => crate::message::reovim_msg_puts(
                 c" (includes previously listed match)".as_ptr().cast(),
             ),
-            6 => crate::message::reovim_msg_puts(c" -->\n".as_ptr().cast()),
-            7 => {
+            PathUiEvent::ArrowNewline => crate::message::reovim_msg_puts(c" -->\n".as_ptr().cast()),
+            PathUiEvent::OutTrans(text) => {
                 crate::message::reovim_msg_outtrans(text, HLF_D, false);
             }
-            8 => crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast()),
-            9 => crate::message::reovim_msg_puts(c"  NOT FOUND".as_ptr().cast()),
-            10 => {
+            PathUiEvent::AlreadyListed => {
+                crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast())
+            }
+            PathUiEvent::NotFound => {
+                crate::message::reovim_msg_puts(c"  NOT FOUND".as_ptr().cast())
+            }
+            PathUiEvent::ScanningFile(text) => {
                 reovim_base::editor_globals::set_msg_hist_off(true);
-                let buf = globals::IObuff.get().cast::<u8>();
+                let mut buf = [0u8; IOSIZE];
                 crate::message::format_to_buf(
-                    buf,
-                    IOSIZE,
+                    buf.as_mut_ptr(),
+                    buf.len(),
                     c"Scanning included file: %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(text)],
                 );
-                crate::message::reovim_msg_trunc(buf, true, HLF_R);
+                crate::message::reovim_msg_trunc(buf.as_mut_ptr(), true, HLF_R);
             }
-            11 => {
+            PathUiEvent::SearchingVerbose(text) => {
                 crate::message::reovim_verbose_enter();
                 crate::message::smsg_fmt(
                     0,
@@ -181,31 +253,30 @@ pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
                 );
                 crate::message::reovim_verbose_leave();
             }
-            12 => {
+            PathUiEvent::ErrMatchOnCurrentLine => {
                 crate::message::emsg(c"E387: Match is on current line".as_ptr().cast());
             }
-            13 => {
+            PathUiEvent::AllIncludedFound => {
                 crate::message::reovim_msg(c"All included files were found".as_ptr().cast(), 0);
             }
-            14 => {
+            PathUiEvent::NoIncludedFiles => {
                 crate::message::reovim_msg(c"No included files".as_ptr().cast(), 0);
             }
-            15 => {
+            PathUiEvent::ErrNoDefinition => {
                 crate::message::emsg(c"E388: Couldn't find definition".as_ptr().cast());
             }
-            16 => {
+            PathUiEvent::ErrNoPattern => {
                 crate::message::emsg(c"E389: Couldn't find pattern".as_ptr().cast());
             }
-            17 => {
+            PathUiEvent::MsgEnd => {
                 crate::message::reovim_msg_end();
             }
-            _ => {}
         }
     }
 }
 
-pub(super) unsafe fn reovim_path_prepare(kind: i32) {
-    if kind == 1 {
+pub(super) unsafe fn prepare_path_window(action: PathPrepareAction) {
+    if action == PathPrepareAction::ClearScrollCursorBind {
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
             cw.write(win::SCROLLBIND, 0);
             cw.write(win::CURSORBIND, 0);
@@ -214,16 +285,17 @@ pub(super) unsafe fn reovim_path_prepare(kind: i32) {
     }
     // SAFETY: Dispatches main-thread tag-preview / cursor validation upcalls on live `curwin`.
     unsafe {
-        match kind {
-            0 => {
+        match action {
+            PathPrepareAction::TagPreview => {
                 let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
             }
-            2 => {
+            PathPrepareAction::ClearScrollCursorBind => unreachable!(),
+            PathPrepareAction::CheckCursor => {
                 if let Some(cw) = crate::value::window::host::curwin_live() {
                     dn_check_cursor(cw.as_ptr() as _);
                 }
             }
-            3 => {
+            PathPrepareAction::ValidateAndRedraw => {
                 if let Some(cw) = crate::value::window::host::curwin_live() {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw.as_ptr());
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
@@ -232,7 +304,6 @@ pub(super) unsafe fn reovim_path_prepare(kind: i32) {
                     );
                 }
             }
-            _ => {}
         }
     }
 }
@@ -265,6 +336,28 @@ pub(crate) fn io_buffer() -> *mut u8 {
 #[inline(always)]
 pub fn patterns() -> *mut Pattern {
     spats.get().cast()
+}
+#[inline(always)]
+fn with_spats<R>(f: impl FnOnce(&mut [Pattern; 2]) -> R) -> R {
+    // SAFETY: `spats` is main-thread editor search state with 2 initialized `Pattern` slots;
+    // closures here are leaf field reads/writes that never re-enter search state.
+    f(unsafe { &mut *spats.get() })
+}
+#[inline(always)]
+pub(super) fn pattern_slot(slot: PatternSlot) -> Pattern {
+    with_spats(|slots| slots[slot as usize])
+}
+#[inline(always)]
+pub(super) fn write_pattern_slot(slot: PatternSlot, pat: Pattern) {
+    with_spats(|slots| slots[slot as usize] = pat);
+}
+#[inline(always)]
+pub(super) fn set_pattern_dir(slot: PatternSlot, dir: u8) {
+    with_spats(|slots| slots[slot as usize].offset.dir = dir);
+}
+#[inline(always)]
+pub(super) fn clear_pattern_slots() {
+    with_spats(|slots| *slots = [ZERO_PATTERN, ZERO_PATTERN]);
 }
 #[inline(always)]
 pub fn saved_patterns() -> *mut Pattern {
@@ -323,8 +416,8 @@ pub fn saved_pattern_len() -> &'static AtomicUsize {
     &saved_mr_patternlen
 }
 #[inline(always)]
-pub fn last_char() -> *mut u8 {
-    lastc.get().cast()
+pub fn last_char() -> &'static AtomicU8 {
+    &LASTC
 }
 #[inline(always)]
 pub fn char_bytes() -> *mut u8 {
@@ -479,8 +572,8 @@ search_entry!("restore_search_patterns", entry_restore_search_patterns, reovim_r
 state_entry!("free_search_patterns", entry_free_search_patterns, reovim_search_free_patterns, () -> ());
 search_entry!("save_last_search_pattern", entry_save_last_search_pattern, reovim_save_last_search_pattern, () -> ());
 search_entry!("restore_last_search_pattern", entry_restore_last_search_pattern, reovim_restore_last_search_pattern, () -> ());
-state_entry!("last_search_pattern", entry_last_search_pattern, reovim_search_last_pattern, () -> *mut u8);
-state_entry!("last_search_pattern_len", entry_last_search_pattern_len, reovim_search_last_pattern_len, () -> usize);
+state_entry_safe!("last_search_pattern", entry_last_search_pattern, reovim_search_last_pattern, () -> *mut u8);
+state_entry_safe!("last_search_pattern_len", entry_last_search_pattern_len, reovim_search_last_pattern_len, () -> usize);
 state_entry!("ignorecase", entry_ignorecase, reovim_search_ignorecase, (pat: *mut u8) -> i32);
 search_entry!("ignorecase_opt", entry_ignorecase_opt, reovim_ignorecase_opt, (pat: *mut u8, ic_in: i32, scs: i32) -> i32);
 search_entry!("pat_has_uppercase", entry_pat_has_uppercase, reovim_pat_has_uppercase, (pat: *mut u8) -> bool);
@@ -490,12 +583,12 @@ state_entry_safe!("last_csearch_until", entry_last_csearch_until, reovim_search_
 search_entry!("set_last_csearch", entry_set_last_csearch, reovim_set_last_csearch, (c: i32, s: *mut u8, len: i32) -> ());
 state_entry_safe!("set_csearch_direction", entry_set_csearch_direction, reovim_search_set_character_direction, (cdir: i32) -> ());
 state_entry_safe!("set_csearch_until", entry_set_csearch_until, reovim_search_set_character_until, (t_cmd: i32) -> ());
-state_entry!("last_search_pat", entry_last_search_pat, reovim_search_last_used_pattern, () -> *mut u8);
+state_entry_safe!("last_search_pat", entry_last_search_pat, reovim_search_last_used_pattern, () -> *mut u8);
 state_entry!("reset_search_dir", entry_reset_search_dir, reovim_search_reset_direction, () -> ());
 search_entry!("set_last_search_pat", entry_set_last_search_pat, reovim_set_last_search_pat, (s: *const u8, idx: i32, magic: i32, setlast: bool) -> ());
 search_entry!("last_pat_prog", entry_last_pat_prog, reovim_last_pat_prog, (regmatch: *mut crate::regex::MultiMatch) -> ());
 search_entry!("searchit", entry_searchit, reovim_searchit, (win: *mut c_void, buf: *mut c_void, pos: *mut Position, end_pos: *mut Position, dir: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, pat_use: i32, extra_arg: *mut SearchArgs) -> i32);
-state_entry!("set_search_direction", entry_set_search_direction, reovim_search_set_direction, (cdir: i32) -> ());
+state_entry_safe!("set_search_direction", entry_set_search_direction, reovim_search_set_direction, (cdir: i32) -> ());
 search_entry!("do_search", entry_do_search, reovim_do_search, (oap: *mut c_void, dirc: i32, search_delim: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, sia: *mut SearchArgs) -> i32);
 search_entry!("search_for_exact_line", entry_search_for_exact_line, reovim_search_for_exact_line, (buf: *mut c_void, pos: *mut Position, dir: i32, pat: *mut u8) -> i32);
 search_entry!("searchc", entry_searchc, reovim_searchc, (cap: *mut c_void, t_cmd: bool) -> i32);
@@ -507,8 +600,8 @@ search_entry!("current_search", entry_current_search, reovim_current_search, (co
 state_entry!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
 state_entry!("get_search_pattern", entry_get_search_pattern, reovim_search_get_pattern, (pat: *mut Pattern) -> ());
 state_entry!("get_substitute_pattern", entry_get_substitute_pattern, reovim_search_get_substitute, (pat: *mut Pattern) -> ());
-state_entry!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp, reovim_search_pattern_timestamp, (substitute: bool) -> u64);
-state_entry!("search_pattern_cleared", entry_search_pattern_cleared, reovim_search_pattern_cleared, (substitute: bool) -> bool);
+state_entry_safe!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp, reovim_search_pattern_timestamp, (substitute: bool) -> u64);
+state_entry_safe!("search_pattern_cleared", entry_search_pattern_cleared, reovim_search_pattern_cleared, (substitute: bool) -> bool);
 state_entry!("set_search_pattern", entry_set_search_pattern, reovim_search_set_pattern, (pat: Pattern) -> ());
 state_entry!("set_substitute_pattern", entry_set_substitute_pattern, reovim_search_set_substitute, (pat: Pattern) -> ());
 state_entry_safe!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
