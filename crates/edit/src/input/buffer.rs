@@ -1545,12 +1545,10 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
         modifiers=0;
     }
     *buffer_hf::no_mapping()-=1;
-    if aborted || line.is_empty() {
+    if aborted {
         ptr::null_mut()
     } else {
-        let out = crate::allocation::reovim_xmalloc(line.len()).cast::<u8>();
-        ptr::copy_nonoverlapping(line.as_ptr(), out, line.len());
-        out
+        crate::allocation::reovim_xmemdupz(line.as_ptr().cast(), line.len()).cast::<u8>()
     }
 });
 
