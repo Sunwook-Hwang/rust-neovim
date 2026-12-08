@@ -29,6 +29,36 @@ pub struct Operator {
     pub prev_count0: i32,
     pub excl_tr_ws: bool,
 }
+
+impl Default for Operator {
+    fn default() -> Self {
+        const ZERO_POS: Position = Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        };
+        Self {
+            op_type: 0,
+            regname: 0,
+            motion_type: 0,
+            motion_force: 0,
+            use_reg_one: false,
+            inclusive: false,
+            end_adjusted: false,
+            start: ZERO_POS,
+            end: ZERO_POS,
+            cursor_start: ZERO_POS,
+            line_count: 0,
+            empty: false,
+            visual: false,
+            start_vcol: 0,
+            end_vcol: 0,
+            prev_opcount: 0,
+            prev_count0: 0,
+            excl_tr_ws: false,
+        }
+    }
+}
 #[inline(always)]
 fn offsets() -> *const usize {
     super::ex_docmd_retired::reovim_ex_operation_offsets.as_ptr()
@@ -165,9 +195,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg) {
 /// Exarg and current buffer/window obey Native operator reentry contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
     unsafe {
-        let mut storage = core::mem::MaybeUninit::<Operator>::uninit();
-        let oa = storage.as_mut_ptr();
-        ptr::write_bytes(oa, 0, 1);
+        let mut storage = Operator::default();
+        let oa = &raw mut storage;
         (*oa).regname = (*e).regname;
         (*oa).start.line = (*e).line1;
         (*oa).end.line = (*e).line2;

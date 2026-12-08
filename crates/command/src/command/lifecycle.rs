@@ -22,7 +22,7 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn quit_more() -> *mut i32 {
-    super::ex_docmd_retired::quitmore.get()
+    super::ex_docmd_retired::quitmore_ptr()
 }
 #[inline(always)]
 pub(crate) fn interrupted() -> *const bool {

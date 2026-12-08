@@ -1,5 +1,4 @@
 //! Window-local and shared argument lists. Neovim owns all entry and filename storage.
-use reovim_base::SyncCell;
 mod all;
 mod commands;
 mod edit;
@@ -13,7 +12,23 @@ use crate::garray::{GArray, clear, grow, reovim_ga_init};
 use crate::options::{field, load};
 use crate::paths::retired::entry_path_full_compare as path_full_compare;
 use crate::value::window::{reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+static ARGLIST_LOCKED: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub(super) fn arglist_locked() -> bool {
+    ARGLIST_LOCKED.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_arglist_locked(locked: bool) {
+    ARGLIST_LOCKED.store(locked, Ordering::Relaxed);
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -81,7 +96,6 @@ impl ArgList {
 #[repr(C)]
 struct Host {
     global: *mut ArgList,
-    locked: *mut bool,
     interrupted: *const bool,
     lock_error: unsafe extern "C" fn(),
     adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
@@ -110,14 +124,12 @@ unsafe fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
 }
 
 unsafe extern "C" fn reovim_arglist_check_locked(h: &Host) -> i32 {
-    // SAFETY: `h.locked` is a valid main-thread flag pointer.
-    unsafe {
-        if *h.locked {
-            (h.lock_error)();
-            return 0;
-        }
-        1
+    if arglist_locked() {
+        // SAFETY: `h.lock_error` is a valid error callback on the editor main thread.
+        unsafe { (h.lock_error)() };
+        return 0;
     }
+    1
 }
 
 unsafe extern "C" fn reovim_arglist_new(h: &Host) {
@@ -140,10 +152,10 @@ unsafe extern "C" fn reovim_arglist_new(h: &Host) {
 const LISTED: i32 = 2;
 const REUSE_CURRENT: i32 = 1;
 
-unsafe fn set_locked(win: *mut c_void, locked: bool, h: &Host) {
-    // SAFETY: `h.locked` and `win` are valid main-thread pointers.
+unsafe fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
+    set_arglist_locked(locked);
+    // SAFETY: `win` is a valid main-thread `win_T*`.
     unsafe {
-        *h.locked = locked;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .field(reovim_state::typed_refs::win::LOCKED) = locked;
     }
@@ -267,7 +279,6 @@ pub mod retired {
         unsafe { crate::message::emsg(msg.as_ptr().cast()) };
     }
 
-    static ARGLIST_LOCKED: SyncCell<bool> = SyncCell::new(false);
     static STATE_HOST: OnceLock<Host> = OnceLock::new();
     static ALL_HOST: OnceLock<all::AllCfg> = OnceLock::new();
 
@@ -276,7 +287,6 @@ pub mod retired {
             global: crate::startup::globals_retired::global_alist
                 .get()
                 .cast::<ArgList>(),
-            locked: ARGLIST_LOCKED.get(),
             interrupted: crate::startup::globals_retired::got_int
                 .get()
                 .cast_const()
@@ -377,9 +387,9 @@ pub mod retired {
                 }
                 let name = *files.add(i as usize);
                 if !fnum_list.is_null() && i < fnum_len {
-                    *h.locked = true;
+                    set_arglist_locked(true);
                     reovim_buf_set_name(*fnum_list.add(i as usize), name);
-                    *h.locked = false;
+                    set_arglist_locked(false);
                 }
                 alist_add(al, name, if use_curbuf != 0 { 2 } else { 1 });
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();

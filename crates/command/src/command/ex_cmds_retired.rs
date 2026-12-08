@@ -47,10 +47,10 @@ pub(super) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
 use crate::value::mbyte::Position;
 pub(super) use crate::value::window::eval_retired::fix_fname;
 use core::{
+    cell::{Cell, UnsafeCell},
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::SyncCell;
 
 pub(crate) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
@@ -253,24 +253,81 @@ pub(super) unsafe fn getcmdline_prompt(
 pub(super) use crate::value::window::frame::buf_write_entry as buf_write;
 
 // ============================================================================
-// File-scope mutable state previously in `ex_cmds.c`.
+// Thread-local mutable state previously in `ex_cmds.c`.
 // ============================================================================
 
-pub(super) static sort_lc: SyncCell<bool> = SyncCell::new(false);
-pub(super) static sort_ic: SyncCell<bool> = SyncCell::new(false);
-static prevcmd: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+struct ExCmdsRuntimeState {
+    sort_lc: Cell<bool>,
+    sort_ic: Cell<bool>,
+    prevcmd: Cell<*mut u8>,
+    global_need_msg_kind: Cell<bool>,
+    append_indent: Cell<i32>,
+    old_sub: UnsafeCell<Replacement>,
+    global_need_beginline: Cell<i32>,
+}
+
+impl ExCmdsRuntimeState {
+    const fn new() -> Self {
+        Self {
+            sort_lc: Cell::new(false),
+            sort_ic: Cell::new(false),
+            prevcmd: Cell::new(ptr::null_mut()),
+            global_need_msg_kind: Cell::new(false),
+            append_indent: Cell::new(0),
+            old_sub: UnsafeCell::new(Replacement {
+                sub: ptr::null_mut(),
+                timestamp: 0,
+                additional_data: ptr::null_mut(),
+            }),
+            global_need_beginline: Cell::new(0),
+        }
+    }
+}
+
+std::thread_local! {
+    static EX_CMDS_STATE: ExCmdsRuntimeState = const { ExCmdsRuntimeState::new() };
+}
+
+#[inline]
+pub(super) fn sort_lc_ptr() -> *mut bool {
+    EX_CMDS_STATE.with(|s| s.sort_lc.as_ptr())
+}
+
+#[inline]
+pub(super) fn sort_ic_ptr() -> *mut bool {
+    EX_CMDS_STATE.with(|s| s.sort_ic.as_ptr())
+}
+
+#[inline]
+fn prevcmd_ptr() -> *mut *mut u8 {
+    EX_CMDS_STATE.with(|s| s.prevcmd.as_ptr())
+}
+
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_prev_shellcmd() {
-    unsafe { crate::allocation::xfree((*prevcmd.get()).cast()) }
+    // SAFETY: `prevcmd_ptr()` points to the thread-local previous shell command allocation.
+    unsafe { crate::allocation::xfree((*prevcmd_ptr()).cast()) }
 }
-static global_need_msg_kind: SyncCell<bool> = SyncCell::new(false);
-pub(super) static append_indent: SyncCell<i32> = SyncCell::new(0);
-static old_sub: SyncCell<Replacement> = SyncCell::new(Replacement {
-    sub: ptr::null_mut(),
-    timestamp: 0,
-    additional_data: ptr::null_mut(),
-});
-static global_need_beginline: SyncCell<i32> = SyncCell::new(0);
+
+#[inline]
+fn global_need_msg_kind_ptr() -> *mut bool {
+    EX_CMDS_STATE.with(|s| s.global_need_msg_kind.as_ptr())
+}
+
+#[inline]
+pub(super) fn append_indent_ptr() -> *mut i32 {
+    EX_CMDS_STATE.with(|s| s.append_indent.as_ptr())
+}
+
+#[inline]
+fn old_sub_ptr() -> *mut Replacement {
+    EX_CMDS_STATE.with(|s| s.old_sub.get())
+}
+
+#[inline]
+fn global_need_beginline_ptr() -> *mut i32 {
+    EX_CMDS_STATE.with(|s| s.global_need_beginline.as_ptr())
+}
 
 // ============================================================================
 // Verified offset and id tables (probed against build/reovim headers).
@@ -361,10 +418,10 @@ pub(super) use crate::paths::retired::entry_vim_full_name as reovim_buffer_full_
 pub(crate) mod substitution_native {
     use super::*;
     pub(crate) fn replacement() -> *mut Replacement {
-        old_sub.get()
+        old_sub_ptr()
     }
     pub(crate) fn previous() -> *mut *mut u8 {
-        prevcmd.get()
+        prevcmd_ptr()
     }
     pub(crate) fn global_default() -> *const i32 {
         crate::startup::globals_retired::p_gd
@@ -415,11 +472,11 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn need_kind() -> *mut bool {
-        global_need_msg_kind.get()
+        global_need_msg_kind_ptr()
     }
     #[inline(always)]
     pub(crate) fn need_begin() -> *mut i32 {
-        global_need_beginline.get()
+        global_need_beginline_ptr()
     }
     #[inline(always)]
     pub(crate) fn scrolled() -> *const i32 {
@@ -497,15 +554,15 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn locale_sort() -> *const bool {
-        sort_lc.get().cast_const()
+        sort_lc_ptr().cast_const()
     }
     #[inline(always)]
     pub(crate) fn ignore_case_sort() -> *const bool {
-        sort_ic.get().cast_const()
+        sort_ic_ptr().cast_const()
     }
     #[inline(always)]
     pub(crate) fn append_indent() -> *mut i32 {
-        super::append_indent.get()
+        super::append_indent_ptr()
     }
 }
 

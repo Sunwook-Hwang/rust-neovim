@@ -13,7 +13,7 @@ use crate::{
         reovim_win_split,
     },
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 #[repr(C)]
 pub(super) struct AllCfg {
@@ -184,11 +184,15 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                             <= 1
                         && crate::value::window::eval_retired::reovim_window_buffer_changed(buf)
                     {
-                        let mut reference = MaybeUninit::<Reference>::uninit();
-                        reovim_buffer_reference(reference.as_mut_ptr(), buf);
+                        let mut reference = Reference {
+                            buffer: ptr::null_mut(),
+                            number: 0,
+                            free_count: 0,
+                        };
+                        reovim_buffer_reference(&raw mut reference, buf);
                         reovim_cmd_autowrite(buf, false);
                         if !reovim_win_valid(win)
-                            || !reovim_bufref_valid(reference.as_mut_ptr().cast())
+                            || !reovim_bufref_valid((&raw mut reference).cast())
                         {
                             win = starting_window();
                             continue;
@@ -371,7 +375,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
 unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
     unsafe {
         let h = super::retired::state_host();
-        let locked = *h.locked;
+        let locked = super::arglist_locked();
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             (a.command_error)(true);
             return;
@@ -394,7 +398,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         };
         s.list = current_list(h);
         (*s.list).refs += 1;
-        *h.locked = true;
+        super::set_arglist_locked(true);
         let original_tab = *crate::value::window::host::current_tab();
         crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual_and_resel();
         reovim_arglist_close_unused(&mut s, a);
@@ -410,7 +414,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         reovim_win_enter(reovim_lastwin_nofloating(ptr::null_mut()), false);
         reovim_arglist_open_windows(&mut s, count, a);
         retired::alist_unlink(s.list);
-        *h.locked = locked;
+        super::set_arglist_locked(locked);
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
         if last_tab != s.new_tab {
             if reovim_valid_tabpage(last_tab) {

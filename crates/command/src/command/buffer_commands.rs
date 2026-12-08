@@ -282,7 +282,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void, all: bool) {
     unsafe {
         let mut text = [0u8; 1000];
-        let mut e: Exarg = mem::zeroed();
+        let mut e = super::ex_docmd_retired::empty_exarg();
         let name_ptr = super::read_at::<*mut u8>(b, offsets(), 2);
         let name =
             (!name_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(name_ptr.cast()).to_bytes());
@@ -1036,10 +1036,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                             current(),
                         );
                     } else {
-                        let mut aco = mem::MaybeUninit::<
-                            crate::value::expression::evaluator::AutoCommandSave,
-                        >::uninit();
-                        crate::autocmd::context::reovim_autocmd_prepare(aco.as_mut_ptr().cast(), b);
+                        let mut aco = super::ex_docmd_retired::empty_autocmd_save();
+                        crate::autocmd::context::reovim_autocmd_prepare(&raw mut aco, b);
                         crate::autocmd::dispatch::reovim_autocmd_apply(
                             id(22),
                             super::read_at(b, offsets(), 22),
@@ -1047,7 +1045,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                             true,
                             b,
                         );
-                        crate::autocmd::context::reovim_autocmd_restore(aco.as_mut_ptr().cast());
+                        crate::autocmd::context::reovim_autocmd_restore(&raw mut aco);
                     }
                     following = *super::ranges::first_buffer();
                 }

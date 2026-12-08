@@ -1,6 +1,6 @@
 //! Line movement, Ex insertion and character display controllers.
 use super::{
-    ex_cmds_retired::append_indent,
+    ex_cmds_retired::append_indent_ptr,
     lines::Getter,
     operations::cursor,
     ranges::{Exarg, lines, read},
@@ -256,7 +256,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             && *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6) != 0
             && line > 0
         {
-            *append_indent.get() = get_indent_lnum(line);
+            *append_indent_ptr() = get_indent_lnum(line);
         }
         if (*e).cmdidx != IDS[6] {
             line -= 1;
@@ -276,9 +276,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 .get()
                 .cast::<bool>()) = false;
             if *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6) != 0 {
-                if *append_indent.get() >= 0 {
-                    indent = *append_indent.get();
-                    *append_indent.get() = -1;
+                if *append_indent_ptr() >= 0 {
+                    indent = *append_indent_ptr();
+                    *append_indent_ptr() = -1;
                 } else if line > 0 {
                     indent = get_indent_lnum(line);
                 }

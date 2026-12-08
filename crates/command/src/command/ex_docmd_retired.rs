@@ -29,10 +29,10 @@ pub(super) use crate::{
     value::{List, Value, expression::evaluator::parser::ScriptContext, mbyte::Position},
 };
 use core::{
+    cell::{Cell, UnsafeCell},
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::SyncCell;
 
 /// `OptVal` holding a `String` (`CSTR_AS_OPTVAL`).
 #[repr(C)]
@@ -118,25 +118,228 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
 
 pub(super) use crate::ex_cmds_table::{CMDIDXS1, CMDIDXS2, CMDNAMES, COMMAND_COUNT};
 
-// File-scope statics of the retired `ex_docmd.c`.
-pub(super) static quitmore: SyncCell<i32> = SyncCell::new(0);
-pub(super) static ex_pressedreturn: SyncCell<bool> = SyncCell::new(false);
-pub(super) static cmdline_call_depth: SyncCell<i32> = SyncCell::new(0);
-pub(super) static dollar_command: SyncCell<[u8; 2]> = SyncCell::new([b'$', 0]);
-pub(super) static ex_error_buf: SyncCell<[u8; MSG_BUF_LEN]> = SyncCell::new([0; MSG_BUF_LEN]);
-static exmode_plus: SyncCell<[u8; 2]> = SyncCell::new([b'+', 0]);
-static ffu_cb: SyncCell<Callback> = SyncCell::new(Callback {
-    data: ptr::null_mut(),
-    kind: 0,
-});
-static filetype_detect: SyncCell<i32> = SyncCell::new(-1); // kNone
-static filetype_plugin: SyncCell<i32> = SyncCell::new(-1); // kNone
-static filetype_indent: SyncCell<i32> = SyncCell::new(-1); // kNone
-static prev_dir: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static reovim_commandline_recursive: SyncCell<i32> = SyncCell::new(0);
+// Thread-local runtime state of the retired `ex_docmd.c`.
+struct ExDocmdRuntimeState {
+    quitmore: Cell<i32>,
+    ex_pressedreturn: Cell<bool>,
+    cmdline_call_depth: Cell<i32>,
+    dollar_command: UnsafeCell<[u8; 2]>,
+    ex_error_buf: UnsafeCell<[u8; MSG_BUF_LEN]>,
+    exmode_plus: UnsafeCell<[u8; 2]>,
+    ffu_cb: Cell<Callback>,
+    filetype_detect: Cell<i32>,
+    filetype_plugin: Cell<i32>,
+    filetype_indent: Cell<i32>,
+    prev_dir: Cell<*mut u8>,
+    commandline_recursive: Cell<i32>,
+    #[cfg(windows)]
+    filename_nobslash: Cell<*mut u8>,
+}
+
+impl ExDocmdRuntimeState {
+    const fn new() -> Self {
+        Self {
+            quitmore: Cell::new(0),
+            ex_pressedreturn: Cell::new(false),
+            cmdline_call_depth: Cell::new(0),
+            dollar_command: UnsafeCell::new([b'$', 0]),
+            ex_error_buf: UnsafeCell::new([0; MSG_BUF_LEN]),
+            exmode_plus: UnsafeCell::new([b'+', 0]),
+            ffu_cb: Cell::new(Callback {
+                data: ptr::null_mut(),
+                kind: 0,
+            }),
+            filetype_detect: Cell::new(-1), // kNone
+            filetype_plugin: Cell::new(-1), // kNone
+            filetype_indent: Cell::new(-1), // kNone
+            prev_dir: Cell::new(ptr::null_mut()),
+            commandline_recursive: Cell::new(0),
+            #[cfg(windows)]
+            filename_nobslash: Cell::new(c" \t\"|".as_ptr().cast::<u8>().cast_mut()),
+        }
+    }
+}
+
+std::thread_local! {
+    static EX_DOCMD_STATE: ExDocmdRuntimeState = const { ExDocmdRuntimeState::new() };
+}
+
+#[inline]
+pub(super) fn quitmore_ptr() -> *mut i32 {
+    EX_DOCMD_STATE.with(|s| s.quitmore.as_ptr())
+}
+
+#[inline]
+pub(super) fn ex_pressedreturn_ptr() -> *mut bool {
+    EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.as_ptr())
+}
+
+#[inline]
+pub(super) fn cmdline_call_depth_ptr() -> *mut i32 {
+    EX_DOCMD_STATE.with(|s| s.cmdline_call_depth.as_ptr())
+}
+
+#[inline]
+pub(super) fn dollar_command_ptr() -> *mut u8 {
+    EX_DOCMD_STATE.with(|s| s.dollar_command.get().cast())
+}
+
+#[inline]
+pub(super) fn ex_error_buf_ptr() -> *mut u8 {
+    EX_DOCMD_STATE.with(|s| s.ex_error_buf.get().cast())
+}
+
+#[inline]
+fn exmode_plus_ptr() -> *mut u8 {
+    EX_DOCMD_STATE.with(|s| s.exmode_plus.get().cast())
+}
+
+#[inline]
+fn ffu_cb_ptr() -> *mut Callback {
+    EX_DOCMD_STATE.with(|s| s.ffu_cb.as_ptr())
+}
+
+#[inline]
+fn filetype_detect_ptr() -> *mut i32 {
+    EX_DOCMD_STATE.with(|s| s.filetype_detect.as_ptr())
+}
+
+#[inline]
+fn filetype_plugin_ptr() -> *mut i32 {
+    EX_DOCMD_STATE.with(|s| s.filetype_plugin.as_ptr())
+}
+
+#[inline]
+fn filetype_indent_ptr() -> *mut i32 {
+    EX_DOCMD_STATE.with(|s| s.filetype_indent.as_ptr())
+}
+
+#[inline]
+fn prev_dir_ptr() -> *mut *mut u8 {
+    EX_DOCMD_STATE.with(|s| s.prev_dir.as_ptr())
+}
+
+#[inline]
+fn commandline_recursive_ptr() -> *mut i32 {
+    EX_DOCMD_STATE.with(|s| s.commandline_recursive.as_ptr())
+}
+
 #[cfg(windows)]
-static reovim_filename_nobslash: SyncCell<*mut u8> =
-    SyncCell::new(c" \t\"|".as_ptr().cast::<u8>().cast_mut());
+#[inline]
+fn filename_nobslash_ptr() -> *const *mut u8 {
+    EX_DOCMD_STATE.with(|s| s.filename_nobslash.as_ptr().cast_const())
+}
+
+#[inline]
+pub(super) const fn empty_exarg() -> Exarg {
+    Exarg {
+        arg: ptr::null_mut(),
+        args: ptr::null_mut(),
+        arglens: ptr::null_mut(),
+        argc: 0,
+        nextcmd: ptr::null_mut(),
+        cmd: ptr::null_mut(),
+        cmdlinep: ptr::null_mut(),
+        cmdline_tofree: ptr::null_mut(),
+        cmdidx: 0,
+        argt: 0,
+        skip: 0,
+        forceit: 0,
+        addr_count: 0,
+        line1: 0,
+        line2: 0,
+        addr_type: 0,
+        flags: 0,
+        do_ecmd_cmd: ptr::null_mut(),
+        do_ecmd_lnum: 0,
+        append: 0,
+        usefilter: 0,
+        amount: 0,
+        regname: 0,
+        force_bin: 0,
+        read_edit: 0,
+        mkdir_p: 0,
+        force_ff: 0,
+        force_enc: 0,
+        bad_char: 0,
+        useridx: 0,
+        errmsg: ptr::null_mut(),
+        ea_getline: ptr::null(),
+        cookie: ptr::null_mut(),
+        cstack: ptr::null_mut(),
+    }
+}
+
+#[inline]
+pub(super) const fn empty_value() -> Value {
+    Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { number: 0 },
+    }
+}
+
+#[inline]
+pub(super) const fn empty_match() -> crate::regex::Match {
+    crate::regex::Match {
+        prog: ptr::null_mut(),
+        start: [ptr::null_mut(); 10],
+        end: [ptr::null_mut(); 10],
+        col: 0,
+        ic: false,
+    }
+}
+
+#[inline]
+pub(super) const fn empty_multi_match() -> crate::regex::MultiMatch {
+    const ZERO_POS: crate::regex::Pos = crate::regex::Pos { line: 0, col: 0 };
+    crate::regex::MultiMatch {
+        prog: ptr::null_mut(),
+        start: [ZERO_POS; 10],
+        end: [ZERO_POS; 10],
+        col: 0,
+        ic: 0,
+        maxcol: 0,
+    }
+}
+
+#[inline]
+pub(super) const fn empty_native_modifiers() -> NativeModifiers {
+    NativeModifiers {
+        flags: 0,
+        split: 0,
+        tab: 0,
+        filter_pattern: ptr::null_mut(),
+        filter_match: core::mem::MaybeUninit::new(empty_match()),
+        filter_force: false,
+        verbose: 0,
+        saved_eventignore: ptr::null_mut(),
+        sandbox: 0,
+        saved_verbose: 0,
+        saved_silent: 0,
+        saved_scroll: 0,
+        error_silent: 0,
+    }
+}
+
+#[inline]
+pub(super) const fn empty_autocmd_save() -> crate::value::abi_types::AutoCommandSave {
+    crate::value::abi_types::AutoCommandSave {
+        window_index: 0,
+        window_handle: 0,
+        new_window: 0,
+        previous_window: 0,
+        buffer: crate::value::abi_types::BufferReference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        },
+        tab_dir: ptr::null_mut(),
+        global_dir: ptr::null_mut(),
+        visual: false,
+        prompt: 0,
+    }
+}
 
 pub(super) static cmdmods: SyncModifiers<24> = SyncModifiers([
     Modifier {
@@ -1254,15 +1457,15 @@ pub(crate) mod setting_native {
     }
     #[inline(always)]
     pub(crate) fn detect() -> *mut i32 {
-        filetype_detect.get()
+        filetype_detect_ptr()
     }
     #[inline(always)]
     pub(crate) fn plugin() -> *mut i32 {
-        filetype_plugin.get()
+        filetype_plugin_ptr()
     }
     #[inline(always)]
     pub(crate) fn indent() -> *mut i32 {
-        filetype_indent.get()
+        filetype_indent_ptr()
     }
     #[inline(always)]
     pub(crate) fn files() -> *const *mut u8 {
@@ -1361,7 +1564,7 @@ pub(crate) mod directory_native {
     }
     pub(crate) const CAPACITY: usize = MAXPATHL;
     pub(crate) fn previous() -> *mut *mut u8 {
-        prev_dir.get()
+        prev_dir_ptr()
     }
     pub(crate) fn global() -> *mut *mut u8 {
         crate::startup::globals_retired::globaldir
@@ -1428,7 +1631,7 @@ pub mod filename_native {
         reovim_filename_ids[i]
     }
     pub(crate) fn dollar_command() -> *mut u8 {
-        super::dollar_command.get().cast()
+        super::dollar_command_ptr()
     }
     pub(crate) fn io() -> *mut u8 {
         crate::startup::globals_retired::IObuff.get().cast::<u8>()
@@ -1440,7 +1643,7 @@ pub mod filename_native {
     pub(crate) const PATH_SIZE: usize = MAXPATHL;
     #[cfg(windows)]
     pub(crate) fn escape_chars() -> *const *mut u8 {
-        reovim_filename_nobslash.get().cast_const()
+        filename_nobslash_ptr()
     }
     #[cfg(not(windows))]
     pub(crate) fn escape_chars() -> *const *mut u8 {
@@ -1490,7 +1693,7 @@ pub mod filename_native {
             .cast::<*mut u8>()
     }
     pub(crate) fn find_callback() -> *mut ValueCallback {
-        ffu_cb.get().cast()
+        ffu_cb_ptr().cast()
     }
     pub(crate) fn autocmd_name() -> *const *mut u8 {
         crate::startup::globals_retired::autocmd_fname
@@ -1837,7 +2040,7 @@ pub mod dispatch_native {
     }
     #[inline]
     pub(crate) fn exmode_plus() -> *mut u8 {
-        super::exmode_plus.get().cast()
+        super::exmode_plus_ptr()
     }
     pub(crate) use super::cmdpreview_get_bufnr as preview_buffer;
     pub(crate) use super::curbuf_locked as buffer_locked;
@@ -1854,7 +2057,7 @@ pub(crate) mod parser_native {
     }
     pub(crate) const SKIP_COUNT: usize = CMD_SIZE as usize;
     pub(crate) fn pressed_return() -> *mut bool {
-        ex_pressedreturn.get()
+        ex_pressedreturn_ptr()
     }
     pub(crate) fn ex_getter() -> *const c_void {
         getexline as *const c_void
@@ -1880,7 +2083,7 @@ pub(crate) mod editing_native {
     }
     #[inline]
     pub(crate) fn pressed_return() -> *mut bool {
-        ex_pressedreturn.get()
+        ex_pressedreturn_ptr()
     }
     #[inline]
     pub(crate) fn message_row() -> *mut i32 {
@@ -1926,7 +2129,7 @@ pub(crate) mod commandline_native {
     }
     #[inline]
     pub(crate) fn recursive() -> *mut i32 {
-        reovim_commandline_recursive.get()
+        commandline_recursive_ptr()
     }
     #[inline]
     pub(crate) fn interrupted() -> *mut bool {

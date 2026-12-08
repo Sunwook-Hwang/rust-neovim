@@ -654,7 +654,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
 /// Fresh exarg and split-view callback retain Native tab-new initialization.
 pub unsafe extern "C-unwind" fn reovim_ex_new_tab() {
     unsafe {
-        let mut e: Exarg = core::mem::zeroed();
+        let mut e = super::ex_docmd_retired::empty_exarg();
         e.cmdidx = id(18);
         e.cmd = c"tabn".as_ptr().cast_mut().cast();
         e.arg = c"".as_ptr().cast_mut().cast();

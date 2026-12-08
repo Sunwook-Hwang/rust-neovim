@@ -41,7 +41,7 @@ fn cpoptions() -> *const *mut u8 {
 const ALTERNATE_READ: u8 = 97;
 #[inline(always)]
 fn pressed_return() -> *mut bool {
-    super::ex_docmd_retired::ex_pressedreturn.get()
+    super::ex_docmd_retired::ex_pressedreturn_ptr()
 }
 use super::ranges::cur_buffer as buffer;
 use crate::command::ex_cmds_retired::retired_check_fname as check_name;

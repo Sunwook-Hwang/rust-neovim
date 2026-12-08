@@ -16,7 +16,7 @@ use crate::{
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
     value::abi_types::SavedTypeahead,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, ptr};
 
 /// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
 /// continuation byte equal to `special` (`K_SPECIAL`), inserts `[esc1, esc2]` after it.
@@ -84,6 +84,54 @@ pub struct SavedState {
     pub register: i32,
     pub pending_register: bool,
     pub typeahead: SavedTypeahead,
+}
+
+impl Default for SavedState {
+    fn default() -> Self {
+        let empty_input_buf = || crate::value::abi_types::InputBuffer {
+            first: crate::value::abi_types::InputBlock {
+                next: ptr::null_mut(),
+                length: 0,
+                string: [0],
+            },
+            current: ptr::null_mut(),
+            index: 0,
+            space: 0,
+            create_block: false,
+        };
+        Self {
+            scroll: 0,
+            restart: 0,
+            did_out: false,
+            state: 0,
+            finish: false,
+            count: 0,
+            register: 0,
+            pending_register: false,
+            typeahead: SavedTypeahead {
+                type_buffer: crate::value::abi_types::TypeBuffer {
+                    bytes: ptr::null_mut(),
+                    noremap: ptr::null_mut(),
+                    capacity: 0,
+                    offset: 0,
+                    length: 0,
+                    mapped: 0,
+                    silent: 0,
+                    no_abbreviation: 0,
+                    changed: 0,
+                },
+                valid: false,
+                old_character: 0,
+                old_modifiers: 0,
+                read_one: empty_input_buf(),
+                read_two: empty_input_buf(),
+                input: crate::options::OptionString {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+            },
+        }
+    }
 }
 #[repr(C)]
 pub struct DebugState {
@@ -246,7 +294,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
 /// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
 pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
     unsafe {
-        let mut op = mem::MaybeUninit::<Operator>::zeroed();
+        let mut op = Operator::default();
         *native::finish() = false;
         loop {
             let available = !super::ex_docmd_retired::stuff_empty()
@@ -260,7 +308,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
                 break;
             }
             super::ex_docmd_retired::update_topline_cursor();
-            super::ex_docmd_retired::normal_cmd(op.as_mut_ptr(), true);
+            super::ex_docmd_retired::normal_cmd(&raw mut op, true);
         }
     }
 }
@@ -305,8 +353,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
                 utfc_ptr2len(tail.as_ptr()) as usize
             });
         reovim_base::editor_globals::add_ex_normal_busy(1);
-        let mut saved = mem::MaybeUninit::<SavedState>::uninit();
-        if reovim_save_current_state(saved.as_mut_ptr()) {
+        let mut saved = SavedState::default();
+        if reovim_save_current_state(&raw mut saved) {
             loop {
                 if (*e).addr_count != 0 {
                     (*cursor()).line = (*e).line1;
@@ -326,7 +374,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
             }
         }
         super::ex_docmd_retired::update_topline_cursor();
-        reovim_restore_current_state(saved.as_mut_ptr());
+        reovim_restore_current_state(&raw mut saved);
         reovim_base::editor_globals::add_ex_normal_busy(-1);
         super::ex_docmd_retired::setmouse();
         super::ex_docmd_retired::ui_cursor_shape();

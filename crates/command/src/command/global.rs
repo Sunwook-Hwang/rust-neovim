@@ -107,24 +107,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             len = string_len(pat);
         }
         let mut used = ptr::null_mut();
-        let mut regex = mem::MaybeUninit::<MultiMatch>::uninit();
-        if search_regcomp(
-            pat,
-            len,
-            &mut used,
-            IDS[3],
-            which,
-            IDS[4],
-            regex.as_mut_ptr(),
-        ) == 0
-        {
+        let mut regex = super::ex_docmd_retired::empty_multi_match();
+        if search_regcomp(pat, len, &mut used, IDS[3], which, IDS[4], &raw mut regex) == 0 {
             global_error(3);
             return;
         }
         if reovim_base::editor_globals::global_busy() != 0 {
             let line = (*cursor()).line;
             let matched = crate::regex::reovim_vim_regexec_multi(
-                regex.as_mut_ptr(),
+                &raw mut regex,
                 *super::ranges::window(),
                 *super::ranges::buffer(),
                 line,
@@ -138,16 +129,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
         } else {
             let mut count = 0;
             let mut line = (*e).line1;
-            let regex_ref = &*regex.as_ptr();
-            let simple_pat = if !used.is_null()
-                && !regex_ref.prog.is_null()
-                && re_multiline(regex_ref.prog.cast()) == 0
-            {
-                let used_bytes = core::ffi::CStr::from_ptr(used.cast()).to_bytes();
-                parse_simple_pattern(used_bytes, regex_ref.ic != 0)
-            } else {
-                None
-            };
+            let simple_pat =
+                if !used.is_null() && !regex.prog.is_null() && re_multiline(regex.prog.cast()) == 0
+                {
+                    let used_bytes = core::ffi::CStr::from_ptr(used.cast()).to_bytes();
+                    parse_simple_pattern(used_bytes, regex.ic != 0)
+                } else {
+                    None
+                };
             let mut ran_fast = false;
             if let Some(sp) = simple_pat {
                 let buf = *super::ranges::buffer();
@@ -165,7 +154,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
                         for hit in hits {
                             if hit.needs_combining_verify {
                                 let matched = crate::regex::reovim_vim_regexec_multi(
-                                    regex.as_mut_ptr(),
+                                    &raw mut regex,
                                     *super::ranges::window(),
                                     buf,
                                     hit.lnum,
@@ -206,7 +195,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
                 while line <= (*e).line2 && !*super::ex_cmds_retired::printing_native::interrupted()
                 {
                     let matched = crate::regex::reovim_vim_regexec_multi(
-                        regex.as_mut_ptr(),
+                        &raw mut regex,
                         *super::ranges::window(),
                         *super::ranges::buffer(),
                         line,
@@ -214,7 +203,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
                         ptr::null_mut(),
                         ptr::null_mut(),
                     );
-                    if ptr::addr_of!((*regex.as_ptr()).prog).read().is_null() {
+                    if regex.prog.is_null() {
                         break;
                     }
                     if (kind == b'g' && matched != 0) || (kind == b'v' && matched == 0) {
@@ -234,7 +223,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             }
             crate::storage::memline::reovim_ml_clear_marked();
         }
-        vim_regfree(ptr::addr_of!((*regex.as_ptr()).prog).read().cast());
+        vim_regfree(regex.prog.cast());
     }
 }
 

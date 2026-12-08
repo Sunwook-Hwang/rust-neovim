@@ -15,7 +15,7 @@ use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
 use crate::garray::string_len;
 use core::{
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, align_of, size_of},
+    mem::{align_of, size_of},
     ptr,
 };
 
@@ -169,9 +169,10 @@ pub(super) unsafe fn help_expand_directory(
     flags: i32,
     mode: i32,
 ) -> *mut u8 {
-    let mut xp = MaybeUninit::<Expand>::uninit();
+    let mut xp = Expand([0; EXPAND_SIZE]);
+    // SAFETY: `xp` provides aligned `expand_T` scratch storage on the editor main thread.
     unsafe {
-        let xp = xp.as_mut_ptr().cast::<c_void>();
+        let xp = (&raw mut xp).cast::<c_void>();
         ExpandInit(xp);
         *xp.cast::<u8>().add(XP_CONTEXT).cast::<i32>() = context;
         ExpandOne(xp, arg, ptr::null_mut(), flags, mode)

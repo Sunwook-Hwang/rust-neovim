@@ -15,7 +15,7 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn dollar() -> *mut u8 {
-    super::ex_docmd_retired::dollar_command.get().cast()
+    super::ex_docmd_retired::dollar_command_ptr()
 }
 unsafe fn arg(e: *mut c_void) -> *mut u8 {
     unsafe { *super::slot_at(e, self::offsets(), 0) }

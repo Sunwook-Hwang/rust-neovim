@@ -884,38 +884,35 @@ pub unsafe extern "C" fn reovim_find_callback() -> *mut Callback {
 pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete: i32) -> *mut List {
     unsafe {
         let saved = *native::context();
-        let mut args = mem::MaybeUninit::<[Value; 3]>::uninit();
-        let a = args.as_mut_ptr().cast::<Value>();
-        // Only active Native typval fields are initialized; UNKNOWN terminates the argument vector.
-        ptr::addr_of_mut!((*a).kind).write(2);
-        ptr::addr_of_mut!((*a).data.string).write(pattern);
-        ptr::addr_of_mut!((*a.add(1)).kind).write(7);
-        ptr::addr_of_mut!((*a.add(1)).data.small).write(complete);
-        ptr::addr_of_mut!((*a.add(2)).kind).write(0);
+        let mut args = [super::ex_docmd_retired::empty_value(); 3];
+        args[0].kind = 2;
+        args[0].data.string = pattern;
+        args[1].kind = 7;
+        args[1].data.small = complete;
+        args[2].kind = 0;
         *native::textlock() += 1;
         let context = super::ex_docmd_retired::get_option_sctx(id(35));
         if !context.is_null() {
             *native::context() = *context.cast();
         }
         let cb = reovim_find_callback();
-        let mut result = mem::MaybeUninit::<Value>::uninit();
-        let status = native::callback_call(cb, 2, a, result.as_mut_ptr());
+        let mut result = super::ex_docmd_retired::empty_value();
+        let status = native::callback_call(cb, 2, args.as_mut_ptr(), &raw mut result);
         *native::context() = saved;
         *native::textlock() -= 1;
         let mut list = ptr::null_mut();
         if status {
-            let result = result.as_mut_ptr();
-            if (*result).kind == 4 {
+            if result.kind == 4 {
                 list = reovim_tv_list_copy(
                     ptr::null(),
-                    (*result).data.list,
+                    result.data.list,
                     false,
                     super::ex_docmd_retired::get_copyID(),
                 );
             } else {
                 emsg(filename_error_text(12));
             }
-            super::ex_docmd_retired::tv_clear(result.cast());
+            super::ex_docmd_retired::tv_clear((&raw mut result).cast());
         }
         list
     }

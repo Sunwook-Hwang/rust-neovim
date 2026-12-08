@@ -23,7 +23,7 @@ use crate::{
     garray::string_len,
     text::reovim_text_skipwhite,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 fn error_text(kind: i32) -> *const u8 {
     match kind {
         0 => c"E464: Ambiguous use of user-defined command"
@@ -75,7 +75,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
     unsafe {
         let saved_register = reovim_base::editor_globals::reg_executing();
         let saved_pending = reovim_base::editor_globals::pending_end_reg_executing();
-        let mut e: Exarg = core::mem::zeroed();
+        let mut e = super::ex_docmd_retired::empty_exarg();
         e.line1 = 1;
         e.line2 = 1;
         reovim_base::editor_globals::add_ex_nesting_level(1);
@@ -90,8 +90,8 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         {
             *super::lifecycle::quit_more() -= 1;
         }
-        let mut saved_mods = MaybeUninit::<NativeModifiers>::uninit();
-        ptr::copy_nonoverlapping(dispatch_native::modifiers(), saved_mods.as_mut_ptr(), 1);
+        let mut saved_mods = super::ex_docmd_retired::empty_native_modifiers();
+        ptr::copy_nonoverlapping(dispatch_native::modifiers(), &raw mut saved_mods, 1);
         let mut error: *const u8 = ptr::null();
         'command: {
             if **cmdline == b'#' && *(*cmdline).add(1) == b'!' {
@@ -432,7 +432,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             },
         );
         reovim_undo_cmdmod(dispatch_native::modifiers());
-        ptr::copy_nonoverlapping(saved_mods.as_ptr(), dispatch_native::modifiers(), 1);
+        ptr::copy_nonoverlapping(&raw const saved_mods, dispatch_native::modifiers(), 1);
         reovim_base::editor_globals::set_reg_executing(saved_register);
         reovim_base::editor_globals::set_pending_end_reg_executing(saved_pending);
         if !e.nextcmd.is_null() && *e.nextcmd == 0 {

@@ -243,8 +243,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
             return result;
         }
         let mut error = ptr::null();
-        let mut saved = mem::MaybeUninit::<NativeModifiers>::uninit();
-        ptr::copy_nonoverlapping(native::modifiers(), saved.as_mut_ptr(), 1);
+        let mut saved = super::ex_docmd_retired::empty_native_modifiers();
+        ptr::copy_nonoverlapping(native::modifiers(), &raw mut saved, 1);
         ptr::copy_nonoverlapping(info.cast::<NativeModifiers>(), native::modifiers(), 1);
         reovim_apply_cmdmod(native::modifiers());
         let mut stack = ConditionalStack::default();
@@ -313,7 +313,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
             crate::message::emsg(error);
         }
         reovim_undo_cmdmod(native::modifiers());
-        ptr::copy_nonoverlapping(saved.as_ptr(), native::modifiers(), 1);
+        ptr::copy_nonoverlapping(&raw const saved, native::modifiers(), 1);
         reovim_do_cmdline_end();
         result
     }
