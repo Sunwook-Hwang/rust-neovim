@@ -626,6 +626,15 @@ pub struct ListItem {
     pub prev: *mut ListItem,
     pub value: Value,
 }
+impl Default for ListItem {
+    fn default() -> Self {
+        Self {
+            next: ptr::null_mut(),
+            prev: ptr::null_mut(),
+            value: Value::unknown(),
+        }
+    }
+}
 #[repr(C)]
 pub struct Watch {
     pub item: *mut ListItem,
@@ -647,10 +656,37 @@ pub struct List {
     pub lock: i32,
     pub lua_ref: i32,
 }
+impl Default for List {
+    fn default() -> Self {
+        Self {
+            first: ptr::null_mut(),
+            last: ptr::null_mut(),
+            watch: ptr::null_mut(),
+            idx_item: ptr::null_mut(),
+            copy_list: ptr::null_mut(),
+            used_next: ptr::null_mut(),
+            used_prev: ptr::null_mut(),
+            refs: 0,
+            len: 0,
+            idx: 0,
+            copy_id: 0,
+            lock: 0,
+            lua_ref: 0,
+        }
+    }
+}
 #[repr(C)]
 pub struct StaticList10 {
     pub list: List,
     pub items: [ListItem; 10],
+}
+impl Default for StaticList10 {
+    fn default() -> Self {
+        Self {
+            list: List::default(),
+            items: core::array::from_fn(|_| ListItem::default()),
+        }
+    }
 }
 #[repr(C)]
 pub struct Queue {
@@ -780,12 +816,7 @@ unsafe fn item_alloc() -> *mut ListItem {
 #[inline]
 pub unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
     // SAFETY: readable source of n bytes, disjoint new allocation with a terminator.
-    unsafe {
-        let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(s, p, n);
-        *p.add(n) = 0;
-        p
-    }
+    unsafe { crate::allocation::reovim_xmemdupz(s.cast(), n).cast() }
 }
 
 fn clear_scalar_ref(tv: &mut Value) -> bool {
@@ -827,7 +858,7 @@ unsafe fn clone_new(from: *const Value, to: *mut Value) {
     // SAFETY: destination is a new unlinked node, disjoint from source and all callbacks.
     unsafe {
         if matches!((*from).kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-            ptr::copy_nonoverlapping(from, to, 1);
+            *to = *from;
             (*to).lock = 0;
         } else {
             value_copy(from, to);
@@ -872,19 +903,30 @@ kernel!(list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List, {
 });
 kernel!(list_static, reovim_tv_list_init_static, (l: *mut List) -> (), {
     // SAFETY: static list storage is exclusively initialized without freeing it.
-    unsafe { ptr::write_bytes(l, 0, 1); (*l).refs = host::no_free_count(); }
+    unsafe {
+        *l = List {
+            refs: host::no_free_count(),
+            ..List::default()
+        };
+    }
 });
 kernel!(list_static10, reovim_tv_list_init_static10, (s: *mut StaticList10) -> (), {
     // SAFETY: all links point inside the fixed ten-item host object.
     unsafe {
-        ptr::write_bytes(s, 0, 1);
-        let l = ptr::addr_of_mut!((*s).list);
-        let items = ptr::addr_of_mut!((*s).items).cast::<ListItem>();
-        (*l).first = items; (*l).last = items.add(9); (*l).len = 10;
-        (*l).refs = host::no_free_count(); (*l).lock = 2;
-        for i in 0..10 {
-            (*items.add(i)).prev = if i == 0 { ptr::null_mut() } else { items.add(i - 1) };
-            (*items.add(i)).next = if i == 9 { ptr::null_mut() } else { items.add(i + 1) };
+        *s = StaticList10::default();
+        let items = &mut (*s).items;
+        let mut ptrs = [ptr::null_mut(); 10];
+        for (slot, item) in ptrs.iter_mut().zip(items.iter_mut()) {
+            *slot = ptr::from_mut(item);
+        }
+        (*s).list.first = ptrs[0];
+        (*s).list.last = ptrs[9];
+        (*s).list.len = 10;
+        (*s).list.refs = host::no_free_count();
+        (*s).list.lock = 2;
+        for (i, item) in items.iter_mut().enumerate() {
+            item.prev = if i == 0 { ptr::null_mut() } else { ptrs[i - 1] };
+            item.next = if i == 9 { ptr::null_mut() } else { ptrs[i + 1] };
         }
     }
 });
@@ -1096,8 +1138,9 @@ kernel_abi!(list_reverse, reovim_tv_list_reverse, (l: *mut List) -> (), {// SAFE
 kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), {
     // SAFETY: raw union copying preserves padding/uninitialized inactive bytes and permits self-copy.
     unsafe {
-        (*to).kind = (*from).kind; (*to).lock = 0;
-        ptr::copy(ptr::addr_of!((*from).data), ptr::addr_of_mut!((*to).data), 1);
+        (*to).kind = (*from).kind;
+        (*to).lock = 0;
+        (*to).data = (*from).data;
         match (*from).kind {
             NUMBER | FLOAT | BOOL | SPECIAL => {}
             STRING | FUNC => {
@@ -1172,7 +1215,7 @@ kernel!(value_number, reovim_tv_get_number_chk, (tv: *const Value, error: *mut b
     // SAFETY: only the active union member is read; successful reads leave error untouched.
     unsafe {
         match (*tv).kind {
-            FUNC | PARTIAL | LIST | DICT | BLOB | FLOAT => { (crate::value::typval_retired::reovim_value_message)(*host::num_errors().add((*tv).kind as usize)); }
+            FUNC | PARTIAL | LIST | DICT | BLOB | FLOAT => { (crate::value::typval_retired::reovim_value_message)(host::num_error_for((*tv).kind)); }
             NUMBER => return (*tv).data.number,
             STRING => {
                 let mut n = 0;
@@ -1258,6 +1301,18 @@ pub unsafe fn write_number(buf: *mut u8, number: i64) {
     let dst = unsafe { core::slice::from_raw_parts_mut(buf, 22) };
     let _ = format_i64_into(dst, number);
 }
+/// Pure Safe Rust name lookup for Vimscript `BOOL` (`v:false`/`v:true`) and `SPECIAL` (`v:null`),
+/// returning the NUL-terminated static byte slice.
+#[inline]
+pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
+    match (kind, val) {
+        (BOOL, 0) => Some(b"v:false\0"),
+        (BOOL, 1) => Some(b"v:true\0"),
+        (SPECIAL, 0) => Some(b"v:null\0"),
+        _ => None,
+    }
+}
+
 kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8, {
     // SAFETY: output has NUMBUFLEN bytes; tables and tagged values are borrowed from C.
     unsafe {
@@ -1266,12 +1321,13 @@ kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut
             FLOAT => { (crate::value::typval_retired::reovim_value_format_float)(buf, (*tv).data.float); buf }
             STRING => { if (*tv).data.string.is_null() { host::empty() } else { (*tv).data.string } }
             BOOL | SPECIAL => {
-                let table = if (*tv).kind == BOOL { host::bool_names() } else { host::special_names() };
-                let s = *table.add((*tv).data.small as usize);
-                ptr::copy_nonoverlapping(s, buf, garray::string_len(s) + 1); buf
+                if let Some(name) = bool_or_special_name((*tv).kind, (*tv).data.small) {
+                    core::slice::from_raw_parts_mut(buf, name.len()).copy_from_slice(name);
+                }
+                buf
             }
             PARTIAL | FUNC | LIST | DICT | BLOB | UNKNOWN => {
-                (crate::value::typval_retired::reovim_value_message)(*host::str_errors().add((*tv).kind as usize)); ptr::null()
+                (crate::value::typval_retired::reovim_value_message)(host::str_error_for((*tv).kind)); ptr::null()
             }
             _ => ptr::null(),
         }
@@ -1576,15 +1632,18 @@ pub unsafe fn each_dict(d: *const Dict, mut f: impl FnMut(*mut HashItem, *mut Di
             return;
         }
         let mut todo = (*d).table.used;
-        let mut slot = (*d).table.array;
-        while todo > 0 {
+        let array = (*d).table.array;
+        let cap = (*d).table.mask + 1;
+        let mut idx = 0usize;
+        while todo > 0 && idx < cap {
+            let slot = ptr::from_mut(&mut core::slice::from_raw_parts_mut(array, cap)[idx]);
             if !(*slot).key.is_null() && (*slot).key != host::removed() {
                 todo -= 1;
                 if !f(slot, dict_slot_item(slot)) {
                     break;
                 }
             }
-            slot = slot.add(1);
+            idx += 1;
         }
     }
 }
@@ -1594,7 +1653,11 @@ kernel!(dict_item_alloc, reovim_tv_dict_item_alloc_len, (key: *const u8, len: us
         let size = size_of::<DictItem>().max(offset_of!(DictItem, key) + len + 1);
         let di = crate::allocation::xmalloc(size).cast::<DictItem>();
         let dst = ptr::addr_of_mut!((*di).key).cast::<u8>();
-        ptr::copy_nonoverlapping(key, dst, len); *dst.add(len) = 0;
+        let key_buf = core::slice::from_raw_parts_mut(dst, len + 1);
+        if len > 0 {
+            key_buf[..len].copy_from_slice(core::slice::from_raw_parts(key, len));
+        }
+        key_buf[len] = 0;
         (*di).flags = 16; (*di).value.lock = 0; (*di).value.kind = UNKNOWN;
         di
     }
@@ -1794,11 +1857,7 @@ unsafe fn dict_add_owned(d: *mut Dict, key: *const u8, len: usize, value: Value)
     unsafe {
         let item = dict_item_alloc(key, len);
         (*item).value.kind = value.kind;
-        ptr::copy_nonoverlapping(
-            ptr::addr_of!(value.data),
-            ptr::addr_of_mut!((*item).value.data),
-            1,
-        );
+        (*item).value.data = value.data;
         match value.kind {
             LIST => {
                 let l = value.data.list;
@@ -1853,8 +1912,11 @@ kernel!(dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const
     // SAFETY: xstrndup clamps to the first NUL; NULL value remains NULL.
     unsafe {
         let string = if s.is_null() { ptr::null_mut() } else {
-            let n = if len < 0 { garray::string_len(s) } else {
-                let mut n = 0; while n < len as usize && *s.add(n) != 0 { n += 1; } n
+            let n = if len < 0 {
+                garray::string_len(s)
+            } else {
+                let bytes = core::slice::from_raw_parts(s, len as usize);
+                bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
             };
             duplicate(s, n)
         };
@@ -1927,17 +1989,9 @@ kernel_abi!(blob_equal, reovim_tv_blob_equal, (b1: *const Blob, b2: *const Blob)
         let len1 = blob_len(b1); let len2 = blob_len(b2);
         if (len1 == 0 && len2 == 0) || b1 == b2 { return true; }
         if len1 != len2 { return false; }
-        if len1 >= 32 {
-            let a = (*b1).array.data;
-            let b = (*b2).array.data;
-            // Preserve the cheap first-byte mismatch; immutable slices expose
-            // bulk comparison without allocating or retaining host pointers.
-            if *a != *b { return false; }
-            return core::slice::from_raw_parts(a, len1 as usize)
-                == core::slice::from_raw_parts(b, len1 as usize);
-        }
-        for i in 0..len1 as usize { if *(*b1).array.data.add(i) != *(*b2).array.data.add(i) { return false; } }
-        true
+        let a = core::slice::from_raw_parts((*b1).array.data, len1 as usize);
+        let b = core::slice::from_raw_parts((*b2).array.data, len2 as usize);
+        a == b
     }
 });
 kernel!(blob_alloc_ret, reovim_tv_blob_alloc_ret, (tv: *mut Value) -> *mut Blob, {
@@ -1952,8 +2006,11 @@ kernel!(blob_copy, reovim_tv_blob_copy, (from: *const Blob, tv: *mut Value) -> (
         else {
             let b = blob_alloc_ret(tv); let len = (*from).array.len;
             if len > 0 {
-                (*b).array.data = crate::allocation::xmalloc(len as usize).cast();
-                ptr::copy_nonoverlapping((*from).array.data, (*b).array.data, len as usize);
+                let count = len as usize;
+                let dst = crate::allocation::xmalloc(count).cast::<u8>();
+                (*b).array.data = dst;
+                let src = core::slice::from_raw_parts((*from).array.data, count);
+                core::slice::from_raw_parts_mut(dst, count).copy_from_slice(src);
             }
             (*b).array.len = len; (*b).array.maxlen = len;
         }
@@ -2019,6 +2076,31 @@ pub fn validate_blob_range(len: i32, n1: i64, n2: i64) -> bool {
     n2 >= 0 && n2 < i64::from(len) && n2 >= n1
 }
 
+/// Pure Safe Rust normalization for `remove(blob, idx [, end])`.
+/// Returns `Ok((idx, None))` for single-byte removal, `Ok((idx, Some(end)))` for inclusive range
+/// removal, or `Err(bad_index)` for error reporting when either bound is out of range.
+#[inline]
+pub fn resolve_blob_remove_range(
+    len: i32,
+    idx_arg: i64,
+    end_arg: Option<i64>,
+) -> Result<(usize, Option<usize>), i64> {
+    let idx = resolve_blob_index(len, idx_arg)?;
+    match end_arg {
+        None => Ok((idx, None)),
+        Some(mut end) => {
+            if end < 0 {
+                end = i64::from(len).wrapping_add(end);
+            }
+            if end >= i64::from(len) || (idx as i64) > end {
+                Err(end)
+            } else {
+                Ok((idx, Some(end as usize)))
+            }
+        }
+    }
+}
+
 kernel!(blob_slice, reovim_tv_blob_slice, (blob: *const Blob, len: i32, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value) -> i32, {
     let _ = blob;
     // SAFETY: pinned C reads the source from rettv, including when blob differs; copies precede clear.
@@ -2027,8 +2109,9 @@ kernel!(blob_slice, reovim_tv_blob_slice, (blob: *const Blob, len: i32, n1_arg: 
             let new_blob = blob_alloc();
             garray::grow(ptr::addr_of_mut!((*new_blob).array), count as i32);
             (*new_blob).array.len = count as i32;
-            let source = (*(*tv).data.blob).array.data;
-            ptr::copy_nonoverlapping(source.add(start), (*new_blob).array.data, count);
+            let src = core::slice::from_raw_parts((*(*tv).data.blob).array.data, len as usize);
+            let dst = core::slice::from_raw_parts_mut((*new_blob).array.data, count);
+            dst.copy_from_slice(&src[start..start + count]);
             clear_value(tv);
             blob_set_ret(tv, new_blob);
         } else {
@@ -2045,7 +2128,8 @@ kernel!(blob_index, reovim_tv_blob_index, (blob: *const Blob, len: i32, idx_arg:
     unsafe {
         match resolve_blob_index(len, idx_arg) {
             Ok(idx) => {
-                let value = *(*(*tv).data.blob).array.data.add(idx);
+                let src = core::slice::from_raw_parts((*(*tv).data.blob).array.data, len as usize);
+                let value = src[idx];
                 clear_value(tv);
                 (*tv).kind = NUMBER;
                 (*tv).data.number = i64::from(value);
@@ -2096,10 +2180,12 @@ kernel!(blob_set_range, reovim_tv_blob_set_range, (dest: *mut Blob, n1: i64, n2:
             (crate::value::typval_retired::reovim_value_message)(c"E972: Blob value does not have the right number of bytes".as_ptr().cast()); return 0;
         }
         let count = blob_len(source) as usize;
-        if count == 1 {
-            *(*dest).array.data.add(n1 as usize) = *(*source).array.data;
-        } else if count != 0 && !ptr::eq(dest, source) {
-            ptr::copy_nonoverlapping((*source).array.data, (*dest).array.data.add(n1 as usize), count);
+        if count != 0 && !ptr::eq(dest, source) {
+            let start = n1 as usize;
+            let dest_len = blob_len(dest) as usize;
+            let dst = core::slice::from_raw_parts_mut((*dest).array.data, dest_len);
+            let src_bytes = core::slice::from_raw_parts((*source).array.data, count);
+            dst[start..start + count].copy_from_slice(src_bytes);
         }
         1
     }
@@ -2108,37 +2194,59 @@ kernel!(blob_set_append, reovim_tv_blob_set_append, (b: *mut Blob, idx: i32, byt
     // SAFETY: caller supplies nonnegative index; exactly-at-end reserves one new byte.
     unsafe {
         let gap = ptr::addr_of_mut!((*b).array);
-        if idx <= (*gap).len {
+        if idx >= 0 && idx <= (*gap).len {
             if idx == (*gap).len { garray::grow(gap, 1); (*gap).len += 1; }
-            *(*gap).data.offset(idx as isize) = byte;
+            let bytes = core::slice::from_raw_parts_mut((*gap).data, (*gap).len as usize);
+            bytes[idx as usize] = byte;
         }
     }
 });
 kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, arg_error: *const u8) -> (), {
     // SAFETY: argument validation precedes byte access; copied removed range owns an independent buffer.
     unsafe {
-        let b = (*args).data.blob;
+        let eval_args = EvalArgs::from_raw(args);
+        let Some(first) = eval_args.get(0) else { return; };
+        let b = first.0.data.blob;
         if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, TV_TRANSLATE) { return; }
-        let mut error = false; let mut idx = value_number(args.add(1), &mut error);
+        let Some(idx_val) = eval_args.get(1) else { return; };
+        let mut error = false;
+        let idx_arg = value_number(idx_val.as_ptr(), &mut error);
         if error { return; }
-        let len = blob_len(b); if idx < 0 { idx = i64::from(len).wrapping_add(idx); }
-        if idx < 0 || idx >= i64::from(len) { (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), idx); return; }
-        let p = (*b).array.data;
-        if (*args.add(2)).kind == UNKNOWN {
-            (*tv).data.number = i64::from(*p.add(idx as usize));
-            ptr::copy(p.add(idx as usize + 1), p.add(idx as usize), (i64::from(len) - idx - 1) as usize);
-            (*b).array.len -= 1;
+        let len = blob_len(b);
+        let end_arg = if let Some(end_val) = eval_args.get(2) {
+            let end = value_number(end_val.as_ptr(), &mut error);
+            if error { return; }
+            Some(end)
         } else {
-            let mut end = value_number(args.add(2), &mut error); if error { return; }
-            if end < 0 { end = i64::from(len).wrapping_add(end); }
-            if end >= i64::from(len) || idx > end { (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), end); return; }
-            let copy = blob_alloc(); let count = (end - idx + 1) as i32;
-            (*copy).array.len = count;
-            garray::grow(ptr::addr_of_mut!((*copy).array), count);
-            ptr::copy_nonoverlapping(p.add(idx as usize), (*copy).array.data, count as usize);
-            blob_set_ret(tv, copy);
-            if i64::from(len) - end - 1 > 0 { ptr::copy(p.add(end as usize + 1), p.add(idx as usize), (i64::from(len) - end - 1) as usize); }
-            (*b).array.len -= count;
+            None
+        };
+        let (idx, end_opt) = match resolve_blob_remove_range(len, idx_arg, end_arg) {
+            Ok(resolved) => resolved,
+            Err(bad) => {
+                (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), bad);
+                return;
+            }
+        };
+        let bytes = core::slice::from_raw_parts_mut((*b).array.data, len as usize);
+        match end_opt {
+            None => {
+                (*tv).data.number = i64::from(bytes[idx]);
+                bytes.copy_within((idx + 1).., idx);
+                (*b).array.len -= 1;
+            }
+            Some(end) => {
+                let count = (end - idx + 1) as i32;
+                let copy = blob_alloc();
+                garray::grow(ptr::addr_of_mut!((*copy).array), count);
+                (*copy).array.len = count;
+                core::slice::from_raw_parts_mut((*copy).array.data, count as usize)
+                    .copy_from_slice(&bytes[idx..=end]);
+                blob_set_ret(tv, copy);
+                if end + 1 < bytes.len() {
+                    bytes.copy_within((end + 1).., idx);
+                }
+                (*b).array.len -= count;
+            }
         }
     }
 });
@@ -2148,7 +2256,13 @@ kernel!(blob_to_list, reovim_f_blob2list, (args: *mut Value, tv: *mut Value) -> 
         let l = list_alloc_ret(tv, -3);
         if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, BLOB) == 0 { return; }
         let b = (*args).data.blob;
-        for i in 0..blob_len(b) as usize { list_append_number(l, i64::from(*(*b).array.data.add(i))); }
+        let len = blob_len(b) as usize;
+        if len > 0 {
+            let bytes = core::slice::from_raw_parts((*b).array.data, len);
+            for &byte in bytes {
+                list_append_number(l, i64::from(byte));
+            }
+        }
     }
 });
 kernel!(list_to_blob, reovim_f_list2blob, (args: *mut Value, tv: *mut Value) -> (), {
@@ -2210,6 +2324,7 @@ kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
     unsafe {
         let count = dict_len(d);
         let env = crate::allocation::xmalloc((count + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
+        let slots = core::slice::from_raw_parts_mut(env, count + 1);
         let mut i = 0;
         each_dict(d, |_, di| {
             let s = crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*di).value), ptr::null_mut(), false);
@@ -2217,11 +2332,11 @@ kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
             let key = core::ffi::CStr::from_ptr(dict_key(di).cast()).to_bytes();
             let val = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
             let entry = format_env_entry(key, val);
-            *env.add(i) = crate::allocation::reovim_xmemdupz(entry.as_ptr().cast(), entry.len()).cast();
+            slots[i] = crate::allocation::reovim_xmemdupz(entry.as_ptr().cast(), entry.len()).cast();
             i += 1;
             true
         });
-        *env.add(count) = ptr::null_mut();
+        slots[count] = ptr::null_mut();
         env
     }
 });
@@ -2799,5 +2914,43 @@ mod layout_tests {
         assert_eq!(ExtendAction::from_byte(b'f'), ExtendAction::Force);
         assert_eq!(ExtendAction::from_byte(b'k'), ExtendAction::Keep);
         assert_eq!(ExtendAction::from_byte(0), ExtendAction::Keep);
+    }
+
+    #[test]
+    fn resolve_blob_remove_range_handles_single_range_and_bounds() {
+        assert_eq!(resolve_blob_remove_range(5, 0, None), Ok((0, None)));
+        assert_eq!(resolve_blob_remove_range(5, -1, None), Ok((4, None)));
+        assert_eq!(resolve_blob_remove_range(5, 5, None), Err(5));
+        assert_eq!(resolve_blob_remove_range(5, -6, None), Err(-1));
+        assert_eq!(resolve_blob_remove_range(0, 0, None), Err(0));
+
+        assert_eq!(resolve_blob_remove_range(5, 1, Some(3)), Ok((1, Some(3))));
+        assert_eq!(resolve_blob_remove_range(5, -3, Some(-1)), Ok((2, Some(4))));
+        assert_eq!(resolve_blob_remove_range(5, 3, Some(1)), Err(1));
+        assert_eq!(resolve_blob_remove_range(5, 1, Some(5)), Err(5));
+        assert_eq!(resolve_blob_remove_range(5, 1, Some(-6)), Err(-1));
+    }
+
+    #[test]
+    fn bool_or_special_name_and_list_defaults_match_abi() {
+        assert_eq!(bool_or_special_name(BOOL, 0), Some(&b"v:false\0"[..]));
+        assert_eq!(bool_or_special_name(BOOL, 1), Some(&b"v:true\0"[..]));
+        assert_eq!(bool_or_special_name(SPECIAL, 0), Some(&b"v:null\0"[..]));
+        assert_eq!(bool_or_special_name(BOOL, 2), None);
+        assert_eq!(bool_or_special_name(NUMBER, 0), None);
+
+        assert!(!host::num_error_for(LIST).is_null());
+        assert!(!host::num_error_for(BLOB).is_null());
+        assert!(host::num_error_for(NUMBER).is_null());
+        assert!(host::num_error_for(99).is_null());
+        assert!(!host::str_error_for(DICT).is_null());
+        assert!(host::str_error_for(STRING).is_null());
+        assert!(host::str_error_for(-1).is_null());
+
+        let s = StaticList10::default();
+        assert_eq!(s.list.len, 0);
+        assert!(s.list.first.is_null());
+        assert_eq!(s.items.len(), 10);
+        assert!(s.items.iter().all(|it| it.value.kind == UNKNOWN));
     }
 }

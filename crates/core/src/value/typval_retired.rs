@@ -14,8 +14,6 @@ use crate::ffi::libc_ext::qsort;
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
 use crate::upcalls::api_free_luaref;
-use crate::value::abi_types::encode_bool_var_names;
-use crate::value::abi_types::encode_special_var_names;
 
 #[repr(transparent)]
 pub struct SyncPtr(*const u8);
@@ -277,8 +275,22 @@ pub mod host_fns {
         (&raw const NUM_ERRORS).cast()
     }
     #[inline(always)]
+    pub fn num_error_for(kind: i32) -> *const u8 {
+        usize::try_from(kind)
+            .ok()
+            .and_then(|idx| NUM_ERRORS.get(idx))
+            .map_or(ptr::null(), |entry| entry.0)
+    }
+    #[inline(always)]
     pub fn str_errors() -> *const *const u8 {
         (&raw const STR_ERRORS).cast()
+    }
+    #[inline(always)]
+    pub fn str_error_for(kind: i32) -> *const u8 {
+        usize::try_from(kind)
+            .ok()
+            .and_then(|idx| STR_ERRORS.get(idx))
+            .map_or(ptr::null(), |entry| entry.0)
     }
     #[inline(always)]
     pub fn intern_error() -> *const u8 {
@@ -320,10 +332,6 @@ pub mod host_fns {
         c"E979: Blob index out of range: %lld".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn bool_names() -> *const *const u8 {
-        (&raw const encode_bool_var_names).cast()
-    }
-    #[inline(always)]
     pub(crate) fn compare_string() -> unsafe extern "C" fn(bool, *const u8, *const u8) -> i32 {
         reovim_value_compare_string
     }
@@ -347,10 +355,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn no_free_count() -> i32 {
         1073741823
-    }
-    #[inline(always)]
-    pub(crate) fn special_names() -> *const *const u8 {
-        (&raw const encode_special_var_names).cast()
     }
     #[inline(always)]
     pub(crate) fn watcher_offset() -> usize {
