@@ -35,12 +35,12 @@ use crate::{
     message::{self},
     value::{Dict, List, mbyte::Position},
 };
+use core::sync::atomic::{AtomicI32, Ordering};
 use core::{
     ffi::{c_char, c_void},
     mem::MaybeUninit,
     ptr,
 };
-use reovim_base::SyncCell;
 use reovim_base::options_consts::{OptionData, OptionString, OptionValue};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
@@ -245,7 +245,17 @@ unsafe fn msg_puts_hl(text: *const c_char, highlight: i32, history: bool) {
 // File-scope state of the retired memline.c.
 
 /// PID of swapfile owner, or zero if not running.
-pub(super) static PROC_RUNNING: SyncCell<i32> = SyncCell::new(0);
+static PROC_RUNNING: AtomicI32 = AtomicI32::new(0);
+
+#[inline]
+pub(super) fn proc_running() -> i32 {
+    PROC_RUNNING.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_proc_running(pid: i32) {
+    PROC_RUNNING.store(pid, Ordering::Relaxed);
+}
 
 #[repr(transparent)]
 pub struct SyncWrap<T>(pub T);

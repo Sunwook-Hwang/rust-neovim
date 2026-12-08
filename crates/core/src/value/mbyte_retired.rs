@@ -36,7 +36,7 @@ use reovim_base::typed_refs::{BufferRef, WindowRef};
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
-use crate::ffi::libc_ext::{isalnum, setlocale, strcmp, towlower, towupper};
+use crate::ffi::libc_ext::{setlocale, strcmp, towlower, towupper};
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::retired::msg::emsg;
 use crate::message::retired::msg::msg;
@@ -342,7 +342,7 @@ fn cellwidths_raw_parts() -> (*const CellInterval, usize) {
     })
 }
 
-static REOVIM_ICONV_STATUS: SyncCell<i32> = SyncCell::new(0);
+static REOVIM_ICONV_STATUS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
 
 #[inline]
@@ -411,20 +411,8 @@ fn format_width_error(kind: i32, value: i64, buf: &mut [u8; 96]) -> Option<Width
 }
 
 #[inline]
-unsafe fn arabic_shape() -> bool {
-    // SAFETY: `p_arshape` and `p_tbidi` are main-thread integer option globals.
-    unsafe {
-        *crate::startup::globals_retired::p_arshape
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
-            && *crate::startup::globals_retired::p_tbidi
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                == 0
-    }
+fn arabic_shape() -> bool {
+    super::arabic_shaping()
 }
 
 pub unsafe extern "C" fn reovim_mbyte_wide_upper(c: i32) -> i32 {
@@ -470,8 +458,7 @@ pub extern "C" fn reovim_mbyte_errno() -> i32 {
 }
 
 pub extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {
-    // SAFETY: `isalnum` takes a character code with no memory preconditions.
-    unsafe { isalnum(c) != 0 }
+    u8::try_from(c).is_ok_and(|b| b.is_ascii_alphanumeric())
 }
 
 pub extern "C" fn reovim_mbyte_redraw() {
@@ -560,8 +547,12 @@ pub mod mbyte_hf {
         WIN_W_BUFFER
     }
     #[inline(always)]
-    pub fn iconv_status() -> *mut i32 {
-        REOVIM_ICONV_STATUS.get()
+    pub fn iconv_status() -> i32 {
+        REOVIM_ICONV_STATUS.load(core::sync::atomic::Ordering::Relaxed)
+    }
+    #[inline(always)]
+    pub fn set_iconv_status(status: i32) {
+        REOVIM_ICONV_STATUS.store(status, core::sync::atomic::Ordering::Relaxed);
     }
     #[inline(always)]
     pub fn errnos() -> *const i32 {

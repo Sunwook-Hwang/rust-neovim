@@ -194,27 +194,36 @@ unsafe fn enc_canon_props(name: *const u8) -> i32 {
         }
     }
 }
+/// Pure Safe Rust encoding canonicalization returning `None` for `"default"` (caller substitutes `fenc_default`).
+fn enc_canonize_bytes(input: &[u8]) -> Option<Vec<u8>> {
+    if input == b"default" {
+        return None;
+    }
+    let (normalized, skip) = normalize_encoding_name(input);
+    let suffix = &normalized[skip..];
+    if enc_canon_search_bytes(suffix) >= 0 {
+        return Some(suffix.to_vec());
+    }
+    let alias_idx = enc_alias_search_bytes(suffix);
+    if alias_idx >= 0 {
+        let canon = retired::mbyte_hf::encodings()[alias_idx as usize]
+            .name
+            .to_bytes();
+        return Some(canon.to_vec());
+    }
+    Some(normalized)
+}
+
 unsafe fn enc_canonize(name: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name.
     unsafe {
         let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if input == b"default" {
-            return crate::allocation::xstrdup((*retired::mbyte_hf::default_encoding()).cast())
-                .cast();
+        match enc_canonize_bytes(input) {
+            None => {
+                crate::allocation::xstrdup((*retired::mbyte_hf::default_encoding()).cast()).cast()
+            }
+            Some(canon) => crate::allocation::xmemdupz(canon.as_ptr().cast(), canon.len()).cast(),
         }
-        let (normalized, skip) = normalize_encoding_name(input);
-        let suffix = &normalized[skip..];
-        if enc_canon_search_bytes(suffix) >= 0 {
-            return crate::allocation::xmemdupz(suffix.as_ptr().cast(), suffix.len()).cast();
-        }
-        let alias_idx = enc_alias_search_bytes(suffix);
-        if alias_idx >= 0 {
-            let canon = retired::mbyte_hf::encodings()[alias_idx as usize]
-                .name
-                .to_bytes();
-            return crate::allocation::xmemdupz(canon.as_ptr().cast(), canon.len()).cast();
-        }
-        crate::allocation::xmemdupz(normalized.as_ptr().cast(), normalized.len()).cast()
     }
 }
 unsafe fn enc_locale() -> *mut u8 {
@@ -478,7 +487,7 @@ unsafe fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let bad = usize::MAX as *mut c_void;
-        if *retired::mbyte_hf::iconv_status() == 2 {
+        if retired::mbyte_hf::iconv_status() == 2 {
             return bad;
         }
         let to_bytes = core::ffi::CStr::from_ptr(to.cast()).to_bytes();
@@ -487,17 +496,17 @@ unsafe fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
             to.add(encoding_prefix_len(to_bytes)),
             from.add(encoding_prefix_len(from_bytes)),
         );
-        if fd != bad && *retired::mbyte_hf::iconv_status() == 0 {
+        if fd != bad && retired::mbyte_hf::iconv_status() == 0 {
             let mut buffer = [0u8; 400];
             let mut p = buffer.as_mut_ptr();
             let mut left = buffer.len();
             retired::mbyte_hf::iconv(fd, ptr::null_mut(), ptr::null_mut(), &mut p, &mut left);
             if p.is_null() {
-                *retired::mbyte_hf::iconv_status() = 2;
+                retired::mbyte_hf::set_iconv_status(2);
                 retired::mbyte_hf::iconv_close(fd);
                 fd = bad;
             } else {
-                *retired::mbyte_hf::iconv_status() = 1;
+                retired::mbyte_hf::set_iconv_status(1);
             }
         }
         fd
@@ -851,10 +860,12 @@ unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
                 .and_then(|v| v.str_bytes(&mut from_buf))
                 .unwrap_or(b""),
         );
-        let mut from_nul = Vec::with_capacity(from_slice.len() + 1);
-        from_nul.extend_from_slice(from_slice);
-        from_nul.push(0);
-        let from = enc_canonize(from_nul.as_mut_ptr());
+        let mut from_vec = enc_canonize_bytes(from_slice).unwrap_or_else(|| {
+            core::ffi::CStr::from_ptr((*retired::mbyte_hf::default_encoding()).cast())
+                .to_bytes()
+                .to_vec()
+        });
+        from_vec.push(0);
 
         let mut to_buf = [0u8; 65];
         let to_slice = skip_encoding_bytes(
@@ -863,10 +874,12 @@ unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
                 .and_then(|v| v.str_bytes(&mut to_buf))
                 .unwrap_or(b""),
         );
-        let mut to_nul = Vec::with_capacity(to_slice.len() + 1);
-        to_nul.extend_from_slice(to_slice);
-        to_nul.push(0);
-        let to = enc_canonize(to_nul.as_mut_ptr());
+        let mut to_vec = enc_canonize_bytes(to_slice).unwrap_or_else(|| {
+            core::ffi::CStr::from_ptr((*retired::mbyte_hf::default_encoding()).cast())
+                .to_bytes()
+                .to_vec()
+        });
+        to_vec.push(0);
 
         let mut conv = Conversion {
             kind: 0,
@@ -874,7 +887,13 @@ unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
             fd: ptr::null_mut(),
             fail: false,
         };
-        convert_setup_ext(&mut conv, from, true, to, true);
+        convert_setup_ext(
+            &mut conv,
+            from_vec.as_mut_ptr(),
+            true,
+            to_vec.as_mut_ptr(),
+            true,
+        );
         if conv.kind == 0 {
             ret_val.set_bytes(text);
         } else {
@@ -889,8 +908,6 @@ unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
             );
         }
         convert_setup_ext(&mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
-        crate::allocation::xfree(from.cast());
-        crate::allocation::xfree(to.cast());
     }
 }
 /// Pure Safe Rust scanner returning the byte offset of the first illegal/overlong UTF-8 byte in `bytes`.
@@ -1588,6 +1605,24 @@ mod tests {
         assert_eq!(
             super::convert_utf8_to_single_byte(b"ok\xff", false, false, false, |_| 1),
             None
+        );
+    }
+
+    #[test]
+    fn enc_canonize_bytes_resolves_default_aliases_and_prefixes() {
+        assert_eq!(super::enc_canonize_bytes(b"default"), None);
+        assert_eq!(super::enc_canonize_bytes(b"UTF_8"), Some(b"utf-8".to_vec()));
+        assert_eq!(
+            super::enc_canonize_bytes(b"iso88591"),
+            Some(b"latin1".to_vec())
+        );
+        assert_eq!(
+            super::enc_canonize_bytes(b"8bit-latin-1"),
+            Some(b"latin1".to_vec())
+        );
+        assert_eq!(
+            super::enc_canonize_bytes(b"custom_enc"),
+            Some(b"custom-enc".to_vec())
         );
     }
 }
