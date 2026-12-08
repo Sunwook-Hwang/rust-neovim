@@ -206,7 +206,8 @@ pub unsafe fn build(
                 msg.extend_from_slice(CStr::from_ptr(wf.cast()).to_bytes());
                 msg.extend_from_slice(b"...\0");
                 sugfile::say(&spin, msg.as_ptr());
-                error = write::write(&mut spin, wf) == FAIL;
+                let wf_cstr = CStr::from_ptr(wf.cast());
+                error = write::write(&mut spin, wf_cstr) == FAIL;
                 sugfile::say(&spin, c"Done!".as_ptr().cast());
                 let mem_msg = format!("Estimated runtime memory use: {} bytes\0", spin.memtot);
                 sugfile::say(&spin, mem_msg.as_ptr());

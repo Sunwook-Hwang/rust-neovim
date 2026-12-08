@@ -12,21 +12,19 @@ use crate::spell_wordtree as wordtree;
 use crate::spell_write as write;
 use crate::upcalls::{
     reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
-    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::ptr;
-use reovim_base::libc_ext::{fclose, fputc, fwrite};
 use reovim_base::upcalls::emsg_cstr as emsg;
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
-const EOF: i32 = -1;
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
 
@@ -140,67 +138,62 @@ unsafe fn fill_tree(spin: &mut SpellInfo, slang: *mut Slang) -> i32 {
 unsafe fn write_file(spin: &mut SpellInfo, fname: *const u8) {
     // SAFETY: Caller guarantees `fname` is NUL-terminated and `spin` holds a built soundfold trie.
     unsafe {
-        let fd = os_fopen(fname, c"w".as_ptr().cast());
-        if fd.is_null() {
-            crate::spell_affix::semsg_fmt(
-                c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(fname)],
-            );
-            return;
-        }
+        let fname_cstr = core::ffi::CStr::from_ptr(fname.cast());
         let mut msg = b"Writing suggestion file ".to_vec();
-        msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
+        msg.extend_from_slice(fname_cstr.to_bytes());
         msg.extend_from_slice(b"...\0");
         say(spin, msg.as_ptr());
 
-        'body: {
-            // <SUGHEADER>: <fileID> <versionnr> <timestamp>
-            if fwrite(VIMSUGMAGIC.as_ptr().cast(), VIMSUGMAGIC.len(), 1, fd) != 1 {
-                emsg(c"E80: Error while writing".as_ptr().cast());
-                break 'body;
-            }
-            fputc(VIMSUGVERSION, fd);
-            // The time must match the one in the .spl file.
-            write::put_bytes(fd, spin.sugtime as u64, 8);
+        let mut enc = write::SpellEncoder::new();
+        // <SUGHEADER>: <fileID> <versionnr> <timestamp>
+        enc.put_slice(VIMSUGMAGIC);
+        enc.put_u8(VIMSUGVERSION as u8);
+        // The time must match the one in the .spl file.
+        enc.put_be(spin.sugtime as u64, 8);
 
-            // <SUGWORDTREE>
-            spin.memtot = 0;
-            let root = spin.foldroot.and_then(|r| spin.arena.node(r).sibling);
-            // Clear the index and wnode fields, count the nodes, then write them.
-            sugtable::clear(&mut spin.arena, root);
-            let nodecount = write::put_node(ptr::null_mut(), &mut spin.arena, root, 0, 0, false);
-            write::put_bytes(fd, nodecount as u64, 4);
-            spin.memtot += nodecount + nodecount * 4;
-            write::put_node(fd, &mut spin.arena, root, 0, 0, false);
+        // <SUGWORDTREE>
+        spin.memtot = 0;
+        let root = spin.foldroot.and_then(|r| spin.arena.node(r).sibling);
+        // Clear the index and wnode fields, count the nodes, then write them.
+        sugtable::clear(&mut spin.arena, root);
+        let nodecount = write::put_node_safe(None, &mut spin.arena, root, 0, 0, false);
+        enc.put_be(nodecount as u64, 4);
+        spin.memtot += nodecount + nodecount * 4;
+        write::put_node_safe(Some(&mut enc), &mut spin.arena, root, 0, 0, false);
 
-            // <SUGTABLE>: <sugwcount> <sugline> ...
-            let buf = spin.spellbuf;
-            let wcount = if buf.is_null() {
-                0
-            } else {
-                *buf.cast::<u8>().add(8).cast::<i32>()
-            };
-            write::put_bytes(fd, wcount as u64, 4);
-            for lnum in 1..=wcount {
-                // <sugline>: <sugnr> ... NUL
-                let mut len = ml_get_buf_len(buf, lnum);
-                let line = ml_get_buf(buf, lnum).cast_const();
-                len += 1;
-                if fwrite(line.cast(), len as usize, 1, fd) == 0 {
-                    emsg(c"E80: Error while writing".as_ptr().cast());
-                    break 'body;
-                }
-                spin.memtot += len;
-            }
-
-            // Write another byte to check for errors.
-            if fputc(0, fd) == EOF {
-                emsg(c"E80: Error while writing".as_ptr().cast());
-            }
-            let mem_msg = format!("Estimated runtime memory use: {} bytes\0", spin.memtot);
-            say(spin, mem_msg.as_ptr());
+        // <SUGTABLE>: <sugwcount> <sugline> ...
+        let buf = spin.spellbuf;
+        let wcount = if buf.is_null() {
+            0
+        } else {
+            *buf.cast::<u8>().add(8).cast::<i32>()
+        };
+        enc.put_be(wcount as u64, 4);
+        for lnum in 1..=wcount {
+            // <sugline>: <sugnr> ... NUL
+            let len = ml_get_buf_len(buf, lnum) + 1;
+            let line = ml_get_buf(buf, lnum).cast_const();
+            enc.put_slice(core::slice::from_raw_parts(line, len as usize));
+            spin.memtot += len;
         }
-        fclose(fd);
+        // Trailing sentinel byte.
+        enc.put_u8(0);
+
+        match write::write_bytes_to_cfile(fname_cstr, &enc.into_bytes()) {
+            Ok(()) => {
+                let mem_msg = format!("Estimated runtime memory use: {} bytes\0", spin.memtot);
+                say(spin, mem_msg.as_ptr());
+            }
+            Err(write::SpellFileWriteError::OpenFailed) => {
+                crate::spell_affix::semsg_fmt(
+                    c"E484: Can't open file %s".as_ptr().cast(),
+                    &[crate::spell_affix::FormatArg::Str(fname)],
+                );
+            }
+            Err(write::SpellFileWriteError::WriteFailed) => {
+                emsg(c"E80: Error while writing".as_ptr().cast());
+            }
+        }
     }
 }
 /// Build the .sug file that goes with the spell file `wfname`.
