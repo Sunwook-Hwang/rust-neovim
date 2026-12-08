@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
 use crate::{
-    allocation::{self, Arena},
+    allocation,
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiObject as Object, ApiPair as Pair,
         ApiString as String,
@@ -13,9 +13,42 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr, slice,
+    ptr, slice,
 };
 use std::{cell::RefCell, collections::HashMap};
+
+/// Fixed-capacity inline buffer for the current batched redraw event name (`< 32` bytes).
+#[derive(Clone, Copy)]
+struct CurrentEventName {
+    len: u8,
+    bytes: [u8; 31],
+}
+
+impl CurrentEventName {
+    const EMPTY: Self = Self {
+        len: 0,
+        bytes: [0; 31],
+    };
+
+    fn as_slice(&self) -> Option<&[u8]> {
+        (self.len > 0).then(|| &self.bytes[..usize::from(self.len)])
+    }
+
+    fn matches(&self, name: &[u8]) -> bool {
+        self.as_slice() == Some(name)
+    }
+
+    fn set(&mut self, name: &[u8]) {
+        assert!(!name.is_empty() && name.len() <= self.bytes.len());
+        self.bytes[..name.len()].copy_from_slice(name);
+        self.len = name.len() as u8;
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
 #[repr(C)]
 pub struct RemoteUi {
     pub rgb: bool,
@@ -37,9 +70,9 @@ pub struct RemoteUi {
     pub stdout_tty: bool,
     pub channel: u64,
     pub packer: packer::Buffer,
-    pub current_event: *const u8,
-    pub events_pos: *mut u8,
-    pub calls_pos: *mut u8,
+    current_event: CurrentEventName,
+    events_offset: Option<usize>,
+    calls_offset: Option<usize>,
     pub events: u32,
     pub calls: u32,
     pub flushed_events: bool,
@@ -55,6 +88,161 @@ pub struct RemoteUi {
     /// Appended last so `crate::ui::RemoteUi` stays a layout prefix.
     pub ascii_runs: bool,
 }
+
+impl RemoteUi {
+    fn new(channel: u64, width: i32, height: i32) -> Self {
+        Self {
+            rgb: true,
+            override_capabilities: false,
+            composed: false,
+            extensions: [false; 10],
+            width,
+            height,
+            popup_lines: 0,
+            popup_position: false,
+            popup_row: -1.0,
+            popup_col: -1.0,
+            popup_height: 0.0,
+            popup_width: 0.0,
+            term_name: ptr::null_mut(),
+            term_background: ptr::null_mut(),
+            term_colors: 0,
+            stdin_tty: false,
+            stdout_tty: false,
+            channel,
+            packer: packer::Buffer {
+                start: ptr::null_mut(),
+                cursor: ptr::null_mut(),
+                end: ptr::null_mut(),
+                data: ptr::null_mut(),
+                integer: 0,
+                flush: flush_callback,
+            },
+            current_event: CurrentEventName::EMPTY,
+            events_offset: None,
+            calls_offset: None,
+            events: 0,
+            calls: 0,
+            flushed_events: false,
+            incomplete_event: false,
+            pending_cells: 0,
+            highlight: 0,
+            cursor_row: 0,
+            cursor_col: 0,
+            client_row: 0,
+            client_col: -1,
+            wildmenu_active: false,
+            ascii_runs: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn test_stub(channel: u64, width: i32, height: i32) -> Self {
+        unsafe extern "C" fn noop_flush(_buffer: *mut packer::Buffer) {}
+        Self {
+            rgb: true,
+            override_capabilities: false,
+            composed: false,
+            extensions: [false; 10],
+            width,
+            height,
+            popup_lines: 0,
+            popup_position: false,
+            popup_row: -1.0,
+            popup_col: -1.0,
+            popup_height: 0.0,
+            popup_width: 0.0,
+            term_name: ptr::null_mut(),
+            term_background: ptr::null_mut(),
+            term_colors: 0,
+            stdin_tty: false,
+            stdout_tty: false,
+            channel,
+            packer: packer::Buffer {
+                start: ptr::null_mut(),
+                cursor: ptr::null_mut(),
+                end: ptr::null_mut(),
+                data: ptr::null_mut(),
+                integer: 0,
+                flush: noop_flush,
+            },
+            current_event: CurrentEventName::EMPTY,
+            events_offset: None,
+            calls_offset: None,
+            events: 0,
+            calls: 0,
+            flushed_events: false,
+            incomplete_event: false,
+            pending_cells: 0,
+            highlight: 0,
+            cursor_row: 0,
+            cursor_col: 0,
+            client_row: 0,
+            client_col: -1,
+            wildmenu_active: false,
+            ascii_runs: false,
+        }
+    }
+
+    fn packer_pos(&self) -> usize {
+        if self.packer.start.is_null() {
+            return 0;
+        }
+        // SAFETY: `packer.cursor` stays within the `packer.start..=packer.end` allocation.
+        unsafe { self.packer.cursor.offset_from(self.packer.start) as usize }
+    }
+
+    fn with_packer<R>(&mut self, f: impl FnOnce(&mut MpackWriter<'_>) -> R) -> R {
+        // SAFETY: Active `packer` block spans `start..end` and `cursor` lies in `start..=end`.
+        let (buf, pos) = unsafe {
+            let cap = self.packer.end.offset_from(self.packer.start) as usize;
+            let pos = self.packer.cursor.offset_from(self.packer.start) as usize;
+            (slice::from_raw_parts_mut(self.packer.start, cap), pos)
+        };
+        let mut writer = MpackWriter::at(buf, pos);
+        let out = f(&mut writer);
+        let new_pos = writer.written();
+        // SAFETY: `MpackWriter` bounds-checks all writes within `buf` (`start..end`).
+        unsafe {
+            self.packer.cursor = self.packer.start.add(new_pos);
+        }
+        out
+    }
+}
+
+impl Drop for RemoteUi {
+    fn drop(&mut self) {
+        // SAFETY: Non-null `packer.start` and `term_name` were allocated for `self` via
+        // `reovim_alloc_block` / `reovim_xstrndup` and remain exclusively owned on drop.
+        unsafe {
+            if !self.packer.start.is_null() {
+                allocation::reovim_xfree(self.packer.start.cast());
+                self.packer.start = ptr::null_mut();
+            }
+            if !self.term_name.is_null() {
+                allocation::reovim_xfree(self.term_name.cast());
+                self.term_name = ptr::null_mut();
+            }
+        }
+    }
+}
+
+/// Typed handle to an attached `RemoteUi` owned by `CONNECTED_UIS`.
+#[derive(Clone, Copy)]
+struct OwnedUiPtr(ptr::NonNull<RemoteUi>);
+
+impl OwnedUiPtr {
+    const fn as_ptr(self) -> *mut RemoteUi {
+        self.0.as_ptr()
+    }
+
+    fn into_box(self) -> Box<RemoteUi> {
+        // SAFETY: `OwnedUiPtr` was created from `Box::into_raw` in `attach` and removed
+        // from `CONNECTED_UIS` before destruction.
+        unsafe { Box::from_raw(self.0.as_ptr()) }
+    }
+}
+
 /// Safe Rust registry of attached remote UIs (`connected_uis`), replacing the C `Map`
 /// (`SyncCell<crate::maps::Map>`) and `reovim_map_{ref,put_ref,del,destroy}` calls.
 struct ConnectedUiRegistry<T> {
@@ -86,7 +274,7 @@ impl<T: Copy> ConnectedUiRegistry<T> {
 }
 
 std::thread_local! {
-    static CONNECTED_UIS: RefCell<ConnectedUiRegistry<*mut RemoteUi>> =
+    static CONNECTED_UIS: RefCell<ConnectedUiRegistry<OwnedUiPtr>> =
         RefCell::new(ConnectedUiRegistry::new());
 }
 
@@ -99,6 +287,7 @@ const EVENT_BUF_SIZE: usize = 256;
 const MAX_SCHAR_SIZE: usize = 32;
 const NO_SCREEN: i32 = 2;
 const CHAN_STDIO: u64 = 1;
+
 /// Bounds-checked Safe Rust MessagePack writer over a mutable byte slice.
 struct MpackWriter<'a> {
     buf: &'a mut [u8],
@@ -109,6 +298,12 @@ impl<'a> MpackWriter<'a> {
     #[inline]
     fn new(buf: &'a mut [u8]) -> Self {
         Self { buf, pos: 0 }
+    }
+
+    #[inline]
+    fn at(buf: &'a mut [u8], pos: usize) -> Self {
+        debug_assert!(pos <= buf.len());
+        Self { buf, pos }
     }
 
     #[inline]
@@ -126,6 +321,11 @@ impl<'a> MpackWriter<'a> {
     fn write_u16_be(&mut self, value: u16) {
         self.buf[self.pos..self.pos + 2].copy_from_slice(&value.to_be_bytes());
         self.pos += 2;
+    }
+
+    #[inline]
+    fn patch_u16_be_at(&mut self, offset: usize, value: u16) {
+        self.buf[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
     }
 
     #[inline]
@@ -175,6 +375,18 @@ impl<'a> MpackWriter<'a> {
         }
     }
 
+    #[inline]
+    fn write_schar(&mut self, cell: u32) {
+        let len = grid::schar_len(cell);
+        debug_assert!(len < 32);
+        self.write_byte(0xa0 | len as u8);
+        if len > 0 {
+            let written = grid::schar_write_into(cell, &mut self.buf[self.pos..self.pos + len]);
+            debug_assert_eq!(written, len);
+            self.pos += written;
+        }
+    }
+
     /// Writes a `grid_line` 5-element header `[grid, row, col, <dynamic cells>, ...]`
     /// and returns the byte offset of the 16-bit cells-array length slot.
     #[inline]
@@ -184,6 +396,26 @@ impl<'a> MpackWriter<'a> {
         self.write_uint(row);
         self.write_uint(col);
         self.write_dynamic_array16()
+    }
+
+    /// Writes a single `grid_line` cell tuple `[text, attr?, repeat?]`.
+    #[inline]
+    fn write_grid_cell(&mut self, cell: u32, attr: i32, repeat: u32, last_hl: i32) {
+        let size = if repeat > 1 {
+            3
+        } else if attr != last_hl {
+            2
+        } else {
+            1
+        };
+        self.write_array_header(size);
+        self.write_schar(cell);
+        if size >= 2 {
+            self.write_uint(attr as u32);
+            if size >= 3 {
+                self.write_uint(repeat);
+            }
+        }
     }
 
     /// Writes a clear-space cell tuple `[" ", attr, repeat]`.
@@ -210,31 +442,65 @@ impl<'a> MpackWriter<'a> {
 fn patch_u16_be(slot: &mut [u8; 2], value: u16) {
     *slot = value.to_be_bytes();
 }
-fn integer(n: i64) -> Object {
+
+const fn integer(n: i64) -> Object {
     Object {
         kind: 2,
         data: ApiData { integer: n },
     }
 }
-fn object_array(a: Array) -> Object {
+
+const fn boolean_object(b: bool) -> Object {
+    Object {
+        kind: 1,
+        data: ApiData { boolean: b },
+    }
+}
+
+const fn window_object(w: i32) -> Object {
+    Object {
+        kind: 9,
+        data: ApiData { integer: w as i64 },
+    }
+}
+
+const fn object_array(a: Array) -> Object {
     Object {
         kind: 5,
         data: ApiData { array: a },
     }
 }
-fn object_dict(d: Dict) -> Object {
+
+const fn object_dict(d: Dict) -> Object {
     Object {
         kind: 6,
         data: ApiData { dict: d },
     }
 }
-fn object_string(s: String) -> Object {
+
+const fn object_string(s: String) -> Object {
     Object {
         kind: 4,
         data: ApiData { string: s },
     }
 }
-use super::helpers::reovim_api_cstr_as_string as borrowed;
+
+#[inline]
+const fn api_string(s: &CStr) -> String {
+    String {
+        data: s.as_ptr().cast_mut().cast(),
+        size: s.count_bytes(),
+    }
+}
+
+#[inline]
+const fn api_string_bytes(bytes: &[u8]) -> String {
+    String {
+        data: bytes.as_ptr().cast_mut().cast(),
+        size: bytes.len(),
+    }
+}
+
 #[inline]
 fn borrowed_array(values: &mut [Object]) -> Array {
     Array {
@@ -243,43 +509,18 @@ fn borrowed_array(values: &mut [Object]) -> Array {
         items: values.as_mut_ptr(),
     }
 }
-fn put(d: &mut Dict, key: &CStr, value: Object) {
-    // SAFETY: Caller arena- or stack-allocated `d` with capacity for this entry.
-    unsafe {
-        d.items.add(d.size).write(Pair {
-            key: String {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            },
-            value,
-        });
-        d.size += 1
-    }
-}
-fn position(ui: &RemoteUi) -> usize {
-    // SAFETY: `packer.cursor` stays within the `packer.start..=packer.end` allocation.
-    unsafe { ui.packer.cursor.offset_from(ui.packer.start) as usize }
-}
-fn destroy(ui: *mut RemoteUi) {
-    // SAFETY: `ui` and its owned buffers were allocated via `xcalloc`/`alloc_block`/`xstrdup`.
-    unsafe {
-        allocation::reovim_xfree((*ui).packer.start.cast());
-        allocation::reovim_xfree((*ui).term_name.cast());
-        (*ui).term_name = ptr::null_mut();
-        allocation::reovim_xfree(ui.cast())
-    }
-}
+
 fn finish_event(ui: &mut RemoteUi) {
-    if !ui.current_event.is_null() {
-        // SAFETY: `calls_pos` points to the 2-byte big-endian slot written by `prepare`.
-        unsafe {
-            patch_u16_be(&mut *ui.calls_pos.cast::<[u8; 2]>(), (1 + ui.calls) as u16);
+    if ui.current_event.as_slice().is_some() {
+        if let Some(calls_off) = ui.calls_offset.take() {
+            let count = (1 + ui.calls) as u16;
+            ui.with_packer(|w| w.patch_u16_be_at(calls_off, count));
         }
-        ui.current_event = ptr::null();
-        ui.calls_pos = ptr::null_mut();
+        ui.current_event.clear();
         ui.calls = 0;
     }
 }
+
 fn alloc(ui: &mut RemoteUi) {
     // SAFETY: `reovim_alloc_block` returns a `UI_BUF_SIZE`-byte block owned by `ui.packer`.
     unsafe {
@@ -289,6 +530,7 @@ fn alloc(ui: &mut RemoteUi) {
         ui.packer.end = block.add(UI_BUF_SIZE);
     }
 }
+
 // Deferred stream callback has no context argument; use the canonical Native allocation owner.
 /// # Safety
 /// Block is transferred by the canonical stream and belongs to the Native allocation owner.
@@ -296,23 +538,22 @@ pub unsafe extern "C" fn reovim_api_ui_release_block(block: *mut c_void) {
     // SAFETY: `block` was allocated by `reovim_alloc_block` and transferred to wstream.
     unsafe { allocation::reovim_free_block(block) }
 }
+
 fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
-    if ui.packer.start.is_null() {
-        return;
-    }
-    let size = position(ui);
+    let size = ui.packer_pos();
     if size == 0 {
         return;
     }
     ui.incomplete_event = incomplete;
     finish_event(ui);
-    // SAFETY: `events_pos` (if non-null) points to a 2-byte slot inside `packer`; `wstream` takes ownership of `packer.start`.
+    if let Some(events_off) = ui.events_offset.take() {
+        let events = ui.events as u16;
+        ui.events = 0;
+        ui.with_packer(|w| w.patch_u16_be_at(events_off, events));
+    }
+    // SAFETY: `packer.start` is a `UI_BUF_SIZE` block allocated via `reovim_alloc_block` with `size`
+    // bytes written; `wstream` takes ownership and releases it via `reovim_api_ui_release_block`.
     unsafe {
-        if !ui.events_pos.is_null() {
-            patch_u16_be(&mut *ui.events_pos.cast::<[u8; 2]>(), ui.events as u16);
-            ui.events = 0;
-            ui.events_pos = ptr::null_mut();
-        }
         let buffer = wstream::reovim_event_wstream_wstream_new_buffer(
             ui.packer.start.cast(),
             size,
@@ -323,59 +564,51 @@ fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
     }
     ui.packer.start = ptr::null_mut();
     ui.packer.cursor = ptr::null_mut();
+    ui.packer.end = ptr::null_mut();
     ui.flushed_events = true;
     ui.pending_cells = 0;
 }
-fn prepare(ui: &mut RemoteUi, name: *const u8) {
+
+fn prepare(ui: &mut RemoteUi, name: &CStr) {
     if !ui.packer.start.is_null()
-        && (position(ui) > UI_BUF_SIZE - EVENT_BUF_SIZE || ui.pending_cells >= 500)
+        && (ui.packer_pos() > UI_BUF_SIZE - EVENT_BUF_SIZE || ui.pending_cells >= 500)
     {
         flush_buffer(ui, false);
     }
     if ui.packer.start.is_null() {
         alloc(ui);
     }
-    // SAFETY: `name` and `ui.current_event` (when non-null) are NUL-terminated C strings; `packer` has >= `EVENT_BUF_SIZE` bytes available.
-    unsafe {
-        if ui.current_event.is_null()
-            || (ui.current_event != name
-                && core::ffi::CStr::from_ptr(ui.current_event.cast()).to_bytes()
-                    != core::ffi::CStr::from_ptr(name.cast()).to_bytes())
-        {
-            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-            if ui.events_pos.is_null() {
-                let start = ui.packer.cursor;
-                let avail = ui.packer.end.offset_from(start) as usize;
-                let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
+    let name_bytes = name.to_bytes();
+    if !ui.current_event.matches(name_bytes) {
+        if ui.events_offset.is_none() {
+            debug_assert!(ui.current_event.as_slice().is_none());
+            ui.events_offset = Some(ui.with_packer(|w| {
                 w.write_array_header(3);
                 w.write_uint(2);
                 w.write_fixstr(b"redraw");
-                let events_off = w.write_dynamic_array16();
-                ui.packer.cursor = start.add(w.written());
-                ui.events_pos = start.add(events_off);
-                debug_assert!(ui.current_event.is_null());
-            }
-            finish_event(ui);
-            ui.current_event = name;
-            let start = ui.packer.cursor;
-            let avail = ui.packer.end.offset_from(start) as usize;
-            let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
+                w.write_dynamic_array16()
+            }));
+        }
+        finish_event(ui);
+        ui.current_event.set(name_bytes);
+        ui.calls_offset = Some(ui.with_packer(|w| {
             let calls_off = w.write_dynamic_array16();
             w.write_fixstr(name_bytes);
-            ui.packer.cursor = start.add(w.written());
-            ui.calls_pos = start.add(calls_off);
-            ui.events += 1;
-            ui.calls = 1;
-        } else {
-            ui.calls += 1;
-        }
+            calls_off
+        }));
+        ui.events += 1;
+        ui.calls = 1;
+    } else {
+        ui.calls += 1;
     }
 }
-fn push(ui: &mut RemoteUi, name: *const u8, args: Array) {
+
+fn push(ui: &mut RemoteUi, name: &CStr, args: Array) {
     prepare(ui, name);
     // SAFETY: `args` is a valid `Array` and `ui.packer` was prepared above.
     unsafe { packer::reovim_rpc_mpack_object_array(args, ptr::addr_of_mut!(ui.packer)) };
 }
+
 unsafe extern "C" fn flush_callback(buffer: *mut packer::Buffer) {
     // SAFETY: `buffer.data` points to the owning `RemoteUi` set in `attach`.
     unsafe {
@@ -384,20 +617,17 @@ unsafe extern "C" fn flush_callback(buffer: *mut packer::Buffer) {
         alloc(ui);
     }
 }
+
 fn grid_clear(ui: &mut RemoteUi, grid: i64) {
     let mut args = [integer(grid)];
-    let a = if ui.extensions[5] {
-        borrowed_array(&mut args)
+    let (name, a) = if ui.extensions[5] {
+        (c"grid_clear", borrowed_array(&mut args))
     } else {
-        helpers::empty_array()
+        (c"clear", helpers::empty_array())
     };
-    let name = if ui.extensions[5] {
-        c"grid_clear"
-    } else {
-        c"clear"
-    };
-    push(ui, name.as_ptr().cast(), a);
+    push(ui, name, a);
 }
+
 fn grid_resize(ui: &mut RemoteUi, grid: i64, width: i64, height: i64) {
     let mut args = [integer(grid), integer(width), integer(height)];
     let (name, a) = if ui.extensions[5] {
@@ -406,8 +636,9 @@ fn grid_resize(ui: &mut RemoteUi, grid: i64, width: i64, height: i64) {
         ui.client_col = -1;
         (c"resize", borrowed_array(&mut args[1..]))
     };
-    push(ui, name.as_ptr().cast(), a);
+    push(ui, name, a);
 }
+
 fn grid_scroll(
     ui: &mut RemoteUi,
     grid: i64,
@@ -428,11 +659,7 @@ fn grid_scroll(
             integer(rows),
             integer(cols),
         ];
-        push(
-            ui,
-            c"grid_scroll".as_ptr().cast(),
-            borrowed_array(&mut args),
-        );
+        push(ui, c"grid_scroll", borrowed_array(&mut args));
     } else {
         let mut args = [
             integer(top),
@@ -440,30 +667,19 @@ fn grid_scroll(
             integer(left),
             integer(right - 1),
         ];
-        push(
-            ui,
-            c"set_scroll_region".as_ptr().cast(),
-            borrowed_array(&mut args),
-        );
+        push(ui, c"set_scroll_region", borrowed_array(&mut args));
         args[0] = integer(rows);
-        push(
-            ui,
-            c"scroll".as_ptr().cast(),
-            borrowed_array(&mut args[..1]),
-        );
+        push(ui, c"scroll", borrowed_array(&mut args[..1]));
         args = [
             integer(0),
             integer((ui.height - 1) as i64),
             integer(0),
             integer((ui.width - 1) as i64),
         ];
-        push(
-            ui,
-            c"set_scroll_region".as_ptr().cast(),
-            borrowed_array(&mut args),
-        );
+        push(ui, c"set_scroll_region", borrowed_array(&mut args));
     }
 }
+
 fn colors(ui: &mut RemoteUi, mut fg: i64, mut bg: i64, mut sp: i64, cterm_fg: i64, cterm_bg: i64) {
     if !ui.extensions[8] {
         // SAFETY: `p_bg` is a main-thread NUL-terminated global option string ("dark"/"light").
@@ -491,32 +707,17 @@ fn colors(ui: &mut RemoteUi, mut fg: i64, mut bg: i64, mut sp: i64, cterm_fg: i6
         integer(cterm_fg),
         integer(cterm_bg),
     ];
-    push(
-        ui,
-        c"default_colors_set".as_ptr().cast(),
-        borrowed_array(&mut args),
-    );
+    push(ui, c"default_colors_set", borrowed_array(&mut args));
     if !ui.extensions[5] {
         args[0] = integer(if ui.rgb { fg } else { cterm_fg - 1 });
-        push(
-            ui,
-            c"update_fg".as_ptr().cast(),
-            borrowed_array(&mut args[..1]),
-        );
+        push(ui, c"update_fg", borrowed_array(&mut args[..1]));
         args[0] = integer(if ui.rgb { bg } else { cterm_bg - 1 });
-        push(
-            ui,
-            c"update_bg".as_ptr().cast(),
-            borrowed_array(&mut args[..1]),
-        );
+        push(ui, c"update_bg", borrowed_array(&mut args[..1]));
         args[0] = integer(if ui.rgb { sp } else { -1 });
-        push(
-            ui,
-            c"update_sp".as_ptr().cast(),
-            borrowed_array(&mut args[..1]),
-        );
+        push(ui, c"update_sp", borrowed_array(&mut args[..1]));
     }
 }
+
 const fn empty_pair() -> Pair {
     Pair {
         key: String {
@@ -527,14 +728,6 @@ const fn empty_pair() -> Pair {
             kind: 0,
             data: ApiData { integer: 0 },
         },
-    }
-}
-
-const fn empty_arena() -> Arena {
-    Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
     }
 }
 
@@ -552,34 +745,47 @@ const fn should_activate_wildmenu(grid_id: i64, ext_popupmenu: bool) -> bool {
     grid_id == -1 || !ext_popupmenu
 }
 
+fn fill_hlattrs_dict(
+    attrs: HlAttrs,
+    rgb: bool,
+    url: Option<String>,
+    items: &mut [Pair; 24],
+) -> Dict {
+    let mut size = 0;
+    if let Some(url) = url {
+        items[0] = Pair {
+            key: api_string(c"url"),
+            value: object_string(url),
+        };
+        size = 1;
+    }
+    let mut dict = Dict {
+        size,
+        capacity: items.len(),
+        items: items.as_mut_ptr(),
+    };
+    // SAFETY: `items` provides 24-pair capacity required by `hlattrs2dict`.
+    unsafe {
+        highlight::dictionary::hlattrs2dict(&mut dict, ptr::null_mut(), attrs, rgb, false);
+    }
+    dict
+}
+
 pub(crate) fn attr_define(ui: &mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAttrs, info: Array) {
     if !ui.extensions[5] {
         return;
     }
     let mut rgb_items = [empty_pair(); 24];
     let mut cterm_items = [empty_pair(); 24];
-    let mut rd = Dict {
-        size: 0,
-        capacity: 24,
-        items: rgb_items.as_mut_ptr(),
+    let url = if rgb.url >= 0 {
+        // SAFETY: `rgb.url >= 0` is a live URL-table index returning a NUL-terminated string.
+        let url_cstr = unsafe { CStr::from_ptr(highlight::hl_get_url(rgb.url as u32).cast()) };
+        Some(api_string(url_cstr))
+    } else {
+        None
     };
-    let mut cd = Dict {
-        size: 0,
-        capacity: 24,
-        items: cterm_items.as_mut_ptr(),
-    };
-    // SAFETY: `rd`/`cd` have 24-pair stack capacity and highlight URL lookup runs on the main thread.
-    unsafe {
-        highlight::dictionary::hlattrs2dict(&mut rd, ptr::null_mut(), rgb, true, false);
-        highlight::dictionary::hlattrs2dict(&mut cd, ptr::null_mut(), rgb, false, false);
-        if rgb.url >= 0 {
-            put(
-                &mut rd,
-                c"url",
-                object_string(borrowed(highlight::hl_get_url(rgb.url as u32))),
-            );
-        }
-    }
+    let rd = fill_hlattrs_dict(rgb, true, url, &mut rgb_items);
+    let cd = fill_hlattrs_dict(rgb, false, None, &mut cterm_items);
     let mut args = [
         integer(id),
         object_dict(rd),
@@ -590,40 +796,26 @@ pub(crate) fn attr_define(ui: &mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAt
             helpers::empty_array()
         }),
     ];
-    push(
-        ui,
-        c"hl_attr_define".as_ptr().cast(),
-        borrowed_array(&mut args),
-    );
+    push(ui, c"hl_attr_define", borrowed_array(&mut args));
 }
+
+fn fill_hlattrs_dict_by_id(id: i32, rgb: bool, items: &mut [Pair; 24]) -> Dict {
+    // SAFETY: `syn_attr2entry` reads the main-thread highlight attribute table by ID.
+    let attrs = unsafe { highlight::syn_attr2entry(id) };
+    fill_hlattrs_dict(attrs, rgb, None, items)
+}
+
 fn highlight_set(ui: &mut RemoteUi, id: i32) {
     if ui.highlight == id {
         return;
     }
     ui.highlight = id;
     let mut items = [empty_pair(); 24];
-    let mut d = Dict {
-        size: 0,
-        capacity: 24,
-        items: items.as_mut_ptr(),
-    };
-    // SAFETY: `d` has 24-pair stack capacity and `syn_attr2entry` runs on the main thread.
-    unsafe {
-        highlight::dictionary::hlattrs2dict(
-            &mut d,
-            ptr::null_mut(),
-            highlight::syn_attr2entry(id),
-            ui.rgb,
-            false,
-        );
-    }
+    let d = fill_hlattrs_dict_by_id(id, ui.rgb, &mut items);
     let mut args = [object_dict(d)];
-    push(
-        ui,
-        c"highlight_set".as_ptr().cast(),
-        borrowed_array(&mut args),
-    );
+    push(ui, c"highlight_set", borrowed_array(&mut args));
 }
+
 fn cursor(ui: &mut RemoteUi, row: i64, col: i64) {
     if ui.client_row == row && ui.client_col == col {
         return;
@@ -631,32 +823,26 @@ fn cursor(ui: &mut RemoteUi, row: i64, col: i64) {
     ui.client_row = row;
     ui.client_col = col;
     let mut args = [integer(row), integer(col)];
-    push(
-        ui,
-        c"cursor_goto".as_ptr().cast(),
-        borrowed_array(&mut args),
-    );
+    push(ui, c"cursor_goto", borrowed_array(&mut args));
 }
+
 fn grid_cursor(ui: &mut RemoteUi, grid: i64, row: i64, col: i64) {
     if ui.extensions[5] {
         let mut args = [integer(grid), integer(row), integer(col)];
-        push(
-            ui,
-            c"grid_cursor_goto".as_ptr().cast(),
-            borrowed_array(&mut args),
-        );
+        push(ui, c"grid_cursor_goto", borrowed_array(&mut args));
     } else {
         ui.cursor_row = row;
         ui.cursor_col = col;
         cursor(ui, row, col);
     }
 }
-fn put_cell(ui: &mut RemoteUi, cell: *const u8) {
+
+fn put_cell_bytes(ui: &mut RemoteUi, cell: &[u8]) {
     ui.client_col += 1;
-    // SAFETY: `cell` is a NUL-terminated UTF-8 string.
-    let mut args = [object_string(unsafe { borrowed(cell) })];
-    push(ui, c"put".as_ptr().cast(), borrowed_array(&mut args));
+    let mut args = [object_string(api_string_bytes(cell))];
+    push(ui, c"put", borrowed_array(&mut args));
 }
+
 /// Longest ASCII run sent as one `grid_line` element; fits a msgpack fixstr.
 const ASCII_RUN_MAX: usize = 31;
 const SPACE_SCHAR: u32 = u32::from_ne_bytes([b' ', 0, 0, 0]);
@@ -694,7 +880,7 @@ struct LineEncoder {
     row: u32,
     start: u32,
     clear_attr: i64,
-    lenpos: *mut u8,
+    len_offset: usize,
     nelem: u32,
     last_hl: i32,
     was_space: bool,
@@ -716,78 +902,161 @@ impl LineEncoder {
             Element::Cell { first, .. } => (first, MAX_SCHAR_SIZE),
             Element::Run(run) => (run.first, run.len),
         };
-        // SAFETY: `ui.packer` has an active block from `prepare` and `self.lenpos` points into it.
-        unsafe {
-            if UI_BUF_SIZE - position(ui) < 2 * (1 + 2 + payload + 5 + 5) + 1
-                || ui.pending_cells >= 500
-            {
-                let start = ui.packer.cursor;
-                let avail = ui.packer.end.offset_from(start) as usize;
-                let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
-                if self.was_space {
-                    self.nelem += 1;
-                    ui.pending_cells += 1;
-                    w.write_clear_chunk(self.clear_attr as u32, 0);
-                }
-                patch_u16_be(&mut *self.lenpos.cast::<[u8; 2]>(), self.nelem as u16);
-                w.write_bool(false);
-                ui.packer.cursor = start.add(w.written());
-                flush_buffer(ui, false);
-                prepare(ui, c"grid_line".as_ptr().cast());
-                let col = self.start.wrapping_add(first as u32);
-                let hdr_start = ui.packer.cursor;
-                let hdr_avail = ui.packer.end.offset_from(hdr_start) as usize;
-                let mut hw =
-                    MpackWriter::new(core::slice::from_raw_parts_mut(hdr_start, hdr_avail));
-                let len_off = hw.write_grid_line_header(self.grid, self.row, col);
-                ui.packer.cursor = hdr_start.add(hw.written());
-                self.lenpos = hdr_start.add(len_off);
-                self.nelem = 0;
-                self.last_hl = -1;
+        if UI_BUF_SIZE - ui.packer_pos() < 2 * (1 + 2 + payload + 5 + 5) + 1
+            || ui.pending_cells >= 500
+        {
+            let clear_attr = self.clear_attr as u32;
+            let len_offset = self.len_offset;
+            let was_space = self.was_space;
+            if was_space {
+                self.nelem += 1;
+                ui.pending_cells += 1;
             }
-            self.nelem += 1;
-            match element {
-                Element::Cell {
-                    cell, attr, repeat, ..
-                } => {
-                    let size = if repeat > 1 {
-                        3
-                    } else if attr != self.last_hl {
-                        2
-                    } else {
-                        1
-                    };
-                    let start = ui.packer.cursor;
-                    let avail = ui.packer.end.offset_from(start) as usize;
-                    let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
-                    w.write_array_header(size);
-                    let size_byte = start.add(w.written());
-                    let mut adv = size_byte.add(1);
-                    let len = grid::schar_get_adv(&raw mut adv, cell);
-                    *size_byte = 0xa0 | len as u8;
-                    let rest_avail = ui.packer.end.offset_from(adv) as usize;
-                    let mut tail =
-                        MpackWriter::new(core::slice::from_raw_parts_mut(adv, rest_avail));
-                    if size >= 2 {
-                        tail.write_uint(attr as u32);
-                        if size >= 3 {
-                            tail.write_uint(repeat);
-                        }
-                    }
-                    ui.packer.cursor = adv.add(tail.written());
-                    ui.pending_cells += repeat.min(2) as usize;
-                    self.last_hl = attr;
-                    self.was_space = cell == SPACE_SCHAR;
+            let nelem = self.nelem as u16;
+            ui.with_packer(|w| {
+                if was_space {
+                    w.write_clear_chunk(clear_attr, 0);
                 }
-                Element::Run(run) => {
-                    let start = ui.packer.cursor;
-                    let avail = ui.packer.end.offset_from(start) as usize;
-                    let mut w = MpackWriter::new(core::slice::from_raw_parts_mut(start, avail));
-                    w.write_ascii_run(&run.bytes[..run.len], run.attr as u32);
-                    ui.packer.cursor = start.add(w.written());
-                    ui.pending_cells += run.len;
-                    self.last_hl = run.attr;
-                    self.was_space = run.bytes[run.len - 1] == b' ';
+                w.patch_u16_be_at(len_offset, nelem);
+                w.write_bool(false);
+            });
+            flush_buffer(ui, false);
+            prepare(ui, c"grid_line");
+            let col = self.start.wrapping_add(first as u32);
+            let grid = self.grid;
+            let row = self.row;
+            self.len_offset = ui.with_packer(|w| w.write_grid_line_header(grid, row, col));
+            self.nelem = 0;
+            self.last_hl = -1;
+        }
+        self.nelem += 1;
+        match element {
+            Element::Cell {
+                cell, attr, repeat, ..
+            } => {
+                let last_hl = self.last_hl;
+                ui.with_packer(|w| w.write_grid_cell(cell, attr, repeat, last_hl));
+                ui.pending_cells += repeat.min(2) as usize;
+                self.last_hl = attr;
+                self.was_space = cell == SPACE_SCHAR;
+            }
+            Element::Run(run) => {
+                ui.with_packer(|w| w.write_ascii_run(&run.bytes[..run.len], run.attr as u32));
+                ui.pending_cells += run.len;
+                self.last_hl = run.attr;
+                self.was_space = run.bytes[run.len - 1] == b' ';
+            }
+        }
+    }
+}
+
+fn raw_line_slices(
+    ui: &mut RemoteUi,
+    grid: i64,
+    row: i64,
+    start: i64,
+    end: i64,
+    clear: i64,
+    clear_attr: i64,
+    flags: i32,
+    chunk_slice: &[u32],
+    attrs_slice: &[i32],
+) {
+    let ncells = chunk_slice.len();
+    if ui.extensions[5] {
+        prepare(ui, c"grid_line");
+        let len_offset =
+            ui.with_packer(|w| w.write_grid_line_header(grid as u32, row as u32, start as u32));
+        let mut line = LineEncoder {
+            grid: grid as u32,
+            row: row as u32,
+            start: start as u32,
+            clear_attr,
+            len_offset,
+            nelem: 0,
+            last_hl: -1,
+            was_space: false,
+        };
+        let ascii_runs = ui.ascii_runs;
+        let mut run = AsciiRun::default();
+        let mut repeat = 0u32;
+        for i in 0..ncells {
+            repeat += 1;
+            if i == ncells - 1
+                || attrs_slice[i] != attrs_slice[i + 1]
+                || chunk_slice[i] != chunk_slice[i + 1]
+            {
+                let cell = chunk_slice[i];
+                let attr = attrs_slice[i];
+                if ascii_runs
+                    && repeat == 1
+                    && let Some(byte) = run_byte(cell)
+                {
+                    if run.len > 0 && (run.attr != attr || run.len == ASCII_RUN_MAX) {
+                        line.put(ui, Element::Run(&run));
+                        run.len = 0;
+                    }
+                    if run.len == 0 {
+                        run.first = i;
+                        run.attr = attr;
+                    }
+                    run.bytes[run.len] = byte;
+                    run.len += 1;
+                } else {
+                    if run.len > 0 {
+                        line.put(ui, Element::Run(&run));
+                        run.len = 0;
+                    }
+                    let first = i + 1 - repeat as usize;
+                    line.put(
+                        ui,
+                        Element::Cell {
+                            first,
+                            cell,
+                            attr,
+                            repeat,
+                        },
+                    );
+                }
+                repeat = 0;
+            }
+        }
+        if run.len > 0 {
+            line.put(ui, Element::Run(&run));
+        }
+        let needs_clear = end < clear || line.was_space;
+        if needs_clear {
+            line.nelem += 1;
+            ui.pending_cells += 1;
+        }
+        let nelem = line.nelem as u16;
+        let len_offset = line.len_offset;
+        ui.with_packer(|w| {
+            if needs_clear {
+                w.write_clear_chunk(clear_attr as u32, (clear - end) as u32);
+            }
+            w.patch_u16_be_at(len_offset, nelem);
+            w.write_bool(flags & 1 != 0);
+        });
+    } else {
+        for i in 0..ncells {
+            cursor(ui, row, start + i as i64);
+            highlight_set(ui, attrs_slice[i]);
+            let mut cell = [0u8; MAX_SCHAR_SIZE];
+            let len = grid::schar_write_into(chunk_slice[i], &mut cell);
+            put_cell_bytes(ui, &cell[..len]);
+            if crate::unicode::utf_ambiguous_slice(&cell[..len], |c| reovim_unicode_property(c)) {
+                ui.client_col = -1;
+            }
+        }
+        if end < clear {
+            cursor(ui, row, end);
+            highlight_set(ui, clear_attr as i32);
+            if clear_attr == 0 && clear == crate::value::window::host::columns_val() as i64 {
+                push(ui, c"eol_clear", helpers::empty_array());
+            } else {
+                for _ in end..clear {
+                    put_cell_bytes(ui, b" ");
                 }
             }
         }
@@ -808,277 +1077,303 @@ fn raw_line(
 ) {
     const { assert!(MAX_SCHAR_SIZE - 1 < 32) };
     let ncells = (end - start).max(0) as usize;
-    // SAFETY: Caller supplies readable `chunk` and `attrs` slices of length `ncells` and main-thread UI state.
-    unsafe {
-        let chunk_slice = if ncells == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(chunk, ncells)
-        };
-        let attrs_slice = if ncells == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(attrs, ncells)
-        };
-        if ui.extensions[5] {
-            prepare(ui, c"grid_line".as_ptr().cast());
-            let hdr_start = ui.packer.cursor;
-            let hdr_avail = ui.packer.end.offset_from(hdr_start) as usize;
-            let mut hw = MpackWriter::new(core::slice::from_raw_parts_mut(hdr_start, hdr_avail));
-            let len_off = hw.write_grid_line_header(grid as u32, row as u32, start as u32);
-            ui.packer.cursor = hdr_start.add(hw.written());
-            let mut line = LineEncoder {
-                grid: grid as u32,
-                row: row as u32,
-                start: start as u32,
-                clear_attr,
-                lenpos: hdr_start.add(len_off),
-                nelem: 0,
-                last_hl: -1,
-                was_space: false,
-            };
-            let ascii_runs = ui.ascii_runs;
-            let mut run = AsciiRun::default();
-            let mut repeat = 0u32;
-            for i in 0..ncells {
-                repeat += 1;
-                if i == ncells - 1
-                    || attrs_slice[i] != attrs_slice[i + 1]
-                    || chunk_slice[i] != chunk_slice[i + 1]
-                {
-                    let cell = chunk_slice[i];
-                    let attr = attrs_slice[i];
-                    if ascii_runs
-                        && repeat == 1
-                        && let Some(byte) = run_byte(cell)
-                    {
-                        if run.len > 0 && (run.attr != attr || run.len == ASCII_RUN_MAX) {
-                            line.put(ui, Element::Run(&run));
-                            run.len = 0;
-                        }
-                        if run.len == 0 {
-                            run.first = i;
-                            run.attr = attr;
-                        }
-                        run.bytes[run.len] = byte;
-                        run.len += 1;
-                    } else {
-                        if run.len > 0 {
-                            line.put(ui, Element::Run(&run));
-                            run.len = 0;
-                        }
-                        let first = i + 1 - repeat as usize;
-                        line.put(
-                            ui,
-                            Element::Cell {
-                                first,
-                                cell,
-                                attr,
-                                repeat,
-                            },
-                        );
-                    }
-                    repeat = 0;
-                }
-            }
-            if run.len > 0 {
-                line.put(ui, Element::Run(&run));
-            }
-            let tail_start = ui.packer.cursor;
-            let tail_avail = ui.packer.end.offset_from(tail_start) as usize;
-            let mut tw = MpackWriter::new(core::slice::from_raw_parts_mut(tail_start, tail_avail));
-            if end < clear || line.was_space {
-                line.nelem += 1;
-                ui.pending_cells += 1;
-                tw.write_clear_chunk(clear_attr as u32, (clear - end) as u32);
-            }
-            patch_u16_be(&mut *line.lenpos.cast::<[u8; 2]>(), line.nelem as u16);
-            tw.write_bool(flags & 1 != 0);
-            ui.packer.cursor = tail_start.add(tw.written());
-        } else {
-            for i in 0..ncells {
-                cursor(ui, row, start + i as i64);
-                highlight_set(ui, attrs_slice[i]);
-                let mut cell = [0u8; 32];
-                grid::abi::reovim_grid_schar_get(cell.as_mut_ptr(), chunk_slice[i]);
-                put_cell(ui, cell.as_ptr());
-                if crate::unicode::reovim_utf_ambiguous(cell.as_ptr(), reovim_unicode_property) {
-                    ui.client_col = -1;
-                }
-            }
-            if end < clear {
-                cursor(ui, row, end);
-                highlight_set(ui, clear_attr as i32);
-                if clear_attr == 0 && clear == crate::value::window::host::columns_val() as i64 {
-                    push(ui, c"eol_clear".as_ptr().cast(), helpers::empty_array());
-                } else {
-                    for _ in end..clear {
-                        put_cell(ui, c" ".as_ptr().cast());
-                    }
-                }
-            }
+    let (chunk_slice, attrs_slice) = if ncells == 0 {
+        (&[][..], &[][..])
+    } else {
+        // SAFETY: Caller supplies readable `chunk` and `attrs` slices of length `ncells`.
+        unsafe {
+            (
+                slice::from_raw_parts(chunk, ncells),
+                slice::from_raw_parts(attrs, ncells),
+            )
         }
-    }
+    };
+    raw_line_slices(
+        ui,
+        grid,
+        row,
+        start,
+        end,
+        clear,
+        clear_attr,
+        flags,
+        chunk_slice,
+        attrs_slice,
+    );
 }
+
 fn flush(ui: &mut RemoteUi) {
     if ui.events > 0 || ui.flushed_events {
         if !ui.extensions[5] {
             cursor(ui, ui.cursor_row, ui.cursor_col);
         }
-        push(ui, c"flush".as_ptr().cast(), helpers::empty_array());
+        push(ui, c"flush", helpers::empty_array());
         flush_buffer(ui, false);
         ui.flushed_events = false;
     }
 }
+
 fn ui_send(ui: &mut RemoteUi, content: String) {
     if !ui.stdout_tty {
         return;
     }
     let mut args = [object_string(content)];
-    push(ui, c"ui_send".as_ptr().cast(), borrowed_array(&mut args));
+    push(ui, c"ui_send", borrowed_array(&mut args));
 }
+
 pub(crate) fn pending(ui: &mut RemoteUi) {
     flush_buffer(ui, false)
 }
-fn contents(ui: &RemoteUi, input: Array, a: *mut Arena) -> Array {
-    // SAFETY: Caller supplies an initialized `Array` of 2-element arrays and a live `Arena`.
-    unsafe {
-        let mut out = helpers::arena_array(a, input.size);
-        let in_items = if input.size > 0 && !input.items.is_null() {
-            slice::from_raw_parts(input.items, input.size)
-        } else {
-            &[]
-        };
-        let out_items = if input.size > 0 && !out.items.is_null() {
-            slice::from_raw_parts_mut(out.items, input.size)
-        } else {
-            &mut []
-        };
-        for (dst, src) in out_items.iter_mut().zip(in_items) {
-            let item = src.data.array;
-            let item_slice = slice::from_raw_parts(item.items, item.size);
-            let attr = item_slice[0].data.integer as i32;
-            let mut d = helpers::empty_dict();
-            if attr != 0 {
-                d = helpers::arena_dict(a, 24);
-                highlight::dictionary::hlattrs2dict(
-                    &mut d,
-                    ptr::null_mut(),
-                    highlight::syn_attr2entry(attr),
-                    ui.rgb,
-                    false,
-                );
-            }
-            let entry = helpers::arena_array_from_slice(a, &[object_dict(d), item_slice[1]]);
-            *dst = object_array(entry);
+
+/// Keeps Vec/Box backing buffers alive synchronously while `push` serializes translated events.
+#[derive(Default)]
+struct TranslatedScratch {
+    dicts: Vec<Vec<Pair>>,
+    pairs: Vec<Vec<Object>>,
+    arrays: Vec<Vec<Object>>,
+}
+
+impl TranslatedScratch {
+    fn alloc_hl_dict(&mut self, attr: i32, rgb: bool) -> Dict {
+        if attr == 0 {
+            return helpers::empty_dict();
         }
-        out.size = in_items.len();
-        out
+        self.dicts.push(vec![empty_pair(); 24]);
+        let items: &mut [Pair; 24] = self
+            .dicts
+            .last_mut()
+            .expect("pushed dict backing")
+            .as_mut_slice()
+            .try_into()
+            .expect("24 pairs");
+        fill_hlattrs_dict_by_id(attr, rgb, items)
+    }
+
+    fn alloc_pair_array(&mut self, a: Object, b: Object) -> Array {
+        self.pairs.push(vec![a, b]);
+        let pair = self.pairs.last_mut().expect("pushed pair backing");
+        Array {
+            size: 2,
+            capacity: 2,
+            items: pair.as_mut_ptr(),
+        }
+    }
+
+    fn alloc_array(&mut self, items: Vec<Object>) -> Array {
+        if items.is_empty() {
+            return helpers::empty_array();
+        }
+        self.arrays.push(items);
+        let stored = self.arrays.last_mut().expect("pushed array backing");
+        Array {
+            size: stored.len(),
+            capacity: stored.capacity(),
+            items: stored.as_mut_ptr(),
+        }
     }
 }
-fn firstarg(ui: &RemoteUi, args: Array, a: *mut Arena) -> Array {
-    // SAFETY: Caller supplies a valid `Array` and live `Arena`.
-    unsafe {
-        let mut out = helpers::arena_array(a, args.size);
-        if args.size > 0 && !args.items.is_null() && !out.items.is_null() {
-            let src = slice::from_raw_parts(args.items, args.size);
-            let dst = slice::from_raw_parts_mut(out.items, args.size);
-            dst[0] = object_array(contents(ui, src[0].data.array, a));
-            dst[1..].copy_from_slice(&src[1..]);
-            out.size = args.size;
-        }
-        out
+
+fn build_cmdline_contents(
+    entries: &[(i32, Object)],
+    rgb: bool,
+    scratch: &mut TranslatedScratch,
+) -> Array {
+    let mut out = Vec::with_capacity(entries.len());
+    for &(attr, text) in entries {
+        let d = scratch.alloc_hl_dict(attr, rgb);
+        let entry = scratch.alloc_pair_array(object_dict(d), text);
+        out.push(object_array(entry));
     }
+    scratch.alloc_array(out)
 }
-pub(crate) fn event(ui: &mut RemoteUi, name: *mut u8, args: Array) {
-    let mut arena = empty_arena();
-    let a = &mut arena;
-    let mut translated = false;
-    let mut actual_name = name.cast_const();
-    // SAFETY: Caller supplies a NUL-terminated `name` and initialized `args`.
+
+enum DecodedEvent<'a> {
+    CmdlineFirstArg {
+        name: &'a CStr,
+        chunks: Vec<(i32, Object)>,
+        rest: Vec<Object>,
+        empty_args: bool,
+    },
+    CmdlineBlockShow {
+        name: &'a CStr,
+        blocks: Vec<Vec<(i32, Object)>>,
+    },
+    WildmenuShow {
+        items: Vec<Object>,
+        selected_obj: Object,
+        selected: i64,
+    },
+    PopupmenuGridInactive,
+    Passthrough {
+        name: &'a CStr,
+    },
+}
+
+fn decode_incoming_event(
+    name: *mut u8,
+    args: Array,
+    ext_linegrid: bool,
+    ext_wildmenu: bool,
+    ext_popupmenu: bool,
+    wildmenu_active: bool,
+) -> DecodedEvent<'static> {
+    // SAFETY: Caller supplies a NUL-terminated static or live `name` and initialized `args`.
     unsafe {
+        let name_cstr = CStr::from_ptr(name.cast());
+        let key = name_cstr.to_bytes();
         let arg_slice = if args.size > 0 && !args.items.is_null() {
             slice::from_raw_parts(args.items, args.size)
         } else {
             &[]
         };
-        'translate: {
-            let key = CStr::from_ptr(name.cast()).to_bytes();
-            if !ui.extensions[5] {
-                if key == b"cmdline_show" || key == b"cmdline_block_append" {
-                    let new = firstarg(ui, args, a);
-                    push(ui, name, new);
-                    translated = true;
-                    break 'translate;
-                }
-                if key == b"cmdline_block_show" {
-                    let block = arg_slice[0].data.array;
-                    let mut new = helpers::arena_array(a, block.size);
-                    if block.size > 0 && !block.items.is_null() && !new.items.is_null() {
-                        let block_items = slice::from_raw_parts(block.items, block.size);
-                        let new_items = slice::from_raw_parts_mut(new.items, block.size);
-                        for (dst, src) in new_items.iter_mut().zip(block_items) {
-                            *dst = object_array(contents(ui, src.data.array, a));
-                        }
-                        new.size = block.size;
-                    }
-                    let mut out = [object_array(new)];
-                    push(ui, name, borrowed_array(&mut out));
-                    translated = true;
-                    break 'translate;
-                }
+        let decode_chunks = |arr: Array| -> Vec<(i32, Object)> {
+            if arr.size == 0 || arr.items.is_null() {
+                return Vec::new();
             }
-            if ui.extensions[3] {
-                if key == b"popupmenu_show" {
-                    ui.wildmenu_active =
-                        should_activate_wildmenu(arg_slice[4].data.integer, ui.extensions[1]);
-                    if ui.wildmenu_active {
-                        let items = arg_slice[0].data.array;
-                        let mut new = helpers::arena_array(a, items.size);
-                        if items.size > 0 && !items.items.is_null() && !new.items.is_null() {
-                            let in_items = slice::from_raw_parts(items.items, items.size);
-                            let out_items = slice::from_raw_parts_mut(new.items, items.size);
-                            for (dst, src) in out_items.iter_mut().zip(in_items) {
-                                *dst = *src.data.array.items;
-                            }
-                            new.size = items.size;
-                        }
-                        let mut out = [object_array(new)];
-                        push(
-                            ui,
-                            c"wildmenu_show".as_ptr().cast(),
-                            borrowed_array(&mut out),
-                        );
-                        if arg_slice[1].data.integer != -1 {
-                            out[0] = arg_slice[1];
-                            push(
-                                ui,
-                                c"wildmenu_select".as_ptr().cast(),
-                                borrowed_array(&mut out),
-                            );
-                        }
-                        translated = true;
-                        break 'translate;
-                    }
-                } else if key == b"popupmenu_select" && ui.wildmenu_active {
-                    actual_name = c"wildmenu_select".as_ptr().cast();
-                } else if key == b"popupmenu_hide" && ui.wildmenu_active {
-                    actual_name = c"wildmenu_hide".as_ptr().cast();
-                }
+            let in_items = slice::from_raw_parts(arr.items, arr.size);
+            let mut chunks = Vec::with_capacity(in_items.len());
+            for src in in_items {
+                let item = src.data.array;
+                let item_slice = slice::from_raw_parts(item.items, item.size);
+                chunks.push((item_slice[0].data.integer as i32, item_slice[1]));
             }
-            push(ui, actual_name, args);
+            chunks
+        };
+
+        if !ext_linegrid {
+            if key == b"cmdline_show" || key == b"cmdline_block_append" {
+                if arg_slice.is_empty() {
+                    return DecodedEvent::CmdlineFirstArg {
+                        name: name_cstr,
+                        chunks: Vec::new(),
+                        rest: Vec::new(),
+                        empty_args: true,
+                    };
+                }
+                return DecodedEvent::CmdlineFirstArg {
+                    name: name_cstr,
+                    chunks: decode_chunks(arg_slice[0].data.array),
+                    rest: arg_slice[1..].to_vec(),
+                    empty_args: false,
+                };
+            }
+            if key == b"cmdline_block_show" {
+                let block = arg_slice[0].data.array;
+                let mut blocks = Vec::with_capacity(block.size);
+                if block.size > 0 && !block.items.is_null() {
+                    for src in slice::from_raw_parts(block.items, block.size) {
+                        blocks.push(decode_chunks(src.data.array));
+                    }
+                }
+                return DecodedEvent::CmdlineBlockShow {
+                    name: name_cstr,
+                    blocks,
+                };
+            }
         }
-        if translated {
-            let memory = allocation::reovim_arena_finish(a);
-            allocation::reovim_arena_mem_free(memory);
+        if ext_wildmenu {
+            if key == b"popupmenu_show" {
+                if should_activate_wildmenu(arg_slice[4].data.integer, ext_popupmenu) {
+                    let items = arg_slice[0].data.array;
+                    let mut out_items = Vec::with_capacity(items.size);
+                    if items.size > 0 && !items.items.is_null() {
+                        for src in slice::from_raw_parts(items.items, items.size) {
+                            out_items.push(*src.data.array.items);
+                        }
+                    }
+                    return DecodedEvent::WildmenuShow {
+                        items: out_items,
+                        selected_obj: arg_slice[1],
+                        selected: arg_slice[1].data.integer,
+                    };
+                }
+                return DecodedEvent::PopupmenuGridInactive;
+            }
+            if key == b"popupmenu_select" && wildmenu_active {
+                return DecodedEvent::Passthrough {
+                    name: c"wildmenu_select",
+                };
+            }
+            if key == b"popupmenu_hide" && wildmenu_active {
+                return DecodedEvent::Passthrough {
+                    name: c"wildmenu_hide",
+                };
+            }
+        }
+        DecodedEvent::Passthrough { name: name_cstr }
+    }
+}
+
+fn dispatch_decoded_event(ui: &mut RemoteUi, decoded: DecodedEvent<'_>, raw_args: Array) {
+    let mut scratch = TranslatedScratch::default();
+    match decoded {
+        DecodedEvent::CmdlineFirstArg {
+            name,
+            chunks,
+            rest,
+            empty_args,
+        } => {
+            let new_args = if empty_args {
+                helpers::empty_array()
+            } else {
+                let first = object_array(build_cmdline_contents(&chunks, ui.rgb, &mut scratch));
+                let mut out = Vec::with_capacity(1 + rest.len());
+                out.push(first);
+                out.extend_from_slice(&rest);
+                scratch.alloc_array(out)
+            };
+            push(ui, name, new_args);
+        }
+        DecodedEvent::CmdlineBlockShow { name, blocks } => {
+            let mut new_blocks = Vec::with_capacity(blocks.len());
+            for block in &blocks {
+                new_blocks.push(object_array(build_cmdline_contents(
+                    block,
+                    ui.rgb,
+                    &mut scratch,
+                )));
+            }
+            let mut out = [object_array(scratch.alloc_array(new_blocks))];
+            push(ui, name, borrowed_array(&mut out));
+        }
+        DecodedEvent::WildmenuShow {
+            items,
+            selected_obj,
+            selected,
+        } => {
+            ui.wildmenu_active = true;
+            let mut out = [object_array(scratch.alloc_array(items))];
+            push(ui, c"wildmenu_show", borrowed_array(&mut out));
+            if selected != -1 {
+                out[0] = selected_obj;
+                push(ui, c"wildmenu_select", borrowed_array(&mut out));
+            }
+        }
+        DecodedEvent::PopupmenuGridInactive => {
+            ui.wildmenu_active = false;
+            push(ui, c"popupmenu_show", raw_args);
+        }
+        DecodedEvent::Passthrough { name } => {
+            push(ui, name, raw_args);
         }
     }
 }
-fn lookup(id: u64, e: Option<&mut ApiError>) -> *mut RemoteUi {
-    let ui = CONNECTED_UIS
-        .with_borrow(|reg| reg.get(id))
-        .unwrap_or(ptr::null_mut());
-    if ui.is_null()
+
+pub(crate) fn event(ui: &mut RemoteUi, name: *mut u8, args: Array) {
+    let decoded = decode_incoming_event(
+        name,
+        args,
+        ui.extensions[5],
+        ui.extensions[3],
+        ui.extensions[1],
+        ui.wildmenu_active,
+    );
+    dispatch_decoded_event(ui, decoded, args);
+}
+
+fn lookup(id: u64, e: Option<&mut ApiError>) -> Option<OwnedUiPtr> {
+    let ui = CONNECTED_UIS.with_borrow(|reg| reg.get(id));
+    if ui.is_none()
         && let Some(e) = e
     {
         let text = format!("UI not attached to channel: {}", id as i64);
@@ -1086,20 +1381,33 @@ fn lookup(id: u64, e: Option<&mut ApiError>) -> *mut RemoteUi {
     }
     ui
 }
+
+fn with_ui_mut<R>(
+    id: u64,
+    mut e: Option<&mut ApiError>,
+    f: impl FnOnce(&mut RemoteUi, Option<&mut ApiError>) -> R,
+) -> Option<R> {
+    let mut ui = lookup(id, e.as_deref_mut())?;
+    // SAFETY: `lookup` returns an `OwnedUiPtr` live in `CONNECTED_UIS` on the main thread;
+    // `f` runs synchronously without destroying the same channel's `RemoteUi`.
+    Some(f(unsafe { ui.0.as_mut() }, e))
+}
+
 pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
-    let ui_ptr = lookup(id, e);
-    if ui_ptr.is_null() {
+    let Some(owned) = lookup(id, e) else {
         return;
-    }
-    // SAFETY: `ui_ptr` is owned by `CONNECTED_UIS` and detached/destroyed on the main thread.
-    unsafe {
-        if error_exit {
-            let ui = &mut *ui_ptr;
+    };
+    if error_exit {
+        with_ui_mut(id, None, |ui, _| {
             let mut args = [integer(0)];
-            push(ui, c"error_exit".as_ptr().cast(), borrowed_array(&mut args));
+            push(ui, c"error_exit", borrowed_array(&mut args));
             flush_buffer(ui, false);
-        }
-        let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
+        });
+    }
+    let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
+    let ui_ptr = owned.as_ptr();
+    // SAFETY: `ui_ptr` was removed from `CONNECTED_UIS` and remains valid on the main thread until `into_box` drops it.
+    unsafe {
         crate::ui::reovim_ui_detach_impl(ui_ptr.cast(), id);
         let channel = crate::event::channel::find(id);
         if !channel.is_null() {
@@ -1110,15 +1418,17 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
                 (*rpc).ui = ptr::null_mut();
             }
         }
-        destroy(ui_ptr);
     }
+    drop(owned.into_box());
 }
+
 pub(crate) fn free_all() {
     let uis = CONNECTED_UIS.with_borrow_mut(ConnectedUiRegistry::drain_all);
     for ui in uis {
-        destroy(ui);
+        drop(ui.into_box());
     }
 }
+
 fn wait() {
     // SAFETY: Event loop polling runs on the main thread while waiting for UI attach.
     unsafe {
@@ -1142,6 +1452,7 @@ fn wait() {
         }
     }
 }
+
 const UI_EXT_NAMES: [&[u8]; 10] = [
     b"ext_cmdline",
     b"ext_popupmenu",
@@ -1155,116 +1466,297 @@ const UI_EXT_NAMES: [&[u8]; 10] = [
     b"_debug_float",
 ];
 
-fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mut ApiError) {
-    // SAFETY: `name.data` is a NUL-terminated API string; UI option/extension updates run on the main thread.
-    unsafe {
-        let key = CStr::from_ptr(name.data.cast()).to_bytes();
-        let want = match key {
-            b"override" | b"rgb" | b"stdin_tty" | b"stdout_tty" | b"rvi_ascii_runs" => Some(1),
-            b"term_name" => Some(4),
-            b"term_colors" | b"stdin_fd" => Some(2),
-            _ => None,
-        };
-        if let Some(kind) = want
-            && value.kind != kind
-        {
-            helpers::expected(
-                e,
-                name.data,
-                helpers::typename(kind),
-                helpers::typename(value.kind),
-            );
-            return;
+#[derive(Clone, Copy)]
+enum UiOptionValue {
+    Boolean(bool),
+    Integer(i64),
+    String(String),
+    Other(i32),
+}
+
+impl UiOptionValue {
+    const fn raw_kind(self) -> i32 {
+        match self {
+            Self::Boolean(_) => 1,
+            Self::Integer(_) => 2,
+            Self::String(_) => 4,
+            Self::Other(kind) => kind,
         }
-        match key {
-            b"override" => {
-                ui.override_capabilities = value.data.boolean;
-                return;
-            }
-            b"rvi_ascii_runs" => {
-                ui.ascii_runs = value.data.boolean;
-                return;
-            }
-            b"rgb" => {
-                ui.rgb = value.data.boolean;
-                if !init && !ui.extensions[5] {
-                    crate::ui::reovim_ui_refresh();
-                }
-                return;
-            }
-            b"term_name" => {
-                let string = helpers::string_cstr(value.data.string);
-                crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
-                ui.term_name = helpers::string_cstr(value.data.string);
-                return;
-            }
-            b"term_colors" => {
-                *crate::startup::globals_retired::t_colors
-                    .get()
-                    .cast::<i32>() = value.data.integer as i32;
-                ui.term_colors = value.data.integer as i32;
-                return;
-            }
-            b"stdin_fd" => {
-                if value.data.integer < 0 {
-                    helpers::invalid_cstr(e, c"stdin_fd", None, value.data.integer, true);
-                    return;
-                }
-                if crate::value::window::host::starting_val() != NO_SCREEN {
-                    helpers::set_error(e, 1, b"stdin_fd can only be used with first attached UI");
-                    return;
-                }
-                reovim_base::editor_globals::set_stdin_fd(value.data.integer as i32);
-                return;
-            }
-            b"stdin_tty" => {
-                if ui.channel == CHAN_STDIO {
-                    reovim_base::editor_globals::set_stdin_isatty(value.data.boolean);
-                }
-                ui.stdin_tty = value.data.boolean;
-                return;
-            }
-            b"stdout_tty" => {
-                if ui.channel == CHAN_STDIO {
-                    reovim_base::editor_globals::set_stdout_isatty(value.data.boolean);
-                }
-                ui.stdout_tty = value.data.boolean;
-                return;
-            }
-            _ => {}
-        }
-        let legacy = key == b"popupmenu_external";
-        for (i, &ext_name) in UI_EXT_NAMES.iter().enumerate() {
-            if ext_name == key || (i == 1 && legacy) {
-                if value.kind != 1 {
-                    helpers::expected(
-                        e,
-                        name.data,
-                        c"Boolean".as_ptr().cast(),
-                        helpers::typename(value.kind),
-                    );
-                    return;
-                }
-                let enabled = value.data.boolean;
-                if !init && i == 5 && enabled != ui.extensions[i] {
-                    helpers::set_error(e, 1, b"ext_linegrid option cannot be changed");
-                }
-                ui.extensions[i] = enabled;
-                if !init {
-                    crate::ui::reovim_ui_set_ext_option(
-                        ptr::from_mut(ui).cast(),
-                        i as i32,
-                        enabled,
-                    );
-                }
-                return;
-            }
-        }
-        helpers::invalid_cstr(e, c"UI option", Some(key), 0, true);
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiOptionEffect {
+    None,
+    Refresh,
+    SetTermColors(i32),
+    SetExtOption { idx: usize, enabled: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiOptionError {
+    ExpectKind {
+        want: helpers::ApiObjectKind,
+        actual_kind: i32,
+    },
+    InvalidNum {
+        key: &'static CStr,
+        value: i64,
+    },
+    Message {
+        kind: i32,
+        msg: &'static [u8],
+    },
+    UnknownOption,
+}
+
+#[derive(Clone, Copy)]
+struct UiOptionOutcome {
+    effect: UiOptionEffect,
+    term_name: Option<String>,
+    error: Option<UiOptionError>,
+}
+
+impl core::fmt::Debug for UiOptionOutcome {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("UiOptionOutcome")
+            .field("effect", &self.effect)
+            .field("term_name", &self.term_name.map(|s| (s.data, s.size)))
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
+impl PartialEq for UiOptionOutcome {
+    fn eq(&self, other: &Self) -> bool {
+        self.effect == other.effect
+            && self.term_name.map(|s| (s.data, s.size)) == other.term_name.map(|s| (s.data, s.size))
+            && self.error == other.error
+    }
+}
+
+impl Eq for UiOptionOutcome {}
+
+impl UiOptionOutcome {
+    const fn ok(effect: UiOptionEffect) -> Self {
+        Self {
+            effect,
+            term_name: None,
+            error: None,
+        }
+    }
+
+    const fn err(error: UiOptionError) -> Self {
+        Self {
+            effect: UiOptionEffect::None,
+            term_name: None,
+            error: Some(error),
+        }
+    }
+}
+
+impl UiOptionValue {
+    fn from_object(value: Object) -> Self {
+        // SAFETY: Caller supplies a valid `ApiObject` matching its `kind` tag.
+        unsafe {
+            match helpers::ApiObjectKind::from_raw(value.kind) {
+                Some(helpers::ApiObjectKind::Boolean) => Self::Boolean(value.data.boolean),
+                Some(helpers::ApiObjectKind::Integer) => Self::Integer(value.data.integer),
+                Some(helpers::ApiObjectKind::String) => Self::String(value.data.string),
+                _ => Self::Other(value.kind),
+            }
+        }
+    }
+}
+
+fn apply_ui_option(
+    ui: &mut RemoteUi,
+    init: bool,
+    key: &[u8],
+    value: UiOptionValue,
+    starting_screen: impl FnOnce() -> i32,
+    set_stdin_fd: impl FnOnce(i32),
+) -> UiOptionOutcome {
+    let want = match key {
+        b"override" | b"rgb" | b"stdin_tty" | b"stdout_tty" | b"rvi_ascii_runs" => {
+            Some(helpers::ApiObjectKind::Boolean)
+        }
+        b"term_name" => Some(helpers::ApiObjectKind::String),
+        b"term_colors" | b"stdin_fd" => Some(helpers::ApiObjectKind::Integer),
+        _ => None,
+    };
+    let actual_kind = value.raw_kind();
+    if let Some(kind) = want
+        && helpers::ApiObjectKind::from_raw(actual_kind) != Some(kind)
+    {
+        return UiOptionOutcome::err(UiOptionError::ExpectKind {
+            want: kind,
+            actual_kind,
+        });
+    }
+    match (key, value) {
+        (b"override", UiOptionValue::Boolean(b)) => {
+            ui.override_capabilities = b;
+            return UiOptionOutcome::ok(UiOptionEffect::None);
+        }
+        (b"rvi_ascii_runs", UiOptionValue::Boolean(b)) => {
+            ui.ascii_runs = b;
+            return UiOptionOutcome::ok(UiOptionEffect::None);
+        }
+        (b"rgb", UiOptionValue::Boolean(b)) => {
+            ui.rgb = b;
+            let effect = if !init && !ui.extensions[5] {
+                UiOptionEffect::Refresh
+            } else {
+                UiOptionEffect::None
+            };
+            return UiOptionOutcome::ok(effect);
+        }
+        (b"term_name", UiOptionValue::String(s)) => {
+            return UiOptionOutcome {
+                effect: UiOptionEffect::None,
+                term_name: Some(s),
+                error: None,
+            };
+        }
+        (b"term_colors", UiOptionValue::Integer(n)) => {
+            ui.term_colors = n as i32;
+            return UiOptionOutcome::ok(UiOptionEffect::SetTermColors(n as i32));
+        }
+        (b"stdin_fd", UiOptionValue::Integer(n)) => {
+            if n < 0 {
+                return UiOptionOutcome::err(UiOptionError::InvalidNum {
+                    key: c"stdin_fd",
+                    value: n,
+                });
+            }
+            if starting_screen() != NO_SCREEN {
+                return UiOptionOutcome::err(UiOptionError::Message {
+                    kind: 1,
+                    msg: b"stdin_fd can only be used with first attached UI",
+                });
+            }
+            set_stdin_fd(n as i32);
+            return UiOptionOutcome::ok(UiOptionEffect::None);
+        }
+        (b"stdin_tty", UiOptionValue::Boolean(b)) => {
+            if ui.channel == CHAN_STDIO {
+                reovim_base::editor_globals::set_stdin_isatty(b);
+            }
+            ui.stdin_tty = b;
+            return UiOptionOutcome::ok(UiOptionEffect::None);
+        }
+        (b"stdout_tty", UiOptionValue::Boolean(b)) => {
+            if ui.channel == CHAN_STDIO {
+                reovim_base::editor_globals::set_stdout_isatty(b);
+            }
+            ui.stdout_tty = b;
+            return UiOptionOutcome::ok(UiOptionEffect::None);
+        }
+        _ => {}
+    }
+    let legacy = key == b"popupmenu_external";
+    for (i, &ext_name) in UI_EXT_NAMES.iter().enumerate() {
+        if ext_name == key || (i == 1 && legacy) {
+            let UiOptionValue::Boolean(enabled) = value else {
+                return UiOptionOutcome::err(UiOptionError::ExpectKind {
+                    want: helpers::ApiObjectKind::Boolean,
+                    actual_kind,
+                });
+            };
+            let mut error = None;
+            if !init && i == 5 && enabled != ui.extensions[i] {
+                error = Some(UiOptionError::Message {
+                    kind: 1,
+                    msg: b"ext_linegrid option cannot be changed",
+                });
+            }
+            ui.extensions[i] = enabled;
+            let effect = if init {
+                UiOptionEffect::None
+            } else {
+                UiOptionEffect::SetExtOption { idx: i, enabled }
+            };
+            return UiOptionOutcome {
+                effect,
+                term_name: None,
+                error,
+            };
+        }
+    }
+    UiOptionOutcome::err(UiOptionError::UnknownOption)
+}
+
+fn set_option(
+    ui: &mut RemoteUi,
+    init: bool,
+    name: String,
+    value: Object,
+    e: &mut ApiError,
+) -> bool {
+    let key = if name.size == 0 || name.data.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller supplies a valid `ApiString` with `name.size` readable bytes.
+        unsafe { slice::from_raw_parts(name.data, name.size) }
+    };
+    let opt_val = UiOptionValue::from_object(value);
+    let outcome = apply_ui_option(
+        ui,
+        init,
+        key,
+        opt_val,
+        crate::value::window::host::starting_val,
+        reovim_base::editor_globals::set_stdin_fd,
+    );
+    if let Some(err) = outcome.error {
+        match err {
+            UiOptionError::ExpectKind { want, actual_kind } => {
+                helpers::expect_kind(e, key, want, actual_kind);
+            }
+            UiOptionError::InvalidNum { key: k, value: n } => {
+                helpers::invalid_cstr(e, k, None, n, true);
+            }
+            UiOptionError::Message { kind, msg } => {
+                helpers::set_error(e, kind, msg);
+            }
+            UiOptionError::UnknownOption => {
+                helpers::invalid_cstr(e, c"UI option", Some(key), 0, true);
+            }
+        }
+    }
+    if let Some(s) = outcome.term_name {
+        // SAFETY: `s` is a valid `ApiString` and `reovim_set_tty_option` runs on the main thread.
+        unsafe {
+            let string = helpers::string_cstr(s);
+            crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
+            ui.term_name = helpers::string_cstr(s);
+        }
+    }
+    match outcome.effect {
+        UiOptionEffect::None => false,
+        UiOptionEffect::Refresh => true,
+        UiOptionEffect::SetTermColors(colors) => {
+            // SAFETY: `t_colors` is a main-thread global option integer.
+            unsafe {
+                *crate::startup::globals_retired::t_colors
+                    .get()
+                    .cast::<i32>() = colors;
+            }
+            false
+        }
+        UiOptionEffect::SetExtOption { idx, enabled } => {
+            // SAFETY: `ui` is a live `RemoteUi` on the main thread and `idx < 10`.
+            unsafe {
+                crate::ui::reovim_ui_set_ext_option(ptr::from_mut(ui).cast(), idx as i32, enabled);
+            }
+            false
+        }
+    }
+}
+
 fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
-    if !lookup(id, None).is_null() {
+    if lookup(id, None).is_some() {
         let text = format!("UI already attached to channel: {}", id as i64);
         helpers::set_error(e, 0, text.as_bytes());
         return;
@@ -1277,39 +1769,26 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
         helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
         return;
     }
-    // SAFETY: Remote UI allocation, option parsing, and channel attachment run on the main thread.
-    unsafe {
-        let ui_ptr = allocation::reovim_xcalloc(1, mem::size_of::<RemoteUi>()).cast::<RemoteUi>();
-        let ui = &mut *ui_ptr;
-        ui.channel = id;
-        ui.width = width as i32;
-        ui.height = height as i32;
-        ui.popup_row = -1.0;
-        ui.popup_col = -1.0;
-        ui.rgb = true;
-        let opt_items = if options.size > 0 && !options.items.is_null() {
-            slice::from_raw_parts(options.items, options.size)
-        } else {
-            &[]
-        };
-        for &item in opt_items {
-            set_option(ui, true, item.key, item.value, e);
-            if e.kind != -1 {
-                allocation::reovim_xfree(ui_ptr.cast());
-                return;
-            }
+    let mut ui = Box::new(RemoteUi::new(id, width as i32, height as i32));
+    let opt_items = if options.size > 0 && !options.items.is_null() {
+        // SAFETY: Caller supplies an initialized `ApiDict` of `options.size` pairs.
+        unsafe { slice::from_raw_parts(options.items, options.size) }
+    } else {
+        &[]
+    };
+    for &item in opt_items {
+        set_option(&mut ui, true, item.key, item.value, e);
+        if e.kind != -1 {
+            return;
         }
-        normalize_ui_extensions(&mut ui.extensions);
-        ui.client_col = -1;
-        ui.packer = packer::Buffer {
-            start: ptr::null_mut(),
-            cursor: ptr::null_mut(),
-            end: ptr::null_mut(),
-            data: ui_ptr.cast(),
-            integer: 0,
-            flush: flush_callback,
-        };
-        CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, ui_ptr));
+    }
+    normalize_ui_extensions(&mut ui.extensions);
+    let ui_ptr = Box::into_raw(ui);
+    let owned = OwnedUiPtr(ptr::NonNull::new(ui_ptr).expect("Box::into_raw is non-null"));
+    CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, owned));
+    // SAFETY: `ui_ptr` is owned by `CONNECTED_UIS` and channel attachment runs on the main thread.
+    unsafe {
+        (*ui_ptr).packer.data = ui_ptr.cast();
         *crate::startup::globals_retired::current_ui
             .get()
             .cast::<u64>() = id;
@@ -1323,16 +1802,11 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
         may_trigger_vim_suspend_resume(false);
     }
 }
+
 fn legacy_attach(id: u64, width: i64, height: i64, rgb: bool, e: &mut ApiError) {
     let mut pair = Pair {
-        key: String {
-            data: c"rgb".as_ptr().cast_mut().cast(),
-            size: 3,
-        },
-        value: Object {
-            kind: 1,
-            data: ApiData { boolean: rgb },
-        },
+        key: api_string(c"rgb"),
+        value: boolean_object(rgb),
     };
     attach(
         id,
@@ -1346,8 +1820,9 @@ fn legacy_attach(id: u64, width: i64, height: i64, rgb: bool, e: &mut ApiError) 
         e,
     );
 }
+
 fn focus(id: u64, gained: bool, e: &mut ApiError) {
-    if lookup(id, Some(e)).is_null() {
+    if lookup(id, Some(e)).is_none() {
         return;
     }
     // SAFETY: `current_ui` and FocusGained/FocusLost autocmds run on the main thread.
@@ -1361,50 +1836,50 @@ fn focus(id: u64, gained: bool, e: &mut ApiError) {
         do_autocmd_focusgained(gained);
     }
 }
+
 fn detach(id: u64, e: &mut ApiError) {
     disconnect(id, Some(e), false)
 }
+
 pub(crate) fn connect(id: u64, address: *mut u8, e: &mut ApiError) {
-    let ui_ptr = lookup(id, Some(e));
-    if ui_ptr.is_null() {
-        return;
-    }
-    // SAFETY: `ui_ptr` is a live attached `RemoteUi` and `address` is a NUL-terminated C string.
-    unsafe {
-        let mut args = [object_string(borrowed(address))];
-        push(
-            &mut *ui_ptr,
-            c"connect".as_ptr().cast(),
-            borrowed_array(&mut args),
-        );
-    }
+    // SAFETY: `address` is a NUL-terminated C string from the RPC/API boundary.
+    let addr_cstr = unsafe { CStr::from_ptr(address.cast()) };
+    with_ui_mut(id, Some(e), |ui, _| {
+        let mut args = [object_string(api_string(addr_cstr))];
+        push(ui, c"connect", borrowed_array(&mut args));
+    });
 }
+
 fn stop(_ui: *mut RemoteUi) {}
+
 fn resize(id: u64, width: i64, height: i64, e: &mut ApiError) {
-    let ui_ptr = lookup(id, Some(e));
-    if ui_ptr.is_null() {
-        return;
+    let resized = with_ui_mut(id, Some(e), |ui, e| {
+        if width <= 0 || height <= 0 {
+            if let Some(e) = e {
+                helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
+            }
+            return false;
+        }
+        ui.width = width as i32;
+        ui.height = height as i32;
+        true
+    });
+    if resized == Some(true) {
+        crate::ui::reovim_ui_refresh();
     }
-    if width <= 0 || height <= 0 {
-        helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
-        return;
-    }
-    // SAFETY: `ui_ptr` is a live attached `RemoteUi` on the main thread.
-    unsafe {
-        (*ui_ptr).width = width as i32;
-        (*ui_ptr).height = height as i32;
-    }
-    crate::ui::reovim_ui_refresh();
 }
+
 fn option(id: u64, name: String, value: Object, e: &mut ApiError) {
-    let ui_ptr = lookup(id, Some(e));
-    if !ui_ptr.is_null() {
-        // SAFETY: `ui_ptr` is a live attached `RemoteUi` on the main thread.
-        unsafe { set_option(&mut *ui_ptr, false, name, value, e) };
+    let needs_refresh = with_ui_mut(id, Some(e), |ui, e| {
+        e.is_some_and(|e| set_option(ui, false, name, value, e))
+    });
+    if needs_refresh == Some(true) {
+        crate::ui::reovim_ui_refresh();
     }
 }
+
 fn resize_grid(id: u64, grid: i64, width: i64, height: i64, e: &mut ApiError) {
-    if lookup(id, Some(e)).is_null() {
+    if lookup(id, Some(e)).is_none() {
         return;
     }
     if grid == 1 {
@@ -1414,42 +1889,42 @@ fn resize_grid(id: u64, grid: i64, width: i64, height: i64, e: &mut ApiError) {
         unsafe { crate::ui::reovim_ui_grid_resize(grid as i32, width as i32, height as i32, e) };
     }
 }
+
 fn popup_height(id: u64, height: i64, e: &mut ApiError) {
-    let ui_ptr = lookup(id, Some(e));
-    if ui_ptr.is_null() {
-        return;
-    }
-    if height <= 0 {
-        helpers::set_error(e, 1, b"Expected pum height > 0");
-        return;
-    }
-    // SAFETY: `ui_ptr` is a live attached `RemoteUi` on the main thread.
-    unsafe {
-        let ui = &mut *ui_ptr;
+    with_ui_mut(id, Some(e), |ui, e| {
+        if height <= 0 {
+            if let Some(e) = e {
+                helpers::set_error(e, 1, b"Expected pum height > 0");
+            }
+            return;
+        }
         if !ui.extensions[1] {
-            helpers::set_error(e, 1, b"UI must support the ext_popupmenu option");
+            if let Some(e) = e {
+                helpers::set_error(e, 1, b"UI must support the ext_popupmenu option");
+            }
             return;
         }
         ui.popup_lines = height as i32;
-    }
+    });
 }
+
 fn popup_bounds(id: u64, width: f64, height: f64, row: f64, col: f64, e: &mut ApiError) {
-    let ui_ptr = lookup(id, Some(e));
-    if ui_ptr.is_null() {
-        return;
-    }
-    // SAFETY: `ui_ptr` is a live attached `RemoteUi` on the main thread.
-    unsafe {
-        let ui = &mut *ui_ptr;
+    with_ui_mut(id, Some(e), |ui, e| {
         if !ui.extensions[1] {
-            helpers::set_error(e, 1, b"UI must support the ext_popupmenu option");
+            if let Some(e) = e {
+                helpers::set_error(e, 1, b"UI must support the ext_popupmenu option");
+            }
             return;
         }
         if width <= 0.0 {
-            helpers::set_error(e, 1, b"Expected width > 0");
+            if let Some(e) = e {
+                helpers::set_error(e, 1, b"Expected width > 0");
+            }
             return;
         } else if height <= 0.0 {
-            helpers::set_error(e, 1, b"Expected height > 0");
+            if let Some(e) = e {
+                helpers::set_error(e, 1, b"Expected height > 0");
+            }
             return;
         }
         ui.popup_row = row;
@@ -1457,21 +1932,20 @@ fn popup_bounds(id: u64, width: f64, height: f64, row: f64, col: f64, e: &mut Ap
         ui.popup_width = width;
         ui.popup_height = height;
         ui.popup_position = true;
-    }
+    });
 }
+
 fn broadcast(_id: u64, content: String, _e: &mut ApiError) {
     let mut i = 0;
     let mut any = false;
-    // SAFETY: `attached_ui_at` returns live attached `RemoteUi` pointers on the main thread.
-    unsafe {
-        while let Some(ui) = crate::ui::attached_ui_at(i) {
-            ui_send(&mut *ui.cast::<RemoteUi>(), content);
-            any = true;
-            i += 1;
-        }
-        if any {
-            crate::ui::reovim_ui_log(c"ui_send".as_ptr().cast());
-        }
+    while let Some(ui_ptr) = crate::ui::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at` returns live attached `RemoteUi` pointers on the main thread.
+        unsafe { ui_send(&mut *ui_ptr.cast::<RemoteUi>(), content) };
+        any = true;
+        i += 1;
+    }
+    if any {
+        crate::ui::reovim_ui_log_cstr(c"ui_send");
     }
 }
 
@@ -1520,7 +1994,7 @@ entry!(remote_ui_hl_attr_define,(ui:*mut RemoteUi,id:i64,rgb:HlAttrs,cterm:HlAtt
 entry!(remote_ui_highlight_set,(ui:*mut RemoteUi,id:i32)->(),highlight_set(&mut *ui,id));
 entry!(remote_ui_grid_cursor_goto,(ui:*mut RemoteUi,grid:i64,row:i64,col:i64)->(),grid_cursor(&mut *ui,grid,row,col));
 entry!(remote_ui_cursor_goto,(ui:*mut RemoteUi,row:i64,col:i64)->(),cursor(&mut *ui,row,col));
-entry!(remote_ui_put,(ui:*mut RemoteUi,cell:*const u8)->(),put_cell(&mut *ui,cell));
+entry!(remote_ui_put,(ui:*mut RemoteUi,cell:*const u8)->(),put_cell_bytes(&mut *ui, CStr::from_ptr(cell.cast()).to_bytes()));
 entry!(remote_ui_raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),raw_line(&mut *ui,grid,row,start,end,clear,clear_attr,flags,chunk,attrs));
 entry!(remote_ui_flush,(ui:*mut RemoteUi)->(),flush(&mut *ui));
 entry!(remote_ui_ui_send,(ui:*mut RemoteUi,content:String)->(),ui_send(&mut *ui,content));
@@ -1530,20 +2004,6 @@ entry!(nvim_ui_send,(id:u64,content:String,e:*mut ApiError)->(),broadcast(id,con
 
 // Retired `ui_events_remote.generated.h` (gen_api_ui_events.lua over api/ui_events.in.h):
 // one `push_call` per non-`remote_impl`/non-`client_impl` event, args in declaration order.
-fn boolean_object(b: bool) -> Object {
-    Object {
-        kind: 1,
-        data: ApiData { boolean: b },
-    }
-}
-fn window_object(w: i32) -> Object {
-    Object {
-        kind: 9,
-        data: ApiData {
-            integer: i64::from(w),
-        },
-    }
-}
 fn push_event(ui: &mut RemoteUi, name: &'static CStr, args: &mut [Object]) {
     // `noargs` is the immutable `ARRAY_DICT_INIT` global.
     let args = if args.is_empty() {
@@ -1551,7 +2011,7 @@ fn push_event(ui: &mut RemoteUi, name: &'static CStr, args: &mut [Object]) {
     } else {
         borrowed_array(args)
     };
-    push(ui, name.as_ptr().cast(), args)
+    push(ui, name, args)
 }
 macro_rules! event {
     ($symbol:ident,$name:literal,($($arg:ident:$ty:ty=>$obj:expr),*)) => {
@@ -1647,6 +2107,31 @@ mod tests {
     }
 
     #[test]
+    fn mpack_writer_at_and_write_grid_cell_variants() {
+        let mut buf = [0u8; 64];
+        buf[0] = 0x99;
+        let mut w = MpackWriter::at(&mut buf, 1);
+        let len_slot = w.write_dynamic_array16();
+        let cell_a = grid::schar_from_slice(b"a");
+        let cell_utf8 = grid::schar_from_slice("é".as_bytes());
+        w.write_grid_cell(cell_a, 5, 1, -1); // [text, attr]
+        w.write_grid_cell(cell_utf8, 5, 1, 5); // [text] (same attr, repeat=1)
+        w.write_grid_cell(SPACE_SCHAR, 0, 3, 5); // [text, attr, repeat]
+        w.patch_u16_be_at(len_slot, 3);
+        let written = w.written();
+        assert_eq!(
+            &buf[..written],
+            &[
+                0x99, // preserved prefix
+                0xdc, 0x00, 0x03, // array16(3)
+                0x92, 0xa1, b'a', 0x05, // ["a", 5]
+                0x91, 0xa2, 0xc3, 0xa9, // ["é"]
+                0x93, 0xa1, b' ', 0x00, 0x03, // [" ", 0, 3]
+            ]
+        );
+    }
+
+    #[test]
     fn mpack_writer_fixstr_empty_and_nonempty() {
         let mut buf = [0u8; 16];
         let mut w = MpackWriter::new(&mut buf);
@@ -1657,6 +2142,26 @@ mod tests {
             &buf[..written],
             &[0xa0, 0xa6, b'r', b'e', b'd', b'r', b'a', b'w']
         );
+    }
+
+    #[test]
+    fn current_event_name_set_match_and_clear() {
+        let mut name = CurrentEventName::EMPTY;
+        assert_eq!(name.as_slice(), None);
+        assert!(!name.matches(b"grid_line"));
+
+        name.set(b"grid_line");
+        assert_eq!(name.as_slice(), Some(&b"grid_line"[..]));
+        assert!(name.matches(b"grid_line"));
+        assert!(!name.matches(b"flush"));
+
+        let max_name = [b'x'; 31];
+        name.set(&max_name);
+        assert_eq!(name.as_slice(), Some(&max_name[..]));
+
+        name.clear();
+        assert_eq!(name.as_slice(), None);
+        assert!(!name.matches(b"grid_line"));
     }
 
     #[test]
@@ -1710,7 +2215,135 @@ mod tests {
         let pair = empty_pair();
         assert!(pair.key.data.is_null() && pair.key.size == 0);
         assert_eq!(pair.value.kind, 0);
-        let arena = empty_arena();
-        assert!(arena.block.is_null() && arena.position == 0 && arena.size == 0);
+    }
+
+    #[test]
+    fn apply_ui_option_validates_types_extensions_and_effects() {
+        let mut ui = RemoteUi::test_stub(7, 80, 24);
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                true,
+                b"override",
+                UiOptionValue::Boolean(true),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::ok(UiOptionEffect::None)
+        );
+        assert!(ui.override_capabilities);
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                false,
+                b"rgb",
+                UiOptionValue::Boolean(false),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::ok(UiOptionEffect::Refresh)
+        );
+        assert!(!ui.rgb);
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                false,
+                b"popupmenu_external",
+                UiOptionValue::Boolean(true),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::ok(UiOptionEffect::SetExtOption {
+                idx: 1,
+                enabled: true,
+            })
+        );
+        assert!(ui.extensions[1]);
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                false,
+                b"ext_linegrid",
+                UiOptionValue::Boolean(true),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome {
+                effect: UiOptionEffect::SetExtOption {
+                    idx: 5,
+                    enabled: true,
+                },
+                term_name: None,
+                error: Some(UiOptionError::Message {
+                    kind: 1,
+                    msg: b"ext_linegrid option cannot be changed",
+                }),
+            }
+        );
+        assert!(ui.extensions[5]);
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                true,
+                b"rgb",
+                UiOptionValue::Integer(1),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::err(UiOptionError::ExpectKind {
+                want: helpers::ApiObjectKind::Boolean,
+                actual_kind: 2,
+            })
+        );
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                true,
+                b"stdin_fd",
+                UiOptionValue::Integer(-1),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::err(UiOptionError::InvalidNum {
+                key: c"stdin_fd",
+                value: -1,
+            })
+        );
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                true,
+                b"no_such_option",
+                UiOptionValue::Boolean(true),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::err(UiOptionError::UnknownOption)
+        );
+    }
+
+    #[test]
+    fn translated_scratch_allocates_pair_and_array_buffers() {
+        let mut scratch = TranslatedScratch::default();
+        let empty = scratch.alloc_array(Vec::new());
+        assert_eq!(empty.size, 0);
+        assert!(empty.items.is_null());
+
+        let pair = scratch.alloc_pair_array(
+            object_dict(helpers::empty_dict()),
+            object_string(api_string(c"echo")),
+        );
+        let built = scratch.alloc_array(vec![object_array(pair)]);
+        assert_eq!(built.size, 1);
+        assert!(!built.items.is_null());
+        assert_eq!(scratch.arrays.len(), 1);
+        assert_eq!(scratch.pairs.len(), 1);
+        assert!(scratch.dicts.is_empty());
     }
 }
