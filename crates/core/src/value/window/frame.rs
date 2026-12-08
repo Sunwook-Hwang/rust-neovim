@@ -2790,8 +2790,7 @@ fn entering_window(live_win: Option<LiveWindow<'_>>) {
     if insert != 0 {
         reovim_base::editor_globals::set_stop_insert_mode(false);
     }
-    // SAFETY: `super::STATE` is the initialized editor mode bitmask on the main thread.
-    let in_insert = unsafe { *super::STATE & super::INSERT_MODE != 0 };
+    let in_insert = super::host::state_val() & super::INSERT_MODE != 0;
     if !in_insert {
         reovim_base::editor_globals::set_restart_edit(insert);
     }
@@ -3026,10 +3025,7 @@ fn close_tabpage(live_tab: Option<LiveTabpage<'_>>) {
     let tab_next_ptr = live_tab.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
     let first_ref = super::host::firsttab_live().map(LiveTabpage::raw);
     let previous = if first_ref == Some(live_tab.raw()) {
-        // SAFETY: `first_tab()` is the live global tabpage list head on the editor main thread.
-        unsafe {
-            *super::host::first_tab() = tab_next_ptr;
-        }
+        super::host::set_first_tab(tab_next_ptr);
         super::host::firsttab_live().map(LiveTabpage::raw)
     } else {
         let candidate = super::host::firsttab_live()
@@ -3738,8 +3734,7 @@ fn win_split(size: i32, mut flags: i32) -> i32 {
     if may_open_tabpage() != 0 {
         return 1;
     }
-    // SAFETY: `split_modifiers()` returns a valid main-thread command-modifier pointer.
-    flags |= unsafe { *super::host::split_modifiers() };
+    flags |= super::host::split_modifiers_val();
     if flags & super::SPLIT_TOP != 0 && flags & super::SPLIT_BOTTOM != 0 {
         super::host::move_error(3);
         return 0;
@@ -4059,8 +4054,7 @@ fn equal_frame_axis<const HEIGHT: bool>(
         let ro_frame = live_frame.as_ref();
         let minimum = frame_minimum_live::<HEIGHT>(ro_frame, no_window);
         extra_separator = if HEIGHT {
-            // SAFETY: `cmdline_row()` returns a valid main-thread global pointer.
-            let cmdline_row = unsafe { *super::host::cmdline_row() };
+            let cmdline_row = super::host::cmdline_row_val();
             i32::from(
                 (row + height >= cmdline_row && super::host::last_status_val() == 0)
                     || global_stl_height() > 0,
@@ -4259,8 +4253,7 @@ fn win_equal_rec(
 }
 fn win_equal(next: Option<LiveWindow<'_>>, current: bool, mut direction: i32) {
     if direction == 0 {
-        // SAFETY: `super::EQUAL_DIRECTION` points to a valid NUL-terminated `'equalalways'`/`'eadirection'` option string.
-        direction = unsafe { i32::from(**super::EQUAL_DIRECTION) };
+        direction = i32::from(super::host::equal_direction_byte());
     }
     let target = next.or_else(super::host::curwin_live);
     let mut top = super::host::topframe_live_mut();
@@ -4420,10 +4413,7 @@ fn trigger_winnewpre() {
 }
 fn do_autocmd_winclosed(live_win: Option<LiveWindow<'_>>) {
     static RECURSIVE: AtomicBool = AtomicBool::new(false);
-    // SAFETY: Queries main-thread autocmd event table for `EVENT_WINCLOSED`.
-    let has_event = unsafe {
-        crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_WINCLOSED)
-    };
+    let has_event = super::host::has_event(super::EVENT_WINCLOSED);
     if RECURSIVE.load(Ordering::Relaxed) || !has_event {
         return;
     }
@@ -4444,10 +4434,7 @@ fn trigger_tabclosedpre(live_tab: Option<LiveTabpage<'_>>) {
     static RECURSIVE: AtomicBool = AtomicBool::new(false);
     let tab = live_tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
     let previous = super::host::curtab_live().map(LiveTabpage::raw);
-    // SAFETY: Queries main-thread autocmd event table for `EVENT_TABCLOSEDPRE`.
-    let has_event = unsafe {
-        crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_TABCLOSEDPRE)
-    };
+    let has_event = super::host::has_event(super::EVENT_TABCLOSEDPRE);
     if !has_event || RECURSIVE.load(Ordering::Relaxed) {
         return;
     }

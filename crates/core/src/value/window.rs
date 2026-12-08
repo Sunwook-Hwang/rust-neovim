@@ -3471,6 +3471,37 @@ pub mod host {
     }
 
     #[inline]
+    pub(crate) fn set_first_tab(ptr: *mut c_void) {
+        write_global(first_tab(), ptr);
+    }
+
+    #[inline]
+    pub(crate) fn cmdline_row_val() -> i32 {
+        read_global(cmdline_row())
+    }
+
+    #[inline]
+    pub(crate) fn split_modifiers_val() -> i32 {
+        read_global(split_modifiers())
+    }
+
+    #[inline]
+    pub(crate) fn state_val() -> i32 {
+        read_global(super::STATE)
+    }
+
+    #[inline]
+    pub(crate) fn equal_direction_byte() -> u8 {
+        read_global(read_global(super::EQUAL_DIRECTION).cast_const())
+    }
+
+    #[inline]
+    pub(crate) fn has_event(event: i32) -> bool {
+        // SAFETY: Queries main-thread autocmd event table for `event`.
+        unsafe { super::eval_retired::reovim_window_has_event(event) }
+    }
+
+    #[inline]
     pub(crate) fn tab_snapshot_slot_mut<'a>(
         tp: &'a mut LiveTabpageMut<'_>,
         index: i32,
