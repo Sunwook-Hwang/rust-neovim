@@ -783,15 +783,14 @@ fn langmap_lookup(entries: &[LanguageEntry], character: i32) -> i32 {
         .map_or(character, |idx| entries[idx].to)
 }
 export!(reovim_do_map,(maptype:i32,argument:*mut u8,mode:i32,abbreviation:bool)->i32,h,{
-    let mut args=core::mem::MaybeUninit::<MapArguments>::uninit();
-    let parsed=reovim_str_to_mapargs(argument,maptype==1,args.as_mut_ptr());
-    let args=args.as_mut_ptr();
+    let mut args = MapArguments::default();
+    let parsed=reovim_str_to_mapargs(argument,maptype==1,&raw mut args);
     let result=match parsed {
-        0=>reovim_buf_do_map(maptype,args,mode,abbreviation,*host::current_buffer()),
+        0=>reovim_buf_do_map(maptype,&raw mut args,mode,abbreviation,*host::current_buffer()),
         1=>1,
         _=>{debug_assert!(false,"Unknown return code from str_to_mapargs");-1}
     };
-    crate::input::free((*args).rhs.cast());crate::input::free((*args).original_rhs.cast());
+    crate::input::free(args.rhs.cast());crate::input::free(args.original_rhs.cast());
     result
 });
 export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,argument:*mut u8,force:bool,abbreviation:bool,unmap:bool,command_index:i32)->*mut u8,h,{

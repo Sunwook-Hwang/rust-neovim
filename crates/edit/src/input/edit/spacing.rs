@@ -211,7 +211,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                 ptr::null_mut(),
             );
             let tab = c"\t".as_ptr().cast_mut().cast();
-            let mut context: CharacterSizeContext = core::mem::zeroed();
+            let mut context = crate::input::empty_character_size_context();
             let raw = ptr::addr_of_mut!(context).cast();
             let mut typ = crate::cursor::init_size(
                 raw,

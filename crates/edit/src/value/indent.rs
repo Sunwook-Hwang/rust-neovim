@@ -383,9 +383,7 @@ unsafe fn get_number_indent(line: i32) -> i32 {
             .read(reovim_state::typed_refs::buf::FORMATLIST);
         let prog = retired::vim_regcomp(pat, 1);
         if !prog.is_null() {
-            let mut reg: crate::regex::Match = core::mem::zeroed();
-            reg.prog = prog;
-            reg.ic = false;
+            let mut reg = crate::input::empty_regex_match(prog);
             if retired::vim_regexec(
                 &mut reg,
                 retired::native_edit_line(*host::current_buf(), line).add(lead as usize),
@@ -735,9 +733,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
                     drop(cache);
                     let prog = breakindent_flp_prog(flp);
                     if !prog.is_null() {
-                        let mut reg: crate::regex::Match = core::mem::zeroed();
-                        reg.prog = prog;
-                        reg.ic = false;
+                        let mut reg = crate::input::empty_regex_match(prog);
                         if retired::vim_regexec(&mut reg, line, 0) {
                             if listopt > 0 {
                                 slot.borrow_mut().list = listopt;

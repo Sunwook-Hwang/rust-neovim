@@ -264,16 +264,17 @@ movement!(reovim_ins_pagedown, (), _h, {
 pub(crate) use crate::cursor::plines::reovim_getvcol_nolist as start_column;
 #[inline]
 pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
+    let mut op = crate::cursor::mouse::control::empty_operator_arguments();
+    let mut cmd = crate::cursor::mouse::control::Command::empty();
+    cmd.operator = &raw mut op;
+    // SAFETY: `op` and `cmd` are validly initialized stack values for `reovim_pagescroll`.
     unsafe {
-        let mut op = core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed();
-        let mut cmd = core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed();
-        (*cmd.as_mut_ptr()).operator = op.as_mut_ptr();
         crate::cursor::viewport::scroll::reovim_pagescroll(
             a0,
             a1,
             a2,
-            op.as_mut_ptr().cast(),
-            cmd.as_mut_ptr().cast(),
+            (&raw mut op).cast(),
+            (&raw mut cmd).cast(),
         )
     }
 }

@@ -565,7 +565,7 @@ unsafe fn escape_position() -> (i32, i32) {
                 if reovim_base::editor_globals::did_ai() && *tail == 0 {
                     *column() = 0;
                     let end = line.add((*cursor).col as usize);
-                    let mut context: super::edit::text::CharacterSizeContext = core::mem::zeroed();
+                    let mut context = crate::input::empty_character_size_context();
                     let raw = ptr::addr_of_mut!(context).cast();
                     let typ = crate::cursor::init_size(
                         raw,

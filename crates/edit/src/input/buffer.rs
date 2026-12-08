@@ -1496,13 +1496,13 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
     if error!=0 {host::open_error(name,error);retired::with_getchar_state(|s| s.curscript -= 1);return;}
     reovim_save_typebuf();
     if directly {
-        let mut operator=core::mem::MaybeUninit::<OperatorArguments>::uninit();
+        let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
         let saved_mode= *crate::input::state::state_hf::mode();let saved_restart= reovim_base::editor_globals::restart_edit();let saved_operation= *crate::input::state::state_hf::finish_operation();let saved_scroll= reovim_base::editor_globals::msg_scroll();
         *crate::input::state::state_hf::mode().cast_mut()=1;reovim_base::editor_globals::set_msg_scroll(0);reovim_base::editor_globals::set_restart_edit(0);
-        crate::value::operators::reovim_clear_oparg(operator.as_mut_ptr().cast());*crate::input::state::state_hf::finish_operation().cast_mut()=false;
+        crate::value::operators::reovim_clear_oparg((&raw mut operator).cast());*crate::input::state::state_hf::finish_operation().cast_mut()=false;
         let old_script = retired::with_getchar_state(|s| s.curscript);
         loop {
-            host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd(operator.as_mut_ptr().cast(),false);reovim_vpeekc();
+            host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd((&raw mut operator).cast(),false);reovim_vpeekc();
             if retired::with_getchar_state(|s| s.curscript < old_script) {break;}
         }
         *crate::input::state::state_hf::mode().cast_mut()=saved_mode;reovim_base::editor_globals::set_msg_scroll(saved_scroll);reovim_base::editor_globals::set_restart_edit(saved_restart);*crate::input::state::state_hf::finish_operation().cast_mut()=saved_operation;

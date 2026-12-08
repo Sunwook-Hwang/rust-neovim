@@ -40,6 +40,55 @@ pub(crate) fn empty_saved_event() -> crate::value::expression::evaluator::parser
     }
 }
 
+/// Safe Rust constructor for a regex `Match` (`regmatch_T`) bound to `prog`, without `mem::zeroed()`.
+pub(crate) fn empty_regex_match(prog: *mut Prog) -> Match {
+    Match {
+        prog,
+        start: [ptr::null_mut(); 10],
+        end: [ptr::null_mut(); 10],
+        col: 0,
+        ic: false,
+    }
+}
+
+/// Safe Rust constructor for an empty `Callback` (`Callback`) without `mem::zeroed()`.
+pub(crate) const fn empty_callback() -> crate::value::Callback {
+    crate::value::Callback {
+        data: crate::value::CallbackPayload {
+            pointer: ptr::null_mut(),
+        },
+        kind: 0,
+    }
+}
+
+/// Safe Rust constructor for a zero-initialized `CharacterSizeContext` (`CharsizeArg`) without `mem::zeroed()`.
+pub(crate) fn empty_character_size_context() -> crate::decoration::CharacterSizeContext {
+    let zero_pos = crate::decoration::MarkPos { row: 0, col: 0 };
+    crate::decoration::CharacterSizeContext {
+        window: ptr::null_mut(),
+        line: ptr::null_mut(),
+        tabstop: false,
+        indent_width: 0,
+        virtual_row: 0,
+        left_width: 0,
+        right_width: 0,
+        maximum_head: 0,
+        iterator: [crate::decoration::MarkIter {
+            position: zero_pos,
+            level: 0,
+            node: ptr::null_mut(),
+            index: 0,
+            stack: core::array::from_fn(|_| crate::decoration::MarkStack {
+                oldcol: 0,
+                index: 0,
+            }),
+            intersection_index: 0,
+            intersection_position: zero_pos,
+            intersection_position_x: zero_pos,
+        }],
+    }
+}
+
 pub(crate) const EXPANSION_BUFFER: usize = 120;
 pub(crate) const EX_ARGUMENT: usize = 0;
 pub(crate) const IO_CAPACITY: usize = 1025;
@@ -503,8 +552,7 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, {
     let hist_len = input_hf::length();
     if hist_len == 0 || !(0..5).contains(&kind) || *pattern == 0 || *input_hf::indices().add(kind as usize) < 0 { return 0; }
     let original = *input_hf::indices().add(kind as usize);
-    let mut matched:Match = core::mem::zeroed();
-    matched.prog = crate::regex::reovim_vim_regcomp(pattern,3);
+    let mut matched = empty_regex_match(crate::regex::reovim_vim_regcomp(pattern, 3));
     if matched.prog.is_null() { return 0; }
     let table = *input_hf::history().add(kind as usize);
     let mut found = false;
@@ -769,5 +817,27 @@ mod input_history_safe_tests {
         assert_eq!(parse_history_kind_bytes(b">"), 4);
         assert_eq!(parse_history_kind_bytes(b"cmdx"), -1);
         assert_eq!(parse_history_kind_bytes(b""), -1);
+    }
+
+    #[test]
+    fn safe_constructors_for_regex_match_callback_and_charsize_context() {
+        let m = super::empty_regex_match(core::ptr::null_mut());
+        assert!(m.prog.is_null());
+        assert!(!m.ic);
+        assert_eq!(m.col, 0);
+        assert!(m.start.iter().all(|p| p.is_null()));
+        assert!(m.end.iter().all(|p| p.is_null()));
+
+        let cb = super::empty_callback();
+        assert_eq!(cb.kind, 0);
+
+        let ctx = super::empty_character_size_context();
+        assert!(ctx.window.is_null());
+        assert!(ctx.line.is_null());
+        assert!(!ctx.tabstop);
+        assert_eq!(ctx.indent_width, 0);
+        assert_eq!(ctx.iterator[0].level, 0);
+        assert!(ctx.iterator[0].node.is_null());
+        assert_eq!(ctx.iterator[0].stack.len(), 20);
     }
 }

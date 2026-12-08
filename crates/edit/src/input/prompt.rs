@@ -310,21 +310,31 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             .get()
             .cast_const()
             .cast::<i32>();
+        struct PromptInputGuard;
+        impl Drop for PromptInputGuard {
+            fn drop(&mut self) {
+                // SAFETY: Paired with incrementing `no_mapping` and `allow_keys` on entry.
+                unsafe {
+                    *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+                    *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+                }
+            }
+        }
         flush();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
         *crate::input::buffer::buffer_hf::allow_keys() += 1;
+        let _input_guard = PromptInputGuard;
         let response = crate::completion::reovim_getcmdline_prompt(
             -1,
             prompt,
             highlight,
             EXPAND_NOTHING,
             ptr::null(),
-            core::mem::zeroed(),
+            crate::input::empty_callback(),
             one_key,
             mouse_used,
         );
-        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
-        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+        drop(_input_guard);
         if !response.is_null() {
             result = if one_key {
                 *response.cast::<i8>() as i32

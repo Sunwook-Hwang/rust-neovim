@@ -256,7 +256,7 @@ if super::arrow::reovim_stop_arrow()==0{return;}buffer::reovim_AppendCharToRedob
   (*super::cursor()).col-=1;crate::input::edit::lifecycle::delete_character(false);if *crate::input::state::state_hf::mode()&0x100!=0{super::reovim_replace_pop_ins();}
   if last==94{reovim_base::editor_globals::set_old_indent(crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(),*super::buffer().add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer().add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>()));}1
  }else if character==4{3}else{2};
- let mut context:CharacterSizeContext=core::mem::zeroed();crate::value::indent::reovim_change_indent(typ,0,1,true,core::ptr::addr_of_mut!(context).cast());
+ let mut context = crate::input::empty_character_size_context();crate::value::indent::reovim_change_indent(typ,0,1,true,core::ptr::addr_of_mut!(context).cast());
  if reovim_base::editor_globals::did_ai(){let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t'){p=p.add(1);}
  if *p!=0{reovim_base::editor_globals::set_did_ai(false);}}
  reovim_base::editor_globals::set_did_si(false);reovim_base::editor_globals::set_can_si(false);reovim_base::editor_globals::set_can_si_back(false);super::with_edit_state(|s| s.can_cindent = false);
