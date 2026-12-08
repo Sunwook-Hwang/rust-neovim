@@ -235,11 +235,11 @@ pub(crate) fn lookup_namespace_id(name: &[u8]) -> Option<i32> {
     NAMESPACES.with(|table| table.borrow().lookup_by_name(name))
 }
 
-const ONE_HL_NAME: usize = 1;
-const MANY_LIMIT: usize = 0;
-const MANY_HL_NAME: usize = 2;
-const MANY_FILTER: usize = 4;
-const NS_WINS: usize = 0;
+const ONE_HL_NAME_BIT: u64 = 1 << 2;
+const MANY_LIMIT_BIT: u64 = 1 << 2;
+const MANY_HL_NAME_BIT: u64 = 1 << 4;
+const MANY_FILTER_BIT: u64 = 1 << 1;
+const NS_WINS_BIT: u64 = 1 << 1;
 const SET_ID: usize = 0;
 const SET_END_LINE: usize = 1;
 const SET_END_ROW: usize = 2;
@@ -799,7 +799,7 @@ fn get_one(buf: i32, ns: i64, id: i64, opts: &GetOne, arena: *mut Arena, err: &m
     if !validate_namespace(ns, err) {
         return helpers::empty_array();
     }
-    let hl_name = opts.present & [1u64 << 1, 1 << 2][ONE_HL_NAME] == 0 || opts.hl_name;
+    let hl_name = opts.present & ONE_HL_NAME_BIT == 0 || opts.hl_name;
     let mark = buf_extmark_from_id(b, ns as u32, id as u32);
     if mark.start.pos.row < 0 {
         return helpers::empty_array();
@@ -892,9 +892,8 @@ fn get_many(
     if ns != -1 && !validate_namespace(ns, err) {
         return empty;
     }
-    let hl_name = opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_HL_NAME] == 0
-        || opts.hl_name;
-    let mut limit = if opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_LIMIT] != 0 {
+    let hl_name = opts.present & MANY_HL_NAME_BIT == 0 || opts.hl_name;
+    let mut limit = if opts.present & MANY_LIMIT_BIT != 0 {
         opts.limit
     } else {
         -1
@@ -906,7 +905,7 @@ fn get_many(
         limit = i64::MAX;
     }
     let mut filter = 1;
-    if opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_FILTER] != 0 {
+    if opts.present & MANY_FILTER_BIT != 0 {
         let filter_bytes = helpers::truncate_at_nul(api_str_bytes(&opts.filter));
         let Some(f) = parse_extmark_filter(filter_bytes) else {
             helpers::set_expected_bytes(
@@ -1186,7 +1185,7 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
     }
     let ns = ns as u32;
     let mut scoped = true;
-    if opts.present & [1u64 << 1][NS_WINS] != 0 {
+    if opts.present & NS_WINS_BIT != 0 {
         let win_objs = api_array_slice(&opts.wins);
         scoped = !win_objs.is_empty();
         let mut windows = HashSet::with_capacity(win_objs.len());
@@ -1226,7 +1225,7 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
 
 fn ns_get(ns: i64, arena: *mut Arena, err: &mut Error) -> NamespaceOptions {
     let mut opts = NamespaceOptions {
-        present: [1u64 << 1][NS_WINS],
+        present: NS_WINS_BIT,
         wins: helpers::empty_array(),
     };
     if !validate_namespace(ns, err)
@@ -1298,6 +1297,40 @@ fn resolve_conceal_char(conceal: String) -> Option<u32> {
     }
 }
 
+/// Materializes parsed `virt_text` and `virt_lines` chunks in Safe Rust, returning `Some`
+/// only when the corresponding decoration is non-empty so callers never inspect `VirtData` unions.
+fn materialize_virt_decorations(
+    mut vt: decoration::VirtText,
+    parsed_vt: Option<Vec<ParsedChunk>>,
+    mut vl: decoration::VirtText,
+    parsed_vl: Option<(Vec<Vec<ParsedChunk>>, i32)>,
+) -> (Option<decoration::VirtText>, Option<decoration::VirtText>) {
+    let active_vt = parsed_vt.and_then(|chunks| {
+        if chunks.is_empty() {
+            None
+        } else {
+            vt.data.text = materialize_virt_text(&chunks, Some(&mut vt.width));
+            Some(vt)
+        }
+    });
+    let active_vl = parsed_vl.and_then(|(lines, flags)| {
+        if lines.is_empty() {
+            None
+        } else {
+            let built: Vec<decoration::VirtLine> = lines
+                .into_iter()
+                .map(|line_chunks| decoration::VirtLine {
+                    line: materialize_virt_text(&line_chunks, None),
+                    flags,
+                })
+                .collect();
+            vl.data.lines = vec_into_native_vec(built);
+            Some(vl)
+        }
+    });
+    (active_vt, active_vl)
+}
+
 fn commit_ephemeral_mark(
     state: *mut decoration::DecorState,
     ns: u32,
@@ -1307,35 +1340,23 @@ fn commit_ephemeral_mark(
     col: i32,
     end_row: i32,
     end_col: i32,
-    mut vt: decoration::VirtText,
+    vt: decoration::VirtText,
     parsed_vt: Option<Vec<ParsedChunk>>,
-    mut vl: decoration::VirtText,
+    vl: decoration::VirtText,
     parsed_vl: Option<(Vec<Vec<ParsedChunk>>, i32)>,
     has_hl: bool,
     hl: decoration::InlineHighlight,
     url_str: Option<String>,
 ) {
-    if let Some(chunks) = parsed_vt {
-        vt.data.text = materialize_virt_text(&chunks, Some(&mut vt.width));
-    }
-    if let Some((lines, flags)) = parsed_vl {
-        let built: Vec<decoration::VirtLine> = lines
-            .into_iter()
-            .map(|line_chunks| decoration::VirtLine {
-                line: materialize_virt_text(&line_chunks, None),
-                flags,
-            })
-            .collect();
-        vl.data.lines = vec_into_native_vec(built);
-    }
+    let (active_vt, active_vl) = materialize_virt_decorations(vt, parsed_vt, vl, parsed_vl);
     // SAFETY: `state` is the active `DecorState` for the current buffer on the main thread;
     // any `vt`/`vl`/`url` allocations are transferred directly into `state`'s decoration pools.
     unsafe {
-        if vt.data.text.size > 0 {
+        if let Some(vt) = active_vt {
             let p = decoration_lifecycle::reovim_decor_put_vt(vt, ptr::null_mut());
             decoration::reovim_decor_range_add_virt(state, row, col, end_row, end_col, p, true);
         }
-        if vl.data.lines.size > 0 {
+        if let Some(vl) = active_vl {
             let p = decoration_lifecycle::reovim_decor_put_vt(vl, ptr::null_mut());
             decoration::reovim_decor_range_add_virt(state, row, col, end_row, end_col, p, true);
         }
@@ -1359,9 +1380,9 @@ fn commit_persistent_mark(
     col: i32,
     end_row: i32,
     end_col: i32,
-    mut vt: decoration::VirtText,
+    vt: decoration::VirtText,
     parsed_vt: Option<Vec<ParsedChunk>>,
-    mut vl: decoration::VirtText,
+    vl: decoration::VirtText,
     parsed_vl: Option<(Vec<Vec<ParsedChunk>>, i32)>,
     mut sign: decoration::SignHighlight,
     extra_hl_ids: &[i32],
@@ -1375,33 +1396,24 @@ fn commit_persistent_mark(
     invalidate: bool,
     err: &mut Error,
 ) -> u32 {
-    if let Some(chunks) = parsed_vt {
-        vt.data.text = materialize_virt_text(&chunks, Some(&mut vt.width));
-    }
-    if let Some((lines, flags)) = parsed_vl {
-        let built: Vec<decoration::VirtLine> = lines
-            .into_iter()
-            .map(|line_chunks| decoration::VirtLine {
-                line: materialize_virt_text(&line_chunks, None),
-                flags,
-            })
-            .collect();
-        vl.data.lines = vec_into_native_vec(built);
-    }
-
+    let (active_vt, active_vl) = materialize_virt_decorations(vt, parsed_vt, vl, parsed_vl);
     let mut decor_flags = 0u16;
+    if let Some(ref vt) = active_vt
+        && vt.position == 2
+    {
+        decor_flags |= 1 << 12;
+    }
+    if active_vl.is_some() {
+        decor_flags |= 1 << 11;
+    }
     // SAFETY: Virtual text/lines and `url` allocation transfer ownership into `decor` on the main thread.
     let (allocated, url) = unsafe {
         let mut allocated = ptr::null_mut();
-        if vt.data.text.size > 0 {
+        if let Some(vt) = active_vt {
             allocated = decoration_lifecycle::reovim_decor_put_vt(vt, allocated);
-            if vt.position == 2 {
-                decor_flags |= 1 << 12;
-            }
         }
-        if vl.data.lines.size > 0 {
+        if let Some(vl) = active_vl {
             allocated = decoration_lifecycle::reovim_decor_put_vt(vl, allocated);
-            decor_flags |= 1 << 11;
         }
         let url = match url_str {
             Some(u) => helpers::string_cstr(u),
@@ -2877,9 +2889,10 @@ pub fn apply_diag_show_batch(
 #[cfg(test)]
 mod tests {
     use super::{
-        NamespaceTable, OffsetEncoding, clamp_semantic_token_coords, inline_highlight,
-        parse_extmark_filter, parse_hl_mode, parse_virt_text_pos, sign_from_inline, str_byteindex,
-        str_utfindex, validate_underline_bounds,
+        NamespaceTable, OffsetEncoding, clamp_semantic_token_coords, empty_virt_text,
+        inline_highlight, materialize_virt_decorations, parse_extmark_filter, parse_hl_mode,
+        parse_virt_text_pos, sign_from_inline, str_byteindex, str_utfindex,
+        validate_underline_bounds,
     };
     use core::ffi::CStr;
 
@@ -3035,5 +3048,21 @@ mod tests {
             clamp_semantic_token_coords(6, 3, 7, 4, 5, |_| 10),
             Some((5, 0, 5, 0))
         );
+    }
+
+    #[test]
+    fn materialize_virt_decorations_skips_none_and_empty_inputs() {
+        let vt = empty_virt_text();
+        let mut vl = empty_virt_text();
+        vl.flags = 1;
+
+        let (out_vt, out_vl) = materialize_virt_decorations(vt, None, vl, None);
+        assert!(out_vt.is_none());
+        assert!(out_vl.is_none());
+
+        let (out_vt_empty, out_vl_empty) =
+            materialize_virt_decorations(vt, Some(Vec::new()), vl, Some((Vec::new(), 2)));
+        assert!(out_vt_empty.is_none());
+        assert!(out_vl_empty.is_none());
     }
 }

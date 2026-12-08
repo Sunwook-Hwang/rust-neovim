@@ -1,7 +1,8 @@
 //! Buffer APIs compose storage, undo, marks and notifications in Native order.
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
-use crate::autocmd::retired::{aucmd_prepbuf, aucmd_restbuf};
+use crate::autocmd::context::{aucmd_prepbuf, aucmd_restbuf};
+use crate::value::abi_types::{AutoCommandSave, BufferReference};
 /// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
 /// returns the index of the first `b'\n'` before any `0` byte, or `bytes.len()` if none.
 fn first_newline_before_nul(bytes: &[u8]) -> usize {
@@ -49,8 +50,66 @@ use core::{
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveTabpage, LiveWindow, buf as buf_fields, win as win_fields,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut,
+    buf as buf_fields, win as win_fields,
 };
+
+const ML_NUMBER: FieldOffset<BufferTag, i32> =
+    FieldOffset::new(memline::LINES_OFFSET + mem::offset_of!(memline::Lines, number));
+const ML_FLAGS: FieldOffset<BufferTag, i32> =
+    FieldOffset::new(memline::LINES_OFFSET + mem::offset_of!(memline::Lines, flags));
+
+const fn empty_error() -> Error {
+    Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    }
+}
+
+const fn empty_autocmd_save() -> AutoCommandSave {
+    AutoCommandSave {
+        window_index: 0,
+        window_handle: 0,
+        new_window: 0,
+        previous_window: 0,
+        buffer: BufferReference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        },
+        tab_dir: ptr::null_mut(),
+        global_dir: ptr::null_mut(),
+        visual: false,
+        prompt: 0,
+    }
+}
+
+const fn string_object(s: String) -> Object {
+    Object {
+        kind: 4,
+        data: ApiData { string: s },
+    }
+}
+
+fn empty_string_object() -> Object {
+    string_object(String {
+        data: c"".as_ptr().cast_mut().cast(),
+        size: 0,
+    })
+}
+
+fn normalize_col(col: i64, line_len: i32) -> Option<usize> {
+    let resolved = if col < 0 {
+        i64::from(line_len) + col + 1
+    } else {
+        col
+    };
+    if resolved < 0 || resolved > i64::from(line_len) {
+        None
+    } else {
+        Some(resolved as usize)
+    }
+}
 
 #[repr(C)]
 pub struct AttachOptions {
@@ -115,24 +174,29 @@ use super::helpers::{
 };
 use crate::screen::load as read;
 
-fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
-    let first = if crate::value::window::host::curtab_live()
-        .is_some_and(|ct| ct.as_ptr() == tab.as_ptr())
-    {
-        crate::value::window::host::firstwin_live()
-    } else {
-        tab.first_win()
-    };
-    core::iter::successors(first, |w| w.next())
-}
-
-fn for_each_window_for_buf(b: LiveBuffer<'_>, mut f: impl FnMut(LiveWindow<'_>)) {
-    for tab in crate::value::window::host::tabpages_live_iter() {
-        for win in tab_windows_live(tab) {
-            if win.buffer().is_some_and(|wb| wb.as_ptr() == b.as_ptr()) {
-                f(win);
+fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWindowMut<'_>)) {
+    let curtab_raw = crate::value::window::host::curtab_live().map(LiveTabpage::raw);
+    let mut tab_opt = crate::value::window::host::firsttab_live_mut();
+    while let Some(mut tab) = tab_opt {
+        let is_curtab = curtab_raw.is_some_and(|ct| ct == tab.as_ref().raw());
+        {
+            let mut win_opt = if is_curtab {
+                crate::value::window::host::firstwin_live_mut()
+            } else {
+                tab.first_win_mut()
+            };
+            while let Some(mut win) = win_opt {
+                if win
+                    .as_ref()
+                    .buffer()
+                    .is_some_and(|wb| wb.raw() == b.raw())
+                {
+                    f(&mut win);
+                }
+                win_opt = win.into_next();
             }
         }
+        tab_opt = tab.into_next();
     }
 }
 
@@ -202,13 +266,32 @@ fn detach(c: u64, id: i32, e: &mut Error) -> bool {
     unsafe { updates::reovim_update_unregister(b.as_ptr(), c) };
     true
 }
-fn init_lines(state: *mut c_void, a: Option<&mut Array>, size: usize, arena: *mut Arena) {
-    // SAFETY: Caller supplies either a live Lua state or a live arena and array slot.
+enum LineSink<'a> {
+    Lua(ptr::NonNull<c_void>),
+    Array(&'a mut Array),
+    Single(&'a mut String),
+}
+
+impl<'a> LineSink<'a> {
+    fn for_output(state: *mut c_void, out: &'a mut Array) -> Self {
+        match ptr::NonNull::new(state) {
+            Some(state_ptr) => Self::Lua(state_ptr),
+            None => Self::Array(out),
+        }
+    }
+}
+
+fn init_lines(sink: &mut LineSink<'_>, size: usize, arena: *mut Arena) {
+    // SAFETY: `LineSink` holds either a live Lua state or an arena-allocated `Array` slot.
     unsafe {
-        if !state.is_null() {
-            crate::ffi::luajit::lua_createtable(state.cast(), size as i32, 0);
-        } else if let Some(a) = a {
-            *a = helpers::arena_array(arena, size);
+        match sink {
+            LineSink::Lua(state) => {
+                crate::ffi::luajit::lua_createtable(state.as_ptr().cast(), size as i32, 0);
+            }
+            LineSink::Array(a) => {
+                **a = helpers::arena_array(arena, size);
+            }
+            LineSink::Single(_) => {}
         }
     }
 }
@@ -245,7 +328,7 @@ fn assemble_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8], dst:
 
 // Keep the replacement-only stack frame out of ordinary line reads.
 #[inline(never)]
-fn push_replaced_line(state: *mut c_void, src: &[u8], first: usize) {
+fn push_replaced_line(state: ptr::NonNull<c_void>, src: &[u8], first: usize) {
     let len = src.len();
     let mut inline = [0u8; 4096];
     let mut heap = Vec::new();
@@ -257,78 +340,88 @@ fn push_replaced_line(state: *mut c_void, src: &[u8], first: usize) {
     };
     translate_nl_to_nul_into(src, first, dst);
     // SAFETY: `state` is a live Lua state and `dst` is valid for `len` bytes.
-    unsafe { crate::ffi::luajit::lua_pushlstring(state.cast(), dst.as_ptr(), len) };
+    unsafe { crate::ffi::luajit::lua_pushlstring(state.as_ptr().cast(), dst.as_ptr(), len) };
 }
+
 fn push_line(
-    state: *mut c_void,
-    a: Option<&mut Array>,
+    sink: &mut LineSink<'_>,
     s: *const u8,
     len: usize,
     idx: i32,
     replace: bool,
     arena: *mut Arena,
 ) {
-    // SAFETY: Caller supplies a live buffer line slice `(s, len)` and either Lua state or arena/array.
+    // SAFETY: Caller supplies a live buffer line slice `(s, len)` and valid sink/arena.
     unsafe {
-        if !state.is_null() {
-            let first = if s.is_null() || !replace || len == 0 {
+        if let LineSink::Lua(state) = sink {
+            let raw_state = state.as_ptr();
+            let src = if s.is_null() || len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(s, len)
+            };
+            let first = if !replace || src.is_empty() {
                 len
             } else {
-                first_newline_before_nul(core::slice::from_raw_parts(s, len))
+                first_newline_before_nul(src)
             };
             if first < len {
-                push_replaced_line(state, core::slice::from_raw_parts(s, len), first);
+                push_replaced_line(*state, src, first);
             } else {
-                crate::ffi::luajit::lua_pushlstring(state.cast(), s, len);
+                crate::ffi::luajit::lua_pushlstring(raw_state.cast(), s, len);
             }
-            crate::ffi::luajit::lua_rawseti(state.cast(), -2, idx + 1);
-        } else if let Some(a) = a {
-            let mut text = helpers::empty_string();
-            if len > 0 {
-                text = helpers::arena_string(
-                    arena,
-                    String {
-                        data: s.cast_mut(),
-                        size: len,
-                    },
-                );
-                if replace {
-                    replace_newlines_before_nul(core::slice::from_raw_parts_mut(text.data, len));
-                }
+            crate::ffi::luajit::lua_rawseti(raw_state.cast(), -2, idx + 1);
+            return;
+        }
+        let text = if len == 0 {
+            helpers::empty_string()
+        } else {
+            let copied = helpers::arena_string(
+                arena,
+                String {
+                    data: s.cast_mut(),
+                    size: len,
+                },
+            );
+            if replace {
+                replace_newlines_before_nul(core::slice::from_raw_parts_mut(copied.data, len));
             }
-            a.items.add(a.size).write(Object {
-                kind: 4,
-                data: ApiData { string: text },
-            });
-            a.size += 1;
+            copied
+        };
+        match sink {
+            LineSink::Array(a) => {
+                assert!(!a.items.is_null() && a.size < a.capacity);
+                let slot = a.size;
+                let slots = core::slice::from_raw_parts_mut(a.items, a.capacity);
+                slots[slot] = string_object(text);
+                a.size = slot + 1;
+            }
+            LineSink::Single(out) => {
+                **out = text;
+            }
+            LineSink::Lua(_) => unreachable!(),
         }
     }
 }
-pub fn collect(
+
+fn collect_into(
     b: BufferRef,
     n: usize,
     start: i32,
     idx: i32,
     replace: bool,
-    mut a: Option<&mut Array>,
-    state: *mut c_void,
+    mut sink: Option<&mut LineSink<'_>>,
     arena: *mut Arena,
 ) {
     let raw_b = b.as_ptr();
-    // SAFETY: `b` is a live buffer on the main thread; `a`/`state`/`arena` match caller's destination.
+    // SAFETY: `b` is a live buffer on the main thread; `sink`/`arena` match caller's destination.
     unsafe {
         if crate::storage::large_file::is_active(raw_b) {
             memline::reovim_ml_flush(raw_b, false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
-                push_line(
-                    state,
-                    a.as_deref_mut(),
-                    s.cast_mut(),
-                    len,
-                    idx + i as i32,
-                    replace,
-                    arena,
-                );
+                if let Some(sink) = sink.as_deref_mut() {
+                    push_line(sink, s, len, idx + i as i32, replace, arena);
+                }
             }) {
                 return;
             }
@@ -337,17 +430,29 @@ pub fn collect(
             let line = start + i as i32;
             let s = memline::reovim_ml_get_buf(raw_b, line);
             let len = memline::reovim_ml_get_length(raw_b, line) as usize;
-            push_line(
-                state,
-                a.as_deref_mut(),
-                s,
-                len,
-                idx + i as i32,
-                replace,
-                arena,
-            );
+            if let Some(sink) = sink.as_deref_mut() {
+                push_line(sink, s, len, idx + i as i32, replace, arena);
+            }
         }
     }
+}
+
+pub fn collect(
+    b: BufferRef,
+    n: usize,
+    start: i32,
+    idx: i32,
+    replace: bool,
+    a: Option<&mut Array>,
+    state: *mut c_void,
+    arena: *mut Arena,
+) {
+    let mut sink = if let Some(state_ptr) = ptr::NonNull::new(state) {
+        Some(LineSink::Lua(state_ptr))
+    } else {
+        a.map(LineSink::Array)
+    };
+    collect_into(b, n, start, idx, replace, sink.as_mut(), arena);
 }
 #[inline]
 pub fn lines_range(
@@ -387,15 +492,15 @@ pub(crate) fn get_lines(
     let Some((b, start, size)) = lines_range(id, start, end, strict, e) else {
         return out;
     };
-    init_lines(state, Some(&mut out), size, arena);
-    collect(
+    let mut sink = LineSink::for_output(state, &mut out);
+    init_lines(&mut sink, size, arena);
+    collect_into(
         b,
         size,
         start,
         0,
         c != (1u64 << 63),
-        Some(&mut out),
-        state,
+        Some(&mut sink),
         arena,
     );
     out
@@ -433,21 +538,14 @@ fn get_text(
     }
     let size = (er - sr + 1) as usize;
     let replace = c != (1u64 << 63);
-    init_lines(state, Some(&mut out), size, arena);
+    let mut sink = LineSink::for_output(state, &mut out);
+    init_lines(&mut sink, size, arena);
     if sr == er {
         let line = helpers::text(b.raw(), sr, sc, ec, e);
         if e.kind != -1 {
             return helpers::empty_array();
         }
-        push_line(
-            state,
-            Some(&mut out),
-            line.data,
-            line.size,
-            0,
-            replace,
-            arena,
-        );
+        push_line(&mut sink, line.data, line.size, 0, replace, arena);
         return out;
     }
     let first = helpers::text(
@@ -460,24 +558,15 @@ fn get_text(
     if e.kind != -1 {
         return helpers::empty_array();
     }
-    push_line(
-        state,
-        Some(&mut out),
-        first.data,
-        first.size,
-        0,
-        replace,
-        arena,
-    );
+    push_line(&mut sink, first.data, first.size, 0, replace, arena);
     if size > 2 {
-        collect(
+        collect_into(
             b.raw(),
             size - 2,
             sr as i32 + 1,
             1,
             replace,
-            Some(&mut out),
-            state,
+            Some(&mut sink),
             arena,
         );
     }
@@ -486,8 +575,7 @@ fn get_text(
         return helpers::empty_array();
     }
     push_line(
-        state,
-        Some(&mut out),
+        &mut sink,
         last.data,
         last.size,
         size as i32 - 1,
@@ -496,20 +584,27 @@ fn get_text(
     );
     out
 }
-fn fix_cursor(win: LiveWindow<'_>, lo: i32, hi: i32, extra: i32) {
+fn fix_cursor(win: &mut LiveWindowMut<'_>, lo: i32, hi: i32, extra: i32) {
     let raw_win = win.as_ptr();
+    let mut pos = win.read(win_fields::CURSOR);
+    let in_range = pos.line >= lo;
+    let check_lnum = in_range && pos.line < hi && extra < 0;
+    if in_range {
+        if pos.line >= hi {
+            pos.line += extra;
+            win.write(win_fields::CURSOR, pos);
+        }
+        let valid = win.read(win_fields::VALID);
+        win.write(win_fields::VALID, valid & !64i32);
+    }
     // SAFETY: `win` is a live window on the main thread.
     unsafe {
-        let p = win.field_ptr(win_fields::CURSOR);
-        if (*p).line >= lo {
-            if (*p).line >= hi {
-                (*p).line += extra;
-            } else if extra < 0 {
+        if in_range {
+            if check_lnum {
                 cursor::reovim_check_cursor_lnum(raw_win);
             }
             cursor::reovim_check_cursor_col(raw_win);
             cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
-            *win.field_ptr(win_fields::VALID) &= !64i32;
             cursor::viewport::scroll::reovim_update_topline(raw_win);
         } else {
             cursor::viewport::reovim_invalidate_botline_win(raw_win);
@@ -579,7 +674,7 @@ fn fix_position(
     });
 }
 fn fix_columns(
-    win: LiveWindow<'_>,
+    win: &mut LiveWindowMut<'_>,
     sr: i32,
     sc: i32,
     er: i32,
@@ -587,13 +682,14 @@ fn fix_columns(
     new_rows: i32,
     new_cols: i32,
 ) {
-    let Some(buf) = win.buffer() else {
+    let Some(buf) = win.as_ref().buffer() else {
         return;
     };
     let raw_win = win.as_ptr();
     let is_curwin =
-        crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.raw());
-    // SAFETY: `win` is a live window on the main thread with a valid cursor slot; `State` is live on the main thread.
+        crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.as_ref().raw());
+    let mut cursor_pos = win.read(win_fields::CURSOR);
+    // SAFETY: `win` is a live window on the main thread; `State` is live on the main thread.
     unsafe {
         let mode = if is_curwin
             && *crate::startup::globals_retired::State
@@ -607,10 +703,9 @@ fn fix_columns(
         } else {
             1
         };
-        let cursor_pos = &mut *win.field_ptr(win_fields::CURSOR);
         fix_position(
             buf.raw(),
-            cursor_pos,
+            &mut cursor_pos,
             sr,
             sc,
             er,
@@ -623,22 +718,29 @@ fn fix_columns(
         cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
         cursor::viewport::reovim_invalidate_botline_win(raw_win);
     }
+    win.write(win_fields::CURSOR, cursor_pos);
 }
 fn copy_line(arena: *mut Arena, text: String) -> *mut u8 {
     // SAFETY: Caller supplies a live arena and readable `text` slice.
     unsafe {
         let p = allocation::reovim_arena_memdupz(arena, text.data.cast(), text.size).cast::<u8>();
-        crate::text::reovim_text_memsub(p, 0, b'\n' as _, text.size);
+        if text.size > 0 {
+            for byte in core::slice::from_raw_parts_mut(p, text.size) {
+                if *byte == 0 {
+                    *byte = b'\n';
+                }
+            }
+        }
         p
     }
 }
-fn mutate_after_undo<const COUNT_BYTES: bool>(
+fn mutate_after_undo(
     b: BufferRef,
     start: i64,
     end: i64,
     lines: &[*mut u8],
     e: &mut Error,
-) -> Option<(i32, isize)> {
+) -> Option<i32> {
     let raw_b = b.as_ptr();
     // SAFETY: `b` is a live buffer and every line pointer in `lines` is a live arena string.
     unsafe {
@@ -654,7 +756,6 @@ fn mutate_after_undo<const COUNT_BYTES: bool>(
         }
         extra -= to_delete as i32;
         let replace = old_len.min(new_len);
-        let mut bytes = 0isize;
         for (i, &line) in lines[..replace].iter().enumerate() {
             let n = start + i as i64;
             if n >= crate::api::helpers::helpers_hf::max_line() {
@@ -664,9 +765,6 @@ fn mutate_after_undo<const COUNT_BYTES: bool>(
             if memline::reovim_ml_replace_buf(raw_b, n as i32, line, false, true) == 0 {
                 error(e, b"Failed to replace line");
                 return None;
-            }
-            if COUNT_BYTES {
-                bytes += helpers::bytes(line).len() as isize + 1;
             }
         }
         for (offset, &line) in lines[replace..].iter().enumerate() {
@@ -680,14 +778,23 @@ fn mutate_after_undo<const COUNT_BYTES: bool>(
                 error(e, b"Failed to insert line");
                 return None;
             }
-            if COUNT_BYTES {
-                bytes += helpers::bytes(line).len() as isize + 1;
-            }
             extra += 1;
         }
-        Some((extra, bytes))
+        Some(extra)
     }
 }
+fn with_try<R>(e: &mut Error, f: impl FnOnce(&mut Error) -> R) -> R {
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    let out = f(e);
+    helpers::try_leave(&saved, e);
+    out
+}
+
+fn is_visual_active_on(b: LiveBuffer<'_>, visual_active: bool) -> bool {
+    visual_active && crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw())
+}
+
 pub(crate) fn set_lines(
     c: u64,
     id: i32,
@@ -716,83 +823,90 @@ pub(crate) fn set_lines(
         return;
     }
     let raw_b = b.as_ptr();
-    // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
-    unsafe {
-        let n = replacement.size;
-        let line_slice: &mut [*mut u8] = if n == 0 {
-            &mut []
-        } else {
-            let lines = allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
-                .cast::<*mut u8>();
-            let rep_items = core::slice::from_raw_parts(replacement.items, n);
-            let slots = core::slice::from_raw_parts_mut(lines, n);
-            for (slot, item) in slots.iter_mut().zip(rep_items) {
-                *slot = copy_line(arena, item.data.string);
-            }
-            slots
-        };
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        // get_region_bytecount follows modifiable and undo checks in the Native flow.
+    with_try(e, |e| {
         if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
-        } else if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
-            error(e, b"Failed to save undo information");
-        } else {
-            let deleted = get_region_bytecount(raw_b, start as i32, end as i32, 0, 0);
-            if let Some((extra, inserted)) =
-                mutate_after_undo::<true>(b.raw(), start, end, line_slice, e)
-            {
-                value::marks::reovim_mark_adjust_buf(
-                    raw_b,
-                    start as i32,
-                    end as i32 - 1,
-                    if end > start {
-                        crate::api::helpers::helpers_hf::max_line() as i32
-                    } else {
-                        0
-                    },
-                    extra,
-                    true,
-                    1i32,
-                    0i32,
-                );
-                let visual = crate::startup::globals_retired::VIsual
-                    .get()
-                    .cast::<crate::value::mbyte::Position>();
-                if *crate::startup::globals_retired::VIsual_active
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                    && crate::value::window::host::curbuf_live()
-                        .is_some_and(|cb| cb.raw() == b.raw())
-                    && (*visual).line >= start as i32
-                {
-                    if (*visual).line >= end as i32 {
-                        (*visual).line += extra;
-                    }
-                    cursor::reovim_check_visual_pos();
+            return;
+        }
+        let mut mutated = None;
+        let n = replacement.size;
+        // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
+        unsafe {
+            let mut line_ptrs = Vec::with_capacity(n);
+            let mut inserted = 0isize;
+            if n > 0 {
+                let rep_items = core::slice::from_raw_parts(replacement.items, n);
+                for item in rep_items {
+                    let s = item.data.string;
+                    line_ptrs.push(copy_line(arena, s));
+                    inserted += s.size as isize + 1;
                 }
-                extmark::extmark_splice(
-                    raw_b,
-                    start as i32 - 1,
-                    0,
-                    (end - start) as i32,
-                    0,
-                    deleted as isize,
-                    n as i32,
-                    0,
-                    inserted,
-                    1i32,
-                );
-                change::views::reovim_change_lines(raw_b, start as i32, 0, end as i32, extra, true);
-                for_each_window_for_buf(b, |win| {
-                    fix_cursor(win, start as i32, end as i32, extra);
-                });
+            }
+            if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
+                error(e, b"Failed to save undo information");
+            } else {
+                let deleted = get_region_bytecount(raw_b, start as i32, end as i32, 0, 0);
+                if let Some(extra) = mutate_after_undo(b.raw(), start, end, &line_ptrs, e) {
+                    value::marks::reovim_mark_adjust_buf(
+                        raw_b,
+                        start as i32,
+                        end as i32 - 1,
+                        if end > start {
+                            crate::api::helpers::helpers_hf::max_line() as i32
+                        } else {
+                            0
+                        },
+                        extra,
+                        true,
+                        1i32,
+                        0i32,
+                    );
+                    if is_visual_active_on(
+                        b,
+                        *crate::startup::globals_retired::VIsual_active
+                            .get()
+                            .cast::<bool>(),
+                    ) {
+                        let visual = crate::startup::globals_retired::VIsual
+                            .get()
+                            .cast::<crate::value::mbyte::Position>();
+                        if (*visual).line >= start as i32 {
+                            if (*visual).line >= end as i32 {
+                                (*visual).line += extra;
+                            }
+                            cursor::reovim_check_visual_pos();
+                        }
+                    }
+                    extmark::extmark_splice(
+                        raw_b,
+                        start as i32 - 1,
+                        0,
+                        (end - start) as i32,
+                        0,
+                        deleted as isize,
+                        n as i32,
+                        0,
+                        inserted,
+                        1i32,
+                    );
+                    change::views::reovim_change_lines(
+                        raw_b,
+                        start as i32,
+                        0,
+                        end as i32,
+                        extra,
+                        true,
+                    );
+                    mutated = Some(extra);
+                }
             }
         }
-        helpers::try_leave(&saved, e);
-    }
+        if let Some(extra) = mutated {
+            for_each_window_for_buf_mut(b, |win| {
+                fix_cursor(win, start as i32, end as i32, extra);
+            });
+        }
+    });
 }
 fn set_text(
     c: u64,
@@ -801,26 +915,10 @@ fn set_text(
     sc: i64,
     er: i64,
     ec: i64,
-    mut replacement: Array,
+    replacement: Array,
     arena: *mut Arena,
     e: &mut Error,
 ) {
-    let mut scratch = Object {
-        kind: 4,
-        data: ApiData {
-            string: String {
-                data: c"".as_ptr().cast_mut().cast(),
-                size: 0,
-            },
-        },
-    };
-    if replacement.size == 0 {
-        replacement = Array {
-            size: 1,
-            capacity: 1,
-            items: &mut scratch,
-        };
-    }
     let Some(b) = ensure_loaded_live(id, e) else {
         return;
     };
@@ -836,30 +934,32 @@ fn set_text(
         return;
     }
     let raw_b = b.as_ptr();
+    let single_empty = [empty_string_object()];
+    let mut window_update: Option<(usize, i32, usize, usize, i32)> = None;
     // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
     unsafe {
         // Another line lookup can release its cache: copy before the next lookup.
         let text = memline::reovim_ml_get_buf(raw_b, sr as i32);
         let slen = memline::reovim_ml_get_length(raw_b, sr as i32);
-        let sc = if sc < 0 { slen as i64 + sc + 1 } else { sc };
-        if sc < 0 || sc > slen as i64 {
+        let Some(sc) = normalize_col(sc, slen) else {
             range(e, c"start_col");
             return;
-        }
-        let start = allocation::reovim_arena_memdupz(arena, text.cast(), sc as usize).cast::<u8>();
+        };
+        let start = allocation::reovim_arena_memdupz(arena, text.cast(), sc).cast::<u8>();
         let text = memline::reovim_ml_get_buf(raw_b, er as i32);
         let elen = memline::reovim_ml_get_length(raw_b, er as i32);
-        let ec = if ec < 0 { elen as i64 + ec + 1 } else { ec };
-        if ec < 0 || ec > elen as i64 {
+        let Some(ec) = normalize_col(ec, elen) else {
             range(e, c"end_col");
             return;
-        }
-        let end = allocation::reovim_arena_memdupz(
-            arena,
-            text.add(ec as usize).cast(),
-            (elen as i64 - ec) as usize,
-        )
-        .cast::<u8>();
+        };
+        let end_line = if text.is_null() || elen <= 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, elen as usize)
+        };
+        let tail_src = &end_line[ec..];
+        let end =
+            allocation::reovim_arena_memdupz(arena, tail_src.as_ptr(), tail_src.len()).cast::<u8>();
         if sr > er || (sr == er && sc > ec) {
             invalid(e, b"'start' is higher than 'end'");
             return;
@@ -867,23 +967,26 @@ fn set_text(
         if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
             return;
         }
-        let n = replacement.size;
-        let mut old_byte = 0isize;
-        if sr == er {
-            old_byte = (ec - sc) as isize;
+        let rep_items = if replacement.size == 0 {
+            &single_empty[..]
         } else {
-            old_byte += (slen as i64 - sc) as isize;
+            core::slice::from_raw_parts(replacement.items, replacement.size)
+        };
+        let n = rep_items.len();
+        let old_byte = if sr == er {
+            (ec - sc) as isize
+        } else {
+            let mut total = (slen as usize - sc) as isize + ec as isize + 1;
             for i in 1..er - sr {
-                old_byte += memline::reovim_ml_get_length(raw_b, (sr + i) as i32) as isize + 1;
+                total += memline::reovim_ml_get_length(raw_b, (sr + i) as i32) as isize + 1;
             }
-            old_byte += ec as isize + 1;
-        }
-        let rep_items = core::slice::from_raw_parts(replacement.items, n);
+            total
+        };
         let first_item = rep_items[0].data.string;
         let last_item = rep_items[n - 1].data.string;
-        let tail = (elen as i64 - ec) as usize;
+        let tail = tail_src.len();
         let prefix_slice = if sc > 0 {
-            core::slice::from_raw_parts(start, sc as usize)
+            core::slice::from_raw_parts(start, sc)
         } else {
             &[][..]
         };
@@ -922,18 +1025,16 @@ fn set_text(
                 core::slice::from_raw_parts_mut(last, lastlen),
             );
         }
-        let lines = allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
-            .cast::<*mut u8>();
-        let line_slice = core::slice::from_raw_parts_mut(lines, n);
-        line_slice[0] = first;
+        let mut line_ptrs = Vec::with_capacity(n);
+        line_ptrs.push(first);
         let mut new_byte = first_item.size as isize;
         if n > 1 {
-            for (slot, rep) in line_slice[1..n - 1].iter_mut().zip(&rep_items[1..n - 1]) {
+            for rep in &rep_items[1..n - 1] {
                 let item = rep.data.string;
-                *slot = copy_line(arena, item);
+                line_ptrs.push(copy_line(arena, item));
                 new_byte += item.size as isize + 1;
             }
-            line_slice[n - 1] = last;
+            line_ptrs.push(last);
             new_byte += last_item.size as isize + 1;
         }
         let mut saved = helpers::TryState::default();
@@ -942,9 +1043,7 @@ fn set_text(
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(raw_b, sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
-        } else if let Some((extra, _)) =
-            mutate_after_undo::<false>(b.raw(), sr, er + 1, line_slice, e)
-        {
+        } else if let Some(extra) = mutate_after_undo(b.raw(), sr, er + 1, &line_ptrs, e) {
             let extent = (ec - if er == sr { sc } else { 0 }) as i32;
             value::marks::reovim_mark_adjust_buf(
                 raw_b,
@@ -956,12 +1055,12 @@ fn set_text(
                 1i32,
                 0i32,
             );
-            if *crate::startup::globals_retired::VIsual_active
-                .get()
-                .cast_const()
-                .cast::<bool>()
-                && crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw())
-                && reovim_base::editor_globals::visual_mode() != 22
+            if is_visual_active_on(
+                b,
+                *crate::startup::globals_retired::VIsual_active
+                    .get()
+                    .cast::<bool>(),
+            ) && reovim_base::editor_globals::visual_mode() != 22
             {
                 let visual = &mut *crate::startup::globals_retired::VIsual
                     .get()
@@ -999,7 +1098,10 @@ fn set_text(
                 extra,
                 true,
             );
-            for_each_window_for_buf(b, |win| {
+            window_update = Some((sc, extra, ec, n, last_item.size as i32));
+        }
+        if let Some((sc, extra, ec, n, last_cols)) = window_update {
+            for_each_window_for_buf_mut(b, |win| {
                 let pos = win.read(win_fields::CURSOR);
                 if pos.line >= sr as i32 && pos.line <= er as i32 {
                     fix_columns(
@@ -1009,7 +1111,7 @@ fn set_text(
                         er as i32,
                         ec as i32,
                         n as i32,
-                        last_item.size as i32,
+                        last_cols,
                     );
                 } else {
                     fix_cursor(win, sr as i32, er as i32, extra);
@@ -1037,10 +1139,7 @@ fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
 }
 /// Non-erroring buffer variable lookup (zero allocations on miss).
 pub fn try_get_var(id: i32, name: String, arena: Option<&mut Arena>) -> Option<Object> {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut err = empty_error();
     let Some(b) = helpers::find_buffer_live(id, &mut err) else {
         helpers::clear_error_ref(&mut err);
         return None;
@@ -1114,28 +1213,27 @@ fn set_name(id: i32, name: String, e: &mut Error) {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return;
     };
-    let mut scratch = AcoSave::new();
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
+    let mut scratch = empty_autocmd_save();
     let is_current =
         crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw());
-    // SAFETY: Temporary autocmd buffer switch, `acd`/`redrawing_disabled` state, and rename run on the main thread.
-    let ret = unsafe {
-        let acd = *crate::value::window::host::acd();
-        if !is_current {
-            *crate::value::window::host::redrawing_disabled() += 1;
-            *crate::value::window::host::acd().cast_mut() = 0;
+    let ret = with_try(e, |_e| {
+        // SAFETY: Temporary autocmd buffer switch, `acd`/`redrawing_disabled` state, and rename run on the main thread.
+        unsafe {
+            let acd = *crate::value::window::host::acd();
+            if !is_current {
+                *crate::value::window::host::redrawing_disabled() += 1;
+                *crate::value::window::host::acd().cast_mut() = 0;
+            }
+            aucmd_prepbuf(&mut scratch, b.as_ptr());
+            let ret = write_commands::reovim_write_rename(name.data);
+            aucmd_restbuf(&mut scratch);
+            if !is_current {
+                *crate::value::window::host::redrawing_disabled() -= 1;
+                *crate::value::window::host::acd().cast_mut() = acd;
+            }
+            ret
         }
-        aucmd_prepbuf((&raw mut scratch).cast(), b.as_ptr());
-        let ret = write_commands::reovim_write_rename(name.data);
-        aucmd_restbuf((&raw mut scratch).cast());
-        if !is_current {
-            *crate::value::window::host::redrawing_disabled() -= 1;
-            *crate::value::window::host::acd().cast_mut() = acd;
-        }
-        ret
-    };
-    helpers::try_leave(&saved, e);
+    });
     if e.kind != -1 {
         return;
     }
@@ -1144,19 +1242,13 @@ fn set_name(id: i32, name: String, e: &mut Error) {
     }
 }
 fn is_loaded(id: i32) -> bool {
-    let mut stub = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut stub = empty_error();
     let b = helpers::find_buffer_live(id, &mut stub);
     helpers::clear_error_ref(&mut stub);
     b.is_some_and(LiveBuffer::is_loaded)
 }
 fn is_valid(id: i32) -> bool {
-    let mut stub = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut stub = empty_error();
     let b = helpers::find_buffer_live(id, &mut stub);
     helpers::clear_error_ref(&mut stub);
     b.is_some()
@@ -1168,25 +1260,19 @@ fn delete(id: i32, opts: &DeleteOptions, e: &mut Error) {
     if e.kind != -1 {
         return;
     }
-    // SAFETY: `b` is a live buffer on the main thread.
-    let result =
-        unsafe { window::reovim_do_buffer_ext(opts.action(), 1i32, 1, b.number(), opts.flags()) };
+    let result = {
+        // SAFETY: `b` is a live buffer on the main thread.
+        unsafe { window::reovim_do_buffer_ext(opts.action(), 1i32, 1, b.number(), opts.flags()) }
+    };
     if result == 0 {
         error(e, b"Failed to unload buffer.");
     }
 }
 fn mark_name(name: String, e: &mut Error) -> bool {
     if name.size != 1 {
-        // SAFETY: `e` is caller-owned and `name.data` is valid per `ApiString` contract.
-        unsafe {
-            helpers::invalid(
-                e,
-                c"mark name (must be a single char)".as_ptr().cast(),
-                name.data,
-                0,
-                true,
-            );
-        }
+        // SAFETY: `name.data` is null or a valid NUL-terminated string per `ApiString` contract.
+        let text = unsafe { (!name.data.is_null()).then(|| helpers::bytes(name.data)) };
+        helpers::invalid_cstr(e, c"mark name (must be a single char)", text, 0, true);
         return false;
     }
     true
@@ -1195,7 +1281,7 @@ fn find_mark(b: BufferRef, name: String, e: &mut Error) -> Option<value::marks::
     let curwin =
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
     // SAFETY: `b` is a live buffer on the main thread and `name` has length 1.
-    unsafe {
+    let (mark, err_text) = unsafe {
         let mark = value::marks::reovim_mark_get(
             b.as_ptr(),
             curwin,
@@ -1204,12 +1290,15 @@ fn find_mark(b: BufferRef, name: String, e: &mut Error) -> Option<value::marks::
             *name.data as i32,
         );
         if mark.is_null() {
-            helpers::invalid(e, c"mark name".as_ptr().cast(), name.data, 0, true);
-            None
+            (None, (!name.data.is_null()).then(|| helpers::bytes(name.data)))
         } else {
-            Some(*mark)
+            (Some(*mark), None)
         }
+    };
+    if mark.is_none() {
+        helpers::invalid_cstr(e, c"mark name", err_text, 0, true);
     }
+    mark
 }
 fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -1262,30 +1351,26 @@ fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
     unsafe { helpers::arena_array_from_slice(arena, &items) }
 }
 struct BufCallGuard {
-    scratch: AcoSave,
+    scratch: AutoCommandSave,
     saved: helpers::TryState,
     restored: bool,
 }
 impl BufCallGuard {
     fn new() -> Self {
         Self {
-            scratch: AcoSave::new(),
+            scratch: empty_autocmd_save(),
             saved: helpers::TryState::default(),
             restored: false,
         }
     }
     fn enter(&mut self, b: LiveBuffer<'_>) {
         helpers::try_enter(&mut self.saved);
-        // SAFETY: `self.scratch` is exclusively owned on stack and `b` is a live buffer.
-        unsafe {
-            aucmd_prepbuf((&raw mut self.scratch).cast(), b.as_ptr());
-        }
+        // SAFETY: `self.scratch` is a valid `AutoCommandSave` and `b` is a live buffer on the main thread.
+        unsafe { aucmd_prepbuf(&mut self.scratch, b.as_ptr()) };
     }
     fn restore(&mut self, err: &mut Error) {
-        // SAFETY: `self.scratch` was initialized via `aucmd_prepbuf` before constructing/entering this guard.
-        unsafe {
-            aucmd_restbuf((&raw mut self.scratch).cast());
-        }
+        // SAFETY: `self.scratch` was initialized by `aucmd_prepbuf` in `enter`.
+        unsafe { aucmd_restbuf(&mut self.scratch) };
         helpers::try_leave(&self.saved, err);
     }
     fn finish(mut self, err: &mut Error) {
@@ -1296,10 +1381,7 @@ impl BufCallGuard {
 impl Drop for BufCallGuard {
     fn drop(&mut self) {
         if !self.restored {
-            let mut ignore_err = Error {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
+            let mut ignore_err = empty_error();
             self.restore(&mut ignore_err);
             helpers::clear_error_ref(&mut ignore_err);
         }
@@ -1326,17 +1408,18 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     out
 }
 fn put(d: &mut Dict, key: &CStr, value: Object) {
-    // SAFETY: `d` was arena-allocated with sufficient capacity for every `put` in `stats`.
-    unsafe {
-        d.items.add(d.size).write(Pair {
-            key: String {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            },
-            value,
-        });
-        d.size += 1;
-    }
+    assert!(!d.items.is_null() && d.size < d.capacity);
+    let idx = d.size;
+    // SAFETY: `d.items` is non-null with capacity `d.capacity > d.size` checked above.
+    let slots = unsafe { core::slice::from_raw_parts_mut(d.items, d.capacity) };
+    slots[idx] = Pair {
+        key: String {
+            data: key.as_ptr().cast_mut().cast(),
+            size: key.to_bytes().len(),
+        },
+        value,
+    };
+    d.size = idx + 1;
 }
 fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -1344,6 +1427,8 @@ fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
     };
     let raw_b = b.as_ptr();
     let flush_count = b.read(buf_fields::FLUSH_COUNT);
+    let current_lnum = b.read(ML_NUMBER);
+    let line_dirty = b.read(ML_FLAGS) & 2i32 != 0;
     let dirty_bytes = b.read(buf_fields::DELETED_BYTES);
     let dirty_bytes2 = b.read(buf_fields::DELETED_BYTES2);
     let old = b.read(buf_fields::U_CURHEAD);
@@ -1356,17 +1441,14 @@ fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 7);
         put(&mut out, c"flush_count", integer(flush_count as i64));
-        let l = b
-            .raw()
-            .raw_field::<memline::Lines>(crate::storage::memline::LINES_OFFSET);
-        put(&mut out, c"current_lnum", integer((*l).number as i64));
+        put(&mut out, c"current_lnum", integer(current_lnum as i64));
         put(
             &mut out,
             c"line_dirty",
             Object {
                 kind: 1,
                 data: ApiData {
-                    boolean: (*l).flags & 2i32 != 0,
+                    boolean: line_dirty,
                 },
             },
         );
@@ -1392,28 +1474,16 @@ fn legacy_index(i: i64) -> i64 {
 }
 pub(crate) fn legacy_get(id: i32, index: i64, arena: *mut Arena, e: &mut Error) -> String {
     let index = legacy_index(index);
-    let out = get_lines(
-        0,
-        id,
-        index,
-        index.wrapping_add(1),
-        true,
-        arena,
-        ptr::null_mut(),
-        e,
-    );
-    if e.kind == -1 && out.size > 0 {
-        // SAFETY: `get_lines` initialized `out.items` with `out.size` string `Object`s.
-        unsafe { (*out.items).data.string }
-    } else {
-        helpers::empty_string()
-    }
+    let Some((b, start, size)) = lines_range(id, index, index.wrapping_add(1), true, e) else {
+        return helpers::empty_string();
+    };
+    let mut out = helpers::empty_string();
+    let mut sink = LineSink::Single(&mut out);
+    collect_into(b, size, start, 0, true, Some(&mut sink), arena);
+    out
 }
 pub(crate) fn legacy_set(id: i32, index: i64, line: String, arena: *mut Arena, e: &mut Error) {
-    let mut object = Object {
-        kind: 4,
-        data: ApiData { string: line },
-    };
+    let mut object = string_object(line);
     let index = legacy_index(index);
     set_lines(
         0,
@@ -1452,11 +1522,6 @@ pub(crate) fn legacy_del(id: i32, index: i64, arena: *mut Arena, e: &mut Error) 
 #[repr(C, align(8))]
 pub(crate) struct AcoSave([u8; 56]);
 
-impl AcoSave {
-    const fn new() -> Self {
-        Self([0u8; 56])
-    }
-}
 /// Scratch layout exported for `tests/api_retired_buffer_verify.py`:
 /// `aco_save_T` size/align and `win_execute_T` size/align.
 pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
@@ -1535,10 +1600,7 @@ pub fn buf_call<T>(
     buf: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let mut err = empty_error();
     let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
         return Err(api_error_message(&mut err));
     };
@@ -1710,5 +1772,20 @@ mod buffer_newline_safe_tests {
             ),
             (-2, 22, 33, -2, 55)
         );
+    }
+
+    #[test]
+    fn normalize_col_and_legacy_index_are_pure_safe_rust() {
+        assert_eq!(super::normalize_col(0, 5), Some(0));
+        assert_eq!(super::normalize_col(5, 5), Some(5));
+        assert_eq!(super::normalize_col(-1, 5), Some(5));
+        assert_eq!(super::normalize_col(-6, 5), Some(0));
+        assert_eq!(super::normalize_col(-7, 5), None);
+        assert_eq!(super::normalize_col(6, 5), None);
+
+        assert_eq!(super::legacy_index(0), 0);
+        assert_eq!(super::legacy_index(3), 3);
+        assert_eq!(super::legacy_index(-1), -2);
+        assert_eq!(super::legacy_index(i64::MIN), i64::MAX);
     }
 }
