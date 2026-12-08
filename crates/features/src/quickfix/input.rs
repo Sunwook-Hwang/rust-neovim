@@ -1,11 +1,15 @@
 //! Quickfix line input state owns its growing Rust `Vec<u8>` buffer and conversion descriptor.
 use super::retired;
 use crate::{
+    safe_facade::{TypvalKind, TypvalRef},
     storage::memline,
     tag::stream::Conversion,
     value::{ListItem, Value},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    ptr::{self, NonNull},
+};
 
 const _: () = assert!(
     core::mem::size_of::<Conversion>() == core::mem::size_of::<crate::value::mbyte::Conversion>()
@@ -50,11 +54,71 @@ fn split_next_line(bytes: &[u8]) -> Option<(&[u8], usize)> {
     Some((&bytes[..n], n))
 }
 
+/// Returns the index of the first NUL byte in `bytes`, or `bytes.len()` if none.
+#[inline]
+fn cstr_len(bytes: &[u8]) -> usize {
+    bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
+}
+
+/// Strips all UTF-8 BOM sequences (`0xEF 0xBB 0xBF`) up to the first NUL byte in place.
+fn strip_utf8_bom_in_place(buf: &mut [u8]) {
+    let c_len = cstr_len(buf);
+    let Some(first) = buf[..c_len].iter().position(|&b| b == 0xef) else {
+        return;
+    };
+    let mut src = first;
+    let mut dst = first;
+    while src < c_len {
+        if buf[src..c_len].starts_with(&[0xef, 0xbb, 0xbf]) {
+            src += 3;
+        } else {
+            buf[dst] = buf[src];
+            dst += 1;
+            src += 1;
+        }
+    }
+    if dst < buf.len() {
+        buf[dst] = 0;
+    }
+}
+
 /// Copies `capped_len` bytes from `src` into `dst` and writes a trailing NUL byte.
 #[inline]
 fn copy_bounded_into(dst: &mut [u8], src: &[u8], capped_len: usize) {
     dst[..capped_len].copy_from_slice(&src[..capped_len]);
     dst[capped_len] = 0;
+}
+
+/// Resizes `growing` to hold `cap_line_len(n) + 1` bytes, updates `length`, and returns the slice.
+#[inline]
+fn prepare_growing_buf<'a>(growing: &'a mut Vec<u8>, length: &mut usize, n: usize) -> &'a mut [u8] {
+    let len = cap_line_len(n);
+    *length = len;
+    if growing.len() < len + 1 {
+        growing.resize(len + 1, 0);
+    }
+    &mut growing[..=len]
+}
+
+/// Reads up to `dst.len() - 1` bytes from `file` via `fgets`, retrying on `EINTR`.
+/// Returns `Some(c_str_len)` on success, or `None` on EOF/error.
+fn fgets_retry(file: NonNull<c_void>, dst: &mut [u8]) -> Option<usize> {
+    if dst.is_empty() {
+        return None;
+    }
+    // SAFETY: `file` is a live C `FILE*` and `dst` is a writable buffer of `dst.len()` bytes.
+    unsafe {
+        loop {
+            *retired::reovim_qf_input_errno() = 0;
+            if !retired::fgets(dst.as_mut_ptr(), dst.len() as i32, file.as_ptr()).is_null() {
+                break;
+            }
+            if *retired::reovim_qf_input_errno() != EINTR {
+                return None;
+            }
+        }
+    }
+    Some(cstr_len(dst))
 }
 
 /// Outcome of reading the next input line for quickfix parsing.
@@ -67,14 +131,14 @@ pub(super) enum LineStatus {
 
 enum InputSource {
     None,
-    File(*mut c_void),
+    File(NonNull<c_void>),
     String {
-        ptr: *mut u8,
-        rem: usize,
+        bytes: Vec<u8>,
+        pos: usize,
     },
-    List(*mut ListItem),
+    List(Option<NonNull<ListItem>>),
     Buffer {
-        buf: *mut c_void,
+        buf: Option<NonNull<c_void>>,
         current: i32,
         last: i32,
     },
@@ -82,7 +146,6 @@ enum InputSource {
 }
 
 pub(super) struct State {
-    line: *mut u8,
     length: usize,
     growing: Vec<u8>,
     source: InputSource,
@@ -92,7 +155,6 @@ pub(super) struct State {
 impl State {
     pub(super) fn new() -> Self {
         Self {
-            line: ptr::null_mut(),
             length: 0,
             growing: Vec::new(),
             source: InputSource::None,
@@ -101,8 +163,12 @@ impl State {
     }
 
     #[inline]
-    pub(super) const fn line_ptr(&self) -> *mut u8 {
-        self.line
+    pub(super) fn line_ptr(&self) -> *mut u8 {
+        if self.growing.is_empty() {
+            ptr::null_mut()
+        } else {
+            self.growing.as_ptr().cast_mut()
+        }
     }
 
     #[inline]
@@ -113,217 +179,179 @@ impl State {
     /// Returns `true` when reading from an open file stream encountered a C `ferror`.
     pub(super) fn has_file_error(&self) -> bool {
         match self.source {
-            InputSource::File(file) if !file.is_null() => {
+            InputSource::File(file) => {
                 // SAFETY: `file` is a live `FILE*` owned by `self`.
-                unsafe { retired::ferror(file) != 0 }
+                unsafe { retired::ferror(file.as_ptr()) != 0 }
             }
             _ => false,
         }
     }
 
     fn prepare_growing(&mut self, n: usize) -> &mut [u8] {
-        let len = cap_line_len(n);
-        self.length = len;
-        if self.growing.len() < len + 1 {
-            self.growing.resize(len + 1, 0);
-        }
-        self.line = self.growing.as_mut_ptr();
-        &mut self.growing[..=len]
+        prepare_growing_buf(&mut self.growing, &mut self.length, n)
     }
 
     fn copy_source_bytes(&mut self, src: &[u8]) {
-        if src.len() > retired::IOSIZE - 2 {
-            let len = cap_line_len(src.len());
-            let dst = self.prepare_growing(src.len());
-            copy_bounded_into(dst, src, len);
-        } else {
-            // SAFETY: `iobuff_ptr()` provides at least `IOSIZE` writable bytes on the editor thread.
-            unsafe {
-                let io = retired::iobuff_ptr();
-                self.line = io;
-                self.length = src.len();
-                let dst = core::slice::from_raw_parts_mut(io, src.len() + 1);
-                copy_bounded_into(dst, src, src.len());
-            }
-        }
+        let len = cap_line_len(src.len());
+        let dst = self.prepare_growing(src.len());
+        copy_bounded_into(dst, src, len);
     }
 
-    fn read_string(&mut self, p: *mut u8, rem: usize) -> LineStatus {
-        if p.is_null() || rem == 0 {
+    fn read_string(&mut self) -> LineStatus {
+        let InputSource::String { bytes, pos } = &mut self.source else {
             return LineStatus::Eof;
-        }
-        // SAFETY: `p` points to `rem` readable bytes owned by the input `Value`.
-        unsafe {
-            let raw = core::slice::from_raw_parts(p, rem);
-            let Some((line_bytes, advance)) = split_next_line(raw) else {
-                return LineStatus::Eof;
-            };
-            self.copy_source_bytes(line_bytes);
-            self.source = InputSource::String {
-                ptr: p.add(advance),
-                rem: rem - advance,
-            };
-            LineStatus::Line
-        }
+        };
+        let Some((line_bytes, advance)) = split_next_line(&bytes[*pos..]) else {
+            return LineStatus::Eof;
+        };
+        *pos += advance;
+        let len = cap_line_len(line_bytes.len());
+        let dst = prepare_growing_buf(&mut self.growing, &mut self.length, line_bytes.len());
+        copy_bounded_into(dst, line_bytes, len);
+        LineStatus::Line
     }
 
-    fn read_list(&mut self, mut p: *mut ListItem) -> LineStatus {
-        // SAFETY: `p` walks a live `List` owned by the input `Value` on the editor thread.
-        unsafe {
-            while !p.is_null() && ((*p).value.kind != 2 || (*p).value.data.string.is_null()) {
-                p = (*p).next;
+    fn read_list(&mut self, mut cur: Option<NonNull<ListItem>>) -> LineStatus {
+        let limit = MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1);
+        // SAFETY: `cur` walks a live `List` owned by the input `Value` on the editor thread.
+        let line_bytes = unsafe {
+            let mut found = None;
+            while let Some(node_ptr) = cur {
+                let item = node_ptr.as_ref();
+                cur = NonNull::new(item.next);
+                if let Some(text) = TypvalRef::from_ref(&item.value).as_str_ptr() {
+                    let len = crate::ffi::libc_ext::strnlen(text.cast(), limit);
+                    found = Some(core::slice::from_raw_parts(text, len));
+                    break;
+                }
             }
-            if p.is_null() {
-                self.source = InputSource::List(ptr::null_mut());
-                return LineStatus::Eof;
-            }
-            let text = (*p).value.data.string;
-            let limit = MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1);
-            let len = crate::ffi::libc_ext::strnlen(text.cast(), limit);
-            let src = core::slice::from_raw_parts(text, len);
-            self.copy_source_bytes(src);
-            self.source = InputSource::List((*p).next);
-            LineStatus::Line
-        }
+            self.source = InputSource::List(cur);
+            found
+        };
+        let Some(src) = line_bytes else {
+            return LineStatus::Eof;
+        };
+        self.copy_source_bytes(src);
+        LineStatus::Line
     }
 
-    fn read_buffer(&mut self, buf: *mut c_void, current: i32, last: i32) -> LineStatus {
+    fn read_buffer(
+        &mut self,
+        buf: Option<NonNull<c_void>>,
+        current: i32,
+        last: i32,
+    ) -> LineStatus {
         if current > last {
             return LineStatus::Eof;
         }
-        // SAFETY: `buf` is a valid `buf_T*` and `current..=last` are valid line numbers.
-        unsafe {
-            let p = memline::reovim_ml_get_buf(buf, current);
-            let n = memline::reovim_ml_get_length(buf, current) as usize;
-            self.source = InputSource::Buffer {
-                buf,
-                current: current.wrapping_add(1),
-                last,
-            };
-            let src = if n == 0 {
+        self.source = InputSource::Buffer {
+            buf,
+            current: current.wrapping_add(1),
+            last,
+        };
+        let Some(buf_ptr) = buf else {
+            self.copy_source_bytes(&[]);
+            return LineStatus::Line;
+        };
+        // SAFETY: `buf_ptr` is a valid `buf_T*` and `current..=last` are valid line numbers.
+        let src = unsafe {
+            let (p, len) = memline::ml_get_with_length(buf_ptr.as_ptr(), current);
+            if len <= 0 || p.is_null() {
                 &[]
             } else {
-                core::slice::from_raw_parts(p, n)
-            };
-            self.copy_source_bytes(src);
-            LineStatus::Line
+                core::slice::from_raw_parts(p, len as usize)
+            }
+        };
+        self.copy_source_bytes(src);
+        LineStatus::Line
+    }
+
+    fn convert_growing_line(&mut self) {
+        // SAFETY: `self.conversion` is initialized and `self.growing` holds a NUL-terminated line.
+        unsafe {
+            let p = crate::value::mbyte::reovim_string_convert_ext(
+                (&raw const self.conversion).cast(),
+                self.growing.as_mut_ptr(),
+                &raw mut self.length,
+                ptr::null_mut(),
+            );
+            if !p.is_null() {
+                let converted = core::slice::from_raw_parts(p, self.length + 1);
+                self.growing.clear();
+                self.growing.extend_from_slice(converted);
+                crate::allocation::xfree(p.cast());
+            }
         }
     }
 
-    fn read_file(&mut self, file: *mut c_void) -> LineStatus {
-        // SAFETY: `file` is an open C `FILE*` and `iobuff_ptr()` has `IOSIZE` writable bytes.
-        unsafe {
-            let io = retired::iobuff_ptr();
-            loop {
-                *retired::reovim_qf_input_errno() = 0;
-                if !retired::fgets(io, retired::IOSIZE as i32, file).is_null() {
+    fn read_file(&mut self, file: NonNull<c_void>) -> LineStatus {
+        let initial_cap = initial_file_read_cap(self.growing.len());
+        if self.growing.len() < retired::IOSIZE {
+            self.growing.resize(retired::IOSIZE, 0);
+        }
+        let Some(len) = fgets_retry(file, &mut self.growing[..retired::IOSIZE]) else {
+            self.length = 0;
+            self.growing.clear();
+            return LineStatus::Eof;
+        };
+        if len == retired::IOSIZE - 1 && self.growing[len - 1] != b'\n' {
+            let mut cap = initial_cap;
+            if self.growing.len() < cap {
+                self.growing.resize(cap, 0);
+            }
+            let mut n = len;
+            self.growing[n] = 0;
+            let mut discard = false;
+            while let Some(chunk_len) = fgets_retry(file, &mut self.growing[n..cap]) {
+                n += chunk_len;
+                if n > 0 && self.growing[n - 1] == b'\n' {
                     break;
                 }
-                if *retired::reovim_qf_input_errno() != EINTR {
-                    return LineStatus::Eof;
+                if cap >= MAX_LINE {
+                    discard = true;
+                    break;
                 }
-            }
-            let mut discard = false;
-            self.length = crate::text::length(io);
-            if self.length == retired::IOSIZE - 1 && *io.add(self.length - 1) != b'\n' {
-                let mut cap = initial_file_read_cap(self.growing.len());
+                cap = (2 * cap).min(MAX_LINE);
                 if self.growing.len() < cap {
                     self.growing.resize(cap, 0);
                 }
-                let io_slice = core::slice::from_raw_parts(io, retired::IOSIZE - 1);
-                self.growing[..retired::IOSIZE - 1].copy_from_slice(io_slice);
-                let mut n = self.length;
-                self.growing[n] = 0;
-                loop {
-                    *retired::reovim_qf_input_errno() = 0;
-                    if retired::fgets(self.growing.as_mut_ptr().add(n), (cap - n) as i32, file)
-                        .is_null()
-                    {
-                        if *retired::reovim_qf_input_errno() == EINTR {
-                            continue;
-                        }
-                        break;
-                    }
-                    self.length = crate::text::length(self.growing.as_ptr().add(n));
-                    n += self.length;
-                    if n > 0 && self.growing[n - 1] == b'\n' {
-                        break;
-                    }
-                    if cap >= MAX_LINE {
-                        discard = true;
-                        break;
-                    }
-                    cap = (2 * cap).min(MAX_LINE);
-                    if self.growing.len() < cap {
-                        self.growing.resize(cap, 0);
-                    }
-                }
-                if discard {
-                    loop {
-                        *retired::reovim_qf_input_errno() = 0;
-                        if retired::fgets(io, retired::IOSIZE as i32, file).is_null() {
-                            if *retired::reovim_qf_input_errno() == EINTR {
-                                continue;
-                            }
-                            break;
-                        }
-                        if crate::text::length(io) < retired::IOSIZE - 1
-                            || *io.add(retired::IOSIZE - 2) == b'\n'
-                        {
-                            break;
-                        }
-                    }
-                }
-                self.line = self.growing.as_mut_ptr();
-                self.length = n;
-            } else {
-                self.line = io;
             }
-            if self.conversion.kind != 0
-                && crate::text::reovim_text_nonascii(self.line, usize::MAX, true)
-            {
-                let p = crate::value::mbyte::reovim_string_convert_ext(
-                    (&raw const self.conversion).cast(),
-                    self.line,
-                    &raw mut self.length,
-                    ptr::null_mut(),
-                );
-                if !p.is_null() {
-                    if self.length < retired::IOSIZE {
-                        crate::text::reovim_text_strlcpy(self.line, p, self.length + 1);
-                    } else {
-                        let converted = core::slice::from_raw_parts(p, self.length + 1);
-                        self.growing.clear();
-                        self.growing.extend_from_slice(converted);
-                        self.line = self.growing.as_mut_ptr();
+            if discard {
+                let mut scratch = [0u8; retired::IOSIZE];
+                while let Some(chunk_len) = fgets_retry(file, &mut scratch) {
+                    if chunk_len < retired::IOSIZE - 1 || scratch[retired::IOSIZE - 2] == b'\n' {
+                        break;
                     }
-                    crate::allocation::xfree(p.cast());
                 }
             }
-            LineStatus::Line
+            self.length = n;
+        } else {
+            self.length = len;
         }
+        let c_len = cstr_len(&self.growing[..=self.length]);
+        if self.conversion.kind != 0 && !self.growing[..c_len].is_ascii() {
+            self.convert_growing_line();
+        }
+        LineStatus::Line
     }
 
     pub(super) fn next_line(&mut self) -> LineStatus {
-        // SAFETY: `self` was initialized by `setup` and remains live on the editor thread.
-        unsafe {
-            let status = match self.source {
-                InputSource::File(file) => self.read_file(file),
-                InputSource::String { ptr, rem } => self.read_string(ptr, rem),
-                InputSource::List(item) => self.read_list(item),
-                InputSource::Buffer { buf, current, last } => self.read_buffer(buf, current, last),
-                InputSource::UnsupportedValue => LineStatus::Error,
-                InputSource::None => LineStatus::Eof,
-            };
-            if status != LineStatus::Line {
-                return status;
-            }
-            if self.length > 0 && *self.line.add(self.length - 1) == b'\n' {
-                *self.line.add(self.length - 1) = 0;
-            }
-            crate::text_unicode::reovim_text_remove_bom(self.line);
-            LineStatus::Line
+        let status = match &self.source {
+            InputSource::File(file) => self.read_file(*file),
+            InputSource::String { .. } => self.read_string(),
+            InputSource::List(item) => self.read_list(*item),
+            InputSource::Buffer { buf, current, last } => self.read_buffer(*buf, *current, *last),
+            InputSource::UnsupportedValue => LineStatus::Error,
+            InputSource::None => LineStatus::Eof,
+        };
+        if status != LineStatus::Line {
+            return status;
         }
+        if self.length > 0 && self.growing[self.length - 1] == b'\n' {
+            self.growing[self.length - 1] = 0;
+        }
+        strip_utf8_bom_in_place(&mut self.growing[..=self.length]);
+        LineStatus::Line
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -352,44 +380,36 @@ impl State {
                 );
             }
             if !path.is_null() {
-                let file = if *path == b'-' && *path.add(1) == 0 {
+                let is_stdin = core::ffi::CStr::from_ptr(path.cast()).to_bytes() == b"-";
+                let file = if is_stdin {
                     retired::fdopen(retired::os_open_stdin_fd(), c"r".as_ptr().cast())
                 } else {
                     crate::filesystem::reovim_os_fopen(path, c"r".as_ptr().cast())
                 };
-                if file.is_null() {
+                let Some(file) = NonNull::new(file) else {
                     crate::message::semsg_fmt(
                         c"E40: Can't open errorfile %s".as_ptr().cast(),
                         &[crate::message::FormatArg::Str(path)],
                     );
                     return false;
-                }
+                };
                 self.source = InputSource::File(file);
-            } else if !v.is_null() {
-                self.source = match (*v).kind {
-                    2 => {
-                        let ptr = (*v).data.string;
-                        let rem = if ptr.is_null() {
-                            0
-                        } else {
-                            core::ffi::CStr::from_ptr(ptr.cast()).to_bytes().len()
-                        };
-                        InputSource::String { ptr, rem }
-                    }
-                    4 => {
-                        let l = (*v).data.list;
-                        let item = if l.is_null() {
-                            ptr::null_mut()
-                        } else {
-                            (*l).first
-                        };
-                        InputSource::List(item)
+            } else if let Some(tv) = v.as_ref().map(TypvalRef::from_ref) {
+                self.source = match tv.kind() {
+                    TypvalKind::String => InputSource::String {
+                        bytes: tv.as_str_bytes().unwrap_or(b"").to_vec(),
+                        pos: 0,
+                    },
+                    TypvalKind::List => {
+                        let first_item =
+                            tv.as_list_ptr().and_then(|l| NonNull::new((*l).first));
+                        InputSource::List(first_item)
                     }
                     _ => InputSource::UnsupportedValue,
                 };
             } else {
                 self.source = InputSource::Buffer {
-                    buf: b,
+                    buf: NonNull::new(b),
                     current: first,
                     last,
                 };
@@ -399,23 +419,26 @@ impl State {
     }
 
     pub(super) fn cleanup(&mut self) {
-        // SAFETY: Closes owned `FILE*` and tears down owned `Conversion` at most once.
-        unsafe {
-            if let InputSource::File(file) = core::mem::replace(&mut self.source, InputSource::None)
-                && !file.is_null()
-            {
-                retired::fclose(file);
-            }
-            self.growing.clear();
-            if self.conversion.kind != 0 {
-                crate::value::mbyte::reovim_convert_setup_ext(
-                    (&raw mut self.conversion).cast(),
-                    ptr::null_mut(),
-                    true,
-                    ptr::null_mut(),
-                    true,
-                );
-                self.conversion.kind = 0;
+        self.growing.clear();
+        self.length = 0;
+        let prev_source = core::mem::replace(&mut self.source, InputSource::None);
+        let need_conv_free = self.conversion.kind != 0;
+        self.conversion.kind = 0;
+        if matches!(prev_source, InputSource::File(_)) || need_conv_free {
+            // SAFETY: Closes owned `FILE*` and tears down owned `Conversion` at most once.
+            unsafe {
+                if let InputSource::File(file) = prev_source {
+                    retired::fclose(file.as_ptr());
+                }
+                if need_conv_free {
+                    crate::value::mbyte::reovim_convert_setup_ext(
+                        (&raw mut self.conversion).cast(),
+                        ptr::null_mut(),
+                        true,
+                        ptr::null_mut(),
+                        true,
+                    );
+                }
             }
         }
     }
@@ -486,7 +509,45 @@ mod tests {
         assert_eq!(state.line_len(), 16);
         state.cleanup();
         assert!(state.growing.is_empty());
+        assert!(state.line_ptr().is_null());
+        assert_eq!(state.line_len(), 0);
         assert!(!state.has_file_error());
         // Drop calls `cleanup` again safely.
+    }
+
+    #[test]
+    fn strip_utf8_bom_in_place_strips_only_before_nul() {
+        let mut no_bom = b"plain\0".to_vec();
+        strip_utf8_bom_in_place(&mut no_bom);
+        assert_eq!(&no_bom[..6], b"plain\0");
+
+        let mut leading = b"\xef\xbb\xbfhello\0".to_vec();
+        strip_utf8_bom_in_place(&mut leading);
+        assert_eq!(&leading[..6], b"hello\0");
+
+        let mut multiple = b"a\xef\xbb\xbfb\xef\xbb\xbfc\0".to_vec();
+        strip_utf8_bom_in_place(&mut multiple);
+        assert_eq!(&multiple[..4], b"abc\0");
+
+        let mut after_nul = b"ok\0\xef\xbb\xbf".to_vec();
+        strip_utf8_bom_in_place(&mut after_nul);
+        assert_eq!(&after_nul, b"ok\0\xef\xbb\xbf");
+    }
+
+    #[test]
+    fn next_line_reads_string_source_strips_newline_and_bom() {
+        let mut state = State::new();
+        state.source = InputSource::String {
+            bytes: b"\xef\xbb\xbfline1\nline2".to_vec(),
+            pos: 0,
+        };
+        assert_eq!(state.next_line(), LineStatus::Line);
+        assert!(!state.line_ptr().is_null());
+        assert_eq!(&state.growing[..6], b"line1\0");
+
+        assert_eq!(state.next_line(), LineStatus::Line);
+        assert_eq!(&state.growing[..6], b"line2\0");
+
+        assert_eq!(state.next_line(), LineStatus::Eof);
     }
 }
