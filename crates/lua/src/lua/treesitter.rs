@@ -10,7 +10,7 @@ use crate::ffi::{
     luajit::{
         lua_concat, lua_error, lua_gc, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen,
         lua_pushcclosure, lua_setfenv, lua_setfield, lua_tointeger, lua_touserdata, luaL_argerror,
-        luaL_checkinteger, luaL_checklstring, luaL_error, luaL_ref,
+        luaL_checkinteger, luaL_checklstring, luaL_error,
     },
     treesitter::{
         ts_node_child, ts_node_child_count, ts_node_child_with_descendant,

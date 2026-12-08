@@ -1070,14 +1070,17 @@ impl TsQueryRef {
         Self(reovim_ts_query_check(lua, idx))
     }
 
-    fn capture_count(self) -> u32 {
+    fn query_u32(self, fetch: unsafe extern "C-unwind" fn(*const c_void) -> u32) -> u32 {
         // SAFETY: `self.0` was validated by `reovim_ts_query_check`.
-        unsafe { ts_query_capture_count(self.0) }
+        unsafe { fetch(self.0) }
+    }
+
+    fn capture_count(self) -> u32 {
+        self.query_u32(ts_query_capture_count)
     }
 
     fn pattern_count(self) -> u32 {
-        // SAFETY: `self.0` was validated by `reovim_ts_query_check`.
-        unsafe { ts_query_pattern_count(self.0) }
+        self.query_u32(ts_query_pattern_count)
     }
 
     fn query_str_by_id(

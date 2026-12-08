@@ -1,4 +1,3 @@
-#![allow(unused_variables)]
 //! Lua specialization of the iterative Vimscript encoder, including native copy IDs.
 use super::*;
 use crate::hashtab::HashItem;
@@ -7,22 +6,64 @@ use crate::value::{Dict, DictItem, List, ListItem};
 use core::mem::offset_of;
 
 #[derive(Clone, Copy)]
-struct Frame {
-    kind: u8, // dictionary, list, msgpack pairs
-    container: *mut c_void,
-    saved_id: i32,
-    item: *mut ListItem,
-    hash: *mut HashItem,
-    remaining: usize,
+enum FrameState {
+    Dict {
+        dict: *mut Dict,
+        hash: *mut HashItem,
+        remaining: usize,
+    },
+    List {
+        list: *mut List,
+        item: *mut ListItem,
+        pairs: bool,
+    },
 }
-fn nil(lua: LuaStack, special: bool) {
+
+impl FrameState {
+    fn same_container(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Dict { dict: a, .. }, Self::Dict { dict: b, .. }) => a == b,
+            (
+                Self::List {
+                    list: a, pairs: pa, ..
+                },
+                Self::List {
+                    list: b, pairs: pb, ..
+                },
+            ) => pa == pb && a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    saved_id: i32,
+    state: FrameState,
+}
+
+/// Pure Safe Rust decoder for Vimscript msgpack 4-part integer tuples `[sign, hi2, mid31, lo31]`.
+pub(crate) fn decode_msgpack_int64(parts: [i64; 4]) -> Option<f64> {
+    if parts[0] == 0 || parts[1] < 0 || parts[2] < 0 || parts[3] < 0 {
+        return None;
+    }
+    let number = ((parts[1] as u64) << 62) | ((parts[2] as u64) << 31) | (parts[3] as u64);
+    Some(if parts[0] > 0 {
+        number as f64
+    } else {
+        number.wrapping_neg() as i64 as f64
+    })
+}
+
+fn push_nil(lua: LuaStack, special: bool) {
     if special {
         lua.push_nil();
     } else {
         lua.push_nil_ref();
     }
 }
-fn empty_dict(lua: LuaStack, special: bool) {
+
+fn push_empty_dict(lua: LuaStack, special: bool) {
     if special {
         super::push_typed_table(lua, 0, 0, DICT_OBJECT);
     } else {
@@ -31,116 +72,64 @@ fn empty_dict(lua: LuaStack, special: bool) {
         lua.set_metatable(-2);
     }
 }
-unsafe fn start(
-    state: *mut State,
+
+/// # Safety
+/// Container pointers inside `frame_state` must be valid live Vim `Dict`/`List` pointers.
+unsafe fn start_container(
+    lua: LuaStack,
     frames: &mut Stack<Frame>,
-    mut frame: Frame,
+    frame_state: FrameState,
     copy_id: i32,
     length: usize,
 ) -> bool {
-    unsafe {
-        let id = if frame.kind == 0 {
-            ptr::addr_of_mut!((*frame.container.cast::<Dict>()).copy_id)
-        } else {
-            ptr::addr_of_mut!((*frame.container.cast::<List>()).copy_id)
+    // SAFETY: Caller guarantees `dict`/`list` in `frame_state` is non-null and live.
+    let (id_ptr, saved_id, is_array) = unsafe {
+        let (id_ptr, is_array) = match frame_state {
+            FrameState::Dict { dict, .. } => (ptr::addr_of_mut!((*dict).copy_id), false),
+            FrameState::List { list, pairs, .. } => (ptr::addr_of_mut!((*list).copy_id), !pairs),
         };
-        frame.saved_id = *id;
-        if *id == copy_id {
-            for backref in (0..frames.len()).rev() {
-                let previous = frames.item(backref);
-                if previous.kind == frame.kind && previous.container == frame.container {
-                    // Native encoder keeps a table and pending key per ancestor.
-                    lua_pushvalue(state, -((frames.len() - backref) as i32 * 2));
-                    break;
-                }
+        (id_ptr, *id_ptr, is_array)
+    };
+    if saved_id == copy_id {
+        for backref in (0..frames.len()).rev() {
+            if frames.item(backref).state.same_container(frame_state) {
+                // Native encoder keeps a table and pending key per ancestor.
+                lua.push_value(-((frames.len() - backref) as i32 * 2));
+                break;
             }
-            return true;
         }
-        *id = copy_id;
-        let top = lua_gettop(state);
-        if lua_checkstack(state, top + 3) == 0 {
-            super::converter_retired::reovim_lua_container_stack_error(top + 3);
-            return false;
-        }
-        if frame.kind == 1 {
-            lua_createtable(state, length as i32, 0);
-            lua_pushnumber(state, 1.0);
-        } else {
-            lua_createtable(state, 0, length as i32);
-        }
-        frames.push(frame);
-        true
+        return true;
     }
-}
-unsafe fn list(
-    state: *mut State,
-    frames: &mut Stack<Frame>,
-    input: *mut List,
-    copy_id: i32,
-    pairs: bool,
-    special: bool,
-) -> bool {
-    unsafe {
-        if input.is_null() || (*input).len == 0 {
-            if pairs {
-                empty_dict(LuaStack::from_raw(state), special);
-            } else {
-                lua_createtable(state, 0, 0);
-            }
-            return true;
-        }
-        start(
-            state,
-            frames,
-            Frame {
-                kind: if pairs { 2 } else { 1 },
-                container: input.cast(),
-                saved_id: 0,
-                item: (*input).first,
-                hash: ptr::null_mut(),
-                remaining: 0,
-            },
-            copy_id,
-            (*input).len as usize,
-        )
+    // SAFETY: `id_ptr` points to the live container's `copy_id` field; restored on frame pop.
+    unsafe { *id_ptr = copy_id };
+    let top = lua.get_top();
+    if !lua.check_stack(top + 3) {
+        super::converter_retired::reovim_lua_container_stack_error(top + 3);
+        return false;
     }
-}
-unsafe fn regular_dict(
-    state: *mut State,
-    frames: &mut Stack<Frame>,
-    input: *mut Dict,
-    copy_id: i32,
-) -> bool {
-    unsafe {
-        start(
-            state,
-            frames,
-            Frame {
-                kind: 0,
-                container: input.cast(),
-                saved_id: 0,
-                item: ptr::null_mut(),
-                hash: (*input).table.array,
-                remaining: (*input).table.used,
-            },
-            copy_id,
-            (*input).table.used,
-        )
+    if is_array {
+        lua.create_table(length as i32, 0);
+        lua.push_number(1.0);
+    } else {
+        lua.create_table(0, length as i32);
     }
+    frames.push(Frame {
+        saved_id,
+        state: frame_state,
+    });
+    true
 }
-unsafe fn length(input: *const List) -> i32 {
-    unsafe { if input.is_null() { 0 } else { (*input).len } }
-}
+
 // None means a malformed special value: Native falls back to an ordinary dictionary.
 unsafe fn special_dict(
-    state: *mut State,
+    lua: LuaStack,
     frames: &mut Stack<Frame>,
     input: *mut Dict,
     copy_id: i32,
     special: bool,
 ) -> Option<bool> {
+    // SAFETY: `input` is a live non-null `Dict` with 2 entries owned by Native.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         let type_item = value::reovim_tv_dict_find(input, c"_TYPE".as_ptr().cast(), 5);
         if type_item.is_null() || (*type_item).value.kind != 4 {
             return None;
@@ -156,60 +145,84 @@ unsafe fn special_dict(
             kind += 1;
         }
         let tv = (*value_item).value;
+        let list_len = |list: *const List| if list.is_null() { 0 } else { (*list).len };
         match kind {
-            0 => nil(lua, special),
-            1 if tv.kind == 1 => lua_pushboolean(state, i32::from(tv.data.number != 0)),
-            2 if tv.kind == 4 && length(tv.data.list) == 4 => {
+            0 => push_nil(lua, special),
+            1 if tv.kind == 1 => lua.push_bool(tv.data.number != 0),
+            2 if tv.kind == 4 && list_len(tv.data.list) == 4 => {
                 let mut item = (*tv.data.list).first;
                 let mut parts = [0i64; 4];
-                for (index, part) in parts.iter_mut().enumerate() {
+                for part in &mut parts {
                     if (*item).value.kind != 1 {
                         return None;
                     }
                     *part = (*item).value.data.number;
-                    if (index == 0 && *part == 0) || (index > 0 && *part < 0) {
-                        return None;
-                    }
                     item = (*item).next;
                 }
-                let number =
-                    ((parts[1] as u64) << 62) | ((parts[2] as u64) << 31) | parts[3] as u64;
-                lua_pushnumber(
-                    state,
-                    if parts[0] > 0 {
-                        number as f64
-                    } else {
-                        number.wrapping_neg() as i64 as f64
-                    },
-                );
+                let decoded = decode_msgpack_int64(parts)?;
+                lua.push_number(decoded);
             }
-            3 if tv.kind == 6 => lua_pushnumber(state, tv.data.float),
+            3 if tv.kind == 6 => lua.push_number(tv.data.float),
             4 if tv.kind == 4 => {
                 let mut length = 0;
                 let mut buffer = ptr::null_mut();
                 if !parser::reovim_encode_vim_list_to_buf(tv.data.list, &mut length, &mut buffer) {
                     return None;
                 }
-                lua_pushlstring(state, buffer, length);
+                let slice = if length == 0 || buffer.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(buffer, length)
+                };
+                lua.push_bytes(slice);
                 reovim_base::allocation::ops::free(buffer.cast());
             }
             5 if tv.kind == 4 => {
-                return Some(list(state, frames, tv.data.list, copy_id, false, special));
+                let list_ptr = tv.data.list;
+                if list_ptr.is_null() || (*list_ptr).len == 0 {
+                    lua.create_table(0, 0);
+                    return Some(true);
+                }
+                return Some(start_container(
+                    lua,
+                    frames,
+                    FrameState::List {
+                        list: list_ptr,
+                        item: (*list_ptr).first,
+                        pairs: false,
+                    },
+                    copy_id,
+                    (*list_ptr).len as usize,
+                ));
             }
             6 if tv.kind == 4 => {
-                let input = tv.data.list;
-                if !input.is_null() {
-                    let mut item = (*input).first;
+                let list_ptr = tv.data.list;
+                if !list_ptr.is_null() {
+                    let mut item = (*list_ptr).first;
                     while !item.is_null() {
-                        if (*item).value.kind != 4 || length((*item).value.data.list) != 2 {
+                        if (*item).value.kind != 4 || list_len((*item).value.data.list) != 2 {
                             return None;
                         }
                         item = (*item).next;
                     }
                 }
-                return Some(list(state, frames, input, copy_id, true, special));
+                if list_ptr.is_null() || (*list_ptr).len == 0 {
+                    push_empty_dict(lua, special);
+                    return Some(true);
+                }
+                return Some(start_container(
+                    lua,
+                    frames,
+                    FrameState::List {
+                        list: list_ptr,
+                        item: (*list_ptr).first,
+                        pairs: true,
+                    },
+                    copy_id,
+                    (*list_ptr).len as usize,
+                ));
             }
-            7 if tv.kind == 4 && length(tv.data.list) == 2 => {
+            7 if tv.kind == 4 && list_len(tv.data.list) == 2 => {
                 let first = (*tv.data.list).first;
                 let last = (*tv.data.list).last;
                 if (*first).value.kind != 1
@@ -227,7 +240,7 @@ unsafe fn special_dict(
                 ) {
                     return None;
                 }
-                nil(lua, special);
+                push_nil(lua, special);
                 reovim_base::allocation::ops::free(buffer.cast());
             }
             _ => return None,
@@ -235,28 +248,26 @@ unsafe fn special_dict(
         Some(true)
     }
 }
-unsafe fn one(
-    state: *mut State,
+
+unsafe fn encode_one(
+    lua: LuaStack,
     frames: &mut Stack<Frame>,
     tv: Value,
     copy_id: i32,
     special: bool,
 ) -> bool {
+    // SAFETY: `tv` is a live Vimscript `typval_T` whose tagged union payload matches `tv.kind`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         match tv.kind {
-            1 => lua_pushnumber(state, tv.data.number as f64),
+            1 => lua.push_number(tv.data.number as f64),
             2 => {
                 let text = tv.data.string;
-                lua_pushlstring(
-                    state,
-                    text,
-                    if text.is_null() {
-                        0
-                    } else {
-                        crate::garray::string_len(text)
-                    },
-                );
+                let bytes = if text.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(text, crate::garray::string_len(text))
+                };
+                lua.push_bytes(bytes);
             }
             3 | 9 => {
                 let name = if tv.kind == 3 {
@@ -270,44 +281,75 @@ unsafe fn one(
                     userfunc::reovim_user_find_func(name)
                 };
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
-                    super::executor::retired::nlua_pushref(state, (*function).lua_ref);
+                    super::executor::retired::nlua_pushref(lua.as_ptr(), (*function).lua_ref);
                 } else {
-                    nil(lua, special);
+                    push_nil(lua, special);
                 }
             }
-            4 => return list(state, frames, tv.data.list, copy_id, false, special),
+            4 => {
+                let list_ptr = tv.data.list;
+                if list_ptr.is_null() || (*list_ptr).len == 0 {
+                    lua.create_table(0, 0);
+                    return true;
+                }
+                return start_container(
+                    lua,
+                    frames,
+                    FrameState::List {
+                        list: list_ptr,
+                        item: (*list_ptr).first,
+                        pairs: false,
+                    },
+                    copy_id,
+                    (*list_ptr).len as usize,
+                );
+            }
             5 => {
                 let input = tv.data.dict;
                 if input.is_null() || (*input).table.used == 0 {
-                    empty_dict(lua, special);
+                    push_empty_dict(lua, special);
                 } else {
                     if (*input).table.used == 2
-                        && let Some(result) = special_dict(state, frames, input, copy_id, special)
+                        && let Some(result) = special_dict(lua, frames, input, copy_id, special)
                     {
                         return result;
                     }
-                    return regular_dict(state, frames, input, copy_id);
+                    return start_container(
+                        lua,
+                        frames,
+                        FrameState::Dict {
+                            dict: input,
+                            hash: (*input).table.array,
+                            remaining: (*input).table.used,
+                        },
+                        copy_id,
+                        (*input).table.used,
+                    );
                 }
             }
-            6 => lua_pushnumber(state, tv.data.float),
+            6 => lua.push_number(tv.data.float),
             7 => {
                 if tv.data.small == 0 || tv.data.small == 1 {
-                    lua_pushboolean(state, i32::from(tv.data.small == 1));
+                    lua.push_bool(tv.data.small == 1);
                 }
             }
             8 => {
                 if tv.data.small == super::SPECIAL_NULL {
-                    nil(lua, special);
+                    push_nil(lua, special);
                 }
             }
             10 => {
                 let blob = tv.data.blob;
-                let (text, length) = if blob.is_null() {
-                    (c"".as_ptr().cast::<u8>(), 0)
-                } else {
-                    ((*blob).array.data.cast_const(), (*blob).array.len as usize)
-                };
-                lua_pushlstring(state, text, length);
+                let bytes =
+                    if blob.is_null() || (*blob).array.data.is_null() || (*blob).array.len == 0 {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(
+                            (*blob).array.data.cast_const(),
+                            (*blob).array.len as usize,
+                        )
+                    };
+                lua.push_bytes(bytes);
             }
             _ => {
                 super::converter_retired::internal_error(
@@ -319,76 +361,88 @@ unsafe fn one(
         true
     }
 }
-unsafe fn encode(state: *mut State, input: Value, special: bool) -> bool {
+
+unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
+    // SAFETY: `input` and all transitively reachable `Dict`/`List` containers belong to Native
+    // and remain live for the duration of this synchronous encoding pass.
     unsafe {
         let copy_id = evaluator::reovim_get_copyID();
         let mut frames = Stack::<Frame>::new();
-        let mut okay = one(state, &mut frames, input, copy_id, special);
+        let mut okay = encode_one(lua, &mut frames, input, copy_id, special);
         while okay && frames.len() != 0 {
             let index = frames.len() - 1;
             let mut frame = frames.item(index);
             let child;
-            if frame.kind == 0 {
-                let dict = frame.container.cast::<Dict>();
-                if frame.remaining == 0 {
-                    frames.pop();
-                    (*dict).copy_id = frame.saved_id;
-                    lua_rawset(state, -3);
-                    continue;
-                }
-                if frame.remaining != (*dict).table.used {
-                    lua_rawset(state, -3);
-                }
-                while (*frame.hash).key.is_null()
-                    || (*frame.hash).key == crate::value::host::removed()
-                {
-                    frame.hash = frame.hash.add(1);
-                }
-                let key = (*frame.hash).key;
-                let item = key.byte_sub(offset_of!(DictItem, key)).cast::<DictItem>();
-                frame.hash = frame.hash.add(1);
-                frame.remaining -= 1;
-                frames.set(index, frame);
-                lua_pushlstring(state, key, crate::garray::string_len(key));
-                child = (*item).value;
-            } else {
-                let list = frame.container.cast::<List>();
-                if frame.item.is_null() {
-                    frames.pop();
-                    (*list).copy_id = frame.saved_id;
-                    lua_rawset(state, -3);
-                    continue;
-                }
-                if frame.item != (*list).first {
-                    if frame.kind == 1 {
-                        let key = lua_tonumber(state, -2);
-                        lua_rawset(state, -3);
-                        lua_pushnumber(state, key + 1.0);
-                    } else {
-                        lua_rawset(state, -3);
+            match &mut frame.state {
+                FrameState::Dict {
+                    dict,
+                    hash,
+                    remaining,
+                } => {
+                    let dict_ptr = *dict;
+                    if *remaining == 0 {
+                        frames.pop();
+                        (*dict_ptr).copy_id = frame.saved_id;
+                        lua.raw_set(-3);
+                        continue;
                     }
-                }
-                let item = frame.item;
-                frame.item = (*item).next;
-                frames.set(index, frame);
-                if frame.kind == 1 {
+                    if *remaining != (*dict_ptr).table.used {
+                        lua.raw_set(-3);
+                    }
+                    while (**hash).key.is_null() || (**hash).key == crate::value::host::removed() {
+                        *hash = hash.add(1);
+                    }
+                    let key = (**hash).key;
+                    let item = key.byte_sub(offset_of!(DictItem, key)).cast::<DictItem>();
+                    *hash = hash.add(1);
+                    *remaining -= 1;
+                    frames.set(index, frame);
+                    let key_bytes =
+                        core::slice::from_raw_parts(key, crate::garray::string_len(key));
+                    lua.push_bytes(key_bytes);
                     child = (*item).value;
-                } else {
-                    let pair = (*item).value.data.list;
-                    okay = one(state, &mut frames, (*(*pair).first).value, copy_id, special);
-                    if !okay {
-                        break;
+                }
+                FrameState::List { list, item, pairs } => {
+                    let list_ptr = *list;
+                    if item.is_null() {
+                        frames.pop();
+                        (*list_ptr).copy_id = frame.saved_id;
+                        lua.raw_set(-3);
+                        continue;
                     }
-                    child = (*(*pair).last).value;
+                    if *item != (*list_ptr).first {
+                        if !*pairs {
+                            let key = lua.to_number(-2);
+                            lua.raw_set(-3);
+                            lua.push_number(key + 1.0);
+                        } else {
+                            lua.raw_set(-3);
+                        }
+                    }
+                    let current = *item;
+                    *item = (*current).next;
+                    let is_pairs = *pairs;
+                    frames.set(index, frame);
+                    if !is_pairs {
+                        child = (*current).value;
+                    } else {
+                        let pair = (*current).value.data.list;
+                        okay =
+                            encode_one(lua, &mut frames, (*(*pair).first).value, copy_id, special);
+                        if !okay {
+                            break;
+                        }
+                        child = (*(*pair).last).value;
+                    }
                 }
             }
-            okay = one(state, &mut frames, child, copy_id, special);
+            okay = encode_one(lua, &mut frames, child, copy_id, special);
         }
         // As in Native, failed conversion retains the active containers' copy IDs.
-        drop(frames);
         okay
     }
 }
+
 /// # Safety
 /// State and value belong to Native; callbacks and shared layouts must remain live.
 pub unsafe extern "C-unwind" fn reovim_lua_push_value(
@@ -396,17 +450,37 @@ pub unsafe extern "C-unwind" fn reovim_lua_push_value(
     value: *mut Value,
     flags: i32,
 ) -> bool {
-    unsafe {
-        let special = flags & 1 != 0;
-        let initial = lua_gettop(state);
-        if lua_checkstack(state, initial + 2) == 0 {
-            super::converter_retired::reovim_lua_stack_error(initial + 4);
-            return false;
-        }
-        if !encode(state, *value, special) {
-            return false;
-        }
-        debug_assert_eq!(lua_gettop(state), initial + 1);
-        true
+    let special = flags & 1 != 0;
+    // SAFETY: Caller provides a live `lua_State*` and valid `*mut Value`.
+    let (lua, input) = unsafe { (LuaStack::from_raw(state), *value) };
+    let initial = lua.get_top();
+    if !lua.check_stack(initial + 2) {
+        super::converter_retired::reovim_lua_stack_error(initial + 4);
+        return false;
+    }
+    // SAFETY: `input` and its reachable Vim containers are live on the main thread.
+    if !unsafe { encode(lua, input, special) } {
+        return false;
+    }
+    debug_assert_eq!(lua.get_top(), initial + 1);
+    true
+}
+
+#[cfg(test)]
+mod encode_safe_tests {
+    use super::decode_msgpack_int64;
+
+    #[test]
+    fn decode_msgpack_int64_handles_positive_negative_and_invalid_parts() {
+        assert_eq!(decode_msgpack_int64([1, 0, 0, 42]), Some(42.0));
+        assert_eq!(decode_msgpack_int64([-1, 0, 0, 42]), Some(-42.0));
+        assert_eq!(
+            decode_msgpack_int64([1, 0, 1, 0]),
+            Some((1u64 << 31) as f64)
+        );
+        assert_eq!(decode_msgpack_int64([0, 0, 0, 1]), None);
+        assert_eq!(decode_msgpack_int64([1, -1, 0, 0]), None);
+        assert_eq!(decode_msgpack_int64([1, 0, -1, 0]), None);
+        assert_eq!(decode_msgpack_int64([1, 0, 0, -1]), None);
     }
 }

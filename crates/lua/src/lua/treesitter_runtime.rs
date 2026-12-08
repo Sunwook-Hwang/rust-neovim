@@ -68,22 +68,6 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
     1
 }
 /// # Safety
-/// Native metatable registration arrays are terminated Lua function tables.
-pub unsafe extern "C-unwind" fn reovim_ts_build_meta(
-    state: *mut State,
-    name: *const u8,
-    functions: *const c_void,
-) {
-    unsafe {
-        if luaL_newmetatable(state, name) != 0 {
-            luaL_register(state, ptr::null(), functions);
-            lua_pushvalue(state, -1);
-            lua_setfield(state, -2, c"__index".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-    }
-}
-/// # Safety
 /// Native registrations stay live and operate on the library table atop the Lua stack.
 pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
     // SAFETY: `state` is a live `lua_State*` with the library table at stack top;
@@ -91,9 +75,14 @@ pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
     let lua = unsafe {
         let lua = LuaStack::from_raw(state);
         for (idx, m) in retired::metas().iter().enumerate() {
-            reovim_ts_build_meta(state, m.name, m.functions);
+            if luaL_newmetatable(state, m.name) != 0 {
+                luaL_register(state, ptr::null(), m.functions);
+                lua.push_value(-1);
+                lua.set_field(-2, c"__index");
+            }
+            lua.pop(1);
             lua_getfield(state, -10000, m.name);
-            let reference = luaL_ref(state, -10000);
+            let reference = lua.ref_registry(-10000);
             set_meta_ref(state, idx, reference);
         }
         ts_set_allocator(
