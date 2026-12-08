@@ -412,48 +412,32 @@ impl TagstackStorage for LiveWindowMut<'_> {
 
 #[inline]
 fn msg_ext_set_list_cmd() {
-    // SAFETY: Static NUL-terminated message kind on the main thread.
-    unsafe {
-        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-    }
+    crate::input::msg_ext_set_kind(c"list_cmd");
 }
 
 #[inline]
 fn msg_puts_title_cstr(s: &CStr) {
-    // SAFETY: `s` is a valid NUL-terminated string on the main thread.
-    unsafe {
-        crate::message::reovim_msg_puts_title(s.as_ptr().cast());
-    }
+    crate::input::msg_puts_title(s);
 }
 
 #[inline]
 fn msg_puts_cstr(s: &CStr) {
-    // SAFETY: `s` is a valid NUL-terminated string on the main thread.
-    unsafe {
-        crate::message::reovim_msg_puts(s.as_ptr().cast());
-    }
+    crate::input::msg_puts(s);
 }
 
 #[inline]
 fn msg_putchar(c: i32) {
-    // SAFETY: Single-threaded editor runtime; message output is initialized.
-    unsafe {
-        crate::message::reovim_msg_putchar(c);
-    }
+    crate::input::msg_putchar(c);
 }
 
 #[inline]
 fn msg_outtrans(s: &CStr, attr: i32, file: bool) {
-    // SAFETY: `s` is a valid NUL-terminated string on the main thread.
-    unsafe {
-        crate::message::reovim_msg_outtrans(s.as_ptr().cast(), attr, file);
-    }
+    crate::input::msg_outtrans(s, attr, file);
 }
 
 #[inline]
 fn msg_filtered(s: Option<&CStr>) -> bool {
-    // SAFETY: Passes null or a valid NUL-terminated string pointer on the main thread.
-    unsafe { crate::message::reovim_message_filtered(s.map_or(ptr::null(), |c| c.as_ptr().cast())) }
+    crate::input::msg_filtered(s)
 }
 
 #[inline]

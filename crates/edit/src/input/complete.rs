@@ -1992,8 +1992,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn set_message_kind(kind: &CStr) {
-        // SAFETY: `kind` is a valid static NUL-terminated string.
-        unsafe { crate::input::set_message_kind(kind.as_ptr().cast()) }
+        crate::input::msg_ext_set_kind(kind);
     }
 
     #[inline]

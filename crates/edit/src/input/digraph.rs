@@ -59,10 +59,7 @@ fn is_interrupted() -> bool {
 }
 #[inline]
 fn output_msg(text: &CStr, hl: i32) {
-    // SAFETY: `text` is NUL-terminated and message output globals are live on the main thread.
-    unsafe {
-        crate::input::output_translated(text.as_ptr().cast(), hl, false);
-    }
+    crate::input::msg_outtrans(text, hl, false);
 }
 /// Format a digraph codepoint as `" %3d"` (NUL-terminated, truncated to `out.len() - 1`).
 fn format_digraph_number(out: &mut [u8], number: i32) {
@@ -494,16 +491,10 @@ pub fn reovim_putdigraph(mut rest: &[u8]) {
 }
 fn header(text: &CStr) {
     if reovim_base::editor_globals::msg_col() > 0 {
-        // SAFETY: Single-threaded editor runtime; message output state is live.
-        unsafe {
-            crate::input::put_character(10);
-        }
+        crate::input::msg_putchar(10);
     }
     output_msg(text, retired::HLF_CM);
-    // SAFETY: Single-threaded editor runtime; message output state is live.
-    unsafe {
-        crate::input::put_character(10);
-    }
+    crate::input::msg_putchar(10);
 }
 
 fn format_digraph_pair(entry: &Digraph) -> [u8; 4] {
@@ -578,11 +569,8 @@ fn print(entry: &Digraph, previous: Option<&mut i32>) {
 }
 pub fn reovim_listdigraphs(use_headers: bool) {
     let mut previous = 0;
-    // SAFETY: Single-threaded editor runtime; message output state is live.
-    unsafe {
-        crate::input::set_message_kind(c"list_cmd".as_ptr().cast());
-        crate::input::put_character(10);
-    }
+    crate::input::msg_ext_set_kind(c"list_cmd");
+    crate::input::msg_putchar(10);
     for entry in retired::DIGRAPHDEFAULT.iter().take_while(|e| e.first != 0) {
         if is_interrupted() {
             break;

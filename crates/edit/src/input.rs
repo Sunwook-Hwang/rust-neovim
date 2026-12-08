@@ -103,6 +103,50 @@ pub(crate) use crate::value::control::reovim_value_string_checked as value_strin
 
 pub(crate) use crate::message::reovim_msg_ext_set_kind as set_message_kind;
 #[inline]
+pub(crate) fn msg_ext_set_kind(kind: &CStr) {
+    // SAFETY: `kind` is a valid NUL-terminated message kind on the main editor thread.
+    unsafe {
+        crate::message::reovim_msg_ext_set_kind(kind.as_ptr().cast());
+    }
+}
+#[inline]
+pub(crate) fn msg_puts_title(text: &CStr) {
+    // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
+    unsafe {
+        crate::message::reovim_msg_puts_title(text.as_ptr().cast());
+    }
+}
+#[inline]
+pub(crate) fn msg_puts(text: &CStr) {
+    // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
+    unsafe {
+        crate::message::reovim_msg_puts(text.as_ptr().cast());
+    }
+}
+#[inline]
+pub(crate) fn msg_putchar(c: i32) {
+    // SAFETY: Single-threaded editor runtime; message output is initialized.
+    unsafe {
+        crate::message::reovim_msg_putchar(c);
+    }
+}
+#[inline]
+pub(crate) fn msg_outtrans(text: &CStr, attr: i32, file: bool) {
+    // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
+    unsafe {
+        crate::message::reovim_msg_outtrans(text.as_ptr().cast(), attr, file);
+    }
+}
+#[inline]
+pub(crate) fn msg_filtered(text: Option<&CStr>) -> bool {
+    // SAFETY: Passes null or a valid NUL-terminated string pointer on the main editor thread.
+    unsafe {
+        crate::message::reovim_message_filtered(
+            text.map_or(core::ptr::null(), |c| c.as_ptr().cast()),
+        )
+    }
+}
+#[inline]
 pub(crate) fn message(text: &CStr, highlight: i32) -> bool {
     // SAFETY: `text` is NUL-terminated and message translation/output globals are live.
     unsafe {
