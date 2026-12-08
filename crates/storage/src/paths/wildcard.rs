@@ -5,7 +5,10 @@ use super::retired::{
     os_path_exists, path_link_exists,
 };
 use super::with_url;
-use core::{ffi::c_char, ptr, slice};
+use core::{
+    ffi::{CStr, c_char},
+    ptr, slice,
+};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 use reovim_base::garray::{GArray, grow};
 use reovim_base::text::{length, reovim_text_skipwhite};
@@ -59,37 +62,35 @@ pub unsafe extern "C" fn reovim_path_adjust_slashes(
 
 /// Adds a path whose existence and directory status are already known (e.g. from `d_type`),
 /// skipping redundant `os_path_exists` and `os_isdir` syscalls.
-///
-/// # Safety
-/// `gap` is a live `GArray` of `*mut u8`; `name` is a valid NUL-terminated path string.
-pub(super) unsafe fn reovim_path_add_file_known(
-    gap: *mut GArray,
-    name: *const u8,
+pub(super) fn reovim_path_add_file_known(
+    gap: &mut GArray,
+    name: &CStr,
     expand: i32,
     platform: u32,
     dir: bool,
 ) {
-    // SAFETY: Caller guarantees `gap` and `name` are valid and `dir` matches `os_isdir(name)`.
+    if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
+        return;
+    }
+    let name_ptr = name.as_ptr().cast::<u8>();
+    let size = name.to_bytes().len();
+    // SAFETY: `name_ptr` is a valid NUL-terminated CStr of `size` bytes and `gap` is a live `GArray` of `*mut u8`.
     unsafe {
-        if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
-            return;
-        }
         if !dir
             && expand & EW_EXEC != 0
-            && !os_can_exe(name, ptr::null_mut(), expand & EW_SHELLCMD == 0)
+            && !os_can_exe(name_ptr, ptr::null_mut(), expand & EW_SHELLCMD == 0)
         {
             return;
         }
-        let size = length(name);
         let owned = reovim_xmalloc(size + 1 + usize::from(dir)).cast();
-        ptr::copy_nonoverlapping(name, owned, size + 1);
+        ptr::copy_nonoverlapping(name_ptr, owned, size + 1);
         let normal = *PATHSEP_STR as c_char;
         if dir && expand & EW_ADDSLASH != 0 {
             reovim_path_add_separator(owned, MAXPATHL, platform, normal);
         }
         grow(gap, 1);
-        *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = owned;
-        (*gap).len += 1;
+        *gap.data.cast::<*mut u8>().add(gap.len as usize) = owned;
+        gap.len += 1;
     }
 }
 
@@ -112,7 +113,13 @@ pub unsafe extern "C" fn reovim_path_add_file(
             }
         }
         let dir = os_isdir(name);
-        reovim_path_add_file_known(gap, name, expand, platform, dir);
+        reovim_path_add_file_known(
+            &mut *gap,
+            CStr::from_ptr(name.cast()),
+            expand,
+            platform,
+            dir,
+        );
     }
 }
 

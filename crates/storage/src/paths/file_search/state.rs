@@ -1,6 +1,6 @@
 use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
 use crate::paths::{reovim_path_separator, reovim_path_with_url};
-use core::{ptr, slice};
+use core::{ffi::CStr, ptr, slice};
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::text::length;
 use reovim_base::utf8::reovim_utf_ptr2char;
@@ -12,47 +12,49 @@ pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, _h: &Stat
     }
 }
 
-pub unsafe fn get_or_insert_list(
-    name: *const u8,
+pub fn get_or_insert_list(
+    name: Option<&CStr>,
     len: usize,
     lists: &mut Vec<VisitedList>,
     h: &StateCfg,
 ) -> usize {
-    // SAFETY: Caller supplies a valid NUL-terminated `name` of `len` bytes and live `StateCfg`.
+    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast::<u8>());
+    // SAFETY: `name_ptr` is either null or a valid NUL-terminated CStr; `h` holds live `StateCfg` callbacks.
     unsafe {
         for (idx, list) in lists.iter().enumerate() {
-            if (h.compare)(name, list.name.as_ptr()) == 0 {
+            if (h.compare)(name_ptr, list.name.as_ptr()) == 0 {
                 if let Some(trace) = h.trace_list {
-                    trace(true, name);
+                    trace(true, name_ptr);
                 }
                 return idx;
             }
         }
         if let Some(trace) = h.trace_list {
-            trace(false, name);
+            trace(false, name_ptr);
         }
-        let name_bytes = if name.is_null() {
-            CBytes::empty()
-        } else {
-            CBytes::from_bytes(slice::from_raw_parts(name, len))
-        };
-        lists.push(VisitedList {
-            name: name_bytes,
-            visited: Vec::new(),
-        });
-        lists.len() - 1
     }
+    let name_bytes = name.map_or_else(CBytes::empty, |s| {
+        let bytes = s.to_bytes();
+        CBytes::from_bytes(&bytes[..len.min(bytes.len())])
+    });
+    lists.push(VisitedList {
+        name: name_bytes,
+        visited: Vec::new(),
+    });
+    lists.len() - 1
 }
 
-unsafe fn wild_equal(mut a: *const u8, mut b: *const u8, h: &StateCfg) -> bool {
-    // SAFETY: Caller supplies nullable NUL-terminated UTF-8 wildcard strings and live `StateCfg`.
+fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return a.is_none() && b.is_none();
+    };
+    let mut a = a.as_ptr().cast::<u8>();
+    let mut b = b.as_ptr().cast::<u8>();
+    if a == b {
+        return true;
+    }
+    // SAFETY: `a` and `b` are valid NUL-terminated UTF-8 CStrs and `h` holds live `StateCfg` pointers.
     unsafe {
-        if a == b {
-            return true;
-        }
-        if a.is_null() || b.is_null() {
-            return false;
-        }
         let _mb = &*h.mbyte;
         let arabic = crate::upcalls::arabic_shaping();
         let (mut prev, mut older) = (0, 0);
@@ -76,38 +78,39 @@ unsafe fn wild_equal(mut a: *const u8, mut b: *const u8, h: &StateCfg) -> bool {
     }
 }
 
-pub unsafe fn visit_entry(
+pub fn visit_entry(
     visited: &mut Vec<VisitedEntry>,
-    name: *const u8,
-    len: usize,
+    name: &CStr,
     wild: Option<&[u8]>,
     h: &StateCfg,
 ) -> bool {
-    // SAFETY: Caller supplies a valid NUL-terminated `name` of `len` bytes and live `StateCfg`.
+    let name_ptr = name.as_ptr().cast::<u8>();
+    let name_bytes = name.to_bytes();
+    // SAFETY: `name_ptr` is a valid NUL-terminated CStr and `h` holds live `StateCfg` callbacks.
     unsafe {
-        let url = reovim_path_with_url(name) != 0;
+        let url = reovim_path_with_url(name_ptr) != 0;
         let mut id = FileId::default();
         let stored_name = if url {
-            if len >= h.maxpath {
+            if name_bytes.len() >= h.maxpath {
                 return false;
             }
-            CBytes::from_bytes(slice::from_raw_parts(name, len))
+            CBytes::from_bytes(name_bytes)
         } else {
-            if !(h.stat)(name, &mut id) {
+            if !(h.stat)(name_ptr, &mut id) {
                 return false;
             }
             CBytes::empty()
         };
         let wild_cbytes = wild.map(CBytes::from_bytes);
-        let wild_ptr = wild_cbytes.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+        let wild_cstr = wild_cbytes.as_ref().map(CBytes::as_c_str);
         for entry in visited.iter() {
             let same = if url {
                 (h.compare)(entry.name.as_ptr(), stored_name.as_ptr()) == 0
             } else {
                 entry.valid && entry.id == id
             };
-            let entry_wild = entry.wild.as_ref().map_or(ptr::null(), |w| w.as_ptr());
-            if same && wild_equal(entry_wild, wild_ptr, h) {
+            let entry_wild = entry.wild.as_ref().map(CBytes::as_c_str);
+            if same && wild_equal(entry_wild, wild_cstr, h) {
                 return false;
             }
         }
@@ -133,28 +136,29 @@ fn stop_boundary_matches(stop: &[u8], path_len: usize, platform: u32) -> bool {
     stop.len() <= path_len || reovim_path_separator(i32::from(stop[path_len]), platform, false)
 }
 
-pub unsafe fn in_stoplist(
-    path: *const u8,
+pub fn in_stoplist(
+    path: &CBytes,
     len: usize,
     stops: &[CBytes],
     platform: u32,
     h: &StateCfg,
 ) -> bool {
-    // SAFETY: Caller supplies a readable `path` of at least `len` bytes and live `StateCfg`.
+    let prefix = &path.as_bytes()[..len.min(path.len())];
+    let trimmed = trim_trailing_separators(prefix, platform);
+    if trimmed == 0 {
+        return true;
+    }
+    // SAFETY: `path` and each `s` are valid NUL-terminated `CBytes` and `h` holds a live `compare_n` callback.
     unsafe {
-        let trimmed = trim_trailing_separators(slice::from_raw_parts(path, len), platform);
-        if trimmed == 0 {
-            return true;
-        }
         for s in stops {
-            if (h.compare_n)(s.as_ptr(), path, trimmed) == 0
+            if (h.compare_n)(s.as_ptr(), path.as_ptr(), trimmed) == 0
                 && stop_boundary_matches(s.as_bytes(), trimmed, platform)
             {
                 return true;
             }
         }
-        false
     }
+    false
 }
 /// Splits a `;`-delimited stopdir string in place, unescaping `\;` to `;`.
 ///

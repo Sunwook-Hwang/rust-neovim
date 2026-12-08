@@ -7,6 +7,7 @@ use crate::paths::{
     Alpha, WINDOWS, reovim_path_abs_name, reovim_path_tail, reovim_path_with_url, separator,
 };
 use core::{
+    ffi::CStr,
     ptr, slice,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
@@ -59,22 +60,20 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static FILE_LEN: AtomicUsize = AtomicUsize::new(0);
 
 impl Pending {
-    unsafe fn reset(&mut self, option: *const u8) {
+    fn reset(&mut self, option: Option<&CStr>) {
         self.option.clear();
         self.offset = 0;
-        if !option.is_null() {
-            unsafe {
-                self.option
-                    .extend_from_slice(slice::from_raw_parts(option, length(option) + 1));
-            }
+        if let Some(option) = option {
+            self.option.extend_from_slice(option.to_bytes_with_nul());
         }
     }
-    unsafe fn take(&mut self, cap: usize, _h: &FindCfg) -> Option<Vec<u8>> {
+    fn take(&mut self, cap: usize) -> Option<Vec<u8>> {
         if self.option.get(self.offset).copied().unwrap_or(0) == 0 {
             return None;
         }
+        let mut entry = vec![0u8; cap];
+        // SAFETY: `self.option` is NUL-terminated (`reset` copies `to_bytes_with_nul()`) and `self.offset < self.option.len()`.
         unsafe {
-            let mut entry = vec![0u8; cap];
             let base = self.option.as_mut_ptr();
             let mut cursor = base.add(self.offset);
             reovim_base::text::copy_option_part_cstr(
@@ -84,8 +83,8 @@ impl Pending {
                 c" ,".as_ptr().cast_mut().cast(),
             );
             self.offset = cursor.offset_from(base) as usize;
-            Some(entry)
         }
+        Some(entry)
     }
 }
 
@@ -214,7 +213,8 @@ pub unsafe fn reovim_file_search_option(
                 if !(*ctx).is_null() {
                     (**ctx).clear_visited();
                 }
-                PENDING.lock().unwrap().reset(option);
+                let option_cstr = (!option.is_null()).then(|| CStr::from_ptr(option.cast()));
+                PENDING.lock().unwrap().reset(option_cstr);
                 INITIALIZED.store(false, Relaxed);
             }
             loop {
@@ -226,7 +226,7 @@ pub unsafe fn reovim_file_search_option(
                     INITIALIZED.store(false, Relaxed);
                 } else {
                     // Release the option cursor before init or cleanup can call back into the editor.
-                    let entry = PENDING.lock().unwrap().take(cap, h);
+                    let entry = PENDING.lock().unwrap().take(cap);
                     let Some(mut entry) = entry else {
                         reovim_file_search_cleanup(*ctx, state);
                         *ctx = ptr::null_mut();

@@ -8,14 +8,14 @@ use super::retired::{
 use super::{
     BACKSLASH, WINDOWS, reovim_path_after_separator, reovim_path_tail_sep, separator, tail,
 };
-use core::slice;
+use core::{ffi::CStr, slice};
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::text::length;
 use reovim_base::text_unicode::reovim_text_strchr;
 use reovim_base::utf8::reovim_utf_ptr2char;
 
 #[inline]
-pub unsafe fn ignore_case() -> bool {
+pub fn ignore_case() -> bool {
     // SAFETY: `reovim_upcall_l2_path_option_var(0)` returns the valid `p_fic` option slot.
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(0).cast::<i32>()) != 0 }
 }
@@ -86,14 +86,10 @@ fn compare_ascii_bytes(ba: u8, bb: u8, flags: u32, ic: bool) -> i32 {
 }
 
 #[inline]
-pub(super) unsafe fn path_compare_inline(
-    a: *const u8,
-    b: *const u8,
-    max: i32,
-    flags: u32,
-    ic: bool,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path strings.
+pub(super) fn path_compare_inline(a: &CStr, b: &CStr, max: i32, flags: u32, ic: bool) -> i32 {
+    let a = a.as_ptr().cast::<u8>();
+    let b = b.as_ptr().cast::<u8>();
+    // SAFETY: `a` and `b` come from valid NUL-terminated `&CStr`s.
     unsafe {
         let slash = |c: i32| is_path_slash(c, flags);
         let limit = if max < 0 { usize::MAX } else { max as usize };
@@ -171,7 +167,8 @@ pub unsafe extern "C" fn reovim_path_compare(
     flags: u32,
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated path strings.
-    unsafe { path_compare_inline(a, b, max, flags, ignore_case()) }
+    let (a, b) = unsafe { (CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())) };
+    path_compare_inline(a, b, max, flags, ignore_case())
 }
 
 pub unsafe extern "C" fn reovim_path_same_directory(

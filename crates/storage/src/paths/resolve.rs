@@ -3,7 +3,7 @@
 use super::retired::entry_path_fix_case;
 use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath};
 use super::{BACKSLASH, UNIX, WINDOWS, absolute, reovim_path_append, with_url};
-use core::{ptr, slice};
+use core::{ffi::CStr, ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
 use reovim_base::text::{length, reovim_text_strlcpy};
 
@@ -68,35 +68,31 @@ fn directory_prefix(name: &[u8], windows: bool) -> usize {
     }
 }
 
-unsafe fn path_to_absolute(
-    name: *const u8,
-    bytes: &[u8],
-    buf: *mut u8,
-    cap: usize,
-    force: bool,
-    flags: u32,
-) -> i32 {
-    // SAFETY: Caller provides NUL-terminated `name` matching `bytes`, and writable `buf[..cap]`.
+fn path_to_absolute(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
+    let bytes = name.to_bytes();
+    let name_ptr = name.as_ptr().cast::<u8>();
+    let cap = buf.len();
+    // SAFETY: `name` is a valid NUL-terminated CStr and `buf` is a writable slice of `cap` bytes.
     unsafe {
         let windows = flags & WINDOWS != 0;
         let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
-        let mut suffix = name;
-        if force || !absolute(name, flags) || implicit_drive {
+        let mut suffix = name_ptr;
+        if force || !absolute(name_ptr, flags) || implicit_drive {
             let prefix = directory_prefix(bytes, windows);
             let ok = if prefix == 0 {
-                reovim_path_full_directory(c"".as_ptr().cast(), buf, cap, flags)
+                reovim_path_full_directory(c"".as_ptr().cast(), buf.as_mut_ptr(), cap, flags)
             } else {
                 let mut directory = Vec::with_capacity(prefix + 1);
                 directory.extend_from_slice(&bytes[..prefix]);
                 directory.push(0);
-                reovim_path_full_directory(directory.as_ptr(), buf, cap, flags)
+                reovim_path_full_directory(directory.as_ptr(), buf.as_mut_ptr(), cap, flags)
             };
             if ok == 0 {
                 return 0;
             }
-            suffix = name.add(prefix);
+            suffix = name_ptr.add(prefix);
         }
-        reovim_path_append(buf, suffix, cap, flags, PATHSEP_STR)
+        reovim_path_append(buf.as_mut_ptr(), suffix, cap, flags, PATHSEP_STR)
     }
 }
 
@@ -116,14 +112,14 @@ pub unsafe extern "C" fn reovim_path_full_name(
         if name.is_null() {
             return 0;
         }
-        let bytes = slice::from_raw_parts(name, length(name));
+        let name_cstr = CStr::from_ptr(name.cast());
         let mut ok = 0;
-        if bytes.len() < cap {
+        if name_cstr.to_bytes().len() < cap {
             if with_url(name) != 0 {
                 reovim_text_strlcpy(buf, name, cap);
                 return 1;
             }
-            ok = path_to_absolute(name, bytes, buf, cap, force, flags);
+            ok = path_to_absolute(name_cstr, slice::from_raw_parts_mut(buf, cap), force, flags);
         }
         if ok == 0 {
             reovim_text_strlcpy(buf, name, cap);

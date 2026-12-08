@@ -43,14 +43,11 @@ pub struct CursorCfg<S: Copy> {
     pub line_msg: unsafe extern "C" fn() -> *const u8,
 }
 
-unsafe fn reovim_file_search_include<S: Copy>(
-    p: *const u8,
-    size: usize,
-    h: &CursorCfg<S>,
-) -> *mut u8 {
+fn reovim_file_search_include<S: Copy>(p: &[u8], h: &CursorCfg<S>) -> *mut u8 {
+    // SAFETY: `p` is a valid byte slice and `h` holds live `CursorCfg` pointers and callbacks.
     unsafe {
         let saved = *h.script;
-        (h.fname)(p, size as isize);
+        (h.fname)(p.as_ptr(), p.len() as isize);
         *h.script = (h.expr_script)();
         let expr = (h.expr)();
         let result = (h.eval)(expr, (h.insecure)(), true);
@@ -89,7 +86,7 @@ pub unsafe fn reovim_file_search_name<S: Copy>(
         let state = &*h.state;
         let mut owned = ptr::null_mut();
         if flags & INCL != 0 && *(h.expr)() != 0 {
-            owned = reovim_file_search_include(p, size, h);
+            owned = reovim_file_search_include(slice::from_raw_parts(p, size), h);
             if !owned.is_null() {
                 p = owned;
                 size = length(p);
@@ -100,7 +97,7 @@ pub unsafe fn reovim_file_search_name<S: Copy>(
             let mut ctx = ptr::null_mut();
             let mut name = (h.find)(p, size, flags & !MESS, 1, related, &mut searched, &mut ctx);
             if name.is_null() && flags & INCL == 0 && *(h.expr)() != 0 {
-                owned = reovim_file_search_include(p, size, h);
+                owned = reovim_file_search_include(slice::from_raw_parts(p, size), h);
                 if !owned.is_null() {
                     p = owned;
                     size = length(p);

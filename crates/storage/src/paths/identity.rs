@@ -6,7 +6,10 @@ use super::retired::{
     utf8proc_grapheme_break_stateful,
 };
 use super::{BACKSLASH, UNIX, reovim_path_after_separator, reovim_path_next, separator};
-use core::{ffi::c_void, ptr, slice};
+use core::{
+    ffi::{CStr, c_void},
+    ptr, slice,
+};
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::text::{case_compare::strcasecmp, length, reovim_text_strlcpy};
 
@@ -17,18 +20,18 @@ pub struct FileId {
     device: u64,
 }
 type Stat = unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool;
-unsafe fn identity(name: *const u8, stat: Stat) -> Option<FileId> {
+fn identity(name: &CStr, stat: Stat) -> Option<FileId> {
     let mut id = FileId::default();
-    unsafe { stat(name, (&mut id as *mut FileId).cast()) }.then_some(id)
+    // SAFETY: `name` is a valid NUL-terminated CStr and `id` is a valid `FileId` out buffer.
+    unsafe { stat(name.as_ptr().cast(), (&mut id as *mut FileId).cast()) }.then_some(id)
 }
-unsafe fn prefix_identity(name: *mut u8, end: usize, stat: Stat) -> Option<FileId> {
-    unsafe {
-        let saved = *name.add(end);
-        *name.add(end) = 0;
-        let id = identity(name, stat);
-        *name.add(end) = saved;
-        id
-    }
+fn prefix_identity(name: &mut [u8], end: usize, stat: Stat) -> Option<FileId> {
+    let saved = name[end];
+    name[end] = 0;
+    let cstr = CStr::from_bytes_until_nul(&name[..=end]).expect("prefix is NUL-terminated");
+    let id = identity(cstr, stat);
+    name[end] = saved;
+    id
 }
 
 /// Classifies two optional filesystem identities into Neovim's `fullpathcmp` return codes:
@@ -96,8 +99,8 @@ pub unsafe extern "C" fn reovim_path_full_compare(
         } else {
             reovim_text_strlcpy(expanded, a, MAXPATHL);
         }
-        let id_a = identity(expanded, os_fileid);
-        let id_b = identity(b, os_fileid);
+        let id_a = identity(CStr::from_ptr(expanded.cast()), os_fileid);
+        let id_b = identity(CStr::from_ptr(b.cast()), os_fileid);
         classify_file_ids(id_a.as_ref(), id_b.as_ref(), check_name, || {
             reovim_path_full_name(expanded, full_a, MAXPATHL, false, flags);
             reovim_path_full_name(b, full_b, MAXPATHL, false, flags);
@@ -112,7 +115,7 @@ pub unsafe extern "C" fn reovim_path_fix_case(
     directory: *mut c_void,
 ) {
     unsafe {
-        let Some(id) = identity(name, path_link_id) else {
+        let Some(id) = identity(CStr::from_ptr(name.cast()), path_link_id) else {
             return;
         };
         let bytes = slice::from_raw_parts(name, length(name));
@@ -141,7 +144,7 @@ pub unsafe extern "C" fn reovim_path_fix_case(
                 }
                 reovim_text_strlcpy(candidate, name, cap);
                 reovim_text_strlcpy(candidate.add(offset), entry, cap - offset);
-                if identity(candidate, path_link_id).as_ref() == Some(&id) {
+                if identity(CStr::from_ptr(candidate.cast()), path_link_id).as_ref() == Some(&id) {
                     ptr::copy_nonoverlapping(entry, tail, size + 1);
                     break;
                 }
@@ -224,7 +227,12 @@ pub unsafe extern "C" fn reovim_path_simplify(
                 // been removed together, leaving a parent at the path head.
                 let mut strip = !disabled && p == start;
                 if !disabled && p > start {
-                    let existed = prefix_identity(name, p - 1, path_link_id).is_some();
+                    let existed = prefix_identity(
+                        slice::from_raw_parts_mut(name, end + 1),
+                        p - 1,
+                        path_link_id,
+                    )
+                    .is_some();
                     p -= 1;
                     while p > start
                         && reovim_path_after_separator(name.add(start), name.add(p), flags) == 0
@@ -237,11 +245,13 @@ pub unsafe extern "C" fn reovim_path_simplify(
                     }
                     if !existed {
                         strip = true;
-                    } else if let Some(parent) = prefix_identity(name, tail, os_fileid) {
+                    } else if let Some(parent) =
+                        prefix_identity(slice::from_raw_parts_mut(name, end + 1), tail, os_fileid)
+                    {
                         let stripped = if p == start && relative {
-                            identity(c".".as_ptr().cast(), os_fileid)
+                            identity(c".", os_fileid)
                         } else {
-                            prefix_identity(name, p, os_fileid)
+                            prefix_identity(slice::from_raw_parts_mut(name, end + 1), p, os_fileid)
                         };
                         strip = stripped.as_ref() == Some(&parent);
                     } else {

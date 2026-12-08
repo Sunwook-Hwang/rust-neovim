@@ -6,7 +6,7 @@ use crate::paths::{
     reovim_path_abs_name, reovim_path_shorten, reovim_path_with_url, separator,
     wildcard::reovim_path_free_wild,
 };
-use core::ptr;
+use core::{ffi::CStr, ptr};
 use reovim_base::allocation::reovim_xmemdupz;
 use reovim_base::text::length;
 
@@ -51,6 +51,12 @@ impl PathScratch {
     #[inline]
     fn as_mut_ptr(&mut self) -> *mut u8 {
         self.buf.as_mut_ptr()
+    }
+
+    #[inline]
+    fn as_c_str(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.buf[..=self.size])
+            .expect("PathScratch is always NUL-terminated")
     }
 
     fn append_bytes(&mut self, bytes: &[u8]) {
@@ -110,14 +116,14 @@ pub struct WalkCfg {
     pub trace: Option<unsafe extern "C" fn(i32, *const u8, *const u8)>,
 }
 
-unsafe fn children(
+fn children(
     stack: &mut StackFrame,
     ctx: &Context,
     file: &mut PathScratch,
     flags: u32,
     h: &WalkCfg,
 ) -> Result<usize, ()> {
-    // SAFETY: Caller provides valid `file` scratch buffer of `maxpath` bytes and live `WalkCfg`.
+    // SAFETY: `file` is a valid NUL-terminated `PathScratch` of `maxpath` bytes and `h` holds live `WalkCfg` callbacks.
     unsafe {
         let state = state_host();
         let sep = PATHSEPSTR[0];
@@ -215,14 +221,14 @@ unsafe fn children(
     }
 }
 
-unsafe fn check_names(
+fn check_names(
     stack: &mut StackFrame,
     ctx: &mut Context,
     file: &mut PathScratch,
     flags: u32,
     h: &WalkCfg,
 ) -> Result<bool, ()> {
-    // SAFETY: Caller guarantees `ctx.files` is initialized and `WalkCfg` callbacks are live.
+    // SAFETY: `ctx.files` is initialized, `file` is NUL-terminated, and `h` holds live `WalkCfg` callbacks.
     unsafe {
         let state = state_host();
         let sep = PATHSEPSTR[0];
@@ -262,8 +268,7 @@ unsafe fn check_names(
                 {
                     let visited = visit_entry(
                         &mut ctx.file_lists[files_idx].visited,
-                        file.as_ptr(),
-                        file.len(),
+                        file.as_c_str(),
                         Some(b""),
                         state,
                     );
@@ -316,7 +321,7 @@ unsafe fn check_names(
     }
 }
 
-unsafe fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
+fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
     // SAFETY: Main-thread directory probing via `state_host()` and `os_isdir`.
     unsafe {
         let state = state_host();
@@ -339,22 +344,21 @@ unsafe fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bo
     }
 }
 
-unsafe fn process(
+fn process(
     stack: &mut StackFrame,
     ctx: &mut Context,
     file: &mut PathScratch,
     flags: u32,
     h: &WalkCfg,
 ) -> Result<bool, ()> {
-    // SAFETY: Caller provides valid `file` scratch buffer and live `WalkCfg`.
+    // SAFETY: `file` is a valid `PathScratch` buffer and `h` holds live `WalkCfg` callbacks.
     unsafe {
         let state = state_host();
         let dirs_idx = ctx.dirs.expect("dirs list initialized");
         let seen = stack.names.is_none()
             && !visit_entry(
                 &mut ctx.dir_lists[dirs_idx].visited,
-                stack.fixed.as_ptr(),
-                stack.fixed.len(),
+                stack.fixed.as_c_str(),
                 Some(stack.wild.as_bytes()),
                 state,
             );
@@ -397,7 +401,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
         // them before the first access, including for a freshly reset context.
         if ctx.files.is_none() {
             ctx.files = Some(get_or_insert_list(
-                ctx.file.as_ptr(),
+                Some(ctx.file.as_c_str()),
                 ctx.file.len(),
                 &mut ctx.file_lists,
                 state,
@@ -405,7 +409,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
         }
         if ctx.dirs.is_none() {
             ctx.dirs = Some(get_or_insert_list(
-                ctx.file.as_ptr(),
+                Some(ctx.file.as_c_str()),
                 ctx.file.len(),
                 &mut ctx.dir_lists,
                 state,
@@ -438,7 +442,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
                 break;
             };
             let plen = end + usize::from(end < start.len());
-            if in_stoplist(start.as_ptr(), plen, stops, flags, state) {
+            if in_stoplist(start, plen, stops, flags, state) {
                 break;
             }
             end = parent_dir_end(start.as_bytes(), end, flags);

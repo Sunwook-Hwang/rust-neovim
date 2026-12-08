@@ -13,13 +13,14 @@ use super::{UNIX, WINDOWS, reovim_path_wild, separator};
 #[cfg(not(unix))]
 use core::ffi::c_void;
 use core::{
+    ffi::CStr,
     ptr, slice,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use reovim_base::allocation::reovim_xfree;
 use reovim_base::garray::GArray;
 use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::{halve_with, length, reovim_text_strlcat, reovim_text_strlcpy};
+use reovim_base::text::{halve_with, reovim_text_strlcat, reovim_text_strlcpy};
 use reovim_base::utf8::reovim_utf_ptr2char;
 
 const ICASE: i32 = 0x100;
@@ -143,38 +144,35 @@ fn has_unicode_ic_fold(bytes: &[u8], ic: bool) -> bool {
         .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
 }
 
-struct Expansion {
-    gap: *mut GArray,
+struct Expansion<'a> {
+    gap: &'a mut GArray,
     flags: i32,
     platform: u32,
 }
 
-impl Expansion {
-    unsafe fn descend(&self, path: *const u8, offset: usize, did_star: bool) {
+impl Expansion<'_> {
+    fn descend(&mut self, path: &CStr, offset: usize, did_star: bool) {
         STAR_DEPTH.fetch_add(1, Relaxed);
-        unsafe {
-            self.do_path_expand(path, offset, did_star);
-        }
+        self.do_path_expand(path, offset, did_star);
         STAR_DEPTH.fetch_sub(1, Relaxed);
     }
 
     // Copy through the first expandable component. The original pathname supplies
     // the untouched remainder even when removing an escape shortens the prefix.
-    unsafe fn component(
-        &self,
-        path: *const u8,
-        offset: usize,
-        buf: *mut u8,
-    ) -> (usize, usize, *const u8) {
+    fn component(&self, path: &CStr, offset: usize, buf: &mut [u8]) -> (usize, usize, usize) {
+        debug_assert!(buf.len() > path.to_bytes().len());
+        let path_ptr = path.as_ptr().cast::<u8>();
+        let buf_ptr = buf.as_mut_ptr();
+        // SAFETY: `path_ptr` is a valid NUL-terminated CStr and `buf` has strictly greater capacity.
         unsafe {
             let mut index = 0;
             let mut start = 0;
             let mut wild = false;
-            while *path.add(index) != 0 {
-                let p = path.add(index);
+            while *path_ptr.add(index) != 0 {
+                let p = path_ptr.add(index);
                 let c = *p;
                 if index >= offset && crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p) {
-                    *buf.add(index) = c;
+                    *buf_ptr.add(index) = c;
                     index += 1;
                 } else if separator(c.into(), self.platform, true) {
                     if wild {
@@ -191,7 +189,7 @@ impl Expansion {
                                         reovim_utf_ptr2char(p),
                                     ))));
                 }
-                let p = path.add(index);
+                let p = path_ptr.add(index);
                 let n = reovim_cluster_len(
                     p,
                     0,
@@ -199,27 +197,30 @@ impl Expansion {
                     utf8proc_grapheme_break_stateful,
                     crate::upcalls::arabic_shaping(),
                 ) as usize;
-                ptr::copy_nonoverlapping(p, buf.add(index), n);
+                ptr::copy_nonoverlapping(p, buf_ptr.add(index), n);
                 index += n;
             }
-            *buf.add(index) = 0;
-            let tail = path.add(index);
+            *buf_ptr.add(index) = 0;
+            let tail_offset = index;
             let mut i = offset;
             while i < start {
-                if crate::upcalls::reovim_upcall_l4e_t_rem_backslash(buf.add(i)) {
-                    ptr::copy(buf.add(i + 1), buf.add(i), index - i);
+                if crate::upcalls::reovim_upcall_l4e_t_rem_backslash(buf_ptr.add(i)) {
+                    ptr::copy(buf_ptr.add(i + 1), buf_ptr.add(i), index - i);
                     index -= 1;
                     start -= 1;
                 }
                 i += 1;
             }
-            (start, index, tail)
+            (start, index, tail_offset)
         }
     }
 
-    unsafe fn do_path_expand(&self, path: *const u8, offset: usize, did_star: bool) -> usize {
+    fn do_path_expand(&mut self, path: &CStr, offset: usize, did_star: bool) -> usize {
+        let path_ptr = path.as_ptr().cast::<u8>();
+        let cap = path.to_bytes().len() + MAXPATHL;
+        // SAFETY: `path_ptr` is a valid NUL-terminated CStr, `self.gap` is a live `GArray`, and `buf_vec` has `cap` bytes.
         unsafe {
-            let before = (*self.gap).len;
+            let before = self.gap.len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
                 if crate::upcalls::reovim_upcall_l2_undo_global_ptr(20)
@@ -230,10 +231,10 @@ impl Expansion {
                 }
             }
 
-            let cap = length(path) + MAXPATHL;
             let mut buf_vec = vec![0u8; cap];
+            let (start, end, tail_offset) = self.component(path, offset, &mut buf_vec);
             let buf = buf_vec.as_mut_ptr();
-            let (start, end, tail) = self.component(path, offset, buf);
+            let tail = path_ptr.add(tail_offset);
             let component = buf.add(start);
             let size = end - start;
             let starstar = slice::from_raw_parts(component, size)
@@ -279,7 +280,7 @@ impl Expansion {
             if !did_star && STAR_DEPTH.load(Relaxed) < 100 && starstar && size == 2 && *tail == b'/'
             {
                 reovim_text_strlcpy(component, tail.add(1), cap - start);
-                self.descend(buf, start, true);
+                self.descend(CStr::from_ptr(buf.cast()), start, true);
             }
             *component = 0;
             let dirpath = if *buf == 0 {
@@ -336,8 +337,12 @@ impl Expansion {
                 };
                 if !matched
                     && (self.flags & NOTWILD == 0
-                        || reovim_path_fnamencmp(path.add(start), component, size, self.platform)
-                            != 0)
+                        || reovim_path_fnamencmp(
+                            path_ptr.add(start),
+                            component,
+                            size,
+                            self.platform,
+                        ) != 0)
                 {
                     return;
                 }
@@ -345,16 +350,22 @@ impl Expansion {
                 if starstar && STAR_DEPTH.load(Relaxed) < 100 {
                     reovim_text_strlcpy(rest, c"/**".as_ptr().cast(), cap - len);
                     reovim_text_strlcat(rest, tail, cap - len);
-                    self.descend(buf, len + 1, true);
+                    self.descend(CStr::from_ptr(buf.cast()), len + 1, true);
                 }
                 reovim_text_strlcpy(rest, tail, cap - len);
                 if reovim_path_wild(tail, self.platform, 1) {
                     if STAR_DEPTH.load(Relaxed) < 100 {
-                        self.descend(buf, len + 1, false);
+                        self.descend(CStr::from_ptr(buf.cast()), len + 1, false);
                     }
                 } else if *tail == 0 {
                     if let Some(dir) = known_dir {
-                        reovim_path_add_file_known(self.gap, buf, self.flags, self.platform, dir);
+                        reovim_path_add_file_known(
+                            self.gap,
+                            CStr::from_ptr(buf.cast()),
+                            self.flags,
+                            self.platform,
+                            dir,
+                        );
                     } else {
                         let exists = if self.flags & ALLLINKS != 0 {
                             path_link_exists(buf)
@@ -365,7 +376,7 @@ impl Expansion {
                             let dir = os_isdir(buf);
                             reovim_path_add_file_known(
                                 self.gap,
-                                buf,
+                                CStr::from_ptr(buf.cast()),
                                 self.flags,
                                 self.platform,
                                 dir,
@@ -383,13 +394,19 @@ impl Expansion {
                     };
                     if exists {
                         let dir = os_isdir(buf);
-                        reovim_path_add_file_known(self.gap, buf, self.flags, self.platform, dir);
+                        reovim_path_add_file_known(
+                            self.gap,
+                            CStr::from_ptr(buf.cast()),
+                            self.flags,
+                            self.platform,
+                            dir,
+                        );
                     }
                 }
             };
             #[cfg(unix)]
             {
-                use std::ffi::{CStr, OsStr};
+                use std::ffi::OsStr;
                 use std::os::unix::ffi::OsStrExt;
                 let dir_os = OsStr::from_bytes(CStr::from_ptr(dirpath.cast()).to_bytes());
                 if let Ok(rd) = std::fs::read_dir(dir_os) {
@@ -458,7 +475,7 @@ impl Expansion {
             if !prog.is_null() {
                 crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
             }
-            let count = ((*self.gap).len - before) as usize;
+            let count = (self.gap.len - before) as usize;
             if count > 0
                 && !(crate::startup::globals_retired::got_int
                     .get()
@@ -466,10 +483,7 @@ impl Expansion {
                     .cast::<bool>())
                 .read_volatile()
             {
-                path_sort(
-                    (*self.gap).data.cast::<*mut u8>().add(before as usize),
-                    count,
-                );
+                path_sort(self.gap.data.cast::<*mut u8>().add(before as usize), count);
             }
             count
         }
@@ -485,11 +499,11 @@ pub unsafe extern "C-unwind" fn reovim_path_expand(
     // SAFETY: Caller passes a valid `GArray` and NUL-terminated `path`.
     unsafe {
         Expansion {
-            gap,
+            gap: &mut *gap,
             flags,
             platform,
         }
-        .do_path_expand(path, 0, false)
+        .do_path_expand(CStr::from_ptr(path.cast()), 0, false)
     }
 }
 
