@@ -37,37 +37,12 @@ pub(super) const CD_CAUSE_OTHER: i32 = -1;
 pub(super) const VV_THIS_SESSION: i32 = 7;
 /// `EVENT_SESSIONWRITEPOST`
 pub(super) const EVENT_SESSIONWRITEPOST: i32 = 99;
-/// `offsetof(exarg_T, arg)`
-pub(super) const EXARG_ARG_OFFSET: usize = 0;
 
 /// Whether `:lcd` or `:tcd` was produced for a session (`static int did_lcd`).
 pub(super) static did_lcd: SyncCell<i32> = SyncCell::new(0);
 
-#[repr(transparent)]
-pub(super) struct ConstPtr(pub(super) *const u8);
-// SAFETY: pointers refer to immutable process-lifetime C string literals.
-unsafe impl Sync for ConstPtr {}
-
-pub(super) static reovim_session_path_offsets: [usize; 2] = [168, 160];
-
-pub(super) static reovim_view_offsets: [usize; 19] = [
-    776, 0, 224, 792, 784, 788, 10296, 10300, 9016, 0, 160, 768, 10172, 500, 136, 364, 140, 1108,
-    384,
-];
-
-pub(super) static reovim_opens_offsets: [usize; 8] = [120, 136, 288, 304, 8, 8, 40, 16];
-
-pub(super) static reovim_write_offsets: [usize; 3] = [64, 0, 76];
-
 /// `CMD_mkview`, `CMD_mksession`, `CMD_mkvimrc`.
 pub(super) static reovim_write_commands: [i32; 3] = [286, 283, 285];
-
-/// `VIMRC_FILE`, `SESSION_FILE`, `EXRC_FILE`.
-pub(super) static reovim_write_defaults: [ConstPtr; 3] = [
-    ConstPtr(c".nvimrc".as_ptr().cast()),
-    ConstPtr(c"Session.vim".as_ptr().cast()),
-    ConstPtr(c".exrc".as_ptr().cast()),
-];
 
 #[inline]
 pub(crate) const fn ssop_flags_ptr() -> *const u32 {
@@ -75,30 +50,6 @@ pub(crate) const fn ssop_flags_ptr() -> *const u32 {
         .get()
         .cast_const()
         .cast::<u32>()
-}
-
-#[inline]
-pub(crate) const fn topframe_ptr() -> *const *const c_void {
-    crate::startup::globals_retired::topframe
-        .get()
-        .cast_const()
-        .cast::<*const c_void>()
-}
-
-#[inline]
-pub(crate) const fn rows_ptr() -> *const i32 {
-    crate::startup::globals_retired::Rows
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}
-
-#[inline]
-pub(crate) const fn columns_ptr() -> *const i32 {
-    crate::startup::globals_retired::Columns
-        .get()
-        .cast_const()
-        .cast::<i32>()
 }
 
 // C entry points of the retired `ex_session.c`.
@@ -111,11 +62,7 @@ pub(crate) const fn columns_ptr() -> *const i32 {
 pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut c_void) {
     // SAFETY: Caller provides a valid `exarg_T` whose `arg` field is NUL-terminated.
     unsafe {
-        let arg = eap
-            .cast::<u8>()
-            .add(EXARG_ARG_OFFSET)
-            .cast::<*const u8>()
-            .read();
+        let arg = (*eap.cast::<crate::value::abi_types::Exarg>()).arg;
         reovim_ex_loadview(*arg);
     }
 }

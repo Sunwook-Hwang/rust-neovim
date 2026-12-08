@@ -4,10 +4,9 @@
 //! the same object or function (checked by `tests/misc2_retired_testing_verify.py`).
 #![allow(non_upper_case_globals)]
 use crate::value::Value;
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
-pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::message::emsg;
 pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
@@ -39,11 +38,6 @@ pub(super) fn suppress_errthrow() -> *mut bool {
 #[inline]
 pub(super) fn emsg_silent() -> *mut i32 {
     crate::startup::globals_retired::emsg_silent.get().cast()
-}
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn IObuff() -> *mut [u8; IOSIZE] {
-    crate::startup::globals_retired::IObuff.get().cast()
 }
 #[inline]
 pub(super) fn trylevel() -> *mut i32 {
@@ -90,16 +84,8 @@ pub(super) fn emsg_assert_fails_context() -> *mut *mut u8 {
         .get()
         .cast()
 }
-#[inline]
-pub(super) fn e_cant_read_file_str() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast()
-}
 pub(super) use crate::message::retired::msg::msg_reset_scroll;
 
-/// `IOSIZE` (`1024 + 1`).
-pub const IOSIZE: usize = 1025;
-/// `EOF`.
-pub(super) const EOF: i32 = -1;
 /// `VV_ERRMSG`, `VV_EXCEPTION` and `VV_TESTING` of `VimVarIndex`.
 pub(super) const VV_ERRMSG: i32 = 3;
 pub(super) const VV_EXCEPTION: i32 = 30;
@@ -114,6 +100,7 @@ macro_rules! entry {
         /// Arguments and result follow the Native builtin-function ABI.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+            // SAFETY: Caller guarantees `argvars` and `rettv` satisfy the Native builtin-function ABI.
             unsafe { super::$kernel(argvars, rettv) }
         }
     )*};
