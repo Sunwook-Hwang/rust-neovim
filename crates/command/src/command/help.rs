@@ -13,10 +13,6 @@ use core::{
 };
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 #[inline(always)]
-fn ids() -> *const i32 {
-    (&raw const self::retired::reovim_help_ids).cast()
-}
-#[inline(always)]
 fn io() -> *mut u8 {
     crate::startup::globals_retired::IObuff.get().cast::<u8>()
 }
@@ -323,9 +319,9 @@ pub unsafe extern "C" fn reovim_help_language(arg: *mut u8) -> *mut u8 {
     // SAFETY: `arg` is a writable NUL-terminated string.
     unsafe {
         let len = string_len(arg);
-        let bytes = core::slice::from_raw_parts(arg, len);
+        let bytes = core::slice::from_raw_parts_mut(arg, len);
         if let Some(at) = help_language_suffix_offset(bytes) {
-            *arg.add(at) = 0;
+            bytes[at] = 0;
             arg.add(at + 1)
         } else {
             ptr::null_mut()
@@ -341,7 +337,7 @@ pub unsafe extern "C" fn reovim_help_heuristic(
 ) -> i32 {
     // SAFETY: `subject` is a valid NUL-terminated C string.
     unsafe {
-        let bytes = core::slice::from_raw_parts(subject, string_len(subject));
+        let bytes = CStr::from_ptr(subject.cast()).to_bytes();
         help_heuristic_score(bytes, offset, wrong)
     }
 }
@@ -352,14 +348,10 @@ pub unsafe extern "C" fn reovim_help_compare(a: *const c_void, b: *const c_void)
     unsafe {
         let a_ptr = *a.cast::<*const u8>();
         let b_ptr = *b.cast::<*const u8>();
-        let a_tag_len = string_len(a_ptr);
-        let b_tag_len = string_len(b_ptr);
-        let a_key_ptr = a_ptr.add(a_tag_len + 1);
-        let b_key_ptr = b_ptr.add(b_tag_len + 1);
-        let a_tag = core::slice::from_raw_parts(a_ptr, a_tag_len);
-        let b_tag = core::slice::from_raw_parts(b_ptr, b_tag_len);
-        let a_key = core::slice::from_raw_parts(a_key_ptr, string_len(a_key_ptr));
-        let b_key = core::slice::from_raw_parts(b_key_ptr, string_len(b_key_ptr));
+        let a_tag = CStr::from_ptr(a_ptr.cast()).to_bytes();
+        let b_tag = CStr::from_ptr(b_ptr.cast()).to_bytes();
+        let a_key = CStr::from_ptr(a_ptr.add(a_tag.len() + 1).cast()).to_bytes();
+        let b_key = CStr::from_ptr(b_ptr.add(b_tag.len() + 1).cast()).to_bytes();
         match help_tag_compare(a_tag, a_key, b_tag, b_key) {
             core::cmp::Ordering::Less => -1,
             core::cmp::Ordering::Equal => 0,
@@ -448,6 +440,13 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
         1
     }
 }
+/// Extract the non-English two-letter `'helplang'` code when present.
+fn parse_non_en_help_lang(lang: &[u8]) -> Option<[u8; 2]> {
+    let first = lang.first().copied().unwrap_or(0);
+    let second = lang.get(1).copied().unwrap_or(0);
+    (first != 0 && (first != b'e' || second != b'n')).then_some([first, second])
+}
+
 /// # Safety
 /// Match entries and helplang are terminated; Native sequential trimming order is retained.
 pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
@@ -456,9 +455,8 @@ pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
     }
     // SAFETY: `files` holds `count` mutable NUL-terminated strings and `helplang` is initialized.
     unsafe {
-        let lang = CStr::from_ptr((*language()).cast()).to_bytes_with_nul();
-        let default_lang =
-            (lang[0] != 0 && (lang[0] != b'e' || lang[1] != b'n')).then_some([lang[0], lang[1]]);
+        let lang = CStr::from_ptr((*language()).cast()).to_bytes();
+        let default_lang = parse_non_en_help_lang(lang);
         let raw_files = core::slice::from_raw_parts(files, count as usize);
         let entries: Vec<&[u8]> = raw_files
             .iter()
@@ -467,7 +465,7 @@ pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
         let new_lens = cleanup_help_tag_lengths(&entries, default_lang);
         for ((&p, orig), new_len) in raw_files.iter().zip(entries.iter()).zip(new_lens) {
             if new_len < orig.len() {
-                *p.add(new_len) = 0;
+                core::slice::from_raw_parts_mut(p, orig.len())[new_len] = 0;
             }
         }
     }
@@ -511,19 +509,6 @@ pub fn reovim_help_prepare_buffer() {
         cur_win.write(win::SPELL, 0);
     }
     crate::value::window::frame::direct::set_buflisted(0);
-}
-/// Show a native port's error the way a Lua error from `vim._core.help` is shown.
-fn native_error(message: &str) {
-    let message = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
-    // SAFETY: `message` is a valid NUL-terminated CString and `"lua_error"` is static.
-    unsafe {
-        crate::message::reovim_emsg_multiline(
-            message.as_ptr().cast(),
-            c"lua_error".as_ptr().cast(),
-            6,
-            true,
-        );
-    }
 }
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
@@ -579,6 +564,41 @@ fn trim_help_arg_trailing_whitespace(bytes: &mut [u8]) -> usize {
     end
 }
 
+/// Trim trailing unescaped whitespace from `arg` and split any `@<lang>` suffix in-place,
+/// returning the byte offset of the two-letter language suffix inside `arg`.
+fn trim_and_split_help_lang(arg: &mut [u8]) -> Option<usize> {
+    let trimmed_len = trim_help_arg_trailing_whitespace(arg);
+    let at = help_language_suffix_offset(&arg[..trimmed_len])?;
+    arg[at] = 0;
+    Some(at + 1)
+}
+
+/// Select the index of the first matching help tag, preferring `lang` when specified.
+fn select_help_match_index(tags: &[&[u8]], lang: Option<&[u8]>) -> Option<usize> {
+    if let Some(lang) = lang {
+        tags.iter().position(|tag| help_tag_matches_lang(tag, lang))
+    } else {
+        (!tags.is_empty()).then_some(0)
+    }
+}
+
+/// Compute `win_split` flags for opening the help window based on layout and `'splitbelow'`.
+fn help_split_flags(
+    base_flags: i32,
+    mod_split: i32,
+    cur_win_width: i32,
+    columns: i32,
+    split_below: bool,
+    bot_flag: i32,
+    top_flag: i32,
+) -> i32 {
+    if mod_split == 0 && cur_win_width != columns && cur_win_width < 80 {
+        base_flags | if split_below { bot_flag } else { top_flag }
+    } else {
+        base_flags
+    }
+}
+
 fn helpfile_exists_bytes(bytes: &[u8]) -> bool {
     // Upstream opens 'helpfile' (`os_fopen(p_hf, READBIN)`) and closes it again: a
     // directory passes, an unreadable or missing file does not.
@@ -600,26 +620,24 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
     // SAFETY: `e` is null or a live `Exarg*` on the editor main thread.
     unsafe {
         let old_key = *key_typed();
-        let mut arg = if e.is_null() {
-            c"".as_ptr().cast_mut().cast()
+        let (mut arg, lang) = if e.is_null() {
+            (c"".as_ptr().cast_mut().cast(), ptr::null_mut())
         } else {
             let arg_ptr = (*e).arg;
             let len = string_len(arg_ptr);
             let arg_slice = core::slice::from_raw_parts_mut(arg_ptr, len);
-            if let Some(next_off) = split_help_nextcmd(arg_slice) {
-                (*e).nextcmd = arg_ptr.add(next_off);
+            let next_off = split_help_nextcmd(arg_slice);
+            if let Some(off) = next_off {
+                (*e).nextcmd = arg_ptr.add(off);
             }
             if (*e).skip != 0 {
                 return;
             }
-            arg_ptr
+            let active_len = next_off.map_or(len, |off| off - 1);
+            let lang = trim_and_split_help_lang(&mut arg_slice[..active_len])
+                .map_or(ptr::null_mut(), |off| arg_ptr.add(off));
+            (arg_ptr, lang)
         };
-        let len = string_len(arg);
-        if len > 0 {
-            let arg_slice = core::slice::from_raw_parts_mut(arg, len);
-            trim_help_arg_trailing_whitespace(arg_slice);
-        }
-        let lang = reovim_help_language(arg);
         let bang = !e.is_null() && (*e).forceit != 0 && *arg == 0;
         if *arg == 0 && !bang {
             arg = c"help.txt".as_ptr().cast_mut().cast();
@@ -655,23 +673,20 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
         } else {
             &[]
         };
-        let match_idx = if n != 0 && !lang.is_null() {
-            let lang_bytes = CStr::from_ptr(lang.cast()).to_bytes();
-            match_slice.iter().position(|&p| {
-                help_tag_matches_lang(CStr::from_ptr(p.cast()).to_bytes(), lang_bytes)
-            })
-        } else {
-            (!match_slice.is_empty()).then_some(0)
-        };
-        let Some(idx) = match_idx else {
+        let match_tags: Vec<&[u8]> = match_slice
+            .iter()
+            .map(|&p| CStr::from_ptr(p.cast()).to_bytes())
+            .collect();
+        let lang_opt = (!lang.is_null()).then(|| CStr::from_ptr(lang.cast()).to_bytes());
+        let Some(idx) = select_help_match_index(&match_tags, lang_opt) else {
             let subject = CStr::from_ptr(arg.cast()).to_bytes();
-            if lang.is_null() {
-                emit_help_error(HelpError::NoHelp { subject });
-            } else {
+            if let Some(lang_bytes) = lang_opt {
                 emit_help_error(HelpError::NoLangHelp {
-                    lang: CStr::from_ptr(lang.cast()).to_bytes(),
+                    lang: lang_bytes,
                     subject,
                 });
+            } else {
+                emit_help_error(HelpError::NoHelp { subject });
             }
             if n != 0 {
                 retired::FreeWild(count, matches);
@@ -717,15 +732,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                     emit_help_error(HelpError::HelpfileNotFound { path });
                     proceed = false;
                 } else {
-                    n = id(7);
-                    let cur_w = host::curwin_live().map_or(0, LiveWindow::width);
-                    if *modifier_split() == 0 && cur_w != host::columns_val() && cur_w < 80 {
-                        n |= if host::split_below_val() {
-                            id(8)
-                        } else {
-                            id(9)
-                        };
-                    }
+                    n = help_split_flags(
+                        id(7),
+                        *modifier_split(),
+                        host::curwin_live().map_or(0, LiveWindow::width),
+                        host::columns_val(),
+                        host::split_below_val(),
+                        id(8),
+                        id(9),
+                    );
                     if retired::win_split(0, n) == 0 {
                         proceed = false;
                     } else {
@@ -793,22 +808,105 @@ fn has_add_tags_flag(arg: &[u8]) -> bool {
     arg.len() >= 4 && arg[0] == b'+' && arg[1] == b'+' && arg[2] == b't' && white(arg[3])
 }
 
-/// # Safety
-/// Directory paths, wildcard arrays and streams follow Native tag generation ownership.
-pub unsafe extern "C-unwind" fn reovim_helptags_one(
-    dir: *mut u8,
-    extension: *const u8,
-    tagfile: *const u8,
-    add: bool,
-    ignore: bool,
+/// Write `parts` sequentially into `out` with a trailing NUL, returning the total byte length
+/// (excluding NUL) or `None` if `out` cannot hold all bytes plus the NUL terminator.
+fn format_nul_terminated_path(out: &mut [u8], parts: &[&[u8]]) -> Option<usize> {
+    let mut pos = 0usize;
+    for part in parts {
+        let next = pos.checked_add(part.len())?;
+        if next >= out.len() {
+            return None;
+        }
+        out[pos..next].copy_from_slice(part);
+        pos = next;
+    }
+    if pos >= out.len() {
+        return None;
+    }
+    out[pos] = 0;
+    Some(pos)
+}
+
+/// Append `suffix` to an existing NUL-terminated string inside `buf`, returning the new byte length
+/// (excluding NUL) or `None` if `buf` lacks a NUL terminator or capacity.
+fn append_nul_terminated_suffix(buf: &mut [u8], suffix: &[u8]) -> Option<usize> {
+    let cur_len = buf.iter().position(|&b| b == 0)?;
+    let next = cur_len.checked_add(suffix.len())?;
+    if next >= buf.len() {
+        return None;
+    }
+    buf[cur_len..next].copy_from_slice(suffix);
+    buf[next] = 0;
+    Some(next)
+}
+
+/// Return the filename relative to a directory path of `dir_len` bytes.
+fn relative_help_filename(file_path: &[u8], dir_len: usize) -> &[u8] {
+    file_path.get(dir_len + 1..).unwrap_or(b"")
+}
+
+/// Process a single help file line for tag extraction while tracking `>` example blocks.
+fn process_help_tag_line(
+    line: &[u8],
+    filename: &[u8],
+    in_example: &mut bool,
+    tag_entries: &mut Vec<Vec<u8>>,
 ) {
-    // SAFETY: `dir`, `extension`, and `tagfile` are NUL-terminated C strings on the editor thread.
+    if *in_example {
+        if matches!(line.first().copied(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            return;
+        }
+        *in_example = false;
+    }
+    let (tags_found, effective_len) = extract_help_tags(line);
+    for tag in tags_found {
+        let mut entry = Vec::with_capacity(tag.len() + 1 + filename.len());
+        entry.extend_from_slice(tag);
+        entry.push(b'\t');
+        entry.extend_from_slice(filename);
+        tag_entries.push(entry);
+    }
+    if help_line_starts_example(&line[..effective_len]) {
+        *in_example = true;
+    }
+}
+
+/// Emit `E154: Duplicate tag` errors for consecutive entries sharing the same tag name.
+fn report_duplicate_help_tags(dir: &[u8], tag_entries: &[Vec<u8>]) {
+    let mut msg_buf = [0u8; PATH_SIZE];
+    for pair in tag_entries.windows(2) {
+        if let Some(tab) = duplicate_help_tag_tab_offset(&pair[0], &pair[1]) {
+            format_duplicate_tag_slice(&mut msg_buf, &pair[1][..tab], dir, &pair[1][tab + 1..]);
+            if let Ok(cstr) = CStr::from_bytes_until_nul(&msg_buf) {
+                emit_help_error(HelpError::RawMsg(cstr));
+            }
+        }
+    }
+}
+
+/// Parse optional `++t ` flag on `:helptags`, returning `(add_tags, target_offset)`.
+fn parse_helptags_args(arg: &[u8]) -> (bool, usize) {
+    if has_add_tags_flag(arg) {
+        let rest_start = 3 + arg[3..]
+            .iter()
+            .position(|&b| !white(b))
+            .unwrap_or(arg.len() - 3);
+        (true, rest_start)
+    } else {
+        (false, 0)
+    }
+}
+
+fn helptags_one(dir: &CStr, extension: &[u8], tagfile: &[u8], add: bool, ignore: bool) {
+    let dir_bytes = dir.to_bytes();
+    let dirlen = dir_bytes.len();
+    // SAFETY: `dir` is NUL-terminated and all C wildcard/stdio calls run on the editor thread.
     unsafe {
-        let dirlen = crate::text::reovim_text_strlcpy(name(), dir, PATH_SIZE);
-        if dirlen >= PATH_SIZE
-            || crate::text::reovim_text_strlcat(name(), c"/**/*".as_ptr().cast(), PATH_SIZE)
-                >= PATH_SIZE
-            || crate::text::reovim_text_strlcat(name(), extension, PATH_SIZE) >= PATH_SIZE
+        if format_nul_terminated_path(
+            core::slice::from_raw_parts_mut(name(), PATH_SIZE),
+            &[dir_bytes, b"/**/*", extension],
+        )
+        .is_none()
         {
             emit_help_error(HelpError::FilenameTooLong);
             return;
@@ -829,11 +927,19 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
             }
             return;
         }
-        ptr::copy_nonoverlapping(dir, name(), dirlen + 1);
+        let _ = format_nul_terminated_path(
+            core::slice::from_raw_parts_mut(name(), PATH_SIZE),
+            &[dir_bytes],
+        );
         if !retired::add_pathsep(name())
-            || crate::text::reovim_text_strlcat(name(), tagfile, PATH_SIZE) >= PATH_SIZE
+            || append_nul_terminated_suffix(
+                core::slice::from_raw_parts_mut(name(), PATH_SIZE),
+                tagfile,
+            )
+            .is_none()
         {
             emit_help_error(HelpError::FilenameTooLong);
+            retired::FreeWild(count, files);
             return;
         }
         let tags = retired::os_fopen(name(), c"w".as_ptr().cast());
@@ -850,13 +956,12 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         if add
             || retired::path_full_compare(
                 c"$VIMRUNTIME/doc".as_ptr().cast::<u8>().cast_mut(),
-                dir,
+                dir.as_ptr().cast_mut().cast(),
                 false,
                 true,
             ) == id(15)
         {
-            let tagfile_bytes = CStr::from_ptr(tagfile.cast()).to_bytes();
-            tag_entries.push(format_help_tags_header(tagfile_bytes));
+            tag_entries.push(format_help_tags_header(tagfile));
         }
         for &file in core::slice::from_raw_parts(files, count as usize) {
             if *interrupted() {
@@ -869,27 +974,12 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                 });
                 continue;
             }
-            let filename_bytes = CStr::from_ptr(file.add(dirlen + 1).cast()).to_bytes();
-            let mut example = false;
+            let file_bytes = CStr::from_ptr(file.cast()).to_bytes();
+            let filename_bytes = relative_help_filename(file_bytes, dirlen);
+            let mut in_example = false;
             while !retired::vim_fgets(io(), IO_SIZE as i32, input) && !*interrupted() {
-                if example {
-                    if matches!(*io(), b' ' | b'\t' | b'\n' | b'\r') {
-                        continue;
-                    }
-                    example = false;
-                }
                 let line_bytes = CStr::from_ptr(io().cast()).to_bytes();
-                let (tags_found, effective_len) = extract_help_tags(line_bytes);
-                for tag in tags_found {
-                    let mut entry = Vec::with_capacity(tag.len() + 1 + filename_bytes.len());
-                    entry.extend_from_slice(tag);
-                    entry.push(b'\t');
-                    entry.extend_from_slice(filename_bytes);
-                    tag_entries.push(entry);
-                }
-                if help_line_starts_example(&line_bytes[..effective_len]) {
-                    example = true;
-                }
+                process_help_tag_line(line_bytes, filename_bytes, &mut in_example, &mut tag_entries);
                 retired::line_breakcheck();
             }
             retired::fclose(input);
@@ -897,21 +987,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         retired::FreeWild(count, files);
         if !*interrupted() && !tag_entries.is_empty() {
             tag_entries.sort();
-            let dir_bytes = CStr::from_ptr(dir.cast()).to_bytes();
-            let mut msg_buf = [0u8; PATH_SIZE];
-            for pair in tag_entries.windows(2) {
-                if let Some(tab) = duplicate_help_tag_tab_offset(&pair[0], &pair[1]) {
-                    format_duplicate_tag_slice(
-                        &mut msg_buf,
-                        &pair[1][..tab],
-                        dir_bytes,
-                        &pair[1][tab + 1..],
-                    );
-                    if let Ok(cstr) = CStr::from_bytes_until_nul(&msg_buf) {
-                        emit_help_error(HelpError::RawMsg(cstr));
-                    }
-                }
-            }
+            report_duplicate_help_tags(dir_bytes, &tag_entries);
             for entry in &tag_entries {
                 let mut formatted = format_help_tag_output_line(entry);
                 formatted.push(0);
@@ -971,15 +1047,21 @@ fn collect_help_langs<'a>(paths: impl IntoIterator<Item = &'a [u8]>) -> Vec<[u8;
     langs
 }
 
-/// # Safety
-/// Wildcard expansion and language array allocations remain owned until all tags are generated.
-pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: bool, ignore: bool) {
+fn helptags_directory(dir: &CStr, add: bool, ignore: bool) {
+    let dir_bytes = dir.to_bytes();
     // SAFETY: `dir` is a NUL-terminated directory path; `files` is owned and freed by `FreeWild`.
     unsafe {
-        crate::text::reovim_text_strlcpy(name(), dir, PATH_SIZE);
-        if !retired::add_pathsep(name())
-            || crate::text::reovim_text_strlcat(name(), c"**".as_ptr().cast(), PATH_SIZE)
-                >= PATH_SIZE
+        if format_nul_terminated_path(
+            core::slice::from_raw_parts_mut(name(), PATH_SIZE),
+            &[dir_bytes],
+        )
+        .is_none()
+            || !retired::add_pathsep(name())
+            || append_nul_terminated_suffix(
+                core::slice::from_raw_parts_mut(name(), PATH_SIZE),
+                b"**",
+            )
+            .is_none()
         {
             emit_help_error(HelpError::FilenameTooLong);
             return;
@@ -1003,7 +1085,11 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: boo
         );
         for lang in langs {
             let (tag_name, extension) = help_lang_tag_and_ext(lang);
-            reovim_helptags_one(dir, extension.as_ptr(), tag_name.as_ptr(), add, ignore);
+            let tag_bytes = CStr::from_bytes_until_nul(&tag_name)
+                .map_or(&tag_name[..], CStr::to_bytes);
+            let ext_bytes = CStr::from_bytes_until_nul(&extension)
+                .map_or(&extension[..], CStr::to_bytes);
+            helptags_one(dir, ext_bytes, tag_bytes, add, ignore);
         }
         retired::FreeWild(count, files);
     }
@@ -1020,7 +1106,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_callback(
     unsafe {
         let add = *cookie.cast::<bool>();
         for &file in core::slice::from_raw_parts(files, usize::try_from(count).unwrap_or(0)) {
-            reovim_helptags_directory(file, add, true);
+            helptags_directory(CStr::from_ptr(file.cast()), add, true);
             if !all {
                 return true;
             }
@@ -1031,14 +1117,13 @@ pub unsafe extern "C-unwind" fn reovim_helptags_callback(
 pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
     // SAFETY: `e` is a valid `Exarg` with a NUL-terminated `arg` pointer on the editor thread.
     unsafe {
-        let mut add = false;
         let arg = (*e).arg;
         let initial_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-        if has_add_tags_flag(initial_bytes) {
-            add = true;
-            (*e).arg = crate::text::reovim_text_skipwhite(arg.add(3));
+        let (mut add, offset) = parse_helptags_args(initial_bytes);
+        if add {
+            (*e).arg = arg.add(offset);
         }
-        let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let arg_bytes = &initial_bytes[offset..];
         if is_helptags_all(arg_bytes) {
             retired::do_in_path(
                 *runtime(),
@@ -1053,7 +1138,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
             if dir.is_null() || !crate::filesystem::os_isdir(dir) {
                 emit_help_error(HelpError::NotADirectory { path: arg_bytes });
             } else {
-                reovim_helptags_directory(dir, add, false);
+                helptags_directory(CStr::from_ptr(dir.cast()), add, false);
             }
             reovim_xfree(dir.cast());
         }
@@ -1243,5 +1328,101 @@ mod tests {
             collect_help_langs(paths.iter().copied()),
             vec![*b"en", *b"ja", *b"fr"]
         );
+    }
+
+    #[test]
+    fn parse_non_en_help_lang_extracts_active_non_english_code() {
+        assert_eq!(parse_non_en_help_lang(b""), None);
+        assert_eq!(parse_non_en_help_lang(b"en"), None);
+        assert_eq!(parse_non_en_help_lang(b"ja"), Some(*b"ja"));
+        assert_eq!(parse_non_en_help_lang(b"fr"), Some(*b"fr"));
+        assert_eq!(parse_non_en_help_lang(b"c"), Some([b'c', 0]));
+    }
+
+    #[test]
+    fn trim_and_split_help_lang_trims_and_splits_suffix() {
+        let mut with_lang = *b"topic@ja  ";
+        assert_eq!(trim_and_split_help_lang(&mut with_lang), Some(6));
+        assert_eq!(&with_lang[..5], b"topic");
+        assert_eq!(with_lang[5], 0);
+        assert_eq!(&with_lang[6..8], b"ja");
+
+        let mut no_lang = *b"topic  ";
+        assert_eq!(trim_and_split_help_lang(&mut no_lang), None);
+        assert_eq!(&no_lang[..5], b"topic");
+
+        let mut empty = *b"";
+        assert_eq!(trim_and_split_help_lang(&mut empty), None);
+    }
+
+    #[test]
+    fn select_help_match_index_prefers_requested_language() {
+        let tags: &[&[u8]] = &[b"help@en", b"help@ja", b"help@fr"];
+        assert_eq!(select_help_match_index(tags, None), Some(0));
+        assert_eq!(select_help_match_index(tags, Some(b"ja")), Some(1));
+        assert_eq!(select_help_match_index(tags, Some(b"de")), None);
+        assert_eq!(select_help_match_index(&[], None), None);
+    }
+
+    #[test]
+    fn help_split_flags_respects_width_and_splitbelow() {
+        assert_eq!(help_split_flags(32, 0, 60, 120, true, 16, 8), 32 | 16);
+        assert_eq!(help_split_flags(32, 0, 60, 120, false, 16, 8), 32 | 8);
+        assert_eq!(help_split_flags(32, 0, 80, 120, true, 16, 8), 32);
+        assert_eq!(help_split_flags(32, 0, 60, 60, true, 16, 8), 32);
+        assert_eq!(help_split_flags(32, 1, 60, 120, true, 16, 8), 32);
+    }
+
+    #[test]
+    fn format_and_append_nul_terminated_path_enforce_bounds() {
+        let mut buf = [0xFFu8; 12];
+        assert_eq!(
+            format_nul_terminated_path(&mut buf, &[b"/doc", b"/**/*", b".txt"]),
+            None
+        );
+        assert_eq!(
+            format_nul_terminated_path(&mut buf, &[b"/doc", b"/", b"tags"]),
+            Some(9)
+        );
+        assert_eq!(&buf[..10], b"/doc/tags\0");
+        assert_eq!(
+            append_nul_terminated_suffix(&mut buf, b"-ja"),
+            None
+        );
+
+        let mut buf2 = [0u8; 16];
+        assert_eq!(format_nul_terminated_path(&mut buf2, &[b"/doc/"]), Some(5));
+        assert_eq!(append_nul_terminated_suffix(&mut buf2, b"tags-ja"), Some(12));
+        assert_eq!(&buf2[..13], b"/doc/tags-ja\0");
+        assert_eq!(append_nul_terminated_suffix(&mut [1u8; 4], b"a"), None);
+    }
+
+    #[test]
+    fn process_help_tag_line_extracts_tags_and_tracks_example_blocks() {
+        let mut entries = Vec::new();
+        let mut in_example = false;
+        process_help_tag_line(b"*tag1* intro >\n", b"doc.txt", &mut in_example, &mut entries);
+        assert!(in_example);
+        assert_eq!(entries, vec![b"tag1\tdoc.txt".to_vec()]);
+
+        process_help_tag_line(b"  *not_a_tag*\n", b"doc.txt", &mut in_example, &mut entries);
+        assert!(in_example);
+        assert_eq!(entries.len(), 1);
+
+        process_help_tag_line(b"*tag2*\n", b"doc.txt", &mut in_example, &mut entries);
+        assert!(!in_example);
+        assert_eq!(
+            entries,
+            vec![b"tag1\tdoc.txt".to_vec(), b"tag2\tdoc.txt".to_vec()]
+        );
+    }
+
+    #[test]
+    fn relative_help_filename_and_parse_helptags_args_handle_edges() {
+        assert_eq!(relative_help_filename(b"/doc/intro.txt", 4), b"intro.txt");
+        assert_eq!(relative_help_filename(b"/doc", 4), b"");
+        assert_eq!(parse_helptags_args(b"++t   doc"), (true, 6));
+        assert_eq!(parse_helptags_args(b"++t\t "), (true, 5));
+        assert_eq!(parse_helptags_args(b"ALL"), (false, 0));
     }
 }
