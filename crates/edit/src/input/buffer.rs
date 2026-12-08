@@ -1509,11 +1509,23 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
     }
 });
 
+/// Pure Safe Rust encoder for `:map <Cmd>...<CR>` key payloads (`reovim_getcmdkeycmd`).
+fn push_cmdkey_bytes(out: &mut Vec<u8>, modifiers: i32, character: i32) {
+    if modifiers != 0 {
+        out.extend_from_slice(&[128, 252, modifiers as u8]);
+    }
+    if character < 0 {
+        let neg = character.wrapping_neg() as u32;
+        out.extend_from_slice(&[128, neg as u8, (neg >> 8) as u8]);
+    } else {
+        out.push(character as u8);
+    }
+}
+
 export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concatenate:bool)->*mut u8,h,{
-    let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
+    let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut character= -1;let mut modifiers=0;let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while character!=0 && !aborted {
-        crate::garray::reovim_ga_grow(&mut line,32);
         if super::reader::reovim_vgetorpeek(false)==0 {host::error(buffer_hf::command_errors()[0]);aborted=true;break;}
         character=super::reader::reovim_vgetorpeek(true);
         if character==128 {
@@ -1526,18 +1538,20 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
         else if character==27 {aborted=true;}
         else if character==buffer_hf::command_keys()[0] {host::error(buffer_hf::command_errors()[1]);aborted=true;}
         else if character==buffer_hf::command_keys()[1] {
-            for byte in b"<SNR>" {crate::garray::reovim_ga_append(&mut line,*byte);}
+            line.extend_from_slice(b"<SNR>");
         } else {
-            if modifiers!=0 {for byte in [128,252,modifiers as u8] {crate::garray::reovim_ga_append(&mut line,byte);}}
-            if character<0 {
-                for byte in [128,character.wrapping_neg() as u8,(character.wrapping_neg() as u32>>8) as u8] {crate::garray::reovim_ga_append(&mut line,byte);}
-            } else {crate::garray::reovim_ga_append(&mut line,character as u8);}
+            push_cmdkey_bytes(&mut line, modifiers, character);
         }
         modifiers=0;
     }
     *buffer_hf::no_mapping()-=1;
-    if aborted {crate::garray::reovim_ga_clear(&mut line);}
-    line.data
+    if aborted || line.is_empty() {
+        ptr::null_mut()
+    } else {
+        let out = crate::allocation::reovim_xmalloc(line.len()).cast::<u8>();
+        ptr::copy_nonoverlapping(line.as_ptr(), out, line.len());
+        out
+    }
 });
 
 export!(reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
@@ -1621,25 +1635,25 @@ export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiStr
     }
 });
 export!(reovim_paste_repeat,(count:i32)->(),h,{
-    let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
+    let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while !aborted {
-        crate::garray::reovim_ga_grow(&mut line,32);let mut byte=super::reader::reovim_vgetorpeek(true) as u8;
+        let mut byte=super::reader::reovim_vgetorpeek(true) as u8;
         if byte==128 {
             byte=super::reader::reovim_vgetorpeek(true) as u8;let third=super::reader::reovim_vgetorpeek(true) as u8;
             let character=decode_special_key_pair(i32::from(byte),i32::from(third),buffer_hf::paste_keys()[2]);
             if character==buffer_hf::paste_keys()[1] {break;}
-            else if character==buffer_hf::paste_keys()[2] {crate::garray::reovim_ga_append(&mut line,0);}
-            else if character==128 {crate::garray::reovim_ga_append(&mut line,128);}
-            else {for value in [128,byte,third] {crate::garray::reovim_ga_append(&mut line,value);}}
-        } else {crate::garray::reovim_ga_append(&mut line,byte);}
+            else if character==buffer_hf::paste_keys()[2] {line.push(0);}
+            else if character==128 {line.push(128);}
+            else {line.extend_from_slice(&[128,byte,third]);}
+        } else {line.push(byte);}
         aborted= *crate::input::state::state_hf::interrupted();
     }
     *buffer_hf::no_mapping()-=1;
-    let text=crate::decoration::ApiString{data:line.data,size:line.len as usize};let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
+    let text=crate::decoration::ApiString{data:if line.is_empty() {ptr::null_mut()} else {line.as_mut_ptr()},size:line.len()};let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     for _ in 0..count {if aborted {break;}host::paste(text,&mut arena,&mut error);aborted=error.kind!= -1;}
-    host::clear_error(&mut error);let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);crate::garray::reovim_ga_clear(&mut line);
+    host::clear_error(&mut error);let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);
 });
 export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     let mut length=0;let mut escape=false;let change=(*buffer_hf::type_buffer()).changed;
@@ -2048,5 +2062,15 @@ mod tests {
         // Direct write_bytes_at updates a slice in place.
         planes.write_bytes_at(3, b"ZZ");
         assert_eq!(&planes.bytes[2..9], b"aZZdef\0");
+    }
+
+    #[test]
+    fn push_cmdkey_bytes_encodes_plain_modified_and_special_keys() {
+        let mut out = Vec::new();
+        push_cmdkey_bytes(&mut out, 0, b'a' as i32);
+        push_cmdkey_bytes(&mut out, 4, b'x' as i32);
+        push_cmdkey_bytes(&mut out, 0, -((0x01 << 8) | 0x23));
+        push_cmdkey_bytes(&mut out, 0, 0);
+        assert_eq!(out, vec![b'a', 128, 252, 4, b'x', 128, 0x23, 0x01, 0]);
     }
 }

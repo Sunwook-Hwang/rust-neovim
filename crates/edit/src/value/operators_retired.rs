@@ -36,6 +36,16 @@ struct Typval {
 }
 const _: () = assert!(size_of::<Typval>() == 16);
 
+impl Default for Typval {
+    fn default() -> Self {
+        Self {
+            v_type: VAR_UNKNOWN,
+            v_lock: 0,
+            vval: TypvalPayload { _raw: 0 },
+        }
+    }
+}
+
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
 #[inline]
@@ -1211,14 +1221,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_call(motion_type: i32) 
         (*virtual_op()) = K_NONE;
         let save_finish_op = *finish_op();
         (*finish_op()) = false;
-        let mut rettv = MaybeUninit::<Typval>::uninit();
+        let mut rettv = Typval::default();
         if callback_call(
             opfunc_cb.get().cast(),
             1,
             argv.as_mut_ptr().cast(),
-            rettv.as_mut_ptr().cast(),
+            ptr::addr_of_mut!(rettv).cast(),
         ) {
-            tv_clear(rettv.as_mut_ptr().cast());
+            tv_clear(ptr::addr_of_mut!(rettv).cast());
         }
         (*virtual_op()) = save_virtual_op;
         (*finish_op()) = save_finish_op;

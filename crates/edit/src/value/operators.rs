@@ -710,6 +710,27 @@ pub struct BlockDef {
     end_char_vcols: i32,
     start_char_vcols: i32,
 }
+
+impl Default for BlockDef {
+    fn default() -> Self {
+        Self {
+            startspaces: 0,
+            endspaces: 0,
+            textlen: 0,
+            textstart: ptr::null_mut(),
+            textcol: 0,
+            start_vcol: 0,
+            end_vcol: 0,
+            is_short: 0,
+            is_max: 0,
+            is_one_char: 0,
+            pre_whitesp: 0,
+            pre_whitesp_c: 0,
+            end_char_vcols: 0,
+            start_char_vcols: 0,
+        }
+    }
+}
 const MODE_INSERT: i32 = 0x10;
 const TAB: u8 = b'\t';
 
@@ -735,7 +756,7 @@ unsafe fn shift_block(oap: *mut c_void, amount: i32) {
             left,
         );
         let ts_val = load::<i64>(b, ops_hf::buf_ts()) as i32;
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
         let old_p_ri = *ops_hf::revins();
 
         *ops_hf::revins() = 0; // don't want revins in indent
@@ -1075,7 +1096,7 @@ unsafe fn op_tilde(oap: *mut c_void) {
         let motion_type: i32 = load(oap, ops_hf::op_motion_type());
         let op_type: i32 = load(oap, ops_hf::op_type());
         let line_count: i32 = load(oap, ops_hf::op_line_count());
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
         let mut did_change = false;
 
         if ops_hf::u_save((*start).line - 1, (*end).line + 1) == 0 {
@@ -1990,7 +2011,7 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
         let motion_type: i32 = load(oap, ops_hf::op_motion_type());
         let mut pre_textlen = 0;
         let mut pre_indent = 0;
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
 
         let mut l = ostart.col;
         if motion_type == MT_LINE_WISE {
@@ -2152,7 +2173,7 @@ unsafe fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
         let ostart = field::<Position>(oap, ops_hf::op_start());
         let oend = field::<Position>(oap, ops_hf::op_end());
         let motion_type: i32 = load(oap, ops_hf::op_motion_type());
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
         let mut change_cnt = 0i64;
         let mut amount = prenum1;
 
@@ -2959,7 +2980,7 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
         // C leaves this oparg_T uninitialised apart from the fields set below.
         let mut oparg_storage = vec![0u64; ops_hf::op_size().div_ceil(8)];
         let oparg: *mut c_void = oparg_storage.as_mut_ptr().cast();
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
         let l_visual_active = *ops_hf::visual_active();
         let l_visual_mode = reovim_base::editor_globals::visual_mode();
 
@@ -3213,7 +3234,7 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
         let oend = field::<Position>(oap, ops_hf::op_end());
         let motion_type: i32 = load(oap, ops_hf::op_motion_type());
         let mut n;
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
         let mut had_ctrl_v_cr = false;
 
         if (*(*crate::startup::globals_retired::curbuf
@@ -3501,11 +3522,13 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
         let mut pre_textlen = 0;
         let mut ind_pre_col = 0;
         let mut ind_pre_vcol = 0;
-        let mut bd: BlockDef = core::mem::zeroed();
-
         // edit() changes this - record it for OP_APPEND
-        bd.is_max =
-            i32::from(load::<i32>(*ops_hf::current_win(), ops_hf::win_curswant()) == i32::MAX);
+        let mut bd = BlockDef {
+            is_max: i32::from(
+                load::<i32>(*ops_hf::current_win(), ops_hf::win_curswant()) == i32::MAX,
+            ),
+            ..BlockDef::default()
+        };
 
         // vis block is still marked. Get rid of it now.
         (*cur).line = (*ostart).line;
@@ -3621,7 +3644,7 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
 
         if motion_type == MT_BLOCK_WISE {
             let mut ind_post_vcol = 0;
-            let mut bd2: BlockDef = core::mem::zeroed();
+            let mut bd2 = BlockDef::default();
             let mut did_indent = false;
 
             // if indent kicked in, the firstline might have changed
@@ -3764,7 +3787,7 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
         let op_type: i32 = load(oap, ops_hf::op_type());
         let is_visual: bool = load(oap, ops_hf::op_is_visual());
         let line_count = field::<i32>(oap, ops_hf::op_line_count());
-        let mut bd: BlockDef = core::mem::zeroed();
+        let mut bd = BlockDef::default();
         let old_lcount: i32 = load(b, ops_hf::buf_lines());
 
         if (*(*crate::startup::globals_retired::curbuf
@@ -5329,5 +5352,29 @@ mod tests {
         assert_eq!(split.split_tail.as_deref(), Some(b"ef\0".as_slice()));
         assert_eq!(split.newrows, 1);
         assert_eq!(split.newcols, 0);
+    }
+
+    #[test]
+    fn block_def_default_is_zeroed() {
+        let bd = BlockDef::default();
+        assert!(bd.textstart.is_null());
+        assert_eq!(
+            [
+                bd.startspaces,
+                bd.endspaces,
+                bd.textlen,
+                bd.textcol,
+                bd.start_vcol,
+                bd.end_vcol,
+                bd.is_short,
+                bd.is_max,
+                bd.is_one_char,
+                bd.pre_whitesp,
+                bd.pre_whitesp_c,
+                bd.end_char_vcols,
+                bd.start_char_vcols,
+            ],
+            [0; 13]
+        );
     }
 }

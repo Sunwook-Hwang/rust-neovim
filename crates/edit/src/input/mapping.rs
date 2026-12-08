@@ -147,6 +147,32 @@ pub struct MapArguments {
     pub original_length: usize,
     pub description: *mut u8,
 }
+
+impl Default for MapArguments {
+    fn default() -> Self {
+        Self {
+            buffer: false,
+            expression: false,
+            noremap: false,
+            nowait: false,
+            script: false,
+            silent: false,
+            unique: false,
+            replace_keycodes: false,
+            lhs: [0; 51],
+            lhs_length: 0,
+            alternate_lhs: [0; 51],
+            alternate_length: 0,
+            rhs: ptr::null_mut(),
+            rhs_length: 0,
+            lua_reference: 0,
+            noop: false,
+            original_rhs: ptr::null_mut(),
+            original_length: 0,
+            description: ptr::null_mut(),
+        }
+    }
+}
 #[repr(C)]
 pub struct KeymapOptions {
     pub present: u64,
@@ -1809,7 +1835,7 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
 export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
     let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
     let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<i32>()!=0;let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0));
-    let map_type=match *text {b'n'=>2,b'u'=>1,_=>0};let mut args:MapArguments=core::mem::zeroed();
+    let map_type=match *text {b'n'=>2,b'u'=>1,_=>0};let mut args = MapArguments::default();
     let argument= *command.cast::<u8>().add(crate::input::EX_ARGUMENT).cast::<*mut u8>();
     let parsed=reovim_str_to_mapargs(argument,map_type==1,&mut args);
     if parsed==0 {
@@ -1855,19 +1881,21 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     if lhs.is_null() || raw.is_null() || right.is_null() {(crate::value::typval_retired::reovim_value_message)(host::missing_entries());host::free_lua(lua);return;}
     let mut noremap=if crate::value::reovim_tv_dict_get_number_def(dictionary,c"noremap".as_ptr().cast(),0)!=0 {-1} else {0};
     if crate::value::reovim_tv_dict_get_number_def(dictionary,c"script".as_ptr().cast(),0)!=0 {noremap= -2;}
-    let mut args:MapArguments=core::mem::zeroed();
-    args.expression=crate::value::reovim_tv_dict_get_number_def(dictionary,c"expr".as_ptr().cast(),0)!=0;
-    args.silent=crate::value::reovim_tv_dict_get_number_def(dictionary,c"silent".as_ptr().cast(),0)!=0;
-    args.nowait=crate::value::reovim_tv_dict_get_number_def(dictionary,c"nowait".as_ptr().cast(),0)!=0;
-    args.replace_keycodes=crate::value::reovim_tv_dict_get_number_def(dictionary,c"replace_keycodes".as_ptr().cast(),0)!=0;
-    args.description=host::dictionary_string(dictionary,c"desc".as_ptr().cast(),true);
+    let mut args = MapArguments {
+        expression: crate::value::reovim_tv_dict_get_number_def(dictionary, c"expr".as_ptr().cast(), 0) != 0,
+        silent: crate::value::reovim_tv_dict_get_number_def(dictionary, c"silent".as_ptr().cast(), 0) != 0,
+        nowait: crate::value::reovim_tv_dict_get_number_def(dictionary, c"nowait".as_ptr().cast(), 0) != 0,
+        replace_keycodes: crate::value::reovim_tv_dict_get_number_def(dictionary, c"replace_keycodes".as_ptr().cast(), 0) != 0,
+        description: host::dictionary_string(dictionary, c"desc".as_ptr().cast(), true),
+        ..MapArguments::default()
+    };
     let script=crate::value::reovim_tv_dict_get_number_def(dictionary,c"sid".as_ptr().cast(),0) as i32;
     let line=crate::value::reovim_tv_dict_get_number_def(dictionary,c"lnum".as_ptr().cast(),0) as i32;
     let local=crate::value::reovim_tv_dict_get_number_def(dictionary,c"buffer".as_ptr().cast(),0)!=0;
     reovim_set_maparg_rhs(right,CStr::from_ptr(right.cast()).count_bytes(),lua,script,*host::compatibility(),&mut args);
     let maps=if local {(*host::current_buffer()).cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>()} else {host::global_maps()};
     let abbreviations=if local {(*host::current_buffer()).cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()} else {host::global_abbreviation()};
-    let mut unmap:MapArguments=core::mem::zeroed();unmap.lua_reference= -2;
+    let mut unmap = MapArguments { lua_reference: -2, ..MapArguments::default() };
     reovim_set_maparg_lhs_rhs(lhs,CStr::from_ptr(lhs.cast()).count_bytes(),c"".as_ptr().cast(),0,-2,*host::compatibility(),&mut unmap);unmap.buffer=local;
     reovim_buf_do_map(3,&mut unmap,mode,abbreviation!=0,*host::current_buffer());crate::input::free(unmap.rhs.cast());crate::input::free(unmap.original_rhs.cast());
     let first=reovim_map_add(*host::current_buffer(),maps,abbreviations,raw,&mut args,noremap,mode,abbreviation!=0,script,line,false);
@@ -2085,7 +2113,7 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
     }
     let global=buffer== -1;let buffer=if global {0} else {buffer};let target=host::find_buffer(buffer,error);
     if target.is_null() {host::free_lua(lua);return;}
-    let saved=host::set_script(channel);let mut args:MapArguments=core::mem::zeroed();args.lua_reference=lua;
+    let saved=host::set_script(channel);let mut args = MapArguments { lua_reference: lua, ..MapArguments::default() };
     if !options.is_null() {
         args.nowait=(*options).nowait;args.noremap=(*options).noremap;args.silent=(*options).silent;args.script=(*options).script;
         args.expression=(*options).expression;args.unique=(*options).unique;args.replace_keycodes=(*options).replace_keycodes;
