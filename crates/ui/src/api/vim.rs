@@ -2931,7 +2931,7 @@ const MAX_PATH_SCRATCH: usize = 4096;
 macro_rules! api_entry {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Retains the Neovim API entry point contract of the retired api/vim.c.
-    #[allow(non_snake_case)]
+    #[allow(non_snake_case, unused_unsafe)]
     pub unsafe fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
 }}
 macro_rules! api_entry_export {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
@@ -3003,15 +3003,7 @@ api_entry!("nvim__stats",nvim__stats,stats,(arena:*mut Arena)->Dict);
 api_entry_export!("nvim_list_uis",nvim_list_uis,list_uis,(arena:*mut Arena)->Array);
 api_entry!("nvim_get_proc_children",nvim_get_proc_children,proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array);
 api_entry!("nvim_get_proc",nvim_get_proc,proc_info,(pid:i64,arena:*mut Arena,err:*mut Error)->Object);
-pub fn nvim_select_popupmenu_item(
-    item: i64,
-    insert: bool,
-    finish: bool,
-    opts: *mut c_void,
-    err: *mut Error,
-) {
-    select_popup(item, insert, finish, opts, err);
-}
+api_entry!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,select_popup,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->());
 api_entry!("nvim__inspect_cell",nvim__inspect_cell,inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array);
 api_entry!("nvim__screenshot",nvim__screenshot,screenshot,(path:String)->());
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,invalidate_glyphs,()->());
