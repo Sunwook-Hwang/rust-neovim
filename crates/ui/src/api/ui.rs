@@ -136,54 +136,6 @@ impl RemoteUi {
         }
     }
 
-    #[cfg(test)]
-    fn test_stub(channel: u64, width: i32, height: i32) -> Self {
-        unsafe extern "C" fn noop_flush(_buffer: *mut packer::Buffer) {}
-        Self {
-            rgb: true,
-            override_capabilities: false,
-            composed: false,
-            extensions: [false; 10],
-            width,
-            height,
-            popup_lines: 0,
-            popup_position: false,
-            popup_row: -1.0,
-            popup_col: -1.0,
-            popup_height: 0.0,
-            popup_width: 0.0,
-            term_name: ptr::null_mut(),
-            term_background: ptr::null_mut(),
-            term_colors: 0,
-            stdin_tty: false,
-            stdout_tty: false,
-            channel,
-            packer: packer::Buffer {
-                start: ptr::null_mut(),
-                cursor: ptr::null_mut(),
-                end: ptr::null_mut(),
-                data: ptr::null_mut(),
-                integer: 0,
-                flush: noop_flush,
-            },
-            current_event: CurrentEventName::EMPTY,
-            events_offset: None,
-            calls_offset: None,
-            events: 0,
-            calls: 0,
-            flushed_events: false,
-            incomplete_event: false,
-            pending_cells: 0,
-            highlight: 0,
-            cursor_row: 0,
-            cursor_col: 0,
-            client_row: 0,
-            client_col: -1,
-            wildmenu_active: false,
-            ascii_runs: false,
-        }
-    }
-
     fn packer_pos(&self) -> usize {
         if self.packer.start.is_null() {
             return 0;
@@ -193,11 +145,12 @@ impl RemoteUi {
     }
 
     fn with_packer<R>(&mut self, f: impl FnOnce(&mut MpackWriter<'_>) -> R) -> R {
-        // SAFETY: Active `packer` block spans `start..end` and `cursor` lies in `start..=end`.
-        let (buf, pos) = unsafe {
+        debug_assert!(!self.packer.start.is_null());
+        let pos = self.packer_pos();
+        // SAFETY: Active `packer` block spans `start..end`.
+        let buf = unsafe {
             let cap = self.packer.end.offset_from(self.packer.start) as usize;
-            let pos = self.packer.cursor.offset_from(self.packer.start) as usize;
-            (slice::from_raw_parts_mut(self.packer.start, cap), pos)
+            slice::from_raw_parts_mut(self.packer.start, cap)
         };
         let mut writer = MpackWriter::at(buf, pos);
         let out = f(&mut writer);
@@ -216,8 +169,10 @@ impl Drop for RemoteUi {
         // `reovim_alloc_block` / `reovim_xstrndup` and remain exclusively owned on drop.
         unsafe {
             if !self.packer.start.is_null() {
-                allocation::reovim_xfree(self.packer.start.cast());
+                allocation::reovim_free_block(self.packer.start.cast());
                 self.packer.start = ptr::null_mut();
+                self.packer.cursor = ptr::null_mut();
+                self.packer.end = ptr::null_mut();
             }
             if !self.term_name.is_null() {
                 allocation::reovim_xfree(self.term_name.cast());
@@ -684,11 +639,11 @@ fn colors(ui: &mut RemoteUi, mut fg: i64, mut bg: i64, mut sp: i64, cterm_fg: i6
     if !ui.extensions[8] {
         // SAFETY: `p_bg` is a main-thread NUL-terminated global option string ("dark"/"light").
         let dark = unsafe {
-            **crate::startup::globals_retired::p_bg
+            let p_bg_ptr = *crate::startup::globals_retired::p_bg
                 .get()
                 .cast_const()
-                .cast::<*mut u8>()
-                == b'd'
+                .cast::<*const u8>();
+            !p_bg_ptr.is_null() && *p_bg_ptr == b'd'
         };
         if fg == -1 {
             fg = if dark { 0xffffff } else { 0 };
@@ -950,7 +905,7 @@ impl LineEncoder {
     }
 }
 
-fn raw_line_slices(
+fn raw_line(
     ui: &mut RemoteUi,
     grid: i64,
     row: i64,
@@ -962,6 +917,7 @@ fn raw_line_slices(
     chunk_slice: &[u32],
     attrs_slice: &[i32],
 ) {
+    const { assert!(MAX_SCHAR_SIZE - 1 < 32) };
     let ncells = chunk_slice.len();
     if ui.extensions[5] {
         prepare(ui, c"grid_line");
@@ -1039,11 +995,11 @@ fn raw_line_slices(
             w.write_bool(flags & 1 != 0);
         });
     } else {
-        for i in 0..ncells {
+        for (i, (&cell_schar, &attr)) in chunk_slice.iter().zip(attrs_slice).enumerate() {
             cursor(ui, row, start + i as i64);
-            highlight_set(ui, attrs_slice[i]);
+            highlight_set(ui, attr);
             let mut cell = [0u8; MAX_SCHAR_SIZE];
-            let len = grid::schar_write_into(chunk_slice[i], &mut cell);
+            let len = grid::schar_write_into(cell_schar, &mut cell);
             put_cell_bytes(ui, &cell[..len]);
             if crate::unicode::utf_ambiguous_slice(&cell[..len], |c| reovim_unicode_property(c)) {
                 ui.client_col = -1;
@@ -1061,45 +1017,6 @@ fn raw_line_slices(
             }
         }
     }
-}
-
-fn raw_line(
-    ui: &mut RemoteUi,
-    grid: i64,
-    row: i64,
-    start: i64,
-    end: i64,
-    clear: i64,
-    clear_attr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    const { assert!(MAX_SCHAR_SIZE - 1 < 32) };
-    let ncells = (end - start).max(0) as usize;
-    let (chunk_slice, attrs_slice) = if ncells == 0 {
-        (&[][..], &[][..])
-    } else {
-        // SAFETY: Caller supplies readable `chunk` and `attrs` slices of length `ncells`.
-        unsafe {
-            (
-                slice::from_raw_parts(chunk, ncells),
-                slice::from_raw_parts(attrs, ncells),
-            )
-        }
-    };
-    raw_line_slices(
-        ui,
-        grid,
-        row,
-        start,
-        end,
-        clear,
-        clear_attr,
-        flags,
-        chunk_slice,
-        attrs_slice,
-    );
 }
 
 fn flush(ui: &mut RemoteUi) {
@@ -1209,6 +1126,43 @@ enum DecodedEvent<'a> {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IncomingEventAction {
+    CmdlineFirstArg,
+    CmdlineBlockShow,
+    PopupmenuShow,
+    PassthroughStatic(&'static CStr),
+    PassthroughIncoming,
+}
+
+const fn classify_incoming_event(
+    key: &[u8],
+    ext_linegrid: bool,
+    ext_wildmenu: bool,
+    wildmenu_active: bool,
+) -> IncomingEventAction {
+    if !ext_linegrid {
+        if matches!(key, b"cmdline_show" | b"cmdline_block_append") {
+            return IncomingEventAction::CmdlineFirstArg;
+        }
+        if matches!(key, b"cmdline_block_show") {
+            return IncomingEventAction::CmdlineBlockShow;
+        }
+    }
+    if ext_wildmenu {
+        if matches!(key, b"popupmenu_show") {
+            return IncomingEventAction::PopupmenuShow;
+        }
+        if wildmenu_active && matches!(key, b"popupmenu_select") {
+            return IncomingEventAction::PassthroughStatic(c"wildmenu_select");
+        }
+        if wildmenu_active && matches!(key, b"popupmenu_hide") {
+            return IncomingEventAction::PassthroughStatic(c"wildmenu_hide");
+        }
+    }
+    IncomingEventAction::PassthroughIncoming
+}
+
 fn decode_incoming_event(
     name: *mut u8,
     args: Array,
@@ -1220,7 +1174,12 @@ fn decode_incoming_event(
     // SAFETY: Caller supplies a NUL-terminated static or live `name` and initialized `args`.
     unsafe {
         let name_cstr = CStr::from_ptr(name.cast());
-        let key = name_cstr.to_bytes();
+        let action = classify_incoming_event(
+            name_cstr.to_bytes(),
+            ext_linegrid,
+            ext_wildmenu,
+            wildmenu_active,
+        );
         let arg_slice = if args.size > 0 && !args.items.is_null() {
             slice::from_raw_parts(args.items, args.size)
         } else {
@@ -1234,30 +1193,33 @@ fn decode_incoming_event(
             let mut chunks = Vec::with_capacity(in_items.len());
             for src in in_items {
                 let item = src.data.array;
-                let item_slice = slice::from_raw_parts(item.items, item.size);
-                chunks.push((item_slice[0].data.integer as i32, item_slice[1]));
+                if item.size >= 2 && !item.items.is_null() {
+                    let item_slice = slice::from_raw_parts(item.items, item.size);
+                    chunks.push((item_slice[0].data.integer as i32, item_slice[1]));
+                }
             }
             chunks
         };
 
-        if !ext_linegrid {
-            if key == b"cmdline_show" || key == b"cmdline_block_append" {
+        match action {
+            IncomingEventAction::CmdlineFirstArg => {
                 if arg_slice.is_empty() {
-                    return DecodedEvent::CmdlineFirstArg {
+                    DecodedEvent::CmdlineFirstArg {
                         name: name_cstr,
                         chunks: Vec::new(),
                         rest: Vec::new(),
                         empty_args: true,
-                    };
+                    }
+                } else {
+                    DecodedEvent::CmdlineFirstArg {
+                        name: name_cstr,
+                        chunks: decode_chunks(arg_slice[0].data.array),
+                        rest: arg_slice[1..].to_vec(),
+                        empty_args: false,
+                    }
                 }
-                return DecodedEvent::CmdlineFirstArg {
-                    name: name_cstr,
-                    chunks: decode_chunks(arg_slice[0].data.array),
-                    rest: arg_slice[1..].to_vec(),
-                    empty_args: false,
-                };
             }
-            if key == b"cmdline_block_show" {
+            IncomingEventAction::CmdlineBlockShow => {
                 let block = arg_slice[0].data.array;
                 let mut blocks = Vec::with_capacity(block.size);
                 if block.size > 0 && !block.items.is_null() {
@@ -1265,42 +1227,39 @@ fn decode_incoming_event(
                         blocks.push(decode_chunks(src.data.array));
                     }
                 }
-                return DecodedEvent::CmdlineBlockShow {
+                DecodedEvent::CmdlineBlockShow {
                     name: name_cstr,
                     blocks,
-                };
+                }
             }
-        }
-        if ext_wildmenu {
-            if key == b"popupmenu_show" {
+            IncomingEventAction::PopupmenuShow => {
                 if should_activate_wildmenu(arg_slice[4].data.integer, ext_popupmenu) {
                     let items = arg_slice[0].data.array;
                     let mut out_items = Vec::with_capacity(items.size);
                     if items.size > 0 && !items.items.is_null() {
                         for src in slice::from_raw_parts(items.items, items.size) {
-                            out_items.push(*src.data.array.items);
+                            let item = src.data.array;
+                            if item.size > 0 && !item.items.is_null() {
+                                out_items.push(*item.items);
+                            }
                         }
                     }
-                    return DecodedEvent::WildmenuShow {
+                    DecodedEvent::WildmenuShow {
                         items: out_items,
                         selected_obj: arg_slice[1],
                         selected: arg_slice[1].data.integer,
-                    };
+                    }
+                } else {
+                    DecodedEvent::PopupmenuGridInactive
                 }
-                return DecodedEvent::PopupmenuGridInactive;
             }
-            if key == b"popupmenu_select" && wildmenu_active {
-                return DecodedEvent::Passthrough {
-                    name: c"wildmenu_select",
-                };
+            IncomingEventAction::PassthroughStatic(static_name) => {
+                DecodedEvent::Passthrough { name: static_name }
             }
-            if key == b"popupmenu_hide" && wildmenu_active {
-                return DecodedEvent::Passthrough {
-                    name: c"wildmenu_hide",
-                };
+            IncomingEventAction::PassthroughIncoming => {
+                DecodedEvent::Passthrough { name: name_cstr }
             }
         }
-        DecodedEvent::Passthrough { name: name_cstr }
     }
 }
 
@@ -1430,24 +1389,18 @@ pub(crate) fn free_all() {
 }
 
 fn wait() {
-    // SAFETY: Event loop polling runs on the main thread while waiting for UI attach.
-    unsafe {
-        while crate::ui::reovim_ui_active() == 0 {
-            let q: *mut crate::event::multiqueue::Queue = crate::event::loop_state::read(
-                crate::startup::globals_retired::main_loop
-                    .get()
-                    .cast::<c_void>(),
-                crate::event::runtime::LOOP_EVENTS,
-            );
+    while crate::ui::reovim_ui_active() == 0 {
+        // SAFETY: Event loop polling runs on the main thread while waiting for UI attach.
+        unsafe {
+            let main_loop = crate::startup::globals_retired::main_loop
+                .get()
+                .cast::<c_void>();
+            let q: *mut crate::event::multiqueue::Queue =
+                crate::event::loop_state::read(main_loop, crate::event::runtime::LOOP_EVENTS);
             if !q.is_null() && !crate::event::multiqueue::reovim_multiqueue_empty(q) {
                 crate::event::multiqueue::reovim_multiqueue_process_events(q);
             } else {
-                crate::event::loop_state::reovim_event_loop_loop_poll_events(
-                    crate::startup::globals_retired::main_loop
-                        .get()
-                        .cast::<c_void>(),
-                    -1,
-                );
+                crate::event::loop_state::reovim_event_loop_loop_poll_events(main_loop, -1);
             }
         }
     }
@@ -1655,34 +1608,34 @@ fn apply_ui_option(
         }
         _ => {}
     }
-    let legacy = key == b"popupmenu_external";
-    for (i, &ext_name) in UI_EXT_NAMES.iter().enumerate() {
-        if ext_name == key || (i == 1 && legacy) {
-            let UiOptionValue::Boolean(enabled) = value else {
-                return UiOptionOutcome::err(UiOptionError::ExpectKind {
-                    want: helpers::ApiObjectKind::Boolean,
-                    actual_kind,
-                });
-            };
-            let mut error = None;
-            if !init && i == 5 && enabled != ui.extensions[i] {
-                error = Some(UiOptionError::Message {
-                    kind: 1,
-                    msg: b"ext_linegrid option cannot be changed",
-                });
-            }
-            ui.extensions[i] = enabled;
-            let effect = if init {
-                UiOptionEffect::None
-            } else {
-                UiOptionEffect::SetExtOption { idx: i, enabled }
-            };
-            return UiOptionOutcome {
-                effect,
-                term_name: None,
-                error,
-            };
+    if let Some(i) = UI_EXT_NAMES
+        .iter()
+        .position(|&ext_name| ext_name == key || (ext_name == b"ext_popupmenu" && key == b"popupmenu_external"))
+    {
+        let UiOptionValue::Boolean(enabled) = value else {
+            return UiOptionOutcome::err(UiOptionError::ExpectKind {
+                want: helpers::ApiObjectKind::Boolean,
+                actual_kind,
+            });
+        };
+        let mut error = None;
+        if !init && i == 5 && enabled != ui.extensions[i] {
+            error = Some(UiOptionError::Message {
+                kind: 1,
+                msg: b"ext_linegrid option cannot be changed",
+            });
         }
+        ui.extensions[i] = enabled;
+        let effect = if init {
+            UiOptionEffect::None
+        } else {
+            UiOptionEffect::SetExtOption { idx: i, enabled }
+        };
+        return UiOptionOutcome {
+            effect,
+            term_name: None,
+            error,
+        };
     }
     UiOptionOutcome::err(UiOptionError::UnknownOption)
 }
@@ -1730,6 +1683,9 @@ fn set_option(
         unsafe {
             let string = helpers::string_cstr(s);
             crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
+            if !ui.term_name.is_null() {
+                allocation::reovim_xfree(ui.term_name.cast());
+            }
             ui.term_name = helpers::string_cstr(s);
         }
     }
@@ -1936,13 +1892,11 @@ fn popup_bounds(id: u64, width: f64, height: f64, row: f64, col: f64, e: &mut Ap
 }
 
 fn broadcast(_id: u64, content: String, _e: &mut ApiError) {
-    let mut i = 0;
     let mut any = false;
-    while let Some(ui_ptr) = crate::ui::attached_ui_at(i) {
+    for ui_ptr in (0..).map_while(crate::ui::attached_ui_at) {
         // SAFETY: `attached_ui_at` returns live attached `RemoteUi` pointers on the main thread.
         unsafe { ui_send(&mut *ui_ptr.cast::<RemoteUi>(), content) };
         any = true;
-        i += 1;
     }
     if any {
         crate::ui::reovim_ui_log_cstr(c"ui_send");
@@ -1995,7 +1949,15 @@ entry!(remote_ui_highlight_set,(ui:*mut RemoteUi,id:i32)->(),highlight_set(&mut 
 entry!(remote_ui_grid_cursor_goto,(ui:*mut RemoteUi,grid:i64,row:i64,col:i64)->(),grid_cursor(&mut *ui,grid,row,col));
 entry!(remote_ui_cursor_goto,(ui:*mut RemoteUi,row:i64,col:i64)->(),cursor(&mut *ui,row,col));
 entry!(remote_ui_put,(ui:*mut RemoteUi,cell:*const u8)->(),put_cell_bytes(&mut *ui, CStr::from_ptr(cell.cast()).to_bytes()));
-entry!(remote_ui_raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),raw_line(&mut *ui,grid,row,start,end,clear,clear_attr,flags,chunk,attrs));
+entry!(remote_ui_raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),{
+    let ncells = (end - start).max(0) as usize;
+    let (chunk_slice, attrs_slice) = if ncells == 0 {
+        (&[][..], &[][..])
+    } else {
+        (slice::from_raw_parts(chunk, ncells), slice::from_raw_parts(attrs, ncells))
+    };
+    raw_line(&mut *ui,grid,row,start,end,clear,clear_attr,flags,chunk_slice,attrs_slice);
+});
 entry!(remote_ui_flush,(ui:*mut RemoteUi)->(),flush(&mut *ui));
 entry!(remote_ui_ui_send,(ui:*mut RemoteUi,content:String)->(),ui_send(&mut *ui,content));
 entry!(remote_ui_flush_pending_data,(ui:*mut RemoteUi)->(),pending(&mut *ui));
@@ -2219,7 +2181,7 @@ mod tests {
 
     #[test]
     fn apply_ui_option_validates_types_extensions_and_effects() {
-        let mut ui = RemoteUi::test_stub(7, 80, 24);
+        let mut ui = RemoteUi::new(7, 80, 24);
         assert_eq!(
             apply_ui_option(
                 &mut ui,
@@ -2345,5 +2307,45 @@ mod tests {
         assert_eq!(scratch.arrays.len(), 1);
         assert_eq!(scratch.pairs.len(), 1);
         assert!(scratch.dicts.is_empty());
+    }
+
+    #[test]
+    fn classify_incoming_event_routes_cmdline_and_wildmenu() {
+        assert_eq!(
+            classify_incoming_event(b"cmdline_show", false, false, false),
+            IncomingEventAction::CmdlineFirstArg
+        );
+        assert_eq!(
+            classify_incoming_event(b"cmdline_block_append", false, false, false),
+            IncomingEventAction::CmdlineFirstArg
+        );
+        assert_eq!(
+            classify_incoming_event(b"cmdline_block_show", false, false, false),
+            IncomingEventAction::CmdlineBlockShow
+        );
+        assert_eq!(
+            classify_incoming_event(b"cmdline_show", true, false, false),
+            IncomingEventAction::PassthroughIncoming
+        );
+        assert_eq!(
+            classify_incoming_event(b"popupmenu_show", true, true, false),
+            IncomingEventAction::PopupmenuShow
+        );
+        assert_eq!(
+            classify_incoming_event(b"popupmenu_select", true, true, true),
+            IncomingEventAction::PassthroughStatic(c"wildmenu_select")
+        );
+        assert_eq!(
+            classify_incoming_event(b"popupmenu_select", true, true, false),
+            IncomingEventAction::PassthroughIncoming
+        );
+        assert_eq!(
+            classify_incoming_event(b"popupmenu_hide", true, true, true),
+            IncomingEventAction::PassthroughStatic(c"wildmenu_hide")
+        );
+        assert_eq!(
+            classify_incoming_event(b"grid_line", true, true, true),
+            IncomingEventAction::PassthroughIncoming
+        );
     }
 }
