@@ -619,33 +619,6 @@ impl LuaStack {
         self.set_field(-2, subtable);
         self.pop(1);
     }
-
-    /// Registers a subtable `vim.rvim.<subtable>` with raw C-unwind callbacks
-    /// on the `vim` table at the top of the Lua stack.
-    pub(crate) fn register_rvim_subtable(
-        self,
-        subtable: &core::ffi::CStr,
-        fns: &[(
-            &core::ffi::CStr,
-            unsafe extern "C-unwind" fn(*mut State) -> i32,
-        )],
-    ) {
-        self.get_field(-1, c"rvim");
-        if self.type_at(-1) != 5 {
-            self.pop(1);
-            self.create_table(0, 4);
-            self.set_field(-2, c"rvim");
-            self.get_field(-1, c"rvim");
-        }
-        self.create_table(0, fns.len() as i32);
-        for &(name, func) in fns {
-            // SAFETY: `self.0` is a live `lua_State*` and `func` is a valid C-unwind callback.
-            unsafe { lua_pushcclosure(self.0, func, 0) };
-            self.set_field(-2, name);
-        }
-        self.set_field(-2, subtable);
-        self.pop(1);
-    }
 }
 
 #[cfg(test)]
