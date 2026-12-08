@@ -130,6 +130,5 @@ pub(super) fn log_accept_error(error: i32) {
 // Exported for plugin `ffi.cdef` callers (fzf-lua).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
-    // SAFETY: Caller obeys the Neovim `channel_close` C ABI.
-    unsafe { super::close(id, part, error) }
+    super::close(id, part, error)
 }

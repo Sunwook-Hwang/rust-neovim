@@ -181,7 +181,8 @@ fn dict(d: ApiDict) -> Object {
         data: ApiData { dict: d },
     }
 }
-unsafe fn reader(ch: Channel, offset: usize) -> *mut Reader {
+fn reader(ch: Channel, offset: usize) -> *mut Reader {
+    // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `offset` is a verified reader field offset.
     unsafe { ch.byte_add(offset).cast() }
 }
 fn set(r: &Reader) -> bool {
@@ -227,7 +228,7 @@ pub(crate) fn alloc_channel_id(kind: i32, next_id: u64) -> (u64, u64) {
         _ => (next_id, next_id.wrapping_add(1)),
     }
 }
-unsafe fn rpc_state(ch: Channel) -> *mut rpc::State {
+fn rpc_state(ch: Channel) -> *mut rpc::State {
     // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `RPC_OFFSET` is in-bounds.
     unsafe { ch.byte_add(RPC_OFFSET).cast() }
 }
@@ -256,30 +257,28 @@ pub(crate) fn snapshot() -> Vec<Channel> {
 fn sorted_ids() -> Vec<u64> {
     CHANNELS.with_borrow(|m| m.keys().copied().collect())
 }
-unsafe fn enqueue(
+fn enqueue(
     events: *mut q::Queue,
     callback: unsafe extern "C" fn(*mut *mut c_void),
     ch: Channel,
     arg: *mut c_void,
 ) {
+    let mut ev = q::Event {
+        handler: Some(callback),
+        argv: [ptr::null_mut(); 10],
+    };
+    ev.argv[0] = ch;
+    ev.argv[1] = arg;
     // SAFETY: `events` is a live `MultiQueue` and `callback` expects `(ch, arg)` in `argv[0..2]`.
-    unsafe {
-        let mut ev = q::Event {
-            handler: Some(callback),
-            argv: [ptr::null_mut(); 10],
-        };
-        ev.argv[0] = ch;
-        ev.argv[1] = arg;
-        q::reovim_multiqueue_put_event(events, ev)
-    }
+    unsafe { q::reovim_multiqueue_put_event(events, ev) }
 }
-pub(crate) unsafe fn alloc(kind: i32) -> Channel {
-    // SAFETY: Main thread; allocates a zeroed `Channel` of `CHANNEL_SIZE` bytes and registers it.
-    unsafe {
+pub(crate) fn alloc(kind: i32) -> Channel {
+    let (id, next) = alloc_channel_id(kind, channel_hf::next_id());
+    channel_hf::set_next_id(next);
+    assert!(id <= i64::MAX as u64);
+    // SAFETY: Main thread; allocates a zeroed `Channel` of `CHANNEL_SIZE` bytes and initializes its fields.
+    let ch = unsafe {
         let ch = reovim_xcalloc(1, CHANNEL_SIZE);
-        let (id, next) = alloc_channel_id(kind, channel_hf::next_id());
-        channel_hf::set_next_id(next);
-        assert!(id <= i64::MAX as u64);
         write(ch, ID, id);
         write(
             ch,
@@ -290,17 +289,18 @@ pub(crate) unsafe fn alloc(kind: i32) -> Channel {
         write(ch, EXIT_STATUS, -1i32);
         write(ch, KIND, kind);
         write(ch, DETACH, false);
-        put(id, ch);
         ch
-    }
+    };
+    put(id, ch);
+    ch
 }
-pub(crate) unsafe fn incref(ch: Channel) {
+pub(crate) fn incref(ch: Channel) {
     // SAFETY: `ch` is a live `Channel` pointer.
     unsafe {
         write(ch, REFS, read::<usize>(ch, REFS).wrapping_add(1));
     }
 }
-pub(crate) unsafe fn decref(ch: Channel) {
+pub(crate) fn decref(ch: Channel) {
     // SAFETY: `ch` is a live `Channel` pointer; when refs hit 0, deferred free is queued.
     unsafe {
         let refs = read::<usize>(ch, REFS).wrapping_sub(1);
@@ -310,11 +310,14 @@ pub(crate) unsafe fn decref(ch: Channel) {
         }
     }
 }
-pub(crate) unsafe fn reader_free(r: *mut Reader) {
+pub(crate) fn reader_free(r: *mut Reader) {
+    if r.is_null() {
+        return;
+    }
     // SAFETY: `r` points to an initialized `CallbackReader`.
     unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*r).callback));
-        garray::reovim_ga_clear(ptr::addr_of_mut!((*r).buffer));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*r).callback);
+        garray::reovim_ga_clear(&raw mut (*r).buffer);
     }
 }
 fn reader_start(r: &mut Reader, name: &'static CStr) {
@@ -324,7 +327,7 @@ fn reader_start(r: &mut Reader, name: &'static CStr) {
         r.kind = name.as_ptr().cast();
     }
 }
-unsafe fn destroy(ch: Channel) {
+fn destroy(ch: Channel) {
     // SAFETY: `ch` is a channel being torn down with zero remaining references.
     unsafe {
         if read::<bool>(ch, IS_RPC) {
@@ -342,17 +345,18 @@ unsafe fn destroy(ch: Channel) {
 }
 unsafe extern "C" fn free_event(argv: *mut *mut c_void) {
     // SAFETY: Queued by `decref`/`destroy_early` with `argv[0]` pointing to the `Channel`.
-    unsafe {
+    let ch = unsafe {
         let ch = *argv;
         remove(read(ch, ID));
-        destroy(ch);
-    }
+        ch
+    };
+    destroy(ch);
 }
-unsafe fn destroy_early(ch: Channel) {
+fn destroy_early(ch: Channel) {
+    let prev = channel_hf::next_id().wrapping_sub(1);
+    channel_hf::set_next_id(prev);
     // SAFETY: `ch` was just allocated by `alloc` on the main thread and failed initialization.
     unsafe {
-        let prev = channel_hf::next_id().wrapping_sub(1);
-        channel_hf::set_next_id(prev);
         if read::<u64>(ch, ID) != prev {
             std::process::abort()
         }
@@ -366,12 +370,12 @@ unsafe fn destroy_early(ch: Channel) {
         enqueue(*channel_hf::events(), free_event, ch, ptr::null_mut());
     }
 }
-pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
-    // SAFETY: Main thread; `error` is either null or a valid out-pointer for a static error string.
+pub(crate) fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
+    let ch = find(id);
+    let mut ignored = ptr::null();
+    // SAFETY: Main thread; `error` is null or a valid out-pointer for a static error string.
     unsafe {
-        let ch = find(id);
-        let mut ignored = ptr::null();
-        let err = if error.is_null() { &mut ignored } else { error };
+        let err = error.as_mut().unwrap_or(&mut ignored);
         if ch.is_null() {
             if id < channel_hf::next_id() {
                 return true;
@@ -465,49 +469,39 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
         true
     }
 }
-pub(crate) unsafe fn teardown() {
-    // SAFETY: Main thread; closes every registered channel in `CHANNELS`.
-    unsafe {
-        for ch in snapshot() {
-            close(read(ch, ID), 4, ptr::null_mut());
-        }
+pub(crate) fn teardown() {
+    for ch in snapshot() {
+        // SAFETY: `snapshot()` returns live registered `Channel` pointers on the main thread.
+        let id = unsafe { read(ch, ID) };
+        close(id, 4, ptr::null_mut());
     }
 }
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe fn free_all() {
-    // SAFETY: Runs under `exitfree` shutdown; destroys all remaining channels and clears the table.
+pub(crate) fn free_all() {
+    let remaining: Vec<Channel> = CHANNELS.with_borrow_mut(|m| {
+        let v = m.values().copied().collect();
+        m.clear();
+        v
+    });
+    for ch in remaining {
+        destroy(ch);
+    }
+    // SAFETY: Runs under `exitfree` shutdown; frees the global print callback.
     unsafe {
-        let remaining: Vec<Channel> = CHANNELS.with_borrow_mut(|m| {
-            let v = m.values().copied().collect();
-            m.clear();
-            v
-        });
-        for ch in remaining {
-            destroy(ch);
-        }
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(channel_hf::print_callback());
     }
 }
-pub(crate) unsafe fn init() {
-    // SAFETY: Editor startup on main thread; allocates stderr channel and initializes RPC subsystem.
-    unsafe {
-        alloc(3);
-        rpc::init();
-    }
+pub(crate) fn init() {
+    alloc(3);
+    rpc::init();
 }
-pub(crate) unsafe fn create_event(ch: Channel, _source: *const u8) {
-    // SAFETY: `ch` is a newly created live `Channel`.
-    unsafe {
-        info_changed(ch, true);
-    }
+pub(crate) fn create_event(ch: Channel, _source: *const u8) {
+    info_changed(ch, true);
 }
 unsafe extern "C" fn close_callback(_s: *mut c_void, ch: Channel) {
-    // SAFETY: Stream close callback receives a live `Channel` holding a reference.
-    unsafe {
-        decref(ch);
-    }
+    decref(ch);
 }
-unsafe fn instream(ch: Channel) -> *mut c_void {
+fn instream(ch: Channel) -> *mut c_void {
     // SAFETY: `ch` is a live `Channel` with a valid stream kind (0, 1, or 2).
     unsafe {
         let offset =
@@ -515,7 +509,7 @@ unsafe fn instream(ch: Channel) -> *mut c_void {
         ch.byte_add(offset)
     }
 }
-pub(crate) unsafe fn send(
+pub(crate) fn send(
     id: u64,
     data: *mut u8,
     len: usize,
@@ -601,54 +595,63 @@ fn buffer_list(bytes: &[u8]) -> *mut List {
         list
     }
 }
-unsafe fn output(
-    _stream: *mut c_void,
-    ch: Channel,
-    bytes: *const u8,
-    count: usize,
-    eof: bool,
-    r: *mut Reader,
-) -> usize {
-    // SAFETY: `ch` is a live `Channel`, `r` is its data/err reader, and `bytes` is valid for `count` bytes.
+fn output(ch: Channel, bytes: &[u8], eof: bool, r: &mut Reader) -> usize {
+    // SAFETY: `ch` is a live `Channel` and `r` is its initialized data/err `CallbackReader`.
     unsafe {
         let term = read::<*mut c_void>(ch, TERM);
         if !term.is_null() {
-            reovim_terminal_receive(term, bytes, count);
+            reovim_terminal_receive(term, bytes.as_ptr(), bytes.len());
         }
         if eof {
-            (*r).eof = true;
+            r.eof = true;
         }
-        if WINDOWS && (*r).forward_error && count > 0 {
-            return retired::os_write(1, bytes, count, false).max(0) as usize;
+        if WINDOWS && r.forward_error && !bytes.is_empty() {
+            return retired::os_write(1, bytes.as_ptr(), bytes.len(), false).max(0) as usize;
         }
-        if set(&*r) {
-            garray::reovim_ga_concat_len(ptr::addr_of_mut!((*r).buffer), bytes, count);
+        if set(r) {
+            garray::reovim_ga_concat_len(&raw mut r.buffer, bytes.as_ptr(), bytes.len());
             schedule(ch);
         }
-        count
+        bytes.len()
     }
 }
 unsafe extern "C" fn data(
-    stream: *mut c_void,
+    _stream: *mut c_void,
     bytes: *const u8,
     count: usize,
     ch: Channel,
     eof: bool,
 ) -> usize {
-    // SAFETY: Rstream read callback receives a live `Channel` and `count`-byte buffer.
-    unsafe { output(stream, ch, bytes, count, eof, reader(ch, DATA_READER)) }
+    // SAFETY: Rstream read callback receives a live `Channel` and `count` readable bytes when `count > 0`.
+    let (slice, r) = unsafe {
+        let slice = if count == 0 || bytes.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(bytes, count)
+        };
+        (slice, &mut *reader(ch, DATA_READER))
+    };
+    output(ch, slice, eof, r)
 }
 unsafe extern "C" fn stderr(
-    stream: *mut c_void,
+    _stream: *mut c_void,
     bytes: *const u8,
     count: usize,
     ch: Channel,
     eof: bool,
 ) -> usize {
-    // SAFETY: Rstream stderr callback receives a live `Channel` and `count`-byte buffer.
-    unsafe { output(stream, ch, bytes, count, eof, reader(ch, ERR_READER)) }
+    // SAFETY: Rstream stderr callback receives a live `Channel` and `count` readable bytes when `count > 0`.
+    let (slice, r) = unsafe {
+        let slice = if count == 0 || bytes.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(bytes, count)
+        };
+        (slice, &mut *reader(ch, ERR_READER))
+    };
+    output(ch, slice, eof, r)
 }
-unsafe fn schedule(ch: Channel) {
+fn schedule(ch: Channel) {
     // SAFETY: `ch` is a live `Channel` on the main thread.
     unsafe {
         if !read::<bool>(ch, SCHEDULED) {
@@ -667,10 +670,10 @@ unsafe extern "C" fn event(argv: *mut *mut c_void) {
         write(ch, BUSY, true);
         write(ch, SCHEDULED, false);
         let status = read::<i32>(ch, EXIT_STATUS);
-        reader_callbacks(ch, reader(ch, DATA_READER));
-        reader_callbacks(ch, reader(ch, ERR_READER));
+        reader_callbacks(ch, &mut *reader(ch, DATA_READER));
+        reader_callbacks(ch, &mut *reader(ch, ERR_READER));
         if status > -1 {
-            callback_call(ch, ptr::null_mut());
+            callback_call(ch, None);
             write(ch, EXIT_STATUS, -1i32);
         }
         write(ch, BUSY, false);
@@ -681,43 +684,42 @@ unsafe extern "C" fn event(argv: *mut *mut c_void) {
         decref(ch);
     }
 }
-unsafe fn reader_callbacks(ch: Channel, r: *mut Reader) {
+fn reader_callbacks(ch: Channel, r: &mut Reader) {
     // SAFETY: `ch` is a live `Channel` and `r` is one of its initialized `CallbackReader`s.
     unsafe {
-        if (*r).buffered {
-            if (*r).eof {
-                if !(*r).dict.is_null() {
-                    if value::reovim_tv_dict_find((*r).dict, (*r).kind, -1).is_null() {
-                        let bytes = if (*r).buffer.len > 0 {
-                            core::slice::from_raw_parts((*r).buffer.data, (*r).buffer.len as usize)
+        if r.buffered {
+            if r.eof {
+                if !r.dict.is_null() {
+                    if value::reovim_tv_dict_find(r.dict, r.kind, -1).is_null() {
+                        let bytes = if r.buffer.len > 0 {
+                            core::slice::from_raw_parts(r.buffer.data, r.buffer.len as usize)
                         } else {
                             &[]
                         };
                         let list = buffer_list(bytes);
                         value::reovim_tv_dict_add_list(
-                            (*r).dict,
-                            (*r).kind,
-                            CStr::from_ptr((*r).kind.cast()).count_bytes(),
+                            r.dict,
+                            r.kind,
+                            CStr::from_ptr(r.kind.cast()).count_bytes(),
                             list,
                         );
                     } else {
-                        let kind_cstr =
-                            (!(*r).kind.is_null()).then(|| CStr::from_ptr((*r).kind.cast()));
+                        let kind_cstr = (!r.kind.is_null()).then(|| CStr::from_ptr(r.kind.cast()));
                         retired::channel_error(2, kind_cstr, read(ch, ID));
                     }
                 } else {
-                    callback_call(ch, r);
+                    callback_call(ch, Some(r));
                 }
-                (*r).eof = false;
+                r.eof = false;
             }
         } else {
-            let eof = (*r).eof;
-            if (*r).buffer.len > 0 {
-                callback_call(ch, r);
+            let eof = r.eof;
+            if r.buffer.len > 0 {
+                callback_call(ch, Some(r));
             }
             if eof {
-                callback_call(ch, r);
-                (*r).eof = false;
+                callback_call(ch, Some(r));
+                r.eof = false;
             }
         }
     }
@@ -753,8 +755,8 @@ unsafe extern "C" fn proc_state(_p: *mut c_void, suspended: bool, ch: Channel) {
         }
     }
 }
-unsafe fn callback_call(ch: Channel, r: *mut Reader) {
-    // SAFETY: `ch` is a live `Channel` and `r` is either null (exit callback) or a valid `Reader`.
+fn callback_call(ch: Channel, r: Option<&mut Reader>) {
+    // SAFETY: `ch` is a live `Channel` and `r` is either `None` (exit callback) or a valid `Reader`.
     unsafe {
         let mut argv = [value(); 4];
         argv[0] = Value {
@@ -764,10 +766,11 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader) {
                 number: read::<u64>(ch, ID) as i64,
             },
         };
+        let has_reader = r.is_some();
         let callback;
-        if !r.is_null() {
-            let bytes = if (*r).buffer.len > 0 {
-                core::slice::from_raw_parts((*r).buffer.data, (*r).buffer.len as usize)
+        if let Some(reader_ref) = r {
+            let bytes = if reader_ref.buffer.len > 0 {
+                core::slice::from_raw_parts(reader_ref.buffer.data, reader_ref.buffer.len as usize)
             } else {
                 &[]
             };
@@ -778,10 +781,10 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader) {
                 lock: 0,
                 data: Payload { list },
             };
-            garray::reovim_ga_clear(ptr::addr_of_mut!((*r).buffer));
-            callback = ptr::addr_of_mut!((*r).callback);
+            garray::reovim_ga_clear(&raw mut reader_ref.buffer);
+            callback = &raw mut reader_ref.callback;
             argv[2].data = Payload {
-                string: (*r).kind.cast_mut(),
+                string: reader_ref.kind.cast_mut(),
             };
         } else {
             argv[1] = Value {
@@ -805,12 +808,12 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader) {
             &mut ret,
         );
         crate::value::typval_retired::entry_tv_clear(&mut ret);
-        if !r.is_null() {
+        if has_reader {
             value::reovim_tv_list_unref(argv[1].data.list);
         }
     }
 }
-pub(crate) unsafe fn terminal_alloc(buf: *mut c_void, ch: Channel) {
+pub(crate) fn terminal_alloc(buf: *mut c_void, ch: Channel) {
     // SAFETY: `buf` is a valid `buf_T*` and `ch` is a live PTY `Channel`.
     unsafe {
         let opts = crate::value::abi_types::TerminalOptions {
@@ -898,19 +901,13 @@ unsafe extern "C" fn term_close(ch: Channel) {
         enqueue(read(ch, EVENTS_OFFSET), term_delayed, ch, ptr::null_mut());
     }
 }
-pub(crate) unsafe fn info_changed(ch: Channel, new: bool) {
-    // SAFETY: `ch` is a live `Channel` on the main thread.
-    unsafe {
-        let event = if new { CHAN_OPEN } else { CHAN_INFO };
-        if has_event(event) {
-            incref(ch);
-            enqueue(
-                *channel_hf::events(),
-                info_event,
-                ch,
-                event as isize as *mut c_void,
-            );
-        }
+pub(crate) fn info_changed(ch: Channel, new: bool) {
+    let event = if new { CHAN_OPEN } else { CHAN_INFO };
+    if has_event(event) {
+        incref(ch);
+        // SAFETY: Main thread; `channel_hf::events()` points to `main_loop.events`.
+        let queue = unsafe { *channel_hf::events() };
+        enqueue(queue, info_event, ch, event as isize as *mut c_void);
     }
 }
 unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
@@ -939,11 +936,14 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
         decref(ch);
     }
 }
-pub(crate) unsafe fn job_running(id: u64) -> bool {
-    // SAFETY: Main thread; inspects registered channel if present.
+pub(crate) fn job_running(id: u64) -> bool {
+    let ch = find(id);
+    if ch.is_null() {
+        return false;
+    }
+    // SAFETY: Main thread; `ch` is a live registered `Channel`.
     unsafe {
-        let ch = find(id);
-        if ch.is_null() || read::<i32>(ch, KIND) != 0 {
+        if read::<i32>(ch, KIND) != 0 {
             return false;
         }
         let p = ch.byte_add(PROCESS);
@@ -975,17 +975,17 @@ fn api_array(arena: Option<&mut Arena>, size: usize) -> Array {
         }
     }
 }
-pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
-    // SAFETY: Main thread; `arena` is either null or a valid `Arena`.
+pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
+    let ch = find(id);
+    if ch.is_null() {
+        return ApiDict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+    }
+    // SAFETY: Main thread; `ch` is a live registered `Channel` and `arena` is null or valid.
     unsafe {
-        let ch = find(id);
-        if ch.is_null() {
-            return ApiDict {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-        }
         let mut d = ApiDict {
             size: 0,
             capacity: 9,
@@ -1094,10 +1094,10 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
         d
     }
 }
-pub(crate) unsafe fn all_info(arena: *mut Arena) -> Array {
-    // SAFETY: Main thread; `arena` is either null or a valid `Arena`.
+pub(crate) fn all_info(arena: *mut Arena) -> Array {
+    let ordered = sorted_ids();
+    // SAFETY: Main thread; `arena` is null or a valid `Arena`, and `a.items` has capacity `ordered.len()`.
     unsafe {
-        let ordered = sorted_ids();
         let mut a = api_array(arena.as_mut(), ordered.len());
         for id in ordered {
             a.items.add(a.size).write(dict(info(id, arena)));
@@ -1108,7 +1108,7 @@ pub(crate) unsafe fn all_info(arena: *mut Arena) -> Array {
 }
 // Process/native platform initialization leaves OS-owned structs with their exact native layout.
 #[allow(clippy::too_many_arguments)] // Native job ABI arguments.
-pub(crate) unsafe fn job_start(
+pub(crate) fn job_start(
     argv: *mut *mut u8,
     exepath: *const u8,
     out: Reader,
@@ -1259,7 +1259,7 @@ pub(crate) unsafe fn job_start(
     }
 }
 #[allow(clippy::too_many_arguments)] // Native connect ABI plus its uv request scratch.
-pub(crate) unsafe fn connect(
+pub(crate) fn connect(
     tcp: bool,
     address: *const u8,
     rpc_mode: bool,
@@ -1310,7 +1310,7 @@ pub(crate) unsafe fn connect(
         read(ch, ID)
     }
 }
-pub(crate) unsafe fn connect_with_stack_req(
+pub(crate) fn connect_with_stack_req(
     tcp: bool,
     address: *const u8,
     rpc_mode: bool,
@@ -1320,20 +1320,17 @@ pub(crate) unsafe fn connect_with_stack_req(
 ) -> u64 {
     // `sizeof(uv_connect_t) == 96` on macOS arm64 / Linux x86_64.
     let mut request = [0u64; 12];
-    // SAFETY: `request` provides 96-byte 8-byte-aligned scratch storage for `uv_connect_t`.
-    unsafe {
-        connect(
-            tcp,
-            address,
-            rpc_mode,
-            &raw const on_output,
-            timeout,
-            error,
-            request.as_mut_ptr().cast(),
-        )
-    }
+    connect(
+        tcp,
+        address,
+        rpc_mode,
+        &raw const on_output,
+        timeout,
+        error,
+        request.as_mut_ptr().cast(),
+    )
 }
-pub(crate) unsafe fn from_connection(watcher: *mut c_void) {
+pub(crate) fn from_connection(watcher: *mut c_void) {
     // SAFETY: `watcher` is a live `SocketWatcher` ready to accept an incoming connection.
     unsafe {
         let ch = alloc(1);
@@ -1356,7 +1353,7 @@ pub(crate) unsafe fn from_connection(watcher: *mut c_void) {
         create_event(ch, watcher.byte_add(WATCHER_ADDRESS).cast());
     }
 }
-pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64 {
+pub(crate) fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64 {
     // SAFETY: Main thread; `error` is a valid out-pointer and `out` transfers ownership on success.
     unsafe {
         if !reovim_base::editor_globals::headless_mode()

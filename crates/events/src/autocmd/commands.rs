@@ -284,7 +284,7 @@ fn group(arg: &CStr, delete: bool) {
         super::retired::reovim_autocmd_command_message(4, None, 0);
     }
 }
-unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
+fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
     // SAFETY: Caller guarantees `eap` is a valid `exarg_T` and `arg` is a mutable NUL-terminated C string.
     unsafe {
         let mut environment = ptr::null_mut::<u8>();
@@ -376,7 +376,6 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
                     cmd,
                     force != 0,
                     group,
-                    ptr::null(),
                 );
             }
         } else {
@@ -392,7 +391,6 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
                     cmd,
                     force != 0,
                     group,
-                    ptr::null(),
                 ) == 0
                 {
                     break;
@@ -405,7 +403,7 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
         reovim_base::array_host::free(environment.cast());
     }
 }
-unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
+fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
     // SAFETY: Caller guarantees `xp` is a valid `expand_T` and `arg` is a mutable NUL-terminated C string.
     unsafe {
         groups::set_include_groups(false);
@@ -444,8 +442,17 @@ pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,CStr::from_ptr(text.cast()).to_bytes()));
 export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,CStr::from_ptr(text.cast()).to_bytes()));
 export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
-export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),||command(eap,arg,force));
-export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,||context(xp,arg,doautocmd));
+pub fn reovim_autocmd_command(eap: *mut c_void, arg: *mut u8, force: i32, _h: *const c_void) {
+    command(eap, arg, force);
+}
+pub fn reovim_autocmd_context(
+    xp: *mut c_void,
+    arg: *mut u8,
+    doautocmd: bool,
+    _h: *const c_void,
+) -> *mut u8 {
+    context(xp, arg, doautocmd)
+}
 export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
 export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
 

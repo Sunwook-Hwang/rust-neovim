@@ -75,34 +75,34 @@ fn next_suspend_action(pending: &AtomicI32, suspend: bool) -> SuspendAction {
     }
 }
 
-unsafe fn apply(event: i32, buf: *mut c_void) {
-    // SAFETY: Caller invokes on the editor main thread with a valid or null `buf_T*`.
-    unsafe {
-        dispatch::apply(
-            event,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            false,
-            buf,
-            ptr::null_mut(),
-        );
-    }
+fn apply(event: i32, buf: *mut c_void) {
+    dispatch::apply(
+        event,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        false,
+        buf,
+        ptr::null_mut(),
+    );
 }
 fn current() -> *mut c_void {
     // SAFETY: `CURRENT_BUFFER` is the live main-thread `curbuf` global.
     unsafe { *super::CURRENT_BUFFER }
 }
-macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Host and inputs follow the canonical Native state and callback lifetime contracts.
-pub unsafe fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
- };
-}
-export!(reovim_autocmd_resume,(_argv:*mut *mut c_void)->(),{
-    apply(EVENTS[0],ptr::null_mut());
+pub fn reovim_autocmd_resume(_argv: *mut *mut c_void, _h: *const core::ffi::c_void) {
+    apply(EVENTS[0], ptr::null_mut());
     retired::pending_vimresume.store(0, Ordering::Relaxed);
-});
+}
+macro_rules! export {
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
+        /// # Safety
+        /// Host and inputs follow the canonical Native state and callback lifetime contracts.
+        pub unsafe fn $name($($arg:$ty,)* _h: *const core::ffi::c_void) -> $ret {
+            // SAFETY: Caller obeys the Neovim `autocmd` trigger C ABI on the main thread.
+            unsafe { $body }
+        }
+    };
+}
 export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
     match next_suspend_action(&retired::pending_vimresume, suspend) {
         SuspendAction::RunSuspend => {

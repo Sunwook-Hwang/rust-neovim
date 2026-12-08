@@ -138,7 +138,7 @@ pub(super) fn release_interned_regex(prog: *mut c_void) {
     });
 }
 
-pub(super) unsafe fn free_interned_regexes() {
+pub(super) fn free_interned_regexes() {
     INTERNED_REGEX.with(|c| {
         for entry in c.borrow_mut().drain(..) {
             if !entry.prog.is_null() {
@@ -248,7 +248,7 @@ pub(crate) fn matches_pattern_entry(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn register(
+fn register(
     id: i64,
     event: i32,
     mut text: *const u8,
@@ -405,7 +405,7 @@ unsafe fn register(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn event(
+fn event(
     event: i32,
     mut text: *const u8,
     once: bool,
@@ -450,7 +450,7 @@ unsafe fn event(
                         let pat_bytes =
                             core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
                         if matches_pattern_entry((*pat).group, pat_bytes, findgroup, target_bytes) {
-                            registry::release(ac);
+                            registry::release(&mut *ac);
                         }
                     }
                     i += 1;
@@ -491,12 +491,69 @@ macro_rules! export {
         pub unsafe fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
     };
 }
-export!(reovim_autocmd_register,(id:i64,event:i32,text:*const u8,length:i32,group:i32,once:bool,nested:bool,desc:*const u8,command:*const u8,callback:*mut Callback)->i32,||register(id,event,text,length,group,once,nested,desc,command,callback));
-export!(reovim_autocmd_event_modify,(event_number:i32,text:*const u8,once:bool,nested:i32,command:*const u8,del:bool,group:i32)->i32,||event(event_number,text,once,nested,command,del,group));
-export!(reovim_autocmd_all_events,(text:*const u8,once:bool,nested:i32,command:*const u8,del:bool,group:i32)->(),|| {
-    for e in 0..crate::autocmd::registry::COUNT {if event(e,text,once,nested,command,del,group)==0{return;}}
-});
-export!(reovim_autocmd_delete_event,(group:i32,event_number:i32,text:*const u8)->i32,||event(event_number,text,false,0,c"".as_ptr().cast(),true,group));
+pub(super) struct RegisterArgs {
+    pub(super) id: i64,
+    pub(super) event: i32,
+    pub(super) text: *const u8,
+    pub(super) length: i32,
+    pub(super) group: i32,
+    pub(super) once: bool,
+    pub(super) nested: bool,
+    pub(super) desc: *const u8,
+    pub(super) command: *const u8,
+    pub(super) callback: *mut Callback,
+}
+
+pub(super) fn reovim_autocmd_register(args: RegisterArgs) -> i32 {
+    register(
+        args.id,
+        args.event,
+        args.text,
+        args.length,
+        args.group,
+        args.once,
+        args.nested,
+        args.desc,
+        args.command,
+        args.callback,
+    )
+}
+pub(super) fn reovim_autocmd_event_modify(
+    event_number: i32,
+    text: *const u8,
+    once: bool,
+    nested: i32,
+    command: *const u8,
+    del: bool,
+    group: i32,
+) -> i32 {
+    event(event_number, text, once, nested, command, del, group)
+}
+pub(super) fn reovim_autocmd_all_events(
+    text: *const u8,
+    once: bool,
+    nested: i32,
+    command: *const u8,
+    del: bool,
+    group: i32,
+) {
+    for e in 0..crate::autocmd::registry::COUNT {
+        if event(e, text, once, nested, command, del, group) == 0 {
+            return;
+        }
+    }
+}
+pub(super) fn reovim_autocmd_delete_event(group: i32, event_number: i32, text: *const u8) -> i32 {
+    event(
+        event_number,
+        text,
+        false,
+        0,
+        c"".as_ptr().cast(),
+        true,
+        group,
+    )
+}
 export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
 
     let mut active=*ACTIVE;
@@ -506,7 +563,7 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
         while i<(*commands).size {
             let ac=(*commands).items.add(i);let pat=(*ac).pattern;
             if !pat.is_null() && (*pat).buffer==*field::<i32>(buffer,super::BUFFER_NUMBER) {
-                registry::release(ac);
+                registry::release(&mut *ac);
                 if *VERBOSE>=6 {super::retired::verbose_enter();crate::message::smsg_fmt(0,c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),&[crate::message::FormatArg::Str((*super::NAMES.add(e as usize)).name),crate::message::FormatArg::Signed(i64::from(*field::<i32>(buffer,super::BUFFER_NUMBER)))]);super::retired::verbose_leave();}
             }
             i+=1;

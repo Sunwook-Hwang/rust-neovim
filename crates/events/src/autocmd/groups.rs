@@ -409,7 +409,7 @@ pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
                             .mark_legacy_deleted((*pat).group, bytes);
                         return;
                     }
-                    registry::release(ac);
+                    registry::release(&mut *ac);
                 }
                 i += 1;
             }

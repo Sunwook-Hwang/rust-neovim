@@ -167,16 +167,19 @@ pub(crate) fn should_exit_on_close(
         streamtype == 2 && !detach
     }
 }
-unsafe fn state(ch: Channel) -> *mut State {
+fn state(ch: Channel) -> *mut State {
     // SAFETY: `ch` is a live `Channel` allocation; `CHANNEL_RPC` is the verified `rpc` field offset.
     unsafe { ch.byte_add(retired::CHANNEL_RPC).cast() }
 }
-unsafe fn id(ch: Channel) -> u64 {
+fn id(ch: Channel) -> u64 {
     // SAFETY: `ch` is a live `Channel` allocation; `CHANNEL_ID` is the verified `id` field offset.
     unsafe { read(ch, retired::CHANNEL_ID) }
 }
-unsafe fn text<'a>(p: *const u8) -> &'a [u8] {
-    // SAFETY: Caller guarantees `p` is a valid NUL-terminated C string.
+fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
+    if p.is_null() {
+        return &[];
+    }
+    // SAFETY: Non-null C string pointers from `ApiString`/`UvError` are NUL-terminated.
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
 fn string(p: Option<&CStr>) -> String {
@@ -246,7 +249,7 @@ fn find(channel_id: u64) -> Channel {
         }
     }
 }
-unsafe fn instream(ch: Channel) -> *mut c_void {
+fn instream(ch: Channel) -> *mut c_void {
     // SAFETY: `ch` is a live `Channel` with a valid streamtype (0, 1, or 2).
     unsafe {
         let off = instream_offset(read::<i32>(ch, retired::CHANNEL_STREAMTYPE))
@@ -254,7 +257,7 @@ unsafe fn instream(ch: Channel) -> *mut c_void {
         ch.byte_add(off)
     }
 }
-unsafe fn outstream(ch: Channel) -> *mut c_void {
+fn outstream(ch: Channel) -> *mut c_void {
     // SAFETY: `ch` is a live `Channel` with a valid streamtype (0, 1, or 2).
     unsafe {
         let off = outstream_offset(read::<i32>(ch, retired::CHANNEL_STREAMTYPE))
@@ -262,28 +265,26 @@ unsafe fn outstream(ch: Channel) -> *mut c_void {
         ch.byte_add(off)
     }
 }
-unsafe fn enqueue(
+fn enqueue(
     queue: *mut q::Queue,
     cb: unsafe extern "C" fn(*mut *mut c_void),
     a: *mut c_void,
     b: *mut c_void,
 ) {
+    let mut event = q::Event {
+        handler: Some(cb),
+        argv: [ptr::null_mut(); 10],
+    };
+    event.argv[0] = a;
+    event.argv[1] = b;
     // SAFETY: `queue` is a live `MultiQueue` and `cb` expects `(a, b)` in `argv[0..2]`.
-    unsafe {
-        let mut event = q::Event {
-            handler: Some(cb),
-            argv: [ptr::null_mut(); 10],
-        };
-        event.argv[0] = a;
-        event.argv[1] = b;
-        q::reovim_multiqueue_put_event(queue, event)
-    }
+    unsafe { q::reovim_multiqueue_put_event(queue, event) }
 }
 pub(crate) fn init() {
     // SAFETY: Editor startup on main thread; creates child queue from `main_loop.events`.
     unsafe { *retired::before_blocking() = q::reovim_multiqueue_new_child(*retired::events()) }
 }
-pub(crate) unsafe fn start(ch: Channel) {
+pub(crate) fn start(ch: Channel) {
     // SAFETY: `ch` is a newly created `Channel` transitioning to RPC mode.
     unsafe {
         channel::incref(ch);
@@ -302,25 +303,23 @@ pub(crate) unsafe fn start(ch: Channel) {
         }
     }
 }
-pub(crate) unsafe fn send_event(channel_id: u64, name: *const u8, args: Array) -> bool {
-    // SAFETY: `name` is a valid NUL-terminated C string and `args` follows the C API `Array` contract.
-    unsafe {
-        let ch = if channel_id != 0 {
-            find(channel_id)
-        } else {
-            ptr::null_mut()
-        };
-        if channel_id != 0 && ch.is_null() {
-            return false;
-        }
-        let method = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-        if ch.is_null() {
-            broadcast(method, args)
-        } else {
-            serialize_request(core::slice::from_ref(&ch), 0, method, args)
-        }
-        true
+pub(crate) fn send_event(channel_id: u64, name: *const u8, args: Array) -> bool {
+    let ch = if channel_id != 0 {
+        find(channel_id)
+    } else {
+        ptr::null_mut()
+    };
+    if channel_id != 0 && ch.is_null() {
+        return false;
     }
+    // SAFETY: Caller guarantees `name` is null or a valid NUL-terminated C string.
+    let method = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
+    if ch.is_null() {
+        broadcast(method, args);
+    } else {
+        serialize_request(core::slice::from_ref(&ch), 0, method, args);
+    }
+    true
 }
 fn invalid(err: &mut Error, channel_id: u64) {
     let mut msg = Message::new();
@@ -334,14 +333,14 @@ fn invalid(err: &mut Error, channel_id: u64) {
         );
     }
 }
-pub(crate) unsafe fn send_call(
+pub(crate) fn send_call(
     channel_id: u64,
     name: *const u8,
     args: Array,
     memory: *mut *mut Block,
     err: *mut Error,
 ) -> Object {
-    // SAFETY: Caller obeys the Neovim `rpc_send_call` C ABI on the main thread.
+    // SAFETY: Main thread; caller obeys the Neovim `rpc_send_call` C ABI (`name`/`memory`/`err` valid).
     unsafe {
         let ch = find(channel_id);
         if ch.is_null() {
@@ -457,7 +456,7 @@ fn find_frame(frames: &Frames, request: u32) -> *mut Frame {
             .unwrap_or(ptr::null_mut())
     }
 }
-unsafe fn parse(ch: Channel) {
+fn parse(ch: Channel) {
     // SAFETY: `ch` is a live RPC `Channel` with an initialized unpacker.
     unsafe {
         let p = (*state(ch)).unpacker;
@@ -508,7 +507,7 @@ unsafe fn parse(ch: Channel) {
                     close_error(ch, Some(c"msgpack-rpc request args must be an array"), 4);
                     return;
                 }
-                handle(ch, p, (*p).result.data.array);
+                handle(ch, &mut *p, (*p).result.data.array);
             }
         }
         if (*p).state < 0 {
@@ -525,32 +524,30 @@ fn same(a: Option<unpacker::Dispatch>, b: Option<unpacker::Dispatch>) -> bool {
         _ => false,
     }
 }
-unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array) {
+fn handle(ch: Channel, p: &mut unpacker::Unpacker, args: Array) {
+    assert!(matches!(p.kind, 0 | 2));
     // SAFETY: `ch` is a live RPC `Channel` and `p` holds a parsed request or notification.
     unsafe {
-        assert!(matches!((*p).kind, 0 | 2));
-        if (*p).handler.function.is_none() {
-            let msg = (!(*p).unpack_error.message.is_null())
-                .then(|| CStr::from_ptr((*p).unpack_error.message.cast()));
-            send_error(ch, (*p).handler, (*p).kind, (*p).request, msg);
-            reovim_api_api_clear_error_native(ptr::addr_of_mut!((*p).unpack_error));
-            reovim_arena_mem_free(reovim_arena_finish(ptr::addr_of_mut!((*p).arena)));
+        if p.handler.function.is_none() {
+            let msg = (!p.unpack_error.message.is_null())
+                .then(|| CStr::from_ptr(p.unpack_error.message.cast()));
+            send_error(ch, p.handler, p.kind, p.request, msg);
+            reovim_api_api_clear_error_native(&raw mut p.unpack_error);
+            reovim_arena_mem_free(reovim_arena_finish(&raw mut p.arena));
             return;
         }
         let event = Box::into_raw(Box::new(Request {
-            kind: (*p).kind,
+            kind: p.kind,
             channel: ch,
-            handler: (*p).handler,
+            handler: p.handler,
             args,
-            request: (*p).request,
-            arena: mem::replace(&mut (*p).arena, arena()),
+            request: p.request,
+            arena: mem::replace(&mut p.arena, arena()),
         }));
         channel::incref(ch);
-        if (*p).handler.fast {
-            if same(
-                (*p).handler.function,
-                reovim_upcall_l6a_handle_nvim_get_mode(),
-            ) && !input_blocking()
+        if p.handler.fast {
+            if same(p.handler.function, reovim_upcall_l6a_handle_nvim_get_mode())
+                && !input_blocking()
             {
                 enqueue(
                     *retired::before_blocking(),
@@ -563,7 +560,7 @@ unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array) {
                 request_event(&mut argv);
             }
         } else if same(
-            (*p).handler.function,
+            p.handler.function,
             reovim_upcall_l6a_handle_nvim_ui_try_resize(),
         ) {
             let mut ev = q::Event {
@@ -611,19 +608,17 @@ unsafe extern "C" fn request_event(argv: *mut *mut c_void) {
         reovim_api_api_clear_error_native(&mut err);
     }
 }
-pub(crate) unsafe fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer) -> bool {
-    // SAFETY: Transfers ownership of `buffer` to the channel or releases it if channel is gone.
-    unsafe {
-        let ch = find(channel_id);
-        if ch.is_null() {
-            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer);
-            false
-        } else {
-            channel_write(ch, buffer)
-        }
+pub(crate) fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer) -> bool {
+    let ch = find(channel_id);
+    if ch.is_null() {
+        // SAFETY: Channel is gone; releases the owned `WBuffer`.
+        unsafe { wstream::reovim_event_wstream_wstream_release_wbuffer(buffer) };
+        false
+    } else {
+        channel_write(ch, buffer)
     }
 }
-unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
+fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
     // SAFETY: `ch` is a live RPC `Channel` and `buffer` is an owned `WBuffer`.
     unsafe {
         if (*state(ch)).closed {
@@ -646,7 +641,7 @@ unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
         if err != 0 {
             let mut msg = Message::new();
             let _ = write!(msg, "ch {}: stream write failed: ", id(ch));
-            msg.append(text(UvError(err).message_ptr()));
+            msg.append(cstr_bytes(UvError(err).message_ptr()));
             msg.append(b". RPC canceled; closing channel");
             close_error(ch, Some(msg.as_cstr()), close_error_log_level(err));
         }
@@ -669,36 +664,36 @@ unsafe extern "C" fn internal_read(argv: *mut *mut c_void) {
         wstream::reovim_event_wstream_wstream_release_wbuffer(buffer);
     }
 }
-unsafe fn send_error(
+fn send_error(
     ch: Channel,
     handler: unpacker::Handler,
     kind: i32,
     request: u32,
     message: Option<&CStr>,
 ) {
-    // SAFETY: `ch` is a live RPC `Channel` and `message` is valid if `Some`.
+    let mut err = error();
+    let msg_ptr = message.map_or(ptr::null(), |s| s.as_ptr().cast());
+    let mut result = EMPTY;
+    // SAFETY: `err` is a local `ApiError` and `msg_ptr` is null or NUL-terminated.
     unsafe {
-        let mut err = error();
-        let msg_ptr = message.map_or(ptr::null(), |s| s.as_ptr().cast());
         reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error((&raw mut err).cast(), 0, msg_ptr);
-        let mut result = EMPTY;
         serialize_response(ch, handler, kind, request, &mut err, &mut result);
         reovim_api_api_clear_error_native(&mut err);
     }
 }
-unsafe fn broadcast(name: Option<&CStr>, args: Array) {
-    // SAFETY: Main thread; collects all RPC channels and serializes the event to them.
-    unsafe {
-        let rpc_channels: Vec<Channel> = channel::snapshot()
-            .into_iter()
-            .filter(|&ch| read::<bool>(ch, retired::CHANNEL_IS_RPC))
-            .collect();
-        if !rpc_channels.is_empty() {
-            serialize_request(&rpc_channels, 0, name, args);
-        }
+fn broadcast(name: Option<&CStr>, args: Array) {
+    let rpc_channels: Vec<Channel> = channel::snapshot()
+        .into_iter()
+        .filter(|&ch| {
+            // SAFETY: `channel::snapshot` returns live registered `Channel` pointers on the main thread.
+            unsafe { read::<bool>(ch, retired::CHANNEL_IS_RPC) }
+        })
+        .collect();
+    if !rpc_channels.is_empty() {
+        serialize_request(&rpc_channels, 0, name, args);
     }
 }
-pub(crate) unsafe fn close(ch: Channel) {
+pub(crate) fn close(ch: Channel) {
     // SAFETY: `ch` is a live RPC `Channel` on the main thread.
     unsafe {
         let rpc = state(ch);
@@ -733,7 +728,7 @@ unsafe extern "C" fn close_event(argv: *mut *mut c_void) {
         }
     }
 }
-pub(crate) unsafe fn free(ch: Channel) {
+pub(crate) fn free(ch: Channel) {
     // SAFETY: `ch` is an RPC `Channel` being destroyed with zero remaining references.
     unsafe {
         let rpc = state(ch);
@@ -747,7 +742,7 @@ pub(crate) unsafe fn free(ch: Channel) {
         reovim_api_api_free_dict_native((*rpc).info);
     }
 }
-unsafe fn close_error(ch: Channel, message: Option<&CStr>, level: i32) {
+fn close_error(ch: Channel, message: Option<&CStr>, level: i32) {
     // SAFETY: `ch` is a live RPC `Channel` and `message` is a valid C string if `Some`.
     unsafe {
         let rpc = state(ch);
@@ -789,7 +784,7 @@ unsafe fn close_error(ch: Channel, message: Option<&CStr>, level: i32) {
 }
 const RPC_WRITE_BUF_SIZE: usize = 65_536;
 
-unsafe fn buffer_init(chans: &[Channel]) -> packer::Buffer {
+fn buffer_init(chans: &[Channel]) -> packer::Buffer {
     // SAFETY: `chans` contains live RPC `Channel`s on the main editor thread.
     unsafe {
         for &ch in chans {
@@ -814,7 +809,7 @@ unsafe extern "C" fn free_block(data: *mut c_void) {
     // SAFETY: Wstream buffer callback frees block allocated by `reovim_xmalloc`.
     unsafe { reovim_xfree(data) }
 }
-unsafe fn buffer_finish(buffer: &mut packer::Buffer) {
+fn buffer_finish(buffer: &mut packer::Buffer) {
     // SAFETY: `buffer` was initialized by `buffer_init` with `cursor >= start`.
     unsafe {
         let len = buffer.cursor.offset_from(buffer.start) as usize;
@@ -844,29 +839,30 @@ unsafe extern "C" fn flush(buffer: *mut packer::Buffer) {
         *buf = buffer_init(chans);
     }
 }
-unsafe fn header(buffer: &mut packer::Buffer, value: u8) {
-    // SAFETY: Caller guarantees `buffer.cursor < buffer.end`.
+fn header(buffer: &mut packer::Buffer, value: u8) {
+    debug_assert!(buffer.cursor < buffer.end);
+    // SAFETY: `buffer` has at least one byte available before `buffer.end` at header sites.
     unsafe {
         *buffer.cursor = value;
         buffer.cursor = buffer.cursor.add(1);
     }
 }
-unsafe fn serialize_request(chans: &[Channel], request: u32, method: Option<&CStr>, args: Array) {
-    // SAFETY: `chans` contains live RPC channels and `args` follows the C API `Array` contract.
+fn serialize_request(chans: &[Channel], request: u32, method: Option<&CStr>, args: Array) {
+    let mut buffer = buffer_init(chans);
+    let [h0, h1] = request_header_bytes(request);
+    header(&mut buffer, h0);
+    header(&mut buffer, h1);
+    // SAFETY: `buffer` is initialized by `buffer_init` and `args` follows the C API `Array` contract.
     unsafe {
-        let mut buffer = buffer_init(chans);
-        let [h0, h1] = request_header_bytes(request);
-        header(&mut buffer, h0);
-        header(&mut buffer, h1);
         if request != 0 {
             packer::uint(&mut buffer.cursor, request);
         }
         packer::reovim_rpc_mpack_str(string(method), &mut buffer);
         packer::reovim_rpc_mpack_object_array(args, &mut buffer);
-        buffer_finish(&mut buffer);
     }
+    buffer_finish(&mut buffer);
 }
-unsafe fn serialize_response(
+fn serialize_response(
     ch: Channel,
     handler: unpacker::Handler,
     kind: i32,
@@ -874,9 +870,9 @@ unsafe fn serialize_response(
     err: &mut Error,
     result: &mut Object,
 ) {
-    // SAFETY: `ch` is a live RPC `Channel` and `err`/`result` follow the C API contract.
-    unsafe {
-        if err.kind != -1 && kind == 2 {
+    if err.kind != -1 && kind == 2 {
+        // SAFETY: `err` holds a live `ApiError` and `handler` is a valid RPC dispatch descriptor.
+        unsafe {
             if same(handler.function, reovim_upcall_l6a_handle_nvim_paste()) {
                 crate::message::semsg_fmt(
                     c"paste: %s".as_ptr().cast(),
@@ -911,11 +907,14 @@ unsafe fn serialize_response(
                     args,
                 );
             }
-            return;
         }
-        let mut buffer = buffer_init(core::slice::from_ref(&ch));
-        header(&mut buffer, 0x94);
-        header(&mut buffer, 1);
+        return;
+    }
+    let mut buffer = buffer_init(core::slice::from_ref(&ch));
+    header(&mut buffer, 0x94);
+    header(&mut buffer, 1);
+    // SAFETY: `buffer` is initialized by `buffer_init` and `err`/`result` follow the C API contract.
+    unsafe {
         packer::uint(&mut buffer.cursor, response);
         if err.kind != -1 {
             let err_msg = (!err.message.is_null()).then(|| CStr::from_ptr(err.message.cast()));
@@ -927,11 +926,12 @@ unsafe fn serialize_response(
             header(&mut buffer, 0xc0);
             packer::reovim_rpc_mpack_object(&raw mut *result, &mut buffer);
         }
-        buffer_finish(&mut buffer);
     }
+    buffer_finish(&mut buffer);
 }
-pub(crate) unsafe fn get_info(ch: Channel, key: *const u8) -> *const u8 {
-    // SAFETY: `ch` is a live `Channel` and `key` is a valid NUL-terminated C string.
+pub(crate) fn get_info(ch: Channel, key: *const u8) -> *const u8 {
+    let key_bytes = cstr_bytes(key);
+    // SAFETY: `ch` is a live `Channel`; `info.items` holds `info.size` valid `ApiPair` entries.
     unsafe {
         if !read::<bool>(ch, retired::CHANNEL_IS_RPC) {
             return ptr::null();
@@ -939,20 +939,20 @@ pub(crate) unsafe fn get_info(ch: Channel, key: *const u8) -> *const u8 {
         let info = (*state(ch)).info;
         for i in 0..info.size {
             let item = info.items.add(i);
-            if text(key) == text((*item).key.data) && (*item).value.kind == 4 {
+            if key_bytes == cstr_bytes((*item).key.data) && (*item).value.kind == 4 {
                 return (*item).value.data.string.data;
             }
         }
         ptr::null()
     }
 }
-pub(crate) unsafe fn set_info(channel_id: u64, info: Dict) {
-    // SAFETY: Main thread; transfers ownership of `info` into the RPC channel state.
+pub(crate) fn set_info(channel_id: u64, info: Dict) {
+    let ch = find(channel_id);
+    if ch.is_null() {
+        std::process::abort()
+    }
+    // SAFETY: Main thread; transfers ownership of `info` into the live RPC `Channel` state.
     unsafe {
-        let ch = find(channel_id);
-        if ch.is_null() {
-            std::process::abort()
-        }
         let rpc = state(ch);
         reovim_api_api_free_dict_native((*rpc).info);
         (*rpc).info = info;
@@ -960,13 +960,13 @@ pub(crate) unsafe fn set_info(channel_id: u64, info: Dict) {
         (*rpc).client = if p.is_null() {
             0
         } else {
-            client_type_from_bytes(text(p))
+            client_type_from_bytes(cstr_bytes(p))
         };
         channel::info_changed(ch, false);
     }
 }
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe fn free_all() {
+pub(crate) fn free_all() {
     // SAFETY: Runs under `exitfree` shutdown; frees `ch_before_blocking_events`.
     unsafe { q::reovim_multiqueue_free(*retired::before_blocking()) }
 }

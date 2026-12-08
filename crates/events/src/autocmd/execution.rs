@@ -207,7 +207,8 @@ pub(super) fn duplicate_with_size(text: Option<&CStr>) -> (*mut u8, usize) {
         }
     }
 }
-pub(super) unsafe fn stack_entry() -> *mut u8 {
+pub(super) fn stack_entry() -> *mut u8 {
+    // SAFETY: Main-thread autocmd execution always has an active `estack` frame.
     unsafe {
         let stack = &*crate::autocmd::registration::STACK;
         debug_assert!(stack.len > 0);
@@ -217,16 +218,16 @@ pub(super) unsafe fn stack_entry() -> *mut u8 {
     }
 }
 #[inline]
-unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u8) -> bool {
-    // SAFETY: Caller guarantees `pat` is a live `Pattern` and path pointers obey Neovim's autocmd contract.
+fn match_pattern(pat: &mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u8) -> bool {
+    // SAFETY: `pat` is a live `Pattern` and path pointers obey Neovim's autocmd contract.
     unsafe {
-        let kind = (*pat).allow_dirs;
+        let kind = pat.allow_dirs;
         if kind < 0 {
             if tail.is_null() {
                 return false;
             }
             let tail_bytes = core::slice::from_raw_parts(tail, string_len(tail));
-            let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+            let pat_bytes = core::slice::from_raw_parts(pat.pattern, pat.len as usize);
             if let Some(fast_kind) = FastPatternKind::from_allow_dirs(kind) {
                 let ic = *crate::startup::globals_retired::p_fic
                     .get()
@@ -237,17 +238,17 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
                     return matched;
                 }
             }
-            if (*pat).regex.is_null() {
+            if pat.regex.is_null() {
                 let Some((prog, _)) = super::registration::intern_or_compile_regex(pat_bytes)
                 else {
                     return false;
                 };
-                (*pat).regex = prog;
+                pat.regex = prog;
             }
             super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             return super::retired::match_file_pat(
                 ptr::null_mut(),
-                ptr::addr_of_mut!((*pat).regex),
+                &raw mut pat.regex,
                 fname,
                 short,
                 tail,
@@ -257,7 +258,7 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
         super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         super::retired::match_file_pat(
             ptr::null_mut(),
-            ptr::addr_of_mut!((*pat).regex),
+            &raw mut pat.regex,
             fname,
             short,
             tail,
@@ -288,12 +289,13 @@ pub(super) fn pack_names<const N: usize>(names: [Option<&CStr>; N]) -> (*mut u8,
 
 /// Clears the current entry's borrowed name and drops the reference it held
 /// on `(*apc).last_pattern`.
-pub(super) unsafe fn release_stack_name(apc: *const ActiveCommand) {
+pub(super) fn release_stack_name(apc: &ActiveCommand) {
+    // SAFETY: Main-thread autocmd `estack` entry owns a reference on `apc.last_pattern` when non-null.
     unsafe {
         let name = field::<*mut u8>(stack_entry().cast(), STACK_NAME);
         if !(*name).is_null() {
             *name = ptr::null_mut();
-            crate::autocmd::registry::unref_pattern((*apc).last_pattern);
+            crate::autocmd::registry::unref_pattern(apc.last_pattern);
         }
     }
 }
@@ -302,36 +304,36 @@ pub(super) unsafe fn release_stack_name(apc: *const ActiveCommand) {
 pub(crate) static NAME_BUILDS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 
-pub(super) unsafe fn next(apc: *mut ActiveCommand) {
-    // SAFETY: Caller guarantees `apc` is a live `ActiveCommand` on the main editor thread.
+pub(super) fn next(apc: &mut ActiveCommand) {
+    // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
     unsafe {
         let entry = stack_entry();
-        let commands = crate::autocmd::registry::COMMANDS.add((*apc).event as usize);
-        debug_assert!((*apc).size <= (*commands).size);
-        let mut i = (*apc).index;
-        while i < (*apc).size && !*INTERRUPTED {
+        let commands = crate::autocmd::registry::COMMANDS.add(apc.event as usize);
+        debug_assert!(apc.size <= (*commands).size);
+        let mut i = apc.index;
+        while i < apc.size && !*INTERRUPTED {
             let ac = (*commands).items.add(i);
             let pat = (*ac).pattern;
             if pat.is_null() {
                 i += 1;
                 continue;
             }
-            if pat != (*apc).last_pattern {
-                if (*apc).group != -3 && (*apc).group != (*pat).group {
+            if pat != apc.last_pattern {
+                if apc.group != -3 && apc.group != (*pat).group {
                     i += 1;
                     continue;
                 }
                 let matches = if (*pat).buffer == 0 {
-                    match_pattern(pat, (*apc).filename, (*apc).shortname, (*apc).tail)
+                    match_pattern(&mut *pat, apc.filename, apc.shortname, apc.tail)
                 } else {
-                    (*pat).buffer == (*apc).buffer
+                    (*pat).buffer == apc.buffer
                 };
                 if !matches {
                     i += 1;
                     continue;
                 }
                 if (*pat).name.is_null() {
-                    let name_bytes = event_name_bytes((*apc).event);
+                    let name_bytes = event_name_bytes(apc.event);
                     let format = super::retired::reovim_autocmd_translate(
                         c"%s Autocommands for \"%s\"".as_ptr().cast(),
                     );
@@ -357,24 +359,24 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                 let old = field::<*mut u8>(entry.cast(), STACK_NAME);
                 (*pat).refs += 1;
                 if !(*old).is_null() {
-                    crate::autocmd::registry::unref_pattern((*apc).last_pattern);
+                    crate::autocmd::registry::unref_pattern(apc.last_pattern);
                 }
                 *old = text;
                 *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = apc;
             }
-            (*apc).last_pattern = pat;
-            (*apc).index = i;
+            apc.last_pattern = pat;
+            apc.index = i;
             super::retired::line_breakcheck();
             return;
         }
         release_stack_name(apc);
         *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = ptr::null_mut();
-        (*apc).last_pattern = ptr::null_mut();
-        (*apc).index = usize::MAX;
+        apc.last_pattern = ptr::null_mut();
+        apc.index = usize::MAX;
     }
 }
-unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
-    // SAFETY: Caller guarantees `ac.pattern` and `apc` are live on the main editor thread.
+fn callback(ac: &CallbackSnapshot, apc: &ActiveCommand) -> bool {
+    // SAFETY: `ac.pattern` and `apc` are live on the main editor thread.
     unsafe {
         let mut cb = ac.callback;
         if (3..=5).contains(&cb.kind) {
@@ -406,12 +408,12 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                 ApiObject {
                     kind: 4,
                     data: ApiData {
-                        string: event_string((*apc).event),
+                        string: event_string(apc.event),
                     },
                 },
             );
-            let orig_cstr = (!(*apc).original_file.is_null())
-                .then(|| CStr::from_ptr((*apc).original_file.cast()));
+            let orig_cstr =
+                (!apc.original_file.is_null()).then(|| CStr::from_ptr(apc.original_file.cast()));
             let match_cstr = (!(*MATCHED).is_null()).then(|| CStr::from_ptr((*MATCHED).cast()));
             put(c"file", string(orig_cstr));
             put(c"match", string(match_cstr));
@@ -419,8 +421,8 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                 c"buf",
                 integer(reovim_base::editor_globals::autocmd_bufnr() as i64),
             );
-            if !(*apc).data.is_null() {
-                put(c"data", *(*apc).data);
+            if !apc.data.is_null() {
+                put(c"data", *apc.data);
             }
             match callback_group_action((*ac.pattern).group) {
                 CallbackGroupAction::Abort => std::process::abort(),
@@ -496,15 +498,16 @@ fn script_callback(id: i32, table: crate::script::Object) -> bool {
     }
     native::call(NativeRef(id), &NativeEvent::Autocmd(&event)).detaches()
 }
-unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
+fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
+    // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
     unsafe {
-        let commands = crate::autocmd::registry::COMMANDS.add((*apc).event as usize);
+        let commands = crate::autocmd::registry::COMMANDS.add(apc.event as usize);
         next(apc);
-        if (*apc).last_pattern.is_null() {
+        if apc.last_pattern.is_null() {
             return ptr::null_mut();
         }
-        debug_assert!((*apc).index < (*commands).size);
-        let ac = (*commands).items.add((*apc).index);
+        debug_assert!(apc.index < (*commands).size);
+        let ac = (*commands).items.add(apc.index);
         debug_assert!(!(*ac).pattern.is_null());
         let mut oneshot = (*ac).once;
         if *crate::autocmd::registration::VERBOSE >= 9 {
@@ -517,7 +520,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
         }
         super::retired::set_nested((*ac).nested);
         *SCRIPT = (*ac).script;
-        (*apc).script = *SCRIPT;
+        apc.script = *SCRIPT;
         let result = if !(*ac).command.is_null() {
             duplicate(Some(CStr::from_ptr((*ac).command.cast())))
         } else {
@@ -528,7 +531,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
             }
             let remove = callback(&copy, apc);
             if oneshot {
-                (*(*commands).items.add((*apc).index)).pattern = copy.pattern;
+                (*(*commands).items.add(apc.index)).pattern = copy.pattern;
             }
             oneshot |= remove;
             let empty = reovim_base::array_host::alloc(1).cast::<u8>();
@@ -536,17 +539,18 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
             empty
         };
         if oneshot {
-            registry::release((*commands).items.add((*apc).index));
+            registry::release(&mut *(*commands).items.add(apc.index));
         }
-        if (*apc).index < (*apc).size {
-            (*apc).index += 1;
+        if apc.index < apc.size {
+            apc.index += 1;
         } else {
-            (*apc).index = usize::MAX;
+            apc.index = usize::MAX;
         }
         result
     }
 }
-unsafe fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
+fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
+    // SAFETY: Main thread; `short` is a NUL-terminated path and `buf` is null or a live `buf_T`.
     unsafe {
         let tail = super::retired::path_tail(short);
         let fname = super::retired::FullName_save(short, false);
@@ -568,7 +572,7 @@ unsafe fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
             let pat = (*(*commands).items.add(i)).pattern;
             if !pat.is_null()
                 && (if (*pat).buffer == 0 {
-                    match_pattern(pat, fname, short, tail)
+                    match_pattern(&mut *pat, fname, short, tail)
                 } else {
                     !buf.is_null() && (*pat).buffer == *field::<i32>(buf, super::BUFFER_NUMBER)
                 })
@@ -591,10 +595,17 @@ macro_rules! export {
 pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
  };
 }
-export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(apc)});
-export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&callback_snapshot(&*ac),apc)});
-export!(reovim_autocmd_getnext,(_c:i32,cookie:*mut c_void,_indent:i32,_concat:bool)->*mut u8,{getnext(cookie.cast())});
-export!(reovim_autocmd_has_match,(event:i32,short:*mut u8,buf:*mut c_void)->bool,{has(event,short,buf)});
+export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(&mut *apc)});
+export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&callback_snapshot(&*ac),&*apc)});
+export!(reovim_autocmd_getnext,(_c:i32,cookie:*mut c_void,_indent:i32,_concat:bool)->*mut u8,{getnext(&mut *cookie.cast())});
+pub fn reovim_autocmd_has_match(
+    event: i32,
+    short: *mut u8,
+    buf: *mut c_void,
+    _h: *const c_void,
+) -> bool {
+    has(event, short, buf)
+}
 export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{
  let mut pair=ApiPair{key:ApiString{data:c"sequence".as_ptr().cast_mut().cast(),size:8},value:ApiObject{kind:4,data:ApiData{string:sequence}}};
  let mut data=ApiObject{kind:6,data:ApiData{dict:ApiDict{size:1,capacity:1,items:&mut pair}}};

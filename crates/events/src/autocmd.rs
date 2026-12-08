@@ -201,7 +201,7 @@ pub(crate) fn match_flag_prefix(input: &[u8], pat: &[u8]) -> bool {
     input.starts_with(pat) && input.get(pat.len()).copied().is_some_and(white)
 }
 
-unsafe fn flag(value: &mut bool, command: &mut *mut u8, pattern: &CStr) -> bool {
+fn flag(value: &mut bool, command: &mut *mut u8, pattern: &CStr) -> bool {
     // SAFETY: `*command` is a NUL-terminated C string and `pattern` is a static CStr.
     unsafe {
         let pat = pattern.to_bytes();

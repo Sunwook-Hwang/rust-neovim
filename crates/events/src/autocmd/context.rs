@@ -51,7 +51,8 @@ fn is_window(win: *mut c_void) -> bool {
     slots.iter().any(|slot| slot.used && slot.window == win)
 }
 /// First window in the current tab page that shows `buf`, or null (the `aucmd_prepbuf` search).
-unsafe fn window_showing(buf: *mut c_void) -> *mut c_void {
+fn window_showing(buf: *mut c_void) -> *mut c_void {
+    // SAFETY: Walks the main-thread `firstwin` window list.
     unsafe {
         let mut candidate = *crate::autocmd::engine::FIRST_WINDOW;
         while !candidate.is_null() {
@@ -67,7 +68,8 @@ unsafe fn window_showing(buf: *mut c_void) -> *mut c_void {
 /// a window handle). Option reads that skip the context switch take the switching path in that
 /// case, so the window is created exactly when it would have been and handles handed out later
 /// stay the same.
-pub(crate) unsafe fn autocmd_window_needed(buf: *mut c_void) -> bool {
+pub(crate) fn autocmd_window_needed(buf: *mut c_void) -> bool {
+    // SAFETY: Main thread; reads `curbuf` and `aucmd_win_vec`.
     unsafe {
         if buf == *super::CURRENT_BUFFER.cast_mut() || !window_showing(buf).is_null() {
             return false;
@@ -79,7 +81,8 @@ pub(crate) unsafe fn autocmd_window_needed(buf: *mut c_void) -> bool {
         index == (*WINDOWS).size || (*(*WINDOWS).items.add(index)).window.is_null()
     }
 }
-unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
+fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
+    // SAFETY: Main thread; `buf` is a live `buf_T` and `save` is a valid `AutoCommandSave`.
     unsafe {
         let current = crate::autocmd::registration::WINDOW.cast_mut();
         let current_buffer = super::CURRENT_BUFFER.cast_mut();
@@ -123,20 +126,20 @@ unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
             temporary = (*(*WINDOWS).items.add(index)).window;
             (*(*WINDOWS).items.add(index)).used = true;
         }
-        (*save).window_handle = *field::<i32>(*current, WINDOW[0]);
-        (*save).previous_window = if (*PREVIOUS).is_null() {
+        save.window_handle = *field::<i32>(*current, WINDOW[0]);
+        save.previous_window = if (*PREVIOUS).is_null() {
             0
         } else {
             *field::<i32>(*PREVIOUS, WINDOW[0])
         };
         if super::retired::bt_prompt(*current_buffer) {
-            (*save).prompt = *field::<i32>(*current_buffer, BUFFER[0]);
+            save.prompt = *field::<i32>(*current_buffer, BUFFER[0]);
         }
         if !win.is_null() {
-            (*save).window_index = -1;
+            save.window_index = -1;
             *current = win;
         } else {
-            (*save).window_index = index as i32;
+            save.window_index = index as i32;
             *field::<*mut c_void>(temporary, crate::autocmd::engine::WINDOW[0]) = buf;
             *field::<*mut c_void>(temporary, WINDOW[1]) = buf.cast::<u8>().add(BUFFER[1]).cast();
             *field::<i32>(buf, engine::BUFFER[4]) += 1;
@@ -144,9 +147,9 @@ unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
             let directory = field::<*mut u8>(temporary, WINDOW[2]);
             reovim_base::array_host::free((*directory).cast());
             *directory = ptr::null_mut();
-            (*save).tab_dir = *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
+            save.tab_dir = *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
             *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR) = ptr::null_mut();
-            (*save).global_dir = *GLOBAL_DIR;
+            save.global_dir = *GLOBAL_DIR;
             *GLOBAL_DIR = ptr::null_mut();
             dispatch::reovim_autocmd_block();
             if append {
@@ -176,23 +179,24 @@ unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
             *current = temporary;
         }
         *current_buffer = buf;
-        (*save).new_window = *field::<i32>(*current, WINDOW[0]);
+        save.new_window = *field::<i32>(*current, WINDOW[0]);
         crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
-            ptr::addr_of_mut!((*save).buffer).cast(),
+            (&raw mut save.buffer).cast(),
             *current_buffer,
         );
-        (*save).visual = *VISUAL;
+        save.visual = *VISUAL;
         if !same {
             *VISUAL = false;
         }
     }
 }
-unsafe fn restore(save: *mut AutoCommandSave) {
+fn restore(save: &mut AutoCommandSave) {
+    // SAFETY: Main thread; `save` was initialized by a matching `prepare` call.
     unsafe {
         let current = crate::autocmd::registration::WINDOW.cast_mut();
         let buffer = super::CURRENT_BUFFER.cast_mut();
-        if (*save).window_index >= 0 {
-            let temporary = (*(*WINDOWS).items.add((*save).window_index as usize)).window;
+        if save.window_index >= 0 {
+            let temporary = (*(*WINDOWS).items.add(save.window_index as usize)).window;
             dispatch::reovim_autocmd_block();
             if *current != temporary {
                 let mut tab = *crate::autocmd::registration::FIRST_TAB;
@@ -237,12 +241,12 @@ unsafe fn restore(save: *mut AutoCommandSave) {
                 ) as i64);
                 super::retired::grid_free((*current).cast::<u8>().add(WINDOW[3]).cast());
             }
-            (*(*WINDOWS).items.add((*save).window_index as usize)).used = false;
+            (*(*WINDOWS).items.add(save.window_index as usize)).used = false;
             if super::retired::valid_tabpage_win(*crate::autocmd::registration::TAB) == 0 {
                 super::retired::close_tabpage(*crate::autocmd::registration::TAB);
             }
             dispatch::reovim_autocmd_unblock();
-            let saved = super::retired::win_find_by_handle((*save).window_handle);
+            let saved = super::retired::win_find_by_handle(save.window_handle);
             *current = if saved.is_null() {
                 *crate::autocmd::engine::FIRST_WINDOW
             } else {
@@ -251,9 +255,9 @@ unsafe fn restore(save: *mut AutoCommandSave) {
             *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
             super::retired::entering_window(*current);
             if super::retired::bt_prompt(*buffer) {
-                *field::<i32>(*buffer, BUFFER[0]) = (*save).prompt;
+                *field::<i32>(*buffer, BUFFER[0]) = save.prompt;
             }
-            *PREVIOUS = super::retired::win_find_by_handle((*save).previous_window);
+            *PREVIOUS = super::retired::win_find_by_handle(save.previous_window);
             let dict = *field::<*mut Dict>(temporary, WINDOW[6]);
             super::retired::vars_clear(ptr::addr_of_mut!((*dict).table));
             let dict = *field::<*mut Dict>(temporary, WINDOW[6]);
@@ -263,10 +267,10 @@ unsafe fn restore(save: *mut AutoCommandSave) {
             }
             let dir = field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
             reovim_base::array_host::free((*dir).cast());
-            *dir = (*save).tab_dir;
+            *dir = save.tab_dir;
             reovim_base::array_host::free((*GLOBAL_DIR).cast());
-            *GLOBAL_DIR = (*save).global_dir;
-            *VISUAL = (*save).visual;
+            *GLOBAL_DIR = save.global_dir;
+            *VISUAL = save.visual;
             super::retired::check_cursor(*current);
             let lines = *field::<i32>(*buffer, BUFFER[3]);
             if *field::<i32>(*current, WINDOW[7]) > lines {
@@ -274,48 +278,49 @@ unsafe fn restore(save: *mut AutoCommandSave) {
                 *field::<i32>(*current, WINDOW[8]) = 0;
             }
         } else {
-            let saved = super::retired::win_find_by_handle((*save).window_handle);
+            let saved = super::retired::win_find_by_handle(save.window_handle);
             if !saved.is_null() {
-                if *field::<i32>(*current, WINDOW[0]) == (*save).new_window
-                    && *buffer != (*save).buffer.buffer
-                    && super::retired::bufref_valid(ptr::addr_of_mut!((*save).buffer).cast())
-                    && !(*field::<*mut c_void>((*save).buffer.buffer, BUFFER[2])).is_null()
+                if *field::<i32>(*current, WINDOW[0]) == save.new_window
+                    && *buffer != save.buffer.buffer
+                    && super::retired::bufref_valid((&raw mut save.buffer).cast())
+                    && !(*field::<*mut c_void>(save.buffer.buffer, BUFFER[2])).is_null()
                 {
                     let syntax = field::<*mut c_void>(*current, WINDOW[1]);
                     if *syntax == (*buffer).cast::<u8>().add(BUFFER[1]).cast() {
-                        *syntax = (*save).buffer.buffer.cast::<u8>().add(BUFFER[1]).cast();
+                        *syntax = save.buffer.buffer.cast::<u8>().add(BUFFER[1]).cast();
                     }
                     *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
-                    *buffer = (*save).buffer.buffer;
+                    *buffer = save.buffer.buffer;
                     *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]) = *buffer;
                     *field::<i32>(*buffer, engine::BUFFER[4]) += 1;
                 }
                 *current = saved;
                 *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
-                *PREVIOUS = super::retired::win_find_by_handle((*save).previous_window);
-                *VISUAL = (*save).visual;
+                *PREVIOUS = super::retired::win_find_by_handle(save.previous_window);
+                *VISUAL = save.visual;
                 super::retired::check_cursor(*current);
             }
         }
-        *VISUAL = (*save).visual;
+        *VISUAL = save.visual;
         super::retired::check_cursor(*current);
         if *VISUAL {
             super::retired::check_pos(*buffer, VISUAL_POSITION);
         }
     }
 }
-unsafe fn all(eap: *mut c_void) {
+fn all(eap: *mut c_void) {
+    // SAFETY: Main thread; `eap` is a valid `exarg_T` for `:doautoall`.
     unsafe {
         let mut arg = *field::<*mut u8>(eap, ARGUMENT);
         let modelines = reovim_state::autocmd_facade::retired::check_nomodeline(&mut arg);
         let mut result = 1;
         let mut did = false;
         let mut buf = *BUFFERS;
-        let mut save = MaybeUninit::<AutoCommandSave>::uninit();
+        let mut save = MaybeUninit::<AutoCommandSave>::zeroed().assume_init();
         let mut reference = MaybeUninit::<BufferReference>::uninit();
         while !buf.is_null() {
             if !(*field::<*mut c_void>(buf, BUFFER[2])).is_null() && buf != *super::CURRENT_BUFFER {
-                prepare(save.as_mut_ptr(), buf);
+                prepare(&mut save, buf);
                 crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
                     reference.as_mut_ptr().cast(),
                     buf,
@@ -330,7 +335,7 @@ unsafe fn all(eap: *mut c_void) {
                         },
                     );
                 }
-                restore(save.as_mut_ptr());
+                restore(&mut save);
                 if result == 0 || !super::retired::bufref_valid(reference.as_mut_ptr().cast()) {
                     result = 0;
                     break;
@@ -347,7 +352,7 @@ unsafe fn all(eap: *mut c_void) {
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn defer(
+fn defer(
     event: i32,
     fname: *mut u8,
     io: *mut u8,
@@ -356,6 +361,7 @@ unsafe fn defer(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) {
+    // SAFETY: Main thread; `buf` is a live `buf_T` and optional string/data pointers follow C ABI.
     unsafe {
         let ev = reovim_base::array_host::alloc(size_of::<Deferred>()).cast::<Deferred>();
         let fname_cstr = (!fname.is_null()).then(|| CStr::from_ptr(fname.cast()));
@@ -399,7 +405,8 @@ unsafe fn defer(
         );
     }
 }
-unsafe fn deferred(argv: *mut *mut c_void) {
+fn deferred(argv: *mut *mut c_void) {
+    // SAFETY: Queued by `defer` with `argv[0]` owning a `Deferred` allocation.
     unsafe {
         let ev = (*argv).cast::<Deferred>();
         let mut error = ApiError {
@@ -433,8 +440,8 @@ unsafe fn deferred(argv: *mut *mut c_void) {
                 }
             }
             value::reovim_tv_dict_set_keys_readonly(event);
-            let mut save = MaybeUninit::<AutoCommandSave>::uninit();
-            prepare(save.as_mut_ptr(), buf);
+            let mut save = MaybeUninit::<AutoCommandSave>::zeroed().assume_init();
+            prepare(&mut save, buf);
             engine::apply(
                 (*ev).event,
                 (*ev).filename,
@@ -445,7 +452,7 @@ unsafe fn deferred(argv: *mut *mut c_void) {
                 (*ev).command,
                 (*ev).data,
             );
-            restore(save.as_mut_ptr());
+            restore(&mut save);
             super::retired::restore_v_event(event.cast(), ptr::addr_of_mut!(saved_event).cast());
         }
         reovim_base::array_host::free((*ev).filename.cast());
@@ -462,16 +469,28 @@ macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$bod
  /// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
  #[allow(clippy::too_many_arguments)]pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
-/// # Safety
-/// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
-pub unsafe fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
+pub fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
     is_window(win)
 }
-export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(save,buf)});
-export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(save)});
-export!(reovim_autocmd_all_buffers,(eap:*mut c_void)->(),h,{all(eap)});
-export!(reovim_autocmd_defer,(event:i32,fname:*mut u8,io:*mut u8,group:i32,buf:*mut c_void,eap:*mut c_void,data:*mut ApiObject)->(),h,{defer(event,fname,io,group,buf,eap,data)});
-export!(reovim_autocmd_deferred,(argv:*mut *mut c_void)->(),h,{deferred(argv)});
+export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(&mut *save,buf)});
+export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(&mut *save)});
+pub fn reovim_autocmd_all_buffers(eap: *mut c_void) {
+    all(eap);
+}
+pub fn reovim_autocmd_defer(
+    event: i32,
+    fname: *mut u8,
+    io: *mut u8,
+    group: i32,
+    buf: *mut c_void,
+    eap: *mut c_void,
+    data: *mut ApiObject,
+) {
+    defer(event, fname, io, group, buf, eap, data);
+}
+pub fn reovim_autocmd_deferred(argv: *mut *mut c_void) {
+    deferred(argv);
+}
 crate::foundations::layout!(
     reovim_autocmd_saved_context_layout,
     AutoCommandSave {
@@ -518,8 +537,8 @@ pub unsafe fn aucmd_restbuf(save: *mut AutoCommandSave) {
     unsafe { reovim_autocmd_restore(save) }
 }
 
-pub unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
-    unsafe { reovim_autocmd_is_window(win) }
+pub fn is_aucmd_win(win: *mut c_void) -> bool {
+    reovim_autocmd_is_window(win)
 }
 
 // Compile-time values that replaced `ContextHost` fields (batch 21 h2). Each doc comment is the

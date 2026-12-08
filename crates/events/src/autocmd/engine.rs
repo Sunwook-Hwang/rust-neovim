@@ -31,7 +31,7 @@ fn end(c: u8) -> bool {
     reovim_base::text::ends_excmd_byte(c as i8 as i32)
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply(
+pub(super) fn apply(
     event: i32,
     mut fname: *mut u8,
     io: *mut u8,
@@ -41,6 +41,7 @@ pub(super) unsafe fn apply(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
+    // SAFETY: Runs on the main editor thread with valid Neovim autocmd globals and inputs.
     unsafe {
         let mut result = false;
         let key = *KEY_TYPED;
@@ -412,9 +413,7 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
-    // Caller guarantees `buf`, `fname`, `io`, `eap`, and `data` for this dispatch.
-    // SAFETY: the `reovim_autocmd_engine` ABI contract holds for every pointer argument.
-    unsafe { apply(event, fname, io, force, group, buf, eap, data) }
+    apply(event, fname, io, force, group, buf, eap, data)
 }
 
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the

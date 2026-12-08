@@ -6,7 +6,11 @@ use crate::{
 use core::ptr;
 /// Drops one reference to `pat` and frees it with its text and cached name
 /// when none remain.
-pub(super) unsafe fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
+pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
+    if pat.is_null() {
+        return;
+    }
+    // SAFETY: `pat` is a live refcounted `Pattern` allocated by `registration::register`.
     unsafe {
         (*pat).refs -= 1;
         if (*pat).refs == 0 {
@@ -22,26 +26,27 @@ pub(super) unsafe fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
     }
 }
 
-pub(super) unsafe fn release(ac: *mut Command) {
-    unsafe {
-        let pat = (*ac).pattern;
-        if !pat.is_null() {
-            unref_pattern(pat);
-        }
-        (*ac).pattern = ptr::null_mut();
-        if !(*ac).command.is_null() {
-            reovim_base::array_host::free((*ac).command.cast());
-            (*ac).command = ptr::null_mut();
-        } else {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*ac).callback));
-        }
-        reovim_base::array_host::free((*ac).desc.cast());
-        (*ac).desc = ptr::null_mut();
-        if (*ac).id > 0 {
-            DEAD_IDS.with_borrow_mut(|ids| ids.insert((*ac).id));
-        }
-        super::retired::set_need_clean(true);
+pub(super) fn release(ac: &mut Command) {
+    let pat = ac.pattern;
+    if !pat.is_null() {
+        unref_pattern(pat);
     }
+    ac.pattern = ptr::null_mut();
+    // SAFETY: `ac` owns either `command` or `callback`, and `desc` if non-null.
+    unsafe {
+        if !ac.command.is_null() {
+            reovim_base::array_host::free(ac.command.cast());
+            ac.command = ptr::null_mut();
+        } else {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut ac.callback);
+        }
+        reovim_base::array_host::free(ac.desc.cast());
+    }
+    ac.desc = ptr::null_mut();
+    if ac.id > 0 {
+        DEAD_IDS.with_borrow_mut(|ids| ids.insert(ac.id));
+    }
+    super::retired::set_need_clean(true);
 }
 thread_local! {
     /// Ids of released commands that upstream would still keep as dead slots until the next
@@ -51,13 +56,14 @@ thread_local! {
     static DEAD_IDS: core::cell::RefCell<std::collections::HashSet<i64>> =
         core::cell::RefCell::new(std::collections::HashSet::new());
 }
-unsafe fn destroy(commands: *mut Commands) {
+fn destroy(commands: &mut Commands) {
+    // SAFETY: `commands.items` is null or an allocation owned by `Commands`.
     unsafe {
-        reovim_base::array_host::free((*commands).items.cast());
-        (*commands).items = ptr::null_mut();
-        (*commands).size = 0;
-        (*commands).capacity = 0;
+        reovim_base::array_host::free(commands.items.cast());
     }
+    commands.items = ptr::null_mut();
+    commands.size = 0;
+    commands.capacity = 0;
 }
 /// Pure Safe Rust stable in-place compaction: moves every element satisfying `is_live`
 /// into the prefix `0..kept` preserving relative order, returning `kept`.
@@ -86,19 +92,23 @@ pub(crate) fn compact_keeping_one_dead<T>(items: &mut [T], is_live: impl Fn(&T) 
     }
 }
 
+fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -> R {
+    // SAFETY: Main-thread editor call; `COMMANDS` holds `COUNT` initialized `Commands` entries.
+    unsafe { f(&mut *COMMANDS.add(event as usize)) }
+}
+
 pub(super) fn cleanup() {
     if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
         return;
     }
-    // SAFETY: Main-thread editor cleanup; each `Commands` slot buffer owns `size` initialized `Command`s.
-    unsafe {
-        for event in 0..COUNT {
-            let commands = COMMANDS.add(event as usize);
-            let len = (*commands).size;
+    for event in 0..COUNT {
+        with_commands(event, |commands| {
+            let len = commands.size;
             let size = if len == 0 {
                 0
             } else {
-                let slice = core::slice::from_raw_parts_mut((*commands).items, len);
+                // SAFETY: `commands.items` owns `len` initialized `Command` slots.
+                let slice = unsafe { core::slice::from_raw_parts_mut(commands.items, len) };
                 // Dead slots own no remaining values. Only surviving slots enter
                 // the stable live prefix; this loop invokes no editor callbacks.
                 compact_live_slots(slice, |ac| !ac.pattern.is_null())
@@ -106,30 +116,31 @@ pub(super) fn cleanup() {
             if size == 0 {
                 destroy(commands);
             } else {
-                (*commands).size = size;
+                commands.size = size;
             }
-        }
-        DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
-        super::retired::set_need_clean(false);
+        });
     }
+    DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
+    super::retired::set_need_clean(false);
 }
 macro_rules! export {
     ($name:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Host and editor-owned storage obey the Native autocommand lifetime contract.
         pub unsafe fn $name($($arg:$ty,)* _h:*const core::ffi::c_void) -> $ret {
+            // SAFETY: Caller obeys the Neovim `autocmd` registry C ABI.
             unsafe { ($body)() }
         }
     };
 }
-export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(ac));
-/// # Safety
-/// Host and editor-owned storage obey the Native autocommand lifetime contract.
-pub unsafe fn reovim_autocmd_cleanup(_h: *const core::ffi::c_void) {
+export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(&mut *ac));
+pub fn reovim_autocmd_cleanup(_h: *const core::ffi::c_void) {
     cleanup();
 }
-export!(reovim_autocmd_commands, (event:i32) -> *mut Commands,|| COMMANDS.add(event as usize));
-export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
+pub fn reovim_autocmd_commands(event: i32, _h: *const core::ffi::c_void) -> *mut Commands {
+    with_commands(event, |commands| &raw mut *commands)
+}
+pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core::ffi::c_void) {
     let mut released = false;
     let range = if event < 0 {
         0..COUNT
@@ -137,52 +148,52 @@ export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
         event..(event + 1)
     };
     for ev in range {
-        let commands = COMMANDS.add(ev as usize);
-        let len = (*commands).size;
-        if len == 0 {
-            continue;
-        }
-        for ac in core::slice::from_raw_parts_mut((*commands).items, len) {
-            if !ac.pattern.is_null() && (*ac.pattern).group == group {
-                release(ac);
-                released = true;
+        with_commands(ev, |commands| {
+            let len = commands.size;
+            if len == 0 {
+                return;
             }
-        }
+            // SAFETY: `commands.items` owns `len` initialized `Command` slots with live `pattern` pointers when non-null.
+            unsafe {
+                for ac in core::slice::from_raw_parts_mut(commands.items, len) {
+                    if !ac.pattern.is_null() && (*ac.pattern).group == group {
+                        release(ac);
+                        released = true;
+                    }
+                }
+            }
+        });
     }
     if released {
         cleanup();
     }
     super::registration::maybe_dump_stats();
-});
-export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
-    debug_assert!(id>0);
-    // Same result as upstream's scan, which also counts a dead slot with this id. Unless an
-    // autocommand is running, dead slots are compacted here instead of left for the next
-    // `au_cleanup()`, so later scans (`nvim_get_autocmds`, the next delete) do not walk them.
-    // An event whose slots are all dead keeps one: upstream's list stays non-empty until
-    // `au_cleanup()`, and `size == 0` decides whether dispatch (which runs that cleanup) and
-    // `has_event` see the event.
+}
+pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
+    debug_assert!(id > 0);
     let mut success = DEAD_IDS.with_borrow(|ids| ids.contains(&id));
     let compact = reovim_base::editor_globals::autocmd_busy() == 0;
     for event in 0..COUNT {
-        let commands = COMMANDS.add(event as usize);
-        let len = (*commands).size;
-        if len == 0 {
-            continue;
-        }
-        let slice = core::slice::from_raw_parts_mut((*commands).items, len);
-        for ac in slice.iter_mut() {
-            if ac.id == id {
-                release(ac);
-                success = true;
+        with_commands(event, |commands| {
+            let len = commands.size;
+            if len == 0 {
+                return;
             }
-        }
-        if compact {
-            (*commands).size = compact_keeping_one_dead(slice, |ac| !ac.pattern.is_null());
-        }
+            // SAFETY: `commands.items` owns `len` initialized `Command` slots.
+            let slice = unsafe { core::slice::from_raw_parts_mut(commands.items, len) };
+            for ac in slice.iter_mut() {
+                if ac.id == id {
+                    release(ac);
+                    success = true;
+                }
+            }
+            if compact {
+                commands.size = compact_keeping_one_dead(slice, |ac| !ac.pattern.is_null());
+            }
+        });
     }
     success
-});
+}
 export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
     if (*ac).command.is_null() {
         reovim_expr::value::expression::reovim_callback_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
@@ -193,22 +204,25 @@ export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
         result
     }
 });
-export!(reovim_autocmd_free_all, () -> (),|| {
+pub fn reovim_autocmd_free_all(_h: *const core::ffi::c_void) {
     for event in 0..COUNT {
-        let commands = COMMANDS.add(event as usize);
-        let len = (*commands).size;
-        if len > 0 {
-            for ac in core::slice::from_raw_parts_mut((*commands).items, len) {
-                release(ac);
+        with_commands(event, |commands| {
+            let len = commands.size;
+            if len > 0 {
+                // SAFETY: `commands.items` owns `len` initialized `Command` slots.
+                let slice = unsafe { core::slice::from_raw_parts_mut(commands.items, len) };
+                for ac in slice {
+                    release(ac);
+                }
             }
-        }
-        destroy(commands);
-        super::retired::set_need_clean(false);
+            destroy(commands);
+            super::retired::set_need_clean(false);
+        });
     }
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::groups::clear_all();
     super::registration::free_interned_regexes();
-});
+}
 
 // Compile-time values that replaced `RegistryHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.

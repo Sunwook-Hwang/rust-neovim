@@ -55,7 +55,7 @@ pub(super) fn has_event(event: i32) -> bool {
     unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply(
+pub(super) fn apply(
     event: i32,
     fname: *mut u8,
     io: *mut u8,
@@ -63,11 +63,10 @@ pub(super) unsafe fn apply(
     buf: *mut c_void,
     eap: *mut c_void,
 ) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { apply_group(event, fname, io, force, -3, buf, eap, ptr::null_mut()) }
+    apply_group(event, fname, io, force, -3, buf, eap, ptr::null_mut())
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply_group(
+pub(super) fn apply_group(
     event: i32,
     fname: *mut u8,
     io: *mut u8,
@@ -77,8 +76,7 @@ pub(super) unsafe fn apply_group(
     eap: *mut c_void,
     data: *mut c_void,
 ) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { super::engine::apply(event, fname, io, force, group, buf, eap, data.cast()) }
+    super::engine::apply(event, fname, io, force, group, buf, eap, data.cast())
 }
 fn cursorhold() -> bool {
     // SAFETY: Queries editor real state on the main thread.
@@ -92,23 +90,46 @@ macro_rules! export {
 pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
-/// # Safety
-/// Host points to actual editor state; input pointers follow the Native lifetime contract.
-pub unsafe fn reovim_autocmd_has_event(event: i32) -> bool {
+pub fn reovim_autocmd_has_event(event: i32) -> bool {
     has_event(event)
 }
-/// # Safety
-/// Host points to actual editor state; input pointers follow the Native lifetime contract.
-pub unsafe fn reovim_autocmd_has_cursorhold() -> bool {
+pub fn reovim_autocmd_has_cursorhold() -> bool {
     cursorhold()
 }
-export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
- if !*DID_HOLD && cursorhold() && reovim_base::editor_globals::reg_recording()==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){
-  should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
- }else{false}
-});
-export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,ptr::null_mut())});
-export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,eap)});
+pub fn reovim_autocmd_trigger_cursorhold() -> bool {
+    // SAFETY: Reads main-thread `did_cursorhold`, `typebuf.tb_len`, completion, and real state globals.
+    unsafe {
+        if !*DID_HOLD
+            && cursorhold()
+            && reovim_base::editor_globals::reg_recording() == 0
+            && *TYPE_LENGTH == 0
+            && !super::retired::ins_compl_active()
+        {
+            should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
+        } else {
+            false
+        }
+    }
+}
+pub fn reovim_autocmd_apply(
+    event: i32,
+    fname: *mut u8,
+    io: *mut u8,
+    force: bool,
+    buf: *mut c_void,
+) -> bool {
+    apply(event, fname, io, force, buf, ptr::null_mut())
+}
+pub fn reovim_autocmd_apply_exarg(
+    event: i32,
+    fname: *mut u8,
+    io: *mut u8,
+    force: bool,
+    buf: *mut c_void,
+    eap: *mut c_void,
+) -> bool {
+    apply(event, fname, io, force, buf, eap)
+}
 export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
  if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting(){*retval=0;}did
 });
@@ -126,15 +147,30 @@ pub fn reovim_autocmd_block() {
     }
 }
 
-export!(reovim_autocmd_unblock,()->(),h,{
- let prev = super::retired::autocmd_blocked.fetch_sub(1, Ordering::Relaxed);
- if prev == 1 && super::retired::termresponse_changed.load(Ordering::Relaxed) && has_event(EVENTS[2]){
-  let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
-  // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
-  let copy=if text.is_null(){ptr::null_mut()}else{super::execution::duplicate_bytes(core::slice::from_raw_parts(text,length))};
-  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});reovim_base::array_host::free(copy.cast());
- }
-});
+pub fn reovim_autocmd_unblock() {
+    let prev = super::retired::autocmd_blocked.fetch_sub(1, Ordering::Relaxed);
+    if prev == 1
+        && super::retired::termresponse_changed.load(Ordering::Relaxed)
+        && has_event(EVENTS[2])
+    {
+        // SAFETY: Reads `v:termresponse` on the main thread and fires `TermResponse`.
+        unsafe {
+            let text = super::retired::reovim_autocmd_response();
+            let length = if text.is_null() { 0 } else { string_len(text) };
+            // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
+            let copy = if text.is_null() {
+                ptr::null_mut()
+            } else {
+                super::execution::duplicate_bytes(core::slice::from_raw_parts(text, length))
+            };
+            super::retired::do_termresponse_autocmd(ApiString {
+                data: copy,
+                size: length,
+            });
+            reovim_base::array_host::free(copy.cast());
+        }
+    }
+}
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
  let ignored=*super::IGNORED;
  let ignored_bytes=CStr::from_ptr(ignored.cast()).to_bytes();
@@ -168,8 +204,8 @@ pub fn is_autocmd_blocked() -> bool {
 pub mod direct {
     use super::reovim_autocmd_has_event;
 
-    pub unsafe fn has_event(event: i32) -> bool {
-        unsafe { reovim_autocmd_has_event(event) }
+    pub fn has_event(event: i32) -> bool {
+        reovim_autocmd_has_event(event)
     }
 }
 

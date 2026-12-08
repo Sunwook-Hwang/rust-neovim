@@ -534,7 +534,7 @@ pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, num
         }
     }
 }
-pub(super) unsafe fn reovim_autocmd_configure_window(window: *mut c_void) {
+pub(super) fn reovim_autocmd_configure_window(window: *mut c_void) {
     // SAFETY: Caller passes a live `win_T` pointer whose `w_config` field is initialized.
     unsafe {
         win_config_float(
@@ -594,13 +594,11 @@ pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {
 
 /// `static void deferred_event(void **argv)`.
 pub(super) unsafe extern "C" fn deferred_event(argv: *mut *mut c_void) {
-    // SAFETY: Event queue callback passes `argv` populated by `aucmd_defer`.
-    unsafe { context::reovim_autocmd_deferred(argv) }
+    context::reovim_autocmd_deferred(argv)
 }
 /// `static void vimresume_event(void **argv)`.
 pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
-    // SAFETY: Event queue callback passes `argv` from `may_trigger_vim_suspend_resume`.
-    unsafe { triggers::reovim_autocmd_resume(argv, NO_HOST) }
+    triggers::reovim_autocmd_resume(argv, NO_HOST)
 }
 
 // The host tables of the retired file, field for field in the order of the C initializers.
@@ -611,7 +609,7 @@ const NO_HOST: *const c_void = ptr::null();
 /// The C entry points of the retired file: each one forwards to its Rust kernel with the
 /// host the C body passed.
 macro_rules! entry_fn {
-    ($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+    ($c:ident ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point contract of the retired `autocmd.c`.
         #[allow(clippy::too_many_arguments)]
@@ -659,13 +657,144 @@ entry_fn!(
     is_autocmd_blocked() -> bool,
     dispatch::reovim_autocmd_is_blocked()
 );
+entry_fn!(
+    aucmd_del_for_event_and_group(event: i32, group: i32) -> (),
+    registry::reovim_autocmd_delete_group_event(event, group, NO_HOST)
+);
+entry_fn!(
+    au_get_autocmds_for_event(event: i32) -> *mut Commands,
+    registry::reovim_autocmd_commands(event, NO_HOST)
+);
+entry_fn!(
+    free_all_autocmds() -> (),
+    registry::reovim_autocmd_free_all(NO_HOST)
+);
+entry_fn!(
+    is_aucmd_win(win: *mut c_void) -> bool,
+    context::reovim_autocmd_is_window(win)
+);
+entry_fn!(
+    has_event(event: i32) -> bool,
+    dispatch::reovim_autocmd_has_event(event)
+);
+entry_fn!(
+    trigger_cursorhold() -> bool,
+    dispatch::reovim_autocmd_trigger_cursorhold()
+);
+entry_fn!(
+    unblock_autocmds() -> (),
+    dispatch::reovim_autocmd_unblock()
+);
+entry_fn!(
+    autocmd_delete_id(id: i64) -> bool,
+    registry::reovim_autocmd_delete_id(id, NO_HOST)
+);
+entry_fn!(
+    do_autocmd(eap: *mut c_void, arg_in: *mut u8, forceit: i32) -> (),
+    commands::reovim_autocmd_command(eap, arg_in, forceit, NO_HOST)
+);
+entry_fn!(
+    do_all_autocmd_events(
+        pat: *const u8,
+        once: bool,
+        nested: i32,
+        cmd: *const u8,
+        del: bool,
+        group: i32,
+    ) -> (),
+    registration::reovim_autocmd_all_events(pat, once, nested, cmd, del, group)
+);
+entry_fn!(
+    do_autocmd_event(
+        event: i32,
+        pat: *const u8,
+        once: bool,
+        nested: i32,
+        cmd: *const u8,
+        del: bool,
+        group: i32,
+    ) -> i32,
+    registration::reovim_autocmd_event_modify(event, pat, once, nested, cmd, del, group)
+);
+entry_fn!(
+    autocmd_register(
+        id: i64,
+        event: i32,
+        pat: *const u8,
+        patlen: i32,
+        group: i32,
+        once: bool,
+        nested: bool,
+        desc: *const u8,
+        handler_cmd: *const u8,
+        handler_fn: *mut Callback,
+    ) -> i32,
+    registration::reovim_autocmd_register(registration::RegisterArgs {
+        id,
+        event,
+        text: pat,
+        length: patlen,
+        group,
+        once,
+        nested,
+        desc,
+        command: handler_cmd,
+        callback: handler_fn,
+    })
+);
+entry_fn!(
+    ex_doautoall(eap: *mut c_void) -> (),
+    context::reovim_autocmd_all_buffers(eap)
+);
+entry_fn!(
+    aucmd_defer(
+        event: i32,
+        fname: *mut u8,
+        fname_io: *mut u8,
+        group: i32,
+        buf: *mut c_void,
+        eap: *mut c_void,
+        data: *mut ApiObject,
+    ) -> (),
+    context::reovim_autocmd_defer(event, fname, fname_io, group, buf, eap, data)
+);
+entry_fn!(
+    apply_autocmds(
+        event: i32,
+        fname: *mut u8,
+        fname_io: *mut u8,
+        force: bool,
+        buf: *mut c_void,
+    ) -> bool,
+    dispatch::reovim_autocmd_apply(event, fname, fname_io, force, buf)
+);
+entry_fn!(
+    apply_autocmds_exarg(
+        event: i32,
+        fname: *mut u8,
+        fname_io: *mut u8,
+        force: bool,
+        buf: *mut c_void,
+        eap: *mut c_void,
+    ) -> bool,
+    dispatch::reovim_autocmd_apply_exarg(event, fname, fname_io, force, buf, eap)
+);
+entry_fn!(
+    has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool,
+    execution::reovim_autocmd_has_match(event, sfname, buf, NO_HOST)
+);
+entry_fn!(
+    set_context_in_autocmd(xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8,
+    commands::reovim_autocmd_context(xp, arg, doautocmd, NO_HOST)
+);
+entry_fn!(
+    autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32,
+    registration::reovim_autocmd_delete_event(group, event, pat)
+);
 
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
     autocmd_free_all_mem() -> () = commands::reovim_autocmd_queue_free[NO_HOST];
-    aucmd_del_for_event_and_group(event: i32, group: i32) -> () =
-        registry::reovim_autocmd_delete_group_event[NO_HOST];
-    au_get_autocmds_for_event(event: i32) -> *mut Commands = registry::reovim_autocmd_commands[NO_HOST];
     aubuflocal_remove(buf: *mut c_void) -> () = registration::reovim_autocmd_remove_buffer[NO_HOST];
     augroup_add(name: *const u8) -> i32 = groups::reovim_autocmd_group_add[NO_HOST];
     augroup_del(name: *const u8, stupid_legacy_mode: bool) -> () =
@@ -673,51 +802,23 @@ entries! {
     augroup_find(name: *const u8) -> i32 = groups::reovim_autocmd_group_find[NO_HOST];
     augroup_exists(name: *const u8) -> bool = groups::reovim_autocmd_group_exists[NO_HOST];
     do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
-    free_all_autocmds() -> () = registry::reovim_autocmd_free_all[NO_HOST];
-    is_aucmd_win(win: *mut c_void) -> bool = context::reovim_autocmd_is_window[];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
     event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
     check_ei(ei: *mut u8) -> i32 = super::reovim_autocmd_check_ignored[NO_HOST];
     au_event_disable(what: *mut u8) -> *mut u8 = dispatch::reovim_autocmd_disable_event[];
     au_event_restore(old_ei: *mut u8) -> () = dispatch::reovim_autocmd_restore_event[];
-    do_autocmd(eap: *mut c_void, arg_in: *mut u8, forceit: i32) -> () =
-        commands::reovim_autocmd_command[NO_HOST];
-    do_all_autocmd_events(pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> () =
-        registration::reovim_autocmd_all_events[NO_HOST];
-    do_autocmd_event(event: i32, pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> i32 =
-        registration::reovim_autocmd_event_modify[NO_HOST];
-    autocmd_register(id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool,
-                     desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32 =
-        registration::reovim_autocmd_register[NO_HOST];
     do_doautocmd(arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32 =
         dispatch::reovim_autocmd_do[];
-    ex_doautoall(eap: *mut c_void) -> () = context::reovim_autocmd_all_buffers[];
     aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[];
     aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[];
-    aucmd_defer(event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void,
-                data: *mut ApiObject) -> () = context::reovim_autocmd_defer[];
-    apply_autocmds(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void) -> bool =
-        dispatch::reovim_autocmd_apply[];
-    apply_autocmds_exarg(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
-                         eap: *mut c_void) -> bool = dispatch::reovim_autocmd_apply_exarg[];
     apply_autocmds_retval(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
                           retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[];
-    has_event(event: i32) -> bool = dispatch::reovim_autocmd_has_event[];
-    trigger_cursorhold() -> bool = dispatch::reovim_autocmd_trigger_cursorhold[];
-    unblock_autocmds() -> () = dispatch::reovim_autocmd_unblock[];
-    has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool =
-        execution::reovim_autocmd_has_match[NO_HOST];
-    set_context_in_autocmd(xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8 =
-        commands::reovim_autocmd_context[NO_HOST];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
     au_exists(arg: *const u8) -> bool = groups::reovim_autocmd_exists[NO_HOST];
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
         super::reovim_autocmd_normalize[NO_HOST];
-    autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32 =
-        registration::reovim_autocmd_delete_event[NO_HOST];
-    autocmd_delete_id(id: i64) -> bool = registry::reovim_autocmd_delete_id[NO_HOST];
     aucmd_handler_to_string(ac: *mut crate::value::abi_types::Command) -> *mut u8 =
         registry::reovim_autocmd_handler_string[NO_HOST];
     may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
