@@ -972,11 +972,12 @@ pub unsafe fn reovim_get_keymap_str(
 ) -> i32 {
     // SAFETY: Caller supplies valid `win_T`, format C string, and output buffer pointers.
     unsafe {
-        let buffer = *window
-            .cast::<u8>()
-            .add(retired::W_BUFFER)
-            .cast::<*mut c_void>();
-        if *buffer.cast::<u8>().add(retired::B_P_IMINSERT).cast::<i64>() != 1 {
+        use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, buf, win};
+        const BUF_IMINSERT: FieldOffset<BufferTag, i64> = FieldOffset::new(retired::B_P_IMINSERT);
+        const BUF_KMAP_STATE: FieldOffset<BufferTag, i16> = FieldOffset::new(retired::B_KMAP_STATE);
+        let win_ref = WindowRef::from_raw_unchecked(window);
+        let buffer = win_ref.read(win::BUFFER);
+        if BufferRef::from_raw_unchecked(buffer).read(BUF_IMINSERT) != 1 {
             return 0;
         }
         let old_buffer = *retired::curbuf_ptr();
@@ -995,15 +996,9 @@ pub unsafe fn reovim_get_keymap_str(
         (*retired::curwin_ptr()) = old_window;
         let mut name = evaluated;
         if name.is_null() || *name == 0 {
-            let buffer = *window
-                .cast::<u8>()
-                .add(retired::W_BUFFER)
-                .cast::<*mut c_void>();
-            name = if *buffer.cast::<u8>().add(retired::B_KMAP_STATE).cast::<i16>() & 2 != 0 {
-                *buffer
-                    .cast::<u8>()
-                    .add(retired::B_P_KEYMAP)
-                    .cast::<*mut u8>()
+            let buf_ref = BufferRef::from_raw_unchecked(win_ref.read(win::BUFFER));
+            name = if buf_ref.read(BUF_KMAP_STATE) & 2 != 0 {
+                buf_ref.read(buf::KEYMAP)
             } else {
                 c"lang".as_ptr().cast_mut().cast()
             };

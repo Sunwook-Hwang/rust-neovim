@@ -138,7 +138,14 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
             return;
         }
         if crate::options::host::buffer_is_changed()
-            && load::<i32>(*crate::value::normal_mode::host::current_buf(), 136_usize) <= 1
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_buf(),
+            )
+            .read(reovim_state::typed_refs::FieldOffset::<
+                reovim_state::typed_refs::BufferTag,
+                i32,
+            >::new(136))
+                <= 1
             && !crate::value::normal_mode::retired::buf_hide(
                 *crate::value::normal_mode::host::current_buf(),
             )

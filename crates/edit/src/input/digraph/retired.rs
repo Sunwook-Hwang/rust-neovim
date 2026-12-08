@@ -62,7 +62,7 @@ pub(super) const HLF_8: i32 = 1;
 pub(super) const B_KMAP_STATE: usize = 7856;
 pub(super) const B_KMAP_GA: usize = 7864;
 pub(super) const B_P_KEYMAP: usize = 10792;
-pub(super) const B_P_IMINSERT: usize = 7840;
+pub(crate) const B_P_IMINSERT: usize = 7840;
 pub(super) const W_BUFFER: usize = 8;
 
 /// Encode a 2-byte digraph pair into a NUL-terminated 3-byte buffer.

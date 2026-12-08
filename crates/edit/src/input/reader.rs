@@ -684,9 +684,17 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                     if (*t).mapped != 0 {
                         super::os::reovim_line_breakcheck();
                     } else {
-                        let local_control = *(*super::mapping::host::current_buffer() as *mut u8)
-                            .add(super::os::BUFFER_MAPPED_OFFSET)
-                            .cast::<i32>();
+                        const BUF_MAPPED: reovim_state::typed_refs::FieldOffset<
+                            reovim_state::typed_refs::BufferTag,
+                            i32,
+                        > = reovim_state::typed_refs::FieldOffset::new(
+                            super::os::BUFFER_MAPPED_OFFSET,
+                        );
+                        let local_control =
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *super::mapping::host::current_buffer(),
+                            )
+                            .read(BUF_MAPPED);
                         if (reovim_base::editor_globals::mapped_ctrl_c() | local_control)
                             & state::reovim_get_real_state()
                             != 0

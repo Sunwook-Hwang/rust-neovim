@@ -480,7 +480,11 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 return;
             }
         }
-        let local: *const u8 = load(*crate::value::normal_mode::host::current_buf(), 10536_usize);
+        let local: *const u8 = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::normal_mode::host::current_buf(),
+        )
+        .read(reovim_state::typed_refs::buf::KEYWORD_OPTION)
+        .cast_const();
         let kp = CStr::from_ptr(
             if *local == 0 {
                 *crate::value::normal_mode::host::keywordprg()

@@ -26,25 +26,23 @@ const B_META_INLINE: usize = 12504 + 8;
 /// `RESET_FMARK(&curbuf->b_last_insert, curwin->w_cursor, curbuf->b_fnum,
 /// mark_view_make(curwin, curwin->w_cursor))`.
 pub(super) extern "C" fn reovim_insert_exit_mark() {
+    use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
     // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
     unsafe {
-        let window = *crate::value::marks::host::current_win();
-        let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
-        let view = crate::value::marks::reovim_mark_view_make(
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window),
-            cursor,
-        );
-        let buffer = (*crate::value::marks::host::current_buf()).cast::<u8>();
-        let mark = buffer
-            .add(B_LAST_INSERT)
+        let win_ref = WindowRef::from_raw_unchecked(*crate::value::marks::host::current_win());
+        let cursor = *win_ref.field(win::CURSOR).cast::<Position>();
+        let view = crate::value::marks::reovim_mark_view_make(win_ref, cursor);
+        let buf_ref = BufferRef::from_raw_unchecked(*crate::value::marks::host::current_buf());
+        let mark = buf_ref
+            .field(buf::LAST_INSERT)
             .cast::<crate::value::marks::Mark>();
         crate::value::marks::reovim_free_fmark(ptr::read(mark));
-        let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
+        let cursor = *win_ref.field(win::CURSOR).cast::<Position>();
         ptr::write(
             mark,
             crate::value::marks::Mark {
                 position: cursor,
-                number: *buffer.add(0_usize).cast::<i32>(),
+                number: buf_ref.read(buf::NUMBER),
                 timestamp: crate::os_time::reovim_os_time(),
                 view,
                 additional: ptr::null_mut(),

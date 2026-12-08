@@ -85,7 +85,15 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape_no_check_conceal();
             }
             let mapped = lang
-                && load::<i64>(*crate::value::normal_mode::host::current_buf(), 7840_usize) == 1;
+                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *crate::value::normal_mode::host::current_buf(),
+                )
+                .read(reovim_state::typed_refs::FieldOffset::<
+                    reovim_state::typed_refs::BufferTag,
+                    i64,
+                >::new(
+                    crate::input::digraph::retired::B_P_IMINSERT
+                )) == 1;
             if mapped {
                 *crate::input::buffer::buffer_hf::no_mapping() -= 1;
                 *crate::input::buffer::buffer_hf::allow_keys() -= 1;
@@ -366,7 +374,10 @@ pub unsafe fn reovim_normal_execute(state: *mut VimState, key: i32) -> i32 {
         let s = &mut *state.cast::<NormalState>();
         s.command_finished = false;
         s.ctrl_w = false;
-        s.old_col = load(*crate::value::normal_mode::host::current_win(), 148_usize);
+        s.old_col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::value::normal_mode::host::current_win(),
+        )
+        .read(reovim_state::typed_refs::win::CURSWANT);
         s.c = crate::input::reader::language(
             key,
             crate::input::state::reovim_get_real_state() != 0x40,

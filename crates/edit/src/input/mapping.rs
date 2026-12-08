@@ -622,10 +622,15 @@ export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     host::clear_message();
 });
 export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviation:bool,buffer:*mut c_void)->i32,h,{
+    use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset};
+    const BUF_MAPS: FieldOffset<BufferTag, *mut MapBlock> = FieldOffset::new(BUFFER_MAPS);
+    const BUF_ABBR: FieldOffset<BufferTag, *mut MapBlock> = FieldOffset::new(BUFFER_ABBREVIATION);
+    const BUF_CTRL_C: FieldOffset<BufferTag, i32> = FieldOffset::new(BUFFER_CONTROL_C);
+    let buf_ref = BufferRef::from_raw_unchecked(buffer);
     let mut maptype=maptype;
-    let maps=if (*args).buffer {buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>()} else {host::global_maps()};
-    let abbreviations=if (*args).buffer {buffer.cast::<u8>().add(BUFFER_ABBREVIATION).cast()} else {host::global_abbreviation()};
-    let buffer_maps=buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>();
+    let maps=if (*args).buffer {buf_ref.field(BUF_MAPS)} else {host::global_maps()};
+    let abbreviations=if (*args).buffer {buf_ref.field(BUF_ABBR)} else {host::global_abbreviation()};
+    let buffer_maps=buf_ref.field(BUF_MAPS);
     let mut results=[ptr::null_mut::<MapBlock>();2];
     let mut result=0;
     let lhs_only=maptype==3;if lhs_only {maptype=1;}
@@ -755,7 +760,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                 if !did_it {if !round_simplified {result=2;}}
                 else if *lhs==3 {
                     if maps==buffer_maps {
-                        *buffer.cast::<u8>().add(BUFFER_CONTROL_C).cast::<i32>() &= !mode;
+                        buf_ref.write(BUF_CTRL_C, buf_ref.read(BUF_CTRL_C) & !mode);
                     } else {
                         reovim_base::editor_globals::set_mapped_ctrl_c(reovim_base::editor_globals::mapped_ctrl_c() & !mode);
                     }
@@ -837,11 +842,15 @@ export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,arg
     ptr::null_mut()
 });
 export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations:*mut *mut MapBlock,keys:*const u8,args:*mut MapArguments,noremap:i32,mode:i32,abbreviation:bool,script_id:i32,line:i32,simplified:bool)->*mut MapBlock,h,{
+    use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset};
+    const BUF_MAPS: FieldOffset<BufferTag, *mut MapBlock> = FieldOffset::new(BUFFER_MAPS);
+    const BUF_CTRL_C: FieldOffset<BufferTag, i32> = FieldOffset::new(BUFFER_CONTROL_C);
     let entry=crate::input::allocate(core::mem::size_of::<MapBlock>()).cast::<MapBlock>();
     ptr::write_bytes(entry,0,1);
     if *keys==3 {
-        if maps==buffer.cast::<u8>().add(BUFFER_MAPS).cast() {
-            *buffer.cast::<u8>().add(BUFFER_CONTROL_C).cast::<i32>() |= mode;
+        let buf_ref = BufferRef::from_raw_unchecked(buffer);
+        if maps == buf_ref.field(BUF_MAPS) {
+            buf_ref.write(BUF_CTRL_C, buf_ref.read(BUF_CTRL_C) | mode);
         } else {
             reovim_base::editor_globals::set_mapped_ctrl_c(reovim_base::editor_globals::mapped_ctrl_c() | mode);
         }
@@ -1049,18 +1058,18 @@ fn head(
 ) -> *mut *mut MapBlock {
     // SAFETY: `buffer` is a valid `BufferRef` when `local` is true; global map arrays have 256 buckets.
     unsafe {
+        use reovim_state::typed_refs::{BufferTag, FieldOffset};
+        const BUF_ABBR: FieldOffset<BufferTag, *mut MapBlock> =
+            FieldOffset::new(BUFFER_ABBREVIATION);
+        const BUF_MAPS: FieldOffset<BufferTag, *mut MapBlock> = FieldOffset::new(BUFFER_MAPS);
         if abbreviation {
             if let Some(buf) = buffer.filter(|_| local) {
-                buf.as_ptr().cast::<u8>().add(BUFFER_ABBREVIATION).cast()
+                buf.field(BUF_ABBR)
             } else {
                 host::global_abbreviation()
             }
         } else if let Some(buf) = buffer.filter(|_| local) {
-            buf.as_ptr()
-                .cast::<u8>()
-                .add(BUFFER_MAPS)
-                .cast::<*mut MapBlock>()
-                .add(index)
+            buf.field(BUF_MAPS).add(index)
         } else {
             host::global_maps().add(index)
         }
@@ -1766,10 +1775,10 @@ export!(reovim_f_mapcheck,(arguments:*mut Value,result:*mut Value,_data:super::H
 export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
     let abbreviation=(*arguments).kind!=0 && host::boolean(arguments)!=0;
     crate::value::reovim_tv_list_alloc_ret(result,-1);
+    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
     for local in 0..=1 {
         for hash in 0..if abbreviation {1} else {256} {
-            let mut entry=if abbreviation {if local!=0 {*(*host::current_buffer()).cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()} else {*host::global_abbreviation()}}
-                else if local!=0 {*(*host::current_buffer()).cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>().add(hash)} else {*host::global_maps().add(hash)};
+            let mut entry = *head(cur_buf, local != 0, abbreviation, hash);
             while !entry.is_null() {
                 if (*entry).simplified==0 {
                     let mut allocation=ptr::null_mut();let mut simplified=false;
@@ -1791,21 +1800,12 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
     let mode_bits=reovim_get_map_mode(&mut command,i32::from(force));
     if force {assert_eq!(command,mode.data);command=command.add(1);}
     let abbreviation=mode_bits & 24!=0 && *command==b'a';
-    let buffer_number=if buffer.is_null() {0} else {*buffer.cast::<u8>().add(BUFFER_HANDLE).cast::<i32>()};
+    let buf_ref = reovim_state::typed_refs::BufferRef::from_raw(buffer);
+    let buffer_number = buf_ref.map_or(0, |b| b.read(reovim_state::typed_refs::buf::NUMBER));
     let buckets = if abbreviation { 1 } else { 256 };
     let mut count: usize = 0;
     for hash in 0..buckets {
-        let mut entry = if abbreviation {
-            if buffer.is_null() {
-                *host::global_abbreviation()
-            } else {
-                *buffer.cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()
-            }
-        } else if buffer.is_null() {
-            *host::global_maps().add(hash)
-        } else {
-            *buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>().add(hash)
-        };
+        let mut entry = *head(buf_ref, buf_ref.is_some(), abbreviation, hash);
         while !entry.is_null() {
             if (*entry).simplified == 0 && mode_bits & (*entry).mode != 0 {
                 count += 1;
@@ -1821,17 +1821,7 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
     };
     let mut idx: usize = 0;
     for hash in 0..buckets {
-        let mut entry = if abbreviation {
-            if buffer.is_null() {
-                *host::global_abbreviation()
-            } else {
-                *buffer.cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()
-            }
-        } else if buffer.is_null() {
-            *host::global_maps().add(hash)
-        } else {
-            *buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>().add(hash)
-        };
+        let mut entry = *head(buf_ref, buf_ref.is_some(), abbreviation, hash);
         while !entry.is_null() {
             if (*entry).simplified == 0 && mode_bits & (*entry).mode != 0 {
                 let alternate = if (*entry).alternate.is_null() {
