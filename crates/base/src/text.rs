@@ -36,17 +36,24 @@ fn scan_offset<const KIND: u8, const SEEK: bool>(bytes: &[u8]) -> usize {
     i
 }
 
-fn scan_cstr<const KIND: u8, const SEEK: bool>(s: &core::ffi::CStr) -> usize {
-    scan_offset::<KIND, SEEK>(s.to_bytes())
+unsafe fn scan<const KIND: u8, const SEEK: bool>(mut p: *const u8) -> *mut u8 {
+    // SAFETY: terminated input; seeking stops at NUL.
+    unsafe {
+        loop {
+            let c = *p;
+            if (SEEK && c == 0) || matches::<KIND>(c) == SEEK {
+                break;
+            }
+            p = p.add(1);
+        }
+        p.cast_mut()
+    }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<0, false>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<0, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
@@ -65,69 +72,48 @@ pub unsafe fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
 /// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skipdigits(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<1, false>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<1, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skipbin(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<2, false>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<2, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiphex(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<3, false>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<3, false>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiptodigit(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<1, true>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<1, true>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiptobin(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<2, true>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<2, true>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
 pub unsafe fn entry_skiptohex(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<3, true>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<3, true>(p) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
-    unsafe {
-        p.add(scan_cstr::<0, true>(core::ffi::CStr::from_ptr(p.cast())))
-            .cast_mut()
-    }
+    unsafe { scan::<0, true>(p) }
 }
 
 pub use entry_skipbin as reovim_text_skipbin;
@@ -179,12 +165,7 @@ pub unsafe fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe fn reovim_text_blank(p: *const u8) -> bool {
     // SAFETY: caller supplies a readable NUL-terminated string.
-    unsafe {
-        matches!(
-            *p.add(scan_cstr::<0, false>(core::ffi::CStr::from_ptr(p.cast()))),
-            0 | b'\r' | b'\n'
-        )
-    }
+    unsafe { matches!(*scan::<0, false>(p), 0 | b'\r' | b'\n') }
 }
 #[inline(always)]
 fn hex(c: i32) -> i32 {
