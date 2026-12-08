@@ -1,10 +1,17 @@
 //! Script debugger state and backtrace control retain Native message ordering.
+//!
+//! Breakpoint and profiling tables are owned Safe Rust `Vec<BreakpointEntry>` collections with
+//! RAII `Drop` guards for compiled regex programs, cached expression values, and C-allocated
+//! strings. `unsafe` is isolated strictly to the outermost FFI boundary.
 #![allow(dead_code)]
 use super::*;
-use crate::garray::GArray;
+use core::ffi::CStr;
+use retired::DebugMsg;
+use std::ffi::CString;
 use userfunc::ExCommand;
 pub mod retired;
 
+/// ABI layout sentinel for legacy `struct debuggy` (verified by `evaluator_final_layout.json`).
 #[repr(C)]
 pub struct Entry {
     number: i32,
@@ -17,63 +24,124 @@ pub struct Entry {
     level: i32,
 }
 
-/// Safe Rust read-only slice facade over a `GArray` of debugger/profile `Entry` records.
-#[derive(Clone, Copy)]
-struct BreakpointList<'a>(&'a GArray);
+/// Breakpoint/profile target kind (replaces C magic integers `1`/`2`/`3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BreakKind {
+    Func,
+    File,
+    Expr,
+}
 
-impl<'a> BreakpointList<'a> {
-    #[inline]
-    const fn from_ref(array: &'a GArray) -> Self {
-        Self(array)
-    }
-
-    #[inline]
-    fn entries(&self) -> &'a [Entry] {
-        if self.0.data.is_null() || self.0.len <= 0 {
-            &[]
-        } else {
-            // SAFETY: `self.0.data` holds `self.0.len` initialized `Entry` records.
-            unsafe { core::slice::from_raw_parts(self.0.data.cast::<Entry>(), self.0.len as usize) }
+impl BreakKind {
+    pub(super) const fn label_cstr(self) -> &'static CStr {
+        match self {
+            Self::Func => c"func",
+            Self::File => c"file",
+            Self::Expr => c"expr",
         }
     }
+}
 
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.entries().is_empty()
+/// Which thread-local table an operation targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BreakTable {
+    Breakpoints,
+    Profiling,
+}
+
+/// RAII owner of a `vim_regcomp`-allocated regex program; frees via `vim_regfree` on drop.
+pub(super) struct OwnedRegProg(*mut u8);
+
+impl OwnedRegProg {
+    pub(super) fn from_raw(ptr: *mut u8) -> Option<Self> {
+        (!ptr.is_null()).then_some(Self(ptr))
     }
 
-    #[inline]
-    fn has_expression(&self) -> bool {
-        self.entries().iter().any(|entry| entry.kind == 3)
+    fn as_ptr_mut(&mut self) -> *mut *mut u8 {
+        &raw mut self.0
     }
+}
 
-    #[inline]
-    fn find_by_number(&self, number: i32) -> Option<usize> {
-        self.entries()
-            .iter()
-            .position(|entry| entry.number == number)
-    }
-
-    #[inline]
-    fn find_matching(
-        &self,
-        kind: i32,
-        line: i32,
-        name_eq: impl Fn(&Entry) -> bool,
-    ) -> Option<usize> {
-        let mut found = None;
-        let mut best = 0;
-        for (index, item) in self.entries().iter().enumerate() {
-            if item.kind == kind
-                && name_eq(item)
-                && (line == item.line || (line == 0 && (best == 0 || item.line < best)))
-            {
-                found = Some(index);
-                best = item.line;
-            }
+impl Drop for OwnedRegProg {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by `vim_regcomp` and is uniquely owned by `self`.
+            unsafe { retired::vim_regfree(self.0.cast()) };
+            self.0 = ptr::null_mut();
         }
-        found
     }
+}
+
+/// RAII owner of a heap-allocated Vimscript `Value`; frees via `reovim_tv_free` on drop.
+pub(super) struct OwnedTv(*mut Value);
+
+impl OwnedTv {
+    fn from_raw(ptr: *mut Value) -> Option<Self> {
+        (!ptr.is_null()).then_some(Self(ptr))
+    }
+
+    fn as_ptr(&self) -> *mut Value {
+        self.0
+    }
+}
+
+impl Drop for OwnedTv {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by `reovim_eval_expr_ext` and is uniquely owned by `self`.
+            unsafe { crate::value::reovim_tv_free(self.0) };
+            self.0 = ptr::null_mut();
+        }
+    }
+}
+
+/// RAII owner of an `xmalloc`-allocated NUL-terminated C string; frees via `xfree` on drop.
+pub(super) struct OwnedCStr(*mut u8);
+
+impl OwnedCStr {
+    pub(super) fn from_raw(ptr: *mut u8) -> Option<Self> {
+        (!ptr.is_null()).then_some(Self(ptr))
+    }
+
+    pub(super) fn as_ptr(&self) -> *const u8 {
+        self.0.cast_const()
+    }
+
+    pub(super) fn as_cstr(&self) -> &CStr {
+        // SAFETY: `self.0` is a non-null, NUL-terminated C string owned by `self`.
+        unsafe { CStr::from_ptr(self.0.cast()) }
+    }
+
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        self.as_cstr().to_bytes()
+    }
+}
+
+impl Drop for OwnedCStr {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by `xmalloc` and is uniquely owned by `self`.
+            unsafe { crate::allocation::xfree(self.0.cast()) };
+            self.0 = ptr::null_mut();
+        }
+    }
+}
+
+/// Pure Safe Rust metadata identifying a breakpoint or profiling rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BreakKey {
+    pub(super) number: i32,
+    pub(super) kind: BreakKind,
+    pub(super) name: CString,
+    pub(super) line: i32,
+}
+
+/// Owned breakpoint or profiling rule stored in `BREAKPOINTS` / `PROFILING`.
+pub(super) struct BreakpointEntry {
+    pub(super) key: BreakKey,
+    pub(super) program: Option<OwnedRegProg>,
+    pub(super) force: bool,
+    pub(super) value: Option<OwnedTv>,
 }
 
 // {K_SPECIAL, KS_EXTRA, KE_SNR}
@@ -82,51 +150,63 @@ const SNR: [u8; 3] = [128, 253, 82];
 const CMD_PROFILE: i32 = 332;
 const CMD_PROFDEL: i32 = 333;
 const CMD_BREAKDEL: i32 = 36;
-// RE_MAGIC + RE_STRING
-const REGEX_FLAGS: i32 = 3;
 // MODE_NORMAL, UPD_NOT_VALID, DOCMD_VERBOSE | DOCMD_EXCRESET
 const MODE_NORMAL: i32 = 1;
 const UPD_NOT_VALID: i32 = 40;
 const DOCMD_FLAGS: i32 = 17;
 
-/// Pure Safe Rust lookup for the `".."` backtrace frame separator.
-#[inline]
-pub fn find_backtrace_separator(bytes: &[u8]) -> Option<usize> {
-    bytes.windows(2).position(|w| w == b"..")
-}
-
-/// Pure Safe Rust count of non-overlapping `".."` separators in a debugger stack name.
+/// Pure Safe Rust count of `".."` frame separators in a Vimscript stack name.
 #[inline]
 pub fn count_backtrace_frames(mut bytes: &[u8]) -> i32 {
     let mut count: i32 = 0;
-    while let Some(pos) = find_backtrace_separator(bytes) {
+    while let Some(pos) = bytes.windows(2).position(|w| w == b"..") {
         count = count.wrapping_add(1);
         bytes = &bytes[pos + 2..];
     }
     count
 }
 
-/// # Safety
-/// Backtrace pointers and stack-name ownership follow the Native debugger contract.
-pub(crate) unsafe fn reovim_debug_check_backtrace() {
-    // SAFETY: Debugger stack name is NUL-terminated and owned until `xfree`.
-    unsafe {
-        if reovim_base::editor_globals::debug_backtrace_level() < 0 {
-            reovim_base::editor_globals::set_debug_backtrace_level(0);
-            retired::reovim_debugger_native_message(0, 0, ptr::null(), ptr::null());
-        } else {
-            let name = retired::reovim_debugger_native_stack_name();
-            let maximum = if name.is_null() {
-                0
-            } else {
-                count_backtrace_frames(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
-            };
-            if reovim_base::editor_globals::debug_backtrace_level() > maximum {
-                reovim_base::editor_globals::set_debug_backtrace_level(maximum);
-                retired::reovim_debugger_native_message(1, maximum, ptr::null(), ptr::null());
+/// Pure Safe Rust splitter for a Vimscript stack name on `".."` frame separators.
+pub fn split_backtrace_frames(mut bytes: &[u8]) -> Vec<&[u8]> {
+    let mut frames = Vec::new();
+    loop {
+        match bytes.windows(2).position(|w| w == b"..") {
+            Some(pos) => {
+                frames.push(&bytes[..pos]);
+                bytes = &bytes[pos + 2..];
             }
-            crate::allocation::xfree(name.cast());
+            None => {
+                frames.push(bytes);
+                return frames;
+            }
         }
+    }
+}
+
+/// # Safety
+/// Text is NULL or NUL-terminated.
+pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
+    if text.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
+    let bytes = unsafe { CStr::from_ptr(text.cast()) }.to_bytes();
+    count_backtrace_frames(bytes)
+}
+
+fn check_backtrace_level() {
+    if reovim_base::editor_globals::debug_backtrace_level() < 0 {
+        reovim_base::editor_globals::set_debug_backtrace_level(0);
+        retired::emit_message(DebugMsg::FrameIsZero);
+        return;
+    }
+    let stack_name = retired::stack_name();
+    let maximum = stack_name
+        .as_ref()
+        .map_or(0, |s| count_backtrace_frames(s.as_bytes()));
+    if reovim_base::editor_globals::debug_backtrace_level() > maximum {
+        reovim_base::editor_globals::set_debug_backtrace_level(maximum);
+        retired::emit_message(DebugMsg::FrameAtHighest(maximum));
     }
 }
 
@@ -141,113 +221,93 @@ pub fn next_backtrace_level(current: i32, arg: &[u8]) -> i32 {
     }
 }
 
-/// # Safety
-/// Argument and debugger state are live Native storage.
-pub(crate) unsafe fn reovim_debug_set_backtrace(arg: *const u8) {
-    // SAFETY: `arg` is a valid NUL-terminated debugger argument and backtrace state is live.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        reovim_base::editor_globals::set_debug_backtrace_level(next_backtrace_level(
-            reovim_base::editor_globals::debug_backtrace_level(),
-            bytes,
-        ));
-        reovim_debug_check_backtrace();
-    }
+fn set_backtrace_level(arg: &[u8]) {
+    reovim_base::editor_globals::set_debug_backtrace_level(next_backtrace_level(
+        reovim_base::editor_globals::debug_backtrace_level(),
+        arg,
+    ));
+    check_backtrace_level();
 }
 
-/// # Safety
-/// Stack-name allocation is mutable and freed after frame formatting.
-pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
-    unsafe {
-        let name = retired::reovim_debugger_native_stack_name();
-        let maximum = if name.is_null() {
-            0
-        } else {
-            count_backtrace_frames(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
-        };
-        if !name.is_null() {
-            let mut index: i32 = 0;
-            let mut current = name;
-            loop {
-                if *retired::got_int() {
-                    break;
-                }
-                let tail_bytes = core::ffi::CStr::from_ptr(current.cast()).to_bytes();
-                let next = find_backtrace_separator(tail_bytes)
-                    .map_or(ptr::null_mut(), |off| current.add(off));
-                if !next.is_null() {
-                    *next = 0;
-                }
-                retired::reovim_debugger_native_message(
-                    if index
-                        == maximum
-                            .wrapping_sub(reovim_base::editor_globals::debug_backtrace_level())
-                    {
-                        2
-                    } else {
-                        3
-                    },
-                    maximum.wrapping_sub(index),
-                    current,
-                    ptr::null(),
-                );
-                index = index.wrapping_add(1);
-                if next.is_null() {
-                    break;
-                }
-                *next = b'.';
-                current = next.add(2);
+fn show_backtrace(command: &CStr) {
+    if let Some(stack_name) = retired::stack_name() {
+        let frames = split_backtrace_frames(stack_name.as_bytes());
+        let maximum = (frames.len().saturating_sub(1)) as i32;
+        let active_idx = maximum.wrapping_sub(reovim_base::editor_globals::debug_backtrace_level());
+        for (idx, frame) in frames.into_iter().enumerate() {
+            if retired::got_int_get() {
+                break;
             }
-            crate::allocation::xfree(name.cast());
+            let Ok(cframe) = CString::new(frame) else {
+                continue;
+            };
+            let index = idx as i32;
+            let level = maximum.wrapping_sub(index);
+            let msg = if index == active_idx {
+                DebugMsg::ActiveFrame {
+                    level,
+                    text: &cframe,
+                }
+            } else {
+                DebugMsg::InactiveFrame {
+                    level,
+                    text: &cframe,
+                }
+            };
+            retired::emit_message(msg);
         }
-        let line = retired::reovim_debugger_native_source_line();
-        retired::reovim_debugger_native_message(
-            if line != 0 { 4 } else { 5 },
-            line,
-            command,
-            ptr::null(),
-        );
+    }
+    emit_source_message(command);
+}
+
+fn emit_source_message(command: &CStr) {
+    let line = retired::source_line();
+    if line != 0 {
+        retired::emit_message(DebugMsg::SourceLine { line, cmd: command });
+    } else {
+        retired::emit_message(DebugMsg::SourceCmd { cmd: command });
     }
 }
 
 /// # Safety
 /// Ex command storage and execution retain the Native nesting state.
 pub(crate) unsafe fn reovim_debug_command(command: *mut ExCommand) {
-    unsafe {
-        let saved = reovim_base::editor_globals::debug_break_level();
-        reovim_base::editor_globals::set_debug_break_level(9999);
-        retired::do_cmdline_cmd((*command).arg.cast());
-        reovim_base::editor_globals::set_debug_break_level(saved);
-    }
+    let saved = reovim_base::editor_globals::debug_break_level();
+    reovim_base::editor_globals::set_debug_break_level(9999);
+    // SAFETY: `command` is a live `ExCommand` with a valid NUL-terminated `arg` pointer.
+    unsafe { retired::do_cmdline_cmd((*command).arg.cast()) };
+    reovim_base::editor_globals::set_debug_break_level(saved);
 }
 
 /// # Safety
 /// Ex address fields match Native exarg_T.
 pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
-    unsafe {
-        retired::debug_greedy_set((*command).address_count == 0 || (*command).lastline != 0);
-    }
+    // SAFETY: `command` is a live `ExCommand` pointer.
+    let greedy = unsafe { (*command).address_count == 0 || (*command).lastline != 0 };
+    retired::debug_greedy_set(greedy);
 }
 
-/// # Safety
-/// The breakpoint array contains live Native entries.
-pub(crate) unsafe fn reovim_debug_update_expression() {
-    // SAFETY: `dbg_breakp` is a live `GArray` of `Entry` on the editor main thread.
-    unsafe {
-        let list = BreakpointList::from_ref(&*retired::dbg_breakp.get().cast_const());
-        retired::has_expr_breakpoint_set(list.has_expression());
-    }
+fn update_expr_breakpoint_flag() {
+    let has_expr = retired::with_table(BreakTable::Breakpoints, |entries| {
+        entries.iter().any(|e| e.key.kind == BreakKind::Expr)
+    });
+    retired::has_expr_breakpoint_set(has_expr);
 }
 
-/// # Safety
-/// Expression evaluation can reenter, and Native message suppression is restored after return.
-pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
-    unsafe {
-        reovim_base::editor_globals::add_emsg_off(1);
-        let result = parser::reovim_eval_expr_ext((*entry).name, ptr::null_mut(), false);
-        reovim_base::editor_globals::add_emsg_off(-1);
-        result
-    }
+fn eval_debug_expr(expr: &CStr) -> Option<OwnedTv> {
+    reovim_base::editor_globals::add_emsg_off(1);
+    // SAFETY: `expr` is a valid NUL-terminated Vimscript expression evaluated on the main thread.
+    let raw = unsafe {
+        parser::reovim_eval_expr_ext(expr.as_ptr().cast_mut().cast(), ptr::null_mut(), false)
+    };
+    reovim_base::editor_globals::add_emsg_off(-1);
+    OwnedTv::from_raw(raw)
+}
+
+fn tv_to_owned_cstr(tv: Option<&OwnedTv>) -> Option<OwnedCStr> {
+    let ptr = tv.map_or(ptr::null_mut(), OwnedTv::as_ptr);
+    // SAFETY: `ptr` is null or a live `Value*`; `reovim_typval_tostring` returns an `xmalloc` string or null.
+    OwnedCStr::from_raw(unsafe { parser::reovim_typval_tostring(ptr, true) })
 }
 
 /// # Safety
@@ -260,24 +320,23 @@ pub(crate) unsafe fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
 /// # Safety
 /// Ex command fields and breakpoint state match Native storage, including reentrant debug entry.
 pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
+    retired::debug_skipped_set(false);
+    let name = retired::debug_breakpoint_name_get();
+    // SAFETY: `command` is a live `ExCommand*`; `name` (if non-null) is a valid NUL-terminated C string.
     unsafe {
-        retired::debug_skipped_set(false);
-        let name = retired::debug_breakpoint_name_get();
         if !name.is_null() {
             if (*command).skip == 0 {
-                let snr = core::ffi::CStr::from_ptr(name.cast())
-                    .to_bytes()
-                    .starts_with(&SNR);
-                retired::reovim_debugger_native_message(
-                    6,
-                    retired::debug_breakpoint_lnum_get(),
-                    if snr {
-                        c"<SNR>".as_ptr().cast()
-                    } else {
-                        c"".as_ptr().cast()
-                    },
-                    name.add(if snr { 3 } else { 0 }),
-                );
+                let cstr = CStr::from_ptr(name.cast());
+                let (prefix, suffix) = if cstr.to_bytes().starts_with(&SNR) {
+                    (c"<SNR>", CStr::from_ptr(name.add(3).cast()))
+                } else {
+                    (c"", cstr)
+                };
+                retired::emit_message(DebugMsg::BreakpointHit {
+                    line: retired::debug_breakpoint_lnum_get(),
+                    prefix,
+                    name: suffix,
+                });
                 retired::debug_breakpoint_name_set(ptr::null_mut());
                 reovim_debug_loop((*command).command);
             } else {
@@ -285,7 +344,7 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
                 retired::debug_skipped_name_set(name);
                 retired::debug_breakpoint_name_set(ptr::null_mut());
             }
-        } else if (reovim_base::editor_globals::ex_nesting_level())
+        } else if reovim_base::editor_globals::ex_nesting_level()
             <= reovim_base::editor_globals::debug_break_level()
         {
             if (*command).skip == 0 {
@@ -301,502 +360,628 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
 /// # Safety
 /// The caller supplies a skipped Native command; interrupt state is restored in original order.
 pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool {
+    if !retired::debug_skipped_get() {
+        return false;
+    }
+    // SAFETY: `got_int` and `command` are live main-thread pointers.
     unsafe {
-        if !retired::debug_skipped_get() {
-            return false;
-        }
         let interrupted = *retired::got_int();
-        (*retired::got_int()) = false;
+        *retired::got_int() = false;
         retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
         (*command).skip = 0;
         reovim_debug_check_breakpoint(command);
         (*command).skip = 1;
-        (*retired::got_int()) |= interrupted;
-        true
+        *retired::got_int() |= interrupted;
     }
+    true
 }
 
-unsafe fn replace_value_text(slot: *mut *mut u8, value: *mut Value) {
-    unsafe {
-        crate::allocation::xfree((*slot).cast());
-        *slot = parser::reovim_typval_tostring(value, true);
-    }
-}
-
-/// Pure Safe Rust expansion of a leading Vim `<SNR>` byte prefix (`[128, 253, 82]`)
-/// into the printable ASCII `"<SNR>"` prefix for breakpoint pattern matching.
-#[inline]
-pub fn expand_snr_prefix_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    if bytes.first() != Some(&SNR[0]) {
+/// Pure Safe Rust `<SNR>` expansion for function names starting with `[128, 253, 82]`.
+pub fn format_snr_name(raw: &[u8]) -> Option<CString> {
+    if !raw.starts_with(&SNR) {
         return None;
     }
-    let tail = bytes.get(3..).unwrap_or(&[]);
-    let mut out = Vec::with_capacity(5 + tail.len());
-    out.extend_from_slice(b"<SNR>");
-    out.extend_from_slice(tail);
-    Some(out)
+    let mut expanded = Vec::with_capacity(5 + raw.len() - 3);
+    expanded.extend_from_slice(b"<SNR>");
+    expanded.extend_from_slice(&raw[3..]);
+    CString::new(expanded).ok()
 }
 
-/// # Safety
-/// Native breakpoint records, pattern engines and expression values retain original ownership.
-pub(crate) unsafe fn reovim_debug_find(
+fn find_entry_mut(
+    entries: &mut [BreakpointEntry],
+    hint_idx: usize,
+    number: i32,
+) -> Option<&mut BreakpointEntry> {
+    if entries
+        .get(hint_idx)
+        .is_some_and(|e| e.key.number == number)
+    {
+        return entries.get_mut(hint_idx);
+    }
+    entries.iter_mut().find(|e| e.key.number == number)
+}
+
+fn find_in_table(
     file: bool,
     filename: *mut u8,
     after: i32,
-    array: *mut GArray,
+    table: BreakTable,
     force: *mut bool,
 ) -> i32 {
-    // SAFETY: `filename`, `array`, and optional `force` obey Native debugger ABI contracts.
-    unsafe {
-        if (*array).len == 0 {
-            return 0;
+    if retired::with_table(table, <[BreakpointEntry]>::is_empty) {
+        return 0;
+    }
+    let is_prof = table == BreakTable::Profiling;
+    let expanded_snr = if !file && !filename.is_null() {
+        // SAFETY: `filename` is a valid NUL-terminated C string from the caller.
+        let bytes = unsafe { CStr::from_ptr(filename.cast()) }.to_bytes();
+        format_snr_name(bytes)
+    } else {
+        None
+    };
+    let match_name_ptr: *mut u8 = expanded_snr
+        .as_ref()
+        .map_or(filename, |s| s.as_ptr().cast_mut().cast());
+
+    let mut best_line = 0i32;
+    let mut index = 0usize;
+    loop {
+        // Inspect entry metadata under a brief borrow; release before any reentrant eval.
+        enum Step {
+            Done,
+            Skip,
+            MatchRegex,
+            EvalExpr { number: i32, expr: CString },
         }
-        let mut line = 0;
-        let mut expanded_buf = if !file {
-            expand_snr_prefix_bytes(core::ffi::CStr::from_ptr(filename.cast()).to_bytes()).map(
-                |mut v| {
-                    v.push(0);
-                    v
-                },
-            )
-        } else {
-            None
-        };
-        let name = expanded_buf.as_mut().map_or(filename, Vec::as_mut_ptr);
-        let mut index: i32 = 0;
-        while index < (*array).len {
-            let entry = (*array).data.cast::<Entry>().add(index as usize);
-            if ((*entry).kind == 2) == file
-                && (*entry).kind != 3
-                && (array == retired::prof_ga_ptr()
-                    || ((*entry).line > after && (line == 0 || (*entry).line < line)))
+        let step = retired::with_table(table, |entries| {
+            let Some(entry) = entries.get(index) else {
+                return Step::Done;
+            };
+            if entry.key.kind == BreakKind::Expr {
+                Step::EvalExpr {
+                    number: entry.key.number,
+                    expr: entry.key.name.clone(),
+                }
+            } else if (entry.key.kind == BreakKind::File) == file
+                && (is_prof
+                    || (entry.key.line > after && (best_line == 0 || entry.key.line < best_line)))
             {
-                let interrupted = *retired::got_int();
-                (*retired::got_int()) = false;
-                if retired::vim_regexec_prog(
-                    ptr::addr_of_mut!((*entry).program).cast(),
-                    false,
-                    name,
-                    0,
-                ) {
-                    line = (*entry).line;
-                    if !force.is_null() {
-                        *force = (*entry).force != 0;
-                    }
-                }
-                (*retired::got_int()) |= interrupted;
-            } else if (*entry).kind == 3 {
-                let mut changed = false;
-                let current = reovim_debug_eval(entry);
-                if !current.is_null() {
-                    if (*entry).value.is_null() {
-                        replace_value_text(retired::debug_oldval_ptr(), ptr::null_mut());
-                        (*entry).value = current;
-                        replace_value_text(retired::debug_newval_ptr(), (*entry).value);
-                        changed = true;
-                    } else {
-                        if reovim_typval_compare(current, (*entry).value, 9, false) == 1
-                            && (*current).data.number == 0
-                        {
-                            changed = true;
-                            replace_value_text(retired::debug_oldval_ptr(), (*entry).value);
-                            // Comparison consumes current's payload; evaluate again for the saved value.
-                            let replacement = reovim_debug_eval(entry);
-                            replace_value_text(retired::debug_newval_ptr(), replacement);
-                            crate::value::reovim_tv_free((*entry).value);
-                            (*entry).value = replacement;
+                Step::MatchRegex
+            } else {
+                Step::Skip
+            }
+        });
+
+        match step {
+            Step::Done => break,
+            Step::Skip => {}
+            Step::MatchRegex => {
+                retired::with_table_mut(table, |entries| {
+                    let Some(entry) = entries.get_mut(index) else {
+                        return;
+                    };
+                    let Some(prog) = entry.program.as_mut() else {
+                        return;
+                    };
+                    // SAFETY: `prog` is a live `vim_regcomp` program; `match_name_ptr` is NUL-terminated;
+                    // `force` (if non-null) is a valid writable `bool*`.
+                    unsafe {
+                        let interrupted = *retired::got_int();
+                        *retired::got_int() = false;
+                        let matched = retired::vim_regexec_prog(
+                            prog.as_ptr_mut().cast(),
+                            false,
+                            match_name_ptr,
+                            0,
+                        );
+                        *retired::got_int() |= interrupted;
+                        if matched {
+                            best_line = entry.key.line;
+                            if !force.is_null() {
+                                *force = entry.force;
+                            }
                         }
-                        crate::value::reovim_tv_free(current);
                     }
-                } else if !(*entry).value.is_null() {
-                    replace_value_text(retired::debug_oldval_ptr(), (*entry).value);
-                    replace_value_text(retired::debug_newval_ptr(), ptr::null_mut());
-                    crate::value::reovim_tv_free((*entry).value);
-                    (*entry).value = ptr::null_mut();
-                    changed = true;
+                });
+            }
+            Step::EvalExpr { number, expr } => {
+                let current = eval_debug_expr(&expr);
+                enum EvalOutcome {
+                    Unchanged,
+                    Changed,
+                    NeedsReeval,
                 }
+                let outcome = retired::with_table_mut(table, |entries| {
+                    let Some(entry) = find_entry_mut(entries, index, number) else {
+                        return EvalOutcome::Unchanged;
+                    };
+                    match (current, entry.value.as_ref()) {
+                        (Some(curr), None) => {
+                            retired::set_debug_oldval(tv_to_owned_cstr(None));
+                            retired::set_debug_newval(tv_to_owned_cstr(Some(&curr)));
+                            entry.value = Some(curr);
+                            EvalOutcome::Changed
+                        }
+                        (Some(curr), Some(prev)) => {
+                            // SAFETY: Both `curr` and `prev` are live owned `Value*`s.
+                            let differs = unsafe {
+                                reovim_typval_compare(curr.as_ptr(), prev.as_ptr(), 9, false) == 1
+                                    && (*curr.as_ptr()).data.number == 0
+                            };
+                            if differs {
+                                retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
+                                EvalOutcome::NeedsReeval
+                            } else {
+                                EvalOutcome::Unchanged
+                            }
+                        }
+                        (None, Some(prev)) => {
+                            retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
+                            retired::set_debug_newval(tv_to_owned_cstr(None));
+                            entry.value = None;
+                            EvalOutcome::Changed
+                        }
+                        (None, None) => EvalOutcome::Unchanged,
+                    }
+                });
+
+                let changed = match outcome {
+                    EvalOutcome::Unchanged => false,
+                    EvalOutcome::Changed => true,
+                    EvalOutcome::NeedsReeval => {
+                        // Comparison consumed `curr`'s payload; re-evaluate outside table borrow.
+                        let replacement = eval_debug_expr(&expr);
+                        retired::set_debug_newval(tv_to_owned_cstr(replacement.as_ref()));
+                        retired::with_table_mut(table, |entries| {
+                            if let Some(entry) = find_entry_mut(entries, index, number) {
+                                entry.value = replacement;
+                            }
+                        });
+                        true
+                    }
+                };
                 if changed {
-                    line = if after > 0 { after } else { 1 };
+                    best_line = if after > 0 { after } else { 1 };
                     break;
                 }
             }
-            index = index.wrapping_add(1);
         }
-        line
+        index += 1;
     }
+    best_line
 }
 
 /// # Safety
-/// Function/file name and Native breakpoint array are live.
+/// Function/file name is a valid NUL-terminated C string.
 pub(crate) unsafe fn reovim_debug_find_breakpoint(
     file: bool,
     filename: *mut u8,
     after: i32,
 ) -> i32 {
-    unsafe {
-        reovim_debug_find(
-            file,
-            filename,
-            after,
-            retired::dbg_breakp.get(),
-            ptr::null_mut(),
-        )
-    }
+    find_in_table(
+        file,
+        filename,
+        after,
+        BreakTable::Breakpoints,
+        ptr::null_mut(),
+    )
 }
 
 /// # Safety
-/// Function/file name and Native profiling array are live.
+/// Function/file name is a valid NUL-terminated C string and `force` is null or writable.
 pub(crate) unsafe fn reovim_debug_has_profiling(
     file: bool,
     filename: *mut u8,
     force: *mut bool,
 ) -> bool {
-    unsafe { reovim_debug_find(file, filename, 0, retired::prof_ga_ptr(), force) != 0 }
-}
-
-use crate::allocation::reovim_xstrdup as duplicate;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DebugBreakpointKind {
-    Func,
-    File,
-    Here,
-    Expr,
-}
-
-impl DebugBreakpointKind {
-    #[inline]
-    const fn raw_kind(self) -> i32 {
-        match self {
-            Self::Func => 1,
-            Self::File | Self::Here => 2,
-            Self::Expr => 3,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ParsedDebugSpec<'a> {
-    pub kind: DebugBreakpointKind,
-    pub line: i32,
-    pub target: &'a [u8],
+    find_in_table(file, filename, 0, BreakTable::Profiling, force) != 0
 }
 
 #[inline]
-fn skip_ascii_spaces_tabs(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|b| !matches!(b, b' ' | b'\t'))
-        .unwrap_or(bytes.len());
-    &bytes[start..]
+fn skip_ascii_white(mut bytes: &[u8]) -> &[u8] {
+    while let Some(&b) = bytes.first() {
+        if b == b' ' || b == b'\t' {
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    bytes
 }
 
-/// Pure Safe Rust parser for `:breakadd` / `:breakdel` / `:profile` argument specs.
-pub fn parse_debug_spec_bytes(arg: &[u8], is_profile: bool) -> Option<ParsedDebugSpec<'_>> {
+/// Pure Safe Rust parsed breakpoint specification before host path/cursor resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParsedBreakSpec<'a> {
+    Func { line: i32, name: &'a [u8] },
+    File { line: i32, pattern: &'a [u8] },
+    Here,
+    Expr { expr: &'a [u8] },
+}
+
+/// Pure Safe Rust parser for `:breakadd` / `:breakdel` / `:profile` / `:profdel` arguments.
+pub fn parse_break_spec(arg: &[u8], allow_here_expr: bool) -> Option<ParsedBreakSpec<'_>> {
+    enum RawKind {
+        Func,
+        File,
+        Here,
+        Expr,
+    }
     let kind = if arg.starts_with(b"func") {
-        DebugBreakpointKind::Func
+        RawKind::Func
     } else if arg.starts_with(b"file") {
-        DebugBreakpointKind::File
-    } else if !is_profile && arg.starts_with(b"here") {
-        DebugBreakpointKind::Here
-    } else if !is_profile && arg.starts_with(b"expr") {
-        DebugBreakpointKind::Expr
+        RawKind::File
+    } else if allow_here_expr && arg.starts_with(b"here") {
+        RawKind::Here
+    } else if allow_here_expr && arg.starts_with(b"expr") {
+        RawKind::Expr
     } else {
         return None;
     };
-    let mut rest = skip_ascii_spaces_tabs(&arg[4..]);
-    let line = if kind == DebugBreakpointKind::Here {
+
+    let mut rest = skip_ascii_white(&arg[4..]);
+    if matches!(kind, RawKind::Here) {
+        return rest.is_empty().then_some(ParsedBreakSpec::Here);
+    }
+
+    let line = if allow_here_expr && rest.first().is_some_and(u8::is_ascii_digit) {
+        let mut digits_end = 0usize;
+        while digits_end < rest.len() && rest[digits_end].is_ascii_digit() {
+            digits_end += 1;
+        }
+        let parsed = super::features::parse_c_atoi_bytes(&rest[..digits_end]);
+        rest = skip_ascii_white(&rest[digits_end..]);
+        parsed
+    } else {
         0
-    } else if !is_profile && rest.first().is_some_and(u8::is_ascii_digit) {
-        let (val, consumed, overflow) = reovim_base::text::parse_decimal_i64(rest)?;
-        if overflow {
+    };
+
+    if rest.is_empty() {
+        return None;
+    }
+
+    match kind {
+        RawKind::Func => {
+            if rest.windows(2).any(|w| w == b"()") {
+                return None;
+            }
+            let name = rest.strip_prefix(b"g:").unwrap_or(rest);
+            Some(ParsedBreakSpec::Func { line, name })
+        }
+        RawKind::File => Some(ParsedBreakSpec::File {
+            line,
+            pattern: rest,
+        }),
+        RawKind::Expr => Some(ParsedBreakSpec::Expr { expr: rest }),
+        RawKind::Here => unreachable!(),
+    }
+}
+
+struct ResolvedSpec {
+    kind: BreakKind,
+    name: CString,
+    line: i32,
+}
+
+fn resolve_break_spec(arg: &CStr, table: BreakTable) -> Option<ResolvedSpec> {
+    let bytes = arg.to_bytes();
+    let allow_here_expr = table == BreakTable::Breakpoints;
+
+    // Match C's `e_noname` ordering: `here` checks `curbuf->b_ffname` before trailing-arg validation.
+    if allow_here_expr && bytes.starts_with(b"here") {
+        let Some((name, line)) = retired::curbuf_fullname_and_line() else {
+            retired::emit_message(DebugMsg::NoName);
+            return None;
+        };
+        if !skip_ascii_white(&bytes[4..]).is_empty() {
+            retired::emit_message(DebugMsg::InvalidArg(arg));
             return None;
         }
-        let line = i32::try_from(val).ok()?;
-        rest = skip_ascii_spaces_tabs(&rest[consumed..]);
-        line
-    } else {
-        0
-    };
-    let is_here = kind == DebugBreakpointKind::Here;
-    if (!is_here && rest.is_empty())
-        || (is_here && !rest.is_empty())
-        || (kind == DebugBreakpointKind::Func && rest.windows(2).any(|w| w == b"()"))
-    {
+        return Some(ResolvedSpec {
+            kind: BreakKind::File,
+            name,
+            line,
+        });
+    }
+
+    let Some(parsed) = parse_break_spec(bytes, allow_here_expr) else {
+        retired::emit_message(DebugMsg::InvalidArg(arg));
         return None;
-    }
-    let target = if kind == DebugBreakpointKind::Func {
-        rest.strip_prefix(b"g:").unwrap_or(rest)
-    } else {
-        rest
     };
-    Some(ParsedDebugSpec { kind, line, target })
-}
 
-/// # Safety
-/// Grow-array storage and filename services preserve Native scratch and allocation ownership.
-pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32 {
-    // SAFETY: `arg` is NUL-terminated and `array` is a valid Native `GArray` of `Entry`.
-    unsafe {
-        let is_profile = array == retired::prof_ga_ptr();
-        crate::garray::reovim_ga_grow(array, 1);
-        let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
-        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        if !is_profile
-            && arg_bytes.starts_with(b"here")
-            && retired::reovim_debugger_native_file_name().is_null()
-        {
-            retired::reovim_debugger_native_message(8, 0, ptr::null(), ptr::null());
-            return 0;
+    match parsed {
+        ParsedBreakSpec::Func { line, name } => CString::new(name).ok().map(|name| ResolvedSpec {
+            kind: BreakKind::Func,
+            name,
+            line,
+        }),
+        ParsedBreakSpec::Expr { expr } => CString::new(expr).ok().map(|name| ResolvedSpec {
+            kind: BreakKind::Expr,
+            name,
+            line: 0,
+        }),
+        ParsedBreakSpec::File { line, pattern } => {
+            let pat_cstr = CString::new(pattern).ok()?;
+            let final_name = retired::expand_file_pattern(&pat_cstr)?;
+            Some(ResolvedSpec {
+                kind: BreakKind::File,
+                name: final_name,
+                line,
+            })
         }
-        let Some(spec) = parse_debug_spec_bytes(arg_bytes, is_profile) else {
-            retired::reovim_debugger_native_message(7, 0, arg, ptr::null());
-            return 0;
-        };
-        (*entry).kind = spec.kind.raw_kind();
-        (*entry).line = if spec.kind == DebugBreakpointKind::Here {
-            retired::reovim_debugger_native_cursor_line()
-        } else {
-            spec.line
-        };
-        let target_ptr = arg.add(spec.target.as_ptr().offset_from(arg_bytes.as_ptr()) as usize);
-        match spec.kind {
-            DebugBreakpointKind::Func => {
-                (*entry).name = duplicate(target_ptr);
-            }
-            DebugBreakpointKind::Here => {
-                (*entry).name = duplicate(retired::reovim_debugger_native_file_name());
-            }
-            DebugBreakpointKind::Expr => {
-                (*entry).name = duplicate(target_ptr);
-                (*entry).value = reovim_debug_eval(entry);
-            }
-            DebugBreakpointKind::File => {
-                let first = retired::expand_env_save(target_ptr);
-                if first.is_null() {
-                    return 0;
-                }
-                let expanded = retired::expand_env_save(first);
-                crate::allocation::xfree(first.cast());
-                if expanded.is_null() {
-                    return 0;
-                }
-                if *expanded != b'*' {
-                    (*entry).name = retired::fix_fname(expanded);
-                    crate::allocation::xfree(expanded.cast());
-                } else {
-                    (*entry).name = expanded;
-                }
-            }
-        }
-        i32::from(!(*entry).name.is_null())
+        ParsedBreakSpec::Here => unreachable!(),
     }
 }
 
 /// # Safety
-/// Ex command and Native debug arrays retain ownership through registration callbacks.
+/// Ex command and Native debug tables retain ownership through registration callbacks.
 pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
-    unsafe {
-        let array = if (*command).index == CMD_PROFILE {
-            retired::prof_ga_ptr()
-        } else {
-            retired::dbg_breakp.get()
-        };
-        if reovim_debug_parse((*command).arg, array) != 1 {
+    // SAFETY: `command` is a live `ExCommand*` with valid `index`, `arg`, and `force`.
+    let (cmd_index, arg, force) = unsafe {
+        (
+            (*command).index,
+            CStr::from_ptr((*command).arg.cast()),
+            (*command).force != 0,
+        )
+    };
+    let table = if cmd_index == CMD_PROFILE {
+        BreakTable::Profiling
+    } else {
+        BreakTable::Breakpoints
+    };
+    let Some(spec) = resolve_break_spec(arg, table) else {
+        return;
+    };
+
+    if spec.kind != BreakKind::Expr {
+        let Some(program) = retired::compile_file_pattern(&spec.name) else {
             return;
-        }
-        let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
-        (*entry).force = (*command).force;
-        if (*entry).kind != 3 {
-            let pattern = retired::reovim_debugger_native_pattern((*entry).name);
-            if !pattern.is_null() {
-                (*entry).program = retired::vim_regcomp(pattern, REGEX_FLAGS);
-                crate::allocation::xfree(pattern.cast());
-            }
-            if pattern.is_null() || (*entry).program.is_null() {
-                crate::allocation::xfree((*entry).name.cast());
-            } else {
-                if (*entry).line == 0 {
-                    (*entry).line = 1;
-                }
-                if (*command).index != CMD_PROFILE {
-                    (*entry).number = retired::next_breakp();
-                    reovim_base::editor_globals::inc_debug_tick();
-                }
-                (*array).len = (*array).len.wrapping_add(1);
-            }
-        } else {
-            (*array).len = (*array).len.wrapping_add(1);
-            (*entry).number = retired::next_breakp();
+        };
+        let line = if spec.line == 0 { 1 } else { spec.line };
+        let number = if cmd_index != CMD_PROFILE {
             reovim_base::editor_globals::inc_debug_tick();
-            if array == retired::dbg_breakp.get() {
-                retired::has_expr_breakpoint_set(true);
-            }
+            retired::next_breakp()
+        } else {
+            0
+        };
+        retired::with_table_mut(table, |entries| {
+            entries.push(BreakpointEntry {
+                key: BreakKey {
+                    number,
+                    kind: spec.kind,
+                    name: spec.name,
+                    line,
+                },
+                program: Some(program),
+                force,
+                value: None,
+            });
+        });
+    } else {
+        let initial_value = eval_debug_expr(&spec.name);
+        let number = retired::next_breakp();
+        reovim_base::editor_globals::inc_debug_tick();
+        retired::with_table_mut(table, |entries| {
+            entries.push(BreakpointEntry {
+                key: BreakKey {
+                    number,
+                    kind: BreakKind::Expr,
+                    name: spec.name,
+                    line: spec.line,
+                },
+                program: None,
+                force,
+                value: initial_value,
+            });
+        });
+        if table == BreakTable::Breakpoints {
+            retired::has_expr_breakpoint_set(true);
         }
     }
+}
+
+/// Pure Safe Rust target selector for `:breakdel` / `:profdel`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DeleteTarget<'a> {
+    Number(i32),
+    Spec {
+        kind: BreakKind,
+        name: &'a CStr,
+        line: i32,
+    },
+}
+
+/// Pure Safe Rust index lookup for deleting a single breakpoint/profile entry.
+pub(super) fn find_delete_index(keys: &[BreakKey], target: &DeleteTarget<'_>) -> Option<usize> {
+    match *target {
+        DeleteTarget::Number(number) => keys.iter().position(|e| e.number == number),
+        DeleteTarget::Spec { kind, name, line } => {
+            let mut found = None;
+            let mut best = 0i32;
+            for (idx, item) in keys.iter().enumerate() {
+                if item.kind == kind
+                    && item.name.as_c_str() == name
+                    && (line == item.line || (line == 0 && (best == 0 || item.line < best)))
+                {
+                    found = Some(idx);
+                    best = item.line;
+                }
+            }
+            found
+        }
+    }
+}
+
+fn find_delete_index_in_entries(
+    entries: &[BreakpointEntry],
+    target: &DeleteTarget<'_>,
+) -> Option<usize> {
+    let keys: Vec<BreakKey> = entries.iter().map(|e| e.key.clone()).collect();
+    find_delete_index(&keys, target)
 }
 
 /// # Safety
 /// Native breakpoint allocations and regex programs are released once per removed entry.
 pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
-    unsafe {
-        let array = if (*command).index == CMD_PROFDEL {
-            retired::prof_ga_ptr()
-        } else {
-            retired::dbg_breakp.get()
-        };
-        let mut remove: i32 = -1;
-        let mut all = false;
-        let arg = (*command).arg;
-        if (*arg).is_ascii_digit() {
-            let number = super::features::parse_c_atoi_bytes(
-                core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
-            );
-            if let Some(index) = BreakpointList::from_ref(&*array).find_by_number(number) {
-                remove = index as i32;
-            }
-        } else if *arg == b'*' {
-            remove = 0;
-            all = true;
-        } else {
-            if reovim_debug_parse(arg, array) == 0 {
-                return;
-            }
-            let wanted = &*(*array).data.cast::<Entry>().add((*array).len as usize);
-            let wanted_name = std::ffi::CStr::from_ptr(wanted.name.cast());
-            if let Some(index) =
-                BreakpointList::from_ref(&*array).find_matching(wanted.kind, wanted.line, |item| {
-                    std::ffi::CStr::from_ptr(item.name.cast()) == wanted_name
-                })
-            {
-                remove = index as i32;
-            }
-            crate::allocation::xfree(wanted.name.cast());
-        }
-        if remove < 0 {
-            retired::reovim_debugger_native_message(9, 0, arg, ptr::null());
-            return;
-        }
-        while (*array).len != 0 {
-            let entry = (*array).data.cast::<Entry>().add(remove as usize);
-            crate::allocation::xfree((*entry).name.cast());
-            if (*entry).kind == 3 && !(*entry).value.is_null() {
-                crate::value::reovim_tv_free((*entry).value);
-            }
-            retired::vim_regfree((*entry).program.cast());
-            (*array).len -= 1;
-            if remove < (*array).len {
-                ptr::copy(entry.add(1), entry, ((*array).len - remove) as usize);
-            }
-            if (*command).index == CMD_BREAKDEL {
+    // SAFETY: `command` is a live `ExCommand*` with valid `index` and NUL-terminated `arg`.
+    let (cmd_index, arg) = unsafe { ((*command).index, CStr::from_ptr((*command).arg.cast())) };
+    let arg_bytes = arg.to_bytes();
+    let table = if cmd_index == CMD_PROFDEL {
+        BreakTable::Profiling
+    } else {
+        BreakTable::Breakpoints
+    };
+
+    if arg_bytes.first() == Some(&b'*') {
+        let removed_count = retired::with_table_mut(table, |entries| {
+            let n = entries.len();
+            entries.clear();
+            n
+        });
+        if cmd_index == CMD_BREAKDEL {
+            for _ in 0..removed_count {
                 reovim_base::editor_globals::inc_debug_tick();
             }
-            if !all {
-                break;
-            }
         }
-        if (*array).len == 0 {
-            crate::garray::reovim_ga_clear(array);
+        if table == BreakTable::Breakpoints {
+            update_expr_breakpoint_flag();
         }
-        if array == retired::dbg_breakp.get() {
-            reovim_debug_update_expression();
+        return;
+    }
+
+    let remove_idx = if arg_bytes.first().is_some_and(u8::is_ascii_digit) {
+        let number = super::features::parse_c_atoi_bytes(arg_bytes);
+        retired::with_table(table, |entries| {
+            find_delete_index_in_entries(entries, &DeleteTarget::Number(number))
+        })
+    } else {
+        let Some(spec) = resolve_break_spec(arg, table) else {
+            return;
+        };
+        retired::with_table(table, |entries| {
+            find_delete_index_in_entries(
+                entries,
+                &DeleteTarget::Spec {
+                    kind: spec.kind,
+                    name: spec.name.as_c_str(),
+                    line: spec.line,
+                },
+            )
+        })
+    };
+
+    let Some(idx) = remove_idx else {
+        retired::emit_message(DebugMsg::NotFound(arg));
+        return;
+    };
+
+    retired::with_table_mut(table, |entries| {
+        if idx < entries.len() {
+            entries.remove(idx);
         }
+    });
+    if cmd_index == CMD_BREAKDEL {
+        reovim_base::editor_globals::inc_debug_tick();
+    }
+    if table == BreakTable::Breakpoints {
+        update_expr_breakpoint_flag();
     }
 }
 
 /// # Safety
 /// Breakpoint names and shared filename buffer remain valid through message callbacks.
 pub(crate) unsafe fn reovim_debug_list() {
-    // SAFETY: `dbg_breakp` is a live `GArray` of `Entry` on the editor main thread.
-    unsafe {
-        let list = BreakpointList::from_ref(&*retired::dbg_breakp.get().cast_const());
-        if list.is_empty() {
-            retired::reovim_debugger_native_message(10, 0, ptr::null(), ptr::null());
-            return;
-        }
-        for entry in list.entries() {
-            if entry.kind == 2 {
-                retired::reovim_debugger_native_home(entry.name);
+    let snapshot: Vec<BreakKey> = retired::with_table(BreakTable::Breakpoints, |entries| {
+        entries.iter().map(|e| e.key.clone()).collect()
+    });
+    if snapshot.is_empty() {
+        retired::emit_message(DebugMsg::NoBreakpoints);
+        return;
+    }
+    for key in snapshot {
+        retired::emit_list_entry(key.number, key.kind, &key.name, key.line);
+    }
+}
+
+/// Pure Safe Rust debugger prompt command classification (replaces raw pointer loop in `reovim_debug_loop`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DebugPromptAction {
+    Cont,
+    Next,
+    Step,
+    Finish,
+    Quit,
+    Interrupt,
+    Backtrace,
+    Frame(Option<Vec<u8>>),
+    Up,
+    Down,
+    ExecuteEx,
+}
+
+/// Parse a debugger prompt line, returning `(action, new_last_cmd)` with exact Vim abbreviation rules.
+pub fn parse_debug_prompt_cmd(line: &[u8], prev_cmd: i32) -> (DebugPromptAction, i32) {
+    let trimmed = skip_ascii_white(line);
+    let mut last_cmd = prev_cmd;
+    let mut frame_arg: Option<Vec<u8>> = None;
+
+    if let Some(&first) = trimmed.first() {
+        let (cmd, tail): (i32, &[u8]) = match first {
+            b'c' => (1, b"ont"),
+            b'n' => (2, b"ext"),
+            b's' => (3, b"tep"),
+            b'f' if trimmed.get(1) == Some(&b'r') => (8, b"rame"),
+            b'f' => (4, b"inish"),
+            b'q' => (5, b"uit"),
+            b'i' => (6, b"nterrupt"),
+            b'b' if trimmed.get(1) == Some(&b't') => (7, b"t"),
+            b'b' => (7, b"acktrace"),
+            b'w' => (7, b"here"),
+            b'u' => (9, b"p"),
+            b'd' => (10, b"own"),
+            _ => (0, b""),
+        };
+        last_cmd = cmd;
+        if cmd != 0 {
+            let mut pos = 1usize;
+            let mut ti = 0usize;
+            while pos < trimmed.len() && ti < tail.len() && trimmed[pos] == tail[ti] {
+                pos += 1;
+                ti += 1;
             }
-            let expression = entry.kind == 3;
-            retired::reovim_debugger_native_list_message(
-                expression,
-                entry.number,
-                if entry.kind == 1 {
-                    c"func".as_ptr().cast()
-                } else {
-                    c"file".as_ptr().cast()
-                },
-                if expression || entry.kind == 1 {
-                    entry.name
-                } else {
-                    (&raw const (*retired::NameBuff())).cast()
-                },
-                entry.line,
-            );
+            let next_byte = trimmed.get(pos).copied().unwrap_or(0);
+            if next_byte.is_ascii_alphabetic() && cmd != 8 {
+                last_cmd = 0;
+            } else if cmd == 8 {
+                let arg = skip_ascii_white(&trimmed[pos..]);
+                if !arg.is_empty() {
+                    frame_arg = Some(arg.to_vec());
+                }
+            }
         }
     }
-}
 
-unsafe fn source_message(command: *const u8) {
-    unsafe {
-        let line = retired::reovim_debugger_native_source_line();
-        retired::reovim_debugger_native_message(
-            if line != 0 { 4 } else { 5 },
-            line,
-            command,
-            ptr::null(),
-        );
-    }
-}
-
-/// Pure Safe Rust debugger prompt command parser (`reovim_debug_loop`).
-/// Returns `None` for empty/whitespace-only input (preserving `debug_last_command`),
-/// or `Some((cmd_code, rest_offset))` where `cmd_code == 0` means execute as Ex command.
-pub fn parse_debug_prompt_bytes(line: &[u8]) -> Option<(i32, usize)> {
-    let start = line
-        .iter()
-        .position(|b| !matches!(b, b' ' | b'\t'))
-        .unwrap_or(line.len());
-    if start >= line.len() {
-        return None;
-    }
-    let first = line[start];
-    let second = line.get(start + 1).copied().unwrap_or(0);
-    let (mut cmd, tail): (i32, &[u8]) = match first {
-        b'c' => (1, b"ont"),
-        b'n' => (2, b"ext"),
-        b's' => (3, b"tep"),
-        b'f' if second == b'r' => (8, b"rame"),
-        b'f' => (4, b"inish"),
-        b'q' => (5, b"uit"),
-        b'i' => (6, b"nterrupt"),
-        b'b' if second == b't' => (7, b"t"),
-        b'b' => (7, b"acktrace"),
-        b'w' => (7, b"here"),
-        b'u' => (9, b"p"),
-        b'd' => (10, b"own"),
-        _ => (0, b""),
+    let action = match last_cmd {
+        1 => DebugPromptAction::Cont,
+        2 => DebugPromptAction::Next,
+        3 => DebugPromptAction::Step,
+        4 => DebugPromptAction::Finish,
+        5 => DebugPromptAction::Quit,
+        6 => DebugPromptAction::Interrupt,
+        7 => DebugPromptAction::Backtrace,
+        8 => DebugPromptAction::Frame(frame_arg),
+        9 => DebugPromptAction::Up,
+        10 => DebugPromptAction::Down,
+        _ => DebugPromptAction::ExecuteEx,
     };
-    let mut pos = start;
-    if cmd != 0 {
-        pos += 1;
-        let mut index = 0;
-        while pos < line.len() && index < tail.len() && line[pos] == tail[index] {
-            pos += 1;
-            index += 1;
-        }
-        if line.get(pos).is_some_and(u8::is_ascii_alphabetic) && cmd != 8 {
-            cmd = 0;
-        }
-    }
-    Some((cmd, pos))
+    (action, last_cmd)
 }
 
 /// # Safety
 /// State pointers, prompt ownership and typeahead storage obey the Native debugger loop.
 pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
+    // SAFETY: Debugger loop runs on the main editor thread with live editor globals and `command`.
     unsafe {
+        let cmd_cstr = CStr::from_ptr(command.cast());
         let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let saved_state = *retired::State();
         let saved_error = *retired::did_emsg();
@@ -808,7 +993,6 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             core::mem::MaybeUninit::<crate::value::abi_types::SavedTypeahead>::uninit();
         let mut typeahead_saved = false;
         let mut saved_ignore = false;
-        let mut line: *mut u8 = ptr::null_mut();
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_add(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         (*retired::did_emsg()) = 0;
@@ -819,26 +1003,18 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::State()) = MODE_NORMAL;
         reovim_base::editor_globals::set_debug_mode(true);
         if reovim_base::editor_globals::debug_did_msg() == 0 {
-            retired::reovim_debugger_native_message(13, 0, ptr::null(), ptr::null());
+            retired::emit_message(DebugMsg::EnteringDebug);
         }
-        let oldval = retired::debug_oldval_ptr();
-        if !(*oldval).is_null() {
-            retired::reovim_debugger_native_message(14, 0, *oldval, ptr::null());
-            crate::allocation::xfree((*oldval).cast());
-            *oldval = ptr::null_mut();
+        if let Some(oldval) = retired::take_debug_oldval() {
+            retired::emit_message(DebugMsg::OldVal(oldval.as_cstr()));
         }
-        let newval = retired::debug_newval_ptr();
-        if !(*newval).is_null() {
-            retired::reovim_debugger_native_message(15, 0, *newval, ptr::null());
-            crate::allocation::xfree((*newval).cast());
-            *newval = ptr::null_mut();
+        if let Some(newval) = retired::take_debug_newval() {
+            retired::emit_message(DebugMsg::NewVal(newval.as_cstr()));
         }
-        let name = retired::reovim_debugger_native_stack_name();
-        if !name.is_null() {
-            retired::reovim_debugger_native_message(16, 0, name, ptr::null());
+        if let Some(name) = retired::stack_name() {
+            retired::emit_message(DebugMsg::Plain(name.as_cstr()));
         }
-        crate::allocation::xfree(name.cast());
-        source_message(command);
+        emit_source_message(cmd_cstr);
         loop {
             reovim_base::editor_globals::set_msg_scroll(1);
             (*retired::need_wait_return()) = false;
@@ -854,8 +1030,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             }
             let level = reovim_base::editor_globals::debug_break_level();
             reovim_base::editor_globals::set_debug_break_level(-1);
-            crate::allocation::xfree(line.cast());
-            line = retired::reovim_debugger_native_prompt();
+            let line = retired::prompt_line();
             reovim_base::editor_globals::set_debug_break_level(level);
             if typeahead_saved {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
@@ -866,75 +1041,83 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             reovim_base::editor_globals::set_ex_normal_busy(busy);
             (*retired::cmdline_row()) = *retired::msg_row();
             retired::msg_starthere();
-            if !line.is_null() {
-                let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-                let mut p = crate::text::reovim_text_skipwhite(line);
-                if let Some((cmd, rest_off)) = parse_debug_prompt_bytes(line_bytes) {
-                    retired::debug_last_command_set(cmd);
-                    p = line.add(rest_off);
-                }
-                let last_cmd = retired::debug_last_command_get();
-                if last_cmd != 0 {
-                    match last_cmd {
-                        1 => reovim_base::editor_globals::set_debug_break_level(-1),
-                        2 => reovim_base::editor_globals::set_debug_break_level(
-                            reovim_base::editor_globals::ex_nesting_level(),
-                        ),
-                        3 => reovim_base::editor_globals::set_debug_break_level(9999),
-                        4 => reovim_base::editor_globals::set_debug_break_level(
-                            reovim_base::editor_globals::ex_nesting_level().wrapping_sub(1),
-                        ),
-                        5 => {
-                            (*retired::got_int()) = true;
-                            reovim_base::editor_globals::set_debug_break_level(-1);
-                        }
-                        6 => {
-                            (*retired::got_int()) = true;
-                            reovim_base::editor_globals::set_debug_break_level(9999);
-                            retired::debug_last_command_set(3);
-                        }
-                        7 => {
-                            reovim_debug_show_backtrace(command);
-                            continue;
-                        }
-                        8 => {
-                            if *p == 0 {
-                                reovim_debug_show_backtrace(command);
-                            } else {
-                                p = crate::text::reovim_text_skipwhite(p);
-                                reovim_debug_set_backtrace(p);
-                            }
-                            continue;
-                        }
-                        9 => {
-                            reovim_base::editor_globals::set_debug_backtrace_level(
-                                reovim_base::editor_globals::debug_backtrace_level()
-                                    .wrapping_add(1),
-                            );
-                            reovim_debug_check_backtrace();
-                            continue;
-                        }
-                        10 => {
-                            reovim_base::editor_globals::set_debug_backtrace_level(
-                                reovim_base::editor_globals::debug_backtrace_level()
-                                    .wrapping_sub(1),
-                            );
-                            reovim_debug_check_backtrace();
-                            continue;
-                        }
-                        _ => {}
+            if let Some(ref line) = line {
+                let (action, new_last_cmd) =
+                    parse_debug_prompt_cmd(line.as_bytes(), retired::debug_last_command_get());
+                retired::debug_last_command_set(new_last_cmd);
+                match action {
+                    DebugPromptAction::Cont => {
+                        reovim_base::editor_globals::set_debug_break_level(-1);
+                        reovim_base::editor_globals::set_debug_backtrace_level(0);
+                        break;
                     }
-                    reovim_base::editor_globals::set_debug_backtrace_level(0);
-                    break;
+                    DebugPromptAction::Next => {
+                        reovim_base::editor_globals::set_debug_break_level(
+                            reovim_base::editor_globals::ex_nesting_level(),
+                        );
+                        reovim_base::editor_globals::set_debug_backtrace_level(0);
+                        break;
+                    }
+                    DebugPromptAction::Step => {
+                        reovim_base::editor_globals::set_debug_break_level(9999);
+                        reovim_base::editor_globals::set_debug_backtrace_level(0);
+                        break;
+                    }
+                    DebugPromptAction::Finish => {
+                        reovim_base::editor_globals::set_debug_break_level(
+                            reovim_base::editor_globals::ex_nesting_level().wrapping_sub(1),
+                        );
+                        reovim_base::editor_globals::set_debug_backtrace_level(0);
+                        break;
+                    }
+                    DebugPromptAction::Quit => {
+                        (*retired::got_int()) = true;
+                        reovim_base::editor_globals::set_debug_break_level(-1);
+                        reovim_base::editor_globals::set_debug_backtrace_level(0);
+                        break;
+                    }
+                    DebugPromptAction::Interrupt => {
+                        (*retired::got_int()) = true;
+                        reovim_base::editor_globals::set_debug_break_level(9999);
+                        retired::debug_last_command_set(3);
+                        reovim_base::editor_globals::set_debug_backtrace_level(0);
+                        break;
+                    }
+                    DebugPromptAction::Backtrace => {
+                        show_backtrace(cmd_cstr);
+                        continue;
+                    }
+                    DebugPromptAction::Frame(arg) => {
+                        match arg {
+                            None => show_backtrace(cmd_cstr),
+                            Some(bytes) => set_backtrace_level(&bytes),
+                        }
+                        continue;
+                    }
+                    DebugPromptAction::Up => {
+                        reovim_base::editor_globals::set_debug_backtrace_level(
+                            reovim_base::editor_globals::debug_backtrace_level().wrapping_add(1),
+                        );
+                        check_backtrace_level();
+                        continue;
+                    }
+                    DebugPromptAction::Down => {
+                        reovim_base::editor_globals::set_debug_backtrace_level(
+                            reovim_base::editor_globals::debug_backtrace_level().wrapping_sub(1),
+                        );
+                        check_backtrace_level();
+                        continue;
+                    }
+                    DebugPromptAction::ExecuteEx => {
+                        let level = reovim_base::editor_globals::debug_break_level();
+                        reovim_base::editor_globals::set_debug_break_level(-1);
+                        retired::execute_line(line.as_cstr(), DOCMD_FLAGS);
+                        reovim_base::editor_globals::set_debug_break_level(level);
+                    }
                 }
-                let level = reovim_base::editor_globals::debug_break_level();
-                reovim_base::editor_globals::set_debug_break_level(-1);
-                retired::reovim_debugger_native_execute_line(line, DOCMD_FLAGS);
-                reovim_base::editor_globals::set_debug_break_level(level);
             }
             reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         }
-        crate::allocation::xfree(line.cast());
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_sub(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
@@ -969,153 +1152,143 @@ crate::foundations::layout!(
 #[cfg(test)]
 mod debugger_safe_tests {
     use super::{
-        DebugBreakpointKind, ParsedDebugSpec, count_backtrace_frames, expand_snr_prefix_bytes,
-        find_backtrace_separator, parse_debug_prompt_bytes, parse_debug_spec_bytes,
+        BreakKey, BreakKind, DebugPromptAction, DeleteTarget, ParsedBreakSpec,
+        count_backtrace_frames, find_delete_index, format_snr_name, next_backtrace_level,
+        parse_break_spec, parse_debug_prompt_cmd, split_backtrace_frames,
     };
+    use std::ffi::CString;
 
     #[test]
-    fn backtrace_separator_and_frame_count_handle_nested_stacks() {
-        assert_eq!(find_backtrace_separator(b"foo..bar..baz"), Some(3));
-        assert_eq!(find_backtrace_separator(b"single.frame"), None);
+    fn backtrace_frame_counting_and_splitting_handles_double_dots() {
         assert_eq!(count_backtrace_frames(b""), 0);
-        assert_eq!(count_backtrace_frames(b"f1..f2..f3"), 2);
-        assert_eq!(count_backtrace_frames(b"a....b"), 2);
-    }
-
-    #[test]
-    fn expand_snr_prefix_expands_only_leading_snr_marker() {
-        assert_eq!(expand_snr_prefix_bytes(b"MyFunc"), None);
+        assert_eq!(count_backtrace_frames(b"script.vim"), 0);
+        assert_eq!(count_backtrace_frames(b"script.vim..Foo..Bar"), 2);
+        assert_eq!(count_backtrace_frames(b"a...b"), 1);
         assert_eq!(
-            expand_snr_prefix_bytes(&[128, 253, 82, b'4', b'2', b'_', b'f']),
-            Some(b"<SNR>42_f".to_vec())
+            split_backtrace_frames(b"script.vim..Foo..Bar"),
+            vec![&b"script.vim"[..], &b"Foo"[..], &b"Bar"[..]]
         );
+        assert_eq!(next_backtrace_level(3, b"+2"), 5);
+        assert_eq!(next_backtrace_level(3, b"-1"), 2);
+        assert_eq!(next_backtrace_level(3, b"1"), 1);
     }
 
     #[test]
-    fn parse_debug_spec_handles_func_file_here_expr_and_profile() {
+    fn parse_break_spec_handles_func_file_here_expr_and_rejects_invalid() {
         assert_eq!(
-            parse_debug_spec_bytes(b"func 12 g:Foo", false),
-            Some(ParsedDebugSpec {
-                kind: DebugBreakpointKind::Func,
-                line: 12,
-                target: b"Foo",
+            parse_break_spec(b"func 42 g:MyFunc", true),
+            Some(ParsedBreakSpec::Func {
+                line: 42,
+                name: b"MyFunc",
             })
         );
-        assert_eq!(parse_debug_spec_bytes(b"func Foo()", false), None);
+        assert_eq!(parse_break_spec(b"func MyFunc()", true), None);
         assert_eq!(
-            parse_debug_spec_bytes(b"here", false),
-            Some(ParsedDebugSpec {
-                kind: DebugBreakpointKind::Here,
+            parse_break_spec(b"file 10 *.vim", true),
+            Some(ParsedBreakSpec::File {
+                line: 10,
+                pattern: b"*.vim",
+            })
+        );
+        assert_eq!(parse_break_spec(b"here", true), Some(ParsedBreakSpec::Here));
+        assert_eq!(parse_break_spec(b"here extra", true), None);
+        assert_eq!(parse_break_spec(b"here", false), None);
+        assert_eq!(
+            parse_break_spec(b"expr g:foo + 1", true),
+            Some(ParsedBreakSpec::Expr { expr: b"g:foo + 1" })
+        );
+        assert_eq!(parse_break_spec(b"expr g:foo", false), None);
+        assert_eq!(
+            parse_break_spec(b"file 123foo.vim", false),
+            Some(ParsedBreakSpec::File {
                 line: 0,
-                target: b"",
+                pattern: b"123foo.vim",
             })
         );
-        assert_eq!(parse_debug_spec_bytes(b"here extra", false), None);
-        assert_eq!(parse_debug_spec_bytes(b"here", true), None);
+        assert_eq!(parse_break_spec(b"bogus foo", true), None);
+    }
+
+    #[test]
+    fn format_snr_name_expands_snr_prefix_only() {
+        assert_eq!(format_snr_name(b"NormalFunc"), None);
         assert_eq!(
-            parse_debug_spec_bytes(b"expr g:flag", false),
-            Some(ParsedDebugSpec {
-                kind: DebugBreakpointKind::Expr,
-                line: 0,
-                target: b"g:flag",
-            })
-        );
-        assert_eq!(
-            parse_debug_spec_bytes(b"file 7 foo.vim", false),
-            Some(ParsedDebugSpec {
-                kind: DebugBreakpointKind::File,
-                line: 7,
-                target: b"foo.vim",
-            })
-        );
-        assert_eq!(
-            parse_debug_spec_bytes(b"file 7foo.vim", true),
-            Some(ParsedDebugSpec {
-                kind: DebugBreakpointKind::File,
-                line: 0,
-                target: b"7foo.vim",
-            })
+            format_snr_name(&[128, 253, 82, b'1', b'2', b'_', b'f']),
+            Some(CString::new("<SNR>12_f").unwrap())
         );
     }
 
     #[test]
-    fn parse_debug_prompt_parses_abbreviations_and_rejects_ex_commands() {
-        assert_eq!(parse_debug_prompt_bytes(b"   "), None);
-        assert_eq!(parse_debug_prompt_bytes(b"c"), Some((1, 1)));
-        assert_eq!(parse_debug_prompt_bytes(b"cont"), Some((1, 4)));
-        assert_eq!(parse_debug_prompt_bytes(b"call Foo()"), Some((0, 1)));
-        assert_eq!(parse_debug_prompt_bytes(b"fr +2"), Some((8, 2)));
-        assert_eq!(parse_debug_prompt_bytes(b"frame 1"), Some((8, 5)));
-        assert_eq!(parse_debug_prompt_bytes(b"fi"), Some((4, 2)));
-        assert_eq!(parse_debug_prompt_bytes(b"bt"), Some((7, 2)));
-        assert_eq!(parse_debug_prompt_bytes(b"where"), Some((7, 5)));
-        assert_eq!(parse_debug_prompt_bytes(b"  up"), Some((9, 4)));
-        assert_eq!(parse_debug_prompt_bytes(b"down"), Some((10, 4)));
-        assert_eq!(parse_debug_prompt_bytes(b"echo 1"), Some((0, 0)));
+    fn parse_debug_prompt_cmd_matches_abbreviations_and_fallback() {
+        assert_eq!(
+            parse_debug_prompt_cmd(b"c", 0),
+            (DebugPromptAction::Cont, 1)
+        );
+        assert_eq!(
+            parse_debug_prompt_cmd(b"  next", 0),
+            (DebugPromptAction::Next, 2)
+        );
+        assert_eq!(
+            parse_debug_prompt_cmd(b"fr +2", 0),
+            (DebugPromptAction::Frame(Some(b"+2".to_vec())), 8)
+        );
+        assert_eq!(
+            parse_debug_prompt_cmd(b"frame", 0),
+            (DebugPromptAction::Frame(None), 8)
+        );
+        assert_eq!(
+            parse_debug_prompt_cmd(b"bt", 0),
+            (DebugPromptAction::Backtrace, 7)
+        );
+        assert_eq!(
+            parse_debug_prompt_cmd(b"call Foo()", 3),
+            (DebugPromptAction::ExecuteEx, 0)
+        );
+        assert_eq!(
+            parse_debug_prompt_cmd(b"   ", 3),
+            (DebugPromptAction::Step, 3)
+        );
     }
 
     #[test]
-    fn breakpoint_list_facade_queries_entries_and_min_line() {
-        use super::{BreakpointList, Entry, GArray};
-        use core::ptr;
-        let empty = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: core::mem::size_of::<Entry>() as i32,
-            growsize: 1,
-            data: ptr::null_mut(),
+    fn find_delete_index_matches_number_exact_line_and_lowest_line() {
+        let mk = |number, kind, name: &str, line| BreakKey {
+            number,
+            kind,
+            name: CString::new(name).unwrap(),
+            line,
         };
-        let empty_list = BreakpointList::from_ref(&empty);
-        assert!(empty_list.is_empty());
-        assert!(!empty_list.has_expression());
-        assert_eq!(empty_list.find_by_number(1), None);
-
-        let mut items = [
-            Entry {
-                number: 1,
-                kind: 2,
-                name: ptr::null_mut(),
-                program: ptr::null_mut(),
-                line: 20,
-                force: 0,
-                value: ptr::null_mut(),
-                level: 0,
-            },
-            Entry {
-                number: 2,
-                kind: 2,
-                name: ptr::null_mut(),
-                program: ptr::null_mut(),
-                line: 5,
-                force: 0,
-                value: ptr::null_mut(),
-                level: 0,
-            },
-            Entry {
-                number: 3,
-                kind: 3,
-                name: ptr::null_mut(),
-                program: ptr::null_mut(),
-                line: 0,
-                force: 0,
-                value: ptr::null_mut(),
-                level: 0,
-            },
+        let entries = vec![
+            mk(1, BreakKind::Func, "Foo", 20),
+            mk(2, BreakKind::Func, "Foo", 5),
+            mk(3, BreakKind::File, "bar.vim", 10),
         ];
-        let ga = GArray {
-            len: items.len() as i32,
-            maxlen: items.len() as i32,
-            itemsize: core::mem::size_of::<Entry>() as i32,
-            growsize: 1,
-            data: items.as_mut_ptr().cast(),
-        };
-        let list = BreakpointList::from_ref(&ga);
-        assert!(!list.is_empty());
-        assert!(list.has_expression());
-        assert_eq!(list.find_by_number(2), Some(1));
-        assert_eq!(list.find_by_number(99), None);
-        assert_eq!(list.find_matching(2, 20, |_| true), Some(0));
-        assert_eq!(list.find_matching(2, 0, |_| true), Some(1));
-        assert_eq!(list.find_matching(1, 0, |_| true), None);
+        assert_eq!(
+            find_delete_index(&entries, &DeleteTarget::Number(2)),
+            Some(1)
+        );
+        assert_eq!(find_delete_index(&entries, &DeleteTarget::Number(99)), None);
+        let foo = CString::new("Foo").unwrap();
+        assert_eq!(
+            find_delete_index(
+                &entries,
+                &DeleteTarget::Spec {
+                    kind: BreakKind::Func,
+                    name: foo.as_c_str(),
+                    line: 0,
+                }
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            find_delete_index(
+                &entries,
+                &DeleteTarget::Spec {
+                    kind: BreakKind::Func,
+                    name: foo.as_c_str(),
+                    line: 20,
+                }
+            ),
+            Some(0)
+        );
     }
 }
