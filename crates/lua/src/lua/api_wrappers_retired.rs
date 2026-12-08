@@ -10,6 +10,7 @@
 )]
 
 use super::{
+    super::stack::LuaStack,
     State,
     converter_retired::{
         entry_nlua_pop_array as nlua_pop_Array, entry_nlua_pop_boolean as nlua_pop_Boolean,
@@ -387,39 +388,33 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State)
     }
 }
 
-unsafe fn try_parse_augroup_opts(
-    lstate: *mut State,
+fn try_parse_augroup_opts(
+    lua: LuaStack,
     opts_idx: i32,
     opts: &mut reovim_ui::api::autocmd::GroupOptions,
 ) -> bool {
-    const LUA_TBOOLEAN: i32 = 1;
-    const LUA_TTABLE: i32 = 5;
-    // SAFETY: `lstate` is a valid LuaJIT state and `opts_idx` is a valid stack slot.
-    unsafe {
-        if lua_type(lstate, opts_idx) != LUA_TTABLE {
-            return false;
-        }
-        *opts = reovim_ui::api::autocmd::GroupOptions {
-            present: 0,
-            clear: false,
-        };
-        crate::ffi::luajit::lua_pushnil(lstate);
-        while crate::ffi::luajit::lua_next(lstate, opts_idx) != 0 {
-            if lua_type(lstate, -2) == LUA_TSTRING && lua_type(lstate, -1) == LUA_TBOOLEAN {
-                let mut klen = 0usize;
-                let kptr = lua_tolstring(lstate, -2, &mut klen);
-                if core::slice::from_raw_parts(kptr, klen) == b"clear" {
-                    opts.present |= reovim_ui::api::keydict_masks::create_augroup::BIT_CLEAR;
-                    opts.clear = lua_toboolean(lstate, -1) != 0;
-                    lua_settop(lstate, -2);
-                    continue;
-                }
-            }
-            lua_settop(lstate, opts_idx);
-            return false;
-        }
-        true
+    if lua.type_at(opts_idx) != LUA_TTABLE {
+        return false;
     }
+    *opts = reovim_ui::api::autocmd::GroupOptions {
+        present: 0,
+        clear: false,
+    };
+    lua.push_nil();
+    while lua.next(opts_idx) {
+        if lua.type_at(-2) == LUA_TSTRING
+            && lua.type_at(-1) == LUA_TBOOLEAN
+            && lua.bytes_at(-2) == b"clear"
+        {
+            opts.present |= reovim_ui::api::keydict_masks::create_augroup::BIT_CLEAR;
+            opts.clear = lua.to_bool(-1);
+            lua.pop(1);
+            continue;
+        }
+        lua.set_top(opts_idx);
+        return false;
+    }
+    true
 }
 
 unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> i32 {
@@ -442,7 +437,9 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             present: 0,
             clear: false,
         };
-        if lua_type(lstate, 1) == LUA_TSTRING && try_parse_augroup_opts(lstate, 2, &mut opts) {
+        if lua_type(lstate, 1) == LUA_TSTRING
+            && try_parse_augroup_opts(LuaStack::from_raw(lstate), 2, &mut opts)
+        {
             let mut len = 0usize;
             let ptr = lua_tolstring(lstate, 1, &mut len);
             let save_active_lstate = *active_lstate.get();
@@ -607,73 +604,64 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_add_highlight(lstate: *mut State) 
     }
 }
 
-unsafe fn try_parse_echo_opts(
-    lstate: *mut State,
+fn try_parse_echo_opts(
+    lua: LuaStack,
     opts_idx: i32,
     opts: &mut reovim_ui::api::vim::EchoOptions,
 ) -> bool {
-    // SAFETY: `lstate` is a valid LuaJIT state and `opts_idx` is a valid stack slot.
-    unsafe {
-        if lua_type(lstate, opts_idx) != LUA_TTABLE {
-            return false;
-        }
-        *opts = core::mem::zeroed();
-        crate::ffi::luajit::lua_pushnil(lstate);
-        while crate::ffi::luajit::lua_next(lstate, opts_idx) != 0 {
-            if lua_type(lstate, -2) == LUA_TSTRING && lua_type(lstate, -1) == LUA_TBOOLEAN {
-                let mut klen = 0usize;
-                let kptr = lua_tolstring(lstate, -2, &mut klen);
-                let ok = match core::slice::from_raw_parts(kptr, klen) {
-                    b"err" => {
-                        opts.err = lua_toboolean(lstate, -1) != 0;
-                        true
-                    }
-                    b"verbose" => {
-                        opts.verbose = lua_toboolean(lstate, -1) != 0;
-                        true
-                    }
-                    b"_truncate" => {
-                        opts.truncate = lua_toboolean(lstate, -1) != 0;
-                        true
-                    }
-                    _ => false,
-                };
-                if ok {
-                    lua_settop(lstate, -2);
-                    continue;
-                }
-            }
-            lua_settop(lstate, opts_idx);
-            return false;
-        }
-        true
+    if lua.type_at(opts_idx) != LUA_TTABLE {
+        return false;
     }
+    lua.push_nil();
+    while lua.next(opts_idx) {
+        if lua.type_at(-2) == LUA_TSTRING && lua.type_at(-1) == LUA_TBOOLEAN {
+            let ok = match lua.bytes_at(-2) {
+                b"err" => {
+                    opts.err = lua.to_bool(-1);
+                    true
+                }
+                b"verbose" => {
+                    opts.verbose = lua.to_bool(-1);
+                    true
+                }
+                b"_truncate" => {
+                    opts.truncate = lua.to_bool(-1);
+                    true
+                }
+                _ => false,
+            };
+            if ok {
+                lua.pop(1);
+                continue;
+            }
+        }
+        lua.set_top(opts_idx);
+        return false;
+    }
+    true
 }
 
-unsafe fn is_pure_lua_array(lstate: *mut State, idx: i32, expected_len: usize) -> bool {
-    // SAFETY: `lstate` is a valid LuaJIT state and `idx` is a positive stack index holding a table.
-    unsafe {
-        if crate::ffi::luajit::lua_getmetatable(lstate, idx) != 0 {
-            lua_settop(lstate, -2);
+#[inline]
+fn is_pure_array_index(k: f64, expected_len: usize) -> bool {
+    k >= 1.0 && k <= expected_len as f64 && (k as usize) as f64 == k
+}
+
+fn is_pure_lua_array(lua: LuaStack, idx: i32, expected_len: usize) -> bool {
+    if lua.get_metatable(idx) {
+        lua.pop(1);
+        return false;
+    }
+    let mut count = 0usize;
+    lua.push_nil();
+    while lua.next(idx) {
+        lua.pop(1);
+        if lua.type_at(-1) != LUA_TNUMBER || !is_pure_array_index(lua.to_number(-1), expected_len) {
+            lua.pop(1);
             return false;
         }
-        let mut count = 0usize;
-        crate::ffi::luajit::lua_pushnil(lstate);
-        while crate::ffi::luajit::lua_next(lstate, idx) != 0 {
-            lua_settop(lstate, -2);
-            if lua_type(lstate, -1) != LUA_TNUMBER {
-                lua_settop(lstate, -2);
-                return false;
-            }
-            let k = lua_tonumber(lstate, -1);
-            if k < 1.0 || k > expected_len as f64 || (k as usize) as f64 != k {
-                lua_settop(lstate, -2);
-                return false;
-            }
-            count += 1;
-        }
-        count == expected_len
+        count += 1;
     }
+    count == expected_len
 }
 
 unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
@@ -687,24 +675,25 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
         if !nlua_api_prologue(lstate, 3, c"nvim_echo".as_ptr().cast(), 1, &mut err) {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
+        let lua = LuaStack::from_raw(lstate);
         let mut opts: reovim_ui::api::vim::EchoOptions = core::mem::zeroed();
-        if lua_type(lstate, 1) == LUA_TTABLE
-            && lua_type(lstate, 2) == LUA_TBOOLEAN
-            && try_parse_echo_opts(lstate, 3, &mut opts)
+        if lua.type_at(1) == LUA_TTABLE
+            && lua.type_at(2) == LUA_TBOOLEAN
+            && try_parse_echo_opts(lua, 3, &mut opts)
         {
-            let nchunks = crate::ffi::luajit::lua_objlen(lstate, 1);
-            if nchunks <= 8 && is_pure_lua_array(lstate, 1, nchunks) {
+            let nchunks = lua.obj_len(1);
+            if nchunks <= 8 && is_pure_lua_array(lua, 1, nchunks) {
                 let mut pairs: [[ApiObject; 2]; 8] = core::mem::zeroed();
                 let mut outer: [ApiObject; 8] = core::mem::zeroed();
                 let mut ok = true;
                 for i in 0..nchunks {
-                    crate::ffi::luajit::lua_rawgeti(lstate, 1, (i + 1) as i32);
-                    if lua_type(lstate, -1) != LUA_TTABLE {
+                    lua.raw_geti(1, (i + 1) as i32);
+                    if lua.type_at(-1) != LUA_TTABLE {
                         ok = false;
                         break;
                     }
-                    let plen = crate::ffi::luajit::lua_objlen(lstate, -1);
-                    if (plen != 1 && plen != 2) || !is_pure_lua_array(lstate, 4, plen) {
+                    let plen = lua.obj_len(-1);
+                    if (plen != 1 && plen != 2) || !is_pure_lua_array(lua, 4, plen) {
                         ok = false;
                         break;
                     }
@@ -991,44 +980,30 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
     }
 }
 
-unsafe fn try_parse_get_commands_opts(
-    lstate: *mut State,
-    opts_idx: i32,
-    builtin: &mut bool,
-) -> bool {
-    // SAFETY: `lstate` is a valid LuaJIT state and `opts_idx` is a valid stack slot.
-    unsafe {
-        if lua_type(lstate, opts_idx) != LUA_TTABLE {
-            return false;
-        }
-        *builtin = false;
-        crate::ffi::luajit::lua_pushnil(lstate);
-        while crate::ffi::luajit::lua_next(lstate, opts_idx) != 0 {
-            if lua_type(lstate, -2) == LUA_TSTRING && lua_type(lstate, -1) == LUA_TBOOLEAN {
-                let mut klen = 0usize;
-                let kptr = lua_tolstring(lstate, -2, &mut klen);
-                if core::slice::from_raw_parts(kptr, klen) == b"builtin" {
-                    *builtin = lua_toboolean(lstate, -1) != 0;
-                    lua_settop(lstate, -2);
-                    continue;
-                }
-            }
-            lua_settop(lstate, opts_idx);
-            return false;
-        }
-        true
+fn try_parse_get_commands_opts(lua: LuaStack, opts_idx: i32, builtin: &mut bool) -> bool {
+    if lua.type_at(opts_idx) != LUA_TTABLE {
+        return false;
     }
+    *builtin = false;
+    lua.push_nil();
+    while lua.next(opts_idx) {
+        if lua.type_at(-2) == LUA_TSTRING
+            && lua.type_at(-1) == LUA_TBOOLEAN
+            && lua.bytes_at(-2) == b"builtin"
+        {
+            *builtin = lua.to_bool(-1);
+            lua.pop(1);
+            continue;
+        }
+        lua.set_top(opts_idx);
+        return false;
+    }
+    true
 }
 
-unsafe fn set_empty_dict_metatable(lstate: *mut State) {
-    // SAFETY: Caller pushed a fresh empty Lua table at stack index -1 on a valid `lstate`.
-    unsafe {
-        super::executor::retired::nlua_pushref(
-            lstate,
-            super::converter_retired::reovim_lua_empty_dictionary(),
-        );
-        crate::ffi::luajit::lua_setmetatable(lstate, -2);
-    }
+fn set_empty_dict_metatable(lua: LuaStack) {
+    lua.push_empty_dict_ref();
+    lua.set_metatable(-2);
 }
 
 unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
@@ -1041,7 +1016,7 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
         lua_createtable(lstate, 0, count as i32);
         let outer_idx = base + 1;
         if count == 0 {
-            set_empty_dict_metatable(lstate);
+            set_empty_dict_metatable(LuaStack::from_raw(lstate));
             return;
         }
         const KEYS: [&[u8]; 15] = [
@@ -1247,7 +1222,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i3
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
         let mut builtin = false;
-        if try_parse_get_commands_opts(lstate, 1, &mut builtin) && !builtin {
+        if try_parse_get_commands_opts(LuaStack::from_raw(lstate), 1, &mut builtin) && !builtin {
             push_commands_dict(lstate, core::ptr::null_mut());
             return 1;
         }
@@ -1300,10 +1275,9 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
         ) {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
+        let lua = LuaStack::from_raw(lstate);
         let mut builtin = false;
-        if lua_type(lstate, 1) == LUA_TNUMBER
-            && try_parse_get_commands_opts(lstate, 2, &mut builtin)
-        {
+        if lua.type_at(1) == LUA_TNUMBER && try_parse_get_commands_opts(lua, 2, &mut builtin) {
             let num = lua_tonumber(lstate, 1);
             if (num as i32) as f64 == num {
                 let handle = num as i32;
@@ -1321,8 +1295,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                         return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
                     }
                     if builtin {
-                        lua_createtable(lstate, 0, 0);
-                        set_empty_dict_metatable(lstate);
+                        lua.create_table(0, 0);
+                        set_empty_dict_metatable(lua);
                     } else {
                         push_commands_dict(lstate, buf);
                     }
@@ -1401,3 +1375,30 @@ unsafe extern "C-unwind" fn nlua_api_nvim_set_current_buf(lstate: *mut State) ->
 }
 
 include!(concat!(env!("OUT_DIR"), "/lua_api_bindings.rs"));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_u64_stack_formats_zero_and_multi_digit_values() {
+        let mut buf = [0u8; 24];
+        assert_eq!(format_u64_stack(0, &mut buf), b"0");
+        assert_eq!(format_u64_stack(42, &mut buf), b"42");
+        assert_eq!(
+            format_u64_stack(u64::MAX, &mut buf),
+            b"18446744073709551615"
+        );
+    }
+
+    #[test]
+    fn is_pure_array_index_validates_1_based_integral_bounds() {
+        assert!(is_pure_array_index(1.0, 3));
+        assert!(is_pure_array_index(3.0, 3));
+        assert!(!is_pure_array_index(0.0, 3));
+        assert!(!is_pure_array_index(4.0, 3));
+        assert!(!is_pure_array_index(1.5, 3));
+        assert!(!is_pure_array_index(f64::NAN, 3));
+        assert!(!is_pure_array_index(1.0, 0));
+    }
+}
