@@ -6,7 +6,6 @@ use crate::spell_models::{Language, Slang};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
-use crate::upcalls::reovim_upcall_l3_utf_head_off as utf_head_off;
 use reovim_base::{
     garray::{self, GArray},
     hash::reovim_hash_hash,
@@ -275,6 +274,45 @@ pub unsafe fn cleanup(gap: *mut GArray, maxscore: i32, keep: i32) -> i32 {
         maxscore
     }
 }
+/// Trim any matching UTF-8 codepoint suffix shared by `good` and `bad`, returning the
+/// remaining `(good_len, bad_len)`.
+pub fn trim_common_utf8_suffix(good: &[u8], bad: &[u8]) -> (usize, usize) {
+    let prev_char_start = |slice: &[u8], end: usize| -> usize {
+        let mut i = end - 1;
+        while i > 0 && (slice[i] & 0xc0) == 0x80 {
+            i -= 1;
+        }
+        i
+    };
+    let mut g_end = good.len();
+    let mut b_end = bad.len();
+    while g_end > 0 && b_end > 0 {
+        let g_start = prev_char_start(good, g_end);
+        let b_start = prev_char_start(bad, b_end);
+        if utf8::decode_with_length_slice(&good[g_start..g_end]).1
+            != utf8::decode_with_length_slice(&bad[b_start..b_end]).1
+        {
+            break;
+        }
+        g_end = g_start;
+        b_end = b_start;
+    }
+    (g_end, b_end)
+}
+
+/// Concatenate `prefix` and `tail` into `out` with a trailing NUL, truncating to fit.
+pub fn concat_cstr_truncated(out: &mut [u8], prefix: &[u8], tail: &[u8]) {
+    if out.is_empty() {
+        return;
+    }
+    let cap = out.len() - 1;
+    let p_len = prefix.len().min(cap);
+    out[..p_len].copy_from_slice(&prefix[..p_len]);
+    let t_len = tail.len().min(cap - p_len);
+    out[p_len..p_len + t_len].copy_from_slice(&tail[..t_len]);
+    out[p_len + t_len] = 0;
+}
+
 /// Add a suggestion to the list; when it is already there keep the best score.
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn add(
@@ -288,25 +326,15 @@ pub unsafe fn add(
     slang: *mut Slang,
     maxsf: bool,
 ) {
+    // SAFETY: Caller passes live `SugInfo`, `GArray`, NUL-terminated `goodword`, and `badlenarg` bytes in `su.badptr`.
     unsafe {
         let badptr = (*su).badptr;
         // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
         // added next to changing the first "the" the "thee".
-        let mut pgood = goodword.add(strlen(goodword));
-        let mut pbad = badptr.add(badlenarg as usize).cast_const();
-        let (mut goodlen, mut badlen);
-        loop {
-            goodlen = pgood.offset_from(goodword) as i32;
-            badlen = pbad.offset_from(badptr) as i32;
-            if goodlen <= 0 || badlen <= 0 {
-                break;
-            }
-            pgood = pgood.sub(utf_head_off(goodword, pgood.sub(1)) as usize + 1);
-            pbad = pbad.sub(utf_head_off(badptr, pbad.sub(1)) as usize + 1);
-            if utf8::reovim_utf_ptr2char(pgood) != utf8::reovim_utf_ptr2char(pbad) {
-                break;
-            }
-        }
+        let good_bytes = CStr::from_ptr(goodword.cast()).to_bytes();
+        let bad_bytes = core::slice::from_raw_parts(badptr, badlenarg.max(0) as usize);
+        let (good_u, bad_u) = trim_common_utf8_suffix(good_bytes, bad_bytes);
+        let (goodlen, badlen) = (good_u as i32, bad_u as i32);
         if badlen == 0 && goodlen == 0 {
             // goodword doesn't change anything; may happen for "the the" changing the first
             // "the" to itself.
@@ -396,29 +424,21 @@ pub fn bytes_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 }
 /// Remove suggestions that, with the text after the bad word, are still flagged.
 pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
+    // SAFETY: Caller passes live `SugInfo` and `GArray` of owned `Suggest` entries.
     unsafe {
         if (*gap).len == 0 {
             return;
         }
         let stp: *mut Suggest = (*gap).data.cast();
         let mut longword = [0u8; MAXWLEN + 1];
-        let copy = |dst: *mut u8, src: *const u8, room: usize| {
-            // xstrlcpy: copy at most room - 1 bytes and terminate.
-            let len = strlen(src).min(room - 1);
-            ptr::copy_nonoverlapping(src, dst, len);
-            *dst.add(len) = 0;
-        };
         let mut i = (*gap).len - 1;
         while i >= 0 {
             let item = stp.add(i as usize);
             // Need to append what follows to check for "the the".
-            copy(longword.as_mut_ptr(), (*item).word, MAXWLEN + 1);
-            let len = (*item).wordlen as usize;
-            copy(
-                longword.as_mut_ptr().add(len),
-                (*su).badptr.add((*item).orglen as usize),
-                MAXWLEN + 1 - len,
-            );
+            let word_bytes = CStr::from_ptr((*item).word.cast()).to_bytes();
+            let prefix = &word_bytes[..((*item).wordlen.max(0) as usize).min(word_bytes.len())];
+            let tail = CStr::from_ptr((*su).badptr.add((*item).orglen as usize).cast()).to_bytes();
+            concat_cstr_truncated(&mut longword, prefix, tail);
             let mut attr = HLF_COUNT;
             lookup::reovim_spell_lookup_check(
                 *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
@@ -637,5 +657,19 @@ mod spell_suggest_list_safe_tests {
         let mut buf = *b"t he\tword\0trailing";
         strip_ascii_spaces_in_place(&mut buf);
         assert_eq!(&buf[..8], b"theword\0");
+
+        assert_eq!(
+            super::trim_common_utf8_suffix(b"thee the", b"the the"),
+            (4, 3)
+        );
+        assert_eq!(super::trim_common_utf8_suffix(b"same", b"same"), (0, 0));
+        assert_eq!(
+            super::trim_common_utf8_suffix("café".as_bytes(), "bafé".as_bytes()),
+            (1, 1)
+        );
+
+        let mut dst = [0u8; 8];
+        super::concat_cstr_truncated(&mut dst, b"hello", b" world");
+        assert_eq!(&dst, b"hello w\0");
     }
 }
