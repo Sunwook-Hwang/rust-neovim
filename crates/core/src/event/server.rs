@@ -168,7 +168,9 @@ unsafe fn generate_address(name: Option<&[u8]>) -> [u8; 256] {
             reovim_xfree(dir.cast());
         }
         if used >= out.len() {
-            super::libuv_proc::retired::reovim_server_log(4, out.as_ptr(), 0);
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::TruncatedAddress(text(out.as_ptr())),
+            );
         }
         out
     }
@@ -203,7 +205,9 @@ unsafe extern "C" fn connection_native(w: *mut c_void, result: i32, _data: *mut 
     // SAFETY: Invoked by `socket_watcher_start` on incoming client connections on the main thread.
     unsafe {
         if result != 0 {
-            super::libuv_proc::retired::reovim_server_log(3, ptr::null(), result);
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::AcceptFailed(result),
+            );
             return;
         }
         channel::reovim_channel_from_connection_native(w);
@@ -213,7 +217,9 @@ unsafe fn start(endpoint: *const u8) -> i32 {
     // SAFETY: Called on the main thread with null or a valid NUL-terminated `endpoint`.
     unsafe {
         if endpoint.is_null() || *endpoint == 0 {
-            super::libuv_proc::retired::reovim_server_log(0, ptr::null(), 0);
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::EmptyAddress,
+            );
             return 1;
         }
         let endpoint_bytes = text(endpoint);
@@ -242,26 +248,26 @@ unsafe fn start(endpoint: *const u8) -> i32 {
                 .any(|&existing| w_addr_bytes == text(address_ptr(existing)))
         });
         if duplicate {
-            super::libuv_proc::retired::reovim_server_log(1, w_addr, 0);
-            let stream = w
-                .cast::<u8>()
-                .add(socket_host::STREAM)
-                .cast::<*mut c_void>()
-                .read();
-            if legacy::handle_kind(stream) == socket_host::TCP_TYPE {
-                legacy::free_addresses(
-                    w.cast::<u8>()
-                        .add(socket_host::ADDRINFO)
-                        .cast::<*mut c_void>()
-                        .read(),
-                );
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::AlreadyListening(w_addr_bytes),
+            );
+            if let Some(sw) = socket::LiveSocketWatcher::from_raw(w) {
+                let stream = sw.read_field::<*mut c_void>(socket_host::STREAM);
+                if legacy::handle_kind(stream) == socket_host::TCP_TYPE {
+                    legacy::free_addresses(sw.read_field(socket_host::ADDRINFO));
+                }
             }
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return 2;
         }
         result = socket::reovim_event_socket_socket_watcher_start(w, 32, connection_native);
         if result < 0 {
-            super::libuv_proc::retired::reovim_server_log(2, w_addr, result);
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::StartFailed {
+                    addr: w_addr_bytes,
+                    status: result,
+                },
+            );
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return result;
         }
@@ -292,7 +298,9 @@ unsafe fn init(mut endpoint: *const u8) -> bool {
         }
         let result = start(endpoint);
         if reovim_os_env_exists(server_hf::test_log(), false) {
-            super::libuv_proc::retired::reovim_server_log(5, ptr::null(), 0);
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::TestLog,
+            );
         }
         let ok = result == 0 || supplied == -1;
         if !ok {
@@ -324,7 +332,9 @@ unsafe fn stop(endpoint: *const u8, keep: bool) -> bool {
             Some(reg.swap_remove(pos))
         });
         let Some(w) = removed else {
-            super::libuv_proc::retired::reovim_server_log(6, addr.as_ptr(), 0);
+            super::libuv_proc::retired::log_server_event(
+                super::libuv_proc::retired::ServerLogEvent::NotListening(target),
+            );
             return false;
         };
         socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));

@@ -283,7 +283,7 @@ unsafe fn stop(p: *mut c_void) {
         let kind = lp.read_field::<i32>(proc_host::KIND);
         if kind == proc_host::UV_KIND {
             lp.write_field(proc_host::EXIT_SIGNAL, proc_host::TERM_SIGNAL as u8);
-            super::libuv_proc::retired::reovim_proc_tree_kill(
+            let _ = crate::os_proc::os_proc_tree_kill(
                 lp.read_field(proc_host::PID),
                 proc_host::TERM_SIGNAL,
             );
@@ -323,13 +323,13 @@ pub(crate) unsafe fn handle_process_kill_timer(handle: *mut c_void) {
             }
             if lp.read_field::<i32>(proc_host::KIND) != proc_host::PTY_KIND || time == u64::MAX {
                 lp.write_field(proc_host::EXIT_SIGNAL, proc_host::KILL_SIGNAL as u8);
-                super::libuv_proc::retired::reovim_proc_tree_kill(
+                let _ = crate::os_proc::os_proc_tree_kill(
                     lp.read_field(proc_host::PID),
                     proc_host::KILL_SIGNAL,
                 );
             } else {
                 lp.write_field(proc_host::EXIT_SIGNAL, proc_host::TERM_SIGNAL as u8);
-                super::libuv_proc::retired::reovim_proc_tree_kill(
+                let _ = crate::os_proc::os_proc_tree_kill(
                     lp.read_field(proc_host::PID),
                     proc_host::TERM_SIGNAL,
                 );
@@ -614,10 +614,10 @@ unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
         if !*proc_host::proc_hf::exiting() {
             if *proc_host::proc_hf::ui_channel() != 0 {
                 reovim_base::editor_globals::set_ui_client_exit_status(status);
-                super::libuv_proc::retired::reovim_proc_os_exit(status);
+                crate::startup::main_retired::os_exit(status);
             } else {
                 assert!(status == 0);
-                super::libuv_proc::retired::reovim_proc_preserve_exit();
+                crate::startup::main_retired::preserve_exit(ptr::null());
             }
         }
     }

@@ -20,7 +20,7 @@ type Close = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
 /// Borrowed typed handle over a live native `SocketWatcher`.
 #[derive(Clone, Copy)]
-struct LiveSocketWatcher<'a> {
+pub(crate) struct LiveSocketWatcher<'a> {
     ptr: NonNull<c_void>,
     _life: PhantomData<&'a mut c_void>,
 }
@@ -29,7 +29,7 @@ impl<'a> LiveSocketWatcher<'a> {
     /// # Safety
     /// If non-null, `ptr` must point to a live `SocketWatcher` for `'a`.
     #[inline(always)]
-    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+    pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
         NonNull::new(ptr).map(|ptr| Self {
             ptr,
             _life: PhantomData,
@@ -59,7 +59,7 @@ impl<'a> LiveSocketWatcher<'a> {
     }
 
     #[inline(always)]
-    fn read_field<T: Copy>(self, offset: usize) -> T {
+    pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
         // SAFETY: `LiveSocketWatcher<'a>` guarantees `self.ptr` is a live `SocketWatcher`.
         unsafe { read(self.ptr.as_ptr(), offset) }
     }
@@ -169,11 +169,12 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32 {
         if !end.is_null() {
             *end = 0;
             let mut port = end.add(1);
-            let (parsed, _consumed, ok) = reovim_base::text::try_getdigits_bytes(
-                core::ffi::CStr::from_ptr(port.cast()).to_bytes(),
-            );
+            let port_bytes = core::ffi::CStr::from_ptr(port.cast()).to_bytes();
+            let (parsed, _consumed, ok) = reovim_base::text::try_getdigits_bytes(port_bytes);
             if !ok || !(0..=65535).contains(&parsed) {
-                super::libuv_proc::retired::reovim_socket_log(0, port, 0);
+                super::libuv_proc::retired::log_socket_event(
+                    super::libuv_proc::retired::SocketLogEvent::InvalidPort(port_bytes),
+                );
                 return socket_host::INVALID;
             }
             if *port == 0 {
@@ -183,7 +184,10 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32 {
             let status =
                 legacy::resolve_socket(legacy::raw_loop(loop_), addr, port, false, &mut ai);
             if status != 0 {
-                super::libuv_proc::retired::reovim_socket_log(1, endpoint, 0);
+                let endpoint_bytes = core::ffi::CStr::from_ptr(endpoint.cast()).to_bytes();
+                super::libuv_proc::retired::log_socket_event(
+                    super::libuv_proc::retired::SocketLogEvent::HostLookupFailed(endpoint_bytes),
+                );
                 return status;
             }
             sw.write_field(socket_host::ADDRINFO, ai);
@@ -239,11 +243,23 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection) -> i32 {
             result = legacy::bind_pipe(uv, addr, length(addr), socket_host::NO_TRUNCATE as u32);
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
                 let loop_ = legacy::handle_loop_owner(handle);
-                if !super::libuv_proc::retired::reovim_socket_alive_scratch(loop_, addr) {
-                    super::libuv_proc::retired::reovim_socket_log(2, addr, 0);
+                let mut stream_scratch = [0u64; 58];
+                let mut req_scratch = [0u64; 12];
+                let addr_bytes = core::ffi::CStr::from_ptr(addr.cast()).to_bytes();
+                if !alive(
+                    loop_,
+                    addr,
+                    stream_scratch.as_mut_ptr().cast(),
+                    req_scratch.as_mut_ptr().cast(),
+                ) {
                     let removed = os_remove(addr);
                     if removed != 0 {
-                        super::libuv_proc::retired::reovim_socket_log(3, addr, removed);
+                        super::libuv_proc::retired::log_socket_event(
+                            super::libuv_proc::retired::SocketLogEvent::RemoveStaleFailed {
+                                addr: addr_bytes,
+                                status: removed,
+                            },
+                        );
                     } else {
                         let uv_loop = legacy::handle_loop(uv);
                         let mut closed = false;
@@ -262,7 +278,9 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection) -> i32 {
                         );
                     }
                 } else {
-                    super::libuv_proc::retired::reovim_socket_log(4, addr, 0);
+                    super::libuv_proc::retired::log_socket_event(
+                        super::libuv_proc::retired::SocketLogEvent::AlreadyInUse(addr_bytes),
+                    );
                 }
             }
             if result == 0 {

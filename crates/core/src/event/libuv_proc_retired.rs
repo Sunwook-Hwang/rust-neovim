@@ -1,7 +1,5 @@
 //! Retired `event/libuv_proc.c` (`REOVIM_RUST_CORE`): exports `libuv_proc_spawn`,
-//! `libuv_proc_close`, `reovim_libuv_proc_host`, and 6 of the 7 event-layer host tables
-//! previously hosted in `event/libuv_proc.c` (`reovim_event_runtime_host`, `reovim_stream_host`,
-//! `reovim_rstream_host`, `reovim_wstream_host`, `reovim_proc_host`, `reovim_socket_host`).
+//! `libuv_proc_close`, typed socket/server diagnostic loggers, and process teardown flags.
 #![allow(
     non_upper_case_globals,
     non_snake_case,
@@ -14,13 +12,7 @@ pub use super::{
     reovim_event_libuv_proc_libuv_proc_spawn as libuv_proc_spawn,
 };
 use crate::runtime_rs::uv::error::UvError;
-use crate::{
-    event::socket,
-    startup::{
-        globals_retired as globals,
-        main_retired::{os_exit, preserve_exit},
-    },
-};
+use crate::startup::globals_retired as globals;
 use core::{
     ffi::c_void,
     ptr,
@@ -50,18 +42,139 @@ const VV_SEND_SERVER: i32 = 28;
 pub(crate) static REOVIM_PROC_IS_TEARING_DOWN: AtomicBool = AtomicBool::new(false);
 pub(crate) static REOVIM_EXIT_NEED_DELAY: AtomicI32 = AtomicI32::new(0);
 
-// Static callbacks previously defined in `event/libuv_proc.c`.
+/// Typed socket diagnostic events replacing C integer `event` codes (`0..=4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SocketLogEvent<'a> {
+    InvalidPort(&'a [u8]),
+    HostLookupFailed(&'a [u8]),
+    RemoveStaleFailed { addr: &'a [u8], status: i32 },
+    AlreadyInUse(&'a [u8]),
+}
+
+/// Typed RPC server diagnostic events replacing C integer `kind` codes (`0..=6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerLogEvent<'a> {
+    EmptyAddress,
+    AlreadyListening(&'a [u8]),
+    StartFailed { addr: &'a [u8], status: i32 },
+    AcceptFailed(i32),
+    TruncatedAddress(&'a [u8]),
+    TestLog,
+    NotListening(&'a [u8]),
+}
+
+fn format_socket_log_event(
+    event: SocketLogEvent<'_>,
+    err_str: impl FnOnce(i32) -> String,
+) -> (i32, String) {
+    match event {
+        SocketLogEvent::InvalidPort(port) => (
+            LOGLVL_ERR,
+            format!("Invalid port: {}", String::from_utf8_lossy(port)),
+        ),
+        SocketLogEvent::HostLookupFailed(endpoint) => (
+            LOGLVL_ERR,
+            format!("Host lookup failed: {}", String::from_utf8_lossy(endpoint)),
+        ),
+        SocketLogEvent::RemoveStaleFailed { addr, status } => (
+            LOGLVL_WRN,
+            format!(
+                "Failed to remove stale socket {}: {}",
+                String::from_utf8_lossy(addr),
+                err_str(status),
+            ),
+        ),
+        SocketLogEvent::AlreadyInUse(addr) => (
+            LOGLVL_ERR,
+            format!(
+                "Socket already in use by another Nvim instance: {}",
+                String::from_utf8_lossy(addr),
+            ),
+        ),
+    }
+}
+
+fn format_server_log_event(
+    event: ServerLogEvent<'_>,
+    err_str: impl FnOnce(i32) -> String,
+) -> (i32, String) {
+    match event {
+        ServerLogEvent::EmptyAddress => (LOGLVL_WRN, "Empty or NULL address".to_owned()),
+        ServerLogEvent::AlreadyListening(addr) => (
+            LOGLVL_ERR,
+            format!("Already listening on {}", String::from_utf8_lossy(addr)),
+        ),
+        ServerLogEvent::StartFailed { addr, status } => (
+            LOGLVL_WRN,
+            format!(
+                "Failed to start server: {}: {}",
+                err_str(status),
+                String::from_utf8_lossy(addr),
+            ),
+        ),
+        ServerLogEvent::AcceptFailed(status) => (
+            LOGLVL_ERR,
+            format!("Failed to accept connection: {}", err_str(status)),
+        ),
+        ServerLogEvent::TruncatedAddress(addr) => {
+            let trunc = String::from_utf8_lossy(truncate_server_address(addr));
+            (LOGLVL_ERR, format!("truncated server address: {trunc}..."))
+        }
+        ServerLogEvent::TestLog => (LOGLVL_ERR, "test log message".to_owned()),
+        ServerLogEvent::NotListening(addr) => (
+            LOGLVL_WRN,
+            format!("Not listening on {}", String::from_utf8_lossy(addr)),
+        ),
+    }
+}
+
+fn uv_error_lossy(status: i32) -> String {
+    // SAFETY: `UvError::message_ptr` returns a static NUL-terminated libuv error string.
+    unsafe { crate::logging::cstr_lossy(UvError(status).message_ptr()).into_owned() }
+}
+
+pub(crate) fn log_socket_event(event: SocketLogEvent<'_>) {
+    let (level, msg) = format_socket_log_event(event, uv_error_lossy);
+    // SAFETY: `log_fmt` is valid on the main thread with a static NUL-terminated function name.
+    unsafe {
+        crate::logging::log_fmt(
+            level,
+            ptr::null(),
+            c"reovim_socket_log",
+            429,
+            true,
+            format_args!("{msg}"),
+        );
+    }
+}
+
+pub(crate) fn log_server_event(event: ServerLogEvent<'_>) {
+    let (level, msg) = format_server_log_event(event, uv_error_lossy);
+    // SAFETY: `log_fmt` is valid on the main thread with a static NUL-terminated function name.
+    unsafe {
+        crate::logging::log_fmt(
+            level,
+            ptr::null(),
+            c"reovim_server_log",
+            441,
+            true,
+            format_args!("{msg}"),
+        );
+    }
+}
 
 pub unsafe extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
     false
 }
 
 pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller passes a valid `dict_T*` (or NULL) on the main thread.
     unsafe { crate::value::typval_retired::entry_tv_dict_to_env(dict.cast()).cast() }
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.
 pub(crate) unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
+    // SAFETY: `uv` is a live `uv_loop_t*` during event loop teardown on the main thread.
     unsafe {
         crate::logging::log_cstr(
             LOGLVL_ERR,
@@ -76,6 +189,7 @@ pub(crate) unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
 }
 
 pub(crate) unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
+    // SAFETY: Logging formatted stream pointer and pending byte count on the main thread.
     unsafe {
         crate::logging::log_fmt(
             LOGLVL_WRN,
@@ -88,92 +202,8 @@ pub(crate) unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void,
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_proc_os_exit(r: i32) {
-    unsafe {
-        os_exit(r);
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_proc_tree_kill(pid: i32, sig: i32) {
-    unsafe {
-        let _ = crate::os_proc::os_proc_tree_kill(pid, sig);
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_proc_preserve_exit() {
-    unsafe {
-        preserve_exit(ptr::null());
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_socket_log(event: i32, address: *const u8, result: i32) {
-    unsafe {
-        let addr = crate::logging::cstr_lossy(address);
-        match event {
-            0 => {
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_socket_log",
-                    429,
-                    true,
-                    format_args!("Invalid port: {addr}"),
-                );
-            }
-            1 => {
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_socket_log",
-                    429,
-                    true,
-                    format_args!("Host lookup failed: {addr}"),
-                );
-            }
-            2 => {}
-            3 => {
-                let err = crate::logging::cstr_lossy(UvError(result).message_ptr());
-                crate::logging::log_fmt(
-                    LOGLVL_WRN,
-                    ptr::null(),
-                    c"reovim_socket_log",
-                    429,
-                    true,
-                    format_args!("Failed to remove stale socket {addr}: {err}"),
-                );
-            }
-            4 => {
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_socket_log",
-                    429,
-                    true,
-                    format_args!("Socket already in use by another Nvim instance: {addr}"),
-                );
-            }
-            _ => {}
-        }
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_socket_alive_scratch(
-    loop_: *mut c_void,
-    addr: *const u8,
-) -> bool {
-    unsafe {
-        let mut stream = [0u64; 58];
-        let mut req = [0u64; 12];
-        socket::reovim_event_socket_alive(
-            loop_,
-            addr,
-            stream.as_mut_ptr().cast(),
-            req.as_mut_ptr().cast(),
-        )
-    }
-}
-
 pub(crate) unsafe extern "C" fn reovim_server_runtime_dir() -> *mut u8 {
+    // SAFETY: `K_XDG_RUNTIME_DIR` is a valid XDG variable index on the main thread.
     unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR) }
 }
 
@@ -183,96 +213,8 @@ pub unsafe extern "C" fn reovim_server_primary() -> *const u8 {
 }
 
 pub(crate) unsafe extern "C" fn reovim_server_primary_set(value: *const u8) {
+    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; `value` is null or NUL-terminated.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_SEND_SERVER, value, -1) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, status: i32) {
-    unsafe {
-        match kind {
-            0 => {
-                crate::logging::log_cstr(
-                    LOGLVL_WRN,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    c"Empty or NULL address",
-                );
-            }
-            1 => {
-                let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    format_args!("Already listening on {text_s}"),
-                );
-            }
-            2 => {
-                let err = crate::logging::cstr_lossy(UvError(status).message_ptr());
-                let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_fmt(
-                    LOGLVL_WRN,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    format_args!("Failed to start server: {err}: {text_s}"),
-                );
-            }
-            3 => {
-                let err = crate::logging::cstr_lossy(UvError(status).message_ptr());
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    format_args!("Failed to accept connection: {err}"),
-                );
-            }
-            4 => {
-                let bytes = if text.is_null() {
-                    b"(null)".as_slice()
-                } else {
-                    truncate_server_address(core::ffi::CStr::from_ptr(text.cast()).to_bytes())
-                };
-                let trunc = String::from_utf8_lossy(bytes);
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    format_args!("truncated server address: {trunc}..."),
-                );
-            }
-            5 => {
-                crate::logging::log_cstr(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    c"test log message",
-                );
-            }
-            6 => {
-                let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_fmt(
-                    LOGLVL_WRN,
-                    ptr::null(),
-                    c"reovim_server_log",
-                    441,
-                    true,
-                    format_args!("Not listening on {text_s}"),
-                );
-            }
-            _ => {}
-        }
-    }
 }
 
 /// Pure Safe Rust truncation of a server address for diagnostic logging (max 40 bytes).
@@ -346,8 +288,9 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
 #[cfg(test)]
 mod libuv_proc_retired_safe_tests {
     use super::{
-        format_server_init_error, server_init_error_fmt, server_init_non_uv_reason,
-        truncate_server_address,
+        LOGLVL_ERR, LOGLVL_WRN, ServerLogEvent, SocketLogEvent, format_server_init_error,
+        format_server_log_event, format_socket_log_event, server_init_error_fmt,
+        server_init_non_uv_reason, truncate_server_address,
     };
 
     #[test]
@@ -377,5 +320,83 @@ mod libuv_proc_retired_safe_tests {
         let m = format_server_init_error(false, b"bad", b"addr", &mut small);
         assert_eq!(m, 15);
         assert_eq!(&small, b"Failed $NVIM_LI\0");
+    }
+
+    #[test]
+    fn typed_socket_and_server_log_events_format_levels_and_messages() {
+        let fake_err = |code: i32| format!("ERR({code})");
+        assert_eq!(
+            format_socket_log_event(SocketLogEvent::InvalidPort(b"99999"), fake_err),
+            (LOGLVL_ERR, "Invalid port: 99999".to_owned())
+        );
+        assert_eq!(
+            format_socket_log_event(SocketLogEvent::HostLookupFailed(b"bad:80"), fake_err),
+            (LOGLVL_ERR, "Host lookup failed: bad:80".to_owned())
+        );
+        assert_eq!(
+            format_socket_log_event(
+                SocketLogEvent::RemoveStaleFailed {
+                    addr: b"/tmp/s",
+                    status: -13,
+                },
+                fake_err,
+            ),
+            (
+                LOGLVL_WRN,
+                "Failed to remove stale socket /tmp/s: ERR(-13)".to_owned(),
+            )
+        );
+        assert_eq!(
+            format_socket_log_event(SocketLogEvent::AlreadyInUse(b"/tmp/s"), fake_err),
+            (
+                LOGLVL_ERR,
+                "Socket already in use by another Nvim instance: /tmp/s".to_owned(),
+            )
+        );
+
+        assert_eq!(
+            format_server_log_event(ServerLogEvent::EmptyAddress, fake_err),
+            (LOGLVL_WRN, "Empty or NULL address".to_owned())
+        );
+        assert_eq!(
+            format_server_log_event(ServerLogEvent::AlreadyListening(b"/tmp/a"), fake_err),
+            (LOGLVL_ERR, "Already listening on /tmp/a".to_owned())
+        );
+        assert_eq!(
+            format_server_log_event(
+                ServerLogEvent::StartFailed {
+                    addr: b"/tmp/a",
+                    status: -1,
+                },
+                fake_err,
+            ),
+            (
+                LOGLVL_WRN,
+                "Failed to start server: ERR(-1): /tmp/a".to_owned(),
+            )
+        );
+        assert_eq!(
+            format_server_log_event(ServerLogEvent::AcceptFailed(-2), fake_err),
+            (
+                LOGLVL_ERR,
+                "Failed to accept connection: ERR(-2)".to_owned(),
+            )
+        );
+        let long_addr = [b'a'; 50];
+        let (lvl, trunc) =
+            format_server_log_event(ServerLogEvent::TruncatedAddress(&long_addr), fake_err);
+        assert_eq!(lvl, LOGLVL_ERR);
+        assert_eq!(
+            trunc,
+            format!("truncated server address: {}...", "a".repeat(40))
+        );
+        assert_eq!(
+            format_server_log_event(ServerLogEvent::TestLog, fake_err),
+            (LOGLVL_ERR, "test log message".to_owned())
+        );
+        assert_eq!(
+            format_server_log_event(ServerLogEvent::NotListening(b"/tmp/b"), fake_err),
+            (LOGLVL_WRN, "Not listening on /tmp/b".to_owned())
+        );
     }
 }
