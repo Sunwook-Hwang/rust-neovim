@@ -1019,7 +1019,10 @@ mod tests {
             &items,
             &[ApiObjectKind::Integer, ApiObjectKind::Integer]
         ));
-        assert!(!expect_kinds(&items[..1], &[ApiObjectKind::Boolean, ApiObjectKind::Integer]));
+        assert!(!expect_kinds(
+            &items[..1],
+            &[ApiObjectKind::Boolean, ApiObjectKind::Integer]
+        ));
 
         let ints = [int_obj(1), int_obj(2), int_obj(3)];
         assert!(has_leading_integers(&ints, 3));

@@ -1905,10 +1905,8 @@ mod tests {
         use std::io::{Read, Seek};
         use std::os::unix::io::AsRawFd;
 
-        let path = std::env::temp_dir().join(format!(
-            "rvim_direct_write_test_{}.tmp",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("rvim_direct_write_test_{}.tmp", std::process::id()));
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(true)

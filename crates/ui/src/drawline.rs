@@ -1211,7 +1211,10 @@ pub(crate) fn reovim_has_more_inline_virt(line: &LineVars, column: isize) -> boo
             core::slice::from_raw_parts(state.slots.items, state.slots.size)
         };
         for (begin, end) in [
-            (0usize, (state.current_end.max(0) as usize).min(indices.len())),
+            (
+                0usize,
+                (state.current_end.max(0) as usize).min(indices.len()),
+            ),
             (
                 (state.future_begin.max(0) as usize).min(indices.len()),
                 indices.len(),

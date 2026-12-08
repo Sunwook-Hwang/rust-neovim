@@ -1608,10 +1608,9 @@ fn apply_ui_option(
         }
         _ => {}
     }
-    if let Some(i) = UI_EXT_NAMES
-        .iter()
-        .position(|&ext_name| ext_name == key || (ext_name == b"ext_popupmenu" && key == b"popupmenu_external"))
-    {
+    if let Some(i) = UI_EXT_NAMES.iter().position(|&ext_name| {
+        ext_name == key || (ext_name == b"ext_popupmenu" && key == b"popupmenu_external")
+    }) {
         let UiOptionValue::Boolean(enabled) = value else {
             return UiOptionOutcome::err(UiOptionError::ExpectKind {
                 want: helpers::ApiObjectKind::Boolean,

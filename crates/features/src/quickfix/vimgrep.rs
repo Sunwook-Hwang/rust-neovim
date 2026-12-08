@@ -610,7 +610,11 @@ fn files(
                     .cast::<i32>()
                     & CMOD_HIDE
                     != 0;
-                let hidden_byte = buf_live.read_cstr_bytes(buf::HIDDEN).first().copied().unwrap_or(0);
+                let hidden_byte = buf_live
+                    .read_cstr_bytes(buf::HIDDEN)
+                    .first()
+                    .copied()
+                    .unwrap_or(0);
                 match dummy_disposition(
                     duplicate,
                     hide_cmdmod,
@@ -744,7 +748,10 @@ pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
                     }
                 }
                 super::reovim_qf_decrement_busy();
-                if valid && redraw && let Some(curwin) = window::host::curwin_live() {
+                if valid
+                    && redraw
+                    && let Some(curwin) = window::host::curwin_live()
+                {
                     fold::fold_update_all_internal(curwin.as_ptr());
                 }
             }
