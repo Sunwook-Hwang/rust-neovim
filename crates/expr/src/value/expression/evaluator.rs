@@ -76,13 +76,26 @@ macro_rules! evaluation {
         }
     };
 }
-#[cfg(test)]
 #[inline]
 fn skip_ascii_whitespace_bytes(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .position(|b| !matches!(b, b' ' | b'\t'))
         .unwrap_or(bytes.len())
+}
+
+#[inline]
+fn str2float_prefix(bytes: &[u8]) -> (bool, usize) {
+    let ws1 = skip_ascii_whitespace_bytes(bytes);
+    let rest = &bytes[ws1..];
+    let negative = rest.first() == Some(&b'-');
+    let after_sign = if matches!(rest.first(), Some(b'+' | b'-')) {
+        let after = &rest[1..];
+        &after[skip_ascii_whitespace_bytes(after)..]
+    } else {
+        rest
+    };
+    (negative, bytes.len() - after_sign.len())
 }
 #[inline]
 fn skip_ascii_digits_bytes(bytes: &[u8]) -> usize {
@@ -635,12 +648,38 @@ fn dict_add_bytes(dict: &mut DictMut<'_>, key: &[u8], val: &[u8]) {
 }
 
 #[inline]
+fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
+    let Some(&first) = bytes_with_nul.first() else {
+        return 0;
+    };
+    if first == 0 {
+        return 1;
+    }
+    if first < 0x80 {
+        let second = bytes_with_nul.get(1).copied().unwrap_or(0);
+        if second < 0x80 && !(first == b'\r' && second == b'\n') {
+            return 1;
+        }
+    }
+    let max_len = if bytes_with_nul.last() == Some(&0) {
+        bytes_with_nul.len().saturating_sub(1)
+    } else {
+        bytes_with_nul.len()
+    };
+    reovim_base::grapheme::cluster_len_slice::<false>(
+        bytes_with_nul,
+        crate::value::mbyte::arabic_shaping(),
+        |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+    )
+    .min(max_len)
+    .max(1)
+}
+
+#[inline]
 fn cluster_at(base: &CStr, offset: usize) -> usize {
-    let frame = EvaluatorFrame::new();
-    let len = base.to_bytes().len();
-    let clamped = offset.min(len);
-    // SAFETY: `base` is NUL-terminated and `clamped <= len`, so `add(clamped)` stays within `base`.
-    unsafe { cluster(&frame.expression, base.as_ptr().cast::<u8>().add(clamped)) }
+    let bytes_with_nul = base.to_bytes_with_nul();
+    let clamped = offset.min(bytes_with_nul.len().saturating_sub(1));
+    cluster_len_cstr(&bytes_with_nul[clamped..])
 }
 
 use crate::text::reovim_text_skipwhite as whitespace;
@@ -1299,6 +1338,31 @@ unsafe fn eval_env_var(
         1
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumberLiteralPrefix {
+    Float,
+    BlobHex,
+    SingleDigit(i64),
+    General,
+}
+
+#[inline]
+fn classify_number_literal(bytes: &[u8], want_string: bool) -> NumberLiteralPrefix {
+    if !want_string && looks_like_float_literal(bytes) {
+        NumberLiteralPrefix::Float
+    } else if bytes.len() >= 2 && bytes[0] == b'0' && matches!(bytes[1], b'z' | b'Z') {
+        NumberLiteralPrefix::BlobHex
+    } else if bytes.first().is_some_and(u8::is_ascii_digit)
+        && !bytes
+            .get(1)
+            .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'\'')
+    {
+        NumberLiteralPrefix::SingleDigit(i64::from(bytes[0] - b'0'))
+    } else {
+        NumberLiteralPrefix::General
+    }
+}
+
 unsafe fn eval_number(
     e: &EvaluatorFrame,
     arg: *mut *mut u8,
@@ -1309,16 +1373,15 @@ unsafe fn eval_number(
     // SAFETY: strict float grammar and blob hex pairs preserve failure/advance semantics.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr((*arg).cast()).to_bytes();
-        // Float lookahead is unused when concatenation requires an integer.
-        let floating = !want_string && looks_like_float_literal(bytes);
-        if floating {
-            let mut f = 0.0;
-            *arg = (*arg).add(string2float(&e.expression, *arg, &mut f));
-            if evaluate {
-                safe_tv::set_float(&mut *ret, f);
+        match classify_number_literal(bytes, want_string) {
+            NumberLiteralPrefix::Float => {
+                let mut f = 0.0;
+                *arg = (*arg).add(string2float(&e.expression, *arg, &mut f));
+                if evaluate {
+                    safe_tv::set_float(&mut *ret, f);
+                }
             }
-        } else if bytes.len() >= 2 && bytes[0] == b'0' && matches!(bytes[1], b'z' | b'Z') {
-            match parse_blob_hex_literal(&bytes[2..], evaluate) {
+            NumberLiteralPrefix::BlobHex => match parse_blob_hex_literal(&bytes[2..], evaluate) {
                 None => {
                     if evaluate {
                         safe_tv::emit_error(
@@ -1337,43 +1400,41 @@ unsafe fn eval_number(
                     }
                     *arg = (*arg).add(2 + consumed);
                 }
-            }
-        } else if bytes.first().is_some_and(u8::is_ascii_digit)
-            && !bytes
-                .get(1)
-                .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'\'')
-        {
-            // No prefix, separator or overflow is possible for a single decimal digit.
-            if evaluate {
-                ValueMut::from_value(&mut *ret).set_number(i64::from(bytes[0] - b'0'));
-            }
-            *arg = (*arg).add(1);
-        } else {
-            let mut len = 0;
-            let mut n = 0;
-            crate::text::reovim_text_str2nr(
-                *arg,
-                ptr::null_mut(),
-                &mut len,
-                15,
-                &mut n,
-                ptr::null_mut(),
-                0,
-                true,
-                ptr::null_mut(),
-            );
-            if len == 0 {
+            },
+            NumberLiteralPrefix::SingleDigit(digit) => {
+                // No prefix, separator or overflow is possible for a single decimal digit.
                 if evaluate {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        eval_host::invexpr(),
-                        *arg,
-                    );
+                    ValueMut::from_value(&mut *ret).set_number(digit);
                 }
-                return 0;
+                *arg = (*arg).add(1);
             }
-            *arg = (*arg).add(len as usize);
-            if evaluate {
-                ValueMut::from_value(&mut *ret).set_number(n);
+            NumberLiteralPrefix::General => {
+                let mut len = 0;
+                let mut n = 0;
+                crate::text::reovim_text_str2nr(
+                    *arg,
+                    ptr::null_mut(),
+                    &mut len,
+                    15,
+                    &mut n,
+                    ptr::null_mut(),
+                    0,
+                    true,
+                    ptr::null_mut(),
+                );
+                if len == 0 {
+                    if evaluate {
+                        (crate::value::typval_retired::reovim_value_string_error)(
+                            eval_host::invexpr(),
+                            *arg,
+                        );
+                    }
+                    return 0;
+                }
+                *arg = (*arg).add(len as usize);
+                if evaluate {
+                    ValueMut::from_value(&mut *ret).set_number(n);
+                }
             }
         }
         1
@@ -1399,21 +1460,32 @@ evaluation!(skip_expr, reovim_skip_expr, (e, arg: *mut *mut u8, context: *mut Ev
         result
     }
 });
-fn typval2string(e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
+fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
     if join && tv.kind == LIST {
-        let mut ga = empty_byte_garray(80);
-        // SAFETY: `tv.kind == LIST` guarantees `tv.data.list` is active; `ga.data` is owned.
-        unsafe {
-            let list = tv.data.list;
-            if !list.is_null() {
-                tv_list_join(&e.expression, &mut ga, list, c"\n".as_ptr().cast());
-                if list_len(list) > 0 {
-                    garray::reovim_ga_append(&mut ga, b'\n');
+        let mut out = Vec::new();
+        if let Some(list) = safe_tv::list_ref(tv)
+            && list.len > 0
+        {
+            for (i, item) in safe_tv::ListIter::from_val(tv).enumerate() {
+                if safe_tv::got_int_flag() {
+                    break;
                 }
+                if with_encoded_echo(item, |encoded| {
+                    if i != 0 {
+                        out.push(b'\n');
+                    }
+                    out.extend_from_slice(encoded.to_bytes());
+                })
+                .is_none()
+                {
+                    out.clear();
+                    break;
+                }
+                safe_tv::fast_breakcheck();
             }
-            garray::reovim_ga_append(&mut ga, 0);
+            out.push(b'\n');
         }
-        ga.data
+        duplicate_bytes(&out)
     } else if matches!(tv.kind, LIST | DICT) {
         // SAFETY: `tv` is a live `Value` on the editor main thread.
         unsafe { eval_host::encode_string(tv, ptr::null_mut()) }
@@ -2696,7 +2768,7 @@ evaluation!(restore_vimvar, reovim_restore_vimvar, (e, index: i32, saved: *const
         let key = CStr::from_ptr(ptr::addr_of!((*item).key).cast());
         let slot = lookup(&*table, key.to_bytes());
         if is_empty_slot(&*slot) {
-            crate::value::expression::evaluator::retired::hosts::internal_error(c"restore_vimvar()".as_ptr().cast());
+            safe_tv::emit_internal_error(c"restore_vimvar()");
         } else {
             crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
         }
@@ -2752,76 +2824,105 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: 
         }
     }
 });
-evaluation!(find_name_end, reovim_find_name_end, (e, arg: *const u8, expr_start: *mut *const u8, expr_end: *mut *const u8, flags: i32) -> *const u8, {
-    // SAFETY: source is terminated; quote skipping and brace nesting retain byte/grapheme boundaries.
-    unsafe {
-        if !expr_start.is_null() {
-            *expr_start = ptr::null();
-            *expr_end = ptr::null();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NameEndSpan {
+    end: usize,
+    expr_start: Option<usize>,
+    expr_end: Option<usize>,
+}
+
+fn find_name_end_bytes(bytes_with_nul: &[u8], flags: i32) -> NameEndSpan {
+    let mut span = NameEndSpan {
+        end: 0,
+        expr_start: None,
+        expr_end: None,
+    };
+    let first = bytes_with_nul.first().copied().unwrap_or(0);
+    if flags & 2 != 0 && !is_name_start_char(i32::from(first as i8)) && first != b'{' {
+        return span;
+    }
+    let mut magic = 0i32;
+    let mut bracket = 0i32;
+    let mut pos = 0usize;
+    while let Some(&b) = bytes_with_nul.get(pos) {
+        if b == 0 {
+            break;
         }
-        if flags & 2 != 0 && !is_name_start_char(i32::from(*arg as i8)) && *arg != b'{' {
-            return arg;
+        let next = bytes_with_nul.get(pos + 1).copied().unwrap_or(0);
+        let keep_going = is_name_char(i32::from(b as i8))
+            || b == b'{'
+            || (flags & 1 != 0
+                && (b == b'[' || (b == b'.' && is_dict_char(i32::from(next as i8)))))
+            || magic != 0
+            || bracket != 0;
+        if !keep_going {
+            break;
         }
-        let mut magic = 0i32;
-        let mut bracket = 0i32;
-        let mut p = arg;
-        while *p != 0
-            && (is_name_char(i32::from(*p as i8))
-                || *p == b'{'
-                || (flags & 1 != 0
-                    && (*p == b'['
-                        || (*p == b'.' && is_dict_char(i32::from(*p.add(1) as i8)))))
-                || magic != 0
-                || bracket != 0)
+        if b == b'\'' {
+            pos += 1;
+            while pos < bytes_with_nul.len() && !matches!(bytes_with_nul[pos], 0 | b'\'') {
+                pos += cluster_len_cstr(&bytes_with_nul[pos..]);
+            }
+            if bytes_with_nul.get(pos).copied().unwrap_or(0) == 0 {
+                break;
+            }
+        } else if b == b'"' {
+            pos += 1;
+            while pos < bytes_with_nul.len() && !matches!(bytes_with_nul[pos], 0 | b'"') {
+                if bytes_with_nul[pos] == b'\\'
+                    && bytes_with_nul.get(pos + 1).copied().unwrap_or(0) != 0
+                {
+                    pos += 1;
+                }
+                pos += cluster_len_cstr(&bytes_with_nul[pos..]);
+            }
+            if bytes_with_nul.get(pos).copied().unwrap_or(0) == 0 {
+                break;
+            }
+        } else if bracket == 0
+            && magic == 0
+            && b == b':'
+            && ((pos > 1 && bytes_with_nul[pos - 1] != b'}')
+                || (pos == 1 && !b"abglstvw".contains(&bytes_with_nul[0])))
         {
-            if *p == b'\'' {
-                p = p.add(1);
-                while *p != 0 && *p != b'\'' {
-                    p = p.add(cluster(&e.expression, p));
-                }
-                if *p == 0 {
-                    break;
-                }
-            } else if *p == b'"' {
-                p = p.add(1);
-                while *p != 0 && *p != b'"' {
-                    if *p == b'\\' && *p.add(1) != 0 {
-                        p = p.add(1);
-                    }
-                    p = p.add(cluster(&e.expression, p));
-                }
-                if *p == 0 {
-                    break;
-                }
-            } else if bracket == 0 && magic == 0 && *p == b':' {
-                let len = p.offset_from(arg) as i32;
-                if (len > 1 && *p.sub(1) != b'}') || (len == 1 && !b"abglstvw".contains(&*arg)) {
-                    break;
-                }
-            }
-            if magic == 0 {
-                if *p == b'[' {
-                    bracket = bracket.wrapping_add(1);
-                } else if *p == b']' {
-                    bracket = bracket.wrapping_sub(1);
-                }
-            }
-            if bracket == 0 {
-                if *p == b'{' {
-                    magic = magic.wrapping_add(1);
-                    if !expr_start.is_null() && (*expr_start).is_null() {
-                        *expr_start = p;
-                    }
-                } else if *p == b'}' {
-                    magic = magic.wrapping_sub(1);
-                    if !expr_start.is_null() && magic == 0 && (*expr_end).is_null() {
-                        *expr_end = p;
-                    }
-                }
-            }
-            p = p.add(cluster(&e.expression, p));
+            break;
         }
-        p
+        let cur = bytes_with_nul[pos];
+        if magic == 0 {
+            if cur == b'[' {
+                bracket = bracket.wrapping_add(1);
+            } else if cur == b']' {
+                bracket = bracket.wrapping_sub(1);
+            }
+        }
+        if bracket == 0 {
+            if cur == b'{' {
+                magic = magic.wrapping_add(1);
+                if span.expr_start.is_none() {
+                    span.expr_start = Some(pos);
+                }
+            } else if cur == b'}' {
+                magic = magic.wrapping_sub(1);
+                if magic == 0 && span.expr_end.is_none() {
+                    span.expr_end = Some(pos);
+                }
+            }
+        }
+        pos += cluster_len_cstr(&bytes_with_nul[pos..]);
+    }
+    span.end = pos;
+    span
+}
+
+evaluation!(find_name_end, reovim_find_name_end, (_e, arg: *const u8, expr_start: *mut *const u8, expr_end: *mut *const u8, flags: i32) -> *const u8, {
+    // SAFETY: `arg` is a valid NUL-terminated C string; optional output pointers are valid when non-null.
+    unsafe {
+        let span = find_name_end_bytes(CStr::from_ptr(arg.cast()).to_bytes_with_nul(), flags);
+        if !expr_start.is_null() {
+            *expr_start = span.expr_start.map_or(ptr::null(), |off| arg.add(off));
+            *expr_end = span.expr_end.map_or(ptr::null(), |off| arg.add(off));
+        }
+        arg.add(span.end)
     }
 });
 /// Safe Rust fast-path scanner for plain ASCII Vim variable names (`v:val`, `v:key`,
@@ -2973,17 +3074,12 @@ fn classify_var_target_prefix(bytes: &[u8]) -> VarTargetPrefix {
     }
 }
 
-fn skip_var_one(e: &EvaluatorFrame, arg: &CStr) -> usize {
+fn skip_var_one(_e: &EvaluatorFrame, arg: &CStr) -> usize {
     let bytes = arg.to_bytes();
     match classify_var_target_prefix(bytes) {
         VarTargetPrefix::Register(advance) => advance,
         VarTargetPrefix::NameScan(offset) => {
-            let base = arg.as_ptr().cast::<u8>();
-            // SAFETY: `offset <= bytes.len()` and `arg` is NUL-terminated; `find_name_end` returns a pointer within `arg`.
-            unsafe {
-                let end = find_name_end(e, base.add(offset), ptr::null_mut(), ptr::null_mut(), 3);
-                end.offset_from(base) as usize
-            }
+            offset + find_name_end_bytes(&arg.to_bytes_with_nul()[offset..], 3).end
         }
     }
 }
@@ -3432,16 +3528,7 @@ pub(crate) fn reovim_f_escape(args: &mut [Value], ret: &mut Value) {
             false,
             evaluator_escape_remove,
             crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *crate::startup::globals_retired::p_arshape
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                != 0
-                && *crate::startup::globals_retired::p_tbidi
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    == 0,
+            crate::value::mbyte::arabic_shaping(),
             crate::value::expression::evaluator::retired::hosts::xmalloc,
         )
     };
@@ -3521,22 +3608,7 @@ pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut buf = [0u8; 65];
     let s = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
-    let bytes = s.to_bytes();
-    fn skip_ws(b: &[u8]) -> &[u8] {
-        let idx = b
-            .iter()
-            .position(|&c| !matches!(c, b' ' | b'\t'))
-            .unwrap_or(b.len());
-        &b[idx..]
-    }
-    let rest = skip_ws(bytes);
-    let negative = rest.first() == Some(&b'-');
-    let rest = if matches!(rest.first(), Some(b'+' | b'-')) {
-        skip_ws(&rest[1..])
-    } else {
-        rest
-    };
-    let offset = bytes.len() - rest.len();
+    let (negative, offset) = str2float_prefix(s.to_bytes());
     let mut val = 0.0f64;
     // SAFETY: `s.as_ptr().add(offset)` is within the NUL-terminated CStr `s`.
     unsafe {
@@ -3755,7 +3827,9 @@ pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
         }
         let ok = tv_dict_watcher_remove(
             &frame.expression,
-            args[0].data.dict,
+            TypvalRef::from_ref(&args[0])
+                .as_dict_ptr()
+                .unwrap_or(ptr::null_mut()),
             key.as_ptr().cast(),
             key.to_bytes().len(),
             &callback,
@@ -4011,6 +4085,23 @@ pub struct RandomState {
     words: [u32; 4],
     initialized: bool,
 }
+#[inline]
+fn is_valid_rand_seed(arg: &Value) -> bool {
+    safe_tv::list_ref(arg).is_some_and(|l| {
+        if l.len != 4 {
+            return false;
+        }
+        let mut count = 0usize;
+        for v in safe_tv::ListIter::from_val(arg) {
+            if v.kind != NUMBER {
+                return false;
+            }
+            count += 1;
+        }
+        count == 4
+    })
+}
+
 pub(crate) fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
     let seed_arg = args.first().filter(|v| v.kind != UNKNOWN);
     let result = match seed_arg {
@@ -4029,31 +4120,18 @@ pub(crate) fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
             }
         }
         Some(arg) => {
-            let valid_seed = safe_tv::list_ref(arg).is_some_and(|l| {
-                if l.len != 4 {
-                    return false;
-                }
-                let mut count = 0usize;
-                for v in safe_tv::ListIter::from_val(arg) {
-                    if v.kind != NUMBER {
-                        return false;
-                    }
-                    count += 1;
-                }
-                count == 4
-            });
-            let stepped = if valid_seed {
+            let stepped = if is_valid_rand_seed(arg) {
                 let list = TypvalRef::from_ref(arg)
                     .as_list_ptr()
                     .unwrap_or(ptr::null_mut());
-                // SAFETY: `valid_seed` verified `list` is non-null with 4 `NUMBER` items; update them in place.
+                // SAFETY: `is_valid_rand_seed` verified `list` is non-null with 4 `NUMBER` items; update them in place.
                 unsafe {
                     let mut seed = [0u32; 4];
                     let mut slots = [ptr::null_mut::<Value>(); 4];
                     let mut item = first(list);
                     for i in 0..4 {
                         slots[i] = ptr::addr_of_mut!((*item).value);
-                        seed[i] = (*slots[i]).data.number as u32;
+                        seed[i] = safe_tv::get_number(&*slots[i]) as u32;
                         item = (*item).next;
                     }
                     let val = super::xoshiro128starstar_step(&mut seed);
@@ -4367,25 +4445,43 @@ impl Default for WindowSwitch {
     }
 }
 #[inline]
-fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name_bytes: &[u8], tv: &mut Value) {
+fn strip_option_prefix(name: &CStr) -> Option<&CStr> {
+    let opt_bytes = name.to_bytes_with_nul().strip_prefix(b"&")?;
+    CStr::from_bytes_with_nul(opt_bytes).ok()
+}
+
+#[inline]
+fn format_scoped_var_name<'a>(
+    scope: u8,
+    name_bytes: &[u8],
+    stack: &'a mut [u8; 128],
+    heap: &'a mut Vec<u8>,
+) -> &'a [u8] {
     let full_len = name_bytes.len() + 2;
-    let mut stack = [0u8; 128];
-    let mut heap = Vec::new();
-    let ptr = if full_len < stack.len() {
+    if full_len < stack.len() {
         stack[0] = scope;
         stack[1] = b':';
         stack[2..full_len].copy_from_slice(name_bytes);
-        stack.as_ptr()
+        stack[full_len] = 0;
+        &stack[..full_len]
     } else {
+        heap.clear();
         heap.reserve(full_len + 1);
         heap.push(scope);
         heap.push(b':');
         heap.extend_from_slice(name_bytes);
         heap.push(0);
-        heap.as_ptr()
-    };
-    // SAFETY: `ptr` points to a live NUL-terminated buffer of length `full_len` across `set_var`.
-    unsafe { eval_host::set_var(ptr, full_len, tv, true) };
+        &heap[..full_len]
+    }
+}
+
+#[inline]
+fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name_bytes: &[u8], tv: &mut Value) {
+    let mut stack = [0u8; 128];
+    let mut heap = Vec::new();
+    let full = format_scoped_var_name(scope, name_bytes, &mut stack, &mut heap);
+    // SAFETY: `full` is backed by a live NUL-terminated buffer of length `full.len()` across `set_var`.
+    unsafe { eval_host::set_var(full.as_ptr(), full.len(), tv, true) };
 }
 evaluation!(f_setbufvar, reovim_f_setbufvar, (e, args: *mut Value, _ret: *mut Value) -> (), {
     // SAFETY: buffer context changes restore after option/variable callbacks, exactly in C order.
@@ -4401,9 +4497,7 @@ evaluation!(f_setbufvar, reovim_f_setbufvar, (e, args: *mut Value, _ret: *mut Va
         if buffer.is_null() {
             return;
         }
-        if let Some(opt_bytes) = name_cstr.to_bytes_with_nul().strip_prefix(b"&")
-            && let Ok(opt_name) = CStr::from_bytes_with_nul(opt_bytes)
-        {
+        if let Some(opt_name) = strip_option_prefix(name_cstr) {
             let mut saved = empty_autocmd_save();
             eval_host::prepare_buffer(&mut saved, buffer);
             set_option_from_tv(e, opt_name, &mut *args.add(2));
@@ -4470,9 +4564,7 @@ evaluation!(setwinvar, reovim_setwinvar, (e, args: *mut Value, offset: i32) -> (
         let switch = tab != curtab || win != curwin;
         let mut saved = WindowSwitch::default();
         if !switch || crate::value::window::reovim_switch_win(ptr::addr_of_mut!(saved).cast(), win, tab, true) != 0 {
-            if let Some(opt_bytes) = name_cstr.to_bytes_with_nul().strip_prefix(b"&")
-                && let Ok(opt_name) = CStr::from_bytes_with_nul(opt_bytes)
-            {
+            if let Some(opt_name) = strip_option_prefix(name_cstr) {
                 set_option_from_tv(e, opt_name, &mut *tv);
             } else {
                 set_scoped_variable(e, b'w', name_cstr.to_bytes(), &mut *tv);
@@ -4948,6 +5040,20 @@ fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
         eval_host::free_block(buffer.cast());
     }
 }
+#[inline]
+fn get_blob_byte(bytes: &[u8], idx_i64: i64) -> Option<u8> {
+    let len = bytes.len() as i32;
+    let mut idx = idx_i64 as i32;
+    if idx < 0 {
+        idx = len.wrapping_add(idx);
+    }
+    if idx < 0 || idx >= len {
+        None
+    } else {
+        Some(bytes[idx as usize])
+    }
+}
+
 pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
     let frame = EvaluatorFrame::new();
     let mut source: Option<&Value> = None;
@@ -4956,17 +5062,12 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
         BLOB => {
             let (idx_i64, error) = safe_tv::get_number_checked(&args[1]);
             if !error {
-                let bytes = safe_tv::blob_bytes(&args[0]);
-                let len = bytes.len() as i32;
-                let mut idx = idx_i64 as i32;
-                if idx < 0 {
-                    idx = len.wrapping_add(idx);
-                }
-                if idx < 0 || idx >= len {
-                    ValueMut::from_value(ret).set_number(-1);
-                } else {
-                    ValueMut::from_value(ret).set_number(i64::from(bytes[idx as usize]));
-                    found = true;
+                match get_blob_byte(safe_tv::blob_bytes(&args[0]), idx_i64) {
+                    Some(byte) => {
+                        ValueMut::from_value(ret).set_number(i64::from(byte));
+                        found = true;
+                    }
+                    None => ValueMut::from_value(ret).set_number(-1),
                 }
             }
         }
@@ -5045,7 +5146,7 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                                     (*partial).argc as usize,
                                 );
                                 for arg in argv {
-                                    list_append_tv(list.as_ptr(), arg);
+                                    safe_tv::list_append_val(&mut list, arg);
                                 }
                             }
                         }
@@ -6370,5 +6471,96 @@ mod plain_name_tests {
             plan_common_function_args(&[empty_str, num]),
             Err(CommonFuncArgError::NotListOrDict)
         );
+    }
+
+    #[test]
+    fn safe_name_end_cluster_number_and_blob_helpers() {
+        use super::{
+            LIST, NUMBER, NumberLiteralPrefix, Payload, Value, classify_number_literal, cluster_at,
+            cluster_len_cstr, find_name_end_bytes, format_scoped_var_name, get_blob_byte,
+            is_valid_rand_seed, str2float_prefix, strip_option_prefix,
+        };
+
+        assert_eq!(cluster_len_cstr(b""), 0);
+        assert_eq!(cluster_len_cstr(b"\0"), 1);
+        assert_eq!(cluster_at(c"abc", 0), 1);
+        assert_eq!(cluster_at(c"abc", 99), 1);
+        assert_eq!(cluster_at(c"e\u{0301}x", 0), 3);
+
+        let simple = find_name_end_bytes(b"g:foo#bar + 1\0", 3);
+        assert_eq!(simple.end, 9);
+        assert_eq!(simple.expr_start, None);
+        assert_eq!(simple.expr_end, None);
+
+        let curly = find_name_end_bytes(b"s:pre_{a + 1}.key['x'] \0", 3);
+        assert_eq!(curly.end, 22);
+        assert_eq!(curly.expr_start, Some(6));
+        assert_eq!(curly.expr_end, Some(12));
+
+        let invalid_start = find_name_end_bytes(b"1abc\0", 2);
+        assert_eq!(invalid_start.end, 0);
+
+        let no_dict = find_name_end_bytes(b"foo.bar\0", 0);
+        assert_eq!(no_dict.end, 3);
+
+        assert_eq!(str2float_prefix(b" \t- \t12.5"), (true, 5));
+        assert_eq!(str2float_prefix(b"+3.0"), (false, 1));
+        assert_eq!(str2float_prefix(b"1.0"), (false, 0));
+
+        assert_eq!(
+            classify_number_literal(b"1.5", false),
+            NumberLiteralPrefix::Float
+        );
+        assert_eq!(
+            classify_number_literal(b"1.5", true),
+            NumberLiteralPrefix::SingleDigit(1)
+        );
+        assert_eq!(
+            classify_number_literal(b"0zdead", false),
+            NumberLiteralPrefix::BlobHex
+        );
+        assert_eq!(
+            classify_number_literal(b"7 + 1", false),
+            NumberLiteralPrefix::SingleDigit(7)
+        );
+        assert_eq!(
+            classify_number_literal(b"42", false),
+            NumberLiteralPrefix::General
+        );
+
+        assert_eq!(strip_option_prefix(c"&tabstop"), Some(c"tabstop"));
+        assert_eq!(strip_option_prefix(c"foo"), None);
+
+        let mut stack = [0u8; 128];
+        let mut heap = Vec::new();
+        assert_eq!(
+            format_scoped_var_name(b'b', b"foo", &mut stack, &mut heap),
+            b"b:foo"
+        );
+        assert_eq!(stack[5], 0);
+        let long_name = vec![b'x'; 140];
+        let long_out = format_scoped_var_name(b'w', &long_name, &mut stack, &mut heap);
+        assert_eq!(&long_out[..2], b"w:");
+        assert_eq!(&long_out[2..], long_name.as_slice());
+
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", 1), Some(0x20));
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", -1), Some(0x30));
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", 3), None);
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", -4), None);
+
+        let num = Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload { number: 1 },
+        };
+        assert!(!is_valid_rand_seed(&num));
+        let null_list = Value {
+            kind: LIST,
+            lock: 0,
+            data: Payload {
+                list: core::ptr::null_mut(),
+            },
+        };
+        assert!(!is_valid_rand_seed(&null_list));
     }
 }
