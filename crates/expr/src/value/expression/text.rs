@@ -451,14 +451,8 @@ pub fn scanned_codepoint_length_bytes(bytes: &[u8]) -> usize {
     }
 }
 
-// The caller has already checked NUL; only codepoint bytes, never composing marks.
-#[inline]
-unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
-    // SAFETY: `p` points to a non-NUL byte in a NUL-terminated string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() };
-    scanned_codepoint_length_bytes(bytes)
-}
 text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: `args` and `ret` obey Vim builtin Value ABI contracts.
     unsafe {
         (*ret).data.number = -1;
         let s = retired::tv_get_string_chk(args);
@@ -482,7 +476,8 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
             byte += if !(0xc0..=0xfd).contains(&first) {
                 1
             } else {
-                scanned_codepoint_length(s.add(byte))
+                let tail = core::ffi::CStr::from_ptr(s.add(byte).cast()).to_bytes();
+                scanned_codepoint_length_bytes(tail)
             };
             idx -= 1;
         }
@@ -542,54 +537,69 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = stridx_bytes(haystack, needle, start);
     }
 });
+/// Pure Safe Rust fast-path character/UTF-16 counter for ASCII-leading byte slices.
+/// Returns `None` when the slice starts with a non-ASCII byte (or second byte is non-ASCII),
+/// signaling the caller to fall back to the general scanner.
 #[inline]
-unsafe fn ascii_leading_count<const UTF16: bool, const COMBINING: bool>(
-    e: &TextFrame,
-    p: *const u8,
+fn ascii_leading_count_bytes<const UTF16: bool, const COMBINING: bool>(
+    bytes: &[u8],
+    ascii_run_fn: impl Fn(&[u8]) -> usize,
+    decode_step: impl Fn(&[u8]) -> (usize, i32),
 ) -> Option<i64> {
-    unsafe {
-        if *p == 0 {
-            return Some(0);
-        }
-        if *p >= 128 || *p.add(1) >= 128 {
-            return None;
-        }
-        let len = garray::string_len(p);
-        let (mut offset, mut count) = (0usize, 0i64);
-        while offset < len {
-            let q = p.add(offset);
-            if *q < 128 {
-                let n = crate::text_unicode::ascii_run(q, len - offset);
-                // Leave the last ASCII base for grapheme processing when a
-                // non-ASCII character follows; it might be a combining mark.
-                let take = if COMBINING && offset + n < len {
-                    n - 1
-                } else {
-                    n
-                };
-                if take != 0 {
-                    offset += take;
-                    count += take as i64;
-                    continue;
-                }
-            }
-            let (n, c) = if COMBINING {
-                e.translation_step(q)
-            } else {
-                crate::utf8::decode_with_length(q)
-            };
-            count += if UTF16 && c > 0xffff { 2 } else { 1 };
-            offset += n;
-        }
-        Some(count)
+    if bytes.is_empty() {
+        return Some(0);
     }
+    if bytes[0] >= 128 || bytes.get(1).copied().unwrap_or(0) >= 128 {
+        return None;
+    }
+    let len = bytes.len();
+    let (mut offset, mut count) = (0usize, 0i64);
+    while offset < len {
+        let rest = &bytes[offset..];
+        if rest[0] < 128 {
+            let n = ascii_run_fn(rest);
+            // Leave the last ASCII base for grapheme processing when a
+            // non-ASCII character follows; it might be a combining mark.
+            let take = if COMBINING && offset + n < len {
+                n - 1
+            } else {
+                n
+            };
+            if take != 0 {
+                offset += take;
+                count += take as i64;
+                continue;
+            }
+        }
+        let (n, c) = decode_step(rest);
+        count += if UTF16 && c > 0xffff { 2 } else { 1 };
+        offset += n.max(1).min(len - offset);
+    }
+    Some(count)
 }
 text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> (), {
+    // SAFETY: `args` and `ret` obey Vim builtin Value ABI contracts.
     unsafe {
         let mut p = retired::tv_get_string(args);
-        if let Some(count) = if skipcc { ascii_leading_count::<false, true>(e, p) } else { ascii_leading_count::<false, false>(e, p) } {
-            (*ret).data.number = count;
-            return;
+        if *p == 0 || (*p < 128 && *p.add(1) < 128) {
+            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let fast = if skipcc {
+                ascii_leading_count_bytes::<false, true>(
+                    bytes,
+                    |rest| crate::text_unicode::ascii_run(rest.as_ptr(), rest.len()),
+                    |rest| e.translation_step(rest.as_ptr()),
+                )
+            } else {
+                ascii_leading_count_bytes::<false, false>(
+                    bytes,
+                    |rest| crate::text_unicode::ascii_run(rest.as_ptr(), rest.len()),
+                    |rest| crate::utf8::decode_with_length(rest.as_ptr()),
+                )
+            };
+            if let Some(count) = fast {
+                (*ret).data.number = count;
+                return;
+            }
         }
         let mut count = 0i64;
         if skipcc {
@@ -598,8 +608,10 @@ text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> ()
                 count += 1;
             }
         } else {
-            while *p != 0 {
-                p = p.add(scanned_codepoint_length(p));
+            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let mut offset = 0usize;
+            while offset < bytes.len() {
+                offset += scanned_codepoint_length_bytes(&bytes[offset..]);
                 count += 1;
             }
         }
@@ -637,9 +649,25 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
         let countcc =
             (*args.add(1)).kind != UNKNOWN && retired::tv_get_bool_chk(args.add(1), ptr::null_mut()) != 0;
         let mut p = retired::tv_get_string(args);
-        if let Some(count) = if countcc { ascii_leading_count::<true, false>(e, p) } else { ascii_leading_count::<true, true>(e, p) } {
-            (*ret).data.number = count;
-            return;
+        if *p == 0 || (*p < 128 && *p.add(1) < 128) {
+            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let fast = if countcc {
+                ascii_leading_count_bytes::<true, false>(
+                    bytes,
+                    |rest| crate::text_unicode::ascii_run(rest.as_ptr(), rest.len()),
+                    |rest| crate::utf8::decode_with_length(rest.as_ptr()),
+                )
+            } else {
+                ascii_leading_count_bytes::<true, true>(
+                    bytes,
+                    |rest| crate::text_unicode::ascii_run(rest.as_ptr(), rest.len()),
+                    |rest| e.translation_step(rest.as_ptr()),
+                )
+            };
+            if let Some(count) = fast {
+                (*ret).data.number = count;
+                return;
+            }
         }
         let mut count = 0i64;
         if countcc && *p >= 128 && crate::utf8::lead_length(*p) == 1 {
@@ -675,62 +703,62 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = i64::from(host::display_width(col, s).wrapping_sub(col));
     }
 });
-// Typed, bounded slices need only their prefix. Coercion/negative/omitted
-// and combining-option paths keep the original controller below.
+/// Pure Safe Rust bounded character or byte slicing for `strcharpart`/`strpart` fast paths.
 #[inline]
-unsafe fn bounded_explicit_slice(
-    _e: &TextFrame,
-    args: *mut Value,
-    ret: *mut Value,
-    s: *const u8,
+fn bounded_slice_bytes(
+    bytes: &[u8],
+    start: usize,
+    length: usize,
     characters: bool,
-) -> bool {
-    unsafe {
-        if (*args.add(2)).kind != NUMBER
-            || (*args.add(3)).kind != UNKNOWN
-            || (*args.add(1)).kind != NUMBER
-            || (*args).kind != STRING
-        {
-            return false;
-        }
-        let start = (*args.add(1)).data.number;
-        let length = (*args.add(2)).data.number;
-        if start < 0 || length < 0 || (characters && (start > 64 || length > 64)) {
-            return false;
-        }
-        let (begin, bytes) = if characters {
-            let mut begin = s;
-            for _ in 0..start {
-                if *begin == 0 {
-                    break;
-                }
-                begin = begin.add(char_len(begin) as usize);
-            }
-            let mut end = begin;
-            for _ in 0..length {
-                if *end == 0 {
-                    break;
-                }
-                end = end.add(char_len(end) as usize);
-            }
-            (begin, end.offset_from(begin) as usize)
-        } else {
-            let start = usize::try_from(start).unwrap_or(usize::MAX);
-            let length = usize::try_from(length).unwrap_or(usize::MAX);
-            let available = strnlen(s.cast(), start.saturating_add(length));
-            let begin = start.min(available);
-            (s.add(begin), available - begin)
-        };
-        (*ret).kind = STRING;
-        (*ret).data.string = duplicate(begin, bytes);
-        true
+    char_len_fn: impl Fn(&[u8]) -> usize,
+) -> &[u8] {
+    if !characters {
+        let begin = start.min(bytes.len());
+        let end = begin.saturating_add(length).min(bytes.len());
+        return &bytes[begin..end];
     }
+    let mut begin = 0usize;
+    for _ in 0..start {
+        if begin >= bytes.len() {
+            break;
+        }
+        begin = (begin + char_len_fn(&bytes[begin..]).max(1)).min(bytes.len());
+    }
+    let mut end = begin;
+    for _ in 0..length {
+        if end >= bytes.len() {
+            break;
+        }
+        end = (end + char_len_fn(&bytes[end..]).max(1)).min(bytes.len());
+    }
+    &bytes[begin..end]
 }
 text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: `args` and `ret` obey Vim builtin Value ABI contracts.
     unsafe {
         let s = retired::tv_get_string(args);
-        if bounded_explicit_slice(e, args, ret, s, true) {
-            return;
+        if (*args.add(2)).kind == NUMBER
+            && (*args.add(3)).kind == UNKNOWN
+            && (*args.add(1)).kind == NUMBER
+            && (*args).kind == STRING
+        {
+            let start = (*args.add(1)).data.number;
+            let length = (*args.add(2)).data.number;
+            if (0..=64).contains(&start) && (0..=64).contains(&length) {
+                let start = start as usize;
+                let length = length as usize;
+                let available = strnlen(s.cast(), (start + length + 1) * 6);
+                let slice = bounded_slice_bytes(
+                    core::slice::from_raw_parts(s, available),
+                    start,
+                    length,
+                    true,
+                    |rest| char_len(rest.as_ptr()) as usize,
+                );
+                (*ret).kind = STRING;
+                (*ret).data.string = duplicate(slice.as_ptr(), slice.len());
+                return;
+            }
         }
         let slen = garray::string_len(s);
         let mut byte = 0i32;
@@ -787,10 +815,31 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     }
 });
 text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: `args` and `ret` obey Vim builtin Value ABI contracts.
     unsafe {
         let s = retired::tv_get_string(args);
-        if bounded_explicit_slice(e, args, ret, s, false) {
-            return;
+        if (*args.add(2)).kind == NUMBER
+            && (*args.add(3)).kind == UNKNOWN
+            && (*args.add(1)).kind == NUMBER
+            && (*args).kind == STRING
+        {
+            let start = (*args.add(1)).data.number;
+            let length = (*args.add(2)).data.number;
+            if start >= 0 && length >= 0 {
+                let start = usize::try_from(start).unwrap_or(usize::MAX);
+                let length = usize::try_from(length).unwrap_or(usize::MAX);
+                let available = strnlen(s.cast(), start.saturating_add(length));
+                let slice = bounded_slice_bytes(
+                    core::slice::from_raw_parts(s, available),
+                    start,
+                    length,
+                    false,
+                    |_| 1,
+                );
+                (*ret).kind = STRING;
+                (*ret).data.string = duplicate(slice.as_ptr(), slice.len());
+                return;
+            }
         }
         let slen = garray::string_len(s) as i64;
         let mut error = false;
@@ -1203,88 +1252,93 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.string = duplicate(trimmed.as_ptr(), trimmed.len());
     }
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShellEscapeOptions {
+    csh: bool,
+    fish: bool,
+    windows: bool,
+    special: bool,
+    newline: bool,
+}
+
+/// Pure Safe Rust single-pass shell-escaping builder (`vim_strsave_shellescape`).
+fn shellescape_bytes(
+    source: &[u8],
+    opts: ShellEscapeOptions,
+    cmdline_var_len: impl Fn(&[u8]) -> Option<usize>,
+    step_len: impl Fn(&[u8]) -> usize,
+) -> Vec<u8> {
+    let quote = if opts.windows { b'"' } else { b'\'' };
+    let mut out = Vec::with_capacity(source.len().saturating_add(4));
+    out.push(quote);
+    let mut i = 0usize;
+    while i < source.len() {
+        let b = source[i];
+        if opts.windows && b == b'"' {
+            out.extend_from_slice(b"\"\"");
+            i += 1;
+            continue;
+        }
+        if !opts.windows && b == b'\'' {
+            out.extend_from_slice(b"'\\''");
+            i += 1;
+            continue;
+        }
+        if (b == b'\n' && (opts.csh || opts.newline)) || (b == b'!' && (opts.csh || opts.special)) {
+            out.push(b'\\');
+            if opts.csh && opts.special {
+                out.push(b'\\');
+            }
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if opts.special
+            && matches!(b, b'%' | b'#' | b'<')
+            && let Some(n) = cmdline_var_len(&source[i..])
+        {
+            let take = n.min(source.len() - i);
+            out.push(b'\\');
+            out.extend_from_slice(&source[i..i + take]);
+            i += take;
+            continue;
+        }
+        if b == b'\\' && opts.fish {
+            out.extend_from_slice(b"\\\\");
+            i += 1;
+            continue;
+        }
+        let n = step_len(&source[i..]).max(1).min(source.len() - i);
+        out.extend_from_slice(&source[i..i + n]);
+        i += n;
+    }
+    out.push(quote);
+    out
+}
+
 text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bool) -> *mut u8, {
+    // SAFETY: `source` is a valid NUL-terminated string; returned buffer is NUL-terminated via `xmalloc`.
     unsafe {
-        let csh = retired::text_shell_kind(0);
-        let fish = retired::text_shell_kind(1);
-        let windows = retired::text_windows_quote();
-        let mut len = garray::string_len(source) + 3;
-        let mut p = source;
-        while *p != 0 {
-            if windows {
-                if *p == b'"' {
-                    len += 1;
-                }
-            } else if *p == b'\'' {
-                len += 3;
-            }
-            if (*p == b'\n' && (csh || newline)) || (*p == b'!' && (csh || special)) {
-                len += 1 + usize::from(csh && special);
-            }
-            let mut n = 0;
-            if special && matches!(*p, b'%' | b'#' | b'<') && retired::text_cmdline_var(p, &mut n) >= 0 {
-                len += 1;
-                p = p.add(n - 1);
-            }
-            if *p == b'\\' && fish {
-                len += 1;
-            }
-            p = p.add(e.step(p, true));
-        }
-        let out = crate::allocation::xmalloc(len).cast::<u8>();
-        let mut d = out;
-        *d = if windows { b'"' } else { b'\'' };
-        d = d.add(1);
-        p = source;
-        while *p != 0 {
-            if windows && *p == b'"' {
-                *d = b'"';
-                *d.add(1) = b'"';
-                d = d.add(2);
-                p = p.add(1);
-                continue;
-            }
-            if !windows && *p == b'\'' {
-                ptr::copy_nonoverlapping(b"'\\''".as_ptr(), d, 4);
-                d = d.add(4);
-                p = p.add(1);
-                continue;
-            }
-            if (*p == b'\n' && (csh || newline)) || (*p == b'!' && (csh || special)) {
-                *d = b'\\';
-                d = d.add(1);
-                if csh && special {
-                    *d = b'\\';
-                    d = d.add(1);
-                }
-                *d = *p;
-                d = d.add(1);
-                p = p.add(1);
-                continue;
-            }
-            let mut n = 0;
-            if special && matches!(*p, b'%' | b'#' | b'<') && retired::text_cmdline_var(p, &mut n) >= 0 {
-                *d = b'\\';
-                d = d.add(1);
-                ptr::copy_nonoverlapping(p, d, n);
-                d = d.add(n);
-                p = p.add(n);
-                continue;
-            }
-            if *p == b'\\' && fish {
-                *d = b'\\';
-                *d.add(1) = *p;
-                d = d.add(2);
-                p = p.add(1);
-                continue;
-            }
-            let n = e.step(p, true);
-            ptr::copy_nonoverlapping(p, d, n);
-            p = p.add(n);
-            d = d.add(n);
-        }
-        *d = if windows { b'"' } else { b'\'' };
-        *d.add(1) = 0;
+        let opts = ShellEscapeOptions {
+            csh: retired::text_shell_kind(0),
+            fish: retired::text_shell_kind(1),
+            windows: retired::text_windows_quote(),
+            special,
+            newline,
+        };
+        let slice = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        let escaped = shellescape_bytes(
+            slice,
+            opts,
+            |rest| {
+                let mut n = 0usize;
+                (retired::text_cmdline_var(rest.as_ptr(), &mut n) >= 0).then_some(n)
+            },
+            |rest| e.step(rest.as_ptr(), true),
+        );
+        let out = crate::allocation::xmalloc(escaped.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(escaped.as_ptr(), out, escaped.len());
+        *out.add(escaped.len()) = 0;
         out
     }
 });
@@ -1327,72 +1381,110 @@ text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
         1
     }
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IsOptEntry {
+    start: i32,
+    end: i32,
+    exclude: bool,
+    alpha: bool,
+}
+
+/// Pure Safe Rust parser for Vim `'iskeyword'`/`'isident'`/`'isprint'`/`'isfname'` option strings.
+fn parse_isopt_bytes(
+    option: &[u8],
+    decode_char: impl Fn(&[u8]) -> (i32, usize),
+) -> Option<Vec<IsOptEntry>> {
+    let parse_atom = |slice: &[u8]| -> Option<(i32, usize)> {
+        if slice.first().is_some_and(u8::is_ascii_digit) {
+            let (val, consumed, overflow) = parse_decimal_i64(slice)?;
+            if overflow {
+                return None;
+            }
+            Some((i32::try_from(val).ok()?, consumed))
+        } else {
+            let (c, step) = decode_char(slice);
+            Some((c, step.max(1).min(slice.len())))
+        }
+    };
+
+    let mut entries = Vec::new();
+    let mut i = 0usize;
+    while i < option.len() {
+        let mut exclude = false;
+        if option[i] == b'^' && i + 1 < option.len() {
+            exclude = true;
+            i += 1;
+        }
+        let (c, step) = parse_atom(&option[i..])?;
+        i += step;
+        let mut end = -1i32;
+        if i < option.len() && option[i] == b'-' && i + 1 < option.len() {
+            i += 1;
+            let (e_val, e_step) = parse_atom(&option[i..])?;
+            end = e_val;
+            i += e_step;
+        }
+        if c <= 0
+            || c >= 256
+            || (end < c && end != -1)
+            || end >= 256
+            || (i < option.len() && option[i] != b',')
+        {
+            return None;
+        }
+        let comma = i < option.len() && option[i] == b',';
+        i += reovim_base::text::skip_to_option_part_offset(&option[i..]);
+        if comma && i >= option.len() {
+            return None;
+        }
+        let alpha = end == -1 && c == 64;
+        let (start, range_end) = if end == -1 {
+            if alpha { (1, 255) } else { (c, c) }
+        } else {
+            (c, end)
+        };
+        entries.push(IsOptEntry {
+            start,
+            end: range_end,
+            exclude,
+            alpha,
+        });
+    }
+    Some(entries)
+}
+
 text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool) -> i32, {
+    // SAFETY: `option` is a valid NUL-terminated option string; `buffer` and `chartab` follow Vim invariants.
     unsafe {
-        let mut p = option;
-        while *p != 0 {
-            let mut exclude = false;
-            if *p == b'^' && *p.add(1) != 0 {
-                exclude = true;
-                p = p.add(1);
-            }
-            let mut c;
-            if (*p).is_ascii_digit() {
-                let mut cursor = p.cast_mut();
-                c = getdigits_int(e, &mut cursor, true, 0);
-                p = cursor;
-            } else {
-                c = code(p);
-                p = p.add(e.step(p, true));
-            }
-            let mut end = -1;
-            if *p == b'-' && *p.add(1) != 0 {
-                p = p.add(1);
-                if (*p).is_ascii_digit() {
-                    let mut cursor = p.cast_mut();
-                    end = getdigits_int(e, &mut cursor, true, 0);
-                    p = cursor;
-                } else {
-                    end = code(p);
-                    p = p.add(e.step(p, true));
-                }
-            }
-            if c <= 0 || c >= 256 || (end < c && end != -1) || end >= 256 || !matches!(*p, 0 | b',')
-            {
-                return 0;
-            }
-            let comma = *p == b',';
-            p = retired::skip_to_option_part(p);
-            if comma && *p == 0 {
-                return 0;
-            }
-            if check_only {
-                continue;
-            }
-            let alpha = end == -1 && c == 64;
-            if end == -1 {
-                if alpha {
-                    c = 1;
-                    end = 255;
-                } else {
-                    end = c;
-                }
-            }
-            let option_kind = if option == retired::text_option(0) {
-                0
-            } else if option == retired::text_option(1) {
-                1
-            } else if option == retired::text_option(2) {
-                2
-            } else {
-                3
-            };
-            let keyword = if option_kind == 3 { retired::text_buffer_table(buffer) } else { ptr::null_mut() };
-            while c <= end {
-                if !alpha || retired::mb_islower(c) || retired::mb_isupper(c) {
+        let slice = core::ffi::CStr::from_ptr(option.cast()).to_bytes();
+        let Some(entries) = parse_isopt_bytes(slice, |rest| {
+            (code(rest.as_ptr()), e.step(rest.as_ptr(), true))
+        }) else {
+            return 0;
+        };
+        if check_only {
+            return 1;
+        }
+        let option_kind = if option == retired::text_option(0) {
+            0
+        } else if option == retired::text_option(1) {
+            1
+        } else if option == retired::text_option(2) {
+            2
+        } else {
+            3
+        };
+        let keyword = if option_kind == 3 {
+            retired::text_buffer_table(buffer)
+        } else {
+            ptr::null_mut()
+        };
+        for entry in entries {
+            for c in entry.start..=entry.end {
+                if !entry.alpha || retired::mb_islower(c) || retired::mb_isupper(c) {
                     let slot = host::chartab().add(c as usize);
                     if option_kind == 0 {
-                        if exclude {
+                        if entry.exclude {
                             *slot &= !32;
                         } else {
                             *slot |= 32;
@@ -1400,19 +1492,19 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
                     } else if option_kind == 1 {
                         if !(32..=126).contains(&c) {
                             *slot = (*slot & !7)
-                                + if exclude {
+                                + if entry.exclude {
                                     if retired::text_uhex() { 4 } else { 2 }
                                 } else {
                                     1
                                 };
-                            if exclude {
+                            if entry.exclude {
                                 *slot &= !16;
                             } else {
                                 *slot |= 16;
                             }
                         }
                     } else if option_kind == 2 {
-                        if exclude {
+                        if entry.exclude {
                             *slot &= !64;
                         } else {
                             *slot |= 64;
@@ -1420,14 +1512,13 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
                     } else {
                         let table = keyword.add((c as usize) >> 6);
                         let bit = 1u64 << (c & 63);
-                        if exclude {
+                        if entry.exclude {
                             *table &= !bit;
                         } else {
                             *table |= bit;
                         }
                     }
                 }
-                c += 1;
             }
         }
         1
@@ -1590,62 +1681,79 @@ text!(kv_transstr, (e, builder: *mut StringBuilder, source: *const u8, untab: bo
         len
     }
 });
-text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8, {
-    unsafe {
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 10,
-            data: ptr::null_mut(),
-        };
-        let mut len = original_len;
-        let allocated = buffer.is_null();
-        let mut out = buffer;
-        if allocated {
-            garray::grow(&mut array, len + 1);
-            out = array.data;
-            array.len = len;
-        } else if len >= capacity {
-            len = capacity - 1;
-        }
-        ptr::copy(source, out, len as usize);
-        *out.add(len as usize) = 0;
-        let mut i = 0;
-        while *out.add(i) != 0 {
-            let p = out.add(i);
-            let c = code(p);
-            let old = char_len(p);
-            let mut lower = retired::mb_tolower(c);
-            if (c < 128 || old > 1) && c != lower {
-                let mut bytes = [0u8; 6];
-                let mut new = char_bytes(lower, bytes.as_mut_ptr());
-                if old != new {
-                    if new > old {
-                        if allocated {
-                            garray::grow(&mut array, new - old + 1);
-                            out = array.data;
-                        } else if len + new - old >= capacity {
-                            lower = c;
-                            new = old;
-                        }
-                    }
-                    if old != new {
-                        let p = out.add(i);
-                        let tail = garray::string_len(p.add(old as usize)) + 1;
-                        ptr::copy(p.add(old as usize), p.add(new as usize), tail);
-                        if allocated {
-                            array.len += new - old;
-                        } else {
-                            len += new - old;
-                        }
-                    }
-                }
-                char_bytes(lower, out.add(i));
+/// Pure Safe Rust single-pass O(N) case-folding builder (`str_foldcase`).
+/// Respects an optional `max_len` byte cap (excluding NUL) by keeping the original
+/// codepoint when lowercasing would expand the total length past `max_len`.
+fn foldcase_bytes(
+    source: &[u8],
+    max_len: Option<usize>,
+    decode_char: impl Fn(&[u8]) -> (i32, usize),
+    to_lower: impl Fn(i32) -> i32,
+    encode_char: impl Fn(i32, &mut [u8; 6]) -> usize,
+    step_cluster: impl Fn(&[u8]) -> usize,
+) -> Vec<u8> {
+    let nul_pos = source.iter().position(|&b| b == 0).unwrap_or(source.len());
+    let input = &source[..nul_pos];
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < input.len() {
+        let rest = &input[i..];
+        let (c, old_raw) = decode_char(rest);
+        let old = old_raw.max(1).min(rest.len());
+        let cluster = step_cluster(rest).max(old).min(rest.len());
+        let lower = to_lower(c);
+        if (c < 128 || old > 1) && c != lower {
+            let mut bytes = [0u8; 6];
+            let new = encode_char(lower, &mut bytes);
+            let remaining_after_old = input.len() - i - old;
+            let fits = max_len.is_none_or(|cap| out.len() + new + remaining_after_old <= cap);
+            if fits {
+                out.extend_from_slice(&bytes[..new]);
+                out.extend_from_slice(&rest[old..cluster]);
+            } else {
+                out.extend_from_slice(&rest[..cluster]);
             }
-            i += e.step(out.add(i), true);
+        } else {
+            out.extend_from_slice(&rest[..cluster]);
         }
-        out
+        i += cluster;
+    }
+    out
+}
+
+text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8, {
+    // SAFETY: `source` is valid for `original_len` bytes; `buffer` (when non-null) has `capacity` bytes.
+    unsafe {
+        let allocated = buffer.is_null();
+        let mut len = original_len.max(0) as usize;
+        let max_len = if allocated {
+            None
+        } else {
+            let cap = (capacity - 1).max(0) as usize;
+            if len > cap {
+                len = cap;
+            }
+            Some(cap)
+        };
+        let input = core::slice::from_raw_parts(source, len);
+        let folded = foldcase_bytes(
+            input,
+            max_len,
+            |rest| (code(rest.as_ptr()), char_len(rest.as_ptr()) as usize),
+            |c| retired::mb_tolower(c),
+            |c, buf| char_bytes(c, buf.as_mut_ptr()) as usize,
+            |rest| e.step(rest.as_ptr(), true),
+        );
+        if allocated {
+            let out = crate::allocation::xmalloc(folded.len() + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(folded.as_ptr(), out, folded.len());
+            *out.add(folded.len()) = 0;
+            out
+        } else {
+            ptr::copy_nonoverlapping(folded.as_ptr(), buffer, folded.len());
+            *buffer.add(folded.len()) = 0;
+            buffer
+        }
     }
 });
 text!(transchar_byte_buf, (e, buffer: *const c_void, c: i32) -> *mut u8, {
@@ -1756,15 +1864,33 @@ text!(getdigits_int32, (e, cursor: *mut *mut u8, strict: bool, default: i32) -> 
         n as i32
     }
 });
+/// Pure Safe Rust backslash-removal predicate (`rem_backslash`).
+#[inline]
+fn rem_backslash_bytes(bytes: &[u8], is_windows: bool, is_file_char: impl Fn(u8) -> bool) -> bool {
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    let Some(&next) = bytes.get(1) else {
+        return false;
+    };
+    first == b'\\'
+        && next != 0
+        && (!is_windows
+            || (next < 128
+                && (next == b' ' || (!matches!(next, b'*' | b'?') && !is_file_char(next)))))
+}
+
 text!(rem_backslash, (e, p: *const u8) -> bool, {
+    // SAFETY: `p` points to a valid NUL-terminated string; reading `*p` and (if non-NUL) `*p.add(1)` is in bounds.
     unsafe {
-        *p == b'\\'
-            && *p.add(1) != 0
-            && (!cfg!(windows)
-                || (*p.add(1) < 128
-                    && (*p.add(1) == b' '
-                        || (!matches!(*p.add(1), b'*' | b'?')
-                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), host::chartab(), 64, true)))))
+        let first = *p;
+        if first != b'\\' {
+            return false;
+        }
+        let pair = [first, *p.add(1)];
+        rem_backslash_bytes(&pair, cfg!(windows), |b| {
+            crate::text::reovim_text_chartab(i32::from(b), host::chartab(), 64, true)
+        })
     }
 });
 
@@ -1839,67 +1965,256 @@ text_internal!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, stric
 text_internal!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
 text_internal!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
 
-unsafe fn format_unsigned(
-    e: &TextFrame,
-    start: *const u8,
-    cursor: *mut *const u8,
-    value: *mut u32,
-    errors: bool,
-) -> bool {
-    unsafe {
-        if crate::format::reovim_text_format_uint(cursor, value, 1048576, errors) == 0 {
-            format_overflow_error(e, start);
-            return false;
-        }
-        true
-    }
+const MAX_PRINTF_WIDTH: u32 = 1_048_576;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrintfParseError {
+    PositionalArg,
+    Overflow { start: usize, digit_len: usize },
+    MixedOrInvalid,
+    TypeMismatch,
 }
+
+/// Pure Safe Rust unsigned width/position parser matching `reovim_text_format_uint`.
+fn parse_printf_uint(bytes: &[u8], max: u32, check_overflow: bool) -> Result<(u32, usize), usize> {
+    let mut v = u32::from(bytes[0].wrapping_sub(b'0'));
+    let mut consumed = 1usize;
+    while consumed < bytes.len() && bytes[consumed].is_ascii_digit() && v < max {
+        v = v
+            .wrapping_mul(10)
+            .wrapping_add(u32::from(bytes[consumed] - b'0'));
+        consumed += 1;
+    }
+    if v > max {
+        if check_overflow {
+            let digit_len = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            return Err(digit_len);
+        }
+        v = max;
+    }
+    Ok((v, consumed))
+}
+
+/// Pure Safe Rust printf format specifier parser (`parse_fmt_types`).
+/// Invokes `on_positional(arg_index, spec_offset)` whenever a positional argument
+/// reference (`%N$`, `*%N$`, `.*%N$`) is encountered.
+fn parse_printf_format_bytes(
+    format: &[u8],
+    check_overflow: bool,
+    mut on_positional: impl FnMut(i32, usize) -> bool,
+) -> Result<(), PrintfParseError> {
+    let mut i = 0usize;
+    let mut positional = false;
+    let mut ordinary = false;
+    let check_mixed = |positional: bool, ordinary: bool| -> Result<(), PrintfParseError> {
+        if positional && ordinary {
+            Err(PrintfParseError::MixedOrInvalid)
+        } else {
+            Ok(())
+        }
+    };
+    let parse_u = |start: usize, cursor: &mut usize| -> Result<u32, PrintfParseError> {
+        match parse_printf_uint(&format[*cursor..], MAX_PRINTF_WIDTH, check_overflow) {
+            Ok((n, consumed)) => {
+                *cursor += consumed;
+                Ok(n)
+            }
+            Err(_) => {
+                let digit_len = format[start..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+                Err(PrintfParseError::Overflow { start, digit_len })
+            }
+        }
+    };
+
+    while i < format.len() {
+        if format[i] != b'%' {
+            i += 1;
+            while i < format.len() && format[i] != b'%' {
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+        let start = i;
+        let mut position = -1i32;
+        let mut spec = i;
+        while spec < format.len() && format[spec].is_ascii_digit() {
+            spec += 1;
+        }
+        if format.get(spec) == Some(&b'$') {
+            if format.get(i) == Some(&b'0') {
+                return Err(PrintfParseError::PositionalArg);
+            }
+            let number = parse_u(start, &mut i)?;
+            position = number as i32;
+            positional = true;
+            check_mixed(positional, ordinary)?;
+            i += 1;
+        }
+        while format
+            .get(i)
+            .is_some_and(|b| matches!(b, b'0' | b'-' | b'+' | b' ' | b'#' | b'\''))
+        {
+            i += 1;
+        }
+        let mut argument = i;
+        if format.get(argument) == Some(&b'*') {
+            i += 1;
+            if format.get(i).is_some_and(u8::is_ascii_digit) {
+                let number = parse_u(argument + 1, &mut i)?;
+                if format.get(i) != Some(&b'$') {
+                    return Err(PrintfParseError::PositionalArg);
+                }
+                i += 1;
+                positional = true;
+                check_mixed(positional, ordinary)?;
+                if !on_positional(number as i32, argument) {
+                    return Err(PrintfParseError::TypeMismatch);
+                }
+            } else {
+                ordinary = true;
+                check_mixed(positional, ordinary)?;
+            }
+        } else if format.get(i).is_some_and(u8::is_ascii_digit) {
+            let num_start = i;
+            let _ = parse_u(num_start, &mut i)?;
+            if format.get(i) == Some(&b'$') {
+                return Err(PrintfParseError::PositionalArg);
+            }
+        }
+        if format.get(i) == Some(&b'.') {
+            i += 1;
+            argument = i;
+            if format.get(argument) == Some(&b'*') {
+                i += 1;
+                if format.get(i).is_some_and(u8::is_ascii_digit) {
+                    let number = parse_u(argument + 1, &mut i)?;
+                    if format.get(i) != Some(&b'$') {
+                        return Err(PrintfParseError::PositionalArg);
+                    }
+                    positional = true;
+                    check_mixed(positional, ordinary)?;
+                    i += 1;
+                    if !on_positional(number as i32, argument) {
+                        return Err(PrintfParseError::TypeMismatch);
+                    }
+                } else {
+                    ordinary = true;
+                    check_mixed(positional, ordinary)?;
+                }
+            } else if format.get(i).is_some_and(u8::is_ascii_digit) {
+                let num_start = i;
+                let _ = parse_u(num_start, &mut i)?;
+                if format.get(i) == Some(&b'$') {
+                    return Err(PrintfParseError::PositionalArg);
+                }
+            }
+        }
+        if position != -1 {
+            positional = true;
+            check_mixed(positional, ordinary)?;
+            spec = i;
+        }
+        if let Some(&modifier) = format.get(i).filter(|b| matches!(b, b'h' | b'l' | b'z')) {
+            i += 1;
+            if modifier == b'l' && format.get(i) == Some(&b'l') {
+                i += 1;
+            }
+        }
+        if format.get(i).is_some_and(|b| {
+            matches!(
+                b,
+                b'i' | b'*'
+                    | b'd'
+                    | b'u'
+                    | b'o'
+                    | b'D'
+                    | b'U'
+                    | b'O'
+                    | b'x'
+                    | b'X'
+                    | b'b'
+                    | b'B'
+                    | b'c'
+                    | b's'
+                    | b'S'
+                    | b'p'
+                    | b'f'
+                    | b'F'
+                    | b'e'
+                    | b'E'
+                    | b'g'
+                    | b'G'
+            )
+        }) {
+            if position != -1 {
+                if !on_positional(position, spec) {
+                    return Err(PrintfParseError::TypeMismatch);
+                }
+            } else {
+                ordinary = true;
+                check_mixed(positional, ordinary)?;
+            }
+        } else if position != -1 {
+            return Err(PrintfParseError::MixedOrInvalid);
+        }
+        if i < format.len() {
+            i += 1;
+        }
+    }
+    Ok(())
+}
+
 text!(parse_fmt_types,(e,types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32,{
+    // SAFETY: `format` is NULL or NUL-terminated; `types`, `count`, and `values` obey `parse_fmt_types` ABI.
     unsafe {
-        let parse=||->bool {
-            if format.is_null() {return true;}let mut p=format;let mut positional=false;let mut ordinary=false;
-            let mixed=|positional:bool,ordinary:bool| {if positional && ordinary {retired::text_format_error(4,0,format,ptr::null());true} else {false}};
-            while *p!=0 {
-                if *p!=b'%' {p=p.add(1);while !matches!(*p,0|b'%') {p=p.add(1);}continue;}
-                p=p.add(1);let start=p;let mut position=-1;let mut spec=p;while (*spec).is_ascii_digit() {spec=spec.add(1);}
-                if *spec==b'$' {
-                    if *p==b'0' {retired::text_format_error(0,0,format,ptr::null());return false;}
-                    let mut number=0;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}position=number as i32;positional=true;if mixed(positional,ordinary) {return false;}p=p.add(1);
+        let parse = || -> bool {
+            if format.is_null() {
+                return true;
+            }
+            let slice = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
+            let result = parse_printf_format_bytes(slice, !values.is_null(), |arg, spec_off| {
+                adjust_types(e, types, arg, count, format.add(spec_off)) != 0
+            });
+            match result {
+                Ok(()) => {}
+                Err(PrintfParseError::PositionalArg) => {
+                    retired::text_format_error(0, 0, format, ptr::null());
+                    return false;
                 }
-                while matches!(*p,b'0'|b'-'|b'+'|b' '|b'#'|b'\'') {p=p.add(1);}
-                let mut argument=p;
-                if *argument==b'*' {
-                    p=p.add(1);
-                    if (*p).is_ascii_digit() {let mut number=0;if !format_unsigned(e,argument.add(1),&mut p,&mut number,!values.is_null()) {return false;}
-                        if *p!=b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}p=p.add(1);positional=true;if mixed(positional,ordinary) {return false;}
-if adjust_types(e,types,number as i32,count,argument)==0 {return false;}
-                    }else {ordinary=true;if mixed(positional,ordinary) {return false;}}
-                }else if (*p).is_ascii_digit() {let mut number=0;let start=p;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}
-if *p==b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}}
-                if *p==b'.' {
-                    p=p.add(1);argument=p;
-                    if *argument==b'*' {
-                        p=p.add(1);
-                        if (*p).is_ascii_digit() {let mut number=0;if !format_unsigned(e,argument.add(1),&mut p,&mut number,!values.is_null()) {return false;}
-                            if *p!=b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}positional=true;if mixed(positional,ordinary) {return false;}p=p.add(1);if adjust_types(e,types,number as i32,count,argument)==0 {return false;}
-                        }else {ordinary=true;if mixed(positional,ordinary) {return false;}}
-                    }else if (*p).is_ascii_digit() {let start=p;let mut number=0;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}
-if *p==b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}}
+                Err(PrintfParseError::Overflow { start, digit_len }) => {
+                    retired::text_format_error(3, digit_len as i32, format.add(start), ptr::null());
+                    return false;
                 }
-                if position!=-1 {positional=true;if mixed(positional,ordinary) {return false;}spec=p;}
-                if matches!(*p,b'h'|b'l'|b'z') {let modifier=*p;p=p.add(1);if modifier==b'l' && *p==b'l' {p=p.add(1);}}
-                if matches!(*p,b'i'|b'*'|b'd'|b'u'|b'o'|b'D'|b'U'|b'O'|b'x'|b'X'|b'b'|b'B'|b'c'|b's'|b'S'|b'p'|b'f'|b'F'|b'e'|b'E'|b'g'|b'G') {
-                    if position!=-1 {if adjust_types(e,types,position,count,spec)==0 {return false;}}
-                    else {ordinary=true;if mixed(positional,ordinary) {return false;}}
-                }else if position!=-1 {retired::text_format_error(4,0,format,ptr::null());return false;}
-                if *p!=0 {p=p.add(1);}
+                Err(PrintfParseError::MixedOrInvalid) => {
+                    retired::text_format_error(4, 0, format, ptr::null());
+                    return false;
+                }
+                Err(PrintfParseError::TypeMismatch) => return false,
             }
             for index in 0..*count {
-                if (*(*types).add(index as usize)).is_null() {retired::text_format_error(5,index+1,format,ptr::null());return false;}
-                if !values.is_null() && (*values.add(index as usize)).kind==UNKNOWN {retired::text_format_error(6,index+1,format,ptr::null());return false;}
-            }true
+                if (*(*types).add(index as usize)).is_null() {
+                    retired::text_format_error(5, index + 1, format, ptr::null());
+                    return false;
+                }
+                if !values.is_null() && (*values.add(index as usize)).kind == UNKNOWN {
+                    retired::text_format_error(6, index + 1, format, ptr::null());
+                    return false;
+                }
+            }
+            true
         };
-        if parse() {1} else {crate::allocation::xfree((*types).cast());*types=ptr::null_mut();*count=0;0}
+        if parse() {
+            1
+        } else {
+            crate::allocation::xfree((*types).cast());
+            *types = ptr::null_mut();
+            *count = 0;
+            0
+        }
     }
 });
 text_export!(parse_fmt_types,reovim_parse_fmt_types,(types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32);
@@ -1945,7 +2260,10 @@ text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,option
 #[cfg(test)]
 mod text_safe_tests {
     use super::{
-        TrimDir, parse_decimal_i64, scanned_codepoint_length_bytes, translate_bytes, trim_bytes,
+        IsOptEntry, PrintfParseError, ShellEscapeOptions, TrimDir, ascii_leading_count_bytes,
+        bounded_slice_bytes, foldcase_bytes, parse_decimal_i64, parse_isopt_bytes,
+        parse_printf_format_bytes, parse_printf_uint, rem_backslash_bytes,
+        scanned_codepoint_length_bytes, shellescape_bytes, translate_bytes, trim_bytes,
         utf16_index_bytes,
     };
 
@@ -2084,6 +2402,229 @@ mod text_safe_tests {
                 utf8_prev_off
             ),
             b"xxhi"
+        );
+    }
+
+    #[test]
+    fn ascii_leading_count_bytes_handles_ascii_utf8_and_surrogates() {
+        let ascii_run = |s: &[u8]| s.iter().take_while(|&&b| b < 128).count();
+        let utf8_decode = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or((1, i32::from(s[0])), |c| (c.len_utf8(), c as i32))
+        };
+        assert_eq!(
+            ascii_leading_count_bytes::<false, false>(b"", ascii_run, utf8_decode),
+            Some(0)
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<false, false>("éa".as_bytes(), ascii_run, utf8_decode),
+            None
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<false, false>("abé😀".as_bytes(), ascii_run, utf8_decode),
+            Some(4)
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<true, false>("abé😀".as_bytes(), ascii_run, utf8_decode),
+            Some(5)
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<true, true>("ab😀z".as_bytes(), ascii_run, utf8_decode),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn bounded_slice_bytes_handles_bytes_and_utf8_chars() {
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let s = "aé😀z".as_bytes();
+        assert_eq!(
+            bounded_slice_bytes(s, 1, 2, true, utf8_len),
+            "é😀".as_bytes()
+        );
+        assert_eq!(bounded_slice_bytes(s, 10, 2, true, utf8_len), b"");
+        assert_eq!(
+            bounded_slice_bytes(b"abcdef", 2, 3, false, utf8_len),
+            b"cde"
+        );
+        assert_eq!(
+            bounded_slice_bytes(b"abcdef", 4, 10, false, utf8_len),
+            b"ef"
+        );
+    }
+
+    #[test]
+    fn shellescape_bytes_handles_posix_csh_fish_and_windows() {
+        let step1 = |_: &[u8]| 1usize;
+        let posix = ShellEscapeOptions {
+            csh: false,
+            fish: false,
+            windows: false,
+            special: false,
+            newline: false,
+        };
+        assert_eq!(
+            shellescape_bytes(b"a'b", posix, |_| None, step1),
+            b"'a'\\''b'"
+        );
+        let windows = ShellEscapeOptions {
+            windows: true,
+            ..posix
+        };
+        assert_eq!(
+            shellescape_bytes(b"a\"b", windows, |_| None, step1),
+            b"\"a\"\"b\""
+        );
+        let csh_special = ShellEscapeOptions {
+            csh: true,
+            special: true,
+            ..posix
+        };
+        assert_eq!(
+            shellescape_bytes(
+                b"a!\n%f",
+                csh_special,
+                |s| (s[0] == b'%').then_some(2),
+                step1
+            ),
+            b"'a\\\\!\\\\\n\\%f'"
+        );
+        let fish = ShellEscapeOptions {
+            fish: true,
+            ..posix
+        };
+        assert_eq!(
+            shellescape_bytes(b"a\\b", fish, |_| None, step1),
+            b"'a\\\\b'"
+        );
+    }
+
+    #[test]
+    fn parse_isopt_bytes_parses_ranges_exclusions_and_rejects_invalid() {
+        let decode_ascii = |s: &[u8]| (i32::from(s[0]), 1usize);
+        let entries = parse_isopt_bytes(b"@,48-57,_,^a-c", decode_ascii).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                IsOptEntry {
+                    start: 1,
+                    end: 255,
+                    exclude: false,
+                    alpha: true,
+                },
+                IsOptEntry {
+                    start: 48,
+                    end: 57,
+                    exclude: false,
+                    alpha: false,
+                },
+                IsOptEntry {
+                    start: i32::from(b'_'),
+                    end: i32::from(b'_'),
+                    exclude: false,
+                    alpha: false,
+                },
+                IsOptEntry {
+                    start: i32::from(b'a'),
+                    end: i32::from(b'c'),
+                    exclude: true,
+                    alpha: false,
+                },
+            ]
+        );
+        assert_eq!(parse_isopt_bytes(b"57-48", decode_ascii), None);
+        assert_eq!(parse_isopt_bytes(b"a,", decode_ascii), None);
+        assert_eq!(parse_isopt_bytes(b"256", decode_ascii), None);
+        assert_eq!(parse_isopt_bytes(b"0", decode_ascii), None);
+    }
+
+    #[test]
+    fn foldcase_bytes_handles_ascii_expansion_and_capacity_cap() {
+        let decode = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or((i32::from(s[0]), 1), |c| (c as i32, c.len_utf8()))
+        };
+        let to_lower = |c: i32| {
+            // Simulate ASCII lowercase + U+0049 ('I') -> U+0131 ('ı', 2 bytes) expansion test
+            if c == i32::from(b'I') {
+                0x0131
+            } else if (c as u8).is_ascii_uppercase() && c < 128 {
+                c + 32
+            } else {
+                c
+            }
+        };
+        let encode = |c: i32, buf: &mut [u8; 6]| {
+            let ch = char::from_u32(c as u32).unwrap();
+            let s = ch.encode_utf8(buf);
+            s.len()
+        };
+        let step = |s: &[u8]| decode(s).1;
+        assert_eq!(
+            foldcase_bytes(b"HI!", None, decode, to_lower, encode, step),
+            "hı!".as_bytes()
+        );
+        // Capacity 3 cannot expand 1-byte 'I' into 2-byte 'ı', so 'I' stays unchanged.
+        assert_eq!(
+            foldcase_bytes(b"HI!", Some(3), decode, to_lower, encode, step),
+            b"hI!"
+        );
+    }
+
+    #[test]
+    fn rem_backslash_bytes_handles_unix_and_windows_rules() {
+        let is_file = |b: u8| b.is_ascii_alphanumeric();
+        assert!(rem_backslash_bytes(b"\\a", false, is_file));
+        assert!(!rem_backslash_bytes(b"\\", false, is_file));
+        assert!(!rem_backslash_bytes(b"ab", false, is_file));
+        assert!(rem_backslash_bytes(b"\\ ", true, is_file));
+        assert!(rem_backslash_bytes(b"\\+", true, is_file));
+        assert!(!rem_backslash_bytes(b"\\*", true, is_file));
+        assert!(!rem_backslash_bytes(b"\\a", true, is_file));
+    }
+
+    #[test]
+    fn parse_printf_format_bytes_handles_positional_ordinary_and_errors() {
+        assert_eq!(parse_printf_uint(b"123x", 1_048_576, true), Ok((123, 3)));
+        assert_eq!(parse_printf_uint(b"2000000x", 1_048_576, true), Err(7));
+        assert_eq!(
+            parse_printf_uint(b"2000000x", 1_048_576, false),
+            Ok((1_048_576, 7))
+        );
+
+        let mut recorded = Vec::new();
+        assert_eq!(
+            parse_printf_format_bytes(b"%2$*1$.*3$s", true, |arg, off| {
+                recorded.push((arg, off));
+                true
+            }),
+            Ok(())
+        );
+        assert_eq!(recorded, vec![(1, 3), (3, 7), (2, 10)]);
+
+        assert_eq!(
+            parse_printf_format_bytes(b"%0$s", true, |_, _| true),
+            Err(PrintfParseError::PositionalArg)
+        );
+        assert_eq!(
+            parse_printf_format_bytes(b"%1$s %s", true, |_, _| true),
+            Err(PrintfParseError::MixedOrInvalid)
+        );
+        assert_eq!(
+            parse_printf_format_bytes(b"%2000000s", true, |_, _| true),
+            Err(PrintfParseError::Overflow {
+                start: 1,
+                digit_len: 7,
+            })
         );
     }
 }
