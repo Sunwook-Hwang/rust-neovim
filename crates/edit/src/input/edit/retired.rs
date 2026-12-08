@@ -13,35 +13,7 @@ use super::{
 };
 use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
 
-// File-scope state of the retired file.
-pub(crate) static compl_busy: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static Insstart_textlen: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static Insstart_blank_vcol: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static update_Insstart_orig: SyncCell<bool> = SyncCell::new(true);
-pub(super) static last_insert: SyncCell<ApiString> = SyncCell::new(ApiString {
-    data: ptr::null_mut(),
-    size: 0,
-});
-pub(super) static last_insert_skip: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static new_insert_skip: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static did_restart_edit: SyncCell<i32> = SyncCell::new(0);
-pub(super) static can_cindent: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static revins_on: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static revins_chars: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static revins_legal: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static revins_scol: SyncCell<i32> = SyncCell::new(0);
-pub(super) static ins_need_undo: SyncCell<bool> = SyncCell::new(false);
-/// `TriState dont_sync_undo = kFalse`.
-pub(crate) static dont_sync_undo: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static o_lnum: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static pc_status: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static pc_schar: SyncCell<u32> = SyncCell::new(0);
-pub(crate) static pc_attr: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static pc_row: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static pc_col: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static reovim_insert_escape_disabled: SyncCell<bool> = SyncCell::new(false);
 /// `e_noinstext` from errors.h (gettext keys on the text, not the address).
 pub(crate) static E_NOINSTEXT: &core::ffi::CStr = c"E29: No inserted text yet";
 
@@ -129,7 +101,10 @@ macro_rules! entry {
     };
 }
 entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,machine::reovim_edit(cmdchar,startln,count));
-entry!("ins_need_undo_get",entry_ins_need_undo_get,()->bool,super::reovim_ins_need_undo_get());
+#[unsafe(export_name = "ins_need_undo_get")]
+pub extern "C" fn entry_ins_need_undo_get() -> bool {
+    super::reovim_ins_need_undo_get()
+}
 entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),redraw::reovim_ins_redraw(ready));
 entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),ui::reovim_edit_putchar(c,highlight));
 entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf));
@@ -145,7 +120,10 @@ entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),tex
 entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::reovim_start_arrow(end_insert_pos));
 entry!("stop_arrow",entry_stop_arrow,()->i32,arrow::reovim_stop_arrow());
 entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),super::reovim_set_last_insert(c));
-entry!("free_last_insert",entry_free_last_insert,()->(),super::reovim_free_last_insert());
+#[unsafe(export_name = "free_last_insert")]
+pub extern "C" fn entry_free_last_insert() {
+    super::reovim_free_last_insert();
+}
 entry!("beginline",entry_beginline,(flags:i32)->(),motion::reovim_beginline(flags));
 entry!("oneright",entry_oneright,()->i32,motion::reovim_oneright());
 entry!("oneleft",entry_oneleft,()->i32,motion::reovim_oneleft());
@@ -154,7 +132,10 @@ entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,motion::reovim_
 entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_down_inner(wp,n,skip_conceal));
 entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_down(n,upd_topline));
 entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,text::reovim_stuff_inserted(c,count,no_esc));
-entry!("get_last_insert",entry_get_last_insert,()->ApiString,super::reovim_get_last_insert());
+#[unsafe(export_name = "get_last_insert")]
+pub extern "C" fn entry_get_last_insert() -> ApiString {
+    super::reovim_get_last_insert()
+}
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save());
 entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
 entry!(safe "replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul());
@@ -162,6 +143,12 @@ entry!(safe "replace_join",entry_replace_join,(off:i32)->(),super::reovim_replac
 entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c));
 entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,text::reovim_ins_copychar(lnum));
 entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,ui::reovim_get_nolist_virtcol());
-entry!("get_can_cindent",entry_get_can_cindent,()->bool,super::reovim_get_can_cindent());
-entry!("set_can_cindent",entry_set_can_cindent,(val:bool)->(),super::reovim_set_can_cindent(val));
+#[unsafe(export_name = "get_can_cindent")]
+pub extern "C" fn entry_get_can_cindent() -> bool {
+    super::reovim_get_can_cindent()
+}
+#[unsafe(export_name = "set_can_cindent")]
+pub extern "C" fn entry_set_can_cindent(val: bool) {
+    super::reovim_set_can_cindent(val);
+}
 entry!("ins_apply_autocmds",entry_ins_apply_autocmds,(event:i32)->i32,controller::reovim_ins_apply_autocmds(event));

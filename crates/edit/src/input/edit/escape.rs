@@ -20,16 +20,10 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
     unsafe {
         super::arrow::reovim_check_spell_redraw();
         let column = (*cursor()).col;
-        if *crate::input::edit::retired::reovim_insert_escape_disabled
-            .get()
-            .cast::<bool>()
-        {
+        if super::with_edit_state(|s| core::mem::replace(&mut s.escape_disabled, false)) {
             *crate::startup::globals_retired::RedrawingDisabled
                 .get()
                 .cast::<i32>() -= 1;
-            *crate::input::edit::retired::reovim_insert_escape_disabled
-                .get()
-                .cast::<bool>() = false;
         }
         if !reovim_base::editor_globals::arrow_used() {
             if !matches!(command, 114 | 118) {
@@ -61,9 +55,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                 *crate::startup::globals_retired::RedrawingDisabled
                     .get()
                     .cast::<i32>() += 1;
-                *crate::input::edit::retired::reovim_insert_escape_disabled
-                    .get()
-                    .cast::<bool>() = true;
+                super::with_edit_state(|s| s.escape_disabled = true);
                 return false;
             }
             super::lifecycle::reovim_stop_insert(cursor(), 1, i32::from(no_move));
@@ -95,10 +87,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                         .get()
                         .cast_const()
                         .cast::<bool>()))
-            && !*(crate::input::edit::retired::revins_on
-                .get()
-                .cast_const()
-                .cast::<bool>())
+            && !super::with_edit_state(|s| s.revins.on)
         {
             if (*cursor()).extra > 0
                 || super::motion::virtual_flags(*crate::input::buffer::buffer_hf::current_window())

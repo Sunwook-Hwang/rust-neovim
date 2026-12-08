@@ -78,39 +78,31 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
         super::super::buffer::reovim_stop_redo_ins();
         super::replace_stack_clear();
         let inserted = super::super::buffer::reovim_get_inserted();
+        let (new_skip, did_restart) =
+            super::with_edit_state(|s| (s.new_insert_skip, s.did_restart_edit));
         let added = if inserted.data.is_null() {
             0
         } else {
-            (inserted.size as i32).wrapping_sub(
-                *crate::input::edit::retired::new_insert_skip
-                    .get()
-                    .cast::<i32>(),
-            )
+            (inserted.size as i32).wrapping_sub(new_skip)
         };
-        if *crate::input::edit::retired::did_restart_edit
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-            || added > 0
-        {
-            crate::allocation::reovim_xfree((*crate::input::edit::edit_hf::last()).data.cast());
-            *crate::input::edit::edit_hf::last() = crate::decoration::ApiString {
-                data: inserted.data,
-                size: inserted.size,
-            };
-            *crate::input::edit::edit_hf::skip() = if added < 0 {
+        if did_restart == 0 || added > 0 {
+            let skip = if added < 0 {
                 0
             } else {
-                *crate::input::edit::retired::new_insert_skip
-                    .get()
-                    .cast::<i32>()
+                new_skip.max(0) as usize
             };
+            if inserted.data.is_null() {
+                super::with_edit_state(|s| s.last_insert.clear());
+            } else {
+                let bytes = core::slice::from_raw_parts(inserted.data, inserted.size);
+                super::with_edit_state(|s| s.last_insert.set_bytes(bytes, skip));
+                crate::allocation::reovim_xfree(inserted.data.cast());
+            }
         } else {
             crate::allocation::reovim_xfree(inserted.data.cast());
         }
         if !reovim_base::editor_globals::arrow_used() && !end.is_null() {
-            if !*crate::input::edit::edit_hf::need_undo() && format_option(97) {
+            if !super::with_edit_state(|s| s.ins_need_undo) && format_option(97) {
                 let saved = *cursor();
                 let mut character = 120;
                 if (*cursor()).col > 0 && cursor_character() == 0 {
@@ -293,11 +285,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
                 visual_column(),
             );
         }
-        if *(crate::input::edit::retired::revins_on
-            .get()
-            .cast_const()
-            .cast::<bool>())
-        {
+        if super::with_edit_state(|s| s.revins.on) {
             (*cursor()).col += text_length();
         }
         super::super::buffer::reovim_AppendToRedobuff(c"\n".as_ptr().cast());
@@ -308,7 +296,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
             ptr::null_mut(),
         );
         reovim_base::editor_globals::set_old_indent(0);
-        *crate::input::edit::edit_hf::cindent() = true;
+        super::with_edit_state(|s| s.can_cindent = true);
         crate::input::edit::arrow::open_fold();
         result
     }

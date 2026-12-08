@@ -15,7 +15,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
             .get()
             .cast_const()
             .cast::<bool>();
-        *crate::input::edit::retired::pc_status.get().cast::<i32>() = 0;
+        super::with_edit_state(|s| s.put_char = super::PutCharState::None);
         if crate::input::edit::text::redrawing() && !buffer::reovim_char_avail() {
             super::redraw::reovim_ins_redraw(false);
             super::ui::reovim_edit_putchar(34, true);
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
         }
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
         if reovim_base::editor_globals::u_sync_once() == 1 {
-            *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
+            super::with_edit_state(|s| s.ins_need_undo = true);
         }
         reovim_base::editor_globals::set_u_sync_once(0);
         if redraw || buffer::reovim_stuff_empty() {

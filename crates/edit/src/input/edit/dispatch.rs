@@ -189,12 +189,9 @@ unsafe fn normal(s: *mut InsertState) {
         if (*s).character == 32 {
             (*s).inserted_space = 1;
             if crate::value::indent::reovim_inindent(0) {
-                *crate::input::edit::edit_hf::cindent() = false;
+                super::with_edit_state(|st| st.can_cindent = false);
             }
-            if *crate::input::edit::retired::Insstart_blank_vcol
-                .get()
-                .cast_const()
-                .cast::<i32>()
+            if super::with_edit_state(|st| st.insstart_blank_vcol)
                 == crate::input::edit::movement::MAX_COLUMN
                 && (*super::cursor()).line
                     == (*(crate::startup::globals_retired::Insstart
@@ -202,11 +199,8 @@ unsafe fn normal(s: *mut InsertState) {
                         .cast::<crate::value::mbyte::Position>()))
                     .line
             {
-                *crate::input::edit::retired::Insstart_blank_vcol
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    .cast_mut() = super::ui::reovim_get_nolist_virtcol();
+                let vcol = super::ui::reovim_get_nolist_virtcol();
+                super::with_edit_state(|st| st.insstart_blank_vcol = vcol);
             }
         }
         if crate::unicode::reovim_isword(
@@ -222,12 +216,7 @@ unsafe fn normal(s: *mut InsertState) {
         }) && (*s).character != 29)
         {
             super::text::reovim_insert_special((*s).character, 0, 0);
-            *crate::input::edit::retired::revins_legal
-                .get()
-                .cast::<i32>() += 1;
-            *crate::input::edit::retired::revins_chars
-                .get()
-                .cast::<i32>() += 1;
+            super::with_edit_state(|st| st.revins.record_char());
         }
         crate::input::edit::lifecycle::auto_format(false, true);
         crate::input::edit::arrow::open_fold();
@@ -259,7 +248,7 @@ unsafe fn popup(s: *mut InsertState) {
             .active = false;
         }
         if *super::buffer().add(UNDO_SYNCED).cast::<bool>() {
-            *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
+            super::with_edit_state(|st| st.ins_need_undo = true);
         }
     }
 }
@@ -442,15 +431,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             }
             K_EVENT => {
                 crate::input::state::reovim_state_handle_k_event();
-                if *crate::input::edit::retired::dont_sync_undo
-                    .get()
-                    .cast::<i32>()
-                    == 1
-                {
-                    *crate::input::edit::retired::dont_sync_undo
-                        .get()
-                        .cast::<i32>() = -1;
-                }
+                super::with_edit_state(|st| st.undo_sync.preserve_across_event());
                 popup(s);
             }
             K_COMMAND => {

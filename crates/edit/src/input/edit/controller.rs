@@ -66,13 +66,13 @@ pub(crate) use crate::value::operators::reovim_do_join as join;
 /// InsertState and completion globals must follow the Native nested-completion contract.
 pub unsafe extern "C" fn reovim_insert_do_complete(state: *mut InsertState) {
     unsafe {
-        *crate::input::edit::retired::compl_busy.get().cast::<bool>() = true;
+        let _compl_busy = super::ComplBusyGuard::enter();
         reovim_base::editor_globals::add_disable_fold_update(1);
         if complete::reovim_ins_complete((*state).character, true) == 0 {
             complete::tail::reovim_compl_status_clear();
         }
         reovim_base::editor_globals::add_disable_fold_update(-1);
-        *crate::input::edit::retired::compl_busy.get().cast::<bool>() = false;
+        drop(_compl_busy);
         reovim_base::editor_globals::set_can_si(may_smart_indent());
     }
 }
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(state: *mut InsertState) 
         if reovim_base::editor_globals::arrow_used() {
             (*state).inserted_space = 0;
         }
-        if *crate::input::edit::edit_hf::cindent()
+        if super::with_edit_state(|s| s.can_cindent)
             && indent_on()
             && complete::tail::reovim_ctrl_x_mode_normal()
         {
@@ -155,27 +155,13 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat() {
 /// Reverse insertion globals and cursor storage must remain valid for insert mode.
 pub unsafe extern "C" fn reovim_ins_ctrl_() {
     unsafe {
-        if *(crate::input::edit::retired::revins_on
-            .get()
-            .cast_const()
-            .cast::<bool>())
-            && *crate::input::edit::retired::revins_chars
-                .get()
-                .cast::<i32>()
-                != 0
-            && *crate::input::edit::retired::revins_scol
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                >= 0
-        {
+        if super::with_edit_state(|s| s.revins.on && s.revins.chars != 0 && s.revins.scol >= 0) {
             while crate::input::edit::lifecycle::cursor_character() != 0 {
-                let old = *crate::input::edit::retired::revins_chars
-                    .get()
-                    .cast::<i32>();
-                *crate::input::edit::retired::revins_chars
-                    .get()
-                    .cast::<i32>() -= 1;
+                let old = super::with_edit_state(|s| {
+                    let prev = s.revins.chars;
+                    s.revins.chars -= 1;
+                    prev
+                });
                 if old == 0 {
                     break;
                 }
@@ -184,35 +170,21 @@ pub unsafe extern "C" fn reovim_ins_ctrl_() {
         }
         *crate::startup::globals_retired::p_ri.get().cast::<i32>() =
             i32::from(*crate::startup::globals_retired::p_ri.get().cast::<i32>() == 0);
-        *(crate::input::edit::retired::revins_on
-            .get()
-            .cast_const()
-            .cast::<bool>())
-        .cast_mut() = *crate::input::state::state_hf::mode() == 16
+        let revins_on = *crate::input::state::state_hf::mode() == 16
             && *crate::startup::globals_retired::p_ri.get().cast::<i32>() != 0;
-        if *(crate::input::edit::retired::revins_on
-            .get()
-            .cast_const()
-            .cast::<bool>())
-        {
-            *crate::input::edit::retired::revins_scol
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                .cast_mut() = (*super::cursor()).col;
-            *crate::input::edit::retired::revins_legal
-                .get()
-                .cast::<i32>() += 1;
-            *crate::input::edit::retired::revins_chars
-                .get()
-                .cast::<i32>() = 0;
+        let col = (*super::cursor()).col;
+        super::with_edit_state(|s| {
+            s.revins.on = revins_on;
+            if revins_on {
+                s.revins.scol = col;
+                s.revins.legal += 1;
+                s.revins.chars = 0;
+            } else {
+                s.revins.scol = -1;
+            }
+        });
+        if revins_on {
             super::ui::reovim_undisplay_dollar();
-        } else {
-            *crate::input::edit::retired::revins_scol
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                .cast_mut() = -1;
         }
         show_mode();
     }
@@ -297,19 +269,15 @@ pub unsafe extern "C" fn reovim_ins_ctrl_g() {
             match character {
                 117 => {
                     crate::storage::undo::reovim_undo_sync(true);
-                    *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
-                    *crate::input::edit::retired::update_Insstart_orig
-                        .get()
-                        .cast::<bool>() = false;
+                    super::with_edit_state(|s| {
+                        s.ins_need_undo = true;
+                        s.update_insstart_orig = false;
+                    });
                     *(crate::startup::globals_retired::Insstart
                         .get()
                         .cast::<crate::value::mbyte::Position>()) = *super::cursor();
                 }
-                85 => {
-                    *crate::input::edit::retired::dont_sync_undo
-                        .get()
-                        .cast::<i32>() = -1
-                }
+                85 => super::with_edit_state(|s| s.undo_sync.arm_skip()),
                 27 => {}
                 _ => crate::input::edit::movement::beep(CONTROL_G_BEEP),
             }

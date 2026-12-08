@@ -49,10 +49,7 @@ pub(super) unsafe fn lines() -> *mut crate::storage::memline::Lines {
 /// Current line cache and insert services obey Native tab/replace ownership and reentry ordering.
 pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool {
     unsafe {
-        if *crate::input::edit::retired::Insstart_blank_vcol
-            .get()
-            .cast_const()
-            .cast::<i32>()
+        if super::with_edit_state(|s| s.insstart_blank_vcol)
             == crate::input::edit::movement::MAX_COLUMN
             && (*cursor()).line
                 == (*(crate::startup::globals_retired::Insstart
@@ -60,18 +57,15 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     .cast::<crate::value::mbyte::Position>()))
                 .line
         {
-            *crate::input::edit::retired::Insstart_blank_vcol
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                .cast_mut() = super::ui::reovim_get_nolist_virtcol();
+            let vcol = super::ui::reovim_get_nolist_virtcol();
+            super::with_edit_state(|s| s.insstart_blank_vcol = vcol);
         }
         if super::arrow::reovim_echeck_abbr(265) {
             return false;
         }
         let in_indent = crate::value::indent::reovim_inindent(0);
         if in_indent {
-            *crate::input::edit::edit_hf::cindent() = false;
+            super::with_edit_state(|s| s.can_cindent = false);
         }
         if *buffer().add(EXPAND).cast::<i32>() == 0
             && !(*super::retired::p_sta() != 0

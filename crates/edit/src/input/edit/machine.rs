@@ -168,7 +168,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
                 crate::input::edit::controller::expression_indent();
                 return 1;
             }
-            if *crate::input::edit::edit_hf::cindent()
+            if super::with_edit_state(|st| st.can_cindent)
                 && crate::input::edit::controller::indent_key((*s).character, 42, (*s).line_white)
                 && super::arrow::reovim_stop_arrow() == 1
             {
@@ -218,28 +218,11 @@ pub unsafe extern "C" fn reovim_insert_check(
 ) -> i32 {
     unsafe {
         let s = state.cast::<InsertState>();
-        if *crate::input::edit::retired::revins_legal
-            .get()
-            .cast::<i32>()
-            == 0
-        {
-            *crate::input::edit::retired::revins_scol
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                .cast_mut() = -1;
-        } else {
-            *crate::input::edit::retired::revins_legal
-                .get()
-                .cast::<i32>() = 0;
-        }
+        super::with_edit_state(|st| st.revins.check_legal());
         if reovim_base::editor_globals::arrow_used() {
             (*s).count = 0;
         }
-        if *crate::input::edit::retired::update_Insstart_orig
-            .get()
-            .cast::<bool>()
-        {
+        if super::with_edit_state(|st| st.update_insstart_orig) {
             *crate::startup::globals_retired::Insstart_orig
                 .get()
                 .cast_const()
@@ -440,17 +423,7 @@ pub unsafe extern "C" fn reovim_insert_check(
         if (*s).character != crate::input::edit::controller::EVENT_KEY {
             (*s).last_character = (*s).character;
         }
-        *crate::input::edit::retired::dont_sync_undo
-            .get()
-            .cast::<i32>() = if *crate::input::edit::retired::dont_sync_undo
-            .get()
-            .cast::<i32>()
-            == -1
-        {
-            1
-        } else {
-            0
-        };
+        super::with_edit_state(|st| st.undo_sync.advance());
         if (*s).just_started {
             (*s).just_started = false;
             if complete::reovim_ins_compl_has_autocomplete()
@@ -527,7 +500,7 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
             .cast::<i32>()
             != 0
             || complete::tail::reovim_ins_compl_active()
-            || *crate::input::edit::retired::compl_busy.get().cast::<bool>()
+            || super::with_edit_state(|st| st.compl_busy)
             || crate::input::complete::host::popup_visible()
             || expression_locked()
         {

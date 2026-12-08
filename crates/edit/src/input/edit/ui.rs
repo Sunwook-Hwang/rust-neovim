@@ -44,24 +44,83 @@ macro_rules! ui {
  pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
-ui!(reovim_edit_putchar,(character:i32,highlight:bool)->(),_h,{
- if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()&&(*crate::startup::globals_retired::default_grid.get().cast_const().cast::<crate::value::abi_types::ScreenGrid>()).chars.is_null(){return;}
- update_top(window().cast());validate_cursor(window().cast());let attr=if highlight{*(*crate::startup::globals_retired::hl_attr_active.get().cast_const().cast::<*const i32>()).add(HIGHLIGHT_INDEX as usize)}else{0};
- *crate::input::edit::retired::pc_row.get().cast::<i32>()= *window().add(ROW).cast::<i32>();*crate::input::edit::retired::pc_status.get().cast::<i32>()=0;grid_start(window().add(GRID).cast(),*crate::input::edit::retired::pc_row.get().cast::<i32>());
- if *window().add(RIGHTLEFT).cast::<i32>()!=0{
-  *crate::input::edit::retired::pc_col.get().cast::<i32>()= *window().add(WIDTH).cast::<i32>()-1-*window().add(COLUMN).cast::<i32>();
-  if grid_character(*crate::input::edit::retired::pc_col.get().cast::<i32>(),ptr::null_mut())==0{grid_put(*crate::input::edit::retired::pc_col.get().cast::<i32>()-1,SPACE,attr);*window().add(COLUMN).cast::<i32>()-=1;*crate::input::edit::retired::pc_status.get().cast::<i32>()=1;}
- }else{*crate::input::edit::retired::pc_col.get().cast::<i32>()= *window().add(COLUMN).cast::<i32>();if grid_character(*crate::input::edit::retired::pc_col.get().cast::<i32>()+1,ptr::null_mut())==0{*crate::input::edit::retired::pc_status.get().cast::<i32>()=2;}}
- if *crate::input::edit::retired::pc_status.get().cast::<i32>()==0{*crate::input::edit::retired::pc_schar.get().cast::<u32>()=grid_character(*crate::input::edit::retired::pc_col.get().cast::<i32>(),crate::input::edit::retired::pc_attr.get().cast::<i32>());*crate::input::edit::retired::pc_status.get().cast::<i32>()=3;}
- let mut bytes=[0u8;7];let len=crate::unicode::reovim_utf_char2bytes(character,bytes.as_mut_ptr());grid_text(*crate::input::edit::retired::pc_col.get().cast::<i32>(),bytes.as_ptr(),len,attr);grid_flush();
+ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
+    if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()
+        && (*crate::startup::globals_retired::default_grid
+            .get()
+            .cast_const()
+            .cast::<crate::value::abi_types::ScreenGrid>())
+        .chars
+        .is_null()
+    {
+        return;
+    }
+    update_top(window().cast());
+    validate_cursor(window().cast());
+    let attr = if highlight {
+        *(*crate::startup::globals_retired::hl_attr_active
+            .get()
+            .cast_const()
+            .cast::<*const i32>())
+        .add(HIGHLIGHT_INDEX as usize)
+    } else {
+        0
+    };
+    let row = *window().add(ROW).cast::<i32>();
+    super::with_edit_state(|s| s.put_char = super::PutCharState::None);
+    grid_start(window().add(GRID).cast(), row);
+    let col;
+    let mut next_state = super::PutCharState::None;
+    if *window().add(RIGHTLEFT).cast::<i32>() != 0 {
+        col = *window().add(WIDTH).cast::<i32>() - 1 - *window().add(COLUMN).cast::<i32>();
+        if grid_character(col, ptr::null_mut()) == 0 {
+            grid_put(col - 1, SPACE, attr);
+            *window().add(COLUMN).cast::<i32>() -= 1;
+            next_state = super::PutCharState::RightLeftDoubleWidth;
+        }
+    } else {
+        col = *window().add(COLUMN).cast::<i32>();
+        if grid_character(col + 1, ptr::null_mut()) == 0 {
+            next_state = super::PutCharState::DoubleWidth;
+        }
+    }
+    if matches!(next_state, super::PutCharState::None) {
+        let mut saved_attr = 0;
+        let schar = grid_character(col, &raw mut saved_attr);
+        next_state = super::PutCharState::SavedCell {
+            row,
+            col,
+            schar,
+            attr: saved_attr,
+        };
+    }
+    super::with_edit_state(|s| s.put_char = next_state);
+    let mut bytes = [0u8; 7];
+    let len = crate::unicode::reovim_utf_char2bytes(character, bytes.as_mut_ptr());
+    grid_text(col, bytes.as_ptr(), len, attr);
+    grid_flush();
 });
-ui!(reovim_edit_unputchar,()->(),_h,{
-let status= *crate::input::edit::retired::pc_status.get().cast::<i32>();
- if status!=0{if status==1{*window().add(COLUMN).cast::<i32>()+=1;}
-  if status==1||status==2{crate::input::edit::arrow::redraw_line(window().cast(),(*cursor()).line);}else{
-   grid_start(window().add(GRID).cast(),*crate::input::edit::retired::pc_row.get().cast::<i32>());grid_put(*crate::input::edit::retired::pc_col.get().cast::<i32>(),*crate::input::edit::retired::pc_schar.get().cast::<u32>(),*crate::input::edit::retired::pc_attr.get().cast::<i32>());grid_flush();
-  }
- }
+ui!(reovim_edit_unputchar, () -> (), _h, {
+    match super::with_edit_state(|s| s.put_char) {
+        super::PutCharState::None => {}
+        super::PutCharState::RightLeftDoubleWidth => {
+            *window().add(COLUMN).cast::<i32>() += 1;
+            crate::input::edit::arrow::redraw_line(window().cast(), (*cursor()).line);
+        }
+        super::PutCharState::DoubleWidth => {
+            crate::input::edit::arrow::redraw_line(window().cast(), (*cursor()).line);
+        }
+        super::PutCharState::SavedCell {
+            row,
+            col,
+            schar,
+            attr,
+        } => {
+            grid_start(window().add(GRID).cast(), row);
+            grid_put(col, schar, attr);
+            grid_flush();
+        }
+    }
 });
 ui!(reovim_display_dollar,(column:i32)->(),h,{
 let column=column.max(0);

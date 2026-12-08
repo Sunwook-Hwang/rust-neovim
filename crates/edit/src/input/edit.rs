@@ -7,23 +7,6 @@ pub(crate) const BYTE_LIMIT: usize = 21;
 pub(crate) const ZERO_KEY: i32 = -22783;
 pub(crate) mod edit_hf {
     use super::cursor;
-    use crate::decoration::ApiString;
-    #[inline(always)]
-    pub(crate) fn last() -> *mut ApiString {
-        super::retired::last_insert.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn skip() -> *mut i32 {
-        super::retired::last_insert_skip.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cindent() -> *mut bool {
-        super::retired::can_cindent.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn need_undo() -> *const bool {
-        super::retired::ins_need_undo.get().cast_const().cast()
-    }
     #[inline(always)]
     pub(crate) fn keycodes() -> [i32; 3] {
         [128, 254, 88]
@@ -33,6 +16,216 @@ pub(crate) mod edit_hf {
     #[inline(always)]
     pub(crate) unsafe fn decrement() -> i32 {
         unsafe { crate::storage::memline::reovim_ml_decrement(cursor()) }
+    }
+}
+
+/// Safe Rust representation of the temporary character placed by `edit_putchar`
+/// (`pc_status`, `pc_schar`, `pc_attr`, `pc_row`, `pc_col`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PutCharState {
+    None,
+    RightLeftDoubleWidth,
+    DoubleWidth,
+    SavedCell {
+        row: i32,
+        col: i32,
+        schar: u32,
+        attr: i32,
+    },
+}
+
+/// Safe Rust state machine for `dont_sync_undo` (`TriState`: kFalse / MAYBE / kTrue).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoSyncState {
+    Sync,
+    Pending,
+    SkipNext,
+}
+
+impl UndoSyncState {
+    pub(crate) fn arm_skip(&mut self) {
+        *self = Self::Pending;
+    }
+
+    pub(crate) fn advance(&mut self) {
+        *self = match *self {
+            Self::Pending => Self::SkipNext,
+            Self::Sync | Self::SkipNext => Self::Sync,
+        };
+    }
+
+    pub(crate) fn preserve_across_event(&mut self) {
+        if matches!(*self, Self::SkipNext) {
+            *self = Self::Pending;
+        }
+    }
+
+    pub(crate) fn should_sync_undo(self) -> bool {
+        matches!(self, Self::Sync)
+    }
+
+    pub(crate) fn reset(&mut self) {
+        *self = Self::Sync;
+    }
+}
+
+/// Safe Rust state for reverse-insert mode (`revins_on`, `revins_chars`, `revins_legal`, `revins_scol`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RevinsState {
+    pub(crate) on: bool,
+    pub(crate) chars: i32,
+    pub(crate) legal: i32,
+    pub(crate) scol: i32,
+}
+
+impl RevinsState {
+    const fn new() -> Self {
+        Self {
+            on: false,
+            chars: 0,
+            legal: 0,
+            scol: 0,
+        }
+    }
+
+    pub(crate) fn reset_for_insert(&mut self, on: bool) {
+        self.on = on;
+        self.chars = 0;
+        self.legal = 0;
+        self.scol = -1;
+    }
+
+    pub(crate) fn check_legal(&mut self) {
+        if self.legal == 0 {
+            self.scol = -1;
+        } else {
+            self.legal = 0;
+        }
+    }
+
+    pub(crate) fn record_char(&mut self) {
+        self.chars += 1;
+        self.legal += 1;
+    }
+}
+
+/// Safe Rust owned buffer for the last inserted text (`last_insert` + `last_insert_skip`).
+/// Always stores a NUL-terminated `Box<[u8]>` so C/FFI readers can borrow a stable pointer
+/// without manual `xmalloc`/`xfree`.
+pub(crate) struct LastInsertBuf {
+    bytes: Option<Box<[u8]>>,
+    skip: usize,
+}
+
+impl LastInsertBuf {
+    const fn new() -> Self {
+        Self {
+            bytes: None,
+            skip: 0,
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.bytes = None;
+        self.skip = 0;
+    }
+
+    pub(crate) fn set_bytes(&mut self, content: &[u8], skip: usize) {
+        let mut owned = Vec::with_capacity(content.len() + 1);
+        owned.extend_from_slice(content);
+        owned.push(0);
+        self.bytes = Some(owned.into_boxed_slice());
+        self.skip = skip.min(content.len());
+    }
+
+    pub(crate) fn as_slice(&self) -> Option<&[u8]> {
+        let boxed = self.bytes.as_deref()?;
+        let len = boxed.len().saturating_sub(1);
+        Some(&boxed[self.skip.min(len)..len])
+    }
+
+    pub(crate) fn as_api_string(&self) -> ApiString {
+        let Some(boxed) = self.bytes.as_deref() else {
+            return ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            };
+        };
+        let len = boxed.len().saturating_sub(1);
+        let skip = self.skip.min(len);
+        ApiString {
+            data: boxed[skip..].as_ptr().cast_mut(),
+            size: len - skip,
+        }
+    }
+
+    pub(crate) fn trim_trailing_esc(bytes: &[u8]) -> &[u8] {
+        bytes.strip_suffix(&[27]).unwrap_or(bytes)
+    }
+}
+
+/// Safe Rust runtime state for insert mode, replacing all 22 `SyncCell` globals in
+/// `input/edit/retired.rs`.
+pub(crate) struct EditRuntimeState {
+    pub(crate) compl_busy: bool,
+    pub(crate) insstart_textlen: i32,
+    pub(crate) insstart_blank_vcol: i32,
+    pub(crate) update_insstart_orig: bool,
+    pub(crate) last_insert: LastInsertBuf,
+    pub(crate) new_insert_skip: i32,
+    pub(crate) did_restart_edit: i32,
+    pub(crate) can_cindent: bool,
+    pub(crate) revins: RevinsState,
+    pub(crate) ins_need_undo: bool,
+    pub(crate) undo_sync: UndoSyncState,
+    pub(crate) o_lnum: i32,
+    pub(crate) put_char: PutCharState,
+    pub(crate) escape_disabled: bool,
+}
+
+impl EditRuntimeState {
+    const fn new() -> Self {
+        Self {
+            compl_busy: false,
+            insstart_textlen: 0,
+            insstart_blank_vcol: 0,
+            update_insstart_orig: true,
+            last_insert: LastInsertBuf::new(),
+            new_insert_skip: 0,
+            did_restart_edit: 0,
+            can_cindent: false,
+            revins: RevinsState::new(),
+            ins_need_undo: false,
+            undo_sync: UndoSyncState::Sync,
+            o_lnum: 0,
+            put_char: PutCharState::None,
+            escape_disabled: false,
+        }
+    }
+}
+
+std::thread_local! {
+    static EDIT_STATE: RefCell<EditRuntimeState> = const { RefCell::new(EditRuntimeState::new()) };
+}
+
+#[inline]
+pub(crate) fn with_edit_state<R>(f: impl FnOnce(&mut EditRuntimeState) -> R) -> R {
+    EDIT_STATE.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+/// Unwind-safe RAII guard for `compl_busy`.
+pub(crate) struct ComplBusyGuard;
+
+impl ComplBusyGuard {
+    pub(crate) fn enter() -> Self {
+        with_edit_state(|s| s.compl_busy = true);
+        Self
+    }
+}
+
+impl Drop for ComplBusyGuard {
+    fn drop(&mut self) {
+        with_edit_state(|s| s.compl_busy = false);
     }
 }
 
@@ -229,14 +422,56 @@ export!(reovim_mb_replace_pop_ins,()->(),h,{
     edit_hf::insert_bytes(popped.as_ptr().cast_mut(), popped.len());
 });
 export!(reovim_replace_pop_ins,()->(),h,{let mode=crate::input::state::state_hf::mode().cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul()>0{reovim_mb_replace_pop_ins();edit_hf::decrement();}*mode=old;});
-export!(reovim_free_last_insert,()->(),h,{crate::input::free((*edit_hf::last()).data.cast());*edit_hf::last()=ApiString{data:ptr::null_mut(),size:0};});
-export!(reovim_get_last_insert,()->ApiString,h,{let last=*edit_hf::last();if last.data.is_null(){ApiString{data:ptr::null_mut(),size:0}}else{ApiString{data:last.data.add(*edit_hf::skip() as usize),size:last.size-*edit_hf::skip() as usize}}});
-export!(reovim_get_last_insert_save,()->*mut u8,h,{let insert=reovim_get_last_insert();if insert.data.is_null(){return ptr::null_mut();}let copy=crate::allocation::reovim_xmemdupz(insert.data.cast(),insert.size).cast::<u8>();if insert.size>0&&*copy.add(insert.size-1)==27{*copy.add(insert.size-1)=0;}copy});
-export!(reovim_set_last_insert,(character:i32)->(),h,{crate::allocation::reovim_xfree((*edit_hf::last()).data.cast());(*edit_hf::last()).data=crate::allocation::reovim_xmalloc(BYTE_LIMIT*3+5).cast();let mut p=(*edit_hf::last()).data;if character<32||character==127{*p=22;p=p.add(1);}
-let keycodes=edit_hf::keycodes();if (0..128).contains(&character)&&character!=keycodes[0]{*p=character as u8;p=p.add(1);}else{p=crate::text_unicode::reovim_text_add_keychar(character,p,keycodes[0],keycodes[1],keycodes[2]);}*p=27;p=p.add(1);*p=0;(*edit_hf::last()).size=p.offset_from((*edit_hf::last()).data) as usize;*edit_hf::skip()=0;});
-export!(reovim_get_can_cindent,()->bool,h,{*edit_hf::cindent()});
-export!(reovim_set_can_cindent,(value:bool)->(),h,{*edit_hf::cindent()=value});
-export!(reovim_ins_need_undo_get,()->bool,h,{*edit_hf::need_undo()});
+pub fn reovim_free_last_insert() {
+    with_edit_state(|s| s.last_insert.clear());
+}
+pub fn reovim_get_last_insert() -> ApiString {
+    with_edit_state(|s| s.last_insert.as_api_string())
+}
+export!(reovim_get_last_insert_save, () -> *mut u8, h, {
+    with_edit_state(|s| {
+        let Some(slice) = s.last_insert.as_slice() else {
+            return ptr::null_mut();
+        };
+        let trimmed = LastInsertBuf::trim_trailing_esc(slice);
+        crate::allocation::reovim_xmemdupz(trimmed.as_ptr().cast(), trimmed.len()).cast::<u8>()
+    })
+});
+export!(reovim_set_last_insert, (character: i32) -> (), h, {
+    let mut stack = [0u8; BYTE_LIMIT * 3 + 5];
+    let mut len = 0usize;
+    if character < 32 || character == 127 {
+        stack[len] = 22;
+        len += 1;
+    }
+    let keycodes = edit_hf::keycodes();
+    if (0..128).contains(&character) && character != keycodes[0] {
+        stack[len] = character as u8;
+        len += 1;
+    } else {
+        let start = stack.as_mut_ptr().add(len);
+        let end = crate::text_unicode::reovim_text_add_keychar(
+            character,
+            start,
+            keycodes[0],
+            keycodes[1],
+            keycodes[2],
+        );
+        len += end.offset_from(start) as usize;
+    }
+    stack[len] = 27;
+    len += 1;
+    with_edit_state(|s| s.last_insert.set_bytes(&stack[..len], 0));
+});
+pub fn reovim_get_can_cindent() -> bool {
+    with_edit_state(|s| s.can_cindent)
+}
+pub fn reovim_set_can_cindent(value: bool) {
+    with_edit_state(|s| s.can_cindent = value);
+}
+pub fn reovim_ins_need_undo_get() -> bool {
+    with_edit_state(|s| s.ins_need_undo)
+}
 export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=*buf.cast::<u8>().add(PROMPT_TEXT_OFFSET).cast::<*mut u8>();if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
 export!(reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
 export!(reovim_prompt_curpos_editable,()->bool,h,{let p=&*buffer().add(PROMPT_START_OFFSET).cast::<Position>();let c=&*cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
@@ -326,7 +561,97 @@ pub(crate) mod retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{LiteralDecoder, LiteralStep, ReplaceStack};
+    use super::{
+        ComplBusyGuard, LastInsertBuf, LiteralDecoder, LiteralStep, PutCharState, ReplaceStack,
+        RevinsState, UndoSyncState, with_edit_state,
+    };
+
+    #[test]
+    fn undo_sync_state_machine_transitions() {
+        let mut sync = UndoSyncState::Sync;
+        assert!(sync.should_sync_undo());
+
+        sync.arm_skip();
+        assert!(!sync.should_sync_undo());
+        sync.advance();
+        assert_eq!(sync, UndoSyncState::SkipNext);
+        assert!(!sync.should_sync_undo());
+
+        // K_EVENT preserves SkipNext back to Pending for the next loop turn.
+        sync.preserve_across_event();
+        assert_eq!(sync, UndoSyncState::Pending);
+        sync.advance();
+        assert_eq!(sync, UndoSyncState::SkipNext);
+
+        // Next non-event turn expires SkipNext back to Sync.
+        sync.advance();
+        assert_eq!(sync, UndoSyncState::Sync);
+        assert!(sync.should_sync_undo());
+
+        sync.arm_skip();
+        sync.reset();
+        assert_eq!(sync, UndoSyncState::Sync);
+    }
+
+    #[test]
+    fn last_insert_buf_skip_trim_and_clear() {
+        let mut buf = LastInsertBuf::new();
+        assert!(buf.as_slice().is_none());
+        assert!(buf.as_api_string().data.is_null());
+
+        buf.set_bytes(b"1ihello\x1b", 2);
+        assert_eq!(buf.as_slice(), Some(&b"hello\x1b"[..]));
+        assert_eq!(
+            LastInsertBuf::trim_trailing_esc(buf.as_slice().unwrap()),
+            b"hello"
+        );
+        assert_eq!(LastInsertBuf::trim_trailing_esc(b"plain"), b"plain");
+
+        // Skip clamped to content length.
+        buf.set_bytes(b"ab", 99);
+        assert_eq!(buf.as_slice(), Some(&b""[..]));
+
+        buf.clear();
+        assert!(buf.as_slice().is_none());
+        assert!(buf.as_api_string().data.is_null());
+    }
+
+    #[test]
+    fn revins_and_compl_busy_guard_unwind_safety() {
+        let mut rev = RevinsState::new();
+        rev.reset_for_insert(true);
+        assert!(rev.on);
+        assert_eq!(rev.scol, -1);
+        rev.record_char();
+        assert_eq!((rev.chars, rev.legal), (1, 1));
+        rev.scol = 4;
+        rev.check_legal();
+        assert_eq!((rev.legal, rev.scol), (0, 4));
+        rev.check_legal();
+        assert_eq!(rev.scol, -1);
+
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = ComplBusyGuard::enter();
+            assert!(with_edit_state(|s| s.compl_busy));
+            panic!("simulated completion panic");
+        });
+        assert!(!with_edit_state(|s| s.compl_busy));
+
+        assert_eq!(
+            PutCharState::SavedCell {
+                row: 1,
+                col: 2,
+                schar: 65,
+                attr: 7
+            },
+            PutCharState::SavedCell {
+                row: 1,
+                col: 2,
+                schar: 65,
+                attr: 7
+            }
+        );
+    }
 
     #[test]
     fn replace_stack_push_offset_pop_join_and_cluster() {

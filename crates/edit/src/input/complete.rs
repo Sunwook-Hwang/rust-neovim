@@ -3534,7 +3534,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
     if !(*host::current()).is_null() || !(*host::leader()).data.is_null() || character==5 {
         let text=if !(*host::current()).is_null() && *host::used_match() && character!=5 {(**host::current()).text.data} else {ptr::null_mut()};reovim_ins_compl_fixRedoBufForLeader(text);
     }
-    let mut cindent=*crate::input::edit::edit_hf::cindent() && crate::input::edit::controller::indent_on();
+    let mut cindent=crate::input::edit::reovim_get_can_cindent() && crate::input::edit::controller::indent_on();
     if *host::continuation_mode()==3 {if cindent {host::cindent();cindent=false;}}
     else if !*host::autocomplete() || *host::used_match() {
         let column=(*completion_cursor()).col;if column>0 {crate::cursor::reovim_dec_cursor();}
