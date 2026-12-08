@@ -585,9 +585,91 @@ pub(super) unsafe extern "C-unwind" fn recovery_choose() -> i32 {
         )
     }
 }
-pub(super) unsafe extern "C" fn recovery_kind(kind: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { msg_ext_set_kind(if kind == 0 { c"emsg" } else { c"wmsg" }.as_ptr().cast()) }
+/// Typed message kind for swapfile recovery output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryMsgKind {
+    Error,
+    Warning,
+}
+
+/// Typed post-recovery autocmd event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryAutocmd {
+    BufReadPost,
+    BufWinEnter,
+}
+
+/// Typed placeholder line markers inserted during damaged swapfile recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryMarker {
+    ManyLinesMissing,
+    LineCountWrong,
+    EmptyBlock,
+    LinesMissing,
+    IllegalBlockNumber,
+    BlockMissing,
+    LinesMessedUp,
+    LinesInsertedDeleted,
+    MayBeMissing,
+    End,
+}
+
+impl RecoveryMarker {
+    #[inline]
+    pub(super) const fn as_cstr(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::ManyLinesMissing => c"???MANY LINES MISSING",
+            Self::LineCountWrong => c"???LINE COUNT WRONG",
+            Self::EmptyBlock => c"???EMPTY BLOCK",
+            Self::LinesMissing => c"???LINES MISSING",
+            Self::IllegalBlockNumber => c"???ILLEGAL BLOCK NUMBER",
+            Self::BlockMissing => c"???BLOCK MISSING",
+            Self::LinesMessedUp => c"??? from here until ???END lines may be messed up",
+            Self::LinesInsertedDeleted => {
+                c"??? from here until ???END lines may have been inserted/deleted"
+            }
+            Self::MayBeMissing => c"??? lines may be missing",
+            Self::End => c"???END",
+        }
+    }
+}
+
+/// Typed diagnostics emitted during `:recover` (replacing 22 magic integer codes).
+pub(super) enum RecoveryMessage {
+    NoSwapFileFound(*const u8),
+    Newline,
+    CannotOpen(*const u8),
+    UnableToReadBlock0(*const u8),
+    Vim30(*const u8),
+    NotSwapFile(*const u8),
+    CannotUseOnComputer {
+        name: *const u8,
+        block: *mut ZeroBlock,
+    },
+    PageSizeTooSmall(*const u8),
+    UsingSwapFile(*const u8),
+    OriginalFile(*const u8),
+    OriginalFileChanged,
+    UnableToReadBlock1(*const u8),
+    PointerBlockCorrupted,
+    Block1IdWrong(*const u8),
+    Interrupted,
+    ErrorsDetectedHeader,
+    ErrorsDetectedFooter,
+    CompletedModified,
+    CompletedUnchanged,
+    DeleteSwapHint,
+    ProcessStillRunning(*mut ZeroBlock),
+    TrailingBlankLines,
+}
+
+pub(super) unsafe fn recovery_kind(kind: RecoveryMsgKind) {
+    let label = match kind {
+        RecoveryMsgKind::Error => c"emsg",
+        RecoveryMsgKind::Warning => c"wmsg",
+    };
+    // SAFETY: Main-thread message subsystem upholds invariants.
+    unsafe { msg_ext_set_kind(label.as_ptr().cast()) }
 }
 pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
 pub(super) unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {
@@ -640,63 +722,39 @@ pub(super) unsafe extern "C" fn recovery_redraw() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
 }
-pub(super) unsafe extern "C-unwind" fn recovery_post(kind: i32, buffer: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) unsafe fn recovery_post(event: RecoveryAutocmd, buffer: *mut c_void) {
+    let event_id = match event {
+        RecoveryAutocmd::BufReadPost => EVENT_BUFREADPOST,
+        RecoveryAutocmd::BufWinEnter => EVENT_BUFWINENTER,
+    };
+    // SAFETY: Caller passes a live `buf_T` on the main thread.
     unsafe {
         let name = LiveBuffer::from_raw(buffer)
             .expect("live buffer")
             .read(buf::FNAME);
-        apply_autocmds(
-            if kind == 0 {
-                EVENT_BUFREADPOST
-            } else {
-                EVENT_BUFWINENTER
-            },
-            ptr::null(),
-            name.cast_const(),
-            false,
-            buffer,
-        );
+        apply_autocmds(event_id, ptr::null(), name.cast_const(), false, buffer);
     }
 }
-static RECOVERY_TEXT: [&core::ffi::CStr; 10] = [
-    c"???MANY LINES MISSING",
-    c"???LINE COUNT WRONG",
-    c"???EMPTY BLOCK",
-    c"???LINES MISSING",
-    c"???ILLEGAL BLOCK NUMBER",
-    c"???BLOCK MISSING",
-    c"??? from here until ???END lines may be messed up",
-    c"??? from here until ???END lines may have been inserted/deleted",
-    c"??? lines may be missing",
-    c"???END",
-];
-pub(super) unsafe extern "C" fn recovery_text(kind: i32) -> *mut u8 {
-    RECOVERY_TEXT[kind as usize].as_ptr().cast_mut().cast()
-}
-pub(super) unsafe extern "C-unwind" fn recovery_message(
-    kind: i32,
-    name: *const u8,
-    block: *mut ZeroBlock,
-) {
+
+pub(super) unsafe fn recovery_message(msg_kind: RecoveryMessage) {
     let hl_id = HLF_E;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Caller passes valid NUL-terminated names and live `ZeroBlock` pointers on the main thread.
     unsafe {
-        match kind {
-            0 => {
+        match msg_kind {
+            RecoveryMessage::NoSwapFileFound(name) => {
                 crate::message::semsg_fmt(
                     c"E305: No swap file found for %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            1 => msg_putchar(i32::from(b'\n')),
-            2 => {
+            RecoveryMessage::Newline => msg_putchar(i32::from(b'\n')),
+            RecoveryMessage::CannotOpen(name) => {
                 crate::message::semsg_fmt(
                     c"E306: Cannot open %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            3 => {
+            RecoveryMessage::UnableToReadBlock0(name) => {
                 msg_start();
                 msg_puts_hl(c"Unable to read block 0 from ".as_ptr(), hl_id, true);
                 msg_outtrans(name, hl_id, true);
@@ -707,7 +765,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 );
                 msg_end();
             }
-            4 => {
+            RecoveryMessage::Vim30(name) => {
                 msg_start();
                 msg_outtrans(name, 0, true);
                 msg_puts_hl(
@@ -718,7 +776,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 msg_puts_hl(c"Use Vim version 3.0.\n".as_ptr(), 0, true);
                 msg_end();
             }
-            5 => {
+            RecoveryMessage::NotSwapFile(name) => {
                 crate::message::semsg_fmt(
                     c"E307: %s does not look like a Nvim swap file"
                         .as_ptr()
@@ -726,7 +784,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            6 => {
+            RecoveryMessage::CannotUseOnComputer { name, block } => {
                 msg_start();
                 msg_outtrans(name, hl_id, true);
                 msg_puts_hl(c" cannot be used on this computer.\n".as_ptr(), hl_id, true);
@@ -736,7 +794,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 msg_puts_hl(c",\nor the file has been damaged.".as_ptr(), hl_id, true);
                 msg_end();
             }
-            7 => {
+            RecoveryMessage::PageSizeTooSmall(name) => {
                 msg_start();
                 msg_outtrans(name, hl_id, true);
                 msg_puts_hl(
@@ -746,14 +804,14 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 );
                 msg_end();
             }
-            8 => {
+            RecoveryMessage::UsingSwapFile(name) => {
                 crate::message::smsg_fmt(
                     0,
                     c"Using swap file \"%s\"".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            9 => {
+            RecoveryMessage::OriginalFile(name) => {
                 msg_putchar(i32::from(b'\n'));
                 crate::message::smsg_fmt(
                     0,
@@ -762,19 +820,19 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 );
                 msg_putchar(i32::from(b'\n'));
             }
-            10 => {
+            RecoveryMessage::OriginalFileChanged => {
                 emsg(c"E308: Warning: Original file may have been changed".as_ptr());
             }
-            11 => {
+            RecoveryMessage::UnableToReadBlock1(name) => {
                 crate::message::semsg_fmt(
                     c"E309: Unable to read block 1 from %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            12 => {
+            RecoveryMessage::PointerBlockCorrupted => {
                 emsg(c"E1364: Warning: Pointer block corrupted".as_ptr());
             }
-            13 => {
+            RecoveryMessage::Block1IdWrong(name) => {
                 crate::message::semsg_fmt(
                     c"E310: Block 1 ID wrong (%s not a .swp file?)"
                         .as_ptr()
@@ -782,22 +840,22 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            14 => {
+            RecoveryMessage::Interrupted => {
                 emsg(c"E311: Recovery Interrupted".as_ptr());
             }
-            15 => {
+            RecoveryMessage::ErrorsDetectedHeader => {
                 msg(c">>>>>>>>>>>>>\n".as_ptr(), 0);
                 emsg(
                     c"E312: Errors detected while recovering; look for lines starting with ???"
                         .as_ptr(),
                 );
             }
-            16 => {
+            RecoveryMessage::ErrorsDetectedFooter => {
                 msg_putchar(i32::from(b'\n'));
                 msg(c"See \":help E312\" for more information.".as_ptr(), 0);
                 msg(c"\n>>>>>>>>>>>>>".as_ptr(), 0);
             }
-            17 => {
+            RecoveryMessage::CompletedModified => {
                 msg(
                     c"Recovery completed. You should check if everything is OK.".as_ptr(),
                     0,
@@ -805,19 +863,20 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 msg_puts(c"\n(You might want to write out this file under another name\n".as_ptr());
                 msg_puts(c"and run diff with the original file to check for changes)".as_ptr());
             }
-            18 => {
+            RecoveryMessage::CompletedUnchanged => {
                 msg(
                     c"Recovery completed. Buffer contents equals file contents.".as_ptr(),
                     0,
                 );
             }
-            19 => msg_puts(c"\nYou may want to delete the .swp file now.".as_ptr()),
-            20 => {
+            RecoveryMessage::DeleteSwapHint => {
+                msg_puts(c"\nYou may want to delete the .swp file now.".as_ptr());
+            }
+            RecoveryMessage::ProcessStillRunning(block) => {
                 msg_puts(c"\nNote: process STILL RUNNING: ".as_ptr());
                 msg_outnum(reovim_ml_bytes_to_long((&raw const (*block).pid).cast()) as i32);
             }
-            21 => msg_puts(c"\n\n".as_ptr()),
-            _ => {}
+            RecoveryMessage::TrailingBlankLines => msg_puts(c"\n\n".as_ptr()),
         }
     }
 }

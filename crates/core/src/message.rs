@@ -3549,60 +3549,35 @@ unsafe fn filtered(text: *const u8) -> bool {
         }
     }
 }
+/// Pure Safe Rust formatter for `v:scrollstart` (`"Unknown"` or `"<source> line <lnum>"`).
+fn format_scrollstart(source_name: Option<&[u8]>, line: i32) -> Vec<u8> {
+    let Some(name) = source_name else {
+        return b"Unknown\0".to_vec();
+    };
+    let mut out = Vec::with_capacity(name.len() + 24);
+    out.extend_from_slice(name);
+    out.extend_from_slice(b" line ");
+    let mut num_buf = [0u8; 20];
+    let start = format_i32_cstr(line, &mut num_buf);
+    out.extend_from_slice(&num_buf[start..19]);
+    out.push(0);
+    out
+}
+
 unsafe fn increment_scrolled() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(retired::VV_SCROLLSTART) == 0 {
-            let mut text = (*source_frame()).name;
-            let mut owned = ptr::null_mut::<u8>();
-            let length;
-            if text.is_null() {
-                text = c"Unknown".as_ptr().cast::<u8>().cast_mut();
-                length = crate::garray::string_len(text);
-            } else {
-                let capacity = crate::garray::string_len(text) + 40;
-                owned = reovim_base::allocation::ops::malloc(capacity).cast();
-                let format = c"%s line %lld".as_ptr().cast();
-                let mut args = [
-                    crate::value::Value {
-                        kind: 2,
-                        lock: 0,
-                        data: crate::value::Payload { string: text },
-                    },
-                    crate::value::Value {
-                        kind: 1,
-                        lock: 0,
-                        data: crate::value::Payload {
-                            number: i64::from((*source_frame()).line),
-                        },
-                    },
-                    crate::value::Value {
-                        kind: 0,
-                        lock: 0,
-                        data: crate::value::Payload { number: 0 },
-                    },
-                ];
-                let written = crate::format::output::reovim_vsnprintf_typval(
-                    owned,
-                    capacity,
-                    format,
-                    ptr::null_mut(),
-                    args.as_mut_ptr(),
-                );
-                length = if written < 0 {
-                    *owned = 0;
-                    0
-                } else {
-                    (written as usize).min(capacity - 1)
-                };
-                text = owned;
-            }
+            let frame = source_frame();
+            let name_ptr = (*frame).name;
+            let name_bytes = (!name_ptr.is_null())
+                .then(|| core::ffi::CStr::from_ptr(name_ptr.cast()).to_bytes());
+            let formatted = format_scrollstart(name_bytes, (*frame).line);
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                 retired::VV_SCROLLSTART,
-                text,
-                length as isize,
+                formatted.as_ptr(),
+                (formatted.len() - 1) as isize,
             );
-            reovim_base::allocation::ops::free(owned.cast());
         }
         *host::scrolled() += 1;
         crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
@@ -6289,5 +6264,11 @@ mod tests {
         assert_eq!(super::truncated_message_slice(b"abcdef", 4), b"abc");
         let stack = super::copy_into_stack_buf::<5>(b"abcdef");
         assert_eq!(&stack, b"abcd\0");
+
+        assert_eq!(super::format_scrollstart(None, 42), b"Unknown\0");
+        assert_eq!(
+            super::format_scrollstart(Some(b"init.lua"), 17),
+            b"init.lua line 17\0"
+        );
     }
 }
