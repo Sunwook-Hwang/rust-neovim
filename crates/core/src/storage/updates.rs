@@ -619,33 +619,31 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
     new_byte: isize,
 ) {
     // SAFETY: Caller guarantees `b` is a live non-null `buf_T` surviving callbacks.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        // Empty splices do not inspect callbacks or channel state.
-        if (old_byte == 0 && new_byte == 0) || !buf.updates_active() {
-            return;
-        }
-        SPLICE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let t0 = crate::key_trace::enter_stage();
-        notify::<1>(
-            buf,
-            &[
-                i64::from(row),
-                i64::from(col),
-                byte as i64,
-                i64::from(old_row),
-                i64::from(old_col),
-                old_byte as i64,
-                i64::from(new_row),
-                i64::from(new_col),
-                new_byte as i64,
-            ],
-            true,
-        );
-        crate::key_trace::record_on_bytes(t0);
+    let Some(buf) = (unsafe { LiveBuffer::from_raw(b) }) else {
+        return;
+    };
+    // Empty splices do not inspect callbacks or channel state.
+    if (old_byte == 0 && new_byte == 0) || !buf.updates_active() {
+        return;
     }
+    SPLICE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let t0 = crate::key_trace::enter_stage();
+    notify::<1>(
+        buf,
+        &[
+            i64::from(row),
+            i64::from(col),
+            byte as i64,
+            i64::from(old_row),
+            i64::from(old_col),
+            old_byte as i64,
+            i64::from(new_row),
+            i64::from(new_col),
+            new_byte as i64,
+        ],
+        true,
+    );
+    crate::key_trace::record_on_bytes(t0);
 }
 /// # Safety
 /// Callback/channel vectors and changedtick remain live through each event; sizes are reloaded after calls.
