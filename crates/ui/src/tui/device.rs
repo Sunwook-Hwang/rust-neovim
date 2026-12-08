@@ -16,7 +16,7 @@ pub(super) struct Device {
     pub(super) default_columns: i32,
     pub(super) debug: bool,
 }
-unsafe fn dimension(name: &CStr) -> Option<i32> {
+fn dimension(name: &CStr) -> Option<i32> {
     // SAFETY: `name` is a valid CStr and `reovim_os_getenv_noalloc` returns null or a NUL-terminated C string.
     let text = unsafe { crate::environment::reovim_os_getenv_noalloc(name.as_ptr().cast()) };
     if text.is_null() {

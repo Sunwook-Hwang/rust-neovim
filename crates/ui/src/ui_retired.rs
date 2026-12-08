@@ -500,12 +500,9 @@ impl RemoteUiScalarEvent {
         }
     }
 
-    /// # Safety
-    /// `ui` must be a valid, live attached `RemoteUi` pointer on the main thread.
-    unsafe fn dispatch_to_ui(self, ui: *mut RemoteUi) {
-        let ui = ui.cast();
-        // SAFETY: Caller guarantees `ui` is a live attached `RemoteUi` and all event
-        // fields are pure scalars.
+    fn dispatch_to_ui(self, ui: &mut RemoteUi) {
+        let ui = core::ptr::from_mut(ui).cast();
+        // SAFETY: `ui` is a live attached `RemoteUi` and all event fields are pure scalars.
         unsafe {
             match self {
                 Self::UpdateMenu => remote_ui_update_menu(ui),
@@ -590,7 +587,7 @@ fn broadcast_remote_ui_scalar(target: UiBroadcastTarget, event: RemoteUiScalarEv
     unsafe {
         while let Some(ui) = super::attached_ui_at(i) {
             if target.matches_ui((*ui).composed) {
-                event.dispatch_to_ui(ui);
+                event.dispatch_to_ui(&mut *ui);
                 any_call = true;
             }
             i += 1;

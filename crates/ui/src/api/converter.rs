@@ -79,7 +79,7 @@ impl SmallObjectStack {
     }
 }
 
-struct Context {
+pub(crate) struct Context {
     stack: SmallObjectStack,
     arena: *mut Arena,
     reuse: bool,
@@ -154,10 +154,9 @@ fn dict_between(ctx: &mut Context) {
 }
 // Container control events carry no value payload or ownership callback.
 #[inline]
-pub(crate) unsafe fn output_control(context: *mut c_void, kind: i32) -> bool {
-    // SAFETY: `context` points to a live `Context` created by `container_to_object`.
+pub(crate) fn output_control(ctx: &mut Context, kind: i32) -> bool {
+    // SAFETY: `ctx` is a live `Context` created by `container_to_object`.
     unsafe {
-        let ctx = &mut *context.cast::<Context>();
         match kind {
             16 => list_between(ctx),
             17 => {
@@ -178,41 +177,32 @@ pub(crate) unsafe fn output_control(context: *mut c_void, kind: i32) -> bool {
     }
 }
 #[inline]
-pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64) -> bool {
-    // SAFETY: `context` points to a live `Context` created by `container_to_object`.
-    unsafe {
-        let ctx = &mut *context.cast::<Context>();
-        let object = if kind == 2 {
-            Object {
-                kind: 1,
-                data: ApiData {
-                    boolean: number != 0,
-                },
-            }
-        } else {
-            Object {
-                kind: 2,
-                data: ApiData { integer: number },
-            }
-        };
-        ctx.stack.push(object);
-        true
-    }
+pub(crate) fn output_numeric(ctx: &mut Context, kind: i32, number: i64) -> bool {
+    let object = if kind == 2 {
+        Object {
+            kind: 1,
+            data: ApiData {
+                boolean: number != 0,
+            },
+        }
+    } else {
+        Object {
+            kind: 2,
+            data: ApiData { integer: number },
+        }
+    };
+    ctx.stack.push(object);
+    true
 }
 #[inline]
-pub(crate) unsafe fn output_text(context: *mut c_void, bytes: *const u8, length: usize) -> bool {
-    // SAFETY: `context` points to a live `Context` and `bytes` is readable for `length`.
-    unsafe {
-        let ctx = &mut *context.cast::<Context>();
-        let object = cbuf(ctx, bytes, length);
-        ctx.stack.push(object);
-        true
-    }
+pub(crate) fn output_text(ctx: &mut Context, bytes: &[u8]) -> bool {
+    let object = cbuf(ctx, bytes.as_ptr(), bytes.len());
+    ctx.stack.push(object);
+    true
 }
-pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bool {
-    // SAFETY: `context` points to a live `Context` and `event` satisfies the encoder ABI.
+pub(crate) fn output(ctx: &mut Context, event: &encoding::Event) -> bool {
+    // SAFETY: `ctx` is a live `Context` and `event` satisfies the encoder ABI.
     unsafe {
-        let ctx = &mut *context.cast::<Context>();
         match event.kind {
             0 => {}
             1 | 8 | 23 => ctx.stack.push(helpers::nil()),
@@ -395,19 +385,14 @@ fn leaf_object(tv: &Value, arena: *mut Arena, reuse: bool) -> Object {
         }
     }
 }
-pub(crate) unsafe fn output_leaf(context: *mut c_void, tv: *const Value) {
-    // SAFETY: `context` points to a live `Context` and `tv` is a valid `Value`.
-    unsafe {
-        let ctx = &mut *context.cast::<Context>();
-        let o = leaf_object(&*tv, ctx.arena, ctx.reuse);
-        ctx.stack.push(o);
-    }
+pub(crate) fn output_leaf(ctx: &mut Context, tv: &Value) {
+    let o = leaf_object(tv, ctx.arena, ctx.reuse);
+    ctx.stack.push(o);
 }
-pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
-    // SAFETY: `context` points to a live `Context` whose stack top is a `kind == 5` Array.
+pub(crate) fn output_list_leaf(ctx: &mut Context, tv: &Value) {
+    // SAFETY: `ctx` is a live `Context` whose stack top is a `kind == 5` Array.
     unsafe {
-        let ctx = &mut *context.cast::<Context>();
-        let o = leaf_object(&*tv, ctx.arena, ctx.reuse);
+        let o = leaf_object(tv, ctx.arena, ctx.reuse);
         let parent = ctx.stack.last_mut();
         debug_assert_eq!(parent.kind, 5);
         let a = &mut parent.data.array;

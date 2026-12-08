@@ -771,7 +771,8 @@ pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
         }
     }
 }
-unsafe fn take_builder(arena: *mut Arena, b: &mut Builder) -> Array {
+fn take_builder(arena: Option<&mut Arena>, b: &mut Builder) -> Array {
+    let arena: *mut Arena = arena.map_or(ptr::null_mut(), core::ptr::from_mut);
     // SAFETY: `arena` is null or valid writable; `b.array.items` holds `b.array.size` initialized `Object`s.
     unsafe {
         let mut result = arena_array(arena, b.array.size);
@@ -1971,7 +1972,7 @@ entry_export!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize
 entry_export!("arena_string",entry_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
 entry_export!(body "arena_take_arraybuilder", entry_arena_take_arraybuilder, (arena: *mut Arena, b: *mut Builder) -> Array, {
     // SAFETY: Caller supplies null or valid writable `Arena` and valid writable `Builder`.
-    unsafe { take_builder(arena, &mut *b) }
+    unsafe { take_builder(arena.as_mut(), &mut *b) }
 });
 entry_export!("api_free_object",entry_api_free_object,free_object,(o:Object)->());
 entry_export!("api_free_array",entry_api_free_array,free_array,(a:Array)->());

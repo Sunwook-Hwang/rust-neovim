@@ -90,8 +90,9 @@ impl Drop for Env {
         }
     }
 }
-unsafe fn check(operation: &CStr, code: i32) {
+fn check(operation: &CStr, code: i32) {
     if code != 0 {
+        // SAFETY: `operation` is a valid `&CStr` and `UvError(code).message_ptr()` returns a static C string.
         unsafe {
             crate::logging::log_fmt(
                 4,

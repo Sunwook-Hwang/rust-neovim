@@ -179,14 +179,12 @@ struct CurbufGuard {
 }
 
 impl CurbufGuard {
-    /// # Safety
-    /// Must run on the main thread with a valid `buf` pointer.
-    unsafe fn switch(buf: *mut c_void) -> Self {
+    fn switch(buf: reovim_state::typed_refs::BufferRef) -> Self {
         let slot: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
-        // SAFETY: Main-thread `curbuf` global slot is always valid and aligned.
+        // SAFETY: Main-thread `curbuf` global slot is always valid and aligned; `buf` is a live `BufferRef`.
         let saved = unsafe {
             let old = *slot;
-            *slot = buf;
+            *slot = buf.as_ptr();
             old
         };
         Self { slot, saved }
@@ -209,7 +207,7 @@ fn create_buffer(id: u64, bid: i32, name: String, cmd: Object, o: &mut UserOptio
         if e.kind != -1 {
             return;
         }
-        CurbufGuard::switch(b)
+        CurbufGuard::switch(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b))
     };
     create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
 }

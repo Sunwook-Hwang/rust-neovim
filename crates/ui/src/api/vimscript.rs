@@ -324,8 +324,9 @@ const fn empty_value() -> Value {
     }
 }
 
-unsafe fn eval(expr: String, a: *mut Arena, e: &mut Error) -> Object {
-    // SAFETY: Caller guarantees `expr`, `a`, and `e` satisfy the Neovim API eval contract.
+fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `expr` is a valid API `String`, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
         let mut value = empty_value();
@@ -404,14 +405,16 @@ pub unsafe fn call_function_typvals(
     }
 }
 
-unsafe fn call(
+fn call(
     name: String,
     args: Array,
-    selfdict: *mut VimDict,
-    a: *mut Arena,
+    selfdict: Option<&mut VimDict>,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    // SAFETY: Caller passes valid API `name`, `args`, optional `selfdict`, arena `a`, and live `e`.
+    let selfdict: *mut VimDict = selfdict.map_or(ptr::null_mut(), core::ptr::from_mut);
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `name`/`args` are valid API values, `selfdict`/`a` are optional live refs, and `e` is a live `Error`.
     unsafe {
         if args.size > 20usize {
             helpers::set_error(e, 1, b"Function called with too many arguments");
@@ -447,19 +450,19 @@ unsafe fn call(
     }
 }
 
-unsafe fn call_function(name: String, args: Array, a: *mut Arena, e: &mut Error) -> Object {
-    // SAFETY: Caller satisfies `call`'s main-thread API contract.
-    unsafe { call(name, args, ptr::null_mut(), a, e) }
+fn call_function(name: String, args: Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    call(name, args, None, a, e)
 }
 
-unsafe fn call_dict(
+fn call_dict(
     input: Object,
     mut name: String,
     args: Array,
-    a: *mut Arena,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    // SAFETY: Caller passes valid API `input`, `name`, `args`, arena `a`, and live `e`.
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `input`/`name`/`args` are valid API values, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         let mut value = empty_value();
         let mustfree = input.kind == 4;
@@ -531,7 +534,7 @@ unsafe fn call_dict(
                 helpers::set_error(e, 1, b"Invalid function name: (empty)");
                 break 'result NIL;
             }
-            call(name, args, selfdict, a, e)
+            call(name, args, selfdict.as_mut(), a.as_mut(), e)
         };
         if mustfree {
             clear(&mut value);
@@ -594,14 +597,15 @@ const fn ast_node_dict_capacity(kind: i32, has_children: bool) -> usize {
         + (matches!(kind, 24 | 25 | 26 | 27 | 38) as usize)
 }
 
-unsafe fn parse(
+fn parse(
     expr: String,
     flags: String,
     highlight: bool,
-    a: *mut Arena,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Dict {
-    // SAFETY: Caller passes valid API `expr`/`flags`, arena `a`, and live `Error` `e`.
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `expr`/`flags` are valid API strings, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         let empty = Dict {
             size: 0,
@@ -875,10 +879,10 @@ macro_rules! api_entry_export {($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)
 api_entry!("nvim_exec2",nvim_exec2,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict,exec(id,src,&*o,&mut *e));
 api_entry!("exec_impl",entry_exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String,exec_impl(id,src,&*o,&mut *e));
 api_entry_export!("nvim_command",nvim_command,(cmd:String,e:*mut Error)->(),command(cmd,&mut *e));
-api_entry_export!("nvim_eval",nvim_eval,(expr:String,a:*mut Arena,e:*mut Error)->Object,eval(expr,a,&mut *e));
-api_entry!("nvim_call_function",nvim_call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_function(name,args,a,&mut *e));
-api_entry!("nvim_call_dict_function",nvim_call_dict_function,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_dict(input,name,args,a,&mut *e));
-api_entry_export!("nvim_parse_expression",nvim_parse_expression,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict,parse(expr,flags,highlight,a,&mut *e));
+api_entry_export!("nvim_eval",nvim_eval,(expr:String,a:*mut Arena,e:*mut Error)->Object,eval(expr,a.as_mut(),&mut *e));
+api_entry!("nvim_call_function",nvim_call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_function(name,args,a.as_mut(),&mut *e));
+api_entry!("nvim_call_dict_function",nvim_call_dict_function,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_dict(input,name,args,a.as_mut(),&mut *e));
+api_entry_export!("nvim_parse_expression",nvim_parse_expression,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict,parse(expr,flags,highlight,a.as_mut(),&mut *e));
 
 fn trim_leading_newline_cstr(buf: &mut [u8]) -> usize {
     if buf.first() == Some(&b'\n') {

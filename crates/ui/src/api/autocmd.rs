@@ -204,7 +204,8 @@ fn put(d: &mut Dict, k: &CStr, v: Object) {
     }
 }
 
-unsafe fn array_from(a: *mut Arena, values: &[Object]) -> Array {
+fn array_from(a: Option<&mut Arena>, values: &[Object]) -> Array {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
     // SAFETY: `a` is a valid arena pointer (or null for heap allocation) on the main thread.
     unsafe {
         let mut out = helpers::arena_array(a, values.len());
@@ -216,8 +217,14 @@ unsafe fn array_from(a: *mut Arena, values: &[Object]) -> Array {
     }
 }
 
-unsafe fn unpack(v: Object, k: &CStr, required_value: bool, a: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Caller passes valid API `Object` `v`, arena `a`, and live `Error` `e`.
+fn unpack(
+    v: Object,
+    k: &CStr,
+    required_value: bool,
+    a: Option<&mut Arena>,
+    e: &mut Error,
+) -> Array {
+    // SAFETY: `v` is a valid API `Object`, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         match v.kind {
             4 => array_from(a, &[v]),
@@ -283,8 +290,9 @@ fn event(v: Object, e: &mut Error) -> i32 {
     }
 }
 
-unsafe fn local_pattern(a: *mut Arena, buf: i32, e: &mut Error) -> Object {
-    // SAFETY: `a` is a valid arena pointer and `e` is a live `Error` on the main thread.
+fn local_pattern(a: Option<&mut Arena>, buf: i32, e: &mut Error) -> Object {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `a` is a valid arena pointer (or null) and `e` is a live `Error` on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(buf, e);
         if e.kind != -1 {
@@ -307,15 +315,16 @@ unsafe fn local_pattern(a: *mut Arena, buf: i32, e: &mut Error) -> Object {
     }
 }
 
-unsafe fn patterns(
+fn patterns(
     pattern: Object,
     has_buf: bool,
     buf: i32,
     fallback: Option<&CStr>,
-    a: *mut Arena,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Array {
-    // SAFETY: Caller passes valid API `Object` `pattern`, arena `a`, and live `Error` `e`.
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `pattern` is a valid API `Object`, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         let mut inline_output = [helpers::nil(); 4];
         let mut overflow_output = Vec::new();
@@ -363,7 +372,7 @@ unsafe fn patterns(
                 }
             }
         } else if has_buf {
-            let value = local_pattern(a, buf, e);
+            let value = local_pattern(a.as_mut(), buf, e);
             if e.kind != -1 {
                 return helpers::empty_array();
             }
@@ -372,14 +381,14 @@ unsafe fn patterns(
         if output_count == 0
             && let Some(fb) = fallback
         {
-            return array_from(a, &[obj_string(borrowed(fb.as_ptr().cast()))]);
+            return array_from(a.as_mut(), &[obj_string(borrowed(fb.as_ptr().cast()))]);
         }
         let output = if output_count <= inline_output.len() {
             &inline_output[..output_count]
         } else {
             overflow_output.as_slice()
         };
-        array_from(a, output)
+        array_from(a.as_mut(), output)
     }
 }
 
@@ -450,14 +459,15 @@ fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> 
         id as i64
     }
 }
-unsafe fn create(
+fn create(
     channel: u64,
     ev: Object,
     o: &mut CreateOptions,
-    a: *mut Arena,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> i64 {
-    // SAFETY: Caller passes valid API objects, arena `a`, and live `Error` `e` on the main thread.
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `ev`/`o` are valid API objects, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         let mut id = -1;
         let mut command = ptr::null_mut();
@@ -468,7 +478,7 @@ unsafe fn create(
             kind: 0,
         };
         'create: {
-            let events = unpack(ev, c"event", true, a, e);
+            let events = unpack(ev, c"event", true, a.as_mut(), e);
             if e.kind != -1 {
                 break 'create;
             }
@@ -544,7 +554,7 @@ unsafe fn create(
                 conflict(e, c"pattern", c"buf");
                 break 'create;
             }
-            let pats = patterns(o.pattern, has_buf, buf, Some(c"*"), a, e);
+            let pats = patterns(o.pattern, has_buf, buf, Some(c"*"), a.as_mut(), e);
             if e.kind != -1 {
                 break 'create;
             }
@@ -593,10 +603,11 @@ unsafe fn create(
     }
 }
 
-unsafe fn clear(o: &ClearOptions, a: *mut Arena, e: &mut Error) {
-    // SAFETY: Caller passes valid API objects, arena `a`, and live `Error` `e` on the main thread.
+fn clear(o: &ClearOptions, a: Option<&mut Arena>, e: &mut Error) {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `o` is a valid API struct, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
-        let events = unpack(o.event, c"event", false, a, e);
+        let events = unpack(o.event, c"event", false, a.as_mut(), e);
         if e.kind != -1 {
             return;
         }
@@ -615,7 +626,7 @@ unsafe fn clear(o: &ClearOptions, a: *mut Arena, e: &mut Error) {
         if group == AUGROUP_ERROR {
             return;
         }
-        let pats = patterns(o.pattern, has_buf, buf, Some(c""), a, e);
+        let pats = patterns(o.pattern, has_buf, buf, Some(c""), a.as_mut(), e);
         if e.kind != -1 {
             return;
         }
@@ -645,10 +656,11 @@ unsafe fn clear(o: &ClearOptions, a: *mut Arena, e: &mut Error) {
     }
 }
 
-unsafe fn execute(ev: Object, o: &mut ExecOptions, a: *mut Arena, e: &mut Error) {
-    // SAFETY: Caller passes valid API objects, arena `a`, and live `Error` `e` on the main thread.
+fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error) {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `ev`/`o` are valid API objects, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
-        let events = unpack(ev, c"event", true, a, e);
+        let events = unpack(ev, c"event", true, a.as_mut(), e);
         if e.kind != -1 {
             return;
         }
@@ -678,7 +690,7 @@ unsafe fn execute(ev: Object, o: &mut ExecOptions, a: *mut Arena, e: &mut Error)
                 return;
             }
         }
-        let pats = patterns(o.pattern, has_buf, buf, Some(c""), a, e);
+        let pats = patterns(o.pattern, has_buf, buf, Some(c""), a.as_mut(), e);
         if e.kind != -1 {
             return;
         }
@@ -719,8 +731,9 @@ unsafe fn execute(ev: Object, o: &mut ExecOptions, a: *mut Arena, e: &mut Error)
     }
 }
 
-unsafe fn get(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Caller passes valid API options, arena `a`, and live `Error` `e` on the main thread.
+fn get(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Array {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `o` is a valid API options struct, `a` is an optional live `Arena`, and `e` is a live `Error`.
     unsafe {
         let mut output = Vec::new();
         'query: {
@@ -838,7 +851,7 @@ unsafe fn get(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Array {
                 }
             }
             if matches!(buf.kind, 2 | 8) {
-                let value = local_pattern(a, buf.data.integer as i32, e);
+                let value = local_pattern(a.as_mut(), buf.data.integer as i32, e);
                 if e.kind != -1 {
                     break 'query;
                 }
@@ -855,7 +868,7 @@ unsafe fn get(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Array {
                         expect(e, c"buffer", c"Integer", value.kind);
                         break 'query;
                     }
-                    let pat = local_pattern(a, value.data.integer as i32, e);
+                    let pat = local_pattern(a.as_mut(), value.data.integer as i32, e);
                     if e.kind != -1 {
                         break 'query;
                     }
@@ -991,7 +1004,7 @@ unsafe fn get(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Array {
                 }
             }
         }
-        array_from(a, &output)
+        array_from(a.as_mut(), &output)
     }
 }
 // `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
@@ -1020,14 +1033,14 @@ macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)-
   unsafe{$body}
  }
 };}
-entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array,get(&*o,a,&mut *e));
-entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64,create(channel,ev,&mut *o,a,&mut *e));
+entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array,get(&*o,a.as_mut(),&mut *e));
+entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64,create(channel,ev,&mut *o,a.as_mut(),&mut *e));
 entry!("nvim_del_autocmd",entry_nvim_del_autocmd,(id:i64,e:*mut Error)->(),del(id,&mut *e));
-entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->(),clear(&*o,a,&mut *e));
+entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->(),clear(&*o,a.as_mut(),&mut *e));
 entry!("nvim_create_augroup",entry_nvim_create_augroup,(channel:u64,name:String,o:*const GroupOptions,e:*mut Error)->i64,group_create(channel,name,&*o,&mut *e));
 entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,(id:i64,e:*mut Error)->(),group_del_id(id,&mut *e));
 entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,(name:String,e:*mut Error)->(),group_del_name(name,&mut *e));
-entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->(),execute(ev,&mut *o,a,&mut *e));
+entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->(),execute(ev,&mut *o,a.as_mut(),&mut *e));
 
 /// Dispatches `DiagnosticChanged` for `buf` with `modeline = false` and `data = NULL` ONLY when
 /// every registered `DiagnosticChanged` autocmd is a pure Lua callback (`command == NULL` and
@@ -1196,7 +1209,13 @@ pub fn create_autocmd(
     let mut e = no_error();
     // SAFETY: Every object lives in `arena` for the call; `create` takes over `o.callback` or we release any remaining ref here.
     unsafe {
-        let id = create(LUA_INTERNAL_CALL, ev, &mut o, arena.as_mut_ptr(), &mut e);
+        let id = create(
+            LUA_INTERNAL_CALL,
+            ev,
+            &mut o,
+            arena.as_mut_ptr().as_mut(),
+            &mut e,
+        );
         if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o.callback)
             && !(engine == crate::script::ScriptEngine::Lua && id == LUA_NOREF)
         {
