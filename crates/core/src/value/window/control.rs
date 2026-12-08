@@ -42,7 +42,7 @@ pub fn last_window(window: *mut c_void) -> bool {
         .and_then(reovim_base::typed_refs::LiveTabpage::next)
         .is_none()
 }
-pub use min_rows as reovim_min_rows;
+control!(reovim_min_rows,(tab:*mut c_void)->i32,{min_rows(tab)});
 /// Pure Safe Rust minimum row count required to display `tab`.
 pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
     if super::host::firstwin_live().is_none() {

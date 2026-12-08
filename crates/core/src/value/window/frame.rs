@@ -262,10 +262,7 @@ unsafe fn win_setheight_win(height: i32, win: *mut c_void) {
         );
         if live_win.as_ref().is_floating() {
             live_win.write(wf::CONFIG_HEIGHT, height.max(1));
-            let cfg = *live_win
-                .field_ptr(wf::CONFIG)
-                .cast::<crate::value::abi_types::Config>();
-            configure_float_copy_live(&mut live_win, &cfg);
+            configure_float_copy(win, live_win.field_ptr(wf::CONFIG));
             crate::value::window::eval_retired::reovim_window_redraw_level(win, super::UPDATE_VALID)
         } else if let Some(fr) = live_win.as_ref().frame() {
             frame_set_size::<true>(
@@ -297,10 +294,7 @@ unsafe fn win_setwidth_win(width: i32, win: *mut c_void) {
         let width = clamp_win_width(width, win == *super::host::current_win(), *super::MIN_WIDTH);
         if live_win.as_ref().is_floating() {
             live_win.write(wf::CONFIG_WIDTH, width);
-            let cfg = *live_win
-                .field_ptr(wf::CONFIG)
-                .cast::<crate::value::abi_types::Config>();
-            configure_float_copy_live(&mut live_win, &cfg);
+            configure_float_copy(win, live_win.field_ptr(wf::CONFIG));
             crate::value::window::eval_retired::reovim_window_redraw_level(
                 win,
                 crate::value::window::UPDATE_INVALID,
@@ -550,16 +544,16 @@ fn remove_status_line_live(win: &mut LiveWindowMut<'_>, separator: bool) -> Opti
     }
 }
 
-fn win_remove_status_line_live(live_win: &mut LiveWindowMut<'_>, separator: bool) {
-    let wp = live_win.as_ptr();
-    let new_height = remove_status_line_live(live_win, separator);
-    // SAFETY: `wp` is a live writable `win_T` on the editor main thread.
+unsafe fn win_remove_status_line(wp: *mut c_void, separator: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if let Some(height) = new_height {
-            win_new_height(wp, height);
+        if let Some(mut live_win) = LiveWindowMut::from_raw(wp)
+            && let Some(new_height) = remove_status_line_live(&mut live_win, separator)
+        {
+            win_new_height(wp, new_height);
         }
         super::host::comp_col();
-        clear_clicks(wp, false);
+        clear_clicks(wp, false)
     }
 }
 /// Pure Safe Rust upward traversal to locate a horizontally resizable frame.
@@ -664,9 +658,7 @@ unsafe fn last_status_rec(fr: *mut c_void, status: bool, global: bool) {
             if LiveWindow::from_raw(wp).is_none_or(is_bottom_win_live) {
                 let old = live_wp.status_height();
                 if old != 0 && (!status || global) {
-                    if let Some(mut live_wp) = LiveWindowMut::from_raw(wp) {
-                        win_remove_status_line_live(&mut live_wp, false);
-                    }
+                    win_remove_status_line(wp, false)
                 } else if old == 0 && !global && status {
                     live_wp_mut.set_status_height(1);
                     if !resize_frame_for_status(fr) {
@@ -680,9 +672,7 @@ unsafe fn last_status_rec(fr: *mut c_void, status: bool, global: bool) {
                     live_wp_mut.write(reovim_base::typed_refs::win::PREV_HEIGHT, height);
                 }
             } else if live_wp.status_height() != 0 && global {
-                if let Some(mut live_wp) = LiveWindowMut::from_raw(wp) {
-                    win_remove_status_line_live(&mut live_wp, true);
-                }
+                win_remove_status_line(wp, true)
             } else if live_wp.status_height() == 0 && !global {
                 live_wp_mut.set_status_height(1);
                 live_wp_mut.set_hsep(0);
@@ -2080,7 +2070,7 @@ unsafe fn win_set_inner_size(window: *mut c_void, valid_cursor: bool) {
                     return;
                 }
                 if live_win.read(win::WROW) != live_win.read(win::PREV_FRACTION_ROW) {
-                    set_fraction_live(&mut live_win);
+                    set_fraction(window);
                 }
             }
             live_win.write(win::VIEW_HEIGHT, height);
@@ -2735,7 +2725,7 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
             .and_then(|tp| tp.prev_win())
             .map_or(ptr::null_mut(), LiveWindow::as_ptr);
         let old_tab = *super::host::current_tab();
-        use_tabpage_live(LiveTabpage::from_raw(tab));
+        use_tabpage(tab);
         if old_tab != *super::host::current_tab() {
             tabpage_check_windows(old_tab);
             if let Some(mut live_cur) = LiveTabpageMut::from_raw(*super::host::current_tab()) {
@@ -2756,7 +2746,7 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
         win_enter_ext(tab_curwin, flags);
         *super::host::prev_win() = previous;
         last_status(false);
-        win_float_update_statusline();
+        crate::value::window::frame::reovim_win_float_update_statusline();
         win_comp_pos();
         reovim_base::editor_globals::set_diff_need_scrollbind(true);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
@@ -2938,9 +2928,7 @@ unsafe fn win_free_mem(window: *mut c_void, direction: *mut i32, tab: *mut c_voi
             crate::allocation::xfree(frame);
         } else {
             *direction = i32::from(b'h');
-            alternate =
-                win_float_find_altwin_live(WindowRef::from_raw(window), LiveTabpage::from_raw(tab))
-                    .map_or(ptr::null_mut(), WindowRef::as_ptr);
+            alternate = crate::value::window::frame::reovim_win_float_find_altwin(window, tab);
         }
         win_free(window, tab);
         if let Some(mut live_owner) = LiveTabpageMut::from_raw(owner)
@@ -4699,9 +4687,7 @@ unsafe fn win_alloc_first() {
         }
         *super::host::first_tab() = alloc_tabpage();
         *super::host::current_tab() = *super::host::first_tab();
-        if let Some(mut first_tab) = LiveTabpageMut::from_raw(*super::host::first_tab()) {
-            unuse_tabpage_live(&mut first_tab);
-        }
+        unuse_tabpage(*super::host::first_tab());
     }
 }
 export!(reovim_win_alloc_first,win_alloc_first,()->());
@@ -4977,9 +4963,7 @@ unsafe fn win_new_tabpage(
                 return ptr::null_mut();
             }
         } else {
-            if let Some(mut cur_tab) = super::host::curtab_live_mut() {
-                unuse_tabpage_live(&mut cur_tab);
-            }
+            unuse_tabpage(*super::host::current_tab());
             if let Some(mut ct) = LiveTabpageMut::from_raw(*super::host::current_tab()) {
                 ct.write(tb::OLD_ROWS, rows_available() as i32);
             }
@@ -5053,10 +5037,8 @@ unsafe fn win_new_tabpage(
             super::host::autocmd_named(super::EVENT_TABNEW, filename, *super::host::current_buf());
             super::host::autocmd(super::EVENT_TABENTER);
         } else {
-            if let Some(mut cur_tab) = super::host::curtab_live_mut() {
-                unuse_tabpage_live(&mut cur_tab);
-            }
-            use_tabpage_live(LiveTabpage::from_raw(old));
+            unuse_tabpage(*super::host::current_tab());
+            use_tabpage(old);
             reovim_base::editor_globals::set_redraw_tabline(true);
             if super::host::curtab_live()
                 .is_some_and(|ct| i64::from(ct.read(tb::OLD_ROWS)) != rows_available())
@@ -5884,8 +5866,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
         if window == *super::host::current_win() {
             leaving_window(*super::host::current_win());
             let alternate = if live_win.is_floating() {
-                win_float_find_altwin_live(Some(live_win.raw()), None)
-                    .map_or(ptr::null_mut(), WindowRef::as_ptr)
+                crate::value::window::frame::reovim_win_float_find_altwin(window, ptr::null_mut())
             } else {
                 win_altframe_from_live(live_win, None)
                     .and_then(frame2win_live)
@@ -6011,7 +5992,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
         let mut direction = 0;
         let mut alternate = win_free_mem(window, &mut direction, ptr::null_mut());
         if help || quickfix {
-            let previous = get_snapshot_curwin_live(if help {
+            let previous = get_snapshot_curwin(if help {
                 super::SNAPSHOT_HELP
             } else {
                 super::SNAPSHOT_QUICKFIX
@@ -6565,7 +6546,7 @@ unsafe fn win_split_ins(
             if vertical {
                 win_setwidth_win(live_old.read(win::WIDTH) + new_size + 1, old);
             } else {
-                set_fraction_live(&mut live_old);
+                set_fraction(old);
                 fraction_set = true;
                 win_setheight_win(live_old.read(win::HEIGHT) + new_size + 1, old);
                 old_height = live_old.read(win::HEIGHT) - need_status;
@@ -6715,7 +6696,7 @@ unsafe fn win_split_ins(
             frame_append(current_frame, frame);
         }
         if !fraction_set {
-            set_fraction_live(&mut live_old);
+            set_fraction(old);
         }
         let old_fraction = live_old.read(win::FRACTION);
         live_win.write(win::FRACTION, old_fraction);
