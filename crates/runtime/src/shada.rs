@@ -9,7 +9,7 @@ pub mod retired;
 mod snapshots;
 mod write_file;
 
-pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
+pub(crate) fn write_file(path: *const c_char, nomerge: bool) -> i32 {
     // SAFETY: Caller passes null or a NUL-terminated path on the main thread.
     let name = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path) });
     let mut part = vec![0u8; retired::io().maxpath + 1];
@@ -549,11 +549,7 @@ fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
     restore::reovim_shada_read(file.as_mut(), flags);
     1
 }
-pub(crate) unsafe fn reovim_shada_read_everything(
-    path: *const u8,
-    force: bool,
-    missing_ok: bool,
-) -> i32 {
+pub(crate) fn reovim_shada_read_everything(path: *const u8, force: bool, missing_ok: bool) -> i32 {
     // SAFETY: `path` is null or a NUL-terminated C string on the main thread.
     let name = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path.cast()) });
     reovim_shada_read_file(
@@ -574,7 +570,7 @@ pub(crate) fn reovim_check_marks_read() {
         write(*CURBUF, h.marks_read, true);
     }
 }
-pub(crate) unsafe fn reovim_shada_read_string(data: ApiString, flags: i32) {
+pub(crate) fn reovim_shada_read_string(data: ApiString, flags: i32) {
     if data.size != 0 && !data.data.is_null() {
         // SAFETY: `data` is a valid non-empty `ApiString` on the main thread.
         let bytes = unsafe { core::slice::from_raw_parts(data.data, data.size) };

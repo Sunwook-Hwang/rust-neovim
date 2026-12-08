@@ -320,7 +320,7 @@ fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) 
     }
     output
 }
-pub(crate) unsafe fn reovim_expand_rt_dir(
+pub(crate) fn reovim_expand_rt_dir(
     pat: *const u8,
     flags: i32,
     count: *mut i32,
@@ -368,7 +368,7 @@ pub(super) fn reovim_expand_runtime_cmd(
     }
     finish(output, count, files)
 }
-pub(crate) unsafe fn reovim_expand_packadd_dir(
+pub(crate) fn reovim_expand_packadd_dir(
     pat: *const u8,
     count: *mut i32,
     files: *mut *mut *mut u8,

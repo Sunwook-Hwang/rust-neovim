@@ -35,7 +35,7 @@ pub(super) struct Info {
 }
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
-pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
+pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         let h = super::retired::script_info_host();

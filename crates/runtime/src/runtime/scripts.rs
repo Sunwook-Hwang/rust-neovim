@@ -42,7 +42,7 @@ pub(super) fn name(id: i32) -> *mut u8 {
     unsafe { load(script(id), super::retired::stack_fields().script_name) }
 }
 
-pub(crate) unsafe fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
+pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
     static LAST_ID: AtomicI32 = AtomicI32::new(0);
     let id = LAST_ID.fetch_add(1, Ordering::Relaxed) + 1;
     // SAFETY: Main-thread mutation of `script_items`; `sid_out` is null or valid.
@@ -80,7 +80,7 @@ pub(crate) fn reovim_script_is_lua(id: i32) -> bool {
     }
 }
 
-pub(crate) unsafe fn reovim_find_script_by_name(filename: *const u8) -> i32 {
+pub(crate) fn reovim_find_script_by_name(filename: *const u8) -> i32 {
     // SAFETY: `filename` is a NUL-terminated C string; `script_items` is read on the main thread.
     unsafe {
         (1..=(*script_items.get()).len)
@@ -105,10 +105,7 @@ unsafe extern "C" fn reovim_scriptnames_slash_adjust() {
     }
 }
 
-pub(crate) unsafe fn reovim_get_scriptname(
-    context: ScriptContext,
-    should_free: *mut bool,
-) -> *mut u8 {
+pub(crate) fn reovim_get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8 {
     // SAFETY: `should_free` is null or valid; `script_items` and `IOBUFF` are accessed on the main thread.
     unsafe {
         if !should_free.is_null() {

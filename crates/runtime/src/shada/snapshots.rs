@@ -159,7 +159,7 @@ pub(super) fn marklist_insert_slot<T>(list: &mut [T], len: usize, idx: isize) ->
         Some(pos)
     }
 }
-pub(super) unsafe fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) -> bool {
+pub(super) fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) -> bool {
     // SAFETY: Caller passes null or a valid live `buf_T*` on the main thread.
     unsafe {
         let h = retired::snapshots();

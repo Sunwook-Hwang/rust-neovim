@@ -63,12 +63,7 @@ fn format_source_buffer_name(buf: &mut [u8], lua: bool, buf_id: i32) {
     write_truncated_cstr(buf, &[prefix, id_text.as_bytes()]);
 }
 
-pub(crate) unsafe fn reovim_do_source(
-    name: *mut u8,
-    check_other: bool,
-    vimrc: i32,
-    sid: *mut i32,
-) -> i32 {
+pub(crate) fn reovim_do_source(name: *mut u8, check_other: bool, vimrc: i32, sid: *mut i32) -> i32 {
     // SAFETY: Caller supplies valid `name` and optional `sid` on the main thread.
     unsafe {
         super::engine::reovim_do_source_ext(
@@ -83,14 +78,14 @@ pub(crate) unsafe fn reovim_do_source(
     }
 }
 
-pub(crate) unsafe fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
+pub(crate) fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         super::engine::reovim_do_source_ext(None, false, 0, None, e.as_ref(), lua, None);
     }
 }
 
-pub unsafe fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
+pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
     // SAFETY: `text` and `name` are valid NUL-terminated C strings and `exestack` is non-empty.
     unsafe {
         let entry = (*exestack.get())
@@ -152,7 +147,7 @@ fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
     }
 }
 
-pub(crate) unsafe fn reovim_ex_source(e: *mut Exarg) {
+pub(crate) fn reovim_ex_source(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
         reovim_cmd_source(CStr::from_ptr((*e).arg.cast()), e.as_ref());
@@ -243,7 +238,7 @@ pub(super) fn reovim_do_source_buffer_init(
     }
 }
 
-pub(crate) unsafe fn reovim_ex_scriptencoding(e: *mut Exarg) {
+pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         let h = super::retired::commands_host();
@@ -265,7 +260,7 @@ pub(crate) unsafe fn reovim_ex_scriptencoding(e: *mut Exarg) {
     }
 }
 
-pub(crate) unsafe fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
+pub(crate) fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
@@ -278,14 +273,11 @@ pub(crate) unsafe fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
     }
 }
 
-pub(crate) unsafe fn reovim_ex_finish(e: *mut Exarg) {
-    // SAFETY: `e` points to a valid `Exarg` on the main thread.
-    unsafe {
-        if lines::reovim_sourcing_a_script(e) != 0 {
-            reovim_do_finish(e, false);
-        } else {
-            (super::retired::commands_host().error)(4, None);
-        }
+pub(crate) fn reovim_ex_finish(e: *mut Exarg) {
+    if lines::reovim_sourcing_a_script(e) != 0 {
+        reovim_do_finish(e, false);
+    } else {
+        (super::retired::commands_host().error)(4, None);
     }
 }
 

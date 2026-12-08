@@ -275,7 +275,7 @@ fn encode_entry_header(kind: u64, timestamp: u64, payload_len: usize) -> MsgPack
     hdr
 }
 
-unsafe fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
+fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
     // SAFETY: `p` is either null or points to a valid `Additional` header with `size` trailing bytes.
     unsafe {
         match p.cast::<Additional>().as_ref() {
@@ -288,7 +288,7 @@ unsafe fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
     }
 }
 
-unsafe fn api_bytes<'a>(s: ApiString) -> &'a [u8] {
+fn api_bytes<'a>(s: ApiString) -> &'a [u8] {
     if s.size == 0 || s.data.is_null() {
         &[]
     } else {

@@ -50,17 +50,14 @@ fn joined(base: &[u8], suffix: &[u8]) -> Vec<u8> {
 fn source_files(dir: &CStr, suffix: &[u8]) {
     let mut pattern = joined(dir.to_bytes(), suffix);
     let mut arg = pattern.as_mut_ptr();
-    // SAFETY: `pattern` is NUL-terminated and wildcard expansion runs on the main editor thread.
-    unsafe {
-        reovim_gen_expand_wildcards_and_cb(
-            1,
-            &mut arg,
-            2,
-            true,
-            reovim_source_callback_vim_lua,
-            ptr::null_mut(),
-        );
-    }
+    reovim_gen_expand_wildcards_and_cb(
+        1,
+        &mut arg,
+        2,
+        true,
+        reovim_source_callback_vim_lua,
+        ptr::null_mut(),
+    );
 }
 fn reovim_load_pack_plugin(opt: bool, fname: &CStr) -> i32 {
     // SAFETY: `fname` is a valid `CStr` path and FFI calls run on the main thread.
@@ -225,7 +222,7 @@ pub(super) fn reovim_load_start_packages() {
     }
     reovim_update_runtime_search_path_thread(false);
 }
-pub(crate) unsafe fn reovim_ex_packloadall(e: *mut Exarg) {
+pub(crate) fn reovim_ex_packloadall(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
         if !reovim_base::editor_globals::did_source_packages() || (*e).forceit != 0 {
@@ -281,7 +278,7 @@ pub(crate) fn reovim_load_plugins() {
         );
     }
 }
-pub(crate) unsafe fn reovim_ex_packadd(e: *mut Exarg) {
+pub(crate) fn reovim_ex_packadd(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
         let mode = if (*e).forceit != 0 { &ADD_ONLY } else { &BOTH };

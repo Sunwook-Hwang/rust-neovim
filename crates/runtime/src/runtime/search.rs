@@ -61,7 +61,7 @@ pub(super) fn reovim_path_is_after(bytes: &[u8]) -> bool {
     bytes.len() >= 5 && path_is_after_bytes(bytes, crate::paths::native::is_separator)
 }
 
-pub(super) unsafe fn reovim_gen_expand_wildcards_and_cb(
+pub(super) fn reovim_gen_expand_wildcards_and_cb(
     count: i32,
     patterns: *mut *mut u8,
     flags: i32,
@@ -161,7 +161,7 @@ impl Match<'_> {
     }
 }
 
-pub(crate) unsafe fn reovim_do_in_path(
+pub(crate) fn reovim_do_in_path(
     path: *const u8,
     prefix: *const u8,
     name: *mut u8,
@@ -234,7 +234,7 @@ pub(crate) unsafe fn reovim_do_in_path(
     }
 }
 
-pub(super) unsafe fn reovim_do_in_cached_path(
+pub(super) fn reovim_do_in_cached_path(
     name: Option<&CStr>,
     flags: i32,
     callback: Callback,

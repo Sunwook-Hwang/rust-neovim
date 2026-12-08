@@ -152,7 +152,7 @@ fn continued(bytes: &[u8]) -> bool {
     )
 }
 
-pub(crate) unsafe fn reovim_getsourceline(
+pub(crate) fn reovim_getsourceline(
     _c: i32,
     cookie: *mut c_void,
     _indent: i32,

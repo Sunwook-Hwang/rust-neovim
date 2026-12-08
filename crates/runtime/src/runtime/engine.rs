@@ -166,11 +166,13 @@ fn script(id: i32) -> *mut c_void {
             .add((id - 1) as usize)
     }
 }
-unsafe fn script_name(item: *mut c_void) -> *mut u8 {
+fn script_name(item: *mut c_void) -> *mut u8 {
+    // SAFETY: `item` points to a live script item in `script_items`.
     unsafe { load(item, super::retired::stack_fields().script_name) }
 }
 
-unsafe fn start_profile(item: *mut c_void) {
+fn start_profile(item: *mut c_void) {
+    // SAFETY: `item` points to a live script item on the main thread.
     unsafe {
         let h = super::retired::engine_host();
         let mut force = false;
@@ -186,7 +188,8 @@ unsafe fn start_profile(item: *mut c_void) {
         }
     }
 }
-unsafe fn finish_profile(item: *mut c_void, wait: u64) {
+fn finish_profile(item: *mut c_void, wait: u64) {
+    // SAFETY: `item` points to a live script item on the main thread.
     unsafe {
         let h = super::retired::engine_host();
         if load::<bool>(item, h.prof) {

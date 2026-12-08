@@ -431,7 +431,7 @@ impl Default for Merger {
         }
     }
 }
-unsafe fn reovim_shada_hist_iter(
+fn reovim_shada_hist_iter(
     it: *const c_void,
     kind: u8,
     take: bool,
@@ -511,24 +511,20 @@ pub(super) fn reovim_shada_hms_init(
     p.list.init(size);
     p.merging = merge;
     p.reading = reading;
-    // SAFETY: `ptr::null()` starts a fresh history iteration on the main thread.
-    p.iter = unsafe { reovim_shada_hist_iter(ptr::null(), kind, reading, &mut p.last) };
+    p.iter = reovim_shada_hist_iter(ptr::null(), kind, reading, &mut p.last);
     p.kind = kind;
 }
 pub(super) fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
-    // SAFETY: `p.iter` and `p.last` were initialized by `reovim_shada_hms_init` on the main thread.
-    unsafe {
-        while !p.last.is_empty() {
-            let last = mem::take(&mut p.last);
-            reovim_shada_hms_insert(p, last, false);
-            if p.iter.is_null() {
-                break;
-            }
-            p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
+    while !p.last.is_empty() {
+        let last = mem::take(&mut p.last);
+        reovim_shada_hms_insert(p, last, false);
+        if p.iter.is_null() {
+            break;
         }
+        p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
     }
 }
-pub(super) unsafe fn reovim_shada_hms_to_he_array(
+pub(super) fn reovim_shada_hms_to_he_array(
     p: &mut Merger,
     out: *mut HistoryEntry,
     idx: *mut i32,

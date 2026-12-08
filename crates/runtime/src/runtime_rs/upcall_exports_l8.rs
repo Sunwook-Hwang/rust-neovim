@@ -16,8 +16,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_shada_write_file(
     path: *const core::ffi::c_char,
     nomerge: bool,
 ) -> i32 {
-    // SAFETY: caller guarantees `path` is null or a NUL-terminated C string.
-    unsafe { crate::shada::write_file(path, nomerge) }
+    crate::shada::write_file(path, nomerge)
 }
 
 /// # Safety
@@ -35,8 +34,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_everything(
     force: bool,
     missing_ok: bool,
 ) -> i32 {
-    // SAFETY: caller guarantees `path` is null or a NUL-terminated C string.
-    unsafe { crate::shada::reovim_shada_read_everything(path, force, missing_ok) }
+    crate::shada::reovim_shada_read_everything(path, force, missing_ok)
 }
 
 /// # Safety
@@ -78,6 +76,5 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_string(
     data: crate::script::api_object::ApiString,
     flags: i32,
 ) {
-    // SAFETY: caller guarantees `data` is a valid `ApiString`.
-    unsafe { crate::shada::reovim_shada_read_string(data, flags) }
+    crate::shada::reovim_shada_read_string(data, flags)
 }

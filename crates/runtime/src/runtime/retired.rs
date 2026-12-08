@@ -569,7 +569,7 @@ pub unsafe extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const
     cache::reovim_did_set_runtimepackpath()
 }
 
-pub(crate) unsafe fn expand_runtime_cmd(
+pub(crate) fn expand_runtime_cmd(
     pat: *mut u8,
     num_matches: *mut i32,
     matches: *mut *mut *mut u8,
@@ -605,7 +605,7 @@ pub unsafe extern "C" fn c_f_getstacktrace(
     unsafe { super::reovim_f_getstacktrace(&mut *rettv) }
 }
 
-pub(crate) unsafe fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {
+pub(crate) fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {
     // SAFETY: `xp` points to a valid `expand_T` struct and `arg` is a NUL-terminated C string.
     unsafe {
         let xp_context = &mut *xp.byte_add(EXPAND_XP_CONTEXT_OFF).cast::<i32>();

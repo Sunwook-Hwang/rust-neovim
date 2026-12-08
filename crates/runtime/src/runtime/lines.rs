@@ -26,19 +26,19 @@ pub(super) struct Layout {
     pub(super) tick: usize,
     pub(super) level: usize,
 }
-pub unsafe fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
+pub(crate) fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
     // SAFETY: `cookie` points to a valid `SourceCookie`.
     unsafe { field(cookie, super::retired::cookie().breakpoint) }
 }
-pub unsafe fn reovim_source_dbg_tick(cookie: *mut c_void) -> *mut i32 {
+pub(crate) fn reovim_source_dbg_tick(cookie: *mut c_void) -> *mut i32 {
     // SAFETY: `cookie` points to a valid `SourceCookie`.
     unsafe { field(cookie, super::retired::cookie().tick) }
 }
-pub unsafe fn reovim_source_level(cookie: *mut c_void) -> i32 {
+pub(crate) fn reovim_source_level(cookie: *mut c_void) -> i32 {
     // SAFETY: `cookie` points to a valid `SourceCookie`.
     unsafe { load(cookie, super::retired::cookie().level) }
 }
-pub(crate) unsafe fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
+pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
     // SAFETY: `cookie` is valid when `getter` is `source_getter`, and `exestack` is non-empty on the main thread.
     unsafe {
         if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
@@ -56,11 +56,11 @@ fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
     // SAFETY: `reovim_cmd_getline_equal` only compares function/cookie identities.
     unsafe { reovim_cmd_getline_equal(getter, cookie, source_getter()) }
 }
-pub(crate) unsafe fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
+pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
     // SAFETY: `e` points to a valid `Exarg`.
     unsafe { i32::from(is_source((*e).ea_getline, (*e).cookie)) }
 }
-pub unsafe fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void) -> bool {
+pub(crate) fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void) -> bool {
     let func = getter.map_or(ptr::null(), |f| f as *const c_void);
     // SAFETY: `cookie` matches `getter` and points to a valid `SourceCookie` when `is_source` is true.
     unsafe {

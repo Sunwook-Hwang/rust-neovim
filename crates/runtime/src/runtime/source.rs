@@ -39,7 +39,7 @@ fn reovim_get_runtime_cmd_flags(arg: &mut &CStr, len: usize) -> i32 {
     0
 }
 
-pub(crate) unsafe fn reovim_ex_runtime(e: *mut Exarg) {
+pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
         let mut arg = CStr::from_ptr((*e).arg.cast());
@@ -141,7 +141,7 @@ fn non_empty_cstr(name: Option<&CStr>) -> Option<&CStr> {
     name.filter(|s| !s.is_empty())
 }
 
-pub(super) unsafe fn reovim_do_in_path_and_pp(
+pub(super) fn reovim_do_in_path_and_pp(
     path: &CStr,
     name: Option<&CStr>,
     flags: i32,
@@ -194,7 +194,7 @@ pub(super) unsafe fn reovim_do_in_path_and_pp(
     }
 }
 
-pub unsafe fn reovim_do_in_runtimepath(
+pub(crate) fn reovim_do_in_runtimepath(
     name: *mut u8,
     mut flags: i32,
     callback: Callback,
@@ -222,25 +222,18 @@ pub unsafe fn reovim_do_in_runtimepath(
     }
 }
 
-pub(crate) unsafe fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated C string on the main thread.
-    unsafe { reovim_do_in_runtimepath(name, flags, reovim_source_callback, ptr::null_mut()) }
+pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
+    reovim_do_in_runtimepath(name, flags, reovim_source_callback, ptr::null_mut())
 }
-pub(crate) unsafe fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated C string on the main thread.
-    unsafe {
-        reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
-    }
+pub(crate) fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
+    reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
 }
 pub(super) fn reovim_source_in_path_vim_lua(path: &CStr, name: &CStr, flags: i32) -> i32 {
-    // SAFETY: `path` and `name` are valid `CStr`s and `reovim_source_callback_vim_lua` takes a null cookie.
-    unsafe {
-        reovim_do_in_path_and_pp(
-            path,
-            Some(name),
-            flags,
-            reovim_source_callback_vim_lua,
-            ptr::null_mut(),
-        )
-    }
+    reovim_do_in_path_and_pp(
+        path,
+        Some(name),
+        flags,
+        reovim_source_callback_vim_lua,
+        ptr::null_mut(),
+    )
 }

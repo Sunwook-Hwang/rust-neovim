@@ -292,7 +292,7 @@ fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [
         }
     }
 }
-unsafe fn capture_file(w: &mut WriterState, buf: Native) {
+fn capture_file(w: &mut WriterState, buf: Native) {
     // SAFETY: Caller supplies a valid live buffer pointer on the main thread.
     unsafe {
         let fname = read::<*mut u8>(buf, retired::io().fullname);

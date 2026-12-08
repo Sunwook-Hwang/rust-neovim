@@ -32,7 +32,7 @@ pub(crate) fn autoload_path(name: &[u8]) -> Vec<u8> {
     path
 }
 
-pub unsafe fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
+pub(crate) fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
     // SAFETY: `name` points to `len` valid bytes; returns an `xmemdupz`-allocated NUL-terminated path.
     unsafe {
         let path = autoload_path(slice::from_raw_parts(name, len));
@@ -40,7 +40,7 @@ pub unsafe fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
     }
 }
 
-pub(crate) unsafe fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) -> bool {
+pub(crate) fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) -> bool {
     // SAFETY: `name` points to `len` valid bytes.
     let name_bytes = unsafe { slice::from_raw_parts(name, len) };
     if !has_valid_autoload_separator(name_bytes) {
@@ -56,15 +56,12 @@ pub(crate) unsafe fn reovim_script_autoload(name: *const u8, len: usize, reload:
     }
     path.push(0);
     let mut sid = 0_i32;
-    // SAFETY: `path` is NUL-terminated and valid for the duration of `reovim_do_in_runtimepath`.
-    unsafe {
-        reovim_do_in_runtimepath(
-            path.as_mut_ptr(),
-            START,
-            reovim_source_callback,
-            (&raw mut sid).cast(),
-        ) != 0
-    }
+    reovim_do_in_runtimepath(
+        path.as_mut_ptr(),
+        START,
+        reovim_source_callback,
+        (&raw mut sid).cast(),
+    ) != 0
 }
 
 pub fn reovim_free_autoload_scriptnames() {

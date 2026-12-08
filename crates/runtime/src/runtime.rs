@@ -1,6 +1,7 @@
 //! Vimscript sourcing and function frames share the editor execution stack.
 pub(crate) mod autoload;
-pub use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
+pub(crate) use autoload::reovim_autoload_name;
+pub use autoload::reovim_free_autoload_scriptnames;
 mod build;
 pub mod cache;
 pub mod commands;
@@ -10,7 +11,7 @@ pub(crate) mod engine;
 pub mod lines;
 pub(crate) mod reader;
 mod script_bytes;
-pub use commands::reovim_do_source_str;
+pub(crate) use commands::reovim_do_source_str;
 pub use defaults::reovim_get_lib_dir;
 mod insert;
 pub mod named;
@@ -36,7 +37,7 @@ use core::{
     ptr,
 };
 use retired::{exestack, script_items};
-pub use source::reovim_do_in_runtimepath;
+pub(crate) use source::reovim_do_in_runtimepath;
 #[repr(C)]
 pub(super) struct Fields {
     pub(super) name: usize,
@@ -79,13 +80,13 @@ fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
         slot
     }
 }
-pub(crate) unsafe fn reovim_estack_init() {
+pub(crate) fn reovim_estack_init() {
     push(0, ptr::null_mut(), 0, 10);
 }
-pub(crate) unsafe fn reovim_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
+pub(crate) fn reovim_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
     push(kind, name, line, 1)
 }
-pub(crate) unsafe fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
+pub(crate) fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
     // SAFETY: `function` points to a valid `ufunc_T` on the main thread.
     unsafe {
         let h = retired::stack_fields();
@@ -103,7 +104,7 @@ pub(crate) unsafe fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) 
         (*entry).info = function;
     }
 }
-pub(crate) unsafe fn reovim_estack_pop() {
+pub(crate) fn reovim_estack_pop() {
     // SAFETY: Main-thread pop from global `exestack`.
     unsafe {
         if (*exestack.get()).len > 1 {
@@ -112,8 +113,9 @@ pub(crate) unsafe fn reovim_estack_pop() {
     }
 }
 
-unsafe fn context(entry: StackEntry) -> ScriptContext {
+fn context(entry: StackEntry) -> ScriptContext {
     let h = retired::stack_fields();
+    // SAFETY: `entry.info` points to a valid `ufunc_T` or `ActiveCommand` for kinds 2 and 3.
     unsafe {
         load(
             entry.info,
@@ -126,7 +128,7 @@ unsafe fn context(entry: StackEntry) -> ScriptContext {
     }
 }
 
-pub(crate) unsafe fn reovim_estack_sfile(which: i32) -> *mut u8 {
+pub(crate) fn reovim_estack_sfile(which: i32) -> *mut u8 {
     // SAFETY: `exestack` is initialized with at least one entry on the main thread.
     unsafe {
         let entries = core::slice::from_raw_parts(
@@ -239,7 +241,7 @@ fn reovim_stacktrace_push_item(
     }
 }
 
-pub(crate) unsafe fn reovim_stacktrace_create() -> *mut List {
+pub(crate) fn reovim_stacktrace_create() -> *mut List {
     // SAFETY: `exestack` is valid on the main thread.
     unsafe {
         let list = value::reovim_tv_list_alloc((*exestack.get()).len as isize);

@@ -44,7 +44,7 @@ fn format_cpath_join(buf: &mut [u8], base: &[u8], rel: &[u8]) -> bool {
     true
 }
 
-pub unsafe fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
+pub(crate) fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     // SAFETY: Main-thread read of the cached runtime search path into `arena`.
     unsafe {
         let path = main_snapshot();
@@ -114,7 +114,7 @@ fn reovim_runtime_get_named_common(
     }
 }
 
-pub unsafe fn reovim_runtime_get_named(
+pub(crate) fn reovim_runtime_get_named(
     lua: bool,
     patterns: Array,
     all: bool,
@@ -133,7 +133,7 @@ pub unsafe fn reovim_runtime_get_named(
     }
 }
 
-pub unsafe fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
+pub(crate) fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
     // SAFETY: Thread-safe lookup over an `Arc` snapshot of `cache.thread` with valid `patterns`.
     unsafe {
         let path = thread_snapshot();
