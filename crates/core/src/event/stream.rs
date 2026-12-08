@@ -1,11 +1,61 @@
 //! Stream initialization and close sequencing share one Rust owner.
 use super::{
     loop_state::{read, write},
-    stream_host::{self, Host, native_host},
+    stream_host::{self, Host},
 };
 use crate::runtime_rs::uv::legacy;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    marker::PhantomData,
+    ptr::{self, NonNull},
+};
 type Callback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+/// Borrowed typed handle over a live native `Stream`.
+#[derive(Clone, Copy)]
+pub(crate) struct LiveStream<'a> {
+    ptr: NonNull<c_void>,
+    _life: PhantomData<&'a mut c_void>,
+}
+
+impl<'a> LiveStream<'a> {
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `Stream` for `'a`.
+    #[inline(always)]
+    pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        NonNull::new(ptr).map(|ptr| Self {
+            ptr,
+            _life: PhantomData,
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn as_ptr(self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+
+    #[inline(always)]
+    pub(crate) fn uv_ptr(self) -> *mut c_void {
+        self.ptr
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(stream_host::UV)
+            .cast()
+    }
+
+    #[inline(always)]
+    pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
+        // SAFETY: `LiveStream<'a>` guarantees `self.ptr` is a live `Stream`.
+        unsafe { read(self.ptr.as_ptr(), offset) }
+    }
+
+    #[inline(always)]
+    pub(crate) fn write_field<T>(self, offset: usize, value: T) {
+        // SAFETY: `LiveStream<'a>` guarantees `self.ptr` is a live writable `Stream`.
+        unsafe { write(self.ptr.as_ptr(), offset, value) }
+    }
+}
+
 pub(crate) unsafe fn init(
     loop_: *mut c_void,
     s: *mut c_void,
@@ -13,91 +63,102 @@ pub(crate) unsafe fn init(
     uvstream: *mut c_void,
     _h: &Host,
 ) {
+    // SAFETY: Caller passes valid `Loop` (when `uvstream` is null) and writable `Stream` storage.
     unsafe {
+        let Some(st) = LiveStream::from_raw(s) else {
+            return;
+        };
         assert!(if uvstream.is_null() {
             fd >= 0 && !loop_.is_null()
         } else {
             fd < 0 && loop_.is_null()
         });
-        write(s, stream_host::UVSTREAM, uvstream);
+        st.write_field(stream_host::UVSTREAM, uvstream);
         if fd >= 0 {
             let kind = legacy::guess_handle(fd);
-            write(s, stream_host::FD, fd);
-            let uv = s.byte_add(stream_host::UV);
+            st.write_field(stream_host::FD, fd);
+            let uv = st.uv_ptr();
             if kind == stream_host::FILE_TYPE {
                 legacy::init_idle(legacy::raw_loop(loop_), uv);
-                legacy::set_handle_data(uv, s);
+                legacy::set_handle_data(uv, st.as_ptr());
             } else if stream_host::WINDOWS && kind == stream_host::TTY_TYPE {
-                write(s, stream_host::UVSTREAM, uv);
+                st.write_field(stream_host::UVSTREAM, uv);
             } else {
                 assert!(kind == stream_host::PIPE_TYPE || kind == stream_host::TTY_TYPE);
                 legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
                 legacy::open_pipe(uv, fd);
-                write(s, stream_host::UVSTREAM, uv);
+                st.write_field(stream_host::UVSTREAM, uv);
             }
         }
-        let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
+        let uv = st.read_field::<*mut c_void>(stream_host::UVSTREAM);
         if !uv.is_null() {
-            legacy::set_handle_data(uv, s);
+            legacy::set_handle_data(uv, st.as_ptr());
         }
-        write(s, stream_host::FPOS, 0i64);
-        write(s, stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
+        st.write_field(stream_host::FPOS, 0i64);
+        st.write_field(stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
         for offset in [
             stream_host::CURMEM,
             stream_host::MAXMEM,
             stream_host::PENDING_REQS,
         ] {
-            write(s, offset, 0usize);
+            st.write_field(offset, 0usize);
         }
         // cb_data, before_close_cb and close_cb_data intentionally retain Native initialization semantics.
-        write(
-            s,
+        st.write_field(
             stream_host::WRITE_CB,
             None::<unsafe extern "C" fn(*mut c_void, *mut c_void, i32)>,
         );
-        write(s, stream_host::CLOSE_CB, None::<Callback>);
-        write(s, stream_host::INTERNAL_CLOSE_CB, None::<Callback>);
-        write(s, stream_host::CLOSED, false);
-        write(s, stream_host::EVENTS, ptr::null_mut::<c_void>());
+        st.write_field(stream_host::CLOSE_CB, None::<Callback>);
+        st.write_field(stream_host::INTERNAL_CLOSE_CB, None::<Callback>);
+        st.write_field(stream_host::CLOSED, false);
+        st.write_field(stream_host::EVENTS, ptr::null_mut::<c_void>());
     }
 }
 pub unsafe fn may_close(s: *mut c_void, h: &Host) {
+    // SAFETY: Caller passes a live initialized `Stream` on the event loop thread.
     unsafe {
-        if read::<bool>(s, stream_host::CLOSED) {
+        let Some(st) = LiveStream::from_raw(s) else {
+            return;
+        };
+        if st.read_field::<bool>(stream_host::CLOSED) {
             return;
         }
-        write(s, stream_host::CLOSED, true);
-        if read::<usize>(s, stream_host::PENDING_REQS) == 0 {
-            close_handle(s, h);
+        st.write_field(stream_host::CLOSED, true);
+        if st.read_field::<usize>(stream_host::PENDING_REQS) == 0 {
+            close_handle(st.as_ptr(), h);
         }
     }
 }
 pub(crate) unsafe fn close_handle(s: *mut c_void, _h: &Host) {
+    // SAFETY: Caller passes a live initialized `Stream` ready to close on the event loop thread.
     unsafe {
-        let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
+        let Some(st) = LiveStream::from_raw(s) else {
+            return;
+        };
+        let uv = st.read_field::<*mut c_void>(stream_host::UVSTREAM);
         let handle = if uv.is_null() {
-            s.byte_add(stream_host::UV)
+            st.uv_ptr()
         } else {
             let size = legacy::pending_write_bytes(uv);
             if size > 0 {
                 super::libuv_proc::retired::reovim_stream_log_unwritten(
-                    s,
+                    st.as_ptr(),
                     legacy::pending_write_bytes(uv),
                 );
             }
             uv
         };
-        if let Some(callback) = read::<Option<Callback>>(s, stream_host::BEFORE_CLOSE_CB) {
-            write(
-                s,
+        if let Some(callback) = st.read_field::<Option<Callback>>(stream_host::BEFORE_CLOSE_CB) {
+            st.write_field(
                 stream_host::PENDING_REQS,
-                read::<usize>(s, stream_host::PENDING_REQS).wrapping_add(1),
+                st.read_field::<usize>(stream_host::PENDING_REQS)
+                    .wrapping_add(1),
             );
-            callback(s, read(s, stream_host::CLOSE_CB_DATA));
-            write(
-                s,
+            callback(st.as_ptr(), st.read_field(stream_host::CLOSE_CB_DATA));
+            st.write_field(
                 stream_host::PENDING_REQS,
-                read::<usize>(s, stream_host::PENDING_REQS).wrapping_sub(1),
+                st.read_field::<usize>(stream_host::PENDING_REQS)
+                    .wrapping_sub(1),
             );
         }
         if legacy::handle_is_closing(handle) == 0 {
@@ -105,23 +166,20 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, _h: &Host) {
         }
     }
 }
-unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
+pub(crate) unsafe fn handle_stream_closed(handle: *mut c_void) {
+    // SAFETY: Invoked by libuv once the stream handle finishes closing.
     unsafe {
-        let s = legacy::handle_data(handle);
-        if !s.is_null() {
-            if let Some(callback) = read::<Option<Callback>>(s, stream_host::CLOSE_CB) {
-                callback(s, read(s, stream_host::CLOSE_CB_DATA));
+        if let Some(st) = LiveStream::from_raw(legacy::handle_data(handle)) {
+            if let Some(callback) = st.read_field::<Option<Callback>>(stream_host::CLOSE_CB) {
+                callback(st.as_ptr(), st.read_field(stream_host::CLOSE_CB_DATA));
             }
             // Re-read after the public callback: it may change the internal callback/data.
-            if let Some(callback) = read::<Option<Callback>>(s, stream_host::INTERNAL_CLOSE_CB) {
-                callback(s, read(s, stream_host::INTERNAL_DATA));
+            if let Some(callback) =
+                st.read_field::<Option<Callback>>(stream_host::INTERNAL_CLOSE_CB)
+            {
+                callback(st.as_ptr(), st.read_field(stream_host::INTERNAL_DATA));
             }
         }
-    }
-}
-pub(crate) unsafe fn handle_stream_closed(handle: *mut c_void) {
-    unsafe {
-        close_callback(handle, native_host());
     }
 }
 pub use legacy::set_blocking;
@@ -132,22 +190,22 @@ pub use self::set_blocking as entry_stream_set_blocking;
 
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
-        pub unsafe fn $helper($($arg: $ty),*) {
-            unsafe { $kernel($($arg,)* &0) }
-        }
         /// # Safety
         /// Retains Neovim's C stream entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) {
-            unsafe { $kernel($($arg,)* native_host()) }
+            // SAFETY: Caller upholds the `# Safety` contract for this stream entry point.
+            unsafe { $kernel($($arg,)* &0) }
         }
+        pub use $entry as $helper;
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
         /// # Safety
         /// Retains Neovim's C stream entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) {
-            unsafe { $kernel($($arg,)* native_host()) }
+            // SAFETY: Caller upholds the `# Safety` contract for this stream entry point.
+            unsafe { $kernel($($arg,)* &0) }
         }
     };
 }

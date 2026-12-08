@@ -261,7 +261,7 @@ unsafe fn close(p: *mut c_void) {
             legacy::unref_handle(legacy::process_slot(lp.as_ptr()));
         }
         if kind == proc_host::UV_KIND {
-            super::libuv_proc::close(lp.as_ptr(), super::libuv_proc::native_host());
+            super::libuv_proc::close(lp.as_ptr());
         } else if kind == proc_host::PTY_KIND {
             super::libuv_proc::retired::pty_proc_close(lp.as_ptr());
         }
@@ -373,7 +373,7 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool) -> i32 {
         }
         let kind = lp.read_field::<i32>(proc_host::KIND);
         let status = if kind == proc_host::UV_KIND {
-            super::libuv_proc::spawn(lp.as_ptr(), super::libuv_proc::native_host())
+            super::libuv_proc::spawn(lp.as_ptr())
         } else {
             assert!(kind == proc_host::PTY_KIND);
             super::libuv_proc::retired::pty_proc_spawn(lp.as_ptr())

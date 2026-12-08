@@ -1,34 +1,25 @@
 //! Backend stdio/spawn and close/exit callbacks are direct Rust process paths.
 #[path = "libuv_proc_retired.rs"]
 pub mod retired;
-pub(crate) use super::libuv_proc_host::native_host;
 use super::{
-    libuv_proc_host::{self, Host},
+    libuv_proc_host,
     loop_state::{read, write},
     proc_host, stream_host,
 };
 use crate::environment::reovim_os_free_fullenv;
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
-#[allow(clippy::too_many_arguments)]
-unsafe fn stdio(
-    p: *mut c_void,
-    index: i32,
-    parent: *mut c_void,
-    readable: bool,
-    overlapped: bool,
-    create: bool,
-    to_close: *mut i32,
-    _h: &Host,
-) {
-    // SAFETY: The existing editor process ABI supplies the storage, stream and fd array.
-    unsafe { legacy::stdio(p, index, parent, readable, overlapped, create, to_close) }
-}
 
-pub(crate) unsafe fn spawn(p: *mut c_void, _h: &Host) -> i32 {
+pub use legacy::stdio as reovim_event_libuv_proc_libuv_proc_stdio;
+
+/// # Safety
+/// The editor owns the `LibuvProc` across spawn and the exit callback.
+pub unsafe fn spawn(p: *mut c_void) -> i32 {
     // SAFETY: The editor still owns the LibuvProc across spawn and the exit callback.
     unsafe { legacy::spawn(p, legacy::process_exited) }
 }
+pub use self::spawn as reovim_event_libuv_proc_libuv_proc_spawn;
+
 fn compute_exit_status(status: i64, signal: i32, win_exit_signal: u8, windows: bool) -> i32 {
     let effective_signal = if windows {
         i32::from(win_exit_signal)
@@ -42,20 +33,23 @@ fn compute_exit_status(status: i64, signal: i32, win_exit_signal: u8, windows: b
     }
 }
 
-pub(crate) unsafe fn close(p: *mut c_void, _h: &Host) {
+/// # Safety
+/// Caller passes a live `LibuvProc` pointer on the event loop thread.
+pub unsafe fn close(p: *mut c_void) {
     // SAFETY: Caller passes a live `LibuvProc` pointer on the event loop thread.
     unsafe {
         legacy::close_handle(legacy::process_slot(p), Some(legacy::process_closed));
     }
 }
-unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
+pub use self::close as reovim_event_libuv_proc_libuv_proc_close;
+
+pub(crate) unsafe fn handle_process_closed(handle: *mut c_void) {
     // SAFETY: Invoked by libuv once the process handle finishes closing.
     unsafe {
         let p = legacy::handle_data(handle);
-        if let Some(callback) = read::<Option<unsafe extern "C" fn(*mut c_void)>>(
-            p,
-            crate::event::proc_host::INTERNAL_CLOSE_CB,
-        ) {
+        if let Some(callback) =
+            read::<Option<unsafe extern "C" fn(*mut c_void)>>(p, proc_host::INTERNAL_CLOSE_CB)
+        {
             callback(p);
         }
         let env = legacy::process_env(p);
@@ -64,12 +58,12 @@ unsafe fn close_callback(handle: *mut c_void, _h: &Host) {
         }
     }
 }
-unsafe fn exit_callback(handle: *mut c_void, status: i64, signal: i32, _h: &Host) {
+pub(crate) unsafe fn handle_process_exited(handle: *mut c_void, status: i64, signal: i32) {
     // SAFETY: Invoked by libuv when the child process exits; `handle->data` points to `LibuvProc`.
     unsafe {
         let p = legacy::handle_data(handle);
         let win_sig = if proc_host::WINDOWS {
-            read::<u8>(p, crate::event::proc_host::EXIT_SIGNAL)
+            read::<u8>(p, proc_host::EXIT_SIGNAL)
         } else {
             0
         };
@@ -78,8 +72,7 @@ unsafe fn exit_callback(handle: *mut c_void, status: i64, signal: i32, _h: &Host
             proc_host::STATUS,
             compute_exit_status(status, signal, win_sig, proc_host::WINDOWS),
         );
-        let callback =
-            read::<unsafe extern "C" fn(*mut c_void)>(p, crate::event::proc_host::INTERNAL_EXIT_CB);
+        let callback = read::<unsafe extern "C" fn(*mut c_void)>(p, proc_host::INTERNAL_EXIT_CB);
         callback(p);
     }
 }
@@ -95,22 +88,20 @@ pub unsafe fn init_proc_object(
     unsafe {
         ptr::write_bytes(out.cast::<u8>(), 0, size);
         write(out, proc_host::KIND, kind);
-        write(out, crate::event::proc_host::DATA, data);
-        write(out, crate::event::proc_host::LOOP, loop_);
+        write(out, proc_host::DATA, data);
+        write(out, proc_host::LOOP, loop_);
         write(out, proc_host::STATUS, -1i32);
-        write(
-            out.byte_add(crate::event::proc_host::OUT),
-            stream_host::FD,
-            1i32,
-        );
-        write(
-            out.byte_add(crate::event::proc_host::ERR),
-            stream_host::FD,
-            2i32,
-        );
+        write(out.byte_add(proc_host::OUT), stream_host::FD, 1i32);
+        write(out.byte_add(proc_host::ERR), stream_host::FD, 2i32);
     }
 }
-unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, _h: &Host) {
+/// # Safety
+/// Caller provides writable `LibuvProc` storage of `OBJECT_SIZE` bytes.
+pub unsafe fn reovim_event_libuv_proc_init(
+    out: *mut c_void,
+    loop_: *mut c_void,
+    data: *mut c_void,
+) {
     // SAFETY: Caller provides writable `LibuvProc` storage of `OBJECT_SIZE` bytes.
     unsafe {
         init_proc_object(
@@ -123,38 +114,6 @@ unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, _h: &Hos
         )
     }
 }
-pub(crate) unsafe fn handle_process_closed(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv when a process handle finishes closing.
-    unsafe {
-        close_callback(handle, native_host());
-    }
-}
-pub(crate) unsafe fn handle_process_exited(handle: *mut c_void, status: i64, signal: i32) {
-    // SAFETY: Invoked by libuv when a child process exits.
-    unsafe {
-        exit_callback(handle, status, signal, native_host());
-    }
-}
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native backend/layout, environment and process callback lifetime match the static descriptor.
- pub unsafe fn $name($($arg: $ty),*)->$ret{
-     // SAFETY: Caller upholds the `# Safety` contract for this process helper.
-     unsafe{$kernel($($arg,)*&0)}
- }
-}}
-macro_rules! internal{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native backend/layout, environment and process callback lifetime match the static descriptor.
- pub unsafe fn $name($($arg: $ty),*)->$ret{
-     // SAFETY: Caller upholds the `# Safety` contract for this internal process helper.
-     unsafe{$kernel($($arg,)*&0)}
- }
-}}
-export!(reovim_event_libuv_proc_libuv_proc_stdio,stdio,(p:*mut c_void,index:i32,parent:*mut c_void,readable:bool,overlapped:bool,create:bool,to_close:*mut i32)->());
-internal!(reovim_event_libuv_proc_libuv_proc_spawn,spawn,(p:*mut c_void)->i32);
-internal!(reovim_event_libuv_proc_libuv_proc_close,close,(p:*mut c_void)->());
-internal!(reovim_event_libuv_proc_init,init,(out:*mut c_void,loop_:*mut c_void,data:*mut c_void)->());
 
 #[cfg(test)]
 mod tests {
