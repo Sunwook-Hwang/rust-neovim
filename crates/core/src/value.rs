@@ -50,6 +50,12 @@ pub enum ScalarSnapshot {
 }
 
 impl Value {
+    /// Returns an initialized `VAR_UNKNOWN` value with zero lock and zero payload.
+    #[inline]
+    pub const fn unknown() -> Self {
+        Self::from_scalar(ScalarSnapshot::Unknown, 0)
+    }
+
     /// Constructs a `Value` from a safe `ScalarSnapshot` and lock level.
     pub const fn from_scalar(snapshot: ScalarSnapshot, lock: i32) -> Self {
         match snapshot {
@@ -103,6 +109,41 @@ impl Value {
                 }
                 _ => None,
             }
+        }
+    }
+}
+
+impl Default for Value {
+    #[inline]
+    fn default() -> Self {
+        Self::unknown()
+    }
+}
+
+/// RAII owner for a stack-allocated `Value` that clears any owned payload on drop.
+struct OwnedValue(Value);
+
+impl Default for OwnedValue {
+    #[inline]
+    fn default() -> Self {
+        Self(Value::unknown())
+    }
+}
+
+impl OwnedValue {
+    #[inline]
+    fn as_mut_ptr(&mut self) -> *mut Value {
+        &mut self.0
+    }
+}
+
+impl Drop for OwnedValue {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an initialized owned `Value` on the editor main thread;
+        // `clear_value` is a no-op for `UNKNOWN` and releases any owned container/string.
+        unsafe {
+            clear_value(&mut self.0);
         }
     }
 }
@@ -782,15 +823,14 @@ pub unsafe fn clear_value(tv: *mut Value) {
     }
 }
 #[inline(always)]
-unsafe fn clone_new(from: *const Value, to: &mut core::mem::MaybeUninit<Value>) {
+unsafe fn clone_new(from: *const Value, to: *mut Value) {
     // SAFETY: destination is a new unlinked node, disjoint from source and all callbacks.
     unsafe {
         if matches!((*from).kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-            let dest = to.as_mut_ptr();
-            ptr::copy_nonoverlapping(from, dest, 1);
-            (*dest).lock = 0;
+            ptr::copy_nonoverlapping(from, to, 1);
+            (*to).lock = 0;
         } else {
-            value_copy(from, to.as_mut_ptr());
+            value_copy(from, to);
         }
     }
 }
@@ -1081,11 +1121,11 @@ kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), 
 });
 kernel!(list_insert_tv, reovim_tv_list_insert_tv, (l: *mut List, value: *const Value, before: *mut ListItem) -> (), {
     // SAFETY: copied value gains ownership before its node is linked.
-    unsafe { let ni = item_alloc(); clone_new(value, &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>()); list_insert(l, ni, before); }
+    unsafe { let ni = item_alloc(); clone_new(value, ptr::addr_of_mut!((*ni).value)); list_insert(l, ni, before); }
 });
 kernel!(list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const Value) -> (), {
     // SAFETY: copied value gains ownership before its node is linked.
-    unsafe { let ni = item_alloc(); clone_new(value, &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>()); list_append(l, ni); }
+    unsafe { let ni = item_alloc(); clone_new(value, ptr::addr_of_mut!((*ni).value)); list_append(l, ni); }
 });
 kernel!(list_append_owned, reovim_tv_list_append_owned_tv, (l: *mut List, value: Value) -> *mut Value, {
     // SAFETY: ownership moves into a newly allocated node; no second reference is created.
@@ -1294,10 +1334,7 @@ unsafe fn list_copy_mode<const DEEP: bool>(
                     return ptr::null_mut();
                 }
             } else {
-                clone_new(
-                    ptr::addr_of!((*item).value),
-                    &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>(),
-                );
+                clone_new(ptr::addr_of!((*item).value), ptr::addr_of_mut!((*ni).value));
             }
             list_append(copy, ni);
             item = (*item).next;
@@ -1354,31 +1391,78 @@ kernel!(list_slice, reovim_tv_list_slice, (orig: *mut List, mut_n1: i64, n2: i64
         l
     }
 });
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListSliceOp {
+    Index(i64),
+    Range(i64, i64),
+}
+
+fn normalize_list_slice_bounds(
+    len: i64,
+    range: bool,
+    n1_arg: i64,
+    n2_arg: i64,
+    exclusive: bool,
+) -> Option<ListSliceOp> {
+    let mut n1 = if n1_arg < 0 {
+        len.wrapping_add(n1_arg)
+    } else {
+        n1_arg
+    };
+    if n1 < 0 || n1 >= len {
+        if !range {
+            return None;
+        }
+        n1 = len;
+    }
+    if !range {
+        return Some(ListSliceOp::Index(n1));
+    }
+    let mut n2 = if n2_arg < 0 {
+        len.wrapping_add(n2_arg)
+    } else if n2_arg >= len {
+        len - i64::from(!exclusive)
+    } else {
+        n2_arg
+    };
+    if exclusive {
+        n2 = n2.wrapping_sub(1);
+    }
+    if n2 < 0 || n2.wrapping_add(1) < n1 {
+        n2 = -1;
+    }
+    Some(ListSliceOp::Range(n1, n2))
+}
+
 kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range: bool, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value, verbose: bool) -> i32, {
     let _ = list;
     // SAFETY: copy or slice before clearing the old container, allowing its final reference to disappear.
     unsafe {
-        let len = i64::from(list_len((*tv).data.list)); let mut n1 = n1_arg; let mut n2 = n2_arg;
-        if n1 < 0 { n1 = len.wrapping_add(n1); }
-        if n1 < 0 || n1 >= len {
-            if !range {
-                if verbose { (crate::value::typval_retired::reovim_value_number_error)(host::list_index_error(), n1_arg); }
+        let len = i64::from(list_len((*tv).data.list));
+        match normalize_list_slice_bounds(len, range, n1_arg, n2_arg, exclusive) {
+            None => {
+                if verbose {
+                    (crate::value::typval_retired::reovim_value_number_error)(
+                        host::list_index_error(),
+                        n1_arg,
+                    );
+                }
                 return 0;
             }
-            n1 = len;
-        }
-        if range {
-            if n2 < 0 { n2 = len.wrapping_add(n2); }
-            else if n2 >= len { n2 = len - i64::from(!exclusive); }
-            if exclusive { n2 = n2.wrapping_sub(1); }
-            if n2 < 0 || n2.wrapping_add(1) < n1 { n2 = -1; }
-            let l = list_slice((*tv).data.list, n1, n2);
-            clear_value(tv); (*tv).kind = LIST; (*tv).data.list = l; (*l).refs += 1;
-        } else {
-            let item = list_find((*tv).data.list, n1 as i32);
-            let mut value = core::mem::MaybeUninit::<Value>::uninit();
-            value_copy(ptr::addr_of!((*item).value), value.as_mut_ptr());
-            clear_value(tv); ptr::copy_nonoverlapping(value.as_ptr(), tv, 1);
+            Some(ListSliceOp::Range(n1, n2)) => {
+                let l = list_slice((*tv).data.list, n1, n2);
+                clear_value(tv);
+                (*tv).kind = LIST;
+                (*tv).data.list = l;
+                (*l).refs += 1;
+            }
+            Some(ListSliceOp::Index(n1)) => {
+                let item = list_find((*tv).data.list, n1 as i32);
+                let mut value = Value::default();
+                value_copy(ptr::addr_of!((*item).value), &mut value);
+                clear_value(tv);
+                *tv = value;
+            }
         }
         1
     }
@@ -1523,7 +1607,7 @@ kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut 
     // SAFETY: original key is terminated; copied value acquires references independently.
     unsafe {
         let key = dict_key(di); let copy = dict_item_alloc(key, garray::string_len(key));
-        clone_new(ptr::addr_of!((*di).value), &mut *ptr::addr_of_mut!((*copy).value).cast::<core::mem::MaybeUninit<Value>>()); copy
+        clone_new(ptr::addr_of!((*di).value), ptr::addr_of_mut!((*copy).value)); copy
     }
 });
 kernel!(dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict, {
@@ -1745,7 +1829,7 @@ kernel!(dict_add_dict, reovim_tv_dict_add_dict, (d: *mut Dict, key: *const u8, l
 kernel!(dict_add_tv, reovim_tv_dict_add_tv, (d: *mut Dict, key: *const u8, len: usize, tv: *const Value) -> i32, {
     // SAFETY: copied value ownership belongs to item, including on duplicate-key failure.
     unsafe {
-        let item = dict_item_alloc(key, len); clone_new(tv, &mut *ptr::addr_of_mut!((*item).value).cast::<core::mem::MaybeUninit<Value>>());
+        let item = dict_item_alloc(key, len); clone_new(tv, ptr::addr_of_mut!((*item).value));
         if dict_add(d, item) == 0 { dict_item_free(item); return 0; } 1
     }
 });
@@ -2106,11 +2190,10 @@ kernel!(dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *con
         if !matches!((*di).value.kind, FUNC | PARTIAL | STRING) {
             (crate::value::typval_retired::reovim_value_message)(c"E6000: Argument is not a function or function name".as_ptr().cast()); return false;
         }
-        let mut value = core::mem::MaybeUninit::<Value>::uninit();
+        let mut value = OwnedValue::default();
         value_copy(ptr::addr_of!((*di).value), value.as_mut_ptr());
         host::set_selfdict(value.as_mut_ptr(), d);
-        let ok = host::get_callback(value.as_mut_ptr(), result.cast());
-        clear_value(value.as_mut_ptr()); ok
+        host::get_callback(value.as_mut_ptr(), result.cast())
     }
 });
 /// Formats a `KEY=VALUE` environment entry (without trailing NUL) in Safe Rust.
@@ -2142,18 +2225,39 @@ kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
         env
     }
 });
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExtendAction {
+    Move,
+    Error,
+    Force,
+    Keep,
+}
+
+impl ExtendAction {
+    #[inline]
+    fn from_byte(action: u8) -> Self {
+        match action {
+            b'm' => Self::Move,
+            b'e' => Self::Error,
+            b'f' => Self::Force,
+            _ => Self::Keep,
+        }
+    }
+}
+
 kernel!(dict_extend, reovim_tv_dict_extend, (d1: *mut Dict, d2: *mut Dict, action: *const u8) -> (), {
     // SAFETY: move locks source resizing; watcher callbacks receive owned old-value snapshots.
     unsafe {
+        let mode = ExtendAction::from_byte(*action);
         let watched = (*d1).watchers.next != ptr::addr_of_mut!((*d1).watchers);
         let errmsg = crate::value::typval_retired::reovim_value_translate(c"extend() argument".as_ptr().cast());
         let errmsg_len = garray::string_len(errmsg);
-        if *action == b'm' { crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d2).table)); }
+        if mode == ExtendAction::Move { crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d2).table)); }
         each_dict(d2, |slot, di2| {
             let key = dict_key(di2); let di1 = dict_find(d1, key, -1);
             if (*d1).scope != 0 && !host::valid_name(key) { return false; }
             if di1.is_null() {
-                if *action == b'm' {
+                if mode == ExtendAction::Move {
                     if dict_add(d1, di2) == 1 {
                         crate::foundations::hashtab_retired::entry_hash_remove(ptr::addr_of_mut!((*d2).table), slot);
                         crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, key, ptr::addr_of_mut!((*di2).value), ptr::null_mut());
@@ -2163,24 +2267,23 @@ kernel!(dict_extend, reovim_tv_dict_extend, (d1: *mut Dict, d2: *mut Dict, actio
                     if dict_add(d1, new_di) == 0 { dict_item_free(new_di); }
                     else if watched { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, dict_key(new_di), ptr::addr_of_mut!((*new_di).value), ptr::null_mut()); }
                 }
-            } else if *action == b'e' {
+            } else if mode == ExtendAction::Error {
                 (crate::value::typval_retired::reovim_value_string_error)(c"E737: Key already exists: %s".as_ptr().cast(), key); return false;
-            } else if *action == b'f' && di2 != di1 {
+            } else if mode == ExtendAction::Force && di2 != di1 {
                 if (crate::value::typval_retired::reovim_value_lock)((*di1).value.lock, errmsg, errmsg_len)
                     || (crate::value::typval_retired::reovim_value_readonly)((*di1).flags, errmsg, errmsg_len) { return false; }
                 if host::wrong_func(d1, ptr::addr_of_mut!((*di2).value), key) != 0 { return false; }
-                let mut old = core::mem::MaybeUninit::<Value>::uninit();
+                let mut old = OwnedValue::default();
                 if watched { value_copy(ptr::addr_of!((*di1).value), old.as_mut_ptr()); }
                 clear_value(ptr::addr_of_mut!((*di1).value));
                 value_copy(ptr::addr_of!((*di2).value), ptr::addr_of_mut!((*di1).value));
                 if watched {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, dict_key(di1), ptr::addr_of_mut!((*di1).value), old.as_mut_ptr());
-                    clear_value(old.as_mut_ptr());
                 }
             }
             true
         });
-        if *action == b'm' { (crate::foundations::hashtab_retired::entry_hash_unlock)(ptr::addr_of_mut!((*d2).table)); }
+        if mode == ExtendAction::Move { (crate::foundations::hashtab_retired::entry_hash_unlock)(ptr::addr_of_mut!((*d2).table)); }
     }
 });
 #[inline]
@@ -2232,8 +2335,7 @@ unsafe fn dict_copy_mode<const DEEP: bool>(
             } else {
                 clone_new(
                     ptr::addr_of!((*di).value),
-                    &mut *ptr::addr_of_mut!((*new_di).value)
-                        .cast::<core::mem::MaybeUninit<Value>>(),
+                    ptr::addr_of_mut!((*new_di).value),
                 );
             }
             if dict_add(copy, new_di) == 0 {
@@ -2643,5 +2745,59 @@ mod layout_tests {
         assert_eq!(format_env_entry(b"PATH", b"/usr/bin"), b"PATH=/usr/bin");
         assert_eq!(format_env_entry(b"EMPTY", b""), b"EMPTY=");
         assert_eq!(format_env_entry(b"", b"v=1"), b"=v=1");
+    }
+
+    #[test]
+    fn value_default_and_unknown_match() {
+        let d = Value::default();
+        let u = Value::unknown();
+        assert_eq!(d.kind, UNKNOWN);
+        assert_eq!(d.lock, 0);
+        assert_eq!(d.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
+        assert_eq!(u.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
+    }
+
+    #[test]
+    fn normalize_list_slice_bounds_handles_indexing_and_ranges() {
+        assert_eq!(
+            normalize_list_slice_bounds(5, false, 0, 0, false),
+            Some(ListSliceOp::Index(0))
+        );
+        assert_eq!(
+            normalize_list_slice_bounds(5, false, -1, 0, false),
+            Some(ListSliceOp::Index(4))
+        );
+        assert_eq!(normalize_list_slice_bounds(5, false, 5, 0, false), None);
+        assert_eq!(normalize_list_slice_bounds(5, false, -6, 0, false), None);
+
+        assert_eq!(
+            normalize_list_slice_bounds(5, true, 1, 3, false),
+            Some(ListSliceOp::Range(1, 3))
+        );
+        assert_eq!(
+            normalize_list_slice_bounds(5, true, 1, 3, true),
+            Some(ListSliceOp::Range(1, 2))
+        );
+        assert_eq!(
+            normalize_list_slice_bounds(5, true, -2, -1, false),
+            Some(ListSliceOp::Range(3, 4))
+        );
+        assert_eq!(
+            normalize_list_slice_bounds(5, true, 4, 1, false),
+            Some(ListSliceOp::Range(4, -1))
+        );
+        assert_eq!(
+            normalize_list_slice_bounds(5, true, 99, 99, false),
+            Some(ListSliceOp::Range(5, 4))
+        );
+    }
+
+    #[test]
+    fn extend_action_parses_all_modes() {
+        assert_eq!(ExtendAction::from_byte(b'm'), ExtendAction::Move);
+        assert_eq!(ExtendAction::from_byte(b'e'), ExtendAction::Error);
+        assert_eq!(ExtendAction::from_byte(b'f'), ExtendAction::Force);
+        assert_eq!(ExtendAction::from_byte(b'k'), ExtendAction::Keep);
+        assert_eq!(ExtendAction::from_byte(0), ExtendAction::Keep);
     }
 }

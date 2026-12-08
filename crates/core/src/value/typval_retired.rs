@@ -5,6 +5,7 @@
 use super::control::{SortCallback, SortInfo};
 use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr};
 use reovim_base::SyncCell;
 
@@ -32,8 +33,13 @@ static reovim_value_equal_count: AtomicI32 = AtomicI32::new(0);
 static tv_equal_recurse_limit: AtomicI32 = AtomicI32::new(0);
 static reovim_value_lock_depth: AtomicI32 = AtomicI32::new(0);
 static sortinfo: AtomicPtr<SortInfo> = AtomicPtr::new(ptr::null_mut());
-static reovim_value_unchecked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
-static reovim_value_checked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
+
+std::thread_local! {
+    static VALUE_UNCHECKED_BUFFER: UnsafeCell<[u8; NUMBUFLEN]> =
+        const { UnsafeCell::new([0; NUMBUFLEN]) };
+    static VALUE_CHECKED_BUFFER: UnsafeCell<[u8; NUMBUFLEN]> =
+        const { UnsafeCell::new([0; NUMBUFLEN]) };
+}
 
 static NUM_ERRORS: [SyncPtr; 11] = [
     SyncPtr(c"E685: using an invalid value as a Number".as_ptr().cast()),
@@ -395,11 +401,11 @@ pub(crate) mod ctrl_hf {
     }
     #[inline(always)]
     pub(crate) fn unchecked_buffer() -> *mut u8 {
-        reovim_value_unchecked_buffer.get().cast()
+        VALUE_UNCHECKED_BUFFER.with(|buf| buf.get().cast())
     }
     #[inline(always)]
     pub(crate) fn checked_buffer() -> *mut u8 {
-        reovim_value_checked_buffer.get().cast()
+        VALUE_CHECKED_BUFFER.with(|buf| buf.get().cast())
     }
 }
 

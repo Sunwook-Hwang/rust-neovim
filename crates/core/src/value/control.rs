@@ -589,47 +589,6 @@ pub unsafe extern "C" fn reovim_value_clear_func_end(value: *mut Value, copy_id:
     }
 }
 /// # Safety
-/// List and conversion frame are live and own the current clear traversal state.
-pub unsafe extern "C" fn reovim_value_clear_list_start(
-    value: *mut Value,
-    frame: *mut expr_types::ConversionValue,
-) -> i32 {
-    unsafe {
-        (*value).lock = 0;
-        let list = (*value).data.list;
-        if (*list).refs > 1 {
-            (*list).refs -= 1;
-            (*value).data.list = ptr::null_mut();
-            (*frame).data.list.item = ptr::null_mut();
-            1
-        } else {
-            2
-        }
-    }
-}
-/// # Safety
-/// Dict location and sentinel correspond to the Native conversion frame.
-pub unsafe extern "C" fn reovim_value_clear_dict_start(
-    value: *mut Value,
-    dict: *mut *mut Dict,
-    sentinel: *const c_void,
-    frame: *mut expr_types::ConversionValue,
-) -> i32 {
-    unsafe {
-        if !value.is_null() {
-            (*value).lock = 0;
-        }
-        if dict.cast_const().cast::<c_void>() != sentinel && (**dict).refs > 1 {
-            (**dict).refs -= 1;
-            *dict = ptr::null_mut();
-            (*frame).data.dict.todo = 0;
-            1
-        } else {
-            2
-        }
-    }
-}
-/// # Safety
 /// Non-NULL value is a list whose traversal has finished.
 pub unsafe extern "C" fn reovim_value_clear_list_end(value: *mut Value) {
     unsafe {
