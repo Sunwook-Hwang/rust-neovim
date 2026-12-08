@@ -37,6 +37,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicI32, AtomicU32},
 };
+use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowTag, win};
 
 #[inline]
 pub(super) fn get_region_bytecount(
@@ -94,22 +95,19 @@ pub(super) fn got_int() -> bool {
 /// Safe read of the global `firstwin` pointer.
 #[inline]
 pub(super) fn first_win() -> *mut c_void {
-    // SAFETY: `firstwin` is a live main-thread static pointer.
-    unsafe { *crate::value::window::host::first_win() }
+    crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
 /// Safe read of the global `curwin` pointer.
 #[inline]
 pub(super) fn current_win() -> *mut c_void {
-    // SAFETY: `curwin` is a live main-thread static pointer.
-    unsafe { *crate::value::window::host::current_win() }
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
 /// Safe read of the global `ql_info` quickfix stack pointer.
 #[inline]
 pub(super) fn global_stack_ptr() -> *mut Stack {
-    // SAFETY: `ql_info` is initialized on the editor main thread.
-    unsafe { *super::global() }
+    QF_STATE.with(|s| s.ql_info.get())
 }
 
 /// Safe shared borrow of a non-null main-thread `Stack*`.
@@ -119,58 +117,49 @@ pub(super) fn stack_ref(s: *const Stack) -> Option<&'static Stack> {
     unsafe { s.as_ref() }
 }
 
-/// Safe read of `w->w_buffer` for a live main-thread `win_T*`.
+const WIN_LLIST: FieldOffset<WindowTag, *mut c_void> =
+    FieldOffset::new(crate::quickfix::OFF_WIN_LL);
+
+/// Safe read of `w->w_buffer` for a live main-thread `win_T*` (null if `w` is null).
 #[inline]
 pub(super) fn win_buffer(w: *const c_void) -> *mut c_void {
-    // SAFETY: `w` is a live main-thread `win_T*`.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast()
-    }
+    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
+    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
+    win.and_then(LiveWindow::buffer)
+        .map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
 
-/// Safe read of `w->w_next` for a live main-thread `win_T*`.
+/// Safe read of `w->w_next` for a live main-thread `win_T*` (null if `w` is null).
 #[inline]
 pub(super) fn win_next(w: *const c_void) -> *mut c_void {
-    // SAFETY: `w` is a live main-thread `win_T*`.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
-            .read(reovim_state::typed_refs::win::NEXT)
-            .cast()
-    }
+    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
+    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
+    win.and_then(LiveWindow::next)
+        .map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
-/// Safe read of `w->handle` for a live main-thread `win_T*`.
+/// Safe read of `w->handle` for a live main-thread `win_T*` (`0` if `w` is null).
 #[inline]
 pub(super) fn win_handle(w: *const c_void) -> i32 {
-    // SAFETY: `w` is a live main-thread `win_T*`.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
-            .read(reovim_state::typed_refs::win::HANDLE)
-    }
+    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
+    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
+    win.map_or(0, LiveWindow::handle)
 }
 
-/// Safe read of `w->w_llist` for a live main-thread `win_T*`.
+/// Safe read of `w->w_llist` for a live main-thread `win_T*` (null if `w` is null).
 #[inline]
 pub(super) fn win_ll(w: *const c_void) -> *mut Stack {
-    // SAFETY: `w` is a live main-thread `win_T*` with `w_llist` at `OFF_WIN_LL`.
-    unsafe {
-        *w.cast::<u8>()
-            .add(crate::quickfix::OFF_WIN_LL)
-            .cast::<*mut Stack>()
-    }
+    // SAFETY: When non-null, `w` is a live main-thread `win_T*` with `w_llist` at `OFF_WIN_LL`.
+    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
+    win.map_or(ptr::null_mut(), |live| live.read(WIN_LLIST).cast())
 }
 
-/// Safe read of `w->w_llist_ref` for a live main-thread `win_T*`.
+/// Safe read of `w->w_llist_ref` for a live main-thread `win_T*` (null if `w` is null).
 #[inline]
 pub(super) fn win_ll_ref(w: *const c_void) -> *mut Stack {
-    // SAFETY: `w` is a live main-thread `win_T*` with `w_llist_ref` at `OFF_WIN_LL_REF`.
-    unsafe {
-        *w.cast::<u8>()
-            .add(crate::quickfix::OFF_WIN_LL_REF)
-            .cast::<*mut Stack>()
-    }
+    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
+    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
+    win.map_or(ptr::null_mut(), |live| live.read(win::LLIST_REF).cast())
 }
 
 /// Safe read of `reovim_buffer_type(buf, 2)` (whether `buf` is a quickfix buffer).
@@ -542,33 +531,29 @@ pub(super) const fn empty_multi_match() -> MultiMatch {
 pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
 
 pub(super) fn reovim_qf_buffer_filetype() {
-    // SAFETY: Main-thread local filetype option set to `"qf"`.
-    unsafe {
-        crate::options::reovim_set_option_value_give_err(
-            K_OPT_FILETYPE,
-            crate::options::OptionValue {
-                kind: OPT_VAL_STRING,
-                data: crate::options::OptionData {
-                    string: crate::options::OptionString {
-                        data: c"qf".as_ptr().cast::<u8>().cast_mut(),
-                        size: 2,
-                    },
-                },
+    let value = crate::options::OptionValue {
+        kind: OPT_VAL_STRING,
+        data: crate::options::OptionData {
+            string: crate::options::OptionString {
+                data: c"qf".as_ptr().cast::<u8>().cast_mut(),
+                size: 2,
             },
-            OPT_LOCAL,
-        )
-    }
+        },
+    };
+    // SAFETY: Main-thread local filetype option set to `"qf"`.
+    unsafe { crate::options::reovim_set_option_value_give_err(K_OPT_FILETYPE, value, OPT_LOCAL) }
 }
 
 pub(super) fn reovim_qf_buffer_autocmd(event: i32, b: *mut c_void) {
+    let event_id = if event != 0 {
+        EVENT_BUFWINENTER
+    } else {
+        EVENT_BUFREADPOST
+    };
     // SAFETY: `b` is a live quickfix `buf_T*` on the editor main thread.
     unsafe {
         crate::autocmd::apply_autocmds(
-            if event != 0 {
-                EVENT_BUFWINENTER
-            } else {
-                EVENT_BUFREADPOST
-            },
+            event_id,
             c"quickfix".as_ptr().cast(),
             ptr::null(),
             false,
@@ -647,9 +632,8 @@ pub extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fptr: Eva
 /// `void qf_init_stack(void)` — initializes the global quickfix stack during editor startup.
 pub extern "C" fn qf_init_stack() {
     // SAFETY: Runs on the editor thread during startup with initialized `p_chi`.
-    unsafe {
-        super::reovim_qf_init_stack(*globals_retired::p_chi.get().cast_const().cast::<i64>() as i32)
-    }
+    let chistory = unsafe { *globals_retired::p_chi.get().cast_const().cast::<i64>() } as i32;
+    super::reovim_qf_init_stack(chistory);
 }
 
 #[cfg(test)]
@@ -703,5 +687,51 @@ mod runtime_state_tests {
         }
         let s3 = ScratchBuf::take();
         assert!(s3.is_empty());
+    }
+
+    #[test]
+    fn quickfix_null_boundaries_and_state_accessors_are_safe() {
+        assert!(first_win().is_null());
+        assert!(current_win().is_null());
+        assert!(global_stack_ptr().is_null());
+        assert!(stack_ref(ptr::null()).is_none());
+        assert!(win_buffer(ptr::null()).is_null());
+        assert!(win_next(ptr::null()).is_null());
+        assert_eq!(win_handle(ptr::null()), 0);
+        assert!(win_ll(ptr::null()).is_null());
+        assert!(win_ll_ref(ptr::null()).is_null());
+
+        assert!(pop_delete_queue().is_none());
+        let p1 = ptr::without_provenance_mut::<Stack>(0x1000);
+        let p2 = ptr::without_provenance_mut::<Stack>(0x2000);
+        push_delete_queue(p1);
+        push_delete_queue(p2);
+        assert_eq!(pop_delete_queue(), Some(p2));
+        assert_eq!(pop_delete_queue(), Some(p1));
+        assert!(pop_delete_queue().is_none());
+
+        assert!(take_format_cache().is_none());
+        set_format_cache(Some((
+            b"%f:%l:%m".to_vec(),
+            vec![Format {
+                program: ptr::null_mut(),
+                captures: [0; 14],
+                prefix: 0,
+                flags: 0,
+                continue_here: 0,
+            }],
+        )));
+        let cached = take_format_cache().expect("cached format must round-trip");
+        assert_eq!(cached.0, b"%f:%l:%m");
+        assert_eq!(cached.1.len(), 1);
+        assert!(take_format_cache().is_none());
+
+        assert_eq!(make_start(), -1);
+        set_make_start(42);
+        assert_eq!(make_start(), 42);
+        assert_eq!(make_offset(), 0);
+        assert_eq!(bump_make_offset(), 19);
+        assert_eq!(make_offset(), 19);
+        set_make_start(-1);
     }
 }

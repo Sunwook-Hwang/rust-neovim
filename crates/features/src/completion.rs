@@ -147,34 +147,69 @@ safe_export!(reovim_expand_showtail, (xp:*mut c_void) -> bool, {
     }
     true
 });
-safe_export!(reovim_get_filetypecmd_arg, (_xp:*mut c_void,index:i32) -> *mut u8, {
-    if index < 0 { return ptr::null_mut(); }
-    let all = [c"indent".as_ptr(),c"plugin".as_ptr(),c"on".as_ptr(),c"off".as_ptr()];
-    let entries: &[ *const core::ffi::c_char ] = match crate::completion::retired::completion_selector(0) {
-        0 => &all,
-        1 => &all[1..],
-        2 => &[all[0],all[2],all[3]],
-        3 => &all[2..],
-        _ => return ptr::null_mut(),
-    };
-    entries.get(index as usize).copied().unwrap_or(ptr::null()).cast_mut().cast()
-});
-safe_export!(reovim_get_breakadd_arg, (_xp:*mut c_void,index:i32) -> *mut u8, {
-    if !(0..=3).contains(&index) { return ptr::null_mut(); }
-    let values = [c"expr".as_ptr(),c"file".as_ptr(),c"func".as_ptr(),c"here".as_ptr()];
+pub(crate) extern "C" fn reovim_get_filetypecmd_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+    if index < 0 {
+        return ptr::null_mut();
+    }
+    let all = [
+        c"indent".as_ptr(),
+        c"plugin".as_ptr(),
+        c"on".as_ptr(),
+        c"off".as_ptr(),
+    ];
+    let entries: &[*const core::ffi::c_char] =
+        match crate::completion::retired::completion_selector(0) {
+            0 => &all,
+            1 => &all[1..],
+            2 => &[all[0], all[2], all[3]],
+            3 => &all[2..],
+            _ => return ptr::null_mut(),
+        };
+    entries
+        .get(index as usize)
+        .copied()
+        .unwrap_or(ptr::null())
+        .cast_mut()
+        .cast()
+}
+
+pub(crate) extern "C" fn reovim_get_breakadd_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+    if !(0..=3).contains(&index) {
+        return ptr::null_mut();
+    }
+    let values = [
+        c"expr".as_ptr(),
+        c"file".as_ptr(),
+        c"func".as_ptr(),
+        c"here".as_ptr(),
+    ];
     let selector = crate::completion::retired::completion_selector(1);
-    let position = if selector == 0 { index }
-        else if (selector == 1 && index <= 2) || (selector != 1 && index <= 1) { index + 1 }
-        else { return ptr::null_mut(); };
+    let position = if selector == 0 {
+        index
+    } else if (selector == 1 && index <= 2) || (selector != 1 && index <= 1) {
+        index + 1
+    } else {
+        return ptr::null_mut();
+    };
     values[position as usize].cast_mut().cast()
-});
-safe_export!(reovim_map_wildopts_to_ewflags, (options:i32) -> i32, {
+}
+
+pub(crate) extern "C" fn reovim_map_wildopts_to_ewflags(options: i32) -> i32 {
     let mut flags = 1;
-    for (option,flag) in [(1,4),(0x10,8),(0x20,0x10),(0x40,0x20),(0x800,0x200),(0x200,0x1000)] {
-        if options & option != 0 { flags |= flag; }
+    for (option, flag) in [
+        (1, 4),
+        (0x10, 8),
+        (0x20, 0x10),
+        (0x40, 0x20),
+        (0x800, 0x200),
+        (0x200, 0x1000),
+    ] {
+        if options & option != 0 {
+            flags |= flag;
+        }
     }
     flags
-});
+}
 
 /// Skips leading ASCII spaces and tabs in `input`, returning the index of the first non-blank byte.
 fn skip_ascii_blanks(input: &[u8], mut index: usize) -> usize {
@@ -303,32 +338,86 @@ safe_export!(reovim_set_context_in_argopt, (xp:*mut c_void,argument:*const u8) -
     *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(14);
     ptr::null()
 });
-safe_export!(reovim_set_context_in_lang_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
-    let mut end = argument;
-    while !matches!(*end,0 | b' ' | b'\t') { end = end.add(1); }
-    if *end == 0 {
-        *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(12);
-        *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument;
+/// Completion context resolved from a `:language` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LangCmdContext {
+    Language,
+    Locales(usize),
+    Nothing,
+}
+
+/// Parses `:language` arguments into a `LangCmdContext`.
+pub(crate) fn parse_lang_cmd_context(input: &[u8]) -> LangCmdContext {
+    let Some(end) = input.iter().position(|&b| matches!(b, b' ' | b'\t')) else {
+        return LangCmdContext::Language;
+    };
+    let prefix = &input[..end];
+    if [b"messages".as_slice(), b"ctype", b"time", b"collate"]
+        .iter()
+        .any(|word| word.starts_with(prefix))
+    {
+        LangCmdContext::Locales(skip_ascii_blanks(input, end))
     } else {
-        let prefix = core::slice::from_raw_parts(argument,end.offset_from(argument) as usize);
-        if [b"messages".as_slice(),b"ctype",b"time",b"collate"].iter().any(|word| word.starts_with(prefix)) {
+        LangCmdContext::Nothing
+    }
+}
+
+/// Completion context resolved from an `:unlet` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnletCmdContext {
+    pub is_env: bool,
+    pub offset: usize,
+}
+
+/// Parses `:unlet` arguments to locate the variable/env-var pattern.
+pub(crate) fn parse_unlet_cmd_context(input: &[u8]) -> UnletCmdContext {
+    let start = input.iter().rposition(|&b| b == b' ').map_or(0, |i| i + 1);
+    if input.get(start) == Some(&b'$') {
+        UnletCmdContext {
+            is_env: true,
+            offset: start + 1,
+        }
+    } else {
+        UnletCmdContext {
+            is_env: false,
+            offset: start,
+        }
+    }
+}
+
+/// Returns the byte offset immediately after a `:global`/`:vglobal` delimited pattern.
+pub(crate) fn find_cmd_after_global_offset(input: &[u8]) -> Option<usize> {
+    let &delimiter = input.first()?;
+    let mut index = 1;
+    while index < input.len() && input[index] != delimiter {
+        if input[index] == b'\\' && index + 1 < input.len() {
+            index += 1;
+        }
+        index += 1;
+    }
+    (index < input.len()).then_some(index + 1)
+}
+
+safe_export!(reovim_set_context_in_lang_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
+    match parse_lang_cmd_context(bytes(argument)) {
+        LangCmdContext::Language => {
+            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(12);
+            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument;
+        }
+        LangCmdContext::Locales(offset) => {
             *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(13);
-            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = skipwhite(end);
-        } else { *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(9); }
+            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(offset);
+        }
+        LangCmdContext::Nothing => {
+            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(9);
+        }
     }
     ptr::null()
 });
 safe_export!(reovim_set_context_in_unlet_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
-    let mut text = argument;
-    for (index,&value) in bytes(argument).iter().enumerate() {
-        if value == b' ' { text = argument.add(index+1); }
-    }
-    *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(15);
-    if *text == b'$' {
-        *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(16);
-        text = text.add(1);
-    }
-    *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = text;
+    let parsed = parse_unlet_cmd_context(bytes(argument));
+    *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(if parsed.is_env { 16 } else { 15 });
+    *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(parsed.offset);
     ptr::null()
 });
 safe_export!(reovim_set_context_in_scriptnames_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
@@ -341,14 +430,7 @@ safe_export!(reovim_set_context_in_scriptnames_cmd, (xp:*mut c_void,argument:*co
     ptr::null()
 });
 safe_export!(reovim_find_cmd_after_global_cmd, (argument:*const u8) -> *const u8, {
-    let mut argument=argument;
-    let delimiter = *argument;
-    if delimiter != 0 { argument = argument.add(1); }
-    while *argument != 0 && *argument != delimiter {
-        if *argument == b'\\' && *argument.add(1) != 0 { argument = argument.add(1); }
-        argument = argument.add(1);
-    }
-    if *argument != 0 { argument.add(1) } else { ptr::null() }
+    find_cmd_after_global_offset(bytes(argument)).map_or(ptr::null(), |offset| argument.add(offset))
 });
 safe_export!(reovim_find_cmd_after_isearch_cmd, (xp:*mut c_void,argument:*const u8) -> *const u8, {
     let mut argument=argument;
@@ -859,26 +941,73 @@ fn option_hidden(index: i32) -> bool {
                 == ptr::addr_of_mut!((*default).data).cast()
     }
 }
+/// Finds the start offset of the last option token in `:set` arguments.
+/// Returns `Err(input.len())` when the line ends with an unescaped space.
+pub(crate) fn find_set_cmd_token_start(input: &[u8]) -> Result<usize, usize> {
+    if input.is_empty() {
+        return Err(0);
+    }
+    let last = input.len() - 1;
+    if input[last] == b' ' && (last == 0 || input[last - 1] != b'\\') {
+        return Err(input.len());
+    }
+    let mut pos = last;
+    while pos > 0 {
+        if input[pos] == b' ' {
+            let mut before = pos;
+            while before > 0 && input[before - 1] == b'\\' {
+                before -= 1;
+            }
+            if (pos - before) & 1 == 0 {
+                return Ok(pos + 1);
+            }
+        }
+        pos -= 1;
+    }
+    Ok(0)
+}
+
+/// Finds the offset after the last unescaped separator (`' '`, `','`, `':'`) inside an option value.
+pub(crate) fn find_set_value_tail_offset(
+    pattern: &[u8],
+    allow_space: bool,
+    allow_comma: bool,
+    allow_colon: bool,
+) -> usize {
+    let mut pos = pattern.len();
+    while pos > 1 {
+        pos -= 1;
+        let ch = pattern[pos];
+        if matches!(ch, b' ' | b',') || (ch == b':' && allow_colon) {
+            let mut before = pos;
+            while before > 0 && pattern[before - 1] == b'\\' {
+                before -= 1;
+            }
+            let slashes = pos - before;
+            if (ch == b' ' && allow_space && slashes < 3)
+                || (ch == b',' && allow_comma && slashes < 2)
+                || (ch == b':' && allow_colon)
+            {
+                return pos + 1;
+            }
+        }
+    }
+    0
+}
+
 safe_export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_flags:i32) -> (), {
     let mut argument=argument;
     let state = &*crate::options::retired::reovim_option_completion_state();
     *state.flags = option_flags;
     *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(22);
-    if *argument == 0 { *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = argument; return; }
     let end = argument.add(bytes(argument).len());
-    let mut text = end.sub(1);
-    if *text == b' ' && (text == argument || *text.sub(1) != b'\\') {
-        *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = text.add(1);
-        return;
-    }
-    while text > argument {
-        let mut before = text;
-        if matches!(*text,b' ' | b',') {
-            while before > argument && *before.sub(1) == b'\\' { before = before.sub(1); }
+    let mut text = match find_set_cmd_token_start(bytes(argument)) {
+        Err(offset) => {
+            *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = argument.add(offset);
+            return;
         }
-        if *text == b' ' && text.offset_from(before) & 1 == 0 { text = text.add(1); break; }
-        text = text.sub(1);
-    }
+        Ok(offset) => argument.add(offset),
+    };
     if has_prefix(text, b"no") {
         *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = context(23);
         *field::<i32>(xp,crate::options::EXPAND_PREFIX) = 1;
@@ -962,20 +1091,15 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,opt
         if flags & (1<<10) != 0 { *field::<i32>(xp,crate::options::EXPAND_BACKSLASH) |= 4; }
     }
     if flags & (1 | (1<<10) | (1<<25)) != 0 {
-        text = end.sub(1);
-        while text > load::<*mut u8>(xp,crate::options::EXPAND_PATTERN) {
-            if matches!(*text,b' ' | b',') || (*text == b':' && flags & (1<<25) != 0) {
-                let mut before = text;
-                while before > load::<*mut u8>(xp,crate::options::EXPAND_PATTERN) && *before.sub(1) == b'\\' { before = before.sub(1); }
-                let slashes = text.offset_from(before);
-                if (*text == b' ' && load::<i32>(xp,crate::options::EXPAND_BACKSLASH) & 2 != 0 && slashes < 3)
-                    || (*text == b',' && flags & (1<<10) != 0 && slashes < 2)
-                    || (*text == b':' && flags & (1<<25) != 0) {
-                    *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = text.add(1);
-                    break;
-                }
-            }
-            text = text.sub(1);
+        let pattern_ptr = load::<*mut u8>(xp,crate::options::EXPAND_PATTERN);
+        let tail_offset = find_set_value_tail_offset(
+            bytes(pattern_ptr),
+            load::<i32>(xp,crate::options::EXPAND_BACKSLASH) & 2 != 0,
+            flags & (1<<10) != 0,
+            flags & (1<<25) != 0,
+        );
+        if tail_offset != 0 {
+            *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = pattern_ptr.add(tail_offset);
         }
     }
     if flags & (1<<13) != 0 { *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = end; }
@@ -1411,22 +1535,17 @@ safe_export!(reovim_ExpandOne, (xp:*mut c_void,pattern:*mut u8,original:*mut u8,
     }
     if mode == 6 && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) > 0 && !*crate::value::window::host::buffer_interrupt() {
         let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) as usize;
-        let files = load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES);
-        let prefix = match load::<i32>(xp,crate::options::EXPAND_PREFIX) { 1 => b"no".as_slice(),2 => b"inv".as_slice(),_ => b"".as_slice() };
-        let mut size = prefix.len()*(count-1)+1;
-        for index in 0..count { size += bytes(*files.add(index)).len()+1; }
-        result = crate::options::retired::xmalloc(size);
-        let mut offset = 0;
-        *result = 0;
-        for index in 0..count {
-            if index > 0 { ptr::copy_nonoverlapping(prefix.as_ptr(),result.add(offset),prefix.len()); offset += prefix.len(); }
-            let text = *files.add(index);
-            let length = bytes(text).len();
-            ptr::copy_nonoverlapping(text,result.add(offset),length);
-            offset += length;
-            if index+1 < count { *result.add(offset) = if options & 4 != 0 { b'\n' } else { b' ' }; offset += 1; }
-            *result.add(offset) = 0;
-        }
+        let files = core::slice::from_raw_parts(load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES), count);
+        let prefix = match load::<i32>(xp,crate::options::EXPAND_PREFIX) {
+            1 => b"no".as_slice(),
+            2 => b"inv".as_slice(),
+            _ => b"".as_slice(),
+        };
+        let slices: Vec<&[u8]> = files.iter().map(|&p| bytes(p)).collect();
+        let separator = if options & 4 != 0 { b'\n' } else { b' ' };
+        let joined = join_matches_with_prefix(&slices, prefix, separator);
+        result = crate::options::retired::xmalloc(joined.len());
+        ptr::copy_nonoverlapping(joined.as_ptr(), result, joined.len());
     }
     if matches!(mode,2 | 6) { reovim_ExpandCleanup(xp); }
     if !original_saved { crate::allocation::xfree(original.cast()); }
@@ -1616,59 +1735,115 @@ safe_export!(reovim_wildmenu_cleanup, (line:*mut c_void) -> (), {
     *crate::options::host::key_typed().cast_mut() = typed;
     if command_load::<i32>(line,13) != 0 { *crate::value::window::host::redrawing_disabled() = disabled; }
 });
-safe_export!(reovim_addstar, (filename:*mut u8,length:usize,current:i32) -> *mut u8, {
-    let mut length=length;
-    let source = core::slice::from_raw_parts(filename,length);
-    if ![4,19,5,6,20].iter().any(|&index| current == context(index)) {
-        let literals = core::slice::from_raw_parts(crate::options::host::star_literal_contexts(),crate::options::STAR_LITERAL_COUNT);
-        if literals.contains(&current) || ((current == context(21) || current == context(35)) && *filename == b'/') {
-            let copy = crate::options::retired::xmalloc(length+1);
-            ptr::copy_nonoverlapping(filename,copy,length);
-            *copy.add(length) = 0;
-            return copy;
+/// Joins completion matches with `separator` and per-entry `prefix` into a NUL-terminated buffer.
+pub(crate) fn join_matches_with_prefix(items: &[&[u8]], prefix: &[u8], separator: u8) -> Vec<u8> {
+    let sep_count = items.len().saturating_sub(1);
+    let total = items.iter().map(|s| s.len()).sum::<usize>() + (prefix.len() + 1) * sep_count + 1;
+    let mut out = Vec::with_capacity(total);
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(separator);
+            out.extend_from_slice(prefix);
         }
-        let custom = current == context(32) || current == context(33);
-        let buffer = current == context(18);
-        let capacity = length+2+source.iter().filter(|&&value| matches!(value,b'*' | b'~') || (buffer && value == b'.') || (custom && value == b'\\')).count();
-        let result = crate::options::retired::xmalloc(capacity);
-        *result = b'^';
-        let mut offset = 1;
-        let mut index = 0;
-        while index < length {
-            if !custom && source[index] == b'\\' { index += 1; if index == length { break; } }
-            match source[index] {
-                b'*' => { *result.add(offset) = b'.'; offset += 1; },
-                b'~' => { *result.add(offset) = b'\\'; offset += 1; },
-                b'?' => { *result.add(offset) = b'.'; offset += 1; index += 1; continue; },
-                b'.' if buffer => { *result.add(offset) = b'\\'; offset += 1; },
-                b'\\' if custom => { *result.add(offset) = b'\\'; offset += 1; },
-                _ => {},
-            }
-            *result.add(offset) = source[index];
-            offset += 1;
-            index += 1;
-        }
-        *result.add(offset) = 0;
-        result
-    } else {
-        let result = crate::options::retired::xmalloc(length+4);
-        ptr::copy_nonoverlapping(filename,result,length);
-        *result.add(length) = 0;
-        let tail = crate::paths::retired::entry_path_tail(result);
-        let mut star = length > 0 && *result.add(length-1) == b'*';
-        let mut index = length as isize-2;
-        while index >= 0 {
-            if *result.offset(index) != b'\\' { break; }
-            star = !star;
-            index -= 1;
-        }
-        if (*result != b'~' || tail != result) && !star && !bytes(tail).contains(&b'$') && !bytes(result).contains(&b'`') {
-            *result.add(length) = b'*';
-            length += 1;
-        } else if length > 0 && *result.add(length-1) == b'$' { length -= 1; }
-        *result.add(length) = 0;
-        result
+        out.extend_from_slice(item);
     }
+    out.push(0);
+    out
+}
+
+/// Converts a non-file completion pattern into an anchored NUL-terminated regex pattern.
+pub(crate) fn build_regex_star_pattern(
+    source: &[u8],
+    buffer_ctx: bool,
+    custom_ctx: bool,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(source.len() + 2);
+    out.push(b'^');
+    let mut index = 0;
+    while index < source.len() {
+        if !custom_ctx && source[index] == b'\\' {
+            index += 1;
+            if index == source.len() {
+                break;
+            }
+        }
+        match source[index] {
+            b'*' => out.push(b'.'),
+            b'~' => out.push(b'\\'),
+            b'?' => {
+                out.push(b'.');
+                index += 1;
+                continue;
+            }
+            b'.' if buffer_ctx => out.push(b'\\'),
+            b'\\' if custom_ctx => out.push(b'\\'),
+            _ => {}
+        }
+        out.push(source[index]);
+        index += 1;
+    }
+    out.push(0);
+    out
+}
+
+/// Appends `*` (or trims trailing `$`) on a file completion pattern based on path tail and escapes.
+pub(crate) fn finalize_file_star_pattern(source: &[u8], tail_offset: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(source.len() + 2);
+    out.extend_from_slice(source);
+    let tail = &out[tail_offset.min(out.len())..];
+    let mut star = out.last() == Some(&b'*');
+    for &byte in out.iter().rev().skip(1) {
+        if byte != b'\\' {
+            break;
+        }
+        star = !star;
+    }
+    let tilde_only_head = out.first() == Some(&b'~') && tail_offset == 0;
+    if !tilde_only_head && !star && !tail.contains(&b'$') && !out.contains(&b'`') {
+        out.push(b'*');
+    } else if out.last() == Some(&b'$') {
+        out.pop();
+    }
+    out.push(0);
+    out
+}
+
+safe_export!(reovim_addstar, (filename:*mut u8,length:usize,current:i32) -> *mut u8, {
+    let source = if length == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(filename, length)
+    };
+    let built = if ![4, 19, 5, 6, 20].iter().any(|&index| current == context(index)) {
+        let literals = core::slice::from_raw_parts(
+            crate::options::host::star_literal_contexts(),
+            crate::options::STAR_LITERAL_COUNT,
+        );
+        if literals.contains(&current)
+            || ((current == context(21) || current == context(35)) && source.first() == Some(&b'/'))
+        {
+            let mut copy = Vec::with_capacity(length + 1);
+            copy.extend_from_slice(source);
+            copy.push(0);
+            copy
+        } else {
+            build_regex_star_pattern(
+                source,
+                current == context(18),
+                current == context(32) || current == context(33),
+            )
+        }
+    } else {
+        let mut tmp = Vec::with_capacity(length + 1);
+        tmp.extend_from_slice(source);
+        tmp.push(0);
+        let tail = crate::paths::retired::entry_path_tail(tmp.as_ptr());
+        let tail_offset = tail.offset_from(tmp.as_ptr()) as usize;
+        finalize_file_star_pattern(source, tail_offset)
+    };
+    let result = crate::options::retired::xmalloc(built.len());
+    ptr::copy_nonoverlapping(built.as_ptr(), result, built.len());
+    result
 });
 safe_export!(reovim_set_context_for_wildcard_arg, (command:*mut c_void,argument:*const u8,filter:bool,xp:*mut c_void,completion:*mut i32) -> (), {
     let mut quoted = false;
@@ -1753,52 +1928,59 @@ safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:*mut c_void) 
     result
 });
 safe_export!(reovim_ExpandUserDefined, (pattern:*const u8,xp:*mut c_void,expression:*mut crate::regex::Match,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
-
     let fuzzy = reovim_cmdline_fuzzy_complete(pattern);
     *matches = ptr::null_mut();
     *count = 0;
     let returned = reovim_call_user_expand_func(crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr,xp).cast::<u8>();
     if returned.is_null() { return 0; }
     let has_pattern = *load::<*mut u8>(xp,crate::options::EXPAND_PATTERN) != 0;
-    let mut start = returned;
+    let raw = bytes(returned);
+    let mut scratch: Vec<u8> = Vec::new();
     if fuzzy {
         let mut items: Vec<FuzzyString> = Vec::new();
-        while *start != 0 {
-            let mut end = start;
-            while *end != 0 && *end != b'\n' { end = end.add(1); }
-            let keep = *end;
-            *end = 0;
-            let score = if has_pattern { crate::options::host::fuzzy_string_match(start,pattern) } else { 0 };
-            let matched = !has_pattern || score != i32::MIN;
-            *end = keep;
-            if matched {
-                let length = end.offset_from(start) as usize;
-                let text = crate::options::retired::xmalloc(length+1);
-                ptr::copy_nonoverlapping(start,text,length);
-                *text.add(length) = 0;
-                items.push(FuzzyString{index: items.len() as i32, text, score});
+        if !raw.is_empty() {
+            for entry in raw.strip_suffix(b"\n").unwrap_or(raw).split(|&b| b == b'\n') {
+                scratch.clear();
+                scratch.extend_from_slice(entry);
+                scratch.push(0);
+                let score = if has_pattern {
+                    crate::options::host::fuzzy_string_match(scratch.as_mut_ptr(), pattern)
+                } else {
+                    0
+                };
+                if !has_pattern || score != i32::MIN {
+                    let text = crate::options::retired::xmalloc(scratch.len());
+                    ptr::copy_nonoverlapping(scratch.as_ptr(), text, scratch.len());
+                    items.push(FuzzyString {
+                        index: items.len() as i32,
+                        text,
+                        score,
+                    });
+                }
             }
-            start = if *end == 0 { end } else { end.add(1) };
         }
         crate::allocation::xfree(returned.cast());
         export_fuzzy_matches(&mut items, matches, count, false);
     } else {
         let mut items: Vec<*mut u8> = Vec::new();
-        while *start != 0 {
-            let mut end = start;
-            while *end != 0 && *end != b'\n' { end = end.add(1); }
-            let keep = *end;
-            *end = 0;
-            let matched = !has_pattern || crate::regex::reovim_vim_regexec_string(expression,start,0,false);
-            *end = keep;
-            if matched {
-                let length = end.offset_from(start) as usize;
-                let text = crate::options::retired::xmalloc(length+1);
-                ptr::copy_nonoverlapping(start,text,length);
-                *text.add(length) = 0;
-                items.push(text);
+        if !raw.is_empty() {
+            for entry in raw.strip_suffix(b"\n").unwrap_or(raw).split(|&b| b == b'\n') {
+                scratch.clear();
+                scratch.extend_from_slice(entry);
+                scratch.push(0);
+                let matched = !has_pattern
+                    || crate::regex::reovim_vim_regexec_string(
+                        expression,
+                        scratch.as_mut_ptr(),
+                        0,
+                        false,
+                    );
+                if matched {
+                    let text = crate::options::retired::xmalloc(scratch.len());
+                    ptr::copy_nonoverlapping(scratch.as_ptr(), text, scratch.len());
+                    items.push(text);
+                }
             }
-            start = if *end == 0 { end } else { end.add(1) };
         }
         crate::allocation::xfree(returned.cast());
         export_matches_from_slice(&items, matches, count);
@@ -1835,15 +2017,20 @@ safe_export!(reovim_ExpandUserLua, (xp:*mut c_void,count:*mut i32,matches:*mut *
     1
 });
 fn cached_name(names: crate::decoration::ApiObject, index: i32) -> *mut u8 {
-    // SAFETY: `names` is an owned `ApiObject` array; `index < size` keeps pointer in bounds.
+    if names.kind != 5 || index < 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: `names` is an owned `ApiObject` array (`kind == 5`) with `size` initialized items.
     unsafe {
-        if names.kind == 5 && index < names.data.array.size as i32 {
-            let value = names.data.array.items.offset(index as isize);
-            if (*value).kind == 4 {
-                return (*value).data.string.data;
-            }
-        }
-        ptr::null_mut()
+        let items = if names.data.array.items.is_null() || names.data.array.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(names.data.array.items, names.data.array.size)
+        };
+        items
+            .get(index as usize)
+            .filter(|value| value.kind == 4)
+            .map_or(ptr::null_mut(), |value| value.data.string.data)
     }
 }
 safe_export!(reovim_get_healthcheck_names, (_xp:*mut c_void,index:i32) -> *mut u8, {
@@ -1942,28 +2129,41 @@ safe_export!(reovim_set_context_in_match_cmd, (xp:*mut c_void,argument:*const u8
     }
     crate::options::host::completion_next_command(argument)
 });
+/// Unescapes wildmenu backslashes in place inside `buf`, returning the updated byte length.
+pub(crate) fn unescape_wild_backslashes_in_place(buf: &mut [u8], backslash: i32) -> usize {
+    let mut len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let mut index = 0;
+    while index < len {
+        if buf[index] == b'\\' {
+            let rest = &buf[index..len];
+            let remove = if backslash & 2 != 0 && rest.starts_with(b"\\\\\\ ") {
+                3
+            } else if backslash & 1 != 0 && rest.starts_with(b"\\ ") {
+                1
+            } else if backslash & 4 != 0 && rest.starts_with(b"\\\\,") {
+                2
+            } else {
+                0
+            };
+            if remove != 0 {
+                let end = (len + 1).min(buf.len());
+                buf.copy_within(index + remove..end, index);
+                len -= remove;
+            }
+        }
+        index += 1;
+    }
+    len
+}
+
 safe_export!(reovim_expand_files_and_dirs, (xp:*mut c_void,pattern:*mut u8,matches:*mut *mut *mut u8,count:*mut i32,flags:i32,options:i32) -> i32, {
     let mut pattern=pattern; let mut flags=flags;
     let backslash = load::<i32>(xp,crate::options::EXPAND_BACKSLASH);
     let owned = backslash != 0;
     if owned {
         pattern = copy_text(pattern);
-        let mut length = bytes(pattern).len();
-        let mut index = 0;
-        while index < length {
-            if *pattern.add(index) == b'\\' {
-                let rest = core::slice::from_raw_parts(pattern.add(index),length-index);
-                let remove = if backslash & 2 != 0 && rest.starts_with(b"\\\\\\ ") { 3 }
-                    else if backslash & 1 != 0 && rest.starts_with(b"\\ ") { 1 }
-                    else if backslash & 4 != 0 && rest.starts_with(b"\\\\,") { 2 }
-                    else { 0 };
-                if remove != 0 {
-                    ptr::copy(pattern.add(index+remove),pattern.add(index),length-index-remove+1);
-                    length -= remove;
-                }
-            }
-            index += 1;
-        }
+        let len = bytes(pattern).len();
+        unescape_wild_backslashes_in_place(core::slice::from_raw_parts_mut(pattern, len + 1), backslash);
     }
     let current = load::<i32>(xp,crate::options::EXPAND_CONTEXT);
     let result = if current == crate::options::COMPLETION_FIND_CONTEXT { crate::options::retired::expand_findfunc(pattern,matches,count) }
@@ -2456,36 +2656,80 @@ safe_internal!(reovim_redrawcmdprompt, () -> (), {
         if command_load::<i32>(line,5) != 0 { *command_field::<i32>(line,6) -= 1; }
     } else { for _ in 0..command_load::<i32>(line,6) { crate::options::host::message_character(b' ' as i32); } }
 });
-safe_internal!(reovim_ccheck_abbr, (character:i32) -> i32, {
-    if *crate::options::host::cmdline_paste_mode() != 0 || reovim_base::editor_globals::no_abbr() { return 0; }
-    let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
-    let text = command_load::<*mut u8>(line,0);
-    let length = command_load::<i32>(line,2);
-    let mut start = 0;
-    while start < length && matches!(*text.add(start as usize),b' ' | b'\t') { start += 1; }
-    if length-start > 5 && *text.add(start as usize) == b'\'' && *text.add(start as usize+2) == b',' && *text.add(start as usize+3) == b'\'' { start += 5; }
-    else { start = 0; }
-    i32::from(crate::options::host::cmdline_check_abbreviation(character,text,command_load(line,3),start))
-});
-safe_internal!(reovim_check_opt_wim, () -> i32, {
-    let text = bytes(*crate::options::host::cmdline_wildmode());
-    let mut flags = [0u8;4];
+/// Computes the abbreviation start offset after optional `'a,'b` range prefix.
+pub(crate) fn abbr_check_start(line: &[u8]) -> i32 {
+    let start = skip_ascii_blanks(line, 0);
+    if line.len().saturating_sub(start) > 5
+        && line[start] == b'\''
+        && line[start + 2] == b','
+        && line[start + 3] == b'\''
+    {
+        (start + 5) as i32
+    } else {
+        0
+    }
+}
+
+/// Parses `'wildmode'` text into the 4-slot completion mode flag array.
+pub(crate) fn parse_wildmode_flags(text: &[u8], values: &[u8; 5]) -> Option<[u8; 4]> {
+    let mut flags = [0u8; 4];
     let mut slot = 0;
     let mut offset = 0;
     while offset < text.len() {
         let start = offset;
-        while offset < text.len() && text[offset].is_ascii_alphabetic() { offset += 1; }
-        if offset < text.len() && !matches!(text[offset],b',' | b':') { return 0; }
+        while offset < text.len() && text[offset].is_ascii_alphabetic() {
+            offset += 1;
+        }
+        if offset < text.len() && !matches!(text[offset], b',' | b':') {
+            return None;
+        }
         let index = match &text[start..offset] {
-            b"longest" => 0,b"full" => 1,b"list" => 2,b"lastused" => 3,b"noselect" => 4,_ => return 0,
+            b"longest" => 0,
+            b"full" => 1,
+            b"list" => 2,
+            b"lastused" => 3,
+            b"noselect" => 4,
+            _ => return None,
         };
-        flags[slot] |= *crate::options::host::cmdline_wildmode_values().add(index);
-        if offset == text.len() { break; }
-        if text[offset] == b',' { if slot == 3 { return 0; } slot += 1; }
+        flags[slot] |= values[index];
+        if offset == text.len() {
+            break;
+        }
+        if text[offset] == b',' {
+            if slot == 3 {
+                return None;
+            }
+            slot += 1;
+        }
         offset += 1;
     }
-    while slot < 3 { flags[slot+1] = flags[slot]; slot += 1; }
-    ptr::copy_nonoverlapping(flags.as_ptr(),crate::options::host::cmdline_wildmode_flags(),4);
+    while slot < 3 {
+        flags[slot + 1] = flags[slot];
+        slot += 1;
+    }
+    Some(flags)
+}
+
+safe_internal!(reovim_ccheck_abbr, (character:i32) -> i32, {
+    if *crate::options::host::cmdline_paste_mode() != 0 || reovim_base::editor_globals::no_abbr() { return 0; }
+    let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
+    let text = command_load::<*mut u8>(line,0);
+    let length = command_load::<i32>(line,2).max(0) as usize;
+    let slice = if length == 0 || text.is_null() {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text, length)
+    };
+    let start = abbr_check_start(slice);
+    i32::from(crate::options::host::cmdline_check_abbreviation(character,text,command_load(line,3),start))
+});
+safe_internal!(reovim_check_opt_wim, () -> i32, {
+    let text = bytes(*crate::options::host::cmdline_wildmode());
+    let values = core::slice::from_raw_parts(crate::options::host::cmdline_wildmode_values(), 5);
+    let Some(flags) = parse_wildmode_flags(text, &[values[0], values[1], values[2], values[3], values[4]]) else {
+        return 0;
+    };
+    ptr::copy_nonoverlapping(flags.as_ptr(), crate::options::host::cmdline_wildmode_flags(), 4);
     1
 });
 
@@ -2624,11 +2868,112 @@ safe_export!(reovim_showmatches, (xp:*mut c_void,display_menu:bool,display_list:
     -1
 });
 
+/// Returns `true` if `pattern` is empty after stripping trailing `\m`/`\M`/`\v`/`\V`/`\c`/`\C`/`\Z` modifiers
+/// or consists only of a trailing empty branch (`\|` in magic=3 or `|` in magic=4).
+pub(crate) fn is_empty_pattern_magic(pattern: &[u8], magic: i32) -> bool {
+    let mut len = pattern.len();
+    while len >= 2
+        && pattern[len - 2] == b'\\'
+        && pattern[len - 1] != 0
+        && b"mMvVcCZ".contains(&pattern[len - 1])
+    {
+        len -= 2;
+    }
+    len == 0
+        || (len > 1
+            && pattern[len - 1] == b'|'
+            && ((pattern[len - 2] == b'\\' && magic == 3)
+                || (pattern[len - 2] != b'\\' && magic == 4)))
+}
+
+/// Incsearch command category parsed for `:substitute`/`:global`/`:vimgrep`/`:sort` preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IncsearchCmdKind {
+    Substitute { magic_overruled: i32 },
+    SortOrUniq,
+    VimgrepOrGlobal { optional_delim: bool },
+}
+
+fn matches_cmd_prefix(name: &[u8], expected: &[u8], min_len: usize) -> bool {
+    if min_len > expected.len() || min_len > name.len() {
+        min_len == expected.len() + 1 && name == expected
+    } else {
+        name[..min_len] == expected[..min_len]
+    }
+}
+
+/// Parses an incsearch-capable Ex command head into `(kind, pattern_arg_offset)`.
+pub(crate) fn parse_incsearch_cmd(input: &[u8]) -> Option<(IncsearchCmdKind, usize)> {
+    if let Some(&first) = input.first()
+        && !b"sgvlu".contains(&first)
+    {
+        return None;
+    }
+    let cmd_len = input.iter().take_while(|b| b.is_ascii_alphabetic()).count();
+    if skip_ascii_blanks(input, cmd_len) >= input.len() {
+        return None;
+    }
+    if matches_cmd_prefix(input, b"substitute", cmd_len)
+        || matches_cmd_prefix(input, b"smagic", cmd_len)
+        || matches_cmd_prefix(input, b"snomagic", cmd_len.max(3))
+        || matches_cmd_prefix(input, b"vglobal", cmd_len)
+    {
+        let magic_overruled = if input.starts_with(b"sm") {
+            1
+        } else if input.starts_with(b"sn") {
+            2
+        } else {
+            0
+        };
+        Some((
+            IncsearchCmdKind::Substitute { magic_overruled },
+            skip_ascii_blanks(input, cmd_len),
+        ))
+    } else if matches_cmd_prefix(input, b"sort", cmd_len.max(3))
+        || matches_cmd_prefix(input, b"uniq", cmd_len.max(3))
+    {
+        let mut pos = cmd_len;
+        if input.get(pos) == Some(&b'!') {
+            pos = skip_ascii_blanks(input, pos + 1);
+        }
+        loop {
+            pos = skip_ascii_blanks(input, pos);
+            if !input.get(pos).is_some_and(u8::is_ascii_alphabetic) {
+                break;
+            }
+            pos += 1;
+        }
+        (pos < input.len()).then_some((IncsearchCmdKind::SortOrUniq, pos))
+    } else if matches_cmd_prefix(input, b"vimgrep", cmd_len.max(3))
+        || matches_cmd_prefix(input, b"vimgrepadd", cmd_len.max(8))
+        || matches_cmd_prefix(input, b"lvimgrep", cmd_len.max(2))
+        || matches_cmd_prefix(input, b"lvimgrepadd", cmd_len.max(9))
+        || matches_cmd_prefix(input, b"global", cmd_len)
+    {
+        let mut pos = cmd_len;
+        if input.get(pos) == Some(&b'!') {
+            pos += 1;
+            if skip_ascii_blanks(input, pos) >= input.len() {
+                return None;
+            }
+        }
+        let optional_delim = input.first() != Some(&b'g');
+        Some((
+            IncsearchCmdKind::VimgrepOrGlobal { optional_delim },
+            skip_ascii_blanks(input, pos),
+        ))
+    } else {
+        None
+    }
+}
+
 safe_internal!(reovim_empty_pattern_magic, (pattern:*mut u8,length:usize,magic:i32) -> bool, {
-    let mut length=length;
-    while length >= 2 && *pattern.add(length-2) == b'\\' && *pattern.add(length-1) != 0 && b"mMvVcCZ".contains(&*pattern.add(length-1)) { length -= 2; }
-    length == 0 || (length > 1 && *pattern.add(length-1) == b'|' &&
-        ((*pattern.add(length-2) == b'\\' && magic == 3) || (*pattern.add(length-2) != b'\\' && magic == 4)))
+    let slice = if length == 0 || pattern.is_null() {
+        &[]
+    } else {
+        core::slice::from_raw_parts(pattern, length)
+    };
+    is_empty_pattern_magic(slice, magic)
 });
 safe_internal!(reovim_empty_pattern, (pattern:*mut u8,length:usize,delimiter:i32) -> bool, {
     if length == 0 { return true; }
@@ -2651,32 +2996,22 @@ safe_internal!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::
     let mut error = ptr::null();
     crate::options::host::search_parse_modifiers(ex,&mut error,modifier_storage.as_mut_ptr().cast(),true);
     let command = crate::options::host::search_skip_range(load(ex,crate::options::COMPLETION_EX_COMMAND),ptr::null_mut());
-    if *command != 0 && !b"sgvlu".contains(&*command) { return false; }
-    let mut text = command;
-    while (*text).is_ascii_alphabetic() { text = text.add(1); }
-    if *skipwhite(text) == 0 { return false; }
-    let command_length = text.offset_from(command) as usize;
-    let name = bytes(command);
-    // strncmp also compares the terminating NUL when a minimum length is required.
-    let prefix = |expected:&[u8],count:usize| -> bool {
-        if count > expected.len() || count > name.len() { count == expected.len()+1 && name == expected }
-        else { name[..count] == expected[..count] }
+    let Some((cmd_kind, arg_offset)) = parse_incsearch_cmd(bytes(command)) else {
+        return false;
     };
     let mut optional = false;
-    if prefix(b"substitute",command_length) || prefix(b"smagic",command_length)
-        || prefix(b"snomagic",command_length.max(3)) || prefix(b"vglobal",command_length) {
-        if *command == b's' && *command.add(1) == b'm' { reovim_base::editor_globals::set_magic_overruled(1); }
-        else if *command == b's' && *command.add(1) == b'n' { reovim_base::editor_globals::set_magic_overruled(2); }
-    } else if prefix(b"sort",command_length.max(3)) || prefix(b"uniq",command_length.max(3)) {
-        if *text == b'!' { text = skipwhite(text.add(1)); }
-        loop { text = skipwhite(text); if !(*text).is_ascii_alphabetic() { break; } text = text.add(1); }
-        if *text == 0 { return false; }
-    } else if prefix(b"vimgrep",command_length.max(3)) || prefix(b"vimgrepadd",command_length.max(8))
-        || prefix(b"lvimgrep",command_length.max(2)) || prefix(b"lvimgrepadd",command_length.max(9)) || prefix(b"global",command_length) {
-        if *text == b'!' { text = text.add(1); if *skipwhite(text) == 0 { return false; } }
-        optional = *command != b'g';
-    } else { return false; }
-    text = skipwhite(text);
+    match cmd_kind {
+        IncsearchCmdKind::Substitute { magic_overruled } => {
+            if magic_overruled != 0 {
+                reovim_base::editor_globals::set_magic_overruled(magic_overruled);
+            }
+        }
+        IncsearchCmdKind::SortOrUniq => {}
+        IncsearchCmdKind::VimgrepOrGlobal { optional_delim } => {
+            optional = optional_delim;
+        }
+    }
+    let mut text = command.add(arg_offset);
     let chartab = crate::value::mbyte::retired::reovim_width_options().chartab;
     let search_delimiter = if optional && *text > 0 && *chartab.add(*text as usize) & 0x20 != 0 { b' ' as i32 }
         else { let value = *text as i32; text = text.add(1); value };
@@ -3296,17 +3631,11 @@ safe_internal!(reovim_cmdline_paste, (register:i32,literally:bool,remove_carriag
             word=previous;
         }
         let length=end.offset_from(word) as usize;
-        let same=if *crate::options::host::completion_ignore_case()!=0 { crate::options::host::cmdline_compare_insensitive(word,argument,length)==0 }
-            else {
-                let mut index=0;
-                loop {
-                    if index==length { break true; }
-                    let left = *word.add(index);let right = *argument.add(index);
-                    if left!=right { break false; }
-                    if left==0 { break true; }
-                    index+=1;
-                }
-            };
+        let same = if *crate::options::host::completion_ignore_case() != 0 {
+            crate::options::host::cmdline_compare_insensitive(word, argument, length) == 0
+        } else {
+            command_prefix_equal(bytes(word), bytes(argument), length)
+        };
         if same { text=text.add(length); }
     }
     reovim_cmdline_paste_str(text,literally);
@@ -3358,6 +3687,24 @@ safe_internal!(reovim_command_line_next_histidx, (state:*mut c_void,next_match:b
             ) { break; }
     }
 });
+/// Rewrites unescaped search history delimiters from `old_sep` to `new_sep`, escaping unescaped `new_sep`.
+pub(crate) fn rewrite_search_history_delimiters(text: &[u8], old_sep: u8, new_sep: u8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 1);
+    for (index, &character) in text.iter().enumerate() {
+        let escaped = index > 0 && text[index - 1] == b'\\';
+        if character == old_sep && !escaped {
+            out.push(new_sep);
+        } else {
+            if character == new_sep && !escaped {
+                out.push(b'\\');
+            }
+            out.push(character);
+        }
+    }
+    out.push(0);
+    out
+}
+
 safe_internal!(reovim_command_line_browse_history, (state:*mut c_void) -> i32, {
     let kind=state_load::<i32>(state,15);
     if kind== -1 || crate::options::host::cmdline_history_length()==0 || state_load::<i32>(state,2)==0 { return 1; }
@@ -3385,29 +3732,10 @@ safe_internal!(reovim_command_line_browse_history, (state:*mut c_void) -> i32, {
     let first=state_load::<i32>(state,2);
     if kind==1 && text!=old && *text.add(length as usize+1) as i32!=first {
         let separator = *text.add(length as usize+1);
-        let mut final_length=0;
-        for pass in 0..2 {
-            let mut output=0;
-            let mut index=0;
-            while *text.add(index)!=0 {
-                let character = *text.add(index);
-                let escaped=index>0 && *text.add(index-1)==b'\\';
-                let target=command_load::<*mut u8>(line,0);
-                if character==separator && !escaped {
-                    if pass>0 { *target.add(output)=first as u8; }
-                } else {
-                    if character as i32==first && !escaped {
-                        if pass>0 { *target.add(output)=b'\\'; }
-                        output+=1;
-                    }
-                    if pass>0 { *target.add(output)=character; }
-                }
-                output+=1;index+=1;
-            }
-            if pass==0 { reovim_alloc_cmdbuff(output as i32); }
-            final_length=output;
-        }
-        *command_load::<*mut u8>(line,0).add(final_length)=0;
+        let rewritten = rewrite_search_history_delimiters(bytes(text), separator, first as u8);
+        let final_length = rewritten.len() - 1;
+        reovim_alloc_cmdbuff(final_length as i32);
+        ptr::copy_nonoverlapping(rewritten.as_ptr(), command_load::<*mut u8>(line,0), rewritten.len());
         *command_field::<i32>(line,3)=final_length as i32;
         *command_field::<i32>(line,2)=final_length as i32;
     } else {
@@ -3620,12 +3948,24 @@ safe_export!(reovim_nextwild, (xp:*mut c_void,mode:i32,options:i32,escape:bool) 
             let original=command_copy_bounded(command_load::<*mut u8>(line,0).add(start as usize),length);
             let mut result=reovim_ExpandOne(xp,temporary,original,flags,mode);
             crate::allocation::xfree(temporary.cast());
-            if !result.is_null() && mode==7 {
-                let mut prefix=0;
-                let length=load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH);
-                let buffer=command_load::<*mut u8>(line,0);
-                while prefix<length && !matches!(*buffer.add(start as usize+prefix),b'*' | b'?') { prefix+=1; }
-                if bytes(result).len()<prefix { crate::allocation::xfree(result.cast());result=ptr::null_mut(); }
+            if !result.is_null() && mode == 7 {
+                let length = load::<usize>(xp, crate::options::EXPAND_PATTERN_LENGTH);
+                let buffer = if length == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(
+                        command_load::<*mut u8>(line, 0).add(start as usize),
+                        length,
+                    )
+                };
+                let prefix = buffer
+                    .iter()
+                    .position(|&b| matches!(b, b'*' | b'?'))
+                    .unwrap_or(length);
+                if bytes(result).len() < prefix {
+                    crate::allocation::xfree(result.cast());
+                    result = ptr::null_mut();
+                }
             }
             result
         };
@@ -5359,5 +5699,157 @@ mod context_parse_tests {
             Some((b"ls*\0".to_vec(), 0))
         );
         assert_eq!(build_shellcmd_dir_pattern(b"/usr/bin", b"ls*", 12), None);
+    }
+
+    #[test]
+    fn lang_unlet_and_global_context_parsers() {
+        assert_eq!(parse_lang_cmd_context(b""), LangCmdContext::Language);
+        assert_eq!(parse_lang_cmd_context(b"en_US"), LangCmdContext::Language);
+        assert_eq!(
+            parse_lang_cmd_context(b"messages  ja"),
+            LangCmdContext::Locales(10)
+        );
+        assert_eq!(parse_lang_cmd_context(b"ct\tC"), LangCmdContext::Locales(3));
+        assert_eq!(
+            parse_lang_cmd_context(b"bogus foo"),
+            LangCmdContext::Nothing
+        );
+
+        assert_eq!(
+            parse_unlet_cmd_context(b"g:foo"),
+            UnletCmdContext {
+                is_env: false,
+                offset: 0
+            }
+        );
+        assert_eq!(
+            parse_unlet_cmd_context(b"g:foo $HOME"),
+            UnletCmdContext {
+                is_env: true,
+                offset: 7
+            }
+        );
+        assert_eq!(
+            parse_unlet_cmd_context(b"a "),
+            UnletCmdContext {
+                is_env: false,
+                offset: 2
+            }
+        );
+
+        assert_eq!(find_cmd_after_global_offset(b""), None);
+        assert_eq!(find_cmd_after_global_offset(b"/foo"), None);
+        assert_eq!(find_cmd_after_global_offset(b"/foo/d"), Some(5));
+        assert_eq!(find_cmd_after_global_offset(b"/a\\/b/p"), Some(6));
+    }
+
+    #[test]
+    fn set_cmd_token_and_value_tail_helpers() {
+        assert_eq!(find_set_cmd_token_start(b""), Err(0));
+        assert_eq!(find_set_cmd_token_start(b" "), Err(1));
+        assert_eq!(find_set_cmd_token_start(b"sw "), Err(3));
+        assert_eq!(find_set_cmd_token_start(b"sw\\ "), Ok(0));
+        assert_eq!(find_set_cmd_token_start(b"sw\\\\ "), Ok(5));
+        assert_eq!(find_set_cmd_token_start(b"sw=4 ts"), Ok(5));
+
+        assert_eq!(find_set_value_tail_offset(b"", true, true, true), 0);
+        assert_eq!(find_set_value_tail_offset(b"a", true, true, true), 0);
+        assert_eq!(
+            find_set_value_tail_offset(b"foo,bar", false, true, false),
+            4
+        );
+        assert_eq!(
+            find_set_value_tail_offset(b"foo\\,bar", false, true, false),
+            5
+        );
+        assert_eq!(
+            find_set_value_tail_offset(b"foo\\\\,bar", false, true, false),
+            0
+        );
+        assert_eq!(find_set_value_tail_offset(b"a:b", false, false, true), 2);
+    }
+
+    #[test]
+    fn star_pattern_join_and_unescape_helpers() {
+        assert_eq!(
+            join_matches_with_prefix(&[b"wrap", b"number"], b"no", b' '),
+            b"wrap nonumber\0"
+        );
+        assert_eq!(
+            join_matches_with_prefix(&[b"only"], b"inv", b'\n'),
+            b"only\0"
+        );
+
+        assert_eq!(
+            build_regex_star_pattern(b"a*b?c.d~e\\f", true, false),
+            b"^a.*b.c\\.d\\~ef\0"
+        );
+        assert_eq!(
+            build_regex_star_pattern(b"a\\b.c", false, true),
+            b"^a\\\\b.c\0"
+        );
+
+        assert_eq!(finalize_file_star_pattern(b"foo", 0), b"foo*\0");
+        assert_eq!(finalize_file_star_pattern(b"foo*", 0), b"foo*\0");
+        assert_eq!(finalize_file_star_pattern(b"foo\\*", 0), b"foo\\**\0");
+        assert_eq!(finalize_file_star_pattern(b"foo\\\\*", 0), b"foo\\\\*\0");
+        assert_eq!(finalize_file_star_pattern(b"~user", 0), b"~user\0");
+        assert_eq!(finalize_file_star_pattern(b"~/dir", 2), b"~/dir*\0");
+        assert_eq!(finalize_file_star_pattern(b"foo$", 0), b"foo\0");
+
+        let mut buf = *b"a\\\\\\ b\\ c\\\\,d\0";
+        let len = unescape_wild_backslashes_in_place(&mut buf, 2 | 4);
+        assert_eq!(&buf[..len], b"a b\\ c,d");
+    }
+
+    #[test]
+    fn wildmode_abbr_empty_pattern_incsearch_and_history_helpers() {
+        assert_eq!(abbr_check_start(b"foo"), 0);
+        assert_eq!(abbr_check_start(b"  'a,'bfoo"), 7);
+
+        let vals = [1, 2, 4, 8, 16];
+        assert_eq!(
+            parse_wildmode_flags(b"longest:full,list", &vals),
+            Some([3, 4, 4, 4])
+        );
+        assert_eq!(parse_wildmode_flags(b"bad", &vals), None);
+        assert_eq!(
+            parse_wildmode_flags(b"full,full,full,full,full", &vals),
+            None
+        );
+
+        assert!(is_empty_pattern_magic(b"", 3));
+        assert!(is_empty_pattern_magic(b"\\v\\c", 3));
+        assert!(is_empty_pattern_magic(b"a\\|", 3));
+        assert!(!is_empty_pattern_magic(b"a|", 3));
+        assert!(is_empty_pattern_magic(b"a|", 4));
+
+        assert_eq!(
+            parse_incsearch_cmd(b"s /foo"),
+            Some((IncsearchCmdKind::Substitute { magic_overruled: 0 }, 2))
+        );
+        assert_eq!(
+            parse_incsearch_cmd(b"sm /foo"),
+            Some((IncsearchCmdKind::Substitute { magic_overruled: 1 }, 3))
+        );
+        assert_eq!(
+            parse_incsearch_cmd(b"sort! iu /foo"),
+            Some((IncsearchCmdKind::SortOrUniq, 9))
+        );
+        assert_eq!(
+            parse_incsearch_cmd(b"vimgrep foo"),
+            Some((
+                IncsearchCmdKind::VimgrepOrGlobal {
+                    optional_delim: true
+                },
+                8
+            ))
+        );
+        assert_eq!(parse_incsearch_cmd(b"echo foo"), None);
+
+        assert_eq!(
+            rewrite_search_history_delimiters(b"a/b\\/c?d", b'/', b'?'),
+            b"a?b\\/c\\?d\0"
+        );
     }
 }
