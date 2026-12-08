@@ -102,7 +102,7 @@ pub(super) struct CompleteRuntimeState {
     pub(super) cached_cpt_callbacks: RefCell<Vec<Callback>>,
     pub(super) curr_win: Cell<*mut c_void>,
     pub(super) curr_buf: Cell<*mut c_void>,
-    pub(super) scan_window: Cell<*mut c_void>,
+    pub(super) scan_window: Cell<Option<WindowRef>>,
     pub(super) first_match: Cell<*mut Match>,
     pub(super) curr_match: Cell<*mut Match>,
     pub(super) shown_match: Cell<*mut Match>,
@@ -171,7 +171,7 @@ impl CompleteRuntimeState {
             cached_cpt_callbacks: RefCell::new(Vec::new()),
             curr_win: Cell::new(ptr::null_mut()),
             curr_buf: Cell::new(ptr::null_mut()),
-            scan_window: Cell::new(ptr::null_mut()),
+            scan_window: Cell::new(None),
             first_match: Cell::new(ptr::null_mut()),
             curr_match: Cell::new(ptr::null_mut()),
             shown_match: Cell::new(ptr::null_mut()),
@@ -532,59 +532,15 @@ impl BuildHasher for FnvBuildHasher {
     }
 }
 
-#[derive(Clone, Copy)]
-struct MatchTextKey {
-    ptr: *const u8,
-    len: usize,
-}
-
-impl MatchTextKey {
-    #[inline]
-    fn from_bytes(bytes: &[u8]) -> Self {
-        if bytes.is_empty() {
-            return Self {
-                ptr: ptr::null(),
-                len: 0,
-            };
-        }
-        let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        Self {
-            ptr: bytes.as_ptr(),
-            len,
-        }
-    }
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        if self.ptr.is_null() || self.len == 0 {
-            &[]
-        } else {
-            // SAFETY: stored keys borrow live `Match::text.data` allocations and are
-            // cleared/rebuilt before any `Match` is freed.
-            unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
-        }
-    }
-}
-
-impl PartialEq for MatchTextKey {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.as_bytes() == other.as_bytes()
-    }
-}
-
-impl Eq for MatchTextKey {}
-
-impl Hash for MatchTextKey {
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_bytes().hash(state);
-    }
+#[inline]
+fn nul_trimmed(bytes: &[u8]) -> &[u8] {
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..len]
 }
 
 #[derive(Default)]
 struct ComplIndex {
-    by_text: HashMap<MatchTextKey, *mut Match, FnvBuildHasher>,
+    by_text: HashMap<Box<[u8]>, *mut Match, FnvBuildHasher>,
     fuzzy_tails: BTreeMap<Reverse<i32>, *mut Match>,
     fuzzy_valid: bool,
 }
@@ -624,8 +580,11 @@ fn compl_index_rebuild(first: Option<LiveMatch>) {
         let mut cur = first;
         while let Some(node) = cur {
             if !node.is_original() {
-                let key = MatchTextKey::from_bytes(node.text_bytes());
-                idx.by_text.entry(key).or_insert(node.as_ptr());
+                let key = nul_trimmed(node.text_bytes());
+                if !idx.by_text.contains_key(key) {
+                    idx.by_text
+                        .insert(key.to_vec().into_boxed_slice(), node.as_ptr());
+                }
             }
             cur = node.next();
             if cur == first {
@@ -636,16 +595,21 @@ fn compl_index_rebuild(first: Option<LiveMatch>) {
 }
 
 #[inline]
-fn compl_index_find(key: MatchTextKey) -> Option<LiveMatch> {
+fn compl_index_find(bytes: &[u8]) -> Option<LiveMatch> {
+    let key = nul_trimmed(bytes);
     COMPL_INDEX
-        .with_borrow(|idx| idx.by_text.get(&key).copied())
+        .with_borrow(|idx| idx.by_text.get(key).copied())
         .and_then(LiveMatch::from_ptr)
 }
 
 #[inline]
-fn compl_index_insert_text(key: MatchTextKey, entry: LiveMatch) {
+fn compl_index_insert_text(bytes: &[u8], entry: LiveMatch) {
+    let key = nul_trimmed(bytes);
     COMPL_INDEX.with_borrow_mut(|idx| {
-        idx.by_text.entry(key).or_insert(entry.as_ptr());
+        if !idx.by_text.contains_key(key) {
+            idx.by_text
+                .insert(key.to_vec().into_boxed_slice(), entry.as_ptr());
+        }
     });
 }
 
@@ -1758,9 +1722,17 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn preview_window_ref() -> Option<WindowRef> {
-        // SAFETY: Main-thread window runtime is live.
-        let win = unsafe { crate::value::window::reovim_win_float_find_preview() };
-        WindowRef::from_raw(win)
+        let mut cur = crate::value::window::host::lastwin_live();
+        while let Some(w) = cur {
+            if !w.is_floating() {
+                break;
+            }
+            if w.read(win::FLOAT_INFO) {
+                return Some(w.raw());
+            }
+            cur = w.prev();
+        }
+        None
     }
 
     pub(crate) struct WildMatches {
@@ -1911,26 +1883,13 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn current_line_bytes<'a>() -> &'a [u8] {
-        buffer_line_bytes(curbuf(), cursor_pos(curwin()).line)
+    pub(super) fn with_current_line<R>(f: impl FnOnce(&[u8]) -> R) -> R {
+        crate::cursor::with_buf_line(curbuf(), cursor_pos(curwin()).line, f)
     }
 
     #[inline]
-    pub(crate) fn buffer_line(buffer: BufferRef, line: i32) -> *mut u8 {
-        // SAFETY: `BufferRef` guarantees `buffer` is a live `buf_T` on the main editor thread.
-        unsafe { crate::storage::memline::reovim_ml_get_impl(buffer.as_ptr(), line, false) }
-    }
-
-    #[inline]
-    pub(super) fn buffer_line_bytes<'a>(buffer: BufferRef, line: i32) -> &'a [u8] {
-        let len = buf_line_len(buffer, line).max(0) as usize;
-        let ptr = buffer_line(buffer, line);
-        if ptr.is_null() || len == 0 {
-            &[]
-        } else {
-            // SAFETY: `reovim_ml_get_impl` returns a line buffer valid for `buf_line_len` bytes.
-            unsafe { core::slice::from_raw_parts(ptr, len) }
-        }
+    pub(super) fn with_buf_line<R>(buffer: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+        crate::cursor::with_buf_line(buffer, line, f)
     }
 
     pub(crate) use crate::value::mbyte::reovim_mb_islower as is_lower;
@@ -1978,13 +1937,8 @@ pub(crate) mod host {
         let Some(win) = window else {
             return false;
         };
-        // SAFETY: `win` is a `WindowRef` checked against the current tabpage window list.
-        unsafe {
-            crate::value::window::reovim_tabpage_win_valid(
-                *crate::value::window::host::current_tab(),
-                win.as_ptr(),
-            )
-        }
+        crate::value::window::host::curtab_live().is_some()
+            && crate::value::window::host::windows_live_iter().any(|w| w.raw() == win)
     }
 
     #[inline]
@@ -2044,32 +1998,37 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn string_width(ptr: *mut u8) -> i32 {
-        if ptr.is_null() {
-            return 0;
-        }
-        // SAFETY: `ptr` is a NUL-terminated translated string.
-        unsafe { crate::input::string_width(ptr) }
+    pub(super) fn string_width_cstr(text: &CStr) -> i32 {
+        // SAFETY: `text` is a NUL-terminated translated string.
+        unsafe { crate::input::string_width(text.as_ptr().cast_mut().cast()) }
     }
 
     #[inline]
-    pub(super) fn translate_ptr(ptr: *const u8) -> *mut u8 {
-        // SAFETY: `ptr` is a valid NUL-terminated message literal.
-        unsafe { crate::options::retired::translate(ptr.cast()).cast_mut() }
-    }
-
-    #[inline]
-    pub(super) fn translate_cstr_bytes<'a>(msg: &CStr) -> &'a [u8] {
+    pub(super) fn translate_cstr(msg: &CStr) -> &'static CStr {
         // SAFETY: `msg` is a static NUL-terminated string; `translate` returns a static NUL-terminated string.
         unsafe {
-            cstr_bytes_opt(crate::options::retired::translate(msg.as_ptr().cast())).unwrap_or(&[])
+            let ptr = crate::options::retired::translate(msg.as_ptr().cast());
+            if ptr.is_null() {
+                c""
+            } else {
+                CStr::from_ptr(ptr.cast())
+            }
         }
+    }
+
+    #[inline]
+    pub(super) fn translate_cstr_ptr(msg: &CStr) -> *mut u8 {
+        translate_cstr(msg).as_ptr().cast_mut().cast()
+    }
+
+    #[inline]
+    pub(super) fn translate_cstr_bytes(msg: &CStr) -> &'static [u8] {
+        translate_cstr(msg).to_bytes()
     }
 
     #[inline]
     pub(super) fn clock() -> u64 {
-        // SAFETY: Main-thread time service is initialized.
-        unsafe { crate::os_time::entry_os_hrtime() }
+        crate::runtime_rs::uv::os::hrtime_ns()
     }
 
     #[inline]
@@ -2182,19 +2141,15 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn dict_unref(dict: *mut Dict) {
-        if !dict.is_null() {
-            // SAFETY: `dict` is a live refcounted `Dict`.
-            unsafe { crate::value::reovim_tv_dict_unref(dict) }
+    pub(super) fn buf_cpt_callbacks_slice<'a>(buffer: BufferRef) -> &'a mut [Callback] {
+        let lb = live_ref(buffer);
+        let ptr = lb.read(buf_cpt_cbs());
+        let count = lb.read(buf_cpt_cb_count()).max(0) as usize;
+        if ptr.is_null() || count == 0 {
+            return &mut [];
         }
-    }
-
-    #[inline]
-    pub(super) fn list_unref(list: *mut List) {
-        if !list.is_null() {
-            // SAFETY: `list` is a live refcounted `List`.
-            unsafe { crate::value::reovim_tv_list_unref(list) }
-        }
+        // SAFETY: `buffer` owns `count` `Callback` entries at `b_cpt_cb` until cleared or reallocated.
+        unsafe { core::slice::from_raw_parts_mut(ptr, count) }
     }
 
     #[inline]
@@ -2470,19 +2425,8 @@ pub(crate) mod host {
         if bytes.is_empty() {
             return super::alloc_api_string(&[]);
         }
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes; `reovim_str_foldcase` allocates a NUL-terminated C string.
-        unsafe {
-            let text = crate::value::expression::text::reovim_str_foldcase(
-                bytes.as_ptr(),
-                bytes.len() as i32,
-                ptr::null_mut(),
-                0,
-            );
-            ApiString {
-                data: text,
-                size: cstr_bytes_opt(text).map_or(0, <[u8]>::len),
-            }
-        }
+        let folded = super::fold_case_bytes(bytes);
+        super::alloc_api_string(&folded)
     }
 
     #[inline]
@@ -2606,50 +2550,28 @@ pub(crate) mod host {
         unsafe { reovim_display::highlight_group::boundary::reovim_group_syn_name2attr(ptr) }
     }
 
+    pub(super) struct DictionaryReader(std::io::BufReader<std::fs::File>);
+
     #[inline]
-    pub(super) fn open_dictionary_bytes(name: &[u8]) -> *mut c_void {
+    pub(super) fn open_dictionary_bytes(name: &[u8]) -> Option<DictionaryReader> {
         if name.is_empty() {
-            return ptr::null_mut();
+            return None;
         }
-        let mut stack = [0u8; 256];
-        let heap: Vec<u8>;
-        let ptr = if name.len() < stack.len() {
-            stack[..name.len()].copy_from_slice(name);
-            stack[name.len()] = 0;
-            stack.as_ptr()
-        } else {
-            heap = [name, &[0]].concat();
-            heap.as_ptr()
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+            std::path::Path::new(std::ffi::OsStr::from_bytes(name))
         };
-        open_dictionary(ptr)
+        #[cfg(not(unix))]
+        let path = std::path::Path::new(core::str::from_utf8(name).ok()?);
+        let file = std::fs::File::open(path).ok()?;
+        Some(DictionaryReader(std::io::BufReader::new(file)))
     }
 
     #[inline]
-    pub(super) fn open_dictionary(name: *const u8) -> *mut c_void {
-        if name.is_null() {
-            return ptr::null_mut();
-        }
-        // SAFETY: `name` and `"r"` are NUL-terminated paths/mode strings.
-        unsafe { crate::filesystem::reovim_os_fopen(name, c"r".as_ptr().cast()) }
+    pub(super) fn read_dictionary_line(reader: &mut DictionaryReader, buffer: &mut [u8]) -> bool {
+        super::read_dictionary_line_from(&mut reader.0, buffer)
     }
-
-    #[inline]
-    pub(super) fn close_dictionary(file: *mut c_void) {
-        if !file.is_null() {
-            // SAFETY: `file` was returned by `open_dictionary`.
-            unsafe {
-                let _ = fclose(file.cast());
-            }
-        }
-    }
-
-    #[inline]
-    pub(super) fn read_dictionary(buffer: &mut [u8], file: *mut c_void) -> bool {
-        // SAFETY: `buffer` is writable for `buffer.len()` bytes and `file` is an open `FILE*`.
-        unsafe { read_dictionary_raw(buffer.as_mut_ptr(), buffer.len() as i32, file) }
-    }
-
-    use super::retired::host_retired::read_dictionary as read_dictionary_raw;
 
     #[inline]
     pub(super) fn find_tags(
@@ -2745,70 +2667,140 @@ pub(crate) mod host {
         }
     }
 
-    pub(super) struct FuzzyBufSearch<'a> {
-        pub(super) buffer: BufferRef,
-        pub(super) pos: &'a mut crate::value::mbyte::Position,
-        pub(super) leader: ApiString,
-        pub(super) direction: i32,
-        pub(super) start: &'a mut crate::value::mbyte::Position,
-        pub(super) length: &'a mut i32,
-        pub(super) text: &'a mut *mut u8,
-        pub(super) score: &'a mut i32,
-    }
-
     #[inline]
-    pub(super) fn fuzzy_search_buf(req: FuzzyBufSearch<'_>) -> bool {
-        let lptr = if req.leader.data.is_null() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            req.leader.data
-        };
-        // SAFETY: `buffer` is live and all out-pointers point to valid stack locals.
-        unsafe {
-            reovim_display::fuzzy::reovim_search_for_fuzzy_match(
-                req.buffer.as_ptr(),
-                req.pos,
-                lptr,
-                req.direction,
-                req.start,
-                req.length,
-                req.text,
-                req.score,
-            )
-        }
-    }
-
-    #[inline]
-    pub(super) fn fuzzy_in_line_slice(
-        line_buf: &mut [u8],
+    pub(super) fn fuzzy_in_line_match(
+        line: &[u8],
         offset: &mut usize,
-        leader: ApiString,
+        leader: &[u8],
+        score: &mut i32,
+    ) -> Option<(usize, usize)> {
+        super::fuzzy_in_line_match_with(
+            line,
+            offset,
+            leader,
+            score,
+            super::FuzzyLineScanner {
+                word_start: super::find_word_start_bytes,
+                word_end: super::find_word_end_bytes,
+                is_word: word,
+                score_word: |w: &[u8]| fuzzy_string_slice(w, leader),
+            },
+        )
+    }
+
+    #[inline]
+    pub(super) fn fuzzy_search_buf(
+        buffer: BufferRef,
+        pos: &mut crate::value::mbyte::Position,
+        leader: &[u8],
+        direction: i32,
+        start: crate::value::mbyte::Position,
+        length: &mut i32,
         score: &mut i32,
     ) -> bool {
-        if *offset >= line_buf.len() {
+        if leader.is_empty() {
             return false;
         }
-        let base = line_buf.as_mut_ptr();
-        let mut ptr = line_buf[*offset..].as_mut_ptr();
-        let lptr = if leader.data.is_null() {
-            c"".as_ptr().cast_mut().cast()
+        let mut current = *pos;
+        let mut looped = false;
+        let whole = super::compl_state(|s| s.mode.get()) == 3;
+        let line_count = buf_line_count(buffer);
+        let end = if buffer == curbuf() {
+            start
         } else {
-            leader.data
+            crate::value::mbyte::Position {
+                line: line_count,
+                col: 0,
+                extra: 0,
+            }
         };
-        let mut length = 0;
-        // SAFETY: `ptr` and `lptr` are NUL-terminated strings within live buffers.
-        let matched = unsafe {
-            reovim_display::fuzzy::reovim_fuzzy_match_str_in_line(
-                &mut ptr,
-                lptr,
-                &mut length,
-                ptr::null_mut(),
-                score,
-            )
-        };
-        // SAFETY: `reovim_fuzzy_match_str_in_line` advances `ptr` within the same `line_buf` slice.
-        *offset = unsafe { ptr.offset_from(base) }.max(0) as usize;
-        matched
+        if whole && start.line != pos.line {
+            current.line += direction;
+        }
+        let wrap_scan = ComplGlobals::read().wrap_scan != 0;
+        loop {
+            if looped
+                && (if whole {
+                    current.line == end.line
+                } else {
+                    super::pos_eq(current, end)
+                })
+            {
+                break;
+            }
+            if current.line >= 1 && current.line <= line_count {
+                enum LineOutcome {
+                    Found,
+                    Break,
+                    Continue,
+                }
+                let outcome = with_buf_line(buffer, current.line, |line| {
+                    if !whole {
+                        let col = current.col.max(0) as usize;
+                        let Some(tail) = line.get(col..) else {
+                            return LineOutcome::Continue;
+                        };
+                        if tail.is_empty() {
+                            return LineOutcome::Continue;
+                        }
+                        let mut offset = 0usize;
+                        if let Some((word_start, word_len)) =
+                            fuzzy_in_line_match(tail, &mut offset, leader, score)
+                        {
+                            let word = &tail[word_start..word_start + word_len];
+                            super::NEXT_WORD_SCRATCH.with_borrow_mut(|scratch| {
+                                scratch.clear();
+                                scratch.extend_from_slice(word);
+                            });
+                            current.col += (word_start + word_len) as i32;
+                            *pos = current;
+                            *length = word_len as i32;
+                            return LineOutcome::Found;
+                        }
+                        if looped && current.line == end.line {
+                            return LineOutcome::Break;
+                        }
+                    } else if !line.is_empty() && fuzzy_string_slice(line, leader) != i32::MIN {
+                        super::NEXT_WORD_SCRATCH.with_borrow_mut(|scratch| {
+                            scratch.clear();
+                            scratch.extend_from_slice(line);
+                        });
+                        *pos = current;
+                        *length = line.len() as i32;
+                        return LineOutcome::Found;
+                    }
+                    LineOutcome::Continue
+                });
+                match outcome {
+                    LineOutcome::Found => return true,
+                    LineOutcome::Break => break,
+                    LineOutcome::Continue => {}
+                }
+            }
+            if direction == 1 {
+                current.line += 1;
+                if current.line > line_count {
+                    if wrap_scan {
+                        current.line = 1;
+                        looped = true;
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                current.line -= 1;
+                if current.line < 1 {
+                    if wrap_scan {
+                        current.line = line_count;
+                        looped = true;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            current.col = 0;
+        }
+        false
     }
 
     #[inline]
@@ -2920,7 +2912,7 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn submode_message_translated(mode: usize) -> *mut u8 {
         match CTRL_X_MSGS.get(mode).copied().flatten() {
-            Some(msg) => translate_ptr(msg.as_ptr().cast()),
+            Some(msg) => translate_cstr_ptr(msg),
             None => ptr::null_mut(),
         }
     }
@@ -3017,7 +3009,125 @@ impl Drop for VEventGuard {
     }
 }
 
-use crate::ffi::libc_ext::fclose;
+/// Safe Rust single-pass UTF-8 case-folding helper (`fold_case_api`).
+fn fold_case_bytes(source: &[u8]) -> Vec<u8> {
+    let input = nul_trimmed(source);
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0usize;
+    let mut enc = [0u8; 7];
+    while i < input.len() {
+        let rest = &input[i..];
+        let (old_raw, c) = crate::utf8::decode_with_length_slice(rest);
+        let old = old_raw.max(1).min(rest.len());
+        let cluster = advance_cluster(rest).max(old).min(rest.len());
+        let lower = crate::value::mbyte::reovim_mb_tolower(c);
+        if (c < 128 || old > 1) && c != lower {
+            let new = crate::unicode::char2bytes_slice(lower, &mut enc);
+            out.extend_from_slice(&enc[..new]);
+            out.extend_from_slice(&rest[old..cluster]);
+        } else {
+            out.extend_from_slice(&rest[..cluster]);
+        }
+        i += cluster;
+    }
+    out
+}
+
+/// Safe Rust bounded line reader matching C `vim_fgets` (caps stored bytes at `line_buf.len() - 1`
+/// and discards the rest of an overlong line up to `\n` or EOF).
+fn read_dictionary_line_from<R: std::io::BufRead>(reader: &mut R, line_buf: &mut [u8]) -> bool {
+    if line_buf.is_empty() {
+        return false;
+    }
+    let max_bytes = line_buf.len() - 1;
+    let mut written = 0usize;
+    let mut saw_newline = false;
+    loop {
+        let avail = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                line_buf[written] = 0;
+                return false;
+            }
+        };
+        if avail.is_empty() {
+            break;
+        }
+        let nl = avail.iter().position(|&b| b == b'\n');
+        let chunk_len = nl.map_or(avail.len(), |pos| pos + 1);
+        if written < max_bytes {
+            let take = chunk_len.min(max_bytes - written);
+            line_buf[written..written + take].copy_from_slice(&avail[..take]);
+            written += take;
+        }
+        reader.consume(chunk_len);
+        if nl.is_some() {
+            saw_newline = true;
+            break;
+        }
+    }
+    if written == 0 && !saw_newline {
+        return false;
+    }
+    line_buf[written] = 0;
+    true
+}
+
+struct FuzzyLineScanner<Ws, We, Iw, Sw> {
+    word_start: Ws,
+    word_end: We,
+    is_word: Iw,
+    score_word: Sw,
+}
+
+/// Safe Rust word-by-word fuzzy line scanner matching `reovim_fuzzy_match_str_in_line`.
+fn fuzzy_in_line_match_with<Ws, We, Iw, Sw>(
+    line: &[u8],
+    offset: &mut usize,
+    leader: &[u8],
+    score: &mut i32,
+    mut scanner: FuzzyLineScanner<Ws, We, Iw, Sw>,
+) -> Option<(usize, usize)>
+where
+    Ws: FnMut(&[u8]) -> usize,
+    We: FnMut(&[u8]) -> usize,
+    Iw: FnMut(i32) -> bool,
+    Sw: FnMut(&[u8]) -> i32,
+{
+    let end = trim_trailing_crlf_len(line);
+    if leader.is_empty() || *offset >= end {
+        *offset = end;
+        return None;
+    }
+    let mut cursor = *offset;
+    while cursor < end {
+        let start = cursor + (scanner.word_start)(&line[cursor..end]);
+        if start >= end {
+            break;
+        }
+        let word_len = (scanner.word_end)(&line[start..end]);
+        let stop = start + word_len;
+        let word_score = (scanner.score_word)(&line[start..stop]);
+        *score = word_score;
+        if word_score != i32::MIN {
+            *offset = start;
+            return Some((start, word_len));
+        }
+        cursor = stop;
+        while cursor < end {
+            let rem = &line[cursor..end];
+            let (_, ch) = crate::utf8::decode_with_length_slice(rem);
+            if (scanner.is_word)(ch) {
+                break;
+            }
+            cursor += advance_cluster(rem).max(1).min(rem.len());
+        }
+    }
+    *offset = end;
+    None
+}
+
 macro_rules! export_c {
     (@emit [$($uns:tt)*] $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
@@ -3306,14 +3416,15 @@ fn prepend_startcol_text(source: &[u8], start: i32) -> ApiString {
     let col = compl_state(|s| s.column.get());
     let prefix_len = (col - start).max(0) as usize;
     let start_idx = start.max(0) as usize;
-    let line = host::current_line_bytes();
-    let prefix = line
-        .get(start_idx..start_idx.saturating_add(prefix_len).min(line.len()))
-        .unwrap_or(&[]);
-    let mut out = Vec::with_capacity(prefix.len() + source.len());
-    out.extend_from_slice(prefix);
-    out.extend_from_slice(source);
-    alloc_api_string(&out)
+    host::with_current_line(|line| {
+        let prefix = line
+            .get(start_idx..start_idx.saturating_add(prefix_len).min(line.len()))
+            .unwrap_or(&[]);
+        let mut out = Vec::with_capacity(prefix.len() + source.len());
+        out.extend_from_slice(prefix);
+        out.extend_from_slice(source);
+        alloc_api_string(&out)
+    })
 }
 
 fn find_word_end_bytes(bytes: &[u8]) -> usize {
@@ -3674,10 +3785,11 @@ pub unsafe fn reovim_clear_cpt_callbacks(callbacks: *mut *mut Callback, count: i
 }
 
 fn clear_buffer_cpt_callbacks(lb: &mut LiveBufferMut<'_>) {
-    let mut ptr = lb.read(host::buf_cpt_cbs());
-    let count = lb.read(host::buf_cpt_cb_count());
-    // SAFETY: `lb` owns `b_cpt_cb` (`count` `Callback` entries) allocated via `xcalloc`.
-    unsafe { reovim_clear_cpt_callbacks(&mut ptr, count) };
+    let ptr = lb.read(host::buf_cpt_cbs());
+    for cb in host::buf_cpt_callbacks_slice(lb.raw()) {
+        host::clear_callback(cb);
+    }
+    host::xfree(ptr.cast());
     lb.write(host::buf_cpt_cbs(), ptr::null_mut());
     lb.write(host::buf_cpt_cb_count(), 0);
 }
@@ -3698,14 +3810,18 @@ fn copy_cpt_callbacks(buf_ref: BufferRef, source: &[Callback]) {
     }
 }
 
-fn copy_global_to_buflocal_cb(global: *mut Callback, local: *mut Callback) {
-    // SAFETY: Both `global` and `local` point to live `Callback` slots on the main editor thread.
-    unsafe {
-        host::clear_callback(local);
-        if (*global).kind != 0 {
-            host::copy_cb(&mut *local, &*global);
-        }
+fn copy_global_to_buflocal_cb(buffer: BufferRef, index: usize) {
+    let global = compl_state(|s| match index {
+        0 => s.cfu_cb.read(),
+        1 => s.ofu_cb.read(),
+        _ => s.tsrfu_cb.read(),
+    });
+    let mut local = host::live_ref(buffer).read(host::buf_func_cb(index));
+    host::clear_callback(&mut local);
+    if global.kind != 0 {
+        host::copy_cb(&mut local, &global);
     }
+    host::live_ref_mut(buffer).write(host::buf_func_cb(index), local);
 }
 
 /// # Safety
@@ -3714,7 +3830,7 @@ pub unsafe fn reovim_set_buflocal_cfu_callback(buffer: *mut c_void) {
     let Some(buf_ref) = BufferRef::from_raw(buffer) else {
         return;
     };
-    copy_global_to_buflocal_cb(host::global_callbacks()[0], local_callback(buf_ref, 0));
+    copy_global_to_buflocal_cb(buf_ref, 0);
 }
 
 /// # Safety
@@ -3723,7 +3839,7 @@ pub unsafe fn reovim_set_buflocal_ofu_callback(buffer: *mut c_void) {
     let Some(buf_ref) = BufferRef::from_raw(buffer) else {
         return;
     };
-    copy_global_to_buflocal_cb(host::global_callbacks()[1], local_callback(buf_ref, 1));
+    copy_global_to_buflocal_cb(buf_ref, 1);
 }
 
 /// # Safety
@@ -3759,10 +3875,7 @@ unsafe fn set_option_callback(args: *mut crate::options::OptionSet, index: usize
     } else {
         let res = host::set_callback_func(&name_nul, host::global_callbacks()[index]);
         if res == 1 && flags & 1 == 0 {
-            copy_global_to_buflocal_cb(
-                host::global_callbacks()[index],
-                local_callback(buffer, index),
-            );
+            copy_global_to_buflocal_cb(buffer, index);
         }
         res
     };
@@ -4355,8 +4468,7 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     if first_match().is_none() {
         compl_index_clear();
         match_arena_clear();
-    } else if !allow_duplicate && let Some(entry) = compl_index_find(MatchTextKey::from_bytes(text))
-    {
+    } else if !allow_duplicate && let Some(entry) = compl_index_find(text) {
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
             && !fuzzy()
             && score > 0
@@ -4411,7 +4523,7 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     });
     LAST_FUZZY_SCORE.with_borrow_mut(|last| *last = None);
     if flags & 1 == 0 {
-        compl_index_insert_text(MatchTextKey::from_bytes(entry.text_bytes()), entry);
+        compl_index_insert_text(entry.text_bytes(), entry);
     }
     if let Some(first) = first_match() {
         if fuzzy() && score != i32::MIN && compl_state(|s| s.get_longest.get()) {
@@ -4783,21 +4895,10 @@ fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> *mut Callback {
     let cur = curbuf();
     match classify_cpt_callback_kind(bytes) {
         CptCallbackKind::Omni => local_callback(cur, 1),
-        CptCallbackKind::BufferCallback => {
-            let callbacks = host::live_ref(cur).read(host::buf_cpt_cbs());
-            if callbacks.is_null() {
-                return ptr::null_mut();
-            }
-            // SAFETY: `callbacks` has one `Callback` slot per `'complete'` source `index`.
-            unsafe {
-                let callback = callbacks.add(index as usize);
-                if (*callback).kind != 0 {
-                    callback
-                } else {
-                    ptr::null_mut()
-                }
-            }
-        }
+        CptCallbackKind::BufferCallback => host::buf_cpt_callbacks_slice(cur)
+            .get_mut(index.max(0) as usize)
+            .filter(|cb| cb.kind != 0)
+            .map_or(ptr::null_mut(), ptr::from_mut),
         CptCallbackKind::CompleteFunc => local_callback(cur, 0),
         CptCallbackKind::None => ptr::null_mut(),
     }
@@ -4935,8 +5036,9 @@ pub fn reovim_ins_compl_addleader(character: i32) {
     host::clear_leader_api();
     let start_col = compl_state(|s| s.column.get()).max(0) as usize;
     let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-    let line = host::current_line_bytes();
-    let new_leader = alloc_api_string(line.get(start_col..cur_col.min(line.len())).unwrap_or(&[]));
+    let new_leader = host::with_current_line(|line| {
+        alloc_api_string(line.get(start_col..cur_col.min(line.len())).unwrap_or(&[]))
+    });
     host::set_leader_api(new_leader);
     ins_compl_new_leader();
 }
@@ -5036,18 +5138,19 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
     let cur_buf = curbuf();
     let cur_win = curwin();
     if flag == b'w' as i32 {
-        let scan_win = WindowRef::from_raw(compl_state(|s| s.scan_window.get()));
+        let scan_win = compl_state(|s| s.scan_window.get());
         if buffer == cur_buf.as_ptr() || !host::window_valid(scan_win) {
-            compl_state(|s| s.scan_window.set(cur_win.as_ptr()));
+            compl_state(|s| s.scan_window.set(Some(cur_win)));
         }
         let g = host::ComplGlobals::read();
         loop {
             let cur_scan = compl_state(|s| s.scan_window.get());
-            let next_raw = WindowRef::from_raw(cur_scan)
+            let next_win = cur_scan
                 .and_then(|w| host::live_ref(w).next())
-                .map_or(g.first_window, |w| w.as_ptr());
-            compl_state(|s| s.scan_window.set(next_raw));
-            let Some(next_win) = WindowRef::from_raw(next_raw) else {
+                .map(|w| w.raw())
+                .or_else(|| WindowRef::from_raw(g.first_window));
+            compl_state(|s| s.scan_window.set(next_win));
+            let Some(next_win) = next_win else {
                 break;
             };
             let lw = host::live_ref(next_win);
@@ -5163,11 +5266,13 @@ fn get_spell_compl_info(start: i32, column: i32) -> i32 {
     }
     let col = compl_state(|s| s.column.get()).max(0) as usize;
     let len = compl_state(|s| s.length.get()).max(0) as usize;
-    let line = host::current_line_bytes();
-    set_compl_pattern(alloc_api_string(
-        line.get(col..col.saturating_add(len).min(line.len()))
-            .unwrap_or(&[]),
-    ));
+    let pat = host::with_current_line(|line| {
+        alloc_api_string(
+            line.get(col..col.saturating_add(len).min(line.len()))
+                .unwrap_or(&[]),
+        )
+    });
+    set_compl_pattern(pat);
     1
 }
 
@@ -5193,13 +5298,15 @@ fn set_compl_globals(start: i32, column: i32, source_completion: bool) {
             start
         };
         let length = column - clamped;
-        let line = host::current_line_bytes();
         let s_idx = clamped.max(0) as usize;
         let len_u = length.max(0) as usize;
-        set_compl_pattern(alloc_api_string(
-            line.get(s_idx..s_idx.saturating_add(len_u).min(line.len()))
-                .unwrap_or(&[]),
-        ));
+        let pat = host::with_current_line(|line| {
+            alloc_api_string(
+                line.get(s_idx..s_idx.saturating_add(len_u).min(line.len()))
+                    .unwrap_or(&[]),
+            )
+        });
+        set_compl_pattern(pat);
         compl_state(|s| {
             s.column.set(clamped);
             s.length.set(length);
@@ -5691,11 +5798,12 @@ fn compl_line_matches(expected: &[u8]) -> bool {
     if start < 0 || cur_col < start || (cur_col - start) as usize != expected.len() {
         return false;
     }
-    let line = host::current_line_bytes();
-    if (cur_col as usize) > line.len() {
-        return false;
-    }
-    line.get(start as usize..cur_col as usize) == Some(expected)
+    host::with_current_line(|line| {
+        if (cur_col as usize) > line.len() {
+            return false;
+        }
+        line.get(start as usize..cur_col as usize) == Some(expected)
+    })
 }
 
 fn cpt_only_builtin_word_sources() -> bool {
@@ -5717,11 +5825,12 @@ fn compl_line_matches_at_word_end(expected: &[u8]) -> bool {
         return false;
     }
     let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-    let line = host::current_line_bytes();
-    if cur_col >= line.len() {
-        return true;
-    }
-    !host::option_value_is_word(&line[cur_col..])
+    host::with_current_line(|line| {
+        if cur_col >= line.len() {
+            return true;
+        }
+        !host::option_value_is_word(&line[cur_col..])
+    })
 }
 
 pub fn reovim_ins_compl_refresh_always() -> bool {
@@ -5933,17 +6042,18 @@ fn find_common_prefix_bytes(current_buffer_only: bool) -> Option<&'static [u8]> 
     if len > leader.size {
         if len == first_length {
             let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-            let line = host::current_line_bytes();
-            let rest = line.get(cur_col..).unwrap_or(&[]);
-            if !rest.is_empty() && !matches!(rest[0], b' ' | b'\t') {
-                let text_length = find_word_end_bytes(rest);
-                if text_length > 0 && text_length < len - leader.size {
-                    let tail_first = &fb[len - text_length..len];
-                    if prefix_eq_n(tail_first, rest, text_length) {
-                        len -= text_length;
+            host::with_current_line(|line| {
+                let rest = line.get(cur_col..).unwrap_or(&[]);
+                if !rest.is_empty() && !matches!(rest[0], b' ' | b'\t') {
+                    let text_length = find_word_end_bytes(rest);
+                    if text_length > 0 && text_length < len - leader.size {
+                        let tail_first = &fb[len - text_length..len];
+                        if prefix_eq_n(tail_first, rest, text_length) {
+                            len -= text_length;
+                        }
                     }
                 }
-            }
+            });
         }
         return Some(&fb[..len]);
     }
@@ -5980,10 +6090,9 @@ fn ins_compl_delete(new_leader: bool) {
     let compl_line = compl_state(|s| s.completion_line.get());
     if cursor_pos(curwin()).line > compl_line {
         let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-        let line_bytes = host::current_line_bytes();
-        if cur_col < line_bytes.len() {
-            remaining = Some(line_bytes[cur_col..].to_vec());
-        }
+        remaining = host::with_current_line(|line_bytes| {
+            (cur_col < line_bytes.len()).then(|| line_bytes[cur_col..].to_vec())
+        });
         while cursor_pos(curwin()).line > compl_line {
             let line = cursor_pos(curwin()).line;
             if host::ml_delete_current(line, 0) == 0 {
@@ -6080,9 +6189,10 @@ pub fn reovim_ins_compl_bs() -> i32 {
     if preinsert_effect() {
         ins_compl_delete(false);
     }
-    let line = host::current_line_bytes();
-    let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-    let offset = previous_character(line, cur_col.min(line.len()));
+    let offset = host::with_current_line(|line| {
+        let cur_col = cursor_pos(curwin()).col.max(0) as usize;
+        previous_character(line, cur_col.min(line.len()))
+    });
     let start_col = compl_state(|s| s.column.get());
     let relative = offset as i32 - start_col;
     let mode = compl_state(|s| s.mode.get());
@@ -6097,11 +6207,12 @@ pub fn reovim_ins_compl_bs() -> i32 {
     if cursor_pos(curwin()).col <= start_col + compl_len || reovim_ins_compl_need_restart() {
         ins_compl_restart();
     }
-    let line = host::current_line_bytes();
+    let new_leader = host::with_current_line(|line| {
+        let s_idx = start_col.max(0) as usize;
+        alloc_api_string(line.get(s_idx..offset.min(line.len())).unwrap_or(&[]))
+    });
     host::clear_leader_api();
-    let s_idx = start_col.max(0) as usize;
-    let leader_slice = line.get(s_idx..offset.min(line.len())).unwrap_or(&[]);
-    host::set_leader_api(alloc_api_string(leader_slice));
+    host::set_leader_api(new_leader);
     if compl_state(|s| s.autocomplete.get())
         && !reovim_ins_compl_has_preinsert()
         && let Some(first) = first_match()
@@ -6266,17 +6377,18 @@ fn get_complete_info(what: *mut List, mut dict: DictMut<'_>) {
     if result == 1 && flags & 64 != 0 {
         let cur_col = cursor_pos(curwin()).col.max(0) as usize;
         let end_col = compl_state(|s| s.insertion_end.get()).max(0) as usize;
-        let line = host::current_line_bytes();
-        let preinserted = if end_col > cur_col && cur_col <= line.len() {
-            &line[cur_col..end_col.min(line.len())]
-        } else {
-            &[]
-        };
-        result = host::dict_set(
-            dict.as_ptr(),
-            c"preinserted_text",
-            host::DictField::Bytes(preinserted),
-        );
+        result = host::with_current_line(|line| {
+            let preinserted = if end_col > cur_col && cur_col <= line.len() {
+                &line[cur_col..end_col.min(line.len())]
+            } else {
+                &[]
+            };
+            host::dict_set(
+                dict.as_ptr(),
+                c"preinserted_text",
+                host::DictField::Bytes(preinserted),
+            )
+        });
     }
     if result == 1 && flags & (4 | 8 | 32 | 16) != 0 {
         let mut selected = -1;
@@ -6372,20 +6484,24 @@ fn set_completion(start: i32, list: *mut List) {
     });
     let s_idx = start.max(0) as usize;
     let len_u = compl_state(|s| s.length.get()).max(0) as usize;
-    let line = host::current_line_bytes();
-    let orig_slice = line
-        .get(s_idx..s_idx.saturating_add(len_u).min(line.len()))
-        .unwrap_or(&[]);
-    host::set_original_api(alloc_api_string(orig_slice));
+    let (orig_api, add_rc) = host::with_current_line(|line| {
+        let orig_slice = line
+            .get(s_idx..s_idx.saturating_add(len_u).min(line.len()))
+            .unwrap_or(&[]);
+        let orig_api = alloc_api_string(orig_slice);
+        let match_flags = 1
+            | 32
+            | if host::ComplGlobals::read().ignore_case {
+                16
+            } else {
+                0
+            };
+        let rc = ins_compl_add(ComplAdd::new(orig_slice, match_flags));
+        (orig_api, rc)
+    });
+    host::set_original_api(orig_api);
     tail::reovim_save_orig_extmarks();
-    let match_flags = 1
-        | 32
-        | if host::ComplGlobals::read().ignore_case {
-            16
-        } else {
-            0
-        };
-    if ins_compl_add(ComplAdd::new(orig_slice, match_flags)) != 1 {
+    if add_rc != 1 {
         return;
     }
     compl_state(|s| s.mode.set(16));
@@ -6524,16 +6640,18 @@ fn ins_compl_files(
         if g.interrupted || compl_state(|s| s.completion_interrupted.get()) {
             break;
         }
-        let file = host::open_dictionary_bytes(filename);
+        let Some(mut file) = host::open_dictionary_bytes(filename) else {
+            if flags != 2 && !host::suppress_scan() && !compl_state(|s| s.autocomplete.get()) {
+                host::scan_message(filename);
+            }
+            continue;
+        };
         if flags != 2 && !host::suppress_scan() && !compl_state(|s| s.autocomplete.get()) {
             host::scan_message(filename);
         }
-        if file.is_null() {
-            continue;
-        }
         while !host::ComplGlobals::read().interrupted
             && !compl_state(|s| s.completion_interrupted.get())
-            && !host::read_dictionary(line_buf, file)
+            && host::read_dictionary_line(&mut file, line_buf)
         {
             let ic = host::ComplGlobals::read().ignore_case;
             let nul_pos = line_buf
@@ -6542,41 +6660,40 @@ fn ins_compl_files(
                 .unwrap_or(line_buf.len());
             let mut offset = 0usize;
             if fuzzy() && !leader_api.data.is_null() && leader_api.size > 0 {
-                let end = trim_trailing_crlf_len(&line_buf[..nul_pos]);
-                let buf_end = nul_pos.min(line_buf.len().saturating_sub(1));
+                let line = &line_buf[..nul_pos];
+                let end = trim_trailing_crlf_len(line);
+                let leader_bytes = api_bytes(leader_api);
                 while offset < end {
                     let mut score = 0;
-                    if host::fuzzy_in_line_slice(
-                        &mut line_buf[..=buf_end],
-                        &mut offset,
-                        leader_api,
-                        &mut score,
-                    ) {
-                        let tail = &line_buf[offset..nul_pos];
-                        let len = if matches!(mode, 3 | 16) {
-                            trim_trailing_crlf_len(tail)
-                        } else {
-                            find_word_end_bytes(tail)
-                        };
-                        let added = ins_compl_add_infercase_bytes(
-                            &tail[..len],
-                            ic,
-                            Some(filename),
-                            *direction,
-                            false,
-                            score,
-                        );
-                        if added == 0 {
-                            break;
-                        }
-                        offset += len.max(1);
-                        if compl_state(|s| s.get_longest.get())
-                            && mode == 0
-                            && let Some(second) = first_match().and_then(LiveMatch::next)
-                            && score == second.get().score
-                        {
-                            compl_state(|s| s.add_best_count(1));
-                        }
+                    let Some((word_start, word_len)) =
+                        host::fuzzy_in_line_match(line, &mut offset, leader_bytes, &mut score)
+                    else {
+                        break;
+                    };
+                    let tail = &line[word_start..];
+                    let len = if matches!(mode, 3 | 16) {
+                        trim_trailing_crlf_len(tail)
+                    } else {
+                        word_len
+                    };
+                    let added = ins_compl_add_infercase_bytes(
+                        &tail[..len],
+                        ic,
+                        Some(filename),
+                        *direction,
+                        false,
+                        score,
+                    );
+                    if added == 0 {
+                        break;
+                    }
+                    offset += len.max(1);
+                    if compl_state(|s| s.get_longest.get())
+                        && mode == 0
+                        && let Some(second) = first_match().and_then(LiveMatch::next)
+                        && score == second.get().score
+                    {
+                        compl_state(|s| s.add_best_count(1));
                     }
                 }
             } else if let Some(expr) = expression.as_mut()
@@ -6628,7 +6745,6 @@ fn ins_compl_files(
             super::os::reovim_line_breakcheck();
             reovim_ins_compl_check_keys(50, false);
         }
-        host::close_dictionary(file);
     }
 }
 
@@ -6912,8 +7028,6 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
             list = l;
         } else if let Some(d) = value_dict_ptr(vref) {
             dictionary = d;
-        } else {
-            host::clear_tv(&mut result);
         }
     }
     drop(_lock_guard);
@@ -6929,8 +7043,7 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
         ins_compl_add_dict(dictionary);
     }
     host::set_global_i32(host::GlobalI32::InputMode, original_mode);
-    host::dict_unref(dictionary);
-    host::list_unref(list);
+    host::clear_tv(&mut result);
 }
 
 fn get_cpt_func_completion_matches(callback: *mut Callback) {
@@ -7357,8 +7470,8 @@ fn truncate_filename_start(
 }
 
 fn ins_compl_show_filename() {
-    let lead = host::translate_ptr(c"match in file".as_ptr().cast());
-    let space = reovim_base::editor_globals::sc_col() - host::string_width(lead) - 2;
+    let lead = host::translate_cstr(c"match in file");
+    let space = reovim_base::editor_globals::sc_col() - host::string_width_cstr(lead) - 2;
     if space <= 0 {
         return;
     }
@@ -7374,8 +7487,7 @@ fn ins_compl_show_filename() {
     );
     if !compl_state(|s| s.autocomplete.get()) {
         let _guard = MsgHistOffGuard::enter();
-        let lead_bytes = host::translate_cstr_bytes(c"match in file");
-        host::show_filename_message(lead_bytes, start > 0, &filename[start..]);
+        host::show_filename_message(lead.to_bytes(), start > 0, &filename[start..]);
         drop(_guard);
         reovim_base::editor_globals::set_redraw_cmdline(false);
     }
@@ -7660,22 +7772,31 @@ fn get_userdefined_compl_info(
 }
 
 fn compl_get_info(start: i32, column: i32) -> (i32, bool) {
-    let line = host::current_line_bytes();
     let mode = compl_state(|s| s.mode.get());
     let thesaurus = mode == 266
         && (!local_function_bytes(curbuf(), 2).is_empty()
             || host::ComplGlobals::read().global_tsrfu_nonempty);
     if matches!(mode, 0 | 19) || (mode & 256 != 0 && !thesaurus) {
-        if get_normal_compl_info(line, start, column) != 1 {
+        let ok = host::with_current_line(|line| get_normal_compl_info(line, start, column) == 1);
+        if !ok {
             return (0, false);
         }
         (1, true)
     } else if matches!(mode, 3 | 16) {
-        (get_wholeline_compl_info(line, column), false)
+        (
+            host::with_current_line(|line| get_wholeline_compl_info(line, column)),
+            false,
+        )
     } else if mode == 4 {
-        (get_filename_compl_info(line, start, column), false)
+        (
+            host::with_current_line(|line| get_filename_compl_info(line, start, column)),
+            false,
+        )
     } else if mode == 11 {
-        (get_cmdline_compl_info(line, column), false)
+        (
+            host::with_current_line(|line| get_cmdline_compl_info(line, column)),
+            false,
+        )
     } else if matches!(mode, 12 | 13) || thesaurus {
         if get_userdefined_compl_info(column, ptr::null_mut(), None) != 1 {
             return (0, false);
@@ -7702,10 +7823,7 @@ fn set_ctrl_x_mode(character: i32) -> bool {
             } else {
                 c" (replace) Scroll (^E/^Y)"
             };
-            host::set_global_ptr(
-                host::GlobalPtr::Submode,
-                host::translate_ptr(message.as_ptr().cast()),
-            );
+            host::set_global_ptr(host::GlobalPtr::Submode, host::translate_cstr_ptr(message));
             host::set_global_ptr(host::GlobalPtr::PreviousSubmode, ptr::null_mut());
             reovim_base::editor_globals::set_redraw_mode(true);
         }
@@ -7802,7 +7920,7 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
         }
         if column > 0 {
             let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-            if host::current_line_bytes().get(cur_col).is_some() {
+            if host::with_current_line(|line| line.get(cur_col).is_some()) {
                 crate::cursor::reovim_inc_cursor();
             }
         }
@@ -7966,12 +8084,11 @@ fn ins_compl_start() -> i32 {
         s.pending.set(0);
         s.completion_line.set(cur.line);
     });
-    let line = host::current_line_bytes();
     let mode = compl_state(|s| s.mode.get());
     if compl_state(|s| s.continuation.get()) & 6 == 6
         && compl_state(|s| s.continuation_mode.get()) == mode
     {
-        ins_compl_continue_search(line);
+        host::with_current_line(ins_compl_continue_search);
     } else {
         compl_state(|s| s.continuation.set(s.continuation.get() & 32));
     }
@@ -8003,7 +8120,7 @@ fn ins_compl_start() -> i32 {
         if !host::suppress_menu() {
             host::set_global_ptr(
                 host::GlobalPtr::PreviousSubmode,
-                host::translate_ptr(c" Adding".as_ptr().cast()),
+                host::translate_cstr_ptr(c" Adding"),
             );
         }
         if matches!(mode, 3 | 16) {
@@ -8046,20 +8163,24 @@ fn ins_compl_start() -> i32 {
     ins_compl_fix_redo_buf_for_leader(None);
     host::clear_original_api();
     clear_extmarks();
-    let line_now = host::current_line_bytes();
     let col = compl_state(|s| s.column.get()).max(0) as usize;
     let size = compl_state(|s| s.length.get()).max(0) as usize;
-    let orig_slice = line_now
-        .get(col..col.saturating_add(size).min(line_now.len()))
-        .unwrap_or(&[]);
-    host::set_original_api(alloc_api_string(orig_slice));
+    let (orig_api, add_rc) = host::with_current_line(|line_now| {
+        let orig_slice = line_now
+            .get(col..col.saturating_add(size).min(line_now.len()))
+            .unwrap_or(&[]);
+        let orig_api = alloc_api_string(orig_slice);
+        let add_flags = 1 | if host::ComplGlobals::read().ignore_case {
+            16
+        } else {
+            0
+        };
+        let rc = ins_compl_add(ComplAdd::new(orig_slice, add_flags));
+        (orig_api, rc)
+    });
+    host::set_original_api(orig_api);
     tail::reovim_save_orig_extmarks();
-    let add_flags = 1 | if host::ComplGlobals::read().ignore_case {
-        16
-    } else {
-        0
-    };
-    if ins_compl_add(ComplAdd::new(orig_slice, add_flags)) != 1 {
+    if add_rc != 1 {
         compl_state(|s| clear_cell_api_string(&s.pattern));
         host::clear_original_api();
         clear_extmarks();
@@ -8069,7 +8190,7 @@ fn ins_compl_start() -> i32 {
     if !host::suppress_menu() && !compl_state(|s| s.autocomplete.get()) {
         host::set_global_ptr(
             host::GlobalPtr::ExtraSubmode,
-            host::translate_ptr(c"-- Searching...".as_ptr().cast()),
+            host::translate_cstr_ptr(c"-- Searching..."),
         );
         reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);
         host::show_mode();
@@ -8083,11 +8204,14 @@ fn ins_compl_start() -> i32 {
 fn ins_compl_show_statusmsg() {
     if first_match().is_some_and(|f| f.next() == Some(f)) {
         let message = if compl_state(|s| s.continuation.get() & 1 != 0 && s.length.get() > 1) {
-            host::status_errors()[0]
+            c"Hit end of paragraph"
         } else {
-            host::status_errors()[1]
+            c"Pattern not found"
         };
-        host::set_global_ptr(host::GlobalPtr::ExtraSubmode, host::translate_ptr(message));
+        host::set_global_ptr(
+            host::GlobalPtr::ExtraSubmode,
+            host::translate_cstr_ptr(message),
+        );
         reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[0]);
     }
     if host::ComplGlobals::read().extra_submode.is_null()
@@ -8096,19 +8220,19 @@ fn ins_compl_show_statusmsg() {
         if curr.is_original() {
             host::set_global_ptr(
                 host::GlobalPtr::ExtraSubmode,
-                host::translate_ptr(c"Back at original".as_ptr().cast()),
+                host::translate_cstr_ptr(c"Back at original"),
             );
             reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[1]);
         } else if compl_state(|s| s.continuation.get()) & 8 != 0 {
             host::set_global_ptr(
                 host::GlobalPtr::ExtraSubmode,
-                host::translate_ptr(c"Word from other line".as_ptr().cast()),
+                host::translate_cstr_ptr(c"Word from other line"),
             );
             reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);
         } else if curr.next() == curr.previous() {
             host::set_global_ptr(
                 host::GlobalPtr::ExtraSubmode,
-                host::translate_ptr(c"The only match".as_ptr().cast()),
+                host::translate_cstr_ptr(c"The only match"),
             );
             reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);
             curr.update(|m| m.number = 1);
@@ -8332,16 +8456,21 @@ fn get_register_completion() {
             prefix_eq_n(candidate, orig_bytes, orig_bytes.len())
         }
     };
+    struct CopiedRegister(*mut super::register::YankRegister);
+    impl Drop for CopiedRegister {
+        fn drop(&mut self) {
+            host::free_register(self.0);
+            host::xfree(self.0.cast());
+        }
+    }
     for index in 0..39 {
         let name = super::register::name(index) as i32;
         if !super::register::reovim_valid_yank_reg(name, false) || name == 95 {
             continue;
         }
-        let register = super::register::reovim_copy_register(name);
-        let lines = host::register_lines(register);
+        let register = CopiedRegister(super::register::reovim_copy_register(name));
+        let lines = host::register_lines(register.0);
         if lines.is_empty() {
-            host::free_register(register);
-            host::xfree(register.cast());
             continue;
         }
         for line_api in lines {
@@ -8386,8 +8515,6 @@ fn get_register_completion() {
                 }
             }
         }
-        host::free_register(register);
-        host::xfree(register.cast());
     }
 }
 
@@ -8424,19 +8551,12 @@ fn build_continued_word_into(
     true
 }
 
-enum WordOrLine<'a> {
-    Borrowed(&'a [u8]),
-    Scratch,
-}
-
-fn ins_compl_get_next_word_or_line<'a>(
+fn with_next_word_or_line<R>(
     buffer: BufferRef,
     position: crate::value::mbyte::Position,
-    continued: &mut bool,
-) -> Option<WordOrLine<'a>> {
+    f: impl FnOnce(&[u8], bool) -> R,
+) -> Option<R> {
     let col = position.col.max(0) as usize;
-    let line_bytes = host::buffer_line_bytes(buffer, position.line);
-    let tail = line_bytes.get(col..).unwrap_or(&[]);
     let line_count = buf_line_count(buffer);
     let mode = compl_state(|s| s.mode.get());
     let cont = compl_state(|s| s.continuation.get());
@@ -8446,52 +8566,75 @@ fn ins_compl_get_next_word_or_line<'a>(
             if position.line >= line_count {
                 return None;
             }
-            let next_line = host::buffer_line_bytes(buffer, position.line + 1);
-            let skip = if !g.paste_mode {
-                leading_indent_len(next_line)
-            } else {
-                0
-            };
-            return Some(WordOrLine::Borrowed(&next_line[skip..]));
+            return Some(host::with_buf_line(
+                buffer,
+                position.line + 1,
+                |next_line| {
+                    let skip = if !g.paste_mode {
+                        leading_indent_len(next_line)
+                    } else {
+                        0
+                    };
+                    f(&next_line[skip..], false)
+                },
+            ));
         }
-        return Some(WordOrLine::Borrowed(tail));
+        return Some(host::with_buf_line(buffer, position.line, |line_bytes| {
+            let tail = line_bytes.get(col..).unwrap_or(&[]);
+            f(tail, false)
+        }));
     }
     let compl_len = compl_state(|s| s.length.get()).max(0) as usize;
-    let mut end_off = 0usize;
-    if cont & 1 != 0 && compl_len <= tail.len() {
-        end_off = compl_len;
-        if host::option_value_is_word(&tail[end_off..]) {
-            return None;
-        }
-        end_off += find_word_start_bytes(&tail[end_off..]);
+    enum NextWordAction<R> {
+        Done,
+        Immediate(R),
+        ContinueFrom(Vec<u8>),
     }
-    end_off += find_word_end_bytes(&tail[end_off..]);
-    let word = &tail[..end_off];
-    if cont & 1 != 0 && word.len() == compl_len {
-        if position.line < line_count {
-            let next_line = host::buffer_line_bytes(buffer, position.line + 1);
-            let cap = host::io_capacity().max(1) as usize;
-            let did_continue = NEXT_WORD_SCRATCH.with_borrow_mut(|scratch| {
-                build_continued_word_into(
-                    scratch,
-                    word,
-                    next_line,
-                    g.join_spaces,
-                    cap,
-                    find_word_start_bytes,
-                    find_word_end_bytes,
-                )
-            });
-            *continued = did_continue;
-            let new_len = NEXT_WORD_SCRATCH.with_borrow(Vec::len);
-            if new_len == compl_len {
-                return None;
+    let mut f = Some(f);
+    let action = host::with_buf_line(buffer, position.line, |line_bytes| {
+        let tail = line_bytes.get(col..).unwrap_or(&[]);
+        let mut end_off = 0usize;
+        if cont & 1 != 0 && compl_len <= tail.len() {
+            end_off = compl_len;
+            if host::option_value_is_word(&tail[end_off..]) {
+                return NextWordAction::Done;
             }
-            return Some(WordOrLine::Scratch);
+            end_off += find_word_start_bytes(&tail[end_off..]);
         }
-        return None;
+        end_off += find_word_end_bytes(&tail[end_off..]);
+        let word = &tail[..end_off];
+        if cont & 1 != 0 && word.len() == compl_len {
+            if position.line < line_count {
+                return NextWordAction::ContinueFrom(word.to_vec());
+            }
+            return NextWordAction::Done;
+        }
+        NextWordAction::Immediate((f.take().expect("single call"))(word, false))
+    });
+    match action {
+        NextWordAction::Done => None,
+        NextWordAction::Immediate(r) => Some(r),
+        NextWordAction::ContinueFrom(first_word) => {
+            let did_continue = host::with_buf_line(buffer, position.line + 1, |next_line| {
+                let cap = host::io_capacity().max(1) as usize;
+                NEXT_WORD_SCRATCH.with_borrow_mut(|scratch| {
+                    build_continued_word_into(
+                        scratch,
+                        &first_word,
+                        next_line,
+                        g.join_spaces,
+                        cap,
+                        find_word_start_bytes,
+                        find_word_end_bytes,
+                    )
+                })
+            });
+            NEXT_WORD_SCRATCH.with_borrow(|scratch| {
+                (scratch.len() != compl_len)
+                    .then(|| (f.take().expect("single call"))(scratch, did_continue))
+            })
+        }
     }
-    Some(WordOrLine::Borrowed(word))
 }
 
 fn process_next_cpt_value(
@@ -8788,7 +8931,6 @@ fn get_next_default_completion(
             }
         }
     }
-    let mut text = ptr::null_mut();
     let mut length = 0;
     let mut score = i32::MIN;
     let mut looped = false;
@@ -8797,20 +8939,18 @@ fn get_next_default_completion(
     let mode = compl_state(|s| s.mode.get());
     let cont = compl_state(|s| s.continuation.get());
     loop {
-        let mut continued = false;
         let mut cur_pos = state.cur_pos();
         reovim_base::editor_globals::add_msg_silent(1);
         result = if fuzzy_collect {
-            i32::from(host::fuzzy_search_buf(host::FuzzyBufSearch {
-                buffer: buf_ref,
-                pos: &mut cur_pos,
-                leader: leader_api,
-                direction: dir,
-                start,
-                length: &mut length,
-                text: &mut text,
-                score: &mut score,
-            }))
+            i32::from(host::fuzzy_search_buf(
+                buf_ref,
+                &mut cur_pos,
+                leader_bytes,
+                dir,
+                *start,
+                &mut length,
+                &mut score,
+            ))
         } else if matches!(mode, 3 | 16) || cont & 16 != 0 {
             host::exact_line_search(buf_ref, &mut cur_pos, dir, compl_pattern())
         } else {
@@ -8871,60 +9011,33 @@ fn get_next_default_completion(
         let ic_now = host::ComplGlobals::read().ignore_case;
         let cur_leader = leader_text();
         let preinsert_now = reovim_ins_compl_has_preinsert();
+        let add_candidate = |bytes: &[u8], score_val: i32, is_continued: bool| -> i32 {
+            if preinsert_now && !cur_leader.data.is_null() && bytes == api_bytes(cur_leader) {
+                return 2;
+            }
+            ins_compl_add_infercase_bytes(bytes, ic_now, filename_opt, 0, is_continued, score_val)
+        };
+        if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
+            && !fuzzy()
+            && current
+        {
+            score = (cur_pos.line - cursor_pos(curwin()).line).abs();
+        }
         let added = if !fuzzy_collect {
-            let Some(wol) = ins_compl_get_next_word_or_line(buf_ref, cur_pos, &mut continued)
-            else {
+            let Some(res) = with_next_word_or_line(buf_ref, cur_pos, |bytes, is_continued| {
+                add_candidate(bytes, score, is_continued)
+            }) else {
                 continue;
             };
-            if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
-                && !fuzzy()
-                && current
-            {
-                score = (cur_pos.line - cursor_pos(curwin()).line).abs();
-            }
-            match wol {
-                WordOrLine::Borrowed(wbytes) => {
-                    if preinsert_now
-                        && !cur_leader.data.is_null()
-                        && wbytes == api_bytes(cur_leader)
-                    {
-                        continue;
-                    }
-                    ins_compl_add_infercase_bytes(wbytes, ic_now, filename_opt, 0, continued, score)
-                }
-                WordOrLine::Scratch => NEXT_WORD_SCRATCH.with_borrow(|scratch| {
-                    if preinsert_now
-                        && !cur_leader.data.is_null()
-                        && scratch.as_slice() == api_bytes(cur_leader)
-                    {
-                        return 2;
-                    }
-                    ins_compl_add_infercase_bytes(
-                        scratch,
-                        ic_now,
-                        filename_opt,
-                        0,
-                        continued,
-                        score,
-                    )
-                }),
-            }
+            res
         } else {
-            if text.is_null() {
-                continue;
-            }
-            // SAFETY: `fuzzy_search_buf` returns a live line pointer covering `length` bytes.
-            let tbytes = unsafe { core::slice::from_raw_parts(text, length.max(0) as usize) };
-            if preinsert_now && !cur_leader.data.is_null() && tbytes == api_bytes(cur_leader) {
-                continue;
-            }
-            if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
-                && !fuzzy()
-                && current
-            {
-                score = (cur_pos.line - cursor_pos(curwin()).line).abs();
-            }
-            ins_compl_add_infercase_bytes(tbytes, ic_now, filename_opt, 0, continued, score)
+            NEXT_WORD_SCRATCH.with_borrow(|scratch| {
+                if scratch.is_empty() {
+                    2
+                } else {
+                    add_candidate(scratch, score, false)
+                }
+            })
         };
         if added != 2 {
             if fuzzy_collect
@@ -10262,7 +10375,7 @@ mod arena_tests {
         assert!(state.old_match.get().is_null());
         assert!(state.curr_win.get().is_null());
         assert!(state.curr_buf.get().is_null());
-        assert!(state.scan_window.get().is_null());
+        assert!(state.scan_window.get().is_none());
         assert!(state.pattern.get().data.is_null());
         assert_eq!(state.pattern.get().size, 0);
         assert!(state.source_pattern.get().data.is_null());
@@ -10438,5 +10551,67 @@ mod arena_tests {
             |s| find_word_start_offset(s, cls, |_| 1),
             |s| find_word_end_offset(s, cls, |_| 1),
         ));
+    }
+
+    #[test]
+    fn dictionary_reader_fold_case_and_fuzzy_line_scanner_are_safe() {
+        let data = b"alpha\nvery_long_line_exceeding_buf\n\nlast";
+        let mut cursor = std::io::Cursor::new(&data[..]);
+        let mut buf = [0xAAu8; 10];
+        assert!(read_dictionary_line_from(&mut cursor, &mut buf));
+        assert_eq!(nul_trimmed(&buf), b"alpha\n");
+        assert!(read_dictionary_line_from(&mut cursor, &mut buf));
+        assert_eq!(nul_trimmed(&buf), b"very_long");
+        assert!(read_dictionary_line_from(&mut cursor, &mut buf));
+        assert_eq!(nul_trimmed(&buf), b"\n");
+        assert!(read_dictionary_line_from(&mut cursor, &mut buf));
+        assert_eq!(nul_trimmed(&buf), b"last");
+        assert!(!read_dictionary_line_from(&mut cursor, &mut buf));
+
+        assert_eq!(fold_case_bytes(b"AbC\0XYZ"), b"abc");
+        assert_eq!(fold_case_bytes(b"hello_123"), b"hello_123");
+
+        let cls = |s: &[u8]| {
+            if s.is_empty() || s[0].is_ascii_whitespace() {
+                0
+            } else if s[0].is_ascii_alphanumeric() || s[0] == b'_' {
+                2
+            } else {
+                1
+            }
+        };
+        let mut offset = 0usize;
+        let mut score = 0i32;
+        let hit = fuzzy_in_line_match_with(
+            b"foo target bar\r\n",
+            &mut offset,
+            b"tgt",
+            &mut score,
+            FuzzyLineScanner {
+                word_start: |s: &[u8]| find_word_start_offset(s, cls, |_| 1),
+                word_end: |s: &[u8]| find_word_end_offset(s, cls, |_| 1),
+                is_word: |c: i32| (c as u8).is_ascii_alphanumeric() || c as u8 == b'_',
+                score_word: |w: &[u8]| if w == b"target" { 42 } else { i32::MIN },
+            },
+        );
+        assert_eq!(hit, Some((4, 6)));
+        assert_eq!(offset, 4);
+        assert_eq!(score, 42);
+
+        offset = 10;
+        let miss = fuzzy_in_line_match_with(
+            b"foo target bar\r\n",
+            &mut offset,
+            b"tgt",
+            &mut score,
+            FuzzyLineScanner {
+                word_start: |s: &[u8]| find_word_start_offset(s, cls, |_| 1),
+                word_end: |s: &[u8]| find_word_end_offset(s, cls, |_| 1),
+                is_word: |c: i32| (c as u8).is_ascii_alphanumeric() || c as u8 == b'_',
+                score_word: |_: &[u8]| i32::MIN,
+            },
+        );
+        assert_eq!(miss, None);
+        assert_eq!(offset, 14);
     }
 }
