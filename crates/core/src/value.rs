@@ -2284,20 +2284,36 @@ kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: boo
     unsafe {
         let kind1 = (*tv1).kind; let kind2 = (*tv2).kind;
         if !(matches!(kind1, FUNC | PARTIAL) && matches!(kind2, FUNC | PARTIAL)) && kind1 != kind2 { return false; }
-        if *host::equal_count() == 0 { *host::equal_limit() = 1000; }
-        if *host::equal_count() >= *host::equal_limit() { *host::equal_limit() -= 1; return true; }
+        if host::equal_count().load(core::sync::atomic::Ordering::Relaxed) == 0 {
+            host::equal_limit().store(1000, core::sync::atomic::Ordering::Relaxed);
+        }
+        if host::equal_count().load(core::sync::atomic::Ordering::Relaxed)
+            >= host::equal_limit().load(core::sync::atomic::Ordering::Relaxed)
+        {
+            host::equal_limit().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+            return true;
+        }
         match kind1 {
             LIST | DICT => {
-                *host::equal_count() += 1;
-                let result = if kind1 == LIST { list_equal((*tv1).data.list, (*tv2).data.list, ic) }
-                else { dict_equal((*tv1).data.dict, (*tv2).data.dict, ic) };
-                *host::equal_count() -= 1; result
+                host::equal_count().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                let result = if kind1 == LIST {
+                    list_equal((*tv1).data.list, (*tv2).data.list, ic)
+                } else {
+                    dict_equal((*tv1).data.dict, (*tv2).data.dict, ic)
+                };
+                host::equal_count().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+                result
             }
             PARTIAL | FUNC => {
-                if (kind1 == PARTIAL && (*tv1).data.pointer.is_null()) || (kind2 == PARTIAL && (*tv2).data.pointer.is_null()) { return false; }
-                *host::equal_count() += 1;
+                if (kind1 == PARTIAL && (*tv1).data.pointer.is_null())
+                    || (kind2 == PARTIAL && (*tv2).data.pointer.is_null())
+                {
+                    return false;
+                }
+                host::equal_count().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 let result = host::func_equal(tv1, tv2, ic);
-                *host::equal_count() -= 1; result
+                host::equal_count().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+                result
             }
             BLOB => blob_equal((*tv1).data.blob, (*tv2).data.blob),
             NUMBER => (*tv1).data.number == (*tv2).data.number,

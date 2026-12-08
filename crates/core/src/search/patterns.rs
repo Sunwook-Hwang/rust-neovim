@@ -124,7 +124,7 @@ unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
         (*p).no_scs = reovim_base::editor_globals::no_smartcase();
         (*p).timestamp = time();
         (*p).additional = ptr::null_mut();
-        *retired::last_index() = index;
+        retired::last_index().store(index, core::sync::atomic::Ordering::Relaxed);
         if *retired::highlight_option() != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
                 self::retired::UPD_SOME_VALID,
@@ -137,8 +137,7 @@ export!(reovim_save_re_pat,save_re_pat,(index:i32,pat:*mut u8,len:usize,magic:i3
 unsafe fn save_search_patterns() {
     // SAFETY: Called on the editor main thread where search pattern slots are exclusively accessed.
     unsafe {
-        let old = *retired::save_level();
-        *retired::save_level() += 1;
+        let old = retired::save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if old != 0 {
             return;
         }
@@ -147,21 +146,29 @@ unsafe fn save_search_patterns() {
         }
         if (*retired::pattern()).is_null() {
             *retired::saved_pattern() = ptr::null_mut();
-            *retired::saved_pattern_len() = 0;
+            retired::saved_pattern_len().store(0, core::sync::atomic::Ordering::Relaxed);
         } else {
-            *retired::saved_pattern() = duplicate(*retired::pattern(), *retired::pattern_len());
-            *retired::saved_pattern_len() = *retired::pattern_len();
+            let cur_len = retired::pattern_len().load(core::sync::atomic::Ordering::Relaxed);
+            *retired::saved_pattern() = duplicate(*retired::pattern(), cur_len);
+            retired::saved_pattern_len().store(cur_len, core::sync::atomic::Ordering::Relaxed);
         }
-        *retired::saved_index() = *retired::last_index();
-        *retired::saved_highlight() = reovim_base::editor_globals::no_hlsearch();
+        retired::saved_index().store(
+            retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        retired::saved_highlight().store(
+            reovim_base::editor_globals::no_hlsearch(),
+            core::sync::atomic::Ordering::Relaxed,
+        );
     }
 }
 export!(reovim_save_search_patterns,save_search_patterns,() -> ());
 unsafe fn restore_search_patterns() {
     // SAFETY: Called on the editor main thread matching a prior `save_search_patterns` call.
     unsafe {
-        *retired::save_level() -= 1;
-        if *retired::save_level() != 0 {
+        let remaining =
+            retired::save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
+        if remaining != 0 {
             return;
         }
         for i in 0..2 {
@@ -175,33 +182,49 @@ unsafe fn restore_search_patterns() {
         state::reovim_search_set_forward();
         crate::allocation::xfree((*retired::pattern()).cast());
         *retired::pattern() = *retired::saved_pattern();
-        *retired::pattern_len() = *retired::saved_pattern_len();
-        *retired::last_index() = *retired::saved_index();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(*retired::saved_highlight());
+        retired::pattern_len().store(
+            retired::saved_pattern_len().load(core::sync::atomic::Ordering::Relaxed),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        retired::last_index().store(
+            retired::saved_index().load(core::sync::atomic::Ordering::Relaxed),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(
+            retired::saved_highlight().load(core::sync::atomic::Ordering::Relaxed),
+        );
     }
 }
 export!(reovim_restore_search_patterns,restore_search_patterns,() -> ());
 unsafe fn save_last_search_pattern() {
     // SAFETY: Called on the editor main thread where saved search pattern slots are exclusively accessed.
     unsafe {
-        *retired::last_save_level() += 1;
-        if *retired::last_save_level() != 1 {
+        let level =
+            retired::last_save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
+        if level != 1 {
             return;
         }
         copy_pattern(retired::patterns(), retired::saved_last());
-        *retired::saved_last_index() = *retired::last_index();
-        *retired::saved_last_highlight() = reovim_base::editor_globals::no_hlsearch();
+        retired::saved_last_index().store(
+            retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        retired::saved_last_highlight().store(
+            reovim_base::editor_globals::no_hlsearch(),
+            core::sync::atomic::Ordering::Relaxed,
+        );
     }
 }
 export!(reovim_save_last_search_pattern,save_last_search_pattern,() -> ());
 unsafe fn restore_last_search_pattern() {
     // SAFETY: Called on the editor main thread matching a prior `save_last_search_pattern` call.
     unsafe {
-        *retired::last_save_level() -= 1;
-        if *retired::last_save_level() > 0 {
+        let level =
+            retired::last_save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
+        if level > 0 {
             return;
         }
-        if *retired::last_save_level() != 0 {
+        if level != 0 {
             error(
                 c"restore_last_search_pattern() called more often than save_last_search_pattern()"
                     .as_ptr()
@@ -214,8 +237,13 @@ unsafe fn restore_last_search_pattern() {
         (*retired::saved_last()).pattern = ptr::null_mut();
         (*retired::saved_last()).len = 0;
         state::reovim_search_set_forward();
-        *retired::last_index() = *retired::saved_last_index();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(*retired::saved_last_highlight());
+        retired::last_index().store(
+            retired::saved_last_index().load(core::sync::atomic::Ordering::Relaxed),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(
+            retired::saved_last_highlight().load(core::sync::atomic::Ordering::Relaxed),
+        );
     }
 }
 export!(reovim_restore_last_search_pattern,restore_last_search_pattern,() -> ());
@@ -223,7 +251,7 @@ unsafe fn set_last_csearch(c: i32, s: *mut u8, len: i32) {
     // SAFETY: Caller passes `s` readable for `len` bytes on the main thread.
     unsafe {
         *retired::last_char() = c as u8;
-        *retired::char_len() = len;
+        retired::char_len().store(len, core::sync::atomic::Ordering::Relaxed);
         if len != 0 {
             ptr::copy_nonoverlapping(s, retired::char_bytes(), len as usize);
         } else {
@@ -254,9 +282,9 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
         (*p).offset.end = false;
         (*p).offset.amount = 0;
         if setlast {
-            *retired::last_index() = index;
+            retired::last_index().store(index, core::sync::atomic::Ordering::Relaxed);
         }
-        if *retired::save_level() != 0 {
+        if retired::save_level().load(core::sync::atomic::Ordering::Relaxed) != 0 {
             let saved = retired::saved_patterns().add(index as usize);
             free_pattern(saved);
             // Preserve the original source slot, including its offset and metadata.
@@ -268,10 +296,13 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
                 (*saved).pattern = duplicate((*p).pattern, (*p).len);
                 (*saved).len = (*p).len;
             }
-            *retired::saved_index() = *retired::last_index();
+            retired::saved_index().store(
+                retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
+                core::sync::atomic::Ordering::Relaxed,
+            );
         }
         if *retired::highlight_option() != 0
-            && index == *retired::last_index()
+            && index == retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
             && !reovim_base::editor_globals::no_hlsearch()
         {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
@@ -566,7 +597,7 @@ unsafe fn search_regcomp(
         let mut magic = i32::from(magic_set());
         if pat.is_null() || *pat == 0 {
             let index = if which == 2 {
-                *retired::last_index()
+                retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
             } else {
                 which
             };
@@ -595,7 +626,7 @@ unsafe fn search_regcomp(
         } else {
             duplicate(pat, len)
         };
-        *retired::pattern_len() = len;
+        retired::pattern_len().store(len, core::sync::atomic::Ordering::Relaxed);
         if options & 0x400 == 0 && *retired::cmd_flags() & 0x1000 == 0 {
             if save == 0 || save == 2 {
                 save_re_pat(0, pat, len, magic);
@@ -614,9 +645,10 @@ export!(reovim_search_regcomp,search_regcomp,(pat:*mut u8,len:usize,used:*mut *m
 unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
     // SAFETY: Caller passes a valid `MultiMatch` pointer on the main thread.
     unsafe {
-        if (*retired::patterns().add(*retired::last_index() as usize))
-            .pattern
-            .is_null()
+        if (*retired::patterns()
+            .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize))
+        .pattern
+        .is_null()
         {
             (*matched).prog = ptr::null_mut();
             return;
@@ -627,7 +659,7 @@ unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
             0,
             ptr::null_mut(),
             0,
-            *retired::last_index(),
+            retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
             0x400,
             matched,
         );
@@ -751,31 +783,32 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
         if c != 0 {
             if !reovim_base::editor_globals::key_stuffed() {
                 *retired::last_char() = c as u8;
-                *retired::last_direction() = dir;
-                *retired::last_until() = until;
+                retired::last_direction().store(dir, core::sync::atomic::Ordering::Relaxed);
+                retired::last_until().store(until, core::sync::atomic::Ordering::Relaxed);
                 let len = ptr::read(cap.add(SEARCHHOST_CAP_LENGTH).cast::<i32>());
                 if len != 0 {
-                    *retired::char_len() = len;
+                    retired::char_len().store(len, core::sync::atomic::Ordering::Relaxed);
                     ptr::copy_nonoverlapping(
                         cap.add(SEARCHHOST_CAP_COMPOSING),
                         retired::char_bytes(),
                         len as usize,
                     );
                 } else {
-                    *retired::char_len() =
-                        crate::unicode::reovim_utf_char2bytes(c, retired::char_bytes());
+                    retired::char_len().store(
+                        crate::unicode::reovim_utf_char2bytes(c, retired::char_bytes()),
+                        core::sync::atomic::Ordering::Relaxed,
+                    );
                 }
             }
         } else {
-            if *retired::last_char() == 0 && *retired::char_len() <= 1 {
+            if *retired::last_char() == 0
+                && retired::char_len().load(core::sync::atomic::Ordering::Relaxed) <= 1
+            {
                 return 0;
             }
-            dir = if dir != 0 {
-                -*retired::last_direction()
-            } else {
-                *retired::last_direction()
-            };
-            until = *retired::last_until();
+            let prev_dir = retired::last_direction().load(core::sync::atomic::Ordering::Relaxed);
+            dir = if dir != 0 { -prev_dir } else { prev_dir };
+            until = retired::last_until().load(core::sync::atomic::Ordering::Relaxed);
             c = i32::from(*retired::last_char());
             if count == 1 && until {
                 let mut p = *retired::cpo();
@@ -814,7 +847,8 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
                     col -=
                         crate::value::mbyte::reovim_utf_head_off(p, p.add((col - 1) as usize)) + 1;
                 }
-                if *retired::char_len() <= 1 {
+                let char_len = retired::char_len().load(core::sync::atomic::Ordering::Relaxed);
+                if char_len <= 1 {
                     if i32::from(*p.add(col as usize)) == c && stop {
                         break;
                     }
@@ -822,7 +856,7 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
                     false,
                     p.add(col as usize),
                     retired::char_bytes(),
-                    *retired::char_len() as usize,
+                    char_len as usize,
                 ) == 0
                     && stop
                 {
@@ -834,7 +868,7 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
         if until {
             col -= dir;
             if dir < 0 {
-                col += *retired::char_len() - 1;
+                col += retired::char_len().load(core::sync::atomic::Ordering::Relaxed) - 1;
             } else {
                 col -= crate::value::mbyte::reovim_utf_head_off(p, p.add(col as usize));
             }
@@ -856,7 +890,8 @@ unsafe fn is_zero_width(
         let mut result = -1;
         let errors = reovim_base::editor_globals::called_emsg();
         if pattern.is_null() {
-            let p = retired::patterns().add(*retired::last_index() as usize);
+            let p = retired::patterns()
+                .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
             pattern = (*p).pattern;
             len = (*p).len;
         }
@@ -1085,7 +1120,8 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
         if *active {
             move_position(&mut pos, forward, true);
         }
-        let p = retired::patterns().add(*retired::last_index() as usize);
+        let p = retired::patterns()
+            .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
         let zero = is_zero_width((*p).pattern, (*p).len, true, cursor(), 1);
         if zero == -1 {
             return 0;
@@ -1109,7 +1145,8 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
             if round == 0 {
                 *wrapscan = 0;
             }
-            let p = retired::patterns().add(*retired::last_index() as usize);
+            let p = retired::patterns()
+                .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
             let result = searchit(
                 *retired::current_win(),
                 *retired::current_buf(),
@@ -1341,7 +1378,8 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
         }
         save_last_search_pattern();
         state::reovim_search_save_incremental();
-        let slot = retired::patterns().add(*retired::last_index() as usize);
+        let slot = retired::patterns()
+            .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
         if pattern.is_null() || *pattern != 0 {
             if !pattern.is_null() {
                 crate::allocation::xfree((*slot).pattern.cast());
@@ -1535,7 +1573,8 @@ pub unsafe fn lookup_hl_match(
         if buf != *retired::current_buf() {
             return None;
         }
-        let pat_slot = retired::patterns().add(*retired::last_index() as usize);
+        let pat_slot = retired::patterns()
+            .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
         if (*pat_slot).pattern.is_null() || (*pat_slot).len == 0 {
             return None;
         }
@@ -1586,7 +1625,8 @@ unsafe fn update_search_stat(
         (*cache).stat.last_maxcount = maxcount;
         let wrapped = (dir == 63 && order((*cache).last) < order(p))
             || (dir == 47 && order(p) < order((*cache).last));
-        let pattern = retired::patterns().add(*retired::last_index() as usize);
+        let pattern = retired::patterns()
+            .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
         let cur_buf = *retired::current_buf();
         let cur_tick = retired::reovim_search_changedtick();
         let pat_bytes: &[u8] = if !(*pattern).pattern.is_null() && (*pattern).len > 0 {
@@ -1768,7 +1808,9 @@ unsafe fn update_search_stat(
             }
             if done {
                 crate::allocation::xfree((*cache).pattern.cast());
-                let pattern = retired::patterns().add(*retired::last_index() as usize);
+                let pattern = retired::patterns().add(
+                    retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize,
+                );
                 (*cache).pattern = duplicate((*pattern).pattern, (*pattern).len);
                 (*cache).pattern_len = (*pattern).len;
                 (*cache).changedtick = retired::reovim_search_changedtick() as i32;
@@ -1963,7 +2005,8 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             && (pat_use == 0 || pat_use == 2)
             && (*pos).line >= 1
         {
-            let pat_slot = retired::patterns().add(*retired::last_index() as usize);
+            let pat_slot = retired::patterns()
+                .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
             // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
             // `search_regcomp` reads an empty pattern (`n` passes "") as the last pattern too.
             let (pat_bytes, magic) = if pat.is_null() || *pat == 0 {
@@ -2129,7 +2172,9 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             && crate::regex::entry_re_multiline(matched.prog) == 0
         {
             let raw_bytes = if pat.is_null() || *pat == 0 {
-                let pat_slot = retired::patterns().add(*retired::last_index() as usize);
+                let pat_slot = retired::patterns().add(
+                    retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize,
+                );
                 if !(*pat_slot).pattern.is_null() && (*pat_slot).len > 0 {
                     core::slice::from_raw_parts((*pat_slot).pattern, (*pat_slot).len)
                 } else {
@@ -3567,9 +3612,12 @@ unsafe fn f_setcharsearch(args: *mut crate::value::Value) {
                 let enabled =
                     crate::value::reovim_tv_get_number_chk(&(*item).value, &mut error) != 0;
                 if until {
-                    *retired::last_until() = enabled;
+                    retired::last_until().store(enabled, core::sync::atomic::Ordering::Relaxed);
                 } else {
-                    *retired::last_direction() = if enabled { 1 } else { -1 };
+                    retired::last_direction().store(
+                        if enabled { 1 } else { -1 },
+                        core::sync::atomic::Ordering::Relaxed,
+                    );
                 }
             }
         }

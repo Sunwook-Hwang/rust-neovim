@@ -5,6 +5,7 @@
 use super::control::{SortCallback, SortInfo};
 use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
+use core::sync::atomic::AtomicI32;
 use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::qsort;
@@ -27,9 +28,9 @@ pub static tv_in_free_unref_items: SyncCell<bool> = SyncCell::new(false);
 pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
     SyncCell::new([0; NUMBUFLEN]);
 
-static reovim_value_equal_count: SyncCell<i32> = SyncCell::new(0);
-static tv_equal_recurse_limit: SyncCell<i32> = SyncCell::new(0);
-static reovim_value_lock_depth: SyncCell<i32> = SyncCell::new(0);
+static reovim_value_equal_count: AtomicI32 = AtomicI32::new(0);
+static tv_equal_recurse_limit: AtomicI32 = AtomicI32::new(0);
+static reovim_value_lock_depth: AtomicI32 = AtomicI32::new(0);
 static sortinfo: SyncCell<*mut SortInfo> = SyncCell::new(ptr::null_mut());
 static reovim_value_unchecked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
 static reovim_value_checked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
@@ -326,12 +327,12 @@ pub mod host_fns {
         reovim_value_convert
     }
     #[inline(always)]
-    pub(crate) fn equal_count() -> *mut i32 {
-        reovim_value_equal_count.get()
+    pub(crate) fn equal_count() -> &'static AtomicI32 {
+        &reovim_value_equal_count
     }
     #[inline(always)]
-    pub(crate) fn equal_limit() -> *mut i32 {
-        tv_equal_recurse_limit.get()
+    pub(crate) fn equal_limit() -> &'static AtomicI32 {
+        &tv_equal_recurse_limit
     }
     #[inline(always)]
     pub(crate) fn invalid_blob() -> unsafe extern "C" fn(i32) {
@@ -354,8 +355,8 @@ pub mod host_fns {
 pub(crate) mod ctrl_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn depth() -> *mut i32 {
-        reovim_value_lock_depth.get()
+    pub(crate) fn depth() -> &'static AtomicI32 {
+        &reovim_value_lock_depth
     }
     #[inline(always)]
     pub(crate) fn max_depth() -> i32 {

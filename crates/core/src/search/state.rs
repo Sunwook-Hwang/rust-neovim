@@ -32,15 +32,15 @@ export!(reovim_search_free_patterns, () -> (), {
     ptr::write_bytes(super::retired::patterns(), 0, 2);
     crate::allocation::xfree((*super::retired::pattern()).cast());
     *super::retired::pattern() = ptr::null_mut();
-    *super::retired::pattern_len() = 0;
+    super::retired::pattern_len().store(0, core::sync::atomic::Ordering::Relaxed);
 });
 export!(reovim_search_save_incremental, () -> (), {
-    *super::retired::saved_endcol() = *super::retired::match_endcol();
-    *super::retired::saved_lines() = *super::retired::match_lines();
+    super::retired::saved_endcol().store(*super::retired::match_endcol(), core::sync::atomic::Ordering::Relaxed);
+    super::retired::saved_lines().store(*super::retired::match_lines(), core::sync::atomic::Ordering::Relaxed);
 });
 export!(reovim_search_restore_incremental, () -> (), {
-    *super::retired::match_endcol() = *super::retired::saved_endcol();
-    *super::retired::match_lines() = *super::retired::saved_lines();
+    *super::retired::match_endcol() = super::retired::saved_endcol().load(core::sync::atomic::Ordering::Relaxed);
+    *super::retired::match_lines() = super::retired::saved_lines().load(core::sync::atomic::Ordering::Relaxed);
 });
 export!(reovim_search_last_pattern, () -> *mut u8, {
     (*super::retired::patterns()).pattern
@@ -56,20 +56,23 @@ export!(reovim_search_ignorecase, (pat: *mut u8) -> i32, {
 pub unsafe fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()
 }
-export!(reovim_search_character_forward, () -> i32, {
-    i32::from(*super::retired::last_direction() == 1)
-});
-export!(reovim_search_character_until, () -> i32, {
-    i32::from(*super::retired::last_until())
-});
-export!(reovim_search_set_character_direction, (direction: i32) -> (), {
-    *super::retired::last_direction() = direction;
-});
-export!(reovim_search_set_character_until, (until: i32) -> (), {
-    *super::retired::last_until() = until != 0;
-});
+pub fn reovim_search_character_forward() -> i32 {
+    i32::from(super::retired::last_direction().load(core::sync::atomic::Ordering::Relaxed) == 1)
+}
+pub fn reovim_search_character_until() -> i32 {
+    i32::from(super::retired::last_until().load(core::sync::atomic::Ordering::Relaxed))
+}
+pub fn reovim_search_set_character_direction(direction: i32) {
+    super::retired::last_direction().store(direction, core::sync::atomic::Ordering::Relaxed);
+}
+pub fn reovim_search_set_character_until(until: i32) {
+    super::retired::last_until().store(until != 0, core::sync::atomic::Ordering::Relaxed);
+}
 export!(reovim_search_last_used_pattern, () -> *mut u8, {
-    (*super::retired::patterns().add(*super::retired::last_index() as usize)).pattern
+    (*super::retired::patterns().add(
+        super::retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize,
+    ))
+    .pattern
 });
 export!(reovim_search_reset_direction, () -> (), {
     (*super::retired::patterns()).offset.dir = b'/';
@@ -124,16 +127,21 @@ export!(reovim_search_set_substitute, (pat: Pattern) -> (), {
     super::retired::patterns().add(1).write(pat);
     ptr::write_bytes(ptr::addr_of_mut!((*super::retired::patterns().add(1)).offset), 0, 1);
 });
-export!(reovim_search_set_last_used, (substitute: bool) -> (), {
-    *super::retired::last_index() = i32::from(substitute);
-});
-export!(reovim_search_used_last, () -> bool, {
-    *super::retired::last_index() == 0
-});
+pub fn reovim_search_set_last_used(substitute: bool) {
+    super::retired::last_index()
+        .store(i32::from(substitute), core::sync::atomic::Ordering::Relaxed);
+}
+pub fn reovim_search_used_last() -> bool {
+    super::retired::last_index().load(core::sync::atomic::Ordering::Relaxed) == 0
+}
 
 #[cfg(test)]
 mod tests {
-    use super::is_line_white;
+    use super::{
+        is_line_white, reovim_search_character_forward, reovim_search_character_until,
+        reovim_search_set_character_direction, reovim_search_set_character_until,
+        reovim_search_set_last_used, reovim_search_used_last,
+    };
 
     #[test]
     fn line_white_recognizes_spaces_and_tabs_only() {
@@ -141,5 +149,23 @@ mod tests {
         assert!(is_line_white(b"   \t\t "));
         assert!(!is_line_white(b"  a "));
         assert!(!is_line_white(b"\n"));
+    }
+
+    #[test]
+    fn atomic_search_state_accessors_round_trip() {
+        reovim_search_set_character_direction(-1);
+        assert_eq!(reovim_search_character_forward(), 0);
+        reovim_search_set_character_direction(1);
+        assert_eq!(reovim_search_character_forward(), 1);
+
+        reovim_search_set_character_until(0);
+        assert_eq!(reovim_search_character_until(), 0);
+        reovim_search_set_character_until(1);
+        assert_eq!(reovim_search_character_until(), 1);
+
+        reovim_search_set_last_used(true);
+        assert!(!reovim_search_used_last());
+        reovim_search_set_last_used(false);
+        assert!(reovim_search_used_last());
     }
 }

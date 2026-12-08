@@ -8,6 +8,7 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize};
 use reovim_base::SyncCell;
 
 const IOSIZE: usize = 1025;
@@ -55,29 +56,29 @@ const ZERO_PATTERN: Pattern = Pattern {
 };
 
 static spats: SyncCell<[Pattern; 2]> = SyncCell::new([EMPTY_PATTERN, EMPTY_PATTERN]);
-static last_idx: SyncCell<i32> = SyncCell::new(0);
+static last_idx: AtomicI32 = AtomicI32::new(0);
 static lastc: SyncCell<[u8; 2]> = SyncCell::new([0, 0]);
-static lastcdir: SyncCell<i32> = SyncCell::new(1);
-static last_t_cmd: SyncCell<bool> = SyncCell::new(true);
+static lastcdir: AtomicI32 = AtomicI32::new(1);
+static last_t_cmd: AtomicBool = AtomicBool::new(true);
 static lastc_bytes: SyncCell<[u8; 33]> = SyncCell::new([0; 33]);
-static lastc_bytelen: SyncCell<i32> = SyncCell::new(1);
+static lastc_bytelen: AtomicI32 = AtomicI32::new(1);
 
 static saved_spats: SyncCell<[Pattern; 2]> = SyncCell::new([ZERO_PATTERN, ZERO_PATTERN]);
 static saved_mr_pattern: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static saved_mr_patternlen: SyncCell<usize> = SyncCell::new(0);
-static saved_spats_last_idx: SyncCell<i32> = SyncCell::new(0);
-static saved_spats_no_hlsearch: SyncCell<bool> = SyncCell::new(false);
+static saved_mr_patternlen: AtomicUsize = AtomicUsize::new(0);
+static saved_spats_last_idx: AtomicI32 = AtomicI32::new(0);
+static saved_spats_no_hlsearch: AtomicBool = AtomicBool::new(false);
 
 static mr_pattern: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static mr_patternlen: SyncCell<usize> = SyncCell::new(0);
+static mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 
-static SAVE_LEVEL: SyncCell<i32> = SyncCell::new(0);
+static SAVE_LEVEL: AtomicI32 = AtomicI32::new(0);
 static saved_last_search_spat: SyncCell<Pattern> = SyncCell::new(ZERO_PATTERN);
-static did_save_last_search_spat: SyncCell<i32> = SyncCell::new(0);
-static saved_last_idx: SyncCell<i32> = SyncCell::new(0);
-static saved_no_hlsearch: SyncCell<bool> = SyncCell::new(false);
-static saved_search_match_endcol: SyncCell<i32> = SyncCell::new(0);
-static saved_search_match_lines: SyncCell<i32> = SyncCell::new(0);
+static did_save_last_search_spat: AtomicI32 = AtomicI32::new(0);
+static saved_last_idx: AtomicI32 = AtomicI32::new(0);
+static saved_no_hlsearch: AtomicBool = AtomicBool::new(false);
+static saved_search_match_endcol: AtomicI32 = AtomicI32::new(0);
+static saved_search_match_lines: AtomicI32 = AtomicI32::new(0);
 
 static reovim_search_stat_cache: SyncCell<SearchStatCache> = SyncCell::new(SearchStatCache {
     last: Position {
@@ -234,12 +235,12 @@ pub(super) unsafe fn reovim_path_prepare(kind: i32) {
 }
 
 #[inline(always)]
-pub(crate) fn saved_endcol() -> *mut i32 {
-    saved_search_match_endcol.get()
+pub(crate) fn saved_endcol() -> &'static AtomicI32 {
+    &saved_search_match_endcol
 }
 #[inline(always)]
-pub(crate) fn saved_lines() -> *mut i32 {
-    saved_search_match_lines.get()
+pub(crate) fn saved_lines() -> &'static AtomicI32 {
+    &saved_search_match_lines
 }
 
 #[inline(always)]
@@ -271,32 +272,32 @@ pub fn saved_last() -> *mut Pattern {
     saved_last_search_spat.get()
 }
 #[inline(always)]
-pub fn last_index() -> *mut i32 {
-    last_idx.get()
+pub fn last_index() -> &'static AtomicI32 {
+    &last_idx
 }
 #[inline(always)]
-pub fn saved_index() -> *mut i32 {
-    saved_spats_last_idx.get()
+pub fn saved_index() -> &'static AtomicI32 {
+    &saved_spats_last_idx
 }
 #[inline(always)]
-pub fn save_level() -> *mut i32 {
-    SAVE_LEVEL.get()
+pub fn save_level() -> &'static AtomicI32 {
+    &SAVE_LEVEL
 }
 #[inline(always)]
-pub fn last_save_level() -> *mut i32 {
-    did_save_last_search_spat.get()
+pub fn last_save_level() -> &'static AtomicI32 {
+    &did_save_last_search_spat
 }
 #[inline(always)]
-pub fn saved_last_index() -> *mut i32 {
-    saved_last_idx.get()
+pub fn saved_last_index() -> &'static AtomicI32 {
+    &saved_last_idx
 }
 #[inline(always)]
-pub fn saved_highlight() -> *mut bool {
-    saved_spats_no_hlsearch.get()
+pub fn saved_highlight() -> &'static AtomicBool {
+    &saved_spats_no_hlsearch
 }
 #[inline(always)]
-pub fn saved_last_highlight() -> *mut bool {
-    saved_no_hlsearch.get()
+pub fn saved_last_highlight() -> &'static AtomicBool {
+    &saved_no_hlsearch
 }
 #[inline(always)]
 pub fn highlight_option() -> *const i32 {
@@ -311,12 +312,12 @@ pub fn saved_pattern() -> *mut *mut u8 {
     saved_mr_pattern.get()
 }
 #[inline(always)]
-pub fn pattern_len() -> *mut usize {
-    mr_patternlen.get()
+pub fn pattern_len() -> &'static AtomicUsize {
+    &mr_patternlen
 }
 #[inline(always)]
-pub fn saved_pattern_len() -> *mut usize {
-    saved_mr_patternlen.get()
+pub fn saved_pattern_len() -> &'static AtomicUsize {
+    &saved_mr_patternlen
 }
 #[inline(always)]
 pub fn last_char() -> *mut u8 {
@@ -327,8 +328,8 @@ pub fn char_bytes() -> *mut u8 {
     lastc_bytes.get().cast()
 }
 #[inline(always)]
-pub fn char_len() -> *mut i32 {
-    lastc_bytelen.get()
+pub fn char_len() -> &'static AtomicI32 {
+    &lastc_bytelen
 }
 #[inline(always)]
 pub fn current_buf() -> *const *mut c_void {
@@ -355,12 +356,12 @@ pub fn wrapscan() -> *const i32 {
     globals::p_ws.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn last_direction() -> *mut i32 {
-    lastcdir.get()
+pub fn last_direction() -> &'static AtomicI32 {
+    &lastcdir
 }
 #[inline(always)]
-pub fn last_until() -> *mut bool {
-    last_t_cmd.get()
+pub fn last_until() -> &'static AtomicBool {
+    &last_t_cmd
 }
 #[inline(always)]
 pub fn cpo() -> *const *mut u8 {
@@ -456,6 +457,17 @@ macro_rules! state_entry {
     };
 }
 
+macro_rules! state_entry_safe {
+    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `search.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            state::$target($($arg),*)
+        }
+    };
+}
+
 search_entry!("search_regcomp", entry_search_regcomp, reovim_search_regcomp, (pat: *mut u8, patlen: usize, used_pat: *mut *mut u8, pat_save: i32, pat_use: i32, options: i32, regmatch: *mut crate::regex::MultiMatch) -> i32);
 state_entry!("get_search_pat", entry_get_search_pat, reovim_search_get_compiled, () -> *mut u8);
 search_entry!("save_re_pat", entry_save_re_pat, reovim_save_re_pat, (idx: i32, pat: *mut u8, patlen: usize, magic: i32) -> ());
@@ -470,11 +482,11 @@ state_entry!("ignorecase", entry_ignorecase, reovim_search_ignorecase, (pat: *mu
 search_entry!("ignorecase_opt", entry_ignorecase_opt, reovim_ignorecase_opt, (pat: *mut u8, ic_in: i32, scs: i32) -> i32);
 search_entry!("pat_has_uppercase", entry_pat_has_uppercase, reovim_pat_has_uppercase, (pat: *mut u8) -> bool);
 state_entry!("last_csearch", entry_last_csearch, reovim_search_last_character, () -> *const u8);
-state_entry!("last_csearch_forward", entry_last_csearch_forward, reovim_search_character_forward, () -> i32);
-state_entry!("last_csearch_until", entry_last_csearch_until, reovim_search_character_until, () -> i32);
+state_entry_safe!("last_csearch_forward", entry_last_csearch_forward, reovim_search_character_forward, () -> i32);
+state_entry_safe!("last_csearch_until", entry_last_csearch_until, reovim_search_character_until, () -> i32);
 search_entry!("set_last_csearch", entry_set_last_csearch, reovim_set_last_csearch, (c: i32, s: *mut u8, len: i32) -> ());
-state_entry!("set_csearch_direction", entry_set_csearch_direction, reovim_search_set_character_direction, (cdir: i32) -> ());
-state_entry!("set_csearch_until", entry_set_csearch_until, reovim_search_set_character_until, (t_cmd: i32) -> ());
+state_entry_safe!("set_csearch_direction", entry_set_csearch_direction, reovim_search_set_character_direction, (cdir: i32) -> ());
+state_entry_safe!("set_csearch_until", entry_set_csearch_until, reovim_search_set_character_until, (t_cmd: i32) -> ());
 state_entry!("last_search_pat", entry_last_search_pat, reovim_search_last_used_pattern, () -> *mut u8);
 state_entry!("reset_search_dir", entry_reset_search_dir, reovim_search_reset_direction, () -> ());
 search_entry!("set_last_search_pat", entry_set_last_search_pat, reovim_set_last_search_pat, (s: *const u8, idx: i32, magic: i32, setlast: bool) -> ());
@@ -496,8 +508,8 @@ state_entry!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp,
 state_entry!("search_pattern_cleared", entry_search_pattern_cleared, reovim_search_pattern_cleared, (substitute: bool) -> bool);
 state_entry!("set_search_pattern", entry_set_search_pattern, reovim_search_set_pattern, (pat: Pattern) -> ());
 state_entry!("set_substitute_pattern", entry_set_substitute_pattern, reovim_search_set_substitute, (pat: Pattern) -> ());
-state_entry!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
-state_entry!("search_was_last_used", entry_search_was_last_used, reovim_search_used_last, () -> bool);
+state_entry_safe!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
+state_entry_safe!("search_was_last_used", entry_search_was_last_used, reovim_search_used_last, () -> bool);
 
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.

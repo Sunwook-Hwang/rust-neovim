@@ -21,7 +21,8 @@ fn should_recurse_lock(deep: i32) -> bool {
 }
 pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, check_refs: bool) {
     unsafe {
-        if *crate::value::typval_retired::ctrl_hf::depth()
+        if crate::value::typval_retired::ctrl_hf::depth()
+            .load(core::sync::atomic::Ordering::Relaxed)
             >= crate::value::typval_retired::ctrl_hf::max_depth()
         {
             (crate::value::typval_retired::reovim_value_message)(
@@ -32,7 +33,8 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
         if deep == 0 {
             return;
         }
-        *crate::value::typval_retired::ctrl_hf::depth() += 1;
+        crate::value::typval_retired::ctrl_hf::depth()
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         change_lock(&mut (*value).lock, lock);
         match (*value).kind {
             BLOB => {
@@ -90,7 +92,8 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
             UNKNOWN => std::process::abort(),
             _ => {}
         }
-        *crate::value::typval_retired::ctrl_hf::depth() -= 1;
+        crate::value::typval_retired::ctrl_hf::depth()
+            .fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     }
 }
 /// # Safety
