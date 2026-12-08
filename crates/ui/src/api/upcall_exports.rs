@@ -141,7 +141,7 @@ upcall_export!(
     (),
     super::ui::remote_ui_wait_for_attach()
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (c: *mut Config, value: *mut u8, e: *mut Error) -> bool, super::win_config::reovim_api_win_config_winborder(c, value, e));
+upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (c: *mut Config, value: *mut u8, e: *mut Error) -> bool, super::win_config::parse_winborder(c.as_mut(), value, &mut *e));
 upcall_export!(
     reovim_upcall_l6a_dump_dispatch_stats,
     (),

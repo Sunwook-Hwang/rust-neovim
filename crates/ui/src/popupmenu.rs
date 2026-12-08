@@ -2595,8 +2595,8 @@ fn redraw() {
                     kind: -1,
                     message: ptr::null_mut(),
                 };
-                if !crate::api::win_config::reovim_api_win_config_winborder(
-                    config.cast(),
+                if !crate::api::win_config::parse_winborder(
+                    config.cast::<crate::api::win_config::Config>().as_mut(),
                     *crate::options::host::popup_border(),
                     &mut error,
                 ) {
