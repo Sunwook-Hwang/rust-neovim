@@ -584,48 +584,44 @@ fn bottom_border_char_index(col_idx: i32, left_adj: i32, bottom_left_char: u32) 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
+    assert!(len < 32);
     // SAFETY: Caller passes a valid slice of `len < 32` bytes starting at `buf`.
-    unsafe {
-        assert!(len < 32);
-        if len <= 4 {
-            schar_pack_inline(core::slice::from_raw_parts(buf, len))
-        } else {
-            let idx = super::retired::reovim_grid_glyph_insert(buf, len);
-            assert!(idx < 0xffffff);
-            schar_encode_high(idx)
-        }
+    let bytes = unsafe { core::slice::from_raw_parts(buf, len) };
+    if len <= 4 {
+        schar_pack_inline(bytes)
+    } else {
+        let idx = super::retired::glyph_insert(bytes);
+        assert!(idx < 0xffffff);
+        schar_encode_high(idx)
     }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn schar_get_adv(out: *mut *mut u8, sc: u32) -> usize {
+    // SAFETY: Caller provides a writable `*out` buffer large enough for the glyph bytes.
     unsafe {
-        let bytes = sc.to_ne_bytes();
-        let p = if schar_high(sc) {
-            super::retired::reovim_grid_glyph_at(index(sc))
+        if schar_high(sc) {
+            super::retired::glyph_with_bytes(index(sc), |src| {
+                ptr::copy_nonoverlapping(src.as_ptr(), *out, src.len());
+                *out = (*out).add(src.len());
+                src.len()
+            })
         } else {
-            bytes.as_ptr()
-        };
-        let len = if schar_high(sc) {
-            crate::garray::string_len(p)
-        } else {
-            schar_inline_len(sc)
-        };
-        ptr::copy_nonoverlapping(p, *out, len);
-        *out = (*out).add(len);
-        len
+            let bytes = sc.to_ne_bytes();
+            let len = schar_inline_len(sc);
+            ptr::copy_nonoverlapping(bytes.as_ptr(), *out, len);
+            *out = (*out).add(len);
+            len
+        }
     }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn schar_len(sc: u32) -> usize {
-    // SAFETY: High-bit `sc` references a valid NUL-terminated glyph cache entry.
-    unsafe {
-        if schar_high(sc) {
-            crate::garray::string_len(super::retired::reovim_grid_glyph_at(index(sc)))
-        } else {
-            schar_inline_len(sc)
-        }
+    if schar_high(sc) {
+        super::retired::glyph_len(index(sc))
+    } else {
+        schar_inline_len(sc)
     }
 }
 pub fn schar_get_ascii(sc: u32) -> i8 {
@@ -637,14 +633,12 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
     }
 }
 unsafe fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
-    unsafe {
-        if schar_high(sc) {
-            f(super::retired::reovim_grid_glyph_at(index(sc)))
-        } else {
-            let mut bytes = [0; 8];
-            bytes[..4].copy_from_slice(&sc.to_ne_bytes());
-            f(bytes.as_ptr())
-        }
+    if schar_high(sc) {
+        super::retired::glyph_with_cstr(index(sc), |cstr| f(cstr.as_ptr()))
+    } else {
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&sc.to_ne_bytes());
+        f(bytes.as_ptr())
     }
 }
 /// # Safety
@@ -680,9 +674,9 @@ pub unsafe extern "C" fn schar_from_char(c: i32) -> u32 {
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn schar_cache_clear_if_full() -> bool {
     unsafe {
-        if super::retired::reovim_grid_glyph_count() > 1 << 21 {
+        if super::retired::glyph_bytes_count() > 1 << 21 {
             crate::decoration::reovim_decor_check_invalid_glyphs();
-            super::retired::reovim_grid_glyph_clear();
+            super::retired::glyph_clear();
             if !crate::options::reovim_check_chars_options().is_null() {
                 abort();
             }
@@ -1433,13 +1427,11 @@ pub unsafe extern "C" fn line_do_arabic_shape(buf: *mut u32, cols: i32) {
             let c = *buf.offset(i as isize);
             // Single-byte ASCII cells (`< 0x80`) are never in the Arabic block.
             if c >= 0x80
-                && is_arabic_first_byte(
-                    (if schar_high(c) {
-                        *super::retired::reovim_grid_glyph_at(index(c)) as i8
-                    } else {
-                        c.to_ne_bytes()[0] as i8
-                    }) as u8,
-                )
+                && is_arabic_first_byte(if schar_high(c) {
+                    super::retired::glyph_first_byte(index(c))
+                } else {
+                    c.to_ne_bytes()[0]
+                })
             {
                 break;
             }
@@ -1593,7 +1585,7 @@ pub unsafe extern "C" fn grid_free_all_mem() {
         free(&GridCtl, (*GridCtl.attrs()).cast());
         free(&GridCtl, (*GridCtl.vcols()).cast());
         free(&GridCtl, *GridCtl.scratch());
-        super::retired::reovim_grid_glyph_destroy();
+        super::retired::glyph_destroy();
     }
 }
 fn get_bordertext_col(total: i32, width: i32, align: i32) -> i32 {

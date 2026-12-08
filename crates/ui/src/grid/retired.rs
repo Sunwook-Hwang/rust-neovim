@@ -6,59 +6,120 @@
 //! `tests/render_retired_grid_compositor_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::controller::{View, abi};
-use crate::{
-    compositor::Grid,
-    decoration::ApiString,
-    maps::{MapHash, Set},
-};
+use crate::compositor::Grid;
 use core::{
+    cell::RefCell,
     ffi::{c_char, c_void},
-    ptr,
 };
-use reovim_base::SyncCell;
+use std::collections::HashMap;
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
-
-// File-scope state of the retired file.
-static glyph_cache: SyncCell<Set> = SyncCell::new(Set {
-    hash: MapHash {
-        buckets: 0,
-        size: 0,
-        occupied: 0,
-        upper: 0,
-        keys: 0,
-        capacity: 0,
-        hash: ptr::null_mut(),
-    },
-    keys: ptr::null_mut(),
-});
-
-// `static` C callbacks of the retired file, ported one to one.
-pub(super) unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32 {
-    // `set_put_idx(glyph, &glyph_cache, s, &status)`
-    let mut status = 0;
-    let key = ApiString {
-        data: buf.cast_mut(),
-        size: len,
-    };
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::maps::reovim_mh_put_glyph(glyph_cache.get(), key, &mut status) }
+/// Inline NUL-terminated UTF-8 glyph entry (`len < 32`, zero per-glyph heap allocation).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct GlyphEntry {
+    buf: [u8; 32],
+    len: u8,
 }
-pub(super) unsafe extern "C" fn reovim_grid_glyph_at(idx: u32) -> *const u8 {
-    unsafe {
-        debug_assert!(idx < (*glyph_cache.get()).hash.keys);
-        (*glyph_cache.get()).keys.add(idx as usize)
+
+impl GlyphEntry {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        debug_assert!(bytes.len() < 32);
+        let mut buf = [0u8; 32];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Self {
+            buf,
+            len: bytes.len() as u8,
+        }
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..usize::from(self.len)]
+    }
+
+    #[inline]
+    fn as_cstr_bytes(&self) -> &[u8] {
+        &self.buf[..usize::from(self.len) + 1]
     }
 }
-pub(super) unsafe extern "C" fn reovim_grid_glyph_count() -> usize {
-    unsafe { (*glyph_cache.get()).hash.keys as usize }
+
+/// Safe Rust glyph interning cache, replacing `glyph_cache: SyncCell<Set>` + `reovim_mh_put_glyph`.
+#[derive(Default)]
+struct GlyphCache {
+    entries: Vec<GlyphEntry>,
+    index: HashMap<GlyphEntry, u32>,
+    total_bytes: usize,
 }
-pub(super) unsafe extern "C" fn reovim_grid_glyph_destroy() {
-    unsafe { crate::maps::reovim_set_destroy(glyph_cache.get()) }
+
+impl GlyphCache {
+    fn insert(&mut self, bytes: &[u8]) -> u32 {
+        let entry = GlyphEntry::from_bytes(bytes);
+        if let Some(&id) = self.index.get(&entry) {
+            return id;
+        }
+        let id = self.entries.len() as u32;
+        self.total_bytes += bytes.len() + 1;
+        self.entries.push(entry);
+        self.index.insert(entry, id);
+        id
+    }
+
+    #[inline]
+    fn get(&self, idx: u32) -> &GlyphEntry {
+        &self.entries[idx as usize]
+    }
+
+    #[inline]
+    fn bytes_count(&self) -> usize {
+        self.total_bytes
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
+        self.total_bytes = 0;
+    }
+
+    fn destroy(&mut self) {
+        self.entries = Vec::new();
+        self.index = HashMap::new();
+        self.total_bytes = 0;
+    }
 }
-pub(super) unsafe extern "C" fn reovim_grid_glyph_clear() {
-    unsafe { crate::maps::reovim_mh_clear(&raw mut (*glyph_cache.get()).hash) }
+
+thread_local! {
+    static GLYPH_CACHE: RefCell<GlyphCache> = RefCell::new(GlyphCache::default());
+}
+
+pub(super) fn glyph_insert(bytes: &[u8]) -> u32 {
+    GLYPH_CACHE.with(|c| c.borrow_mut().insert(bytes))
+}
+
+pub(super) fn glyph_with_bytes<T>(idx: u32, f: impl FnOnce(&[u8]) -> T) -> T {
+    GLYPH_CACHE.with(|c| f(c.borrow().get(idx).as_bytes()))
+}
+
+pub(super) fn glyph_with_cstr<T>(idx: u32, f: impl FnOnce(&[u8]) -> T) -> T {
+    GLYPH_CACHE.with(|c| f(c.borrow().get(idx).as_cstr_bytes()))
+}
+
+pub(super) fn glyph_len(idx: u32) -> usize {
+    GLYPH_CACHE.with(|c| usize::from(c.borrow().get(idx).len))
+}
+
+pub(super) fn glyph_first_byte(idx: u32) -> u8 {
+    GLYPH_CACHE.with(|c| c.borrow().get(idx).buf[0])
+}
+
+pub(super) fn glyph_bytes_count() -> usize {
+    GLYPH_CACHE.with(|c| c.borrow().bytes_count())
+}
+
+pub(super) fn glyph_clear() {
+    GLYPH_CACHE.with(|c| c.borrow_mut().clear());
+}
+
+pub(super) fn glyph_destroy() {
+    GLYPH_CACHE.with(|c| c.borrow_mut().destroy());
 }
 
 // C entry points of the retired file.
@@ -158,5 +219,35 @@ mod tests {
             crate::grid::controller::schar_get_ascii(non_ascii) as c_char,
             0 as c_char
         );
+    }
+
+    #[test]
+    fn glyph_cache_interns_deduplicates_nul_terminates_and_clears() {
+        let mut cache = super::GlyphCache::default();
+        assert_eq!(cache.bytes_count(), 0);
+
+        let emoji = "👨‍👩‍👧‍👦".as_bytes();
+        let combined = "e\u{0301}\u{0302}\u{0303}".as_bytes();
+        let id1 = cache.insert(emoji);
+        let id2 = cache.insert(combined);
+        let id1_dup = cache.insert(emoji);
+
+        assert_eq!(id1, 0);
+        assert_eq!(id2, 1);
+        assert_eq!(id1_dup, 0);
+        assert_eq!(cache.get(id1).as_bytes(), emoji);
+        assert_eq!(cache.get(id1).as_cstr_bytes().last(), Some(&0));
+        assert_eq!(cache.get(id2).as_bytes(), combined);
+        assert_eq!(
+            cache.bytes_count(),
+            (emoji.len() + 1) + (combined.len() + 1)
+        );
+
+        cache.clear();
+        assert_eq!(cache.bytes_count(), 0);
+        assert_eq!(cache.insert(combined), 0);
+
+        cache.destroy();
+        assert_eq!(cache.bytes_count(), 0);
     }
 }

@@ -58,7 +58,7 @@ pub unsafe extern "C" fn reovim_grid_schar_high(sc: u32) -> bool {
 pub unsafe extern "C" fn reovim_grid_schar_cache_clear() {
     unsafe {
         crate::decoration::reovim_decor_check_invalid_glyphs();
-        crate::grid::retired::reovim_grid_glyph_clear();
+        crate::grid::retired::glyph_clear();
         if !crate::options::reovim_check_chars_options().is_null() {
             abort();
         }
