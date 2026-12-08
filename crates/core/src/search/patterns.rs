@@ -144,12 +144,16 @@ unsafe fn save_search_patterns() {
         for i in 0..2 {
             copy_pattern(retired::patterns().add(i), retired::saved_patterns().add(i));
         }
-        if (*retired::pattern()).is_null() {
-            *retired::saved_pattern() = ptr::null_mut();
+        let cur_pat = retired::pattern().load(core::sync::atomic::Ordering::Relaxed);
+        if cur_pat.is_null() {
+            retired::saved_pattern().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
             retired::saved_pattern_len().store(0, core::sync::atomic::Ordering::Relaxed);
         } else {
             let cur_len = retired::pattern_len().load(core::sync::atomic::Ordering::Relaxed);
-            *retired::saved_pattern() = duplicate(*retired::pattern(), cur_len);
+            retired::saved_pattern().store(
+                duplicate(cur_pat, cur_len),
+                core::sync::atomic::Ordering::Relaxed,
+            );
             retired::saved_pattern_len().store(cur_len, core::sync::atomic::Ordering::Relaxed);
         }
         retired::saved_index().store(
@@ -180,8 +184,9 @@ unsafe fn restore_search_patterns() {
             );
         }
         state::reovim_search_set_forward();
-        crate::allocation::xfree((*retired::pattern()).cast());
-        *retired::pattern() = *retired::saved_pattern();
+        let saved_pat = retired::saved_pattern().load(core::sync::atomic::Ordering::Relaxed);
+        let old_pat = retired::pattern().swap(saved_pat, core::sync::atomic::Ordering::Relaxed);
+        crate::allocation::xfree(old_pat.cast());
         retired::pattern_len().store(
             retired::saved_pattern_len().load(core::sync::atomic::Ordering::Relaxed),
             core::sync::atomic::Ordering::Relaxed,
@@ -617,15 +622,16 @@ unsafe fn search_regcomp(
         if !used.is_null() {
             *used = pat;
         }
-        crate::allocation::xfree((*retired::pattern()).cast());
         let w = (*retired::current_win()).cast::<u8>();
         let rightleft = ptr::read(w.add(WIN_RIGHTLEFT).cast::<i32>()) != 0;
         let rlcmd = ptr::read(w.add(SEARCHHOST_WIN_RLCMD).cast::<*mut u8>());
-        *retired::pattern() = if rightleft && *rlcmd == b's' {
+        let new_pat = if rightleft && *rlcmd == b's' {
             reverse(pat)
         } else {
             duplicate(pat, len)
         };
+        let old_pat = retired::pattern().swap(new_pat, core::sync::atomic::Ordering::Relaxed);
+        crate::allocation::xfree(old_pat.cast());
         retired::pattern_len().store(len, core::sync::atomic::Ordering::Relaxed);
         if options & 0x400 == 0 && *retired::cmd_flags() & 0x1000 == 0 {
             if save == 0 || save == 2 {
@@ -1988,7 +1994,10 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             ) == 0
         {
             if options & 0x0c != 0 && !*crate::regex::rc_did_emsg() {
-                search_error(0, *retired::pattern());
+                search_error(
+                    0,
+                    retired::pattern().load(core::sync::atomic::Ordering::Relaxed),
+                );
             }
             if !COUNT_ONLY && !reusable.is_null() {
                 ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
@@ -2115,7 +2124,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                             } else {
                                 4
                             },
-                            *retired::pattern(),
+                            retired::pattern().load(core::sync::atomic::Ordering::Relaxed),
                         );
                     }
                     crate::regex::entry_vim_regfree(matched.prog);
@@ -2613,7 +2622,10 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         }
         if !found {
             if *crate::value::host::got_int() {
-                search_error(1, *retired::pattern());
+                search_error(
+                    1,
+                    retired::pattern().load(core::sync::atomic::Ordering::Relaxed),
+                );
             } else if options & 0x0c == 0x0c {
                 search_error(
                     if *retired::wrapscan() != 0 {
@@ -2623,7 +2635,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     } else {
                         4
                     },
-                    *retired::pattern(),
+                    retired::pattern().load(core::sync::atomic::Ordering::Relaxed),
                 );
             }
             return 0;

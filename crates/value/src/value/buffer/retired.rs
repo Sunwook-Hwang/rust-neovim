@@ -49,8 +49,6 @@ use crate::value::window::eval_retired::win_has_winnr;
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).
 const ML_DEL_MESSAGE: i32 = 1;
 const EXTMARK_NO_UNDO: i32 = 2;
-/// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
-const B_CHANGEDTICK: usize = 224;
 /// `sizeof(cob_T)`; `ChangeContext` is the stack scratch the C `f_deletebufline` kept.
 pub(super) const COB_SIZE: usize = 72;
 const _: () = assert!(size_of::<ChangeContext>() >= COB_SIZE && align_of::<ChangeContext>() >= 8);
@@ -106,7 +104,9 @@ pub(super) unsafe extern "C" fn native_changed(b: *mut c_void) -> bool {
     unsafe { bufIsChanged(b) }
 }
 pub(super) unsafe extern "C" fn native_changedtick(b: *mut c_void) -> i64 {
-    unsafe { *b.cast::<u8>().add(B_CHANGEDTICK).cast::<i64>() }
+    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(b) }
+        .map_or(0, reovim_base::typed_refs::LiveBuffer::changedtick)
 }
 pub(super) unsafe extern "C" fn native_has_signs(b: *mut c_void) -> bool {
     unsafe { buf_has_signs(b) }

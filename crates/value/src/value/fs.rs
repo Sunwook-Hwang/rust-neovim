@@ -3,10 +3,22 @@ use super::*;
 #[path = "fs_retired.rs"]
 pub mod retired;
 #[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileData {
     mode: u64,
     size: u64,
     time: i64,
+}
+
+impl FileData {
+    #[inline]
+    pub(super) fn from_stat(info: &crate::filesystem::Stat) -> Self {
+        Self {
+            mode: info.mode,
+            size: info.size,
+            time: info.modified_time().0,
+        }
+    }
 }
 const MAX_PATH: usize = 4096;
 const FILE_MODES: [u64; 8] = [
@@ -2049,5 +2061,19 @@ mod tests {
             Ok(b"./target".to_vec())
         );
         assert_eq!(resolve_symlinks_posix(b"/a/loop1", links), Err(()));
+    }
+
+    #[test]
+    fn file_data_from_stat_preserves_mode_size_and_mtime() {
+        let st = crate::filesystem::Stat {
+            mode: 0o100644,
+            size: 12345,
+            times: [[0; 2], [1_700_000_000, 0], [0; 2], [0; 2]],
+            ..Default::default()
+        };
+        let data = FileData::from_stat(&st);
+        assert_eq!(data.mode, 0o100644);
+        assert_eq!(data.size, 12345);
+        assert_eq!(data.time, 1_700_000_000);
     }
 }

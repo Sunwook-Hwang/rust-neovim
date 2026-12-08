@@ -40,14 +40,16 @@ macro_rules! export {
     };
 }
 
-export!(reovim_search_get_compiled, () -> *mut u8, { *super::retired::pattern() });
+pub fn reovim_search_get_compiled() -> *mut u8 {
+    super::retired::pattern().load(core::sync::atomic::Ordering::Relaxed)
+}
 export!(reovim_search_free_patterns, () -> (), {
     for i in 0..2 {
         super::free_pattern(super::retired::patterns().add(i));
     }
     ptr::write_bytes(super::retired::patterns(), 0, 2);
-    crate::allocation::xfree((*super::retired::pattern()).cast());
-    *super::retired::pattern() = ptr::null_mut();
+    let old = super::retired::pattern().swap(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+    crate::allocation::xfree(old.cast());
     super::retired::pattern_len().store(0, core::sync::atomic::Ordering::Relaxed);
 });
 export!(reovim_search_save_incremental, () -> (), {
@@ -67,9 +69,7 @@ export!(reovim_search_last_pattern_len, () -> usize, {
 export!(reovim_search_ignorecase, (pat: *mut u8) -> i32, {
     super::reovim_ignorecase_opt(pat, *super::retired::ignorecase(), *super::retired::smartcase())
 });
-/// # Safety
-/// Host addresses and inputs obey the canonical Native slot and ownership contracts.
-pub unsafe fn reovim_search_last_character() -> *const u8 {
+pub fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()
 }
 pub fn reovim_search_character_forward() -> i32 {

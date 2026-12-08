@@ -1855,6 +1855,8 @@ pub mod buf {
     /// `offsetof(buf_T, b_ffname)` (`char *`)
     pub const FULL_NAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(160);
     pub const BUFTYPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10152);
+    /// `offsetof(buf_T, b_p_inf)` (`int`)
+    pub const INFERCASE: FieldOffset<BufferTag, i32> = FieldOffset::new(10440);
     /// `offsetof(buf_T, b_changed_invalid)` (`bool`)
     pub const CHANGED_INVALID: FieldOffset<BufferTag, bool> = FieldOffset::new(212);
     /// `offsetof(buf_T, changedtick_di.di_tv.vval.v_number)` (`varnumber_T` / `i64`)
@@ -3345,6 +3347,7 @@ mod tests {
         // Wave 2B buffer & window descriptors (`spec/buffer_defs.h`): alignment checks.
         assert_aligned(buf::FULL_NAME);
         assert_aligned(buf::BUFTYPE);
+        assert_aligned(buf::INFERCASE);
         assert_aligned(buf::CHANGED_INVALID);
         assert_aligned(buf::CHANGEDTICK);
         assert_aligned(buf::MOD_SET);

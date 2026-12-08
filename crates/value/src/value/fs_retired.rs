@@ -55,31 +55,25 @@ unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
 }
 
 pub(super) unsafe extern "C" fn fs_lstat(path: *const u8, out: *mut FileData) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `path` and writable `FileData` output pointer.
     unsafe {
         let mut info = crate::filesystem::Stat::default();
         if !crate::filesystem::reovim_os_fileinfo_link(path, &mut info) {
             return false;
         }
-        *out = FileData {
-            mode: info.mode,
-            size: info.size,
-            time: info.modified_time().0,
-        };
+        *out = FileData::from_stat(&info);
         true
     }
 }
 
 pub(super) unsafe extern "C" fn fs_stream_info(stream: *mut c_void, out: *mut FileData) -> bool {
+    // SAFETY: Caller passes a valid `FILE*` stream and writable `FileData` output pointer.
     unsafe {
         let mut info = crate::filesystem::Stat::default();
         if !os_fileinfo_fd(fileno(stream), &mut info) {
             return false;
         }
-        *out = FileData {
-            mode: info.mode,
-            size: info.size,
-            time: info.modified_time().0,
-        };
+        *out = FileData::from_stat(&info);
         true
     }
 }

@@ -8,8 +8,9 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize};
 use reovim_base::SyncCell;
+use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
 const IOSIZE: usize = 1025;
 pub(super) const UPD_SOME_VALID: i32 = 35;
@@ -20,10 +21,6 @@ pub(super) const EQUAL_FILES: i32 = 1;
 const HLF_D: i32 = 5;
 const HLF_R: i32 = 18;
 pub(super) const VV_SEARCHFORWARD: i32 = 56;
-const BUF_B_P_INF: usize = 10440;
-const BUF_CHANGEDTICK: usize = 224;
-const WIN_W_P_SCB: usize = 1096;
-const WIN_W_P_CRB: usize = 1136;
 
 const EMPTY_PATTERN: Pattern = Pattern {
     pattern: ptr::null_mut(),
@@ -64,12 +61,12 @@ static lastc_bytes: SyncCell<[u8; 33]> = SyncCell::new([0; 33]);
 static lastc_bytelen: AtomicI32 = AtomicI32::new(1);
 
 static saved_spats: SyncCell<[Pattern; 2]> = SyncCell::new([ZERO_PATTERN, ZERO_PATTERN]);
-static saved_mr_pattern: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static saved_mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static saved_mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 static saved_spats_last_idx: AtomicI32 = AtomicI32::new(0);
 static saved_spats_no_hlsearch: AtomicBool = AtomicBool::new(false);
 
-static mr_pattern: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 
 static SAVE_LEVEL: AtomicI32 = AtomicI32::new(0);
@@ -106,20 +103,15 @@ static reovim_search_match_position: SyncCell<Position> = SyncCell::new(Position
 });
 
 pub(super) unsafe fn reovim_search_infercase() -> bool {
-    // SAFETY: Accessed on the editor main thread with a valid current buffer pointer.
-    unsafe {
-        let curbuf = *globals::curbuf.get().cast_const().cast::<*mut c_void>();
-        crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default()
-            && *curbuf.cast::<u8>().add(BUF_B_P_INF).cast::<i32>() != 0
-    }
+    // SAFETY: Queries completion mode on the editor main thread; `curbuf_live` validates `curbuf`.
+    let not_default =
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default() };
+    not_default
+        && crate::value::window::host::curbuf_live().is_some_and(|b| b.read(buf::INFERCASE) != 0)
 }
 
-pub(super) unsafe fn reovim_search_changedtick() -> i64 {
-    // SAFETY: Accessed on the editor main thread with a valid current buffer pointer.
-    unsafe {
-        let curbuf = *globals::curbuf.get().cast_const().cast::<*mut c_void>();
-        *curbuf.cast::<u8>().add(BUF_CHANGEDTICK).cast::<i64>()
-    }
+pub(super) fn reovim_search_changedtick() -> i64 {
+    crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::changedtick)
 }
 
 pub(super) unsafe fn reovim_path_resolve(
@@ -213,21 +205,32 @@ pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
 }
 
 pub(super) unsafe fn reovim_path_prepare(kind: i32) {
-    // SAFETY: Accessed on the editor main thread with a valid current window pointer.
+    if kind == 1 {
+        if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+            cw.write(win::SCROLLBIND, 0);
+            cw.write(win::CURSORBIND, 0);
+        }
+        return;
+    }
+    // SAFETY: Dispatches main-thread tag-preview / cursor validation upcalls on live `curwin`.
     unsafe {
-        let curwin = *globals::curwin.get().cast_const().cast::<*mut c_void>();
         match kind {
             0 => {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
+                let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
             }
-            1 => {
-                *curwin.cast::<u8>().add(WIN_W_P_SCB).cast::<i32>() = 0;
-                *curwin.cast::<u8>().add(WIN_W_P_CRB).cast::<i32>() = 0;
+            2 => {
+                if let Some(cw) = crate::value::window::host::curwin_live() {
+                    dn_check_cursor(cw.as_ptr() as _);
+                }
             }
-            2 => dn_check_cursor(curwin as _),
             3 => {
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin);
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin, UPD_VALID);
+                if let Some(cw) = crate::value::window::host::curwin_live() {
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw.as_ptr());
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                        cw.as_ptr(),
+                        UPD_VALID,
+                    );
+                }
             }
             _ => {}
         }
@@ -304,12 +307,12 @@ pub fn highlight_option() -> *const i32 {
     globals::p_hls.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn pattern() -> *mut *mut u8 {
-    mr_pattern.get()
+pub fn pattern() -> &'static AtomicPtr<u8> {
+    &mr_pattern
 }
 #[inline(always)]
-pub fn saved_pattern() -> *mut *mut u8 {
-    saved_mr_pattern.get()
+pub fn saved_pattern() -> &'static AtomicPtr<u8> {
+    &saved_mr_pattern
 }
 #[inline(always)]
 pub fn pattern_len() -> &'static AtomicUsize {
@@ -469,7 +472,7 @@ macro_rules! state_entry_safe {
 }
 
 search_entry!("search_regcomp", entry_search_regcomp, reovim_search_regcomp, (pat: *mut u8, patlen: usize, used_pat: *mut *mut u8, pat_save: i32, pat_use: i32, options: i32, regmatch: *mut crate::regex::MultiMatch) -> i32);
-state_entry!("get_search_pat", entry_get_search_pat, reovim_search_get_compiled, () -> *mut u8);
+state_entry_safe!("get_search_pat", entry_get_search_pat, reovim_search_get_compiled, () -> *mut u8);
 search_entry!("save_re_pat", entry_save_re_pat, reovim_save_re_pat, (idx: i32, pat: *mut u8, patlen: usize, magic: i32) -> ());
 search_entry!("save_search_patterns", entry_save_search_patterns, reovim_save_search_patterns, () -> ());
 search_entry!("restore_search_patterns", entry_restore_search_patterns, reovim_restore_search_patterns, () -> ());
@@ -481,7 +484,7 @@ state_entry!("last_search_pattern_len", entry_last_search_pattern_len, reovim_se
 state_entry!("ignorecase", entry_ignorecase, reovim_search_ignorecase, (pat: *mut u8) -> i32);
 search_entry!("ignorecase_opt", entry_ignorecase_opt, reovim_ignorecase_opt, (pat: *mut u8, ic_in: i32, scs: i32) -> i32);
 search_entry!("pat_has_uppercase", entry_pat_has_uppercase, reovim_pat_has_uppercase, (pat: *mut u8) -> bool);
-state_entry!("last_csearch", entry_last_csearch, reovim_search_last_character, () -> *const u8);
+state_entry_safe!("last_csearch", entry_last_csearch, reovim_search_last_character, () -> *const u8);
 state_entry_safe!("last_csearch_forward", entry_last_csearch_forward, reovim_search_character_forward, () -> i32);
 state_entry_safe!("last_csearch_until", entry_last_csearch_until, reovim_search_character_until, () -> i32);
 search_entry!("set_last_csearch", entry_set_last_csearch, reovim_set_last_csearch, (c: i32, s: *mut u8, len: i32) -> ());
