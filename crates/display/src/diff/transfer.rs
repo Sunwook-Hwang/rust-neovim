@@ -1,6 +1,6 @@
 //! Copy a range of changed lines between diff buffers, preserving marks and folds.
 use super::{
-    Block, Buffers, DiffTabs,
+    Block, BlockSpan, Buffers, DiffTabs,
     compare::reovim_diff_equal_entry,
     reovim_diff_free,
     retired::diff_tabs,
@@ -200,7 +200,9 @@ pub(super) unsafe extern "C" fn reovim_diffgetput(
                     })
                 {
                     // The fold update uses the saved line/count arrays after unlinking this block.
-                    removed = Some(ptr::read(block));
+                    // Snapshot only the geometry: a bitwise copy of the `Block` would alias its
+                    // owned `changes` buffer, which `reovim_diff_free` already releases.
+                    removed = Some(BlockSpan::from_block(&*block));
                     block = reovim_diff_free(
                         field(*crate::value::window::host::current_tab(), tabs.first),
                         prev,

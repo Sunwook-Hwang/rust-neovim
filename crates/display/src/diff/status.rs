@@ -1,7 +1,7 @@
 //! Window-visible diff status, filler rows and cached inline ranges.
 pub(super) use super::retired::diff_tabs;
 use super::{
-    Block, Buffers, DiffTabs, SLOTS, active_slots, compare::reovim_diff_equal_entry,
+    Block, BlockSpan, Buffers, DiffTabs, SLOTS, active_slots, compare::reovim_diff_equal_entry,
     reovim_diff_check_sanity, reovim_diff_linematch, reovim_diff_set_topline,
     reovim_get_max_diff_length, reovim_run_linematch_algorithm, update::reovim_ex_diffupdate,
 };
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> 
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32) {
+pub(super) unsafe fn reovim_diff_fold_update(block: &BlockSpan, skip: i32) {
     unsafe {
         let tabs = diff_tabs();
         let mut win = *crate::value::window::host::first_win();
