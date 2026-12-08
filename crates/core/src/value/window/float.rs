@@ -213,21 +213,26 @@ unsafe extern "C" fn float_zindex_cmp(a: *const c_void, b: *const c_void) -> i32
     }
 }
 unsafe fn win_float_remove(bang: bool, mut count: i32) {
-    unsafe {
-        let mut windows = Vec::<*mut c_void>::new();
-        let mut window = *super::host::last_win();
-        while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
-            windows.push(window);
-            window = load(window, crate::value::window::WIN_PREV);
+    let mut windows = Vec::<WindowRef>::new();
+    let mut cur = super::host::lastwin_live();
+    while let Some(win) = cur {
+        if !win.is_floating() {
+            break;
         }
-        // Keep libc qsort's tie order: WinClosed hooks can observe removal order.
-        if !windows.is_empty() {
-            super::host::sort_floats(windows.as_mut_ptr(), windows.len());
-        }
-        for window in windows {
-            if tabpage_win_valid(*super::host::current_tab(), window)
-                && win_close(window, false, false) == 0
-            {
+        windows.push(win.raw());
+        cur = win.prev();
+    }
+    // Keep libc qsort's tie order: WinClosed hooks can observe removal order.
+    if !windows.is_empty() {
+        let mut raw_ptrs: Vec<*mut c_void> = windows.iter().map(|w| w.as_ptr()).collect();
+        sort_float_windows(&mut raw_ptrs);
+        for window in raw_ptrs {
+            let valid = WindowRef::from_raw(window).is_some_and(|wref| {
+                super::host::curtab_live()
+                    .is_some_and(|tab| tabpage_win_valid_live(tab, wref))
+            });
+            // SAFETY: `window` was validated as a live window in `curtab` by `tabpage_win_valid_live`.
+            if valid && unsafe { win_close(window, false, false) } == 0 {
                 break;
             }
             if !bang {
@@ -241,33 +246,53 @@ unsafe fn win_float_remove(bang: bool, mut count: i32) {
 }
 export!(entry "win_float_remove", entry_win_float_remove, win_float_remove, (bang: bool, count: i32) -> ());
 unsafe fn win_check_anchored_floats(anchor: *mut c_void) {
-    unsafe {
-        let handle = load::<i32>(anchor, crate::value::window::WIN_HANDLE);
-        let mut window = *super::host::last_win();
-        while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
-            let config = field::<c_void>(window, crate::value::window::WIN_CONFIG);
-            if load::<i32>(config, super::CONFIG_RELATIVE) == super::RELATIVE_WINDOW
-                && load::<i32>(config, super::CONFIG_WINDOW) == handle
-            {
-                *field::<bool>(window, super::WIN_POS_CHANGED) = true;
-            }
-            window = load(window, crate::value::window::WIN_PREV);
+    // SAFETY: FFI caller guarantees `anchor` is a live `win_T*` for the duration of this call.
+    let Some(anchor_win) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(anchor) }) else {
+        return;
+    };
+    let handle = anchor_win.handle();
+    let mut cur = super::host::lastwin_live_mut();
+    while let Some(mut win) = cur {
+        if !win.read(reovim_base::typed_refs::win::FLOATING) {
+            break;
         }
+        if win.read(reovim_base::typed_refs::win::RELATIVE) == super::RELATIVE_WINDOW
+            && win.read(reovim_base::typed_refs::win::CONFIG_WINDOW) == handle
+        {
+            win.write(reovim_base::typed_refs::win::POS_CHANGED, true);
+        }
+        cur = win.into_prev();
     }
 }
 export!(entry "win_check_anchored_floats", entry_win_check_anchored_floats, reovim_win_check_anchored_floats, win_check_anchored_floats, (anchor: *mut c_void) -> ());
-unsafe fn win_float_update_statusline() {
-    unsafe {
-        let mut window = *super::host::last_win();
-        while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
-            let show = *load::<*mut u8>(window, crate::value::window::WIN_STATUSLINE) != 0
-                && (*super::host::last_status() == 1 || *super::host::last_status() == 2);
-            if show != (load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) > 0) {
-                configure_float_copy(window, field(window, crate::value::window::WIN_CONFIG));
-            }
-            window = load(window, crate::value::window::WIN_PREV);
+fn reconfig_float_list(windows: &[WindowRef]) {
+    for &wref in windows {
+        let window = wref.as_ptr();
+        // SAFETY: Each `WindowRef` was collected from the live floating window list.
+        unsafe {
+            configure_float_copy(window, field(window, crate::value::window::WIN_CONFIG));
         }
     }
+}
+unsafe fn win_float_update_statusline() {
+    let last_status = super::host::last_status_val();
+    let show_when_nonempty = last_status == 1 || last_status == 2;
+    let mut cur = super::host::lastwin_live();
+    let mut to_reconfig = Vec::<WindowRef>::new();
+    while let Some(win) = cur {
+        if !win.is_floating() {
+            break;
+        }
+        let stl = win.read(reovim_base::typed_refs::win::STATUSLINE);
+        // SAFETY: `w_p_stl` is a live NUL-terminated option string owned by the window.
+        let has_stl = !stl.is_null() && unsafe { *stl } != 0;
+        let show = has_stl && show_when_nonempty;
+        if show != (win.status_height() > 0) {
+            to_reconfig.push(win.raw());
+        }
+        cur = win.prev();
+    }
+    reconfig_float_list(&to_reconfig);
 }
 export!(entry "win_float_update_statusline", entry_win_float_update_statusline, reovim_win_float_update_statusline, win_float_update_statusline, () -> ());
 unsafe fn win_float_anchor_laststatus() {
@@ -281,13 +306,16 @@ unsafe fn win_float_anchor_laststatus() {
 }
 export!(entry "win_float_anchor_laststatus", entry_win_float_anchor_laststatus, win_float_anchor_laststatus, () -> ());
 unsafe fn win_reconfig_floats() {
-    unsafe {
-        let mut window = *super::host::last_win();
-        while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
-            configure_float_copy(window, field(window, crate::value::window::WIN_CONFIG));
-            window = load(window, crate::value::window::WIN_PREV);
+    let mut cur = super::host::lastwin_live();
+    let mut to_reconfig = Vec::<WindowRef>::new();
+    while let Some(win) = cur {
+        if !win.is_floating() {
+            break;
         }
+        to_reconfig.push(win.raw());
+        cur = win.prev();
     }
+    reconfig_float_list(&to_reconfig);
 }
 export!(entry "win_reconfig_floats", entry_win_reconfig_floats, win_reconfig_floats, () -> ());
 unsafe fn win_float_valid(window: *mut c_void) -> bool {
@@ -317,35 +345,35 @@ unsafe fn win_float_find_preview() -> *mut c_void {
     ptr::null_mut()
 }
 export!(entry "win_float_find_preview", entry_win_float_find_preview, reovim_win_float_find_preview, win_float_find_preview, () -> *mut c_void);
-unsafe fn win_float_find_altwin(window: *mut c_void,
-    tab: *mut c_void,
-) -> *mut c_void {
-    unsafe {
-        let (alternate, fallback) = if tab.is_null() {
-            (*super::host::prev_win(), *super::host::first_win())
-        } else {
-            debug_assert_ne!(tab, *super::host::current_tab());
-            let first = load(tab, crate::value::window::TAB_FIRST);
-            let previous = load(tab, crate::value::window::TAB_PREV);
-            (
-                if tabpage_win_valid(tab, previous) {
-                    previous
-                } else {
-                    first
-                },
-                first,
-            )
-        };
-        if tabpage_win_valid(if tab.is_null() { *super::host::current_tab() } else { tab },
-            alternate,
-        ) && alternate != window
-            && load::<bool>(alternate, crate::value::window::WIN_FOCUSABLE)
-            && !load::<bool>(alternate, crate::value::window::WIN_HIDE)
-        {
-            alternate
-        } else {
-            fallback
+unsafe fn win_float_find_altwin(window: *mut c_void, tab: *mut c_void) -> *mut c_void {
+    // SAFETY: When non-null, FFI caller guarantees `tab` is a live `tabpage_T*`.
+    let explicit_tab = unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) };
+    let target_ref = WindowRef::from_raw(window);
+    let (alternate, fallback, check_tab) = match explicit_tab {
+        None => (
+            super::host::prevwin_live(),
+            super::host::firstwin_live(),
+            super::host::curtab_live(),
+        ),
+        Some(tp) => {
+            debug_assert!(super::host::curtab_live().is_none_or(|cur| cur.raw() != tp.raw()));
+            let first = tp.first_win();
+            let previous = tp.prev_win();
+            let alt = previous
+                .filter(|prev| tabpage_win_valid_live(tp, prev.raw()))
+                .or(first);
+            (alt, first, Some(tp))
         }
+    };
+    if let (Some(alt), Some(tp)) = (alternate, check_tab)
+        && tabpage_win_valid_live(tp, alt.raw())
+        && Some(alt.raw()) != target_ref
+        && alt.is_focusable()
+        && !alt.is_hidden()
+    {
+        alt.as_ptr()
+    } else {
+        fallback.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
     }
 }
 export!(internal reovim_win_float_find_altwin, win_float_find_altwin, (window: *mut c_void, tab: *mut c_void) -> *mut c_void);
@@ -417,23 +445,27 @@ unsafe fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void
 export!(entry "win_float_create_preview", entry_win_float_create_preview, reovim_win_float_create_preview, win_float_create_preview, (enter: bool, new_buffer: bool) -> *mut c_void);
 
 unsafe fn win_border_height(window: *mut c_void) -> i32 {
-    unsafe { let border = field::<i32>(window, crate::value::window::WIN_BORDER_ADJ); *border + *border.add(2) }
+    // SAFETY: FFI caller guarantees `window` is a live `win_T*` for the duration of this call.
+    unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
+        .map_or(0, reovim_base::typed_refs::LiveWindow::border_height)
 }
 unsafe fn win_border_width(window: *mut c_void) -> i32 {
-    unsafe { let border = field::<i32>(window, crate::value::window::WIN_BORDER_ADJ); *border.add(1) + *border.add(3) }
+    // SAFETY: FFI caller guarantees `window` is a live `win_T*` for the duration of this call.
+    unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
+        .map_or(0, reovim_base::typed_refs::LiveWindow::border_width)
 }
 export!(entry "win_border_height", entry_win_border_height, win_border_height, (window: *mut c_void) -> i32);
 export!(entry "win_border_width", entry_win_border_width, win_border_width, (window: *mut c_void) -> i32);
 
 use float_zindex_cmp as float_zindex_cmp_native;
 
-/// # Safety
-/// Sorts `items[..count]` using libc `qsort` to preserve tie-breaking order.
-pub unsafe extern "C" fn reovim_window_sort_floats(items: *mut *mut c_void, count: usize) {
+/// Sorts floating window pointers by descending zindex using libc `qsort` to preserve tie-breaking order.
+fn sort_float_windows(items: &mut [*mut c_void]) {
+    // SAFETY: `items` is a contiguous slice of live floating `win_T*` pointers; `float_zindex_cmp_native` only reads each window's `w_config.zindex`.
     unsafe {
         qsort(
-            items.cast(),
-            count,
+            items.as_mut_ptr().cast(),
+            items.len(),
             core::mem::size_of::<*mut c_void>(),
             float_zindex_cmp_native,
         );

@@ -695,6 +695,38 @@ impl<'a> LiveWindow<'a> {
     }
 
     #[inline(always)]
+    pub fn is_focusable(self) -> bool {
+        self.read(win::FOCUSABLE)
+    }
+
+    #[inline(always)]
+    pub fn is_hidden(self) -> bool {
+        self.read(win::HIDE)
+    }
+
+    #[inline(always)]
+    pub fn border_height(self) -> i32 {
+        let adj = self.read(win::BORDER_ADJ);
+        adj[0] + adj[2]
+    }
+
+    #[inline(always)]
+    pub fn border_width(self) -> i32 {
+        let adj = self.read(win::BORDER_ADJ);
+        adj[1] + adj[3]
+    }
+
+    #[inline(always)]
+    pub fn config_relative(self) -> i32 {
+        self.read(win::RELATIVE)
+    }
+
+    #[inline(always)]
+    pub fn config_window(self) -> i32 {
+        self.read(win::CONFIG_WINDOW)
+    }
+
+    #[inline(always)]
     pub fn topline(self) -> i32 {
         self.read(win::TOPLINE)
     }
@@ -1742,6 +1774,8 @@ pub mod win {
         FieldOffset::new(window::WIN_CONFIG_HEIGHT);
     pub const CONFIG_WIDTH: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_CONFIG_WIDTH);
+    /// `win_T.w_config.window` (`CONFIG_WINDOW == 0`, so offset equals `WIN_CONFIG`).
+    pub const CONFIG_WINDOW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CONFIG);
     pub const CURSORBIND: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORBIND);
     pub const FILL_EOB: FieldOffset<WindowTag, u32> = FieldOffset::new(window::WIN_FILL_EOB);
     pub const FLOAT_INFO: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOAT_INFO);
@@ -3053,5 +3087,14 @@ mod tests {
         let raw = (&raw mut dummy).cast::<c_void>();
         let fref = FrameRef::from_raw(raw).expect("non-null frame ref");
         assert_eq!(fref.as_ptr(), raw);
+    }
+
+    #[test]
+    fn win_config_window_offset_and_alignment() {
+        assert_aligned(win::CONFIG_WINDOW);
+        assert_eq!(
+            win::CONFIG_WINDOW.offset(),
+            crate::window_consts::WIN_CONFIG
+        );
     }
 }

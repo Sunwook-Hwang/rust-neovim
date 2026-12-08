@@ -203,7 +203,6 @@ pub mod host_fns {
         // SAFETY: Caller passes a valid NUL-terminated filename string.
         unsafe { super::frame::reovim_buflist_findname_exp(name.cast_mut()) }
     }
-    pub(crate) use super::frame::reovim_window_sort_floats as sort_floats;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;
 
