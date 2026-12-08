@@ -53,32 +53,26 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     if arg.kind() != STRING {
         return None;
     }
-    // SAFETY: `arg` is a live `STRING` `Value` on the editor main thread.
-    unsafe {
-        let name = (*arg.as_ptr()).data.string;
-        if name.is_null() {
-            return None;
-        }
-        let name_cstr = core::ffi::CStr::from_ptr(name.cast());
-        if let Some(found) = retired::native_find_name(name_cstr) {
-            return Some(found);
-        }
-        let target_bytes = name_cstr.to_bytes();
-        let mut cur = crate::value::window::host::firstbuf_live();
-        while let Some(buf) = cur {
-            let s: *const u8 = buf.read(buf::SFNAME).cast_const();
-            if !s.is_null() {
-                let s_cstr = core::ffi::CStr::from_ptr(s.cast());
-                if (retired::native_url(s_cstr) || retired::native_nofilename(buf))
-                    && s_cstr.to_bytes() == target_bytes
-                {
-                    return Some(buf);
-                }
-            }
-            cur = buf.next();
-        }
-        None
+    let mut numbuf = [0u8; 65];
+    let target_bytes = arg.str_bytes(&mut numbuf)?;
+    let name_cstr = std::ffi::CString::new(target_bytes).ok()?;
+    if let Some(found) = retired::native_find_name(&name_cstr) {
+        return Some(found);
     }
+    let mut cur = crate::value::window::host::firstbuf_live();
+    while let Some(buf) = cur {
+        let s_bytes = buf.read_cstr_bytes(buf::SFNAME);
+        if !buf.read(buf::SFNAME).is_null() && s_bytes == target_bytes {
+            let is_url = std::ffi::CString::new(s_bytes)
+                .ok()
+                .is_some_and(|s_cstr| retired::native_url(&s_cstr));
+            if is_url || retired::native_nofilename(buf) {
+                return Some(buf);
+            }
+        }
+        cur = buf.next();
+    }
+    None
 }
 
 fn find_win_for_curbuf() {
@@ -185,12 +179,10 @@ fn f_bufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         && let Some(arg0) = args.get(0)
     {
         let mut buf = [0u8; 65];
-        // SAFETY: `arg0` is a valid `Value` and `buf` is a 65-byte scratch buffer on the main thread.
-        unsafe {
-            let s = value_string(arg0.as_ptr(), buf.as_mut_ptr());
-            if !s.is_null() {
-                live_buf = retired::native_new_buf(core::ffi::CStr::from_ptr(s.cast()));
-            }
+        if let Some(bytes) = arg0.str_bytes(&mut buf)
+            && let Ok(cstr) = std::ffi::CString::new(bytes)
+        {
+            live_buf = retired::native_new_buf(&cstr);
         }
     }
     if let Some(buf) = live_buf {
@@ -714,20 +706,11 @@ fn f_bufadd(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         return;
     };
     let mut buffer = [0u8; 65];
-    // SAFETY: `arg0` is a valid `Value` and `buffer` is a 65-byte scratch buffer on the main thread.
-    let fnum = unsafe {
-        let name = crate::value::typval_retired::reovim_value_string(
-            arg0.as_ptr(),
-            buffer.as_mut_ptr(),
-            false,
-        );
-        let name_opt = if *name == 0 {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(name.cast()))
-        };
-        retired::native_add(name_opt, 0)
-    };
+    let name_cstr = arg0
+        .str_bytes(&mut buffer)
+        .filter(|b| !b.is_empty())
+        .and_then(|b| std::ffi::CString::new(b).ok());
+    let fnum = retired::native_add(name_cstr.as_deref(), 0);
     result.set_number(i64::from(fnum));
 }
 fn f_getbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
