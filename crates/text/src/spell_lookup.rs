@@ -586,13 +586,7 @@ fn find(m: &mut MatchInfo, mode: i32) {
         }
     }
 }
-unsafe fn check(
-    w: *mut c_void,
-    input: *mut u8,
-    attr: *mut i32,
-    cap: *mut i32,
-    count: bool,
-) -> usize {
+fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: bool) -> usize {
     unsafe {
         if *input <= 32 {
             return 1;
@@ -752,7 +746,7 @@ unsafe fn check(
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// The Native caller supplies valid tree records,live windows and original buffer bounds.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{$inner($($a),*)}
 };}
 export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize);
 /// # Safety

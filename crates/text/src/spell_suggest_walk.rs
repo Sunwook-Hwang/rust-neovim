@@ -227,7 +227,7 @@ fn at(byts: &[u8], i: i32) -> i32 {
 ///      word splitting for now
 ///      "similar_chars()"
 ///      use "slang->sl_repsal" instead of "lp->lp_replang->sl_rep"
-unsafe fn trie_walk(
+fn trie_walk(
     su: &mut SugInfo,
     lp: &LangP,
     fword: *mut u8,

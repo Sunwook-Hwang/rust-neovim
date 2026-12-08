@@ -97,7 +97,7 @@ fn format(parts: &[&[u8]]) {
 }
 // Keep the Native argument boundary without an extra one-use context type.
 #[allow(clippy::too_many_arguments)]
-unsafe fn word(
+fn word(
     lang: *mut Slang,
     input: *mut u8,
     pattern: *mut u8,
@@ -209,7 +209,7 @@ unsafe fn word(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn prefixes(
+fn prefixes(
     lang: *mut Slang,
     input: *mut u8,
     pattern: *mut u8,
@@ -328,7 +328,8 @@ unsafe fn prefixes(
         n
     }
 }
-unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
+fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
+    // SAFETY: Caller passes valid optional `pattern`, `direction`, and live editor spell language list.
     unsafe {
         let mut indices = [0i32; 254];
         let mut current = [0i32; 254];
@@ -633,8 +634,7 @@ macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native records and callbacks follow the original dump,completion and edit ownership contracts.
 pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
-    // SAFETY: Caller satisfies the exported spell output ABI contract.
-    unsafe{$inner($($a),*)}
+    $inner($($a),*)
 }
 };}
 export!(reovim_spell_output_dump,dump,(p:*mut u8,i:i32,d:*mut i32,f:i32)->());

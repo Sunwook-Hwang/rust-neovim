@@ -110,7 +110,7 @@ pub struct Pos {
 use crate::spell_suggest_drive::bytes;
 
 /// Show the numbered list of suggestions and return the number the user picked.
-unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
+fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
     // SAFETY: `sug` holds valid suggestion entries and `badptr`.
     unsafe {
         let flags = *sps_flags.get();

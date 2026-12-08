@@ -222,7 +222,7 @@ fn regcomp(expr: &CStr, strict: bool) -> *mut c_void {
     // SAFETY: `expr` is a valid NUL-terminated `CStr` compiled on the main editor thread.
     unsafe { vim_regcomp(expr.as_ptr().cast(), flags).cast() }
 }
-unsafe fn regfree(prog: *mut c_void) {
+fn regfree(prog: *mut c_void) {
     // SAFETY: caller guarantees `prog` is null or a compiled regex program.
     unsafe {
         regex_free_program(prog.cast());
@@ -294,7 +294,7 @@ fn format_c_bytes(fmt: &[u8], args: &[SafeFmtArg<'_>]) -> Vec<u8> {
     out
 }
 
-pub(crate) unsafe fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
+pub(crate) fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
     // SAFETY: Caller guarantees NUL-terminated format and string arguments.
     unsafe {
         let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
@@ -313,7 +313,7 @@ pub(crate) unsafe fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
     }
 }
 
-pub(crate) unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
+pub(crate) fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
     // SAFETY: Caller guarantees NUL-terminated format and string arguments.
     unsafe {
         let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();

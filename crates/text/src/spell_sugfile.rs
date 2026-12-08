@@ -122,16 +122,13 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
             }
         }
     }
-    // SAFETY: Static NUL-terminated format string with integer argument.
-    unsafe {
-        crate::spell_affix::smsg_fmt(
-            0,
-            c"Total number of words: %d".as_ptr().cast(),
-            &[crate::spell_affix::FormatArg::Unsigned(u64::from(
-                words_done,
-            ))],
-        );
-    }
+    crate::spell_affix::smsg_fmt(
+        0,
+        c"Total number of words: %d".as_ptr().cast(),
+        &[crate::spell_affix::FormatArg::Unsigned(u64::from(
+            words_done,
+        ))],
+    );
     OK
 }
 fn write_file(spin: &mut SpellInfo, fname: &CStr) {
@@ -192,13 +189,10 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
             }
         }
         Err(write::SpellFileWriteError::OpenFailed) => {
-            // SAFETY: Static format string and valid `CStr` filename.
-            unsafe {
-                crate::spell_affix::semsg_fmt(
-                    c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(fname.as_ptr().cast())],
-                );
-            }
+            crate::spell_affix::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::spell_affix::FormatArg::Str(fname.as_ptr().cast())],
+            );
         }
         Err(write::SpellFileWriteError::WriteFailed) => {
             // SAFETY: Static NUL-terminated C string passed to `emsg`.
@@ -257,14 +251,11 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
                 *buf.cast::<u8>().add(8).cast::<i32>()
             }
         };
-        // SAFETY: Static format string with integer argument.
-        unsafe {
-            crate::spell_affix::smsg_fmt(
-                0,
-                c"Number of words after soundfolding: %d".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Unsigned(word_count as u64)],
-            );
-        }
+        crate::spell_affix::smsg_fmt(
+            0,
+            c"Number of words after soundfolding: %d".as_ptr().cast(),
+            &[crate::spell_affix::FormatArg::Unsigned(word_count as u64)],
+        );
 
         // Compress the soundfold trie.
         say(spin, c"Compressing word tree...");

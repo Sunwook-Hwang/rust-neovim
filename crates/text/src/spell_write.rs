@@ -472,13 +472,10 @@ pub fn write(spin: &mut SpellInfo, fname: &CStr) -> i32 {
     match write_bytes_to_cfile(fname, &data) {
         Ok(()) => OK,
         Err(SpellFileWriteError::OpenFailed) => {
-            // SAFETY: Format literal and `fname` are valid NUL-terminated C strings.
-            unsafe {
-                crate::spell_affix::semsg_fmt(
-                    c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(fname.as_ptr().cast())],
-                );
-            }
+            crate::spell_affix::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::spell_affix::FormatArg::Str(fname.as_ptr().cast())],
+            );
             FAIL
         }
         Err(SpellFileWriteError::WriteFailed) => {

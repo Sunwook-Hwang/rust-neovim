@@ -128,7 +128,8 @@ pub fn join(out: &mut [u8], parts: &[&[u8]]) {
     }
     out[used] = 0;
 }
-unsafe fn callback(count: i32, names: *mut *mut u8, all: bool, state: *mut LoadState) -> bool {
+fn callback(count: i32, names: *mut *mut u8, all: bool, state: *mut LoadState) -> bool {
+    // SAFETY: Caller passes `count` NUL-terminated filenames in `names` and a live `LoadState`.
     unsafe {
         for i in 0..count {
             let lang = spell_file_read::reovim_spell_file_load(
@@ -159,7 +160,7 @@ unsafe extern "C" fn runtime_callback(
     all: bool,
     cookie: *mut c_void,
 ) -> bool {
-    unsafe { callback(count, names, all, cookie.cast::<LoadState>()) }
+    callback(count, names, all, cookie.cast::<LoadState>())
 }
 fn load(lang_cstr: &CStr) {
     let lang: *const u8 = lang_cstr.as_ptr().cast();
@@ -253,7 +254,7 @@ fn load(lang_cstr: &CStr) {
         *field::<i32>(current_buffer(), OFF_B_LOCKED) -= 1;
     }
 }
-unsafe fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
+fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
     // SAFETY: caller guarantees valid `input`, writable `out[..capacity]`.
     unsafe { copy_option_part(input, out, capacity, c",".as_ptr().cast_mut().cast()) }
 }
@@ -569,7 +570,7 @@ fn option() -> *const u8 {
         ptr::null()
     }
 }
-unsafe fn compile(syn: *mut c_void) -> *const u8 {
+fn compile(syn: *mut c_void) -> *const u8 {
     // SAFETY: caller guarantees `syn` is a valid syntax/buffer struct with `OFF_B_CAP_PROG`/`OFF_B_P_SPC`.
     unsafe {
         let slot = field::<*mut Prog>(syn, OFF_B_CAP_PROG);
@@ -607,7 +608,11 @@ export!(reovim_spell_language_parse,parse,(w:*mut c_void)->*mut u8);
 pub unsafe extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
     option()
 }
-export!(reovim_spell_language_compile,compile,(s:*mut c_void)->*const u8);
+/// # Safety
+/// Called on the main editor thread with a live syntax/buffer struct pointer.
+pub unsafe extern "C-unwind" fn reovim_spell_language_compile(s: *mut c_void) -> *const u8 {
+    compile(s)
+}
 /// Pure Safe Rust extractor for a 2-letter `_XX` region suffix inside a `.spl` filename tail.
 /// Returns `(underscore_index, [reg0, reg1])` when the first `_` is followed by exactly two ASCII
 /// letters not followed by a third ASCII letter.
