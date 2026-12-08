@@ -5,11 +5,11 @@
 //! Non-pointer Host values are the C expressions of the retired initializers, written as
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
-use crate::decoration::{Provider, ProviderVec};
+use crate::decoration::Provider;
 pub(crate) use crate::script::{Object, ScriptFn};
 use core::cell::{Cell, RefCell};
-use reovim_base::SyncCell;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 struct NativeOnWinEntry {
     callback: ScriptFn,
@@ -255,36 +255,127 @@ pub use crate::value::abi_types::SyncWrap;
 // re-export the rest of the crate names it through.
 pub use crate::startup::globals_retired::curbuf;
 
-/// `static kvec_t(DecorProvider) decor_providers = KV_INITIAL_VALUE;`
-pub(crate) static DECOR_PROVIDERS: SyncCell<ProviderVec> = SyncCell::new(ProviderVec {
-    size: 0,
-    capacity: 0,
-    items: core::ptr::null_mut(),
-});
+/// Heap-pinned `Provider` slot so `*mut Provider` handles returned by `get_decor_provider`
+/// stay at a stable address even if Lua callbacks reentrantly grow the outer `Vec`.
+pub(crate) struct OwnedProvider(Box<Provider>);
 
-/// `&kv_a(decor_providers, index)` of the retired `reovim_provider_reserve`.
-pub(crate) unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
-    unsafe {
-        let v = DECOR_PROVIDERS.get();
-        if (*v).capacity <= index {
-            (*v).size = index + 1;
-            // kv_roundup32
-            let mut capacity = index;
-            capacity |= capacity >> 1;
-            capacity |= capacity >> 2;
-            capacity |= capacity >> 4;
-            capacity |= capacity >> 8;
-            capacity |= capacity >> 16;
-            capacity += 1;
-            (*v).capacity = capacity;
-            (*v).items =
-                crate::allocation::xrealloc((*v).items.cast(), size_of::<Provider>() * capacity)
-                    .cast();
-        } else if (*v).size <= index {
-            (*v).size = index + 1;
-        }
-        (*v).items.add(index)
+impl OwnedProvider {
+    fn new(namespace: i32) -> Self {
+        Self(Box::new(Provider::new(namespace)))
     }
+
+    #[inline]
+    pub(crate) fn as_ref(&self) -> &Provider {
+        &self.0
+    }
+
+    #[inline]
+    pub(crate) fn as_mut(&mut self) -> &mut Provider {
+        &mut self.0
+    }
+
+    #[inline]
+    fn as_mut_ptr(&mut self) -> *mut Provider {
+        self.0.as_mut() as *mut Provider
+    }
+}
+
+/// Safe Rust registry of Lua decoration providers.
+pub(crate) struct ProviderRegistry {
+    items: Vec<OwnedProvider>,
+}
+
+impl ProviderRegistry {
+    const fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&Provider> {
+        self.items.get(index).map(OwnedProvider::as_ref)
+    }
+
+    pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut Provider> {
+        self.items.get_mut(index).map(OwnedProvider::as_mut)
+    }
+
+    pub(crate) fn get_or_insert_ptr(&mut self, namespace: i32, force: bool) -> *mut Provider {
+        for item in &mut self.items {
+            if item.as_ref().namespace == namespace {
+                return item.as_mut_ptr();
+            }
+        }
+        if !force {
+            return core::ptr::null_mut();
+        }
+        self.items.push(OwnedProvider::new(namespace));
+        self.items.last_mut().expect("just pushed").as_mut_ptr()
+    }
+
+    pub(crate) fn invalidate_hl_caches(&mut self) {
+        for item in &mut self.items {
+            item.as_mut().hl_cached = false;
+        }
+    }
+
+    pub(crate) fn has_active_line_or_range(&self) -> bool {
+        self.items
+            .iter()
+            .any(|p| p.as_ref().is_active_line_or_range())
+    }
+
+    pub(crate) fn has_active_conceal_line(&self) -> bool {
+        self.items
+            .iter()
+            .any(|p| p.as_ref().is_active_conceal_line())
+    }
+
+    pub(crate) fn drain_all(&mut self) -> Vec<OwnedProvider> {
+        core::mem::take(&mut self.items)
+    }
+}
+
+static DECOR_PROVIDERS: Mutex<ProviderRegistry> = Mutex::new(ProviderRegistry::new());
+
+fn lock_providers() -> std::sync::MutexGuard<'static, ProviderRegistry> {
+    DECOR_PROVIDERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn provider_count() -> usize {
+    lock_providers().len()
+}
+
+pub(crate) fn with_provider<R>(index: usize, f: impl FnOnce(&Provider) -> R) -> Option<R> {
+    lock_providers().get(index).map(f)
+}
+
+pub(crate) fn with_provider_mut<R>(index: usize, f: impl FnOnce(&mut Provider) -> R) -> Option<R> {
+    lock_providers().get_mut(index).map(f)
+}
+
+pub(crate) fn get_or_insert_provider_ptr(namespace: i32, force: bool) -> *mut Provider {
+    lock_providers().get_or_insert_ptr(namespace, force)
+}
+
+pub(crate) fn invalidate_all_provider_hl_caches() {
+    lock_providers().invalidate_hl_caches();
+}
+
+pub(crate) fn has_active_lua_line_or_range() -> bool {
+    lock_providers().has_active_line_or_range()
+}
+
+pub(crate) fn has_active_lua_conceal_line() -> bool {
+    lock_providers().has_active_conceal_line()
+}
+
+pub(crate) fn drain_all_providers() -> Vec<OwnedProvider> {
+    lock_providers().drain_all()
 }
 
 pub use crate::decoration::{
@@ -377,5 +468,47 @@ mod tests {
         set_on_range(79, None).unwrap();
         invoke_native_on_range(1000, 1, 6, 0, 7, 0);
         SEEN.with(|s| assert_eq!(s.borrow().len(), 1));
+    }
+
+    #[test]
+    fn provider_registry_keeps_addresses_stable_and_tracks_active_flags() {
+        let mut reg = ProviderRegistry::new();
+        assert_eq!(reg.len(), 0);
+        assert!(reg.get_or_insert_ptr(10, false).is_null());
+
+        let p1 = reg.get_or_insert_ptr(10, true);
+        assert!(!p1.is_null());
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.get_or_insert_ptr(10, false), p1);
+
+        // Grow well past initial Vec capacity; Box<Provider> address must not move.
+        for ns in 11..40 {
+            let _ = reg.get_or_insert_ptr(ns, true);
+        }
+        assert_eq!(reg.get_or_insert_ptr(10, false), p1);
+
+        assert!(!reg.has_active_line_or_range());
+        assert!(!reg.has_active_conceal_line());
+
+        let p0 = reg.get_mut(0).expect("provider 0");
+        p0.state = 1; // ACTIVE
+        p0.line = 42;
+        p0.hl_cached = true;
+        assert!(reg.has_active_line_or_range());
+        assert!(reg.has_active_conceal_line()); // conceal defaults to -1 (!= LUA_NOREF)
+
+        reg.invalidate_hl_caches();
+        assert!(!reg.get(0).expect("provider 0").hl_cached);
+
+        let mut freed = Vec::new();
+        reg.get_mut(0)
+            .expect("provider 0")
+            .clear_lua_refs(|r| freed.push(r));
+        assert!(freed.contains(&42));
+        assert!(!reg.has_active_line_or_range());
+
+        let drained = reg.drain_all();
+        assert_eq!(drained.len(), 30);
+        assert_eq!(reg.len(), 0);
     }
 }

@@ -26,7 +26,13 @@ pub static to_free_virt: SyncCell<*mut VirtText> = SyncCell::new(ptr::null_mut()
 #[allow(non_upper_case_globals)]
 pub static to_free_sh: SyncCell<u32> = SyncCell::new(u32::MAX);
 /// `static int sign_add_id = 0;`
-pub(crate) static SIGN_ADD_ID: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static SIGN_ADD_ID: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(0);
+
+#[inline]
+pub(crate) fn next_sign_add_id() -> i32 {
+    SIGN_ADD_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+}
 
 // Values of the C enums the ported callbacks used.
 const K_MT_META_SIGN_TEXT: usize = 3;

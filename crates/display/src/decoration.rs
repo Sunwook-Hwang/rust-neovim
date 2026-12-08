@@ -25,6 +25,56 @@ pub struct Provider {
     pub error_count: u8,
 }
 impl Provider {
+    pub const fn new(namespace: i32) -> Self {
+        Self {
+            namespace,
+            state: DISABLED,
+            skip_row: 0,
+            skip_col: 0,
+            start: LUA_NOREF,
+            buffer: LUA_NOREF,
+            window: LUA_NOREF,
+            line: LUA_NOREF,
+            range: LUA_NOREF,
+            end: LUA_NOREF,
+            highlight: LUA_NOREF,
+            spell: LUA_NOREF,
+            conceal: -1,
+            hl_valid: 0,
+            hl_cached: false,
+            error_count: 0,
+        }
+    }
+
+    #[inline]
+    pub fn is_active_line_or_range(&self) -> bool {
+        self.state == ACTIVE && (self.line != LUA_NOREF || self.range != LUA_NOREF)
+    }
+
+    #[inline]
+    pub fn is_active_conceal_line(&self) -> bool {
+        self.state != DISABLED && self.conceal != LUA_NOREF
+    }
+
+    pub fn clear_lua_refs(&mut self, mut free_ref: impl FnMut(i32)) {
+        for slot in [
+            &mut self.start,
+            &mut self.buffer,
+            &mut self.window,
+            &mut self.line,
+            &mut self.range,
+            &mut self.end,
+            &mut self.spell,
+            &mut self.conceal,
+        ] {
+            if *slot != LUA_NOREF {
+                free_ref(*slot);
+                *slot = LUA_NOREF;
+            }
+        }
+        self.state = DISABLED;
+    }
+
     /// Records a callback error; returns `true` if a diagnostic should be reported.
     /// Automatically disables the provider once `error_count` reaches 3.
     #[inline]
@@ -46,12 +96,6 @@ impl Provider {
     }
 }
 
-#[repr(C)]
-pub struct ProviderVec {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut Provider,
-}
 /// `LUA_NOREF`.
 const LUA_NOREF: i32 = -2;
 // `MarkTree` field offset.
@@ -65,10 +109,6 @@ pub use reovim_state::decoration::{
 pub struct DecorProviders;
 
 impl DecorProviders {
-    #[inline(always)]
-    pub(crate) fn providers(&self) -> *mut ProviderVec {
-        crate::decoration_provider::DECOR_PROVIDERS.get()
-    }
     #[inline(always)]
     pub(crate) fn textlock(&self) -> *mut i32 {
         crate::startup::globals_retired::textlock.get().cast()
@@ -121,9 +161,6 @@ const WIN_DISABLED: i32 = 2;
 const REDRAW_DISABLED: i32 = 3;
 const DISABLED: i32 = 4;
 use crate::options::load;
-unsafe fn provider(h: &DecorProviders, index: usize) -> *mut Provider {
-    unsafe { (*h.providers()).items.add(index) }
-}
 fn integer(kind: i32, value: i64) -> ApiObject {
     ApiObject {
         kind,
@@ -179,10 +216,9 @@ unsafe fn invoke(
         *h.textlock() += 1;
         let ret = provider_call(reference, name, args, !result.is_null(), &mut error, h);
         *h.textlock() -= 1;
-        // Lua can grow the provider vector; retain an index across the callback.
-        let p = provider(h, index);
+        // Lua can grow the provider registry; re-index safely after the callback.
         if error.kind == -1 {
-            (*p).clear_errors();
+            crate::decoration_provider::with_provider_mut(index, Provider::clear_errors);
             if !result.is_null() {
                 debug_assert_eq!(ret.kind, 5);
                 *result = ret.data.array;
@@ -195,8 +231,14 @@ unsafe fn invoke(
                 return true;
             }
         }
-        if error.kind != -1 && (*p).record_error() {
-            crate::decoration_diagnostic::report((*p).namespace, name, error.message);
+        if error.kind != -1
+            && let Some((should_report, ns)) =
+                crate::decoration_provider::with_provider_mut(index, |p| {
+                    (p.record_error(), p.namespace)
+                })
+            && should_report
+        {
+            crate::decoration_diagnostic::report(ns, name, error.message);
         }
         clear_api_error(&mut error);
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
@@ -215,16 +257,19 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
     unsafe {
         let h = &DecorProviders;
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).spell != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let spell_ref = crate::decoration_provider::with_provider(i, |p| {
+                (p.state != DISABLED && p.spell != LUA_NOREF).then_some(p.spell)
+            })
+            .flatten();
+            if let Some(spell_ref) = spell_ref {
                 let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::BUFFER);
                 call(
                     h,
                     i,
                     c"spell",
-                    (*p).spell,
+                    spell_ref,
                     [
                         integer(
                             2,
@@ -280,16 +325,19 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
         );
         let keys = key_count(h, window);
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).conceal != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let conceal_ref = crate::decoration_provider::with_provider(i, |p| {
+                (p.state != DISABLED && p.conceal != LUA_NOREF).then_some(p.conceal)
+            })
+            .flatten();
+            if let Some(conceal_ref) = conceal_ref {
                 let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::BUFFER);
                 call(
                     h,
                     i,
                     c"conceal_line",
-                    (*p).conceal,
+                    conceal_ref,
                     [
                         integer(
                             2,
@@ -319,20 +367,30 @@ pub unsafe extern "C" fn reovim_decor_providers_start() {
     unsafe {
         let h = &DecorProviders;
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).start != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let start_ref = crate::decoration_provider::with_provider_mut(i, |p| {
+                if p.state != DISABLED && p.start != LUA_NOREF {
+                    Some(p.start)
+                } else {
+                    if p.state != DISABLED {
+                        p.state = ACTIVE;
+                    }
+                    None
+                }
+            })
+            .flatten();
+            if let Some(start_ref) = start_ref {
                 let active = call(
                     h,
                     i,
                     c"start",
-                    (*p).start,
+                    start_ref,
                     [integer(2, *h.display_tick() as i32 as i64)],
                     ptr::null_mut(),
                 );
-                (*provider(h, i)).state = if active { ACTIVE } else { REDRAW_DISABLED };
-            } else if (*p).state != DISABLED {
-                (*p).state = ACTIVE;
+                crate::decoration_provider::with_provider_mut(i, |p| {
+                    p.state = if active { ACTIVE } else { REDRAW_DISABLED };
+                });
             }
             i += 1;
         }
@@ -344,7 +402,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
     unsafe {
         let h = &DecorProviders;
         debug_assert!(*h.current_end() == 0 && *h.future_begin() == *h.ranges_size() as i32);
-        if (*h.providers()).size > 0 || crate::decoration_provider::has_native_on_win() {
+        if crate::decoration_provider::provider_count() > 0
+            || crate::decoration_provider::has_native_on_win()
+        {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(window);
         }
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -356,21 +416,24 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
                     .read(reovim_state::typed_refs::buf::LINES),
             );
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state == WIN_DISABLED {
-                (*p).state = ACTIVE;
-            }
-            (*p).skip_row = 0;
-            (*p).skip_col = 0;
-            if (*p).state == ACTIVE && (*p).window != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let win_ref = crate::decoration_provider::with_provider_mut(i, |p| {
+                if p.state == WIN_DISABLED {
+                    p.state = ACTIVE;
+                }
+                p.skip_row = 0;
+                p.skip_col = 0;
+                (p.state == ACTIVE && p.window != LUA_NOREF).then_some(p.window)
+            })
+            .flatten();
+            if let Some(win_ref) = win_ref {
                 let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::BUFFER);
                 if !call(
                     h,
                     i,
                     c"win",
-                    (*p).window,
+                    win_ref,
                     [
                         integer(
                             9,
@@ -394,7 +457,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
                     ],
                     ptr::null_mut(),
                 ) {
-                    (*provider(h, i)).state = WIN_DISABLED;
+                    crate::decoration_provider::with_provider_mut(i, |p| {
+                        p.state = WIN_DISABLED;
+                    });
                 }
             }
             i += 1;
@@ -418,59 +483,15 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
 }
 /// Returns `true` if any registered decoration provider is currently `ACTIVE`
 /// with an `on_line` or `on_range` callback.
-///
-/// # Safety
-/// Must be called on Neovim's main thread while `DECOR_PROVIDERS` is not being mutated.
-pub unsafe fn has_active_line_or_range_provider() -> bool {
-    if crate::decoration_provider::has_native_on_range() {
-        return true;
-    }
-    // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
-    // are initialized `Provider` structs.
-    unsafe {
-        let v = crate::decoration_provider::DECOR_PROVIDERS
-            .get()
-            .cast_const();
-        let len = (*v).size;
-        let items = (*v).items;
-        let mut i = 0;
-        while i < len {
-            let p = items.add(i);
-            if (*p).state == ACTIVE && ((*p).line != LUA_NOREF || (*p).range != LUA_NOREF) {
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
+pub fn has_active_line_or_range_provider() -> bool {
+    crate::decoration_provider::has_native_on_range()
+        || crate::decoration_provider::has_active_lua_line_or_range()
 }
 
 /// Returns `true` if any native or Lua `_on_conceal_line` decoration provider is enabled.
-///
-/// # Safety
-/// Must be called on Neovim's main thread while `DECOR_PROVIDERS` is not being mutated.
-pub unsafe fn has_active_conceal_line_provider() -> bool {
-    if crate::decoration_provider::has_native_on_conceal_line() {
-        return true;
-    }
-    // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
-    // are initialized `Provider` structs.
-    unsafe {
-        let v = crate::decoration_provider::DECOR_PROVIDERS
-            .get()
-            .cast_const();
-        let len = (*v).size;
-        let items = (*v).items;
-        let mut i = 0;
-        while i < len {
-            let p = items.add(i);
-            if (*p).state != DISABLED && (*p).conceal != LUA_NOREF {
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
+pub fn has_active_conceal_line_provider() -> bool {
+    crate::decoration_provider::has_native_on_conceal_line()
+        || crate::decoration_provider::has_active_lua_conceal_line()
 }
 
 /// # Safety
@@ -481,16 +502,19 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
         let h = &DecorProviders;
         *h.running() = true;
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state == ACTIVE && (*p).line != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let line_ref = crate::decoration_provider::with_provider(i, |p| {
+                (p.state == ACTIVE && p.line != LUA_NOREF).then_some(p.line)
+            })
+            .flatten();
+            if let Some(line_ref) = line_ref {
                 let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::BUFFER);
                 if !call(
                     h,
                     i,
                     c"line",
-                    (*p).line,
+                    line_ref,
                     [
                         integer(
                             9,
@@ -508,7 +532,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
                     ],
                     ptr::null_mut(),
                 ) {
-                    (*provider(h, i)).state = WIN_DISABLED;
+                    crate::decoration_provider::with_provider_mut(i, |p| {
+                        p.state = WIN_DISABLED;
+                    });
                 }
                 let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
             }
@@ -531,14 +557,19 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
         let h = &DecorProviders;
         *h.running() = true;
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state == ACTIVE && (*p).range != LUA_NOREF {
-                if (*p).skip_row > end_row || ((*p).skip_row == end_row && (*p).skip_col >= end_col)
+        while i < crate::decoration_provider::provider_count() {
+            let range_ref = crate::decoration_provider::with_provider(i, |p| {
+                if p.state == ACTIVE
+                    && p.range != LUA_NOREF
+                    && !(p.skip_row > end_row || (p.skip_row == end_row && p.skip_col >= end_col))
                 {
-                    i += 1;
-                    continue;
+                    Some(p.range)
+                } else {
+                    None
                 }
+            })
+            .flatten();
+            if let Some(range_ref) = range_ref {
                 let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::BUFFER);
                 let mut result = empty_array();
@@ -546,7 +577,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     h,
                     i,
                     c"range",
-                    (*p).range,
+                    range_ref,
                     [
                         integer(
                             9,
@@ -567,15 +598,12 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     ],
                     &mut result,
                 );
-                let p = provider(h, i);
-                if !status {
-                    (*p).state = WIN_DISABLED;
+                let result_update = if !status {
+                    Some(Err(()))
                 } else if result.size >= 1 {
                     let first = *result.items;
                     if first.kind == 1 {
-                        if !first.data.boolean {
-                            (*p).state = WIN_DISABLED;
-                        }
+                        (!first.data.boolean).then_some(Err(()))
                     } else if first.kind == 2 {
                         let mut col = 0;
                         if result.size >= 2 {
@@ -584,9 +612,21 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                                 col = second.data.integer;
                             }
                         }
-                        (*p).skip_row = first.data.integer as i32;
-                        (*p).skip_col = col as i32;
+                        Some(Ok((first.data.integer as i32, col as i32)))
+                    } else {
+                        None
                     }
+                } else {
+                    None
+                };
+                if let Some(update) = result_update {
+                    crate::decoration_provider::with_provider_mut(i, |p| match update {
+                        Err(()) => p.state = WIN_DISABLED,
+                        Ok((skip_row, skip_col)) => {
+                            p.skip_row = skip_row;
+                            p.skip_col = skip_col;
+                        }
+                    });
                 }
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(result);
                 let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
@@ -616,14 +656,17 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(buffer: *mut c_void) 
     unsafe {
         let h = &DecorProviders;
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state == ACTIVE && (*p).buffer != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let buf_ref = crate::decoration_provider::with_provider(i, |p| {
+                (p.state == ACTIVE && p.buffer != LUA_NOREF).then_some(p.buffer)
+            })
+            .flatten();
+            if let Some(buf_ref) = buf_ref {
                 call(
                     h,
                     i,
                     c"buf",
-                    (*p).buffer,
+                    buf_ref,
                     [
                         integer(
                             8,
@@ -646,14 +689,17 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end() {
     unsafe {
         let h = &DecorProviders;
         let mut i = 0;
-        while i < (*h.providers()).size {
-            let p = provider(h, i);
-            if (*p).state != DISABLED && (*p).end != LUA_NOREF {
+        while i < crate::decoration_provider::provider_count() {
+            let end_ref = crate::decoration_provider::with_provider(i, |p| {
+                (p.state != DISABLED && p.end != LUA_NOREF).then_some(p.end)
+            })
+            .flatten();
+            if let Some(end_ref) = end_ref {
                 call(
                     h,
                     i,
                     c"end",
-                    (*p).end,
+                    end_ref,
                     [integer(2, *h.display_tick() as i32 as i64)],
                     ptr::null_mut(),
                 );
@@ -666,11 +712,10 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end() {
 /// # Safety
 /// Host points to live native editor storage.
 pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
+    crate::decoration_provider::invalidate_all_provider_hl_caches();
+    // SAFETY: Main-thread read/reset of `ns_hl_active` global.
     unsafe {
         let h = &DecorProviders;
-        for i in 0..(*h.providers()).size {
-            (*provider(h, i)).hl_cached = false;
-        }
         if *h.active_namespace() != 0 {
             *h.active_namespace() = -1;
             let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
@@ -680,80 +725,28 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
 /// # Safety
 /// Host points to live native editor storage; namespace is positive.
 pub unsafe extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
-    unsafe {
-        let h = &DecorProviders;
-        debug_assert!(namespace > 0);
-        let length = (*h.providers()).size;
-        for i in 0..length {
-            let p = provider(h, i);
-            if (*p).namespace == namespace {
-                return p;
-            }
-        }
-        if !force {
-            return ptr::null_mut();
-        }
-        let p = crate::decoration_provider::reovim_provider_reserve(length);
-        let no_ref = LUA_NOREF;
-        p.write(Provider {
-            namespace,
-            state: DISABLED,
-            skip_row: 0,
-            skip_col: 0,
-            start: no_ref,
-            buffer: no_ref,
-            window: no_ref,
-            line: no_ref,
-            range: no_ref,
-            end: no_ref,
-            highlight: no_ref,
-            spell: no_ref,
-            conceal: -1,
-            hl_valid: 0,
-            hl_cached: false,
-            error_count: 0,
-        });
-        p
-    }
+    debug_assert!(namespace > 0);
+    crate::decoration_provider::get_or_insert_provider_ptr(namespace, force)
 }
 /// # Safety
 /// Provider is null or native-owned storage; host points to the editor.
 pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider) {
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: `p` is non-null and points to a live `Provider` on the main thread.
     unsafe {
-        if p.is_null() {
-            return;
-        }
-        let _h = &DecorProviders;
-        for reference in [
-            ptr::addr_of_mut!((*p).start),
-            ptr::addr_of_mut!((*p).buffer),
-            ptr::addr_of_mut!((*p).window),
-            ptr::addr_of_mut!((*p).line),
-            ptr::addr_of_mut!((*p).range),
-            ptr::addr_of_mut!((*p).end),
-            ptr::addr_of_mut!((*p).spell),
-            ptr::addr_of_mut!((*p).conceal),
-        ] {
-            if *reference != LUA_NOREF {
-                crate::upcalls::reovim_lua_free_ref(*reference);
-                *reference = LUA_NOREF;
-            }
-        }
-        (*p).state = DISABLED;
+        (*p).clear_lua_refs(|r| crate::upcalls::reovim_lua_free_ref(r));
     }
 }
 /// # Safety
 /// Host points to the native editor during teardown.
 pub unsafe extern "C" fn reovim_decor_free_all_mem() {
-    unsafe {
-        let h = &DecorProviders;
-        for i in 0..(*h.providers()).size {
-            reovim_decor_provider_clear(provider(h, i));
-        }
-        crate::allocation::reovim_xfree((*h.providers()).items.cast());
-        (*h.providers()).items = ptr::null_mut();
-        (*h.providers()).size = 0;
-        (*h.providers()).capacity = 0;
+    for mut p in crate::decoration_provider::drain_all_providers() {
+        p.as_mut().clear_lua_refs(|r| {
+            // SAFETY: Editor teardown frees live Lua refs on the main thread.
+            unsafe { crate::upcalls::reovim_lua_free_ref(r) }
+        });
     }
 }
 
@@ -791,10 +784,6 @@ impl Decorations {
             .get()
             .wrapping_byte_add(core::mem::offset_of!(DecorState, window))
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn sign_add_id(&self) -> *mut i32 {
-        crate::decoration_retired::SIGN_ADD_ID.get()
     }
     #[inline(always)]
     pub fn win_min_sign_width(&self) -> usize {
@@ -1300,8 +1289,7 @@ unsafe fn put_sign(
 ) {
     unsafe {
         if (*sh).flags & 1 != 0 {
-            (*sh).sign_add_id = *h.sign_add_id();
-            *h.sign_add_id() = (*h.sign_add_id()).wrapping_add(1);
+            (*sh).sign_add_id = crate::decoration_retired::next_sign_add_id();
             if (*sh).text[0] != 0 {
                 reovim_buf_signcols_count_range(buffer, row1, row2, 1, 0);
                 recompute_number_width(h, buffer, false);
