@@ -1566,26 +1566,25 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
             capacity: 0,
             items: ptr::null_mut(),
         };
-        let mut current = info;
-        while !current.is_null() {
-            let mut next = current;
-            while *next != 0 && *next != b'\n' {
-                next = next.add(1);
+        let info_bytes = if info.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(info.cast()).to_bytes()
+        };
+        for line_bytes in split_preview_lines(info_bytes) {
+            let length = line_bytes.len();
+            let copy = reovim_base::allocation::ops::malloc(length + 1).cast::<u8>();
+            if length > 0 {
+                ptr::copy_nonoverlapping(line_bytes.as_ptr(), copy, length);
             }
-            let has_next = *next == b'\n';
-            if has_next {
-                *next = 0;
-            }
-            if *current == 0 && !has_next {
-                break;
-            }
+            *copy.add(length) = 0;
             let wrap = window
                 .cast::<u8>()
                 .add(crate::value::window::WIN_WRAP)
                 .cast::<i32>();
             let saved_wrap = wrap.read();
             wrap.write(0);
-            let width = preview_line_width(window, current);
+            let width = preview_line_width(window, copy);
             wrap.write(saved_wrap);
             *max_width = (*max_width).max(width);
             if replacement.size == replacement.capacity {
@@ -1600,9 +1599,6 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
                 )
                 .cast();
             }
-            let length = next.offset_from(current) as usize;
-            let copy = reovim_base::allocation::ops::malloc(length + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(current, copy, length + 1);
             replacement.items.add(replacement.size).write(ApiObject {
                 kind: 4,
                 data: ApiData {
@@ -1614,12 +1610,6 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
             });
             replacement.size += 1;
             *line += 1;
-            if has_next {
-                *next = b'\n';
-                current = next.add(1);
-            } else {
-                current = ptr::null_mut();
-            }
         }
         let mut arena = crate::ui::Arena {
             current_block: ptr::null_mut(),
@@ -2956,6 +2946,14 @@ unsafe fn pum_buffer_set_lines(
     }
 }
 
+/// Splits popup-preview info text into `\n`-delimited lines without mutating the source buffer,
+/// matching the C loop that drops the trailing empty segment after a final `\n`.
+fn split_preview_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split_inclusive(|&b| b == b'\n')
+        .map(|chunk| chunk.strip_suffix(b"\n").unwrap_or(chunk))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3176,5 +3174,17 @@ mod tests {
         assert_eq!(bounds.hit_test(11, 18), Some(3));
         assert_eq!(bounds.hit_test(12, 10), None);
         assert_eq!(bounds.hit_test(9, 3), None);
+    }
+
+    #[test]
+    fn split_preview_lines_handles_empty_trailing_newline_and_blank_lines() {
+        fn collect(b: &[u8]) -> Vec<&[u8]> {
+            split_preview_lines(b).collect()
+        }
+        assert_eq!(collect(b""), Vec::<&[u8]>::new());
+        assert_eq!(collect(b"abc"), vec![&b"abc"[..]]);
+        assert_eq!(collect(b"abc\n"), vec![&b"abc"[..]]);
+        assert_eq!(collect(b"\n"), vec![&b""[..]]);
+        assert_eq!(collect(b"a\n\nb\n"), vec![&b"a"[..], &b""[..], &b"b"[..]]);
     }
 }

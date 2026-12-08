@@ -2392,76 +2392,20 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
                     c = ops_hf::gchar_cursor();
                 }
 
-                // Prepare the leading characters in buf1[].
-                // When there are many leading zeros it could be very long.
-                // Allocate a bit too much.
-                let buf1 = crate::foundations::memory_retired::xmalloc(
-                    (length as isize as usize).wrapping_add(NUMBUFLEN),
-                )
-                .cast::<u8>();
-                let mut p = buf1;
-                if negative && (!visual || was_positive) {
-                    *p = b'-';
-                    p = p.add(1);
-                }
-                if pre != 0 {
-                    *p = b'0';
-                    p = p.add(1);
-                    length -= 1;
-                }
-                let pre_is = |a: u8, bb: u8| pre == i32::from(a) || pre == i32::from(bb);
-                if pre_is(b'b', b'B') || pre_is(b'x', b'X') {
-                    *p = pre as u8;
-                    p = p.add(1);
-                    length -= 1;
-                }
-
-                // Put the number characters in buf2[].
-                let buf2: Vec<u8> = if pre_is(b'b', b'B') {
-                    let mut out = Vec::new();
-                    // leading zeros
-                    let mut bits = 64usize;
-                    while bits > 0 {
-                        if (n >> (bits - 1)) & 0x1 != 0 {
-                            break;
-                        }
-                        bits -= 1;
-                    }
-
-                    while bits > 0 && out.len() < NUMBUFLEN - 1 {
-                        bits -= 1;
-                        out.push(if (n >> bits) & 0x1 != 0 { b'1' } else { b'0' });
-                    }
-                    out
-                } else if pre == 0 {
-                    format!("{n}").into_bytes()
-                } else if pre == i32::from(b'0') {
-                    format!("{n:o}").into_bytes()
-                } else if HEXUPPER.load(core::sync::atomic::Ordering::Relaxed) {
-                    format!("{n:X}").into_bytes()
-                } else {
-                    format!("{n:x}").into_bytes()
-                };
-                let buf2len = buf2.len() as i32;
-                length -= buf2len;
-
-                // Adjust number of zeros to the new number of digits, so the
-                // total length of the number remains the same.
-                // Don't do this when the result may look like an octal number
-                // (unless 'nrformats' includes "octal").
-                if firstdigit == i32::from(b'0') && !(do_oct && pre == 0) {
-                    while length > 0 {
-                        length -= 1;
-                        *p = b'0';
-                        p = p.add(1);
-                    }
-                }
-                ptr::copy_nonoverlapping(buf2.as_ptr(), p, buf2.len());
-                *p.add(buf2.len()) = 0;
-                let buf1len = p.offset_from(buf1) as usize + buf2.len();
-
-                ops_hf::ins_str(buf1, buf1len); // insert the new number
-                ops_hf::xfree(buf1.cast());
+                let mut buf1 = format_addsub_number(AddsubFormatSpec {
+                    n,
+                    negative,
+                    visual,
+                    was_positive,
+                    pre,
+                    firstdigit,
+                    do_oct,
+                    hex_upper: HEXUPPER.load(core::sync::atomic::Ordering::Relaxed),
+                    length,
+                });
+                let buf1len = buf1.len();
+                buf1.push(0);
+                ops_hf::ins_str(buf1.as_mut_ptr(), buf1len); // insert the new number
 
                 endpos = *cur;
                 if (*cur).col != 0 {
@@ -4934,6 +4878,76 @@ pub mod direct {
     pub use super::reovim_clear_oparg as clear_oparg;
 }
 
+struct AddsubFormatSpec {
+    n: u64,
+    negative: bool,
+    visual: bool,
+    was_positive: bool,
+    pre: i32,
+    firstdigit: i32,
+    do_oct: bool,
+    hex_upper: bool,
+    length: i32,
+}
+
+/// Pure Safe Rust formatter for `<C-A>`/`<C-X>` numeric replacement strings (decimal, octal,
+/// hex, binary) including sign, prefix, and zero-padding preservation.
+fn format_addsub_number(spec: AddsubFormatSpec) -> Vec<u8> {
+    let mut length = spec.length;
+    let mut out = Vec::with_capacity(
+        usize::try_from(length)
+            .unwrap_or(0)
+            .saturating_add(NUMBUFLEN),
+    );
+    if spec.negative && (!spec.visual || spec.was_positive) {
+        out.push(b'-');
+    }
+    if spec.pre != 0 {
+        out.push(b'0');
+        length -= 1;
+    }
+    let pre_is = |a: u8, b: u8| spec.pre == i32::from(a) || spec.pre == i32::from(b);
+    if pre_is(b'b', b'B') || pre_is(b'x', b'X') {
+        out.push(spec.pre as u8);
+        length -= 1;
+    }
+
+    let digits: Vec<u8> = if pre_is(b'b', b'B') {
+        let mut bin = Vec::new();
+        let mut bits = 64usize;
+        while bits > 0 && (spec.n >> (bits - 1)) & 0x1 == 0 {
+            bits -= 1;
+        }
+        while bits > 0 && bin.len() < NUMBUFLEN - 1 {
+            bits -= 1;
+            bin.push(if (spec.n >> bits) & 0x1 != 0 {
+                b'1'
+            } else {
+                b'0'
+            });
+        }
+        bin
+    } else if spec.pre == 0 {
+        format!("{}", spec.n).into_bytes()
+    } else if spec.pre == i32::from(b'0') {
+        format!("{:o}", spec.n).into_bytes()
+    } else if spec.hex_upper {
+        format!("{:X}", spec.n).into_bytes()
+    } else {
+        format!("{:x}", spec.n).into_bytes()
+    };
+    length -= digits.len() as i32;
+
+    if spec.firstdigit == i32::from(b'0') && !(spec.do_oct && spec.pre == 0) {
+        while length > 0 {
+            length -= 1;
+            out.push(b'0');
+        }
+    }
+    out.extend_from_slice(&digits);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5019,5 +5033,65 @@ mod tests {
         assert_eq!(leading_ascii_blanks(b" \t foo"), 3);
         assert_eq!(leading_ascii_blanks(b"foo"), 0);
         assert_eq!(leading_ascii_blanks(b"  \t"), 3);
+    }
+
+    #[test]
+    fn format_addsub_number_handles_decimal_hex_octal_binary_and_zero_padding() {
+        assert_eq!(
+            format_addsub_number(AddsubFormatSpec {
+                n: 42,
+                negative: true,
+                visual: false,
+                was_positive: false,
+                pre: 0,
+                firstdigit: b'0'.into(),
+                do_oct: false,
+                hex_upper: false,
+                length: 4,
+            }),
+            b"-0042"
+        );
+        assert_eq!(
+            format_addsub_number(AddsubFormatSpec {
+                n: 0x0a,
+                negative: false,
+                visual: false,
+                was_positive: false,
+                pre: b'x'.into(),
+                firstdigit: b'0'.into(),
+                do_oct: false,
+                hex_upper: true,
+                length: 4,
+            }),
+            b"0x0A"
+        );
+        assert_eq!(
+            format_addsub_number(AddsubFormatSpec {
+                n: 0b101,
+                negative: false,
+                visual: false,
+                was_positive: false,
+                pre: b'b'.into(),
+                firstdigit: b'0'.into(),
+                do_oct: false,
+                hex_upper: false,
+                length: 6,
+            }),
+            b"0b0101"
+        );
+        assert_eq!(
+            format_addsub_number(AddsubFormatSpec {
+                n: 8,
+                negative: false,
+                visual: false,
+                was_positive: false,
+                pre: b'0'.into(),
+                firstdigit: b'0'.into(),
+                do_oct: true,
+                hex_upper: false,
+                length: 3,
+            }),
+            b"010"
+        );
     }
 }
