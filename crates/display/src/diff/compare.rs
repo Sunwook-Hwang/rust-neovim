@@ -129,10 +129,30 @@ pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
     }
 }
 
-pub(super) fn reovim_diff_equal_char(a: &[u8], b: &[u8], flags: i32) -> Option<i32> {
+pub(super) unsafe extern "C" fn reovim_diff_equal_char(
+    a: *const u8,
+    b: *const u8,
+    len: *mut i32,
+    flags: i32,
+) -> bool {
+    // SAFETY: Caller provides valid NUL-terminated UTF-8 strings `a`/`b` and a writable `len`.
+    let (a_bytes, b_bytes) = unsafe {
+        (
+            CStr::from_ptr(a.cast()).to_bytes(),
+            CStr::from_ptr(b.cast()).to_bytes(),
+        )
+    };
     let icase = flags & IGNORE_CASE != 0;
     let arabic = crate::value::mbyte::arabic_shaping();
-    equal_cluster_bytes(a, b, icase, arabic).map(|n| n as i32)
+    if let Some(n) = equal_cluster_bytes(a_bytes, b_bytes, icase, arabic) {
+        // SAFETY: Caller provides a writable `len` out-pointer.
+        unsafe {
+            *len = n as i32;
+        }
+        true
+    } else {
+        false
+    }
 }
 
 fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i32 {
@@ -166,7 +186,7 @@ pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
     unsafe { xstrdup(reovim_ml_get_buf(buffer, line)) }
 }
 
-pub(super) unsafe fn reovim_diff_equal_entry(
+pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
     block: &Block,
     a: usize,
     b: usize,
@@ -195,7 +215,7 @@ pub(super) unsafe fn reovim_diff_equal_entry(
     }
 }
 
-pub(super) unsafe fn reovim_diff_check_unchanged(
+pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
     tab: *mut c_void,
     block: &mut Block,
     tabs: &DiffTabs,

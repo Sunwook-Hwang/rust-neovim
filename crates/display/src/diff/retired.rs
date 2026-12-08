@@ -137,8 +137,7 @@ unsafe impl Sync for SavedOptions {}
 unsafe impl Send for Commands {}
 unsafe impl Sync for Commands {}
 
-fn diff_file_error(code: i32) {
-    // SAFETY: Emits static error messages via main-thread editor message API.
+unsafe extern "C" fn diff_file_error(code: i32) {
     unsafe {
         match code {
             0 => {
@@ -170,8 +169,7 @@ fn diff_file_error(code: i32) {
     }
 }
 
-fn diff_anchor_error(code: i32) {
-    // SAFETY: Emits static error messages via main-thread editor message API.
+unsafe extern "C" fn diff_anchor_error(code: i32) {
     unsafe {
         match code {
             0 => {
@@ -271,7 +269,7 @@ pub(crate) fn diff_tabs() -> &'static DiffTabs {
     &DIFF_TABS
 }
 
-fn diff_files() -> &'static Files {
+unsafe fn diff_files() -> &'static Files {
     FILES.get_or_init(|| {
         // SAFETY: Main-thread option lookup for `'diffexpr'` and `'shellredir'`.
         unsafe {
@@ -290,7 +288,7 @@ fn diff_files() -> &'static Files {
     })
 }
 
-fn diff_anchors() -> &'static Anchors {
+unsafe fn diff_anchors() -> &'static Anchors {
     ANCHORS.get_or_init(|| {
         // SAFETY: Main-thread option lookup for `'diffanchors'` against `curbuf`.
         unsafe {
@@ -307,17 +305,21 @@ fn diff_anchors() -> &'static Anchors {
     })
 }
 
-pub(super) fn diff_update_host() -> &'static Update {
-    UPDATE.get_or_init(|| Update {
-        files: diff_files(),
-        anchors: diff_anchors(),
-        memfile: crate::storage::memfile::BUFFER_MEMFILE,
-        updated_event: EVENT_DIFFUPDATED,
+pub(super) unsafe fn diff_update_host() -> &'static Update {
+    UPDATE.get_or_init(|| {
+        // SAFETY: Main-thread initialization of static diff file/anchor host pointers.
+        unsafe {
+            Update {
+                files: diff_files(),
+                anchors: diff_anchors(),
+                memfile: crate::storage::memfile::BUFFER_MEMFILE,
+                updated_event: EVENT_DIFFUPDATED,
+            }
+        }
     })
 }
 
-pub(super) fn diff_window_host() -> &'static SavedOptions {
-    // SAFETY: Main-thread initialization of window option offsets and `cmdmod` pointer.
+pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
     WINDOW.get_or_init(|| unsafe {
         let ptr_sz = size_of::<*mut c_void>();
         let int_sz = size_of::<i32>();
@@ -393,7 +395,7 @@ pub use super::{
 };
 
 pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
-    windows::reovim_ex_diffthis()
+    unsafe { windows::reovim_ex_diffthis() }
 }
 
 pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
@@ -401,10 +403,9 @@ pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
 }
 
 pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
-    // SAFETY: Caller passes a live `tabpage_T` pointer with verified `first` offset.
     unsafe {
         let first = field::<*mut Block>(tp, diff_tabs().first);
-        super::reovim_diff_clear(&mut *first);
+        super::reovim_diff_clear(first);
     }
 }
 
@@ -413,7 +414,7 @@ pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_vo
 }
 
 pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
-    anchors::reovim_diffanchors_changed(buflocal, diff_anchors())
+    unsafe { anchors::reovim_diffanchors_changed(buflocal, diff_anchors()) }
 }
 
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
@@ -422,12 +423,8 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
         let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
         let mut ctx = reovim_base::editor_globals::diff_context();
         let mut foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
-        let changed = options::reovim_diffopt_changed(
-            core::ffi::CStr::from_ptr(dip.cast()),
-            diff_tabs(),
-            &mut ctx,
-            &mut foldcolumn,
-        );
+        let changed =
+            options::reovim_diffopt_changed(dip, diff_tabs(), &raw mut ctx, &raw mut foldcolumn);
         reovim_base::editor_globals::set_diff_context(ctx);
         reovim_base::editor_globals::set_diff_foldcolumn(foldcolumn);
         i32::from(changed)
@@ -451,12 +448,11 @@ pub extern "C" fn diffopt_filler() -> bool {
 }
 
 pub unsafe extern "C" fn diff_internal() -> i32 {
-    // SAFETY: Main-thread option lookup for `'diffexpr'`.
     unsafe {
         let dex = *option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
         i32::from(options::reovim_diff_internal(
             DIFF_FLAGS.load(Ordering::Relaxed),
-            core::ffi::CStr::from_ptr(dex.cast()),
+            dex,
         ))
     }
 }
@@ -467,13 +463,12 @@ pub unsafe extern "C" fn diff_change_parse(
     change_start: *mut i32,
     change_end: *mut i32,
 ) -> bool {
-    // SAFETY: Caller provides valid writable `change_start` and `change_end` pointers.
     unsafe {
         status::reovim_diff_change_parse(
             diffline,
             change,
-            &mut *change_start,
-            &mut *change_end,
+            change_start,
+            change_end,
             core::ptr::eq(change, SIMPLE_DIFFLINE_CHANGE.get().cast_const()),
         )
     }
@@ -488,19 +483,18 @@ pub unsafe extern "C" fn diff_find_change(
 }
 
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
-    // SAFETY: Caller passes a live window pointer `wp`.
     unsafe {
         super::reovim_diff_infold(
             wp,
             lnum,
-            reovim_base::editor_globals::diff_context(),
+            &reovim_base::editor_globals::diff_context(),
             diff_tabs(),
         )
     }
 }
 
 pub unsafe extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
-    i32::from(super::reovim_diff_move_to(dir, count, diff_tabs()))
+    unsafe { i32::from(super::reovim_diff_move_to(dir, count, diff_tabs())) }
 }
 
 pub unsafe extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> i32 {
@@ -512,8 +506,7 @@ pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
 }
 
 pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes valid `argvars` array and writable `rettv`.
-    unsafe { functions::reovim_f_diff_filler(argvars, &mut *rettv) }
+    unsafe { functions::reovim_f_diff_filler(argvars, rettv) }
 }
 
 #[allow(non_snake_case)]
@@ -524,14 +517,8 @@ pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fp
         text: HLF_TXD,
         added_text: HLF_TXA,
     };
-    // SAFETY: Caller passes valid `argvars` array and writable `rettv`.
     unsafe {
-        functions::reovim_f_diff_hl_id(
-            argvars,
-            &mut *rettv,
-            &HIGHLIGHTS,
-            SIMPLE_DIFFLINE_CHANGE.get(),
-        )
+        functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, SIMPLE_DIFFLINE_CHANGE.get())
     }
 }
 

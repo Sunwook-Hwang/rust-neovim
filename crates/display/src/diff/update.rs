@@ -16,12 +16,9 @@ use crate::{
     filesystem::tempdir::tempname as vim_tempname,
     garray::ga_init,
     options::{field, load},
-    value::window::reovim_buf_valid,
+    value::{mbyte::Position, window::reovim_buf_valid},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::c_void, ptr};
 
 #[repr(C)]
 pub(super) struct Update {
@@ -34,29 +31,26 @@ pub(super) struct Update {
 type Lines = [[i32; MAX_ANCHORS]; SLOTS];
 
 impl Update {
-    fn first(&self) -> *mut *mut Block {
-        // SAFETY: `self.files` and current tabpage are live main-thread editor state.
+    unsafe fn first(&self) -> *mut *mut Block {
         unsafe {
             let tabs = &*(*self.files).tabs;
             field(*crate::value::window::host::current_tab(), tabs.first)
         }
     }
 
-    fn buffers(&self) -> Buffers {
-        // SAFETY: `self.files` and current tabpage are live main-thread editor state.
+    unsafe fn buffers(&self) -> Buffers {
         unsafe {
             let tabs = &*(*self.files).tabs;
             load(*crate::value::window::host::current_tab(), tabs.buffers)
         }
     }
 
-    fn anchors(&self, lines: &mut Lines) -> usize {
-        if super::retired::diff_flags() & anchors::ANCHOR == 0 {
-            return 0;
-        }
-        // SAFETY: `self.anchors` and current tabpage diff buffers are live main-thread state.
+    unsafe fn anchors(&self, lines: &mut Lines) -> usize {
         unsafe {
             let h = &*self.anchors;
+            if super::retired::diff_flags() & anchors::ANCHOR == 0 {
+                return 0;
+            }
             let mut shortest = None;
             for (slot, row) in lines.iter_mut().enumerate() {
                 let buf = self.buffers()[slot];
@@ -84,8 +78,7 @@ fn section(row: &[i32; MAX_ANCHORS], index: usize, count: usize) -> (i32, i32) {
     (start, end)
 }
 
-unsafe fn join_section(first: &mut *mut Block, previous: *mut Block, lines: &Lines, anchor: usize) {
-    // SAFETY: `first` and `previous` head valid disjoint `Block` linked lists.
+unsafe fn join_section(first: *mut *mut Block, previous: *mut Block, lines: &Lines, anchor: usize) {
     unsafe {
         let mut block = *first;
         while !block.is_null() {
@@ -108,12 +101,11 @@ unsafe fn join_section(first: &mut *mut Block, previous: *mut Block, lines: &Lin
 }
 
 unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
-    // SAFETY: Caller passes initialized `io`, valid `src` slot, and live `Update` host offsets.
     unsafe {
         let files = &*h.files;
         let tabs = &*files.tabs;
         if io.internal != 0 {
-            ga_init(&mut io.output.hunks, size_of::<hunk::Hunk>() as i32, 100);
+            io.output.hunks.reserve(100);
         } else {
             io.original.filename = vim_tempname();
             io.new.filename = vim_tempname();
@@ -148,7 +140,7 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
             {
                 if !previous.is_null() {
                     *h.first() = previous;
-                    reovim_diff_clear(&mut *h.first());
+                    reovim_diff_clear(h.first());
                 }
                 return;
             }
@@ -164,8 +156,8 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
                     continue;
                 }
                 if !hunk::reovim_diff_read(
-                    src,
-                    slot,
+                    src as i32,
+                    slot as i32,
                     io.internal != 0,
                     io.output.filename,
                     &io.output.hunks,
@@ -178,35 +170,32 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
             }
             hunk::reovim_clear_diffin(io.original.filename, &mut io.original.memory.data);
             if index != 0 {
-                join_section(&mut *h.first(), previous, &lines, index - 1);
+                join_section(h.first(), previous, &lines, index - 1);
             }
         }
     }
 }
 
-pub(super) fn reovim_ex_diffupdate(force: bool) {
-    if super::retired::diff_busy() {
-        super::retired::set_diff_pending(true);
-        return;
-    }
-    let h = diff_update_host();
-    // SAFETY: `h` holds initialized host offsets/globals and current tabpage/window/buffer are live.
+pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
     unsafe {
+        let h = diff_update_host();
+        if super::retired::diff_busy() {
+            super::retired::set_diff_pending(true);
+            return;
+        }
         let files = &*h.files;
         let tabs = &*files.tabs;
         let had_diffs = !(*h.first()).is_null();
-        reovim_diff_clear(&mut *h.first());
+        reovim_diff_clear(h.first());
         *field::<i32>(*crate::value::window::host::current_tab(), tabs.invalid) = 0;
 
         let buffers = h.buffers();
         let mut active = super::active_slots(&buffers);
         if let (Some(src), Some(_)) = (active.next(), active.next()) {
-            // All Io fields are C pointers or integers, with zero as their initial state.
-            let mut io: Io = core::mem::zeroed();
-            io.internal = i32::from(reovim_diff_internal(
+            let mut io = Io::new(i32::from(reovim_diff_internal(
                 super::retired::diff_flags(),
-                CStr::from_ptr((*files.expr).cast()),
-            ));
+                *files.expr,
+            )));
             diff_try_update(&mut io, src, force, h);
             for name in [io.original.filename, io.new.filename, io.output.filename] {
                 xfree(name.cast());

@@ -1,6 +1,6 @@
 //! Parse 'diffopt' before committing changes to the editor's global diff state.
 use super::{DiffTabs, diff_redraw};
-use crate::options::field;
+use crate::options::{field, load};
 use core::ffi::CStr;
 
 const FILLER: i32 = 0x001;
@@ -111,16 +111,17 @@ fn parse(option: &[u8]) -> Option<Options> {
     Some(values)
 }
 
-pub(super) fn reovim_diffopt_changed(
-    option: &CStr,
+pub(super) unsafe fn reovim_diffopt_changed(
+    option: *const u8,
     tabs: &DiffTabs,
-    context: &mut i32,
-    foldcolumn: &mut i32,
+    context: *mut i32,
+    foldcolumn: *mut i32,
 ) -> bool {
-    let Some(values) = parse(option.to_bytes()) else {
+    // SAFETY: Caller passes a valid NUL-terminated `'diffopt'` C string.
+    let Some(values) = parse(unsafe { CStr::from_ptr(option.cast()) }.to_bytes()) else {
         return false;
     };
-    // SAFETY: Main-thread tabpage list traversal with verified `tabs.invalid` offset.
+    // SAFETY: Main-thread tabpage list traversal and valid `context`/`foldcolumn` out-pointers.
     unsafe {
         if super::retired::diff_flags() != values.flags
             || super::retired::diff_algorithm() != values.algorithm
@@ -156,8 +157,8 @@ pub(super) extern "C" fn reovim_diffopt_closeoff(flags: i32) -> bool {
 pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
     flags & FILLER != 0
 }
-pub(super) fn reovim_diff_internal(flags: i32, diffexpr: &CStr) -> bool {
-    flags & INTERNAL != 0 && diffexpr.is_empty()
+pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
+    flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
 }
 
 #[cfg(test)]

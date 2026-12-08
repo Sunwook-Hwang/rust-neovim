@@ -7,18 +7,17 @@ use super::{
     status::{Change, DiffLine},
 };
 use crate::{
-    allocation::xfree, options::field, storage::memline::reovim_ml_get_buf,
+    allocation::xfree,
+    options::{field, load},
+    storage::memline::reovim_ml_get_buf,
+    text::{length, reovim_text_skipwhite},
     value::mbyte::reovim_utf_head_off,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::c_void, ptr};
 
-fn head(text: &[u8], offset: usize) -> usize {
-    // SAFETY: `offset < text.len()` and `text` is a NUL-terminated buffer line.
-    let off = unsafe { reovim_utf_head_off(text.as_ptr(), text.as_ptr().add(offset)) };
-    offset - off as usize
+unsafe fn head(text: *const u8, offset: i32) -> i32 {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    unsafe { offset - reovim_utf_head_off(text, text.add(offset as usize)) }
 }
 fn space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
@@ -27,52 +26,54 @@ fn skip_spaces(a: u8, b: u8, flags: i32) -> bool {
     (flags & 8 != 0 && space(a) && space(b)) || (flags & 16 != 0 && (space(a) || space(b)))
 }
 
-fn compare_ends(a: &CStr, b: &CStr, flags: i32, first: &mut i32, last: &mut i32) {
-    let a_bytes = a.to_bytes_with_nul();
-    let b_bytes = b.to_bytes_with_nul();
-    let (mut i, mut j) = (0usize, 0usize);
-    while a_bytes[i] != 0 {
-        if skip_spaces(a_bytes[i], b_bytes[j], flags) {
-            while space(a_bytes[i]) {
-                i += 1;
+unsafe fn compare_ends(a: *const u8, b: *const u8, flags: i32, first: &mut i32, last: &mut i32) {
+    unsafe {
+        let (mut i, mut j) = (0, 0);
+        let mut n = 0;
+        while *a.add(i as usize) != 0 {
+            let p = a.add(i as usize);
+            let q = b.add(j as usize);
+            if skip_spaces(*p, *q, flags) {
+                i = reovim_text_skipwhite(p).offset_from(a) as i32;
+                j = reovim_text_skipwhite(q).offset_from(b) as i32;
+            } else if reovim_diff_equal_char(p, q, &mut n, flags) {
+                i += n;
+                j += n;
+            } else {
+                break;
             }
-            while space(b_bytes[j]) {
-                j += 1;
-            }
-        } else if let Some(n) = reovim_diff_equal_char(&a_bytes[i..], &b_bytes[j..], flags) {
-            i += n as usize;
-            j += n as usize;
-        } else {
-            break;
         }
-    }
-    let i = head(a_bytes, i) as i32;
-    let j = head(b_bytes, j) as i32;
-    *first = (*first).min(i);
-    if a_bytes[i as usize] == 0 && b_bytes[j as usize] == 0 {
-        return;
-    }
-    let (mut end_a, mut end_b) = (a.to_bytes().len() as i32, b.to_bytes().len() as i32);
-    while end_a >= *first && end_b >= j {
-        if skip_spaces(a_bytes[end_a as usize], b_bytes[end_b as usize], flags) {
-            while end_a >= *first && space(a_bytes[end_a as usize]) {
-                end_a -= 1;
-            }
-            while end_b >= j && space(b_bytes[end_b as usize]) {
-                end_b -= 1;
-            }
-        } else if let Some(n) = reovim_diff_equal_char(
-            &a_bytes[head(a_bytes, end_a as usize)..],
-            &b_bytes[head(b_bytes, end_b as usize)..],
-            flags,
-        ) {
-            end_a -= n;
-            end_b -= n;
-        } else {
-            break;
+        i = head(a, i);
+        j = head(b, j);
+        *first = (*first).min(i);
+        if *a.add(i as usize) == 0 && *b.add(j as usize) == 0 {
+            return;
         }
+        let (mut end_a, mut end_b) = (length(a) as i32, length(b) as i32);
+        while end_a >= *first && end_b >= j {
+            let p = a.add(end_a as usize);
+            let q = b.add(end_b as usize);
+            if skip_spaces(*p, *q, flags) {
+                while end_a >= *first && space(*a.add(end_a as usize)) {
+                    end_a -= 1;
+                }
+                while end_b >= j && space(*b.add(end_b as usize)) {
+                    end_b -= 1;
+                }
+            } else if reovim_diff_equal_char(
+                a.add(head(a, end_a) as usize),
+                b.add(head(b, end_b) as usize),
+                &mut n,
+                flags,
+            ) {
+                end_a -= n;
+                end_b -= n;
+            } else {
+                break;
+            }
+        }
+        *last = (*last).max(end_a);
     }
-    *last = (*last).max(end_a);
 }
 
 unsafe fn diff_find_change_simple(
@@ -105,26 +106,19 @@ unsafe fn diff_find_change_simple(
                 break;
             }
             let peer = reovim_ml_get_buf(buffers[i], block.line[i] + offset);
-            compare_ends(
-                CStr::from_ptr(text.cast()),
-                CStr::from_ptr(peer.cast()),
-                flags,
-                first,
-                last,
-            );
+            compare_ends(text, peer, flags, first, last);
         }
         xfree(text.cast());
         added
     }
 }
 
-pub(super) unsafe fn reovim_diff_find_change(
+pub(super) unsafe extern "C" fn reovim_diff_find_change(
     win: *mut c_void,
     line: i32,
     out: *mut DiffLine,
     simple: *mut Change,
 ) -> bool {
-    // SAFETY: Caller passes a live window `win` and valid `out`/`simple` pointers.
     unsafe {
         let tabs = diff_tabs();
         let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);

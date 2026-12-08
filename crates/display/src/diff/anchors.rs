@@ -14,17 +14,16 @@ pub(super) struct Anchors {
     pub tabs: *const DiffTabs,
     pub(super) local: usize,
     pub(super) global: *const *mut u8,
-    pub(super) error: fn(i32),
+    pub(super) error: unsafe extern "C" fn(i32),
 }
 
-pub(super) unsafe fn reovim_parse_diffanchors(
+pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
     check_only: bool,
     buf: *mut c_void,
     anchors: *mut i32,
     count: *mut i32,
     h: &Anchors,
 ) -> i32 {
-    // SAFETY: Caller passes a live `buf`, valid `h`, and writable `anchors`/`count` when non-null.
     unsafe {
         let mut text = load::<*mut u8>(buf, h.local);
         if *text == 0 {
@@ -109,8 +108,7 @@ pub(super) unsafe fn reovim_parse_diffanchors(
     }
 }
 
-pub(super) fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
-    // SAFETY: `h` holds initialized host offsets/globals and main-thread tabpage list is live.
+pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
     unsafe {
         let tabs = &*h.tabs;
         let result = reovim_parse_diffanchors(

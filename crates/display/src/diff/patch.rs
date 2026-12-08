@@ -37,16 +37,14 @@ impl Drop for TempFile {
 unsafe fn bytes<'a>(name: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(name.cast()).to_bytes() }
 }
-fn error(code: i32) {
-    // SAFETY: `diff_update_host` initializes `files` with a valid error handler.
+unsafe fn error(code: i32) {
     unsafe {
         ((*diff_update_host().files).error)(code);
     }
 }
 
 #[cfg(unix)]
-fn enter_tempdir() -> Option<Vec<u8>> {
-    // SAFETY: `os_dirname`, `os_chdir`, `vim_gettempdir`, and `shorten_fnames` uphold main-thread C path contracts.
+unsafe fn enter_tempdir() -> Option<Vec<u8>> {
     unsafe {
         let mut current = vec![0; crate::value::window::PATH_SIZE];
         if os_dirname(current.as_mut_ptr(), current.len()) != 1 || os_chdir(current.as_ptr()) != 0 {
@@ -63,15 +61,14 @@ fn enter_tempdir() -> Option<Vec<u8>> {
     }
 }
 
-unsafe fn apply(e: &Exarg, orig: *const u8, new: *mut u8) {
-    // SAFETY: Caller passes valid `e` with NUL-terminated `e.arg` and valid NUL-terminated temp paths `orig`/`new`.
+unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
     unsafe {
         #[cfg(unix)]
-        let full = crate::paths::full_name_save(e.arg, false);
+        let full = crate::paths::full_name_save((*e).arg, false);
         #[cfg(unix)]
-        let patch = if full.is_null() { e.arg } else { full };
+        let patch = if full.is_null() { (*e).arg } else { full };
         #[cfg(not(unix))]
-        let patch = e.arg;
+        let patch = (*e).arg;
         let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(patch, true, true);
         #[cfg(unix)]
         let directory = enter_tempdir();
@@ -83,7 +80,7 @@ unsafe fn apply(e: &Exarg, orig: *const u8, new: *mut u8) {
         {
             // The argument may have changed during directory handling.
             #[cfg(unix)]
-            let patch = if full.is_null() { e.arg } else { full };
+            let patch = if full.is_null() { (*e).arg } else { full };
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_patch(orig, patch, new);
         } else {
             let mut command = [
@@ -142,7 +139,7 @@ pub unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
         {
             return;
         }
-        apply(&*e, orig.0, new.0);
+        apply(e, orig.0, new.0);
         if !has_nonempty_file(new.0) {
             error(6);
             return;
