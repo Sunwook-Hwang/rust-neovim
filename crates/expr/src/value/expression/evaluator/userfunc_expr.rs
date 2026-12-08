@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::value::expression::evaluator::retired::hosts;
-use crate::value::typval_retired::{entry_tv_clear, entry_tv_copy};
+use crate::value::expression::safe_tv;
 use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use reovim_features::safe_facade::TypvalMut;
@@ -133,6 +133,16 @@ impl Drop for CachedRegex {
     }
 }
 
+/// Built-in `v:` integer variables handled directly by the slot VM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub(super) enum VimVarKind {
+    Count = 0,
+    Count1 = 1,
+    Version = 8,
+    Lnum = 9,
+}
+
 pub(super) enum Expr {
     /// NUL-terminated source text, evaluated by `eval1` (functions outside the subset).
     Raw(Box<[u8]>),
@@ -142,7 +152,7 @@ pub(super) enum Expr {
     /// Slot and the NUL-terminated name as written (for E121).
     Local(u8, Box<[u8]>),
     Arg(u8),
-    VimVar(i32),
+    VimVar(VimVarKind),
     /// `-`, `+` or `!` applied by `eval7_leader`.
     Leader(u8, Box<Expr>),
     /// `&&` (`true`) or `||` (`false`).
@@ -153,9 +163,9 @@ pub(super) enum Expr {
     Cmp(i32, u8, Box<Expr>, Box<Expr>),
     /// `&ignorecase` / `&ic`.
     OptIc,
-    /// Builtin when `def` is non-null, else a user function; `name` is NUL-terminated.
+    /// Builtin when `def` is `Some`, else a user function; `name` is NUL-terminated.
     Call {
-        def: *const Builtin,
+        def: Option<&'static Builtin>,
         name: Box<[u8]>,
         args: Box<[Expr]>,
     },
@@ -164,7 +174,7 @@ pub(super) enum Expr {
     Regex {
         kind: i32,
         ic: u8,
-        def: *const Builtin,
+        def: Option<&'static Builtin>,
         subject: Box<Expr>,
         pat: Box<[u8]>,
         prog: CachedRegex,
@@ -292,7 +302,7 @@ impl<'a> Parser<'a, '_> {
             Expr::Str(pat) if kind >= 7 => Expr::Regex {
                 kind,
                 ic,
-                def: ptr::null(),
+                def: None,
                 subject,
                 prog: CachedRegex::new(&pat),
                 pat,
@@ -420,10 +430,10 @@ impl<'a> Parser<'a, '_> {
                     .map(|i| Expr::Arg(i as u8)),
                 b'l' => self.local(name, &rest[..2 + name_len]),
                 b'v' => match name {
-                    b"count" => Some(Expr::VimVar(0)),
-                    b"count1" => Some(Expr::VimVar(1)),
-                    b"version" => Some(Expr::VimVar(8)),
-                    b"lnum" => Some(Expr::VimVar(9)),
+                    b"count" => Some(Expr::VimVar(VimVarKind::Count)),
+                    b"count1" => Some(Expr::VimVar(VimVarKind::Count1)),
+                    b"version" => Some(Expr::VimVar(VimVarKind::Version)),
+                    b"lnum" => Some(Expr::VimVar(VimVarKind::Lnum)),
                     _ => None,
                 },
                 _ => None,
@@ -461,7 +471,7 @@ impl<'a> Parser<'a, '_> {
         if ident[0].is_ascii_uppercase() {
             let args = args.into_boxed_slice();
             return Some(Expr::Call {
-                def: ptr::null(),
+                def: None,
                 name,
                 args,
             });
@@ -469,14 +479,9 @@ impl<'a> Parser<'a, '_> {
         if !PURE_BUILTINS.contains(&ident) {
             return None;
         }
-        // SAFETY: `name` is NUL-terminated; `builtin_lookup` reads the static builtin table.
-        let def = unsafe { vars::retired::builtin_lookup(name.as_ptr()) };
-        if def.is_null() {
-            return None;
-        }
-        // SAFETY: `def` points into the static builtin table.
-        let (min, max) = unsafe { (usize::from((*def).min), usize::from((*def).max)) };
-        if args.len() < min || args.len() > max {
+        let cname = CStr::from_bytes_with_nul(&name).ok()?;
+        let def = lookup_builtin(cname)?;
+        if args.len() < usize::from(def.min) || args.len() > usize::from(def.max) {
             return None;
         }
         self.env.builtin_calls.push(ident);
@@ -489,14 +494,18 @@ impl<'a> Parser<'a, '_> {
             return Some(Expr::Regex {
                 kind: 0,
                 ic: 0,
-                def,
+                def: Some(def),
                 subject,
                 pat,
                 prog,
             });
         }
         let args = args.into_boxed_slice();
-        Some(Expr::Call { def, name, args })
+        Some(Expr::Call {
+            def: Some(def),
+            name,
+            args,
+        })
     }
 }
 
@@ -556,42 +565,33 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
     })
 }
 
-pub(super) struct EvalCtx {
-    /// `MAX_LOCALS` slots; garbage collection reads them too (`set_ref_in_slots`).
-    locals: *mut Value,
-    /// The call's argument array; every parameter without a default is present.
-    args: *const Value,
+fn lookup_builtin(name: &CStr) -> Option<&'static Builtin> {
+    // SAFETY: `name` is NUL-terminated; `builtin_lookup` returns null or a static `Builtin` entry.
+    unsafe { vars::retired::builtin_lookup(name.as_ptr().cast()).as_ref() }
 }
 
-impl EvalCtx {
-    /// # Safety
-    /// Main editor thread; `locals` points to `MAX_LOCALS` live slots for the duration of
-    /// the call and `args` points to the call's argument array covering every fixed parameter.
-    pub(super) unsafe fn new(locals: *mut Value, args: *const Value) -> Self {
+pub(super) struct EvalCtx<'a> {
+    /// `MAX_LOCALS` slots; garbage collection reads them too (`set_ref_in_slots`).
+    locals: &'a mut [Value; MAX_LOCALS],
+    /// The call's argument array; every parameter without a default is present.
+    args: &'a [Value],
+}
+
+impl<'a> EvalCtx<'a> {
+    pub(super) fn new(locals: &'a mut [Value; MAX_LOCALS], args: &'a [Value]) -> Self {
         Self { locals, args }
     }
 }
 
-fn set_string(out: &mut Value, s: &[u8]) {
-    // SAFETY: `p` has room for `s`, terminator included.
-    let p = unsafe {
-        let p = crate::allocation::xmalloc(s.len()).cast::<u8>();
-        ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
-        p
-    };
-    out.kind = STRING;
+fn set_str_value(out: &mut Value, nul_terminated: &[u8]) {
+    let bytes = nul_terminated.strip_suffix(&[0]).unwrap_or(nul_terminated);
+    safe_tv::set_string_bytes(out, bytes);
     out.lock = 0;
-    out.data.string = p;
 }
 
-fn undefined(name: &[u8]) {
-    // SAFETY: Message and `name` are NUL-terminated.
-    unsafe {
-        crate::value::typval_retired::reovim_value_string_error(
-            c"E121: Undefined variable: %s".as_ptr().cast(),
-            name.as_ptr(),
-        );
-    }
+fn emit_undefined(name: &[u8]) {
+    let cname = CStr::from_bytes_with_nul(name).unwrap_or(c"");
+    safe_tv::emit_string_error(c"E121: Undefined variable: %s", cname);
 }
 
 /// `value_number` with its error flag; clears `v`.
@@ -599,200 +599,220 @@ pub(super) fn take_number(v: &mut Value) -> Option<i64> {
     TypvalMut::from_mut(v).take_number()
 }
 
+fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
+    // SAFETY: `src` is NUL-terminated for `reovim_eval1`, and `out` is a valid writable `Value`.
+    unsafe {
+        with_mut_cstr(src, |start| {
+            let mut arg = EvalArg::parsing();
+            arg.flags = 1;
+            let (did, called) = (*hosts::did_emsg_ptr(), hosts::called_emsg());
+            let mut p = start;
+            let ok = reovim_eval1(&mut p, out, &mut arg) != 0;
+            let p = crate::text::reovim_text_skipwhite(p);
+            let trailing = ok && !super::eval_host::ends_command(i32::from(*p));
+            if ok && !trailing {
+                return true;
+            }
+            if trailing {
+                TypvalMut::from_mut(out).clear();
+            }
+            if !vars::retired::reovim_evaluator_aborting()
+                && *hosts::did_emsg_ptr() == did
+                && hosts::called_emsg() == called
+            {
+                let (msg, at) = if trailing {
+                    (super::eval_host::trailing_arg(), p)
+                } else {
+                    (super::eval_host::invexpr(), start)
+                };
+                (crate::value::typval_retired::reovim_value_string_error)(msg, at);
+            }
+            false
+        })
+    }
+}
+
+fn eval_vim_var(var: VimVarKind) -> i64 {
+    // SAFETY: `VimVarKind` restricts indices to valid scalar `v:` entries on the main thread.
+    unsafe { vars::retired::entry_get_vim_var_nr(var as i32) }
+}
+
+fn eval_leader(op: u8, out: &mut Value) -> bool {
+    let lead = [op];
+    // SAFETY: `lead` has 1 readable byte and `end` points one past it per `reovim_eval7_leader`.
+    unsafe {
+        let mut end = lead.as_ptr().add(1);
+        reovim_eval7_leader(out, false, lead.as_ptr(), &mut end) != 0
+    }
+}
+
+fn eval_arith_binop(op: u8, kind: i32, out: &mut Value, rhs: &mut Value) -> bool {
+    // SAFETY: `out` and `rhs` are initialized `Value`s on the main editor thread.
+    let ok = unsafe {
+        match op {
+            b'.' => crate::value::expression::reovim_eval_concat_str(out, rhs) != 0,
+            b'+' if kind == BLOB && rhs.kind == BLOB => {
+                crate::value::expression::reovim_eval_addblob(out, rhs);
+                true
+            }
+            b'+' if kind == LIST && rhs.kind == LIST => {
+                crate::value::expression::reovim_eval_addlist(out, rhs) != 0
+            }
+            b'+' | b'-' => reovim_eval_addsub_number(out, rhs, i32::from(op)) != 0,
+            // eval_multdiv_number releases both operands itself.
+            _ => return reovim_eval_multdiv_number(out, rhs, i32::from(op)) != 0,
+        }
+    };
+    if ok {
+        TypvalMut::from_mut(rhs).clear();
+    }
+    ok
+}
+
 /// Evaluates `expr` into `out`; `false` where `eval1` would return FAIL.
 #[inline(never)]
-pub(super) fn eval(ctx: &mut EvalCtx, expr: &Expr, out: &mut Value) -> bool {
-    // SAFETY: `ctx` invariants are established by `EvalCtx::new` on the editor thread; every
-    // temporary `Value` is initialized by `eval` before it is read or cleared.
-    unsafe {
-        match expr {
-            // eval0: trailing text is E488, a failure with no message of its own E15.
-            Expr::Raw(src) => with_mut_cstr(src, |start| {
-                let mut arg = EvalArg::parsing();
-                arg.flags = 1;
-                let (did, called) = (*hosts::did_emsg_ptr(), hosts::called_emsg());
-                let mut p = start;
-                let ok = reovim_eval1(&mut p, out, &mut arg) != 0;
-                let p = crate::text::reovim_text_skipwhite(p);
-                let trailing = ok && !super::eval_host::ends_command(i32::from(*p));
-                if ok && !trailing {
-                    return true;
-                }
-                if trailing {
-                    entry_tv_clear(out);
-                }
-                if !vars::retired::reovim_evaluator_aborting()
-                    && *hosts::did_emsg_ptr() == did
-                    && hosts::called_emsg() == called
-                {
-                    let (msg, at) = if trailing {
-                        (super::eval_host::trailing_arg(), p)
-                    } else {
-                        (super::eval_host::invexpr(), start)
-                    };
-                    (crate::value::typval_retired::reovim_value_string_error)(msg, at);
-                }
-                false
-            }),
-            Expr::Int(n) => {
-                TypvalMut::from_mut(out).set_number(*n);
-                true
+pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool {
+    match expr {
+        // eval0: trailing text is E488, a failure with no message of its own E15.
+        Expr::Raw(src) => eval_raw_expr(src, out),
+        Expr::Int(n) => {
+            TypvalMut::from_mut(out).set_number(*n);
+            true
+        }
+        Expr::Str(s) => {
+            set_str_value(out, s);
+            true
+        }
+        Expr::Local(slot, name) => {
+            let v = &ctx.locals[usize::from(*slot)];
+            if v.kind == UNKNOWN {
+                emit_undefined(name);
+                return false;
             }
-            Expr::Str(s) => {
-                set_string(out, s);
-                true
+            super::tv_copy(v, out);
+            true
+        }
+        Expr::Arg(i) => {
+            let Some(arg) = ctx.args.get(usize::from(*i)) else {
+                return false;
+            };
+            super::tv_copy(arg, out);
+            true
+        }
+        Expr::VimVar(var) => {
+            TypvalMut::from_mut(out).set_number(eval_vim_var(*var));
+            true
+        }
+        Expr::Leader(op, rhs) => eval(ctx, rhs, out) && eval_leader(*op, out),
+        Expr::Logic(and, lhs, rhs) => {
+            let mut v = super::empty_value();
+            if !eval(ctx, lhs, &mut v) {
+                return false;
             }
-            Expr::Local(slot, name) => {
-                let v = &*ctx.locals.add(usize::from(*slot));
-                if v.kind == UNKNOWN {
-                    undefined(name);
+            let Some(mut result) = take_number(&mut v).map(|n| n != 0) else {
+                return false;
+            };
+            // eval2/eval3: the right side runs only when it can change the result.
+            if result == *and {
+                if !eval(ctx, rhs, &mut v) {
                     return false;
                 }
-                entry_tv_copy(v, out);
-                true
-            }
-            Expr::Arg(i) => {
-                entry_tv_copy(ctx.args.add(usize::from(*i)), out);
-                true
-            }
-            Expr::VimVar(i) => {
-                TypvalMut::from_mut(out).set_number(vars::retired::entry_get_vim_var_nr(*i));
-                true
-            }
-            Expr::Leader(op, rhs) => {
-                if !eval(ctx, rhs, out) {
-                    return false;
-                }
-                let lead = [*op];
-                let mut end = lead.as_ptr().add(1);
-                reovim_eval7_leader(out, false, lead.as_ptr(), &mut end) != 0
-            }
-            Expr::Logic(and, lhs, rhs) => {
-                let mut v = super::empty_value();
-                if !eval(ctx, lhs, &mut v) {
-                    return false;
-                }
-                let Some(mut result) = take_number(&mut v).map(|n| n != 0) else {
+                let Some(n) = take_number(&mut v) else {
                     return false;
                 };
-                // eval2/eval3: the right side runs only when it can change the result.
-                if result == *and {
-                    if !eval(ctx, rhs, &mut v) {
-                        return false;
+                result = n != 0;
+            }
+            TypvalMut::from_mut(out).set_number(i64::from(result));
+            true
+        }
+        Expr::Arith(op, lhs, rhs) => {
+            if !eval(ctx, lhs, out) {
+                return false;
+            }
+            let (op, kind) = (*op, out.kind);
+            // eval5 rejects a wrong left operand before evaluating the right one.
+            let left_ok = match arith_left_check(op, kind) {
+                LeftOperandCheck::None => true,
+                LeftOperandCheck::String => safe_tv::check_str(out),
+                LeftOperandCheck::Number => safe_tv::check_num(out),
+            };
+            if !left_ok {
+                TypvalMut::from_mut(out).clear();
+                return false;
+            }
+            let mut b = super::empty_value();
+            if !eval(ctx, rhs, &mut b) {
+                TypvalMut::from_mut(out).clear();
+                return false;
+            }
+            eval_arith_binop(op, kind, out, &mut b)
+        }
+        Expr::Cmp(kind, ic, lhs, rhs) => {
+            if !eval(ctx, lhs, out) {
+                return false;
+            }
+            let mut b = super::empty_value();
+            if !eval(ctx, rhs, &mut b) {
+                TypvalMut::from_mut(out).clear();
+                return false;
+            }
+            let ok = super::tv_compare(out, &mut b, *kind, cmp_ic(*ic));
+            TypvalMut::from_mut(&mut b).clear();
+            ok
+        }
+        Expr::OptIc => {
+            TypvalMut::from_mut(out).set_number(i64::from(super::host_ignorecase()));
+            true
+        }
+        Expr::Call { def, name, args } => {
+            let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
+            for (i, arg) in args.iter().enumerate() {
+                if !eval(ctx, arg, &mut argv[i]) {
+                    argv[..i]
+                        .iter_mut()
+                        .for_each(|v| TypvalMut::from_mut(v).clear());
+                    if !crate::value::expression::safe_tv::is_aborting() {
+                        let cname = CStr::from_bytes_with_nul(name).unwrap_or(c"");
+                        super::emit_funcname_error(
+                            c"E116: Invalid arguments for function %s",
+                            cname,
+                        );
                     }
-                    let Some(n) = take_number(&mut v) else {
-                        return false;
-                    };
-                    result = n != 0;
+                    return false;
                 }
-                TypvalMut::from_mut(out).set_number(i64::from(result));
-                true
             }
-            Expr::Arith(op, lhs, rhs) => {
-                if !eval(ctx, lhs, out) {
-                    return false;
-                }
-                let (op, kind) = (*op, out.kind);
-                // eval5 rejects a wrong left operand before evaluating the right one.
-                let left_ok = match arith_left_check(op, kind) {
-                    LeftOperandCheck::None => true,
-                    LeftOperandCheck::String => crate::value::expression::reovim_tv_check_str(out),
-                    LeftOperandCheck::Number => crate::value::expression::reovim_tv_check_num(out),
-                };
-                if !left_ok {
-                    entry_tv_clear(out);
-                    return false;
-                }
-                let mut b = super::empty_value();
-                if !eval(ctx, rhs, &mut b) {
-                    entry_tv_clear(out);
-                    return false;
-                }
-                let ok = match op {
-                    b'.' => crate::value::expression::reovim_eval_concat_str(out, &mut b) != 0,
-                    b'+' if kind == BLOB && b.kind == BLOB => {
-                        crate::value::expression::reovim_eval_addblob(out, &mut b);
-                        true
-                    }
-                    b'+' if kind == LIST && b.kind == LIST => {
-                        crate::value::expression::reovim_eval_addlist(out, &mut b) != 0
-                    }
-                    b'+' | b'-' => reovim_eval_addsub_number(out, &mut b, i32::from(op)) != 0,
-                    // eval_multdiv_number releases both operands itself.
-                    _ => return reovim_eval_multdiv_number(out, &mut b, i32::from(op)) != 0,
-                };
-                if ok {
-                    entry_tv_clear(&mut b);
-                }
-                ok
+            invoke(ctx, *def, name, &mut argv, args.len(), out)
+        }
+        Expr::Regex {
+            kind,
+            ic,
+            def,
+            subject,
+            pat,
+            prog,
+        } => {
+            if !eval(ctx, subject, out) {
+                return false;
             }
-            Expr::Cmp(kind, ic, lhs, rhs) => {
-                if !eval(ctx, lhs, out) {
-                    return false;
-                }
-                let mut b = super::empty_value();
-                if !eval(ctx, rhs, &mut b) {
-                    entry_tv_clear(out);
-                    return false;
-                }
-                let ok = reovim_typval_compare(out, &mut b, *kind, cmp_ic(*ic)) != 0;
-                entry_tv_clear(&mut b);
-                ok
-            }
-            Expr::OptIc => {
-                TypvalMut::from_mut(out).set_number(i64::from(*super::eval_host::ignorecase()));
-                true
-            }
-            Expr::Call { def, name, args } => {
+            // Other subjects take the generic path (List items, conversion errors).
+            if !matches!(out.kind, STRING | NUMBER) {
                 let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
-                for (i, arg) in args.iter().enumerate() {
-                    if !eval(ctx, arg, &mut argv[i]) {
-                        argv[..i].iter_mut().for_each(|v| entry_tv_clear(v));
-                        if !vars::retired::reovim_evaluator_aborting() {
-                            let msg = c"E116: Invalid arguments for function %s";
-                            super::eval_host::function_error(msg.as_ptr().cast(), name.as_ptr());
-                        }
-                        return false;
-                    }
+                argv[0] = *out;
+                set_str_value(&mut argv[1], pat);
+                if *kind == 0 {
+                    return invoke(ctx, *def, b"match\0", &mut argv, 2, out);
                 }
-                invoke(ctx, def.as_ref(), name, &mut argv, args.len(), out)
+                *out = argv[0];
+                let ok = super::tv_compare(out, &mut argv[1], *kind, cmp_ic(*ic));
+                TypvalMut::from_mut(&mut argv[1]).clear();
+                return ok;
             }
-            Expr::Regex {
-                kind,
-                ic,
-                def,
-                subject,
-                pat,
-                prog,
-            } => {
-                if !eval(ctx, subject, out) {
-                    return false;
-                }
-                // Other subjects take the generic path (List items, conversion errors).
-                if !matches!(out.kind, STRING | NUMBER) {
-                    let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
-                    argv[0] = *out;
-                    set_string(&mut argv[1], pat);
-                    if *kind == 0 {
-                        return invoke(ctx, def.as_ref(), b"match\0", &mut argv, 2, out);
-                    }
-                    *out = argv[0];
-                    let ok = reovim_typval_compare(out, &mut argv[1], *kind, cmp_ic(*ic)) != 0;
-                    entry_tv_clear(&mut argv[1]);
-                    return ok;
-                }
-                let mut buf = [0u8; 65];
-                let text = crate::value::reovim_tv_get_string_buf_chk(out, buf.as_mut_ptr());
-                let text = if text.is_null() {
-                    c""
-                } else {
-                    CStr::from_ptr(text.cast())
-                };
-                let found = regex_find(pat, prog, text, cmp_ic(*ic));
-                entry_tv_clear(out);
-                TypvalMut::from_mut(out).set_number(regex_result_number(*kind, found));
-                true
-            }
+            let mut buf = [0u8; 65];
+            let text = safe_tv::get_string_buf(out, &mut buf).unwrap_or(c"");
+            let found = regex_find(pat, prog, text, cmp_ic(*ic));
+            TypvalMut::from_mut(out).clear();
+            TypvalMut::from_mut(out).set_number(regex_result_number(*kind, found));
+            true
         }
     }
 }
@@ -836,8 +856,7 @@ fn cmp_ic(ic: u8) -> bool {
     match ic {
         b'#' => false,
         b'?' => true,
-        // SAFETY: Editor main thread; `'ignorecase'` option storage is always live.
-        _ => unsafe { *super::eval_host::ignorecase() != 0 },
+        _ => super::host_ignorecase(),
     }
 }
 
@@ -883,24 +902,17 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
     }
 }
 
-/// `get_func_tv` after its arguments are evaluated: `call_func`, then the `eval_func`
-/// abort check. Clears `argv[..n]`.
-#[inline(never)]
-fn invoke(
-    ctx: &mut EvalCtx,
-    def: Option<&Builtin>,
-    name: &[u8],
-    argv: &mut [Value; MAX_CALL_ARGS + 1],
-    n: usize,
-    out: &mut Value,
-) -> bool {
-    use super::super::retired::{function_arguments, reovim_user_testing};
-    // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of
-    // calls in progress through `funcargs`.
-    // SAFETY: Editor thread; `argv` outlives the call and its entries are popped after it.
-    unsafe {
-        let testing = reovim_user_testing();
-        if testing {
+/// RAII guard pushing active call arguments onto `funcargs` under `v:testing` and popping on drop.
+struct TestingFuncArgsGuard(usize);
+
+impl TestingFuncArgsGuard {
+    fn push(argv: &mut [Value], n: usize) -> Option<Self> {
+        use super::super::retired::{function_arguments, reovim_user_testing};
+        if !reovim_user_testing() {
+            return None;
+        }
+        // SAFETY: Editor thread; `argv` outlives this guard and entries are popped on drop.
+        unsafe {
             let fa = function_arguments();
             if (*fa).itemsize == 0 {
                 (*fa).itemsize = size_of::<*mut Value>() as i32;
@@ -912,105 +924,130 @@ fn invoke(
                 (*fa).len += 1;
             }
         }
-        let ok = invoke_call(ctx, def, name, argv, n, out);
-        if testing {
-            (*function_arguments()).len -= n as i32;
-        }
-        ok
+        Some(Self(n))
     }
 }
 
-fn invoke_call(
-    _ctx: &mut EvalCtx,
+impl Drop for TestingFuncArgsGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` entries were pushed to `function_arguments()` by `TestingFuncArgsGuard::push`.
+        unsafe {
+            (*super::super::retired::function_arguments()).len -= self.0 as i32;
+        }
+    }
+}
+
+/// `get_func_tv` after its arguments are evaluated: `call_func`, then the `eval_func`
+/// abort check. Clears `argv[..n]`.
+#[inline(never)]
+fn invoke(
+    ctx: &mut EvalCtx<'_>,
     def: Option<&Builtin>,
     name: &[u8],
     argv: &mut [Value; MAX_CALL_ARGS + 1],
     n: usize,
     out: &mut Value,
 ) -> bool {
-    // SAFETY: `argv[..n]` is initialized and `argv[n]` is the terminator slot.
-    unsafe {
-        let ok = match def {
-            None => {
-                let line = super::eval_host::cursor_line();
-                let mut exec = FuncExec {
-                    firstline: line,
-                    lastline: line,
-                    ..FuncExec::evaluated()
-                };
-                let argc = n as i32;
-                call_func(name.as_ptr(), -1, out, argc, argv.as_mut_ptr(), &mut exec) == 1
-            }
-            Some(def) => {
-                // call_func's builtin branch: the result defaults to 0, then call_internal_func.
-                TypvalMut::from_mut(out).set_number(0);
-                argv[n].kind = UNKNOWN;
-                (def.function)(argv.as_mut_ptr(), out, def.data);
-                retired::update_force_abort();
-                true
-            }
-        };
-        argv[..n].iter_mut().for_each(|v| entry_tv_clear(v));
-        // eval_func: an error that aborts, or an uncaught exception, fails the expression.
-        if vars::retired::reovim_evaluator_aborting() {
-            if ok {
-                entry_tv_clear(out);
-            }
-            return false;
+    // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of
+    // calls in progress through `funcargs`.
+    let _testing_guard = TestingFuncArgsGuard::push(argv, n);
+    invoke_call(ctx, def, name, argv, n, out)
+}
+
+fn invoke_call(
+    _ctx: &mut EvalCtx<'_>,
+    def: Option<&Builtin>,
+    name: &[u8],
+    argv: &mut [Value; MAX_CALL_ARGS + 1],
+    n: usize,
+    out: &mut Value,
+) -> bool {
+    let ok = match def {
+        None => {
+            let line = super::eval_host::cursor_line();
+            let mut exec = FuncExec {
+                firstline: line,
+                lastline: line,
+                ..FuncExec::evaluated()
+            };
+            let argc = n as i32;
+            // SAFETY: `name` is NUL-terminated and `argv[..n]` holds `argc` initialized `Value`s.
+            unsafe { call_func(name.as_ptr(), -1, out, argc, argv.as_mut_ptr(), &mut exec) == 1 }
         }
-        ok
+        Some(def) => {
+            // call_func's builtin branch: the result defaults to 0, then call_internal_func.
+            TypvalMut::from_mut(out).set_number(0);
+            argv[n].kind = UNKNOWN;
+            // SAFETY: `argv[..n]` is initialized, `argv[n]` is `UNKNOWN`, and `def` is static.
+            unsafe { (def.function)(argv.as_mut_ptr(), out, def.data) };
+            crate::value::expression::safe_tv::update_force_abort();
+            true
+        }
+    };
+    argv[..n]
+        .iter_mut()
+        .for_each(|v| TypvalMut::from_mut(v).clear());
+    // eval_func: an error that aborts, or an uncaught exception, fails the expression.
+    if crate::value::expression::safe_tv::is_aborting() {
+        if ok {
+            TypvalMut::from_mut(out).clear();
+        }
+        return false;
     }
+    ok
 }
 
 /// `:let` into a slot, as `ex_let` + `set_var_lval` would assign `l:name`.
 #[inline(never)]
-pub(super) fn assign(ctx: &mut EvalCtx, let_: &LetLocal) {
-    // SAFETY: Slot values are initialized or UNKNOWN; `val` and `cur` are initialized
-    // by `eval`/`entry_tv_copy` before they are read or cleared.
-    unsafe {
-        let mut val = super::empty_value();
-        if !eval(ctx, &let_.rhs, &mut val) {
-            return;
-        }
-        let Some(slot) = let_.slot else {
-            let op = [let_.op, 0];
-            with_mut_cstr(&let_.name, |name| {
-                vars::reovim_vars_let_option(name, &mut val, false, ptr::null(), op.as_ptr());
-            });
-            entry_tv_clear(&mut val);
-            return;
-        };
-        let target = &mut *ctx.locals.add(usize::from(slot));
-        if let_.op == b'=' {
-            // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
-            if matches!(val.kind, FUNC | PARTIAL)
-                && reovim_var_wrong_func_name(let_.name.as_ptr(), target.kind == UNKNOWN)
-            {
-                entry_tv_clear(&mut val);
-                return;
-            }
-            entry_tv_clear(target);
-            *target = val;
-            target.lock = 0;
-            return;
-        }
-        if target.kind == UNKNOWN {
-            undefined(&let_.name);
-        } else {
-            let mut cur = super::empty_value();
-            entry_tv_copy(target, &mut cur);
-            let op = [let_.op, 0];
-            if crate::value::expression::executor::entry_eexe_mod_op(&mut cur, &val, op.as_ptr())
-                == 1
-            {
-                entry_tv_clear(target);
-                *target = cur;
-            } else {
-                entry_tv_clear(&mut cur);
-            }
-        }
-        entry_tv_clear(&mut val);
+pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
+    let mut val = super::empty_value();
+    if !eval(ctx, &let_.rhs, &mut val) {
+        return;
     }
+    let Some(slot) = let_.slot else {
+        let op = [let_.op, 0];
+        with_mut_cstr(&let_.name, |name| {
+            // SAFETY: `name` and `op` are NUL-terminated; `val` is an initialized `Value`.
+            unsafe {
+                vars::reovim_vars_let_option(name, &mut val, false, ptr::null(), op.as_ptr());
+            }
+        });
+        TypvalMut::from_mut(&mut val).clear();
+        return;
+    };
+    let target = &mut ctx.locals[usize::from(slot)];
+    if let_.op == b'=' {
+        // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
+        let wrong_name = matches!(val.kind, FUNC | PARTIAL)
+            // SAFETY: `let_.name` is NUL-terminated.
+            && unsafe { reovim_var_wrong_func_name(let_.name.as_ptr(), target.kind == UNKNOWN) };
+        if wrong_name {
+            TypvalMut::from_mut(&mut val).clear();
+            return;
+        }
+        TypvalMut::from_mut(target).clear();
+        *target = val;
+        target.lock = 0;
+        return;
+    }
+    if target.kind == UNKNOWN {
+        emit_undefined(&let_.name);
+    } else {
+        let mut cur = super::empty_value();
+        super::tv_copy(target, &mut cur);
+        let op = [let_.op, 0];
+        // SAFETY: `cur` and `val` are initialized `Value`s and `op` is NUL-terminated.
+        let ok = unsafe {
+            crate::value::expression::executor::entry_eexe_mod_op(&mut cur, &val, op.as_ptr()) == 1
+        };
+        if ok {
+            TypvalMut::from_mut(target).clear();
+            *target = cur;
+        } else {
+            TypvalMut::from_mut(&mut cur).clear();
+        }
+    }
+    TypvalMut::from_mut(&mut val).clear();
 }
 
 #[cfg(test)]

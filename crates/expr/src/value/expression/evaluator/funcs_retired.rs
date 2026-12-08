@@ -563,9 +563,14 @@ builtin_wrappers!(@typed;
     f_min => builtins::reovim_f_min,
 );
 
+builtin_wrappers!(@typed;
+    f_char2nr => reovim_f_char2nr,
+    f_str2float => reovim_f_str2float,
+    f_submatch => reovim_f_submatch,
+);
+
 builtin_wrappers_no_host!(
     f_call => reovim_f_call,
-    f_char2nr => reovim_f_char2nr,
     f_dictwatcheradd => reovim_f_dictwatcheradd,
     f_dictwatcherdel => reovim_f_dictwatcherdel,
     f_escape => reovim_f_escape,
@@ -581,8 +586,6 @@ builtin_wrappers_no_host!(
     f_printf => reovim_f_printf,
     f_rand => reovim_f_rand,
     f_split => reovim_f_split,
-    f_str2float => reovim_f_str2float,
-    f_submatch => reovim_f_submatch,
     f_substitute => reovim_f_substitute,
 );
 

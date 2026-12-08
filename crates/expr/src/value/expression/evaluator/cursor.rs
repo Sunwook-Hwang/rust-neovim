@@ -1,6 +1,8 @@
 //! Position builtin state handling uses Rust position conversion directly.
 use super::*;
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
+use crate::value::expression::safe_tv;
+use reovim_features::safe_facade::TypvalRef;
+use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowIter, WindowRef, buf, tab, win};
 
 /// `VALID_VIRTCOL` bit of `win_T.w_valid` (formerly `CursorHost::virtual_valid`).
 const VALID_VIRTCOL: i32 = 4;
@@ -101,8 +103,8 @@ pub(crate) const fn is_valid_line_for_byte(line: i32, line_count: i32) -> bool {
 }
 
 fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol: bool) {
-    // SAFETY: `args` and `ret` are valid Values; `current()` window is live on the main thread.
-    unsafe {
+    // SAFETY: `args` is a valid slice and `current()` window is live on the main thread.
+    let (number, line, col, added, curswant) = unsafe {
         let mut fp = ptr::null_mut();
         let mut pos;
         let mut window = *current();
@@ -130,36 +132,16 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
         } else {
             fp = position::reovim_var2fpos(&args[0], true, &mut number, charcol, *current());
         }
-        let list = crate::value::reovim_tv_list_alloc_ret(ret, 4 + isize::from(current_only));
-        crate::value::reovim_tv_list_append_number(
-            list,
-            if number != -1 { i64::from(number) } else { 0 },
-        );
-        crate::value::reovim_tv_list_append_number(
-            list,
-            if fp.is_null() {
-                0
-            } else {
-                i64::from((*fp).line)
-            },
-        );
-        crate::value::reovim_tv_list_append_number(
-            list,
-            if fp.is_null() {
-                0
-            } else {
-                format_one_based_col((*fp).column)
-            },
-        );
-        crate::value::reovim_tv_list_append_number(
-            list,
-            if fp.is_null() {
-                0
-            } else {
-                i64::from((*fp).added)
-            },
-        );
-        if current_only {
+        let (line, col, added) = if fp.is_null() {
+            (0, 0, 0)
+        } else {
+            (
+                i64::from((*fp).line),
+                format_one_based_col((*fp).column),
+                i64::from((*fp).added),
+            )
+        };
+        let curswant = if current_only {
             let cw = WindowRef::from_raw_unchecked((*current()).cast());
             let saved_set = cw.read(win::SET_CURSWANT);
             let saved_wanted = cw.read(win::CURSWANT);
@@ -167,16 +149,13 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
             if window == *current() {
                 update_wanted();
             }
-            crate::value::reovim_tv_list_append_number(
-                list,
-                if window.is_null() {
-                    0
-                } else {
-                    format_one_based_col(
-                        WindowRef::from_raw_unchecked(window.cast()).read(win::CURSWANT),
-                    )
-                },
-            );
+            let val = if window.is_null() {
+                0
+            } else {
+                format_one_based_col(
+                    WindowRef::from_raw_unchecked(window.cast()).read(win::CURSWANT),
+                )
+            };
             if window == *current() && saved_set != 0 {
                 let cw = WindowRef::from_raw_unchecked((*current()).cast());
                 cw.write(win::SET_CURSWANT, saved_set);
@@ -184,29 +163,50 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
                 cw.write(win::VIRTUAL_COLUMN, saved_virtual);
                 cw.write(win::VALID, cw.read(win::VALID) & !VALID_VIRTCOL);
             }
-        }
+            Some(val)
+        } else {
+            None
+        };
+        (
+            if number != -1 { i64::from(number) } else { 0 },
+            line,
+            col,
+            added,
+            curswant,
+        )
+    };
+    let mut list = safe_tv::ListOut::alloc_ret(ret, 4 + isize::from(current_only));
+    list.push_number(number);
+    list.push_number(line);
+    list.push_number(col);
+    list.push_number(added);
+    if let Some(val) = curswant {
+        list.push_number(val);
     }
 }
 
 fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
-    // SAFETY: `args` and `ret` are valid Values; `current()` window is live on the main thread.
-    unsafe {
-        let mut wanted = -1;
-        ret.data.number = -1;
-        let mut buf = [0u8; 65];
-        let name = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
-        if name.is_null() {
-            return;
-        }
-        let mut pos = Position::default();
-        let mut number = 0;
-        if reovim_list2fpos(&mut args[1], &mut pos, &mut number, &mut wanted, charpos) != 1 {
-            return;
-        }
-        pos.column = clamp_one_based_col(pos.column);
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        match parse_position_target(name_bytes) {
-            Some(PositionTarget::Cursor) => {
+    safe_tv::set_number(ret, -1);
+    let [arg0, arg1, ..] = args else {
+        return;
+    };
+    let mut buf = [0u8; 65];
+    let Some(name) = safe_tv::get_string_buf(arg0, &mut buf) else {
+        return;
+    };
+    let mut pos = Position::default();
+    let mut number = 0;
+    let mut wanted = -1;
+    // SAFETY: `arg1` is a valid `Value` reference on the editor main thread.
+    let ok = unsafe { reovim_list2fpos(arg1, &mut pos, &mut number, &mut wanted, charpos) == 1 };
+    if !ok {
+        return;
+    }
+    pos.column = clamp_one_based_col(pos.column);
+    match parse_position_target(name.to_bytes()) {
+        Some(PositionTarget::Cursor) => {
+            // SAFETY: `current()` window is live on the editor main thread.
+            unsafe {
                 let cw = WindowRef::from_raw_unchecked((*current()).cast());
                 cw.field(win::CURSOR).cast::<Position>().write(pos);
                 if wanted >= 0 {
@@ -214,19 +214,15 @@ fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
                     cw.write(win::SET_CURSWANT, 0);
                 }
                 check_cursor((*current()).cast());
-                ret.data.number = 0;
             }
-            Some(PositionTarget::Mark(mark)) => {
-                if cursor_funcs_retired::set_mark(i32::from(mark), &mut pos, number) == 1 {
-                    ret.data.number = 0;
-                }
-            }
-            None => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E474: Invalid argument".as_ptr().cast(),
-                );
+            safe_tv::set_number(ret, 0);
+        }
+        Some(PositionTarget::Mark(mark)) => {
+            if cursor_funcs_retired::set_mark(i32::from(mark), &mut pos, number) == 1 {
+                safe_tv::set_number(ret, 0);
             }
         }
+        None => safe_tv::emit_error(c"E474: Invalid argument"),
     }
 }
 
@@ -255,13 +251,13 @@ pub(crate) fn reovim_f_setpos(args: &mut [Value], ret: &mut Value) {
 }
 
 fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
-    // SAFETY: `args` and `ret` are valid Values; `current()` window and buffer are live.
+    safe_tv::set_number(ret, -1);
+    let mut added = 0;
+    let mut set_wanted = true;
+    let mut line;
+    let mut column;
+    // SAFETY: `args` is a valid slice and `current()` window/buffer are live on the main thread.
     unsafe {
-        let mut added = 0;
-        let mut set_wanted = true;
-        ret.data.number = -1;
-        let mut line;
-        let mut column;
         if args[0].kind == LIST {
             let mut pos = Position::default();
             let mut wanted = -1;
@@ -273,9 +269,7 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
                 charcol,
             ) == 0
             {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E474: Invalid argument".as_ptr().cast(),
-                );
+                safe_tv::emit_error(c"E474: Invalid argument");
                 return;
             }
             line = pos.line;
@@ -292,31 +286,22 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
             line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
             if line < 0 {
                 let mut buf = [0u8; 65];
-                let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    if p.is_null() {
-                        crate::value::host::empty()
-                    } else {
-                        p
-                    },
-                );
+                let text = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+                safe_tv::emit_string_error(c"E475: Invalid argument: %s", text);
             } else if line == 0 {
                 line = WindowRef::from_raw_unchecked((*current()).cast())
                     .read(win::CURSOR)
                     .line;
             }
-            column = crate::value::reovim_tv_get_number_chk(&args[1], ptr::null_mut()) as i32;
+            column = safe_tv::get_number(&args[1]) as i32;
             if charcol {
                 column = parser::reovim_buf_charidx_to_byteidx(*current_buffer(), line, column) + 1;
             }
             if let Some(arg2) = args.get(2) {
-                added = crate::value::reovim_tv_get_number_chk(arg2, ptr::null_mut()) as i32;
+                added = safe_tv::get_number(arg2) as i32;
             }
         } else {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E474: Invalid argument".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E474: Invalid argument");
             return;
         }
         if line < 0 || column < 0 || added < 0 {
@@ -334,8 +319,8 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
         funcs_retired::native::mb_adjust_cursor();
         WindowRef::from_raw_unchecked((*current()).cast())
             .write(win::SET_CURSWANT, i32::from(set_wanted));
-        ret.data.number = 0;
     }
+    safe_tv::set_number(ret, 0);
 }
 
 pub(crate) fn reovim_f_cursor(args: &mut [Value], ret: &mut Value) {
@@ -347,23 +332,19 @@ pub(crate) fn reovim_f_setcursorcharpos(args: &mut [Value], ret: &mut Value) {
 }
 
 fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
-    // SAFETY: `args` and `ret` are valid Values; `current()` window is live on the main thread.
-    unsafe {
+    // SAFETY: `args` is a valid slice and `current()` window is live on the main thread.
+    let col = unsafe {
         if crate::value::expression::reovim_tv_check_for_string_or_list_arg(args.as_mut_ptr(), 0)
             == 0
-            || (args.len() >= 2
-                && crate::value::expression::reovim_tv_check_for_number_arg(args.as_mut_ptr(), 1)
-                    == 0)
+            || (args.len() >= 2 && !safe_tv::check_number_arg(args, 1))
         {
             return;
         }
         let mut window = *current();
         if let Some(arg1) = args.get(1) {
             let mut tab = ptr::null_mut();
-            window = funcs_retired::native::win_id2wp_tp(
-                crate::value::reovim_tv_get_number_chk(arg1, ptr::null_mut()) as i32,
-                &mut tab,
-            );
+            window =
+                funcs_retired::native::win_id2wp_tp(safe_tv::get_number(arg1) as i32, &mut tab);
             if window.is_null() || tab.is_null() {
                 return;
             }
@@ -405,37 +386,36 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
                 }
             }
         }
-        ret.data.number = i64::from(col);
-    }
+        col
+    };
+    safe_tv::set_number(ret, i64::from(col));
 }
 
 /// # Safety
 /// Native window layouts and builtin `args` array satisfy `index` bounds.
 pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32) -> *mut u8 {
     // SAFETY: Caller supplies valid builtin `args` array with at least `index + 1` elements.
-    unsafe {
+    let window = unsafe {
         let arg = args.offset(index as isize);
         if (*arg).kind == UNKNOWN {
             return *current();
         }
-        let window = funcs_retired::native::find_win_by_nr_or_id(arg);
-        if window.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E957: Invalid window number".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        window
+        funcs_retired::native::find_win_by_nr_or_id(arg)
+    };
+    if window.is_null() {
+        safe_tv::emit_error(c"E957: Invalid window number");
+        return ptr::null_mut();
     }
+    window
 }
 
 pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
+    let win_id = args.get(1).map(|arg1| safe_tv::get_number(arg1) as i32);
+    // SAFETY: `args` is a valid slice and `current()` window is live on the main thread.
+    let line = unsafe {
         let mut number = 0;
         let mut fp = ptr::null_mut();
-        if let Some(arg1) = args.get(1) {
-            let id = crate::value::reovim_tv_get_number_chk(arg1, ptr::null_mut()) as i32;
+        if let Some(id) = win_id {
             let mut tab = ptr::null_mut();
             let window = funcs_retired::native::win_id2wp_tp(id, &mut tab);
             if !window.is_null() && !tab.is_null() {
@@ -452,21 +432,18 @@ pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
         } else {
             fp = position::reovim_var2fpos(&args[0], true, &mut number, false, *current());
         }
-        ret.data.number = if fp.is_null() {
-            0
-        } else {
-            i64::from((*fp).line)
-        };
-    }
+        if fp.is_null() { 0 } else { (*fp).line }
+    };
+    safe_tv::set_number(ret, i64::from(line));
 }
 
 pub(crate) fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
+    // SAFETY: `args[0]` is a valid `Value` and `current_buffer()` is a live `buf_T*` on the main thread.
+    let mut byte_off = unsafe {
         let line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
         let buffer = *current_buffer();
         let line_count = BufferRef::from_raw_unchecked(buffer).read(buf::LINES);
-        ret.data.number = if !is_valid_line_for_byte(line, line_count) {
+        if !is_valid_line_for_byte(line, line_count) {
             -1
         } else {
             i64::from(funcs_retired::native::ml_find_line_or_offset(
@@ -475,29 +452,25 @@ pub(crate) fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
                 ptr::null_mut(),
                 false,
             ))
-        };
-        if ret.data.number >= 0 {
-            ret.data.number += 1;
         }
+    };
+    if byte_off >= 0 {
+        byte_off += 1;
     }
+    safe_tv::set_number(ret, byte_off);
 }
 
 pub(crate) fn reovim_f_byte2line(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut offset = (crate::value::reovim_tv_get_number_chk(&args[0], ptr::null_mut()) as i32)
-            .wrapping_sub(1);
-        ret.data.number = if offset < 0 {
-            -1
-        } else {
-            i64::from(funcs_retired::native::ml_find_line_or_offset(
-                *current_buffer(),
-                0,
-                &mut offset,
-                false,
-            ))
-        };
-    }
+    let mut offset = (safe_tv::get_number(&args[0]) as i32).wrapping_sub(1);
+    let line = if offset < 0 {
+        -1
+    } else {
+        // SAFETY: `current_buffer()` is a live `buf_T*` and `offset` is writable.
+        unsafe {
+            funcs_retired::native::ml_find_line_or_offset(*current_buffer(), 0, &mut offset, false)
+        }
+    };
+    safe_tv::set_number(ret, i64::from(line));
 }
 
 pub(crate) fn reovim_f_charcol(args: &mut [Value], ret: &mut Value) {
@@ -516,39 +489,38 @@ fn blank_line(line: i32) -> bool {
     }
 }
 
-pub(crate) fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
-        loop {
-            let count = BufferRef::from_raw_unchecked(*current_buffer()).read(buf::LINES);
-            if line < 0 || line > count {
-                line = 0;
-                break;
-            }
+fn scan_nonblank_line(arg: &Value, forward: bool) -> i32 {
+    // SAFETY: `arg` is a valid `Value` and `current_buffer()` is a live `buf_T*` on the main thread.
+    let (mut line, count) = unsafe {
+        (
+            crate::value::expression::reovim_tv_get_lnum(arg),
+            BufferRef::from_raw_unchecked(*current_buffer()).read(buf::LINES),
+        )
+    };
+    if forward {
+        while line >= 0 && line <= count {
             if !blank_line(line) {
-                break;
+                return line;
             }
             line += 1;
         }
-        ret.data.number = i64::from(line);
+    } else if line >= 1 && line <= count {
+        while line >= 1 {
+            if !blank_line(line) {
+                return line;
+            }
+            line -= 1;
+        }
     }
+    0
+}
+
+pub(crate) fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, i64::from(scan_nonblank_line(&args[0], true)));
 }
 
 pub(crate) fn reovim_f_prevnonblank(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
-        let count = BufferRef::from_raw_unchecked(*current_buffer()).read(buf::LINES);
-        if line < 1 || line > count {
-            line = 0;
-        } else {
-            while line >= 1 && blank_line(line) {
-                line -= 1;
-            }
-        }
-        ret.data.number = i64::from(line);
-    }
+    safe_tv::set_number(ret, i64::from(scan_nonblank_line(&args[0], false)));
 }
 
 pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
@@ -567,122 +539,113 @@ pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut action = b'r';
-        ret.data.number = -1;
-        let window = funcs_retired::native::find_win_by_nr_or_id(&mut args[0]);
-        if window.is_null() {
+    safe_tv::set_number(ret, -1);
+    // SAFETY: `args[0]` is a valid `Value` reference on the editor main thread.
+    let window = unsafe { funcs_retired::native::find_win_by_nr_or_id(&mut args[0]) };
+    if window.is_null() || !safe_tv::check_dict_arg(args, 1) {
+        return;
+    }
+    let Some(d) = TypvalRef::from_ref(&args[1]).as_dict_ptr() else {
+        return;
+    };
+    let mut action = b'r';
+    if args.len() >= 3 {
+        if !safe_tv::check_string_arg(args, 2) {
             return;
         }
-        if crate::value::expression::reovim_tv_check_for_dict_arg(args.as_mut_ptr(), 1) == 0 {
+        let mut buf = [0u8; 65];
+        let Some(text) = safe_tv::get_string_buf(&args[2], &mut buf) else {
+            return;
+        };
+        if let Some(parsed) = parse_tagstack_action(text.to_bytes()) {
+            action = parsed;
+        } else {
+            safe_tv::emit_string_error(c"E962: Invalid action: '%s'", text);
             return;
         }
-        let d = args[1].data.dict;
-        if d.is_null() {
-            return;
-        }
-        if args.len() >= 3 {
-            if crate::value::expression::reovim_tv_check_for_string_arg(args.as_mut_ptr(), 2) == 0 {
-                return;
-            }
-            let mut buf = [0u8; 65];
-            let text = crate::value::reovim_tv_get_string_buf_chk(&args[2], buf.as_mut_ptr());
-            if text.is_null() {
-                return;
-            }
-            if let Some(parsed) =
-                parse_tagstack_action(core::ffi::CStr::from_ptr(text.cast()).to_bytes())
-            {
-                action = parsed;
-            } else {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E962: Invalid action: '%s'".as_ptr().cast(),
-                    text,
-                );
-                return;
-            }
-        }
-        if funcs_retired::native::set_tagstack(window.cast(), d.cast(), i32::from(action)) == 1 {
-            ret.data.number = 0;
-        }
+    }
+    // SAFETY: `window` and `d` are live non-null window/dict pointers on the editor main thread.
+    if unsafe { funcs_retired::native::set_tagstack(window.cast(), d.cast(), i32::from(action)) }
+        == 1
+    {
+        safe_tv::set_number(ret, 0);
     }
 }
 
 pub(crate) fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut window = ptr::null_mut();
-        if let Some(arg0) = args.first() {
-            let tab =
-                find_tab(crate::value::reovim_tv_get_number_chk(arg0, ptr::null_mut()) as i32);
-            if !tab.is_null() {
-                window = if tab.cast::<c_void>() == *current_tab() {
+    let tab = args
+        .first()
+        .map(|arg0| find_tab(safe_tv::get_number(arg0) as i32));
+    // SAFETY: `current_tab()`, `first_window()`, and non-null `TabpageRef`/`WindowIter`/`BufferRef` are live.
+    let buf_nums: Option<Vec<i64>> = unsafe {
+        let first_win = match tab {
+            Some(tab_ptr) if !tab_ptr.is_null() => {
+                if tab_ptr.cast::<c_void>() == *current_tab() {
                     *first_window()
                 } else {
-                    TabpageRef::from_raw_unchecked(tab.cast())
+                    TabpageRef::from_raw_unchecked(tab_ptr.cast())
                         .read(tab::FIRST)
                         .cast::<u8>()
-                };
+                }
             }
+            Some(_) => ptr::null_mut(),
+            None => *first_window(),
+        };
+        if first_win.is_null() {
+            None
         } else {
-            window = *first_window();
-        }
-        if !window.is_null() {
-            crate::value::reovim_tv_list_alloc_ret(ret, -3);
-            while !window.is_null() {
-                let win_ref = WindowRef::from_raw_unchecked(window.cast());
-                let buffer = win_ref.read(win::BUFFER);
-                crate::value::reovim_tv_list_append_number(
-                    ret.data.list,
-                    i64::from(BufferRef::from_raw_unchecked(buffer).read(buf::NUMBER)),
-                );
-                window = win_ref.read(win::NEXT).cast::<u8>();
+            let mut nums = Vec::new();
+            for win_ref in WindowIter::from_raw(first_win.cast()) {
+                let buffer = win_ref.as_live().read(win::BUFFER);
+                let num = BufferRef::from_raw_unchecked(buffer).read(buf::NUMBER);
+                nums.push(i64::from(num));
             }
+            Some(nums)
+        }
+    };
+    if let Some(nums) = buf_nums {
+        let mut out = safe_tv::ListOut::alloc_ret(ret, -3);
+        for num in nums {
+            out.push_number(num);
         }
     }
 }
 
 pub(crate) fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mode = *(*current_buffer())
+    let clear = args.first().is_some_and(safe_tv::is_non_zero);
+    // SAFETY: `current_buffer()` is a live `buf_T*` on the main thread; `BUFFER_VISUAL_MODE_EVAL` is its `i32` field.
+    let mode = unsafe {
+        let slot = (*current_buffer())
             .cast::<u8>()
             .add(BUFFER_VISUAL_MODE_EVAL)
-            .cast::<i32>() as u8;
-        let buf = [mode];
-        let len = usize::from(mode != 0);
-        ret.kind = STRING;
-        ret.data.string = crate::allocation::reovim_xmemdupz(buf.as_ptr().cast(), len).cast();
-        if let Some(arg0) = args.first_mut()
-            && crate::value::expression::reovim_non_zero_arg(&*arg0)
-        {
-            *(*current_buffer())
-                .cast::<u8>()
-                .add(BUFFER_VISUAL_MODE_EVAL)
-                .cast::<i32>() = 0;
+            .cast::<i32>();
+        let mode = *slot as u8;
+        if clear {
+            *slot = 0;
         }
-    }
+        mode
+    };
+    let buf = [mode];
+    let len = usize::from(mode != 0);
+    safe_tv::set_string_bytes(ret, &buf[..len]);
 }
 
 pub(crate) fn reovim_f_shiftwidth(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        ret.data.number = 0;
-        if let Some(arg0) = args.first() {
-            let col = crate::value::reovim_tv_get_number_chk(arg0, ptr::null_mut()) as i32;
-            if col < 0 {
-                return;
-            }
-            ret.data.number = i64::from(funcs_retired::native::get_sw_value_col(
-                *current_buffer(),
-                col,
-                false,
-            ));
-            return;
-        }
-        ret.data.number = i64::from(funcs_retired::native::get_sw_value(*current_buffer()));
+    safe_tv::set_number(ret, 0);
+    let col = args.first().map(|arg0| safe_tv::get_number(arg0) as i32);
+    if let Some(c) = col
+        && c < 0
+    {
+        return;
     }
+    // SAFETY: `current_buffer()` is a live `buf_T*` on the editor main thread.
+    let sw = unsafe {
+        match col {
+            Some(c) => funcs_retired::native::get_sw_value_col(*current_buffer(), c, false),
+            None => funcs_retired::native::get_sw_value(*current_buffer()),
+        }
+    };
+    safe_tv::set_number(ret, i64::from(sw));
 }
 
 #[path = "cursor_funcs_retired.rs"]

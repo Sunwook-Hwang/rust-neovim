@@ -3135,17 +3135,20 @@ fn unchecked_string(_e: &EvaluatorFrame, tv: &Value, buf: &mut [u8; 65]) -> *con
         }
     }
 }
-evaluation!(f_char2nr, reovim_f_char2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: optional numeric validation precedes conversion of the required string.
-    unsafe {
-        if (*args.add(1)).kind != UNKNOWN && !tv_check_num(&e.expression, args.add(1)) {
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let s = unchecked_string(e, &*args, &mut buf);
-        (*ret).data.number = i64::from(crate::utf8::reovim_utf_ptr2char(s));
+pub fn reovim_f_char2nr(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    if let Some(arg1) = args.get(1)
+        && arg1.kind != UNKNOWN
+        && !safe_tv::check_num(arg1)
+    {
+        return;
     }
-});
+    let mut buf = [0u8; 65];
+    let s = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    // SAFETY: `s` is a valid NUL-terminated CStr.
+    let ch = unsafe { crate::utf8::reovim_utf_ptr2char(s.as_ptr().cast()) };
+    safe_tv::set_number(ret, i64::from(ch));
+}
 use crate::value::expression::text::reovim_rem_backslash as evaluator_escape_remove;
 evaluation!(f_escape, reovim_f_escape, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: both temporary number buffers stay live through the directly connected Rust escape kernel.
@@ -3208,54 +3211,67 @@ evaluation!(f_printf, reovim_f_printf, (e, args: *mut Value, ret: *mut Value) ->
         *crate::startup::globals_retired::did_emsg.get().cast::<i32>() |= saved;
     }
 });
-evaluation!(f_str2float, reovim_f_str2float, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: sign is handled outside string2float exactly as in the builtin.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let mut p = whitespace(unchecked_string(e, &*args, &mut buf).cast_mut());
-        let negative = *p == b'-';
-        if matches!(*p, b'+' | b'-') {
-            p = whitespace(p.add(1));
-        }
-        string2float(&e.expression, p, ptr::addr_of_mut!((*ret).data.float));
-        if negative {
-            (*ret).data.float *= -1.0;
-        }
-        (*ret).kind = FLOAT;
+pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut buf = [0u8; 65];
+    let s = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    let bytes = s.to_bytes();
+    fn skip_ws(b: &[u8]) -> &[u8] {
+        let idx = b
+            .iter()
+            .position(|&c| !matches!(c, b' ' | b'\t'))
+            .unwrap_or(b.len());
+        &b[idx..]
     }
-});
-evaluation!(f_submatch, reovim_f_submatch, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: checked indexes are narrowed with C int semantics before dispatching string or list ownership.
+    let rest = skip_ws(bytes);
+    let negative = rest.first() == Some(&b'-');
+    let rest = if matches!(rest.first(), Some(b'+' | b'-')) {
+        skip_ws(&rest[1..])
+    } else {
+        rest
+    };
+    let offset = bytes.len() - rest.len();
+    let mut val = 0.0f64;
+    // SAFETY: `s.as_ptr().add(offset)` is within the NUL-terminated CStr `s`.
     unsafe {
-        let mut error = false;
-        let index = value_number(args, &mut error) as i32;
-        if error {
+        super::reovim_string2float(s.as_ptr().cast::<u8>().add(offset), &mut val);
+    }
+    if negative {
+        val *= -1.0;
+    }
+    safe_tv::set_float(ret, val);
+}
+pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let (index_i64, error) = safe_tv::get_number_checked(&args[0]);
+    if error {
+        return;
+    }
+    let index = index_i64 as i32;
+    if !(0..10).contains(&index) {
+        safe_tv::emit_arg_error(c"E935: Invalid submatch number: %d", index);
+        return;
+    }
+    let list = if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
+        let (v, err) = safe_tv::get_number_checked(arg1);
+        if err {
             return;
         }
-        if !(0..10).contains(&index) {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(
-                c"E935: Invalid submatch number: %d".as_ptr().cast(),
-                index,
-            );
-            return;
-        }
-        let list = if (*args.add(1)).kind != UNKNOWN {
-            value_number(args.add(1), &mut error) as i32
-        } else {
-            0
-        };
-        if error {
-            return;
-        }
+        v as i32
+    } else {
+        0
+    };
+    // SAFETY: `index` is validated in `0..10`; submatch globals are live on the main thread.
+    unsafe {
         if list == 0 {
-            (*ret).kind = STRING;
-            (*ret).data.string = eval_host::submatch_string(index);
+            ret.kind = STRING;
+            ret.data.string = eval_host::submatch_string(index);
         } else {
-            (*ret).kind = LIST;
-            (*ret).data.list = eval_host::submatch_list(index);
+            ret.kind = LIST;
+            ret.data.list = eval_host::submatch_list(index);
         }
     }
-});
+}
 evaluation!(f_substitute, reovim_f_substitute, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: conversions retain all buffers until substitution service returns; callback expressions remain borrowed.
     unsafe {
@@ -3659,8 +3675,7 @@ evaluation!(f_rand, reovim_f_rand, (e, args: *mut Value, ret: *mut Value) -> (),
                 }
                 (*state).initialized = true;
             }
-            let p = ptr::addr_of_mut!((*state).words).cast::<u32>();
-            result = shuffle_xoshiro128starstar(&e.expression, p, p.add(1), p.add(2), p.add(3));
+            result = super::xoshiro128starstar_step(&mut (*state).words);
         } else if (*args).kind == LIST && list_len((*args).data.list) == 4 {
             let list = (*args).data.list;
             let mut slots = [ptr::null_mut(); 4];
@@ -3673,8 +3688,7 @@ evaluation!(f_rand, reovim_f_rand, (e, args: *mut Value, ret: *mut Value) -> (),
                 for i in 0..4 {
                     seed[i] = (*slots[i]).data.number as u32;
                 }
-                let p = seed.as_mut_ptr();
-                result = shuffle_xoshiro128starstar(&e.expression, p, p.add(1), p.add(2), p.add(3));
+                result = super::xoshiro128starstar_step(&mut seed);
                 for i in 0..4 {
                     (*slots[i]).data.number = i64::from(seed[i]);
                 }

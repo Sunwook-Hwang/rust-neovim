@@ -9,6 +9,8 @@
 //! fall back transparently to `do_cmdline`.
 
 use super::*;
+use core::ffi::CStr;
+use reovim_features::safe_facade::TypvalMut;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -83,20 +85,23 @@ type CacheEntry = (usize, usize, i32, Option<Rc<Compiled>>);
 
 thread_local! {
     static COMPILED: RefCell<Vec<CacheEntry>> = const { RefCell::new(Vec::new()) };
-    /// Slot locals of the compiled calls now running: (call, first of `MAX_LOCALS` slots).
-    static SLOT_FRAMES: RefCell<Vec<(*const Call, *mut Value)>> = const { RefCell::new(Vec::new()) };
+    /// Slot locals of the compiled calls now running: (call, `MAX_LOCALS` stack array).
+    static SLOT_FRAMES: RefCell<Vec<(*const Call, *const [Value; expr::MAX_LOCALS])>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Marks `fc`'s slot locals for garbage collection, as `set_ref_in_funccal` marks `l:`.
-pub(super) fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
+pub(super) fn set_ref_in_slots(fc: &Call, id: i32) -> bool {
+    let fc_ptr = core::ptr::from_ref(fc);
     SLOT_FRAMES.with(|f| {
-        f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
-            (0..expr::MAX_LOCALS).any(|i| {
+        f.borrow()
+            .iter()
+            .filter(|e| e.0 == fc_ptr)
+            .any(|&(_, slots)| {
                 // SAFETY: `slots` stays registered only while its `try_run` frame owns the
                 // array; zeroed slots are UNKNOWN, which marking skips.
-                unsafe { gc::reovim_gc_item(&*slots.add(i), id, None, None) }
+                let slots = unsafe { &*slots };
+                slots.iter().any(|v| gc::reovim_gc_item(v, id, None, None))
             })
-        })
     })
 }
 
@@ -109,8 +114,8 @@ pub(super) fn call_stats() -> (u64, u64) {
     (SLOT_CALLS.load(Relaxed), DICT_CALLS.load(Relaxed))
 }
 
-pub(super) fn invalidate(fp: *const Function) {
-    let key = fp as usize;
+pub(super) fn invalidate(fp: &Function) {
+    let key = core::ptr::from_ref(fp) as usize;
     COMPILED.with(|c| {
         let mut cache = c.borrow_mut();
         if let Ok(idx) = cache.binary_search_by_key(&key, |e| e.0) {
@@ -482,25 +487,26 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
     if let Some(cached) = hit {
         return cached;
     }
-    let count = len.max(0) as usize;
-    let mut slices: Vec<&[u8]> = Vec::with_capacity(count);
-    for i in 0..count {
-        // SAFETY: `fp.lines.data` holds `count` C-string pointers (or null).
-        let p = unsafe { *fp.lines.data.cast::<*mut u8>().add(i) };
-        if p.is_null() {
-            slices.push(&[]);
-        } else {
-            // SAFETY: Non-null entry is a NUL-terminated Vimscript line.
-            slices.push(unsafe { core::slice::from_raw_parts(p, garray::string_len(p)) });
-        }
-    }
-    // SAFETY: `fp.args` holds the parameter names; those with a default come last.
-    let params = unsafe {
-        let names = fp.args.data.cast::<*mut u8>();
-        let fixed = fp.args.len - fp.defaults.len.max(0);
-        (0..fixed.max(0) as usize)
-            .map(|i| *names.add(i))
-            .map(|p| core::slice::from_raw_parts(p, garray::string_len(p)))
+    // SAFETY: `fp.lines` holds `len` NUL-terminated C-string pointers (or null entries).
+    let slices: Vec<&[u8]> = unsafe {
+        super::ga_ptrs::<u8>(&fp.lines)
+            .iter()
+            .map(|&p| {
+                if p.is_null() {
+                    &[][..]
+                } else {
+                    CStr::from_ptr(p.cast()).to_bytes()
+                }
+            })
+            .collect()
+    };
+    let fixed = (fp.args.len - fp.defaults.len.max(0)).max(0) as usize;
+    // SAFETY: `fp.args` holds `args.len` NUL-terminated parameter names; fixed ones come first.
+    let params: Vec<&[u8]> = unsafe {
+        super::ga_ptrs::<u8>(&fp.args)
+            .iter()
+            .take(fixed)
+            .map(|&p| CStr::from_ptr(p.cast()).to_bytes())
             .collect()
     };
     let mut env = expr::CompileEnv::new(params);
@@ -586,8 +592,10 @@ pub(crate) const fn empty_ex_command() -> ExCommand {
 struct SlotFrameGuard;
 
 impl SlotFrameGuard {
-    fn push(fc: *mut Call, slots: *mut Value) -> Self {
-        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc, slots)));
+    fn push(fc: &Call, slots: &[Value; expr::MAX_LOCALS]) -> Self {
+        let fc_ptr = core::ptr::from_ref(fc);
+        let slots_ptr = core::ptr::from_ref(slots);
+        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc_ptr, slots_ptr)));
         Self
     }
 }
@@ -600,223 +608,227 @@ impl Drop for SlotFrameGuard {
     }
 }
 
-/// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
-///
-/// # Safety
-/// Main editor thread, from `call_user_func` with its live `fc`, `fp` and argument array.
-#[inline(never)]
-pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Value) -> bool {
-    use compiled_body::{CompiledBody, PendingTry};
-    // SAFETY: Caller contract above; every statement runs on the editor thread between
-    // `CompiledBody::begin` and `end`, with slot values cleared before returning.
+#[inline]
+fn set_source_line(line: i32) {
+    // SAFETY: Updates the active `exestack` frame source line on the main editor thread.
     unsafe {
-        if reovim_base::editor_globals::do_profiling() == 1
-            || *super::userfunc::retired::user_host::verbose() >= 12
-            || reovim_base::editor_globals::debug_tick() != 0
-            || (*fc).breakpoint != 0
-        {
-            return false;
-        }
-        let Some(compiled) = get_or_compile(&*fp) else {
-            return false;
+        *retired::reovim_userfunc_source_line() = line;
+    }
+}
+
+/// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
+#[inline(never)]
+pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
+    use compiled_body::{CompiledBody, PendingTry};
+    if reovim_base::editor_globals::do_profiling() == 1
+        || super::host_verbose() >= 12
+        || reovim_base::editor_globals::debug_tick() != 0
+        || fc.breakpoint != 0
+    {
+        return false;
+    }
+    let Some(compiled) = get_or_compile(fp) else {
+        return false;
+    };
+    let Some(mut body) = CompiledBody::begin(fc) else {
+        return true;
+    };
+    let counter = if compiled.slots {
+        &SLOT_CALLS
+    } else {
+        &DICT_CALLS
+    };
+    counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let stmts = &compiled.stmts;
+    let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
+    let slot_guard = SlotFrameGuard::push(fc, &locals);
+    let mut ctx = expr::EvalCtx::new(&mut locals, args);
+    // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
+    let mut tries: Vec<(usize, Option<PendingTry>)> = Vec::new();
+    let mut returning = false;
+    let mut pc = 0usize;
+    // Leave the body, or jump to the innermost `:finally` not yet entered.
+    macro_rules! unwind {
+        () => {
+            let keep = tries
+                .iter()
+                .rposition(|t| t.1.is_none())
+                .map_or(0, |i| i + 1);
+            for (_, pending) in tries.drain(keep..).rev() {
+                body.leave_try(pending, false);
+            }
+            match tries.last() {
+                Some(t) => {
+                    pc = t.0;
+                    continue;
+                }
+                None => break,
+            }
         };
-        let Some(mut body) = CompiledBody::begin(&mut *fc) else {
-            return true;
-        };
-        let counter = if compiled.slots {
-            &SLOT_CALLS
-        } else {
-            &DICT_CALLS
-        };
-        counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let stmts = &compiled.stmts;
-        let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
-        let slots = locals.as_mut_ptr();
-        let slot_guard = SlotFrameGuard::push(fc, slots);
-        let mut ctx = expr::EvalCtx::new(slots, args);
-        // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
-        let mut tries: Vec<(usize, Option<PendingTry>)> = Vec::new();
-        let mut returning = false;
-        let mut pc = 0usize;
-        // Leave the body, or jump to the innermost `:finally` not yet entered.
-        macro_rules! unwind {
-            () => {
-                let keep = tries
-                    .iter()
-                    .rposition(|t| t.1.is_none())
-                    .map_or(0, |i| i + 1);
-                for (_, pending) in tries.drain(keep..).rev() {
-                    body.leave_try(pending, false);
-                }
-                match tries.last() {
-                    Some(t) => {
-                        pc = t.0;
-                        continue;
-                    }
-                    None => break,
-                }
-            };
-        }
-        while pc < stmts.len() {
-            let stop = match &stmts[pc] {
-                Stmt::Let {
-                    line_no,
-                    arg,
-                    is_const,
-                } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    body.run(if *is_const { c"const" } else { c"let" }, || {
-                        with_mut_cstr(arg, |p| {
-                            let mut cstack = ConditionalStack::empty(tries.len() as i32);
-                            let mut cmd = empty_ex_command();
-                            cmd.arg = p;
-                            cmd.stack = (&raw mut cstack).cast();
-                            cmd.index = if *is_const {
-                                vars::retired::CMD_CONST
-                            } else {
-                                0
-                            };
-                            vars::retired::entry_ex_let(&mut cmd);
-                        })
-                    })
-                }
-                Stmt::LetLocal { line_no, let_ } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    body.run(c"let", || expr::assign(&mut ctx, let_))
-                }
-                Stmt::Call { line_no, expr } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    body.run(c"call", || match expr {
-                        // Source text: ex_call (E129/E107/E488, range = cursor line).
-                        expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                            let mut cstack = ConditionalStack::empty(tries.len() as i32);
-                            let mut cmd = empty_ex_command();
-                            cmd.arg = p;
-                            cmd.stack = (&raw mut cstack).cast();
-                            cmd.firstline = super::eval_host::cursor_line();
-                            cmd.lastline = cmd.firstline;
-                            ex_call(&mut cmd);
-                        }),
-                        _ => {
-                            let mut tv = super::empty_value();
-                            if expr::eval(&mut ctx, expr, &mut tv) {
-                                crate::value::typval_retired::entry_tv_clear(&mut tv);
-                            }
-                        }
-                    })
-                }
-                Stmt::Return { line_no, expr } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    let mut ret = true;
-                    let stop = body.run(c"return", || {
-                        let res = (*fc).result;
-                        let mut tv = super::empty_value();
-                        let ok = match expr {
-                            Some(expr) => expr::eval(&mut ctx, expr, &mut tv),
-                            None => {
-                                tv.kind = NUMBER;
-                                tv.data.number = 0;
-                                true
-                            }
+    }
+    while pc < stmts.len() {
+        let stop = match &stmts[pc] {
+            Stmt::Let {
+                line_no,
+                arg,
+                is_const,
+            } => {
+                set_source_line(*line_no);
+                pc += 1;
+                body.run(if *is_const { c"const" } else { c"let" }, || {
+                    with_mut_cstr(arg, |p| {
+                        let mut cstack = ConditionalStack::empty(tries.len() as i32);
+                        let mut cmd = empty_ex_command();
+                        cmd.arg = p;
+                        cmd.stack = (&raw mut cstack).cast();
+                        cmd.index = if *is_const {
+                            vars::retired::CMD_CONST
+                        } else {
+                            0
                         };
-                        if ok {
+                        // SAFETY: `cmd` points to NUL-terminated `arg` and live stack `cstack`.
+                        unsafe { vars::retired::entry_ex_let(&mut cmd) };
+                    })
+                })
+            }
+            Stmt::LetLocal { line_no, let_ } => {
+                set_source_line(*line_no);
+                pc += 1;
+                body.run(c"let", || expr::assign(&mut ctx, let_))
+            }
+            Stmt::Call { line_no, expr } => {
+                set_source_line(*line_no);
+                pc += 1;
+                body.run(c"call", || match expr {
+                    // Source text: ex_call (E129/E107/E488, range = cursor line).
+                    expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
+                        let mut cstack = ConditionalStack::empty(tries.len() as i32);
+                        let mut cmd = empty_ex_command();
+                        cmd.arg = p;
+                        cmd.stack = (&raw mut cstack).cast();
+                        cmd.firstline = super::eval_host::cursor_line();
+                        cmd.lastline = cmd.firstline;
+                        // SAFETY: `cmd` points to NUL-terminated `src` and live stack `cstack`.
+                        unsafe { ex_call(&mut cmd) };
+                    }),
+                    _ => {
+                        let mut tv = super::empty_value();
+                        if expr::eval(&mut ctx, expr, &mut tv) {
+                            TypvalMut::from_mut(&mut tv).clear();
+                        }
+                    }
+                })
+            }
+            Stmt::Return { line_no, expr } => {
+                set_source_line(*line_no);
+                pc += 1;
+                let mut ret = true;
+                let stop = body.run(c"return", || {
+                    let mut tv = super::empty_value();
+                    let ok = match expr {
+                        Some(expr) => expr::eval(&mut ctx, expr, &mut tv),
+                        None => {
+                            TypvalMut::from_mut(&mut tv).set_number(0);
+                            true
+                        }
+                    };
+                    if ok {
+                        // SAFETY: `fc.result` is a live writable return `Value` for this call.
+                        unsafe {
+                            let res = fc.result;
                             crate::value::typval_retired::entry_tv_clear(res);
                             *res = tv;
-                        } else {
-                            // ex_return: also returns on error, unless that error aborts.
-                            retired::update_force_abort();
-                            ret = !vars::retired::reovim_evaluator_aborting();
                         }
-                        if ret {
-                            (*fc).returned = 1;
-                        }
-                    });
-                    if ret {
-                        returning = true;
-                    }
-                    stop || ret
-                }
-                Stmt::IfFalse {
-                    line_no,
-                    cmd,
-                    cond,
-                    jump_false,
-                    jump_err,
-                } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    let (mut err, mut truthy) = (false, false);
-                    let stop = body.run(cmd, || match cond {
-                        expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                            truthy =
-                                reovim_eval_to_bool(p, &mut err, ptr::null_mut(), false, false);
-                        }),
-                        // eval_to_bool: a failed evaluation or conversion is an error.
-                        _ => {
-                            let mut tv = super::empty_value();
-                            let n = expr::eval(&mut ctx, cond, &mut tv)
-                                .then(|| expr::take_number(&mut tv))
-                                .flatten();
-                            (err, truthy) = (n.is_none(), n.is_some_and(|n| n != 0));
-                        }
-                    });
-                    pc = if err {
-                        *jump_err
-                    } else if truthy {
-                        pc + 1
                     } else {
-                        *jump_false
-                    };
-                    stop
-                }
-                Stmt::Jump { target } => {
-                    pc = *target;
-                    false
-                }
-                Stmt::BackJump { target } => {
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
-                    pc = *target;
-                    *crate::value::host::got_int()
-                }
-                Stmt::PushFinally { finally_pc } => {
-                    body.enter_try();
-                    tries.push((*finally_pc, None));
-                    pc += 1;
-                    false
-                }
-                Stmt::EnterFinally => {
-                    if let Some(t) = tries.last_mut() {
-                        t.1 = Some(body.enter_finally());
+                        // ex_return: also returns on error, unless that error aborts.
+                        crate::value::expression::safe_tv::update_force_abort();
+                        ret = !crate::value::expression::safe_tv::is_aborting();
                     }
-                    pc += 1;
-                    false
-                }
-                Stmt::EndTry => {
-                    pc += 1;
-                    match tries.pop() {
-                        Some((_, pending)) => body.leave_try(pending, true) || returning,
-                        None => false,
+                    if ret {
+                        fc.returned = 1;
                     }
+                });
+                if ret {
+                    returning = true;
                 }
-            };
-            // get_func_line: an `abort` function stops at its first error outside `:try`.
-            let stop = stop
-                || ((*fp).flags & 1 != 0
-                    && *super::userfunc::retired::user_host::did_emsg() != 0
-                    && !retired::aborted_in_try());
-            if stop {
-                unwind!();
+                stop || ret
             }
+            Stmt::IfFalse {
+                line_no,
+                cmd,
+                cond,
+                jump_false,
+                jump_err,
+            } => {
+                set_source_line(*line_no);
+                let (mut err, mut truthy) = (false, false);
+                let stop = body.run(cmd, || match cond {
+                    expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
+                        // SAFETY: `p` is NUL-terminated and `err` is a valid stack `bool`.
+                        truthy = unsafe {
+                            reovim_eval_to_bool(p, &mut err, ptr::null_mut(), false, false)
+                        };
+                    }),
+                    // eval_to_bool: a failed evaluation or conversion is an error.
+                    _ => {
+                        let mut tv = super::empty_value();
+                        let n = expr::eval(&mut ctx, cond, &mut tv)
+                            .then(|| expr::take_number(&mut tv))
+                            .flatten();
+                        (err, truthy) = (n.is_none(), n.is_some_and(|n| n != 0));
+                    }
+                });
+                pc = if err {
+                    *jump_err
+                } else if truthy {
+                    pc + 1
+                } else {
+                    *jump_false
+                };
+                stop
+            }
+            Stmt::Jump { target } => {
+                pc = *target;
+                false
+            }
+            Stmt::BackJump { target } => {
+                crate::value::expression::safe_tv::fast_breakcheck();
+                pc = *target;
+                super::host_got_int()
+            }
+            Stmt::PushFinally { finally_pc } => {
+                body.enter_try();
+                tries.push((*finally_pc, None));
+                pc += 1;
+                false
+            }
+            Stmt::EnterFinally => {
+                if let Some(t) = tries.last_mut() {
+                    t.1 = Some(body.enter_finally());
+                }
+                pc += 1;
+                false
+            }
+            Stmt::EndTry => {
+                pc += 1;
+                match tries.pop() {
+                    Some((_, pending)) => body.leave_try(pending, true) || returning,
+                    None => false,
+                }
+            }
+        };
+        // get_func_line: an `abort` function stops at its first error outside `:try`.
+        let stop = stop || super::func_aborted(fp);
+        if stop {
+            unwind!();
         }
-        drop(slot_guard);
-        (0..expr::MAX_LOCALS)
-            .for_each(|i| crate::value::typval_retired::entry_tv_clear(slots.add(i)));
-        body.end();
-        true
     }
+    drop(slot_guard);
+    for slot in &mut locals {
+        TypvalMut::from_mut(slot).clear();
+    }
+    body.end();
+    true
 }
 
 #[cfg(test)]

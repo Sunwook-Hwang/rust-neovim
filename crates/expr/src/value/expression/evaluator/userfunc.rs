@@ -3,7 +3,10 @@
 use super::*;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
+use reovim_features::safe_facade::TypvalMut;
 #[path = "userfunc_vm.rs"]
 mod vm;
 pub(super) use vm::empty_ex_command;
@@ -110,6 +113,20 @@ impl OwnedXString {
     #[inline]
     pub(super) const fn from_raw(ptr: *mut u8) -> Self {
         Self(ptr)
+    }
+
+    #[inline]
+    pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+        // SAFETY: `bytes` is a valid readable byte slice.
+        Self(unsafe { crate::allocation::reovim_xstrnsave(bytes.as_ptr(), bytes.len()) })
+    }
+
+    #[inline]
+    pub(super) fn from_parts(prefix: &[u8], suffix: &[u8]) -> Self {
+        let mut combined = Vec::with_capacity(prefix.len() + suffix.len());
+        combined.extend_from_slice(prefix);
+        combined.extend_from_slice(suffix);
+        Self::from_bytes(&combined)
     }
 
     #[inline]
@@ -242,13 +259,61 @@ impl Drop for EmsgSkipGuard {
 
 /// Typed read-only slice view over a `GArray` of `*mut T` elements.
 #[inline]
-unsafe fn ga_ptrs<T>(ga: &GArray) -> &[*mut T] {
+pub(super) unsafe fn ga_ptrs<T>(ga: &GArray) -> &[*mut T] {
     if ga.len <= 0 || ga.data.is_null() {
         &[]
     } else {
         // SAFETY: `ga.data` holds `ga.len` initialized `*mut T` elements.
         unsafe { core::slice::from_raw_parts(ga.data.cast::<*mut T>(), ga.len as usize) }
     }
+}
+
+#[inline]
+pub(super) fn host_ignorecase() -> bool {
+    // SAFETY: Editor main thread; `'ignorecase'` option storage is always live.
+    unsafe { *super::eval_host::ignorecase() != 0 }
+}
+
+#[inline]
+pub(super) fn host_verbose() -> i64 {
+    // SAFETY: Editor main thread; `'verbose'` option storage is always live.
+    unsafe { *fn_host::verbose() }
+}
+
+#[inline]
+pub(super) fn func_aborted(fp: &Function) -> bool {
+    if fp.flags & FC_ABORT == 0 {
+        return false;
+    }
+    // SAFETY: Editor main thread; `did_emsg` global and try-state are live.
+    unsafe { *fn_host::did_emsg() != 0 && !retired::aborted_in_try() }
+}
+
+#[inline]
+pub(super) fn host_got_int() -> bool {
+    // SAFETY: Editor main thread; `got_int` global is always live.
+    unsafe { *crate::value::host::got_int() }
+}
+
+#[inline]
+pub(super) fn tv_copy(src: &Value, dst: &mut Value) {
+    // SAFETY: `src` and `dst` are valid `Value` references on the editor main thread.
+    unsafe { crate::value::reovim_tv_copy(src, dst) };
+}
+
+#[inline]
+pub(super) fn tv_compare(lhs: &mut Value, rhs: &mut Value, kind: i32, ic: bool) -> bool {
+    // SAFETY: `lhs` and `rhs` are valid `Value` references on the editor main thread.
+    unsafe { reovim_typval_compare(lhs, rhs, kind, ic) != 0 }
+}
+
+pub(super) fn emit_funcname_error(message: &CStr, key: &CStr) {
+    let owned = format_snr_error_name(key.to_bytes());
+    let display = owned
+        .as_deref()
+        .and_then(|b| CStr::from_bytes_with_nul(b).ok())
+        .unwrap_or(key);
+    safe_tv::emit_string_error(message, display);
 }
 
 /// Typed mutable slice view over a `GArray` of `*mut T` elements.
@@ -392,87 +457,50 @@ pub(crate) fn has_disallowed_colon(bytes: &[u8]) -> bool {
     bytes.contains(&b':')
 }
 
-fn argument_error(error: FuncArgError, arg: Option<&core::ffi::CStr>) {
-    let arg_ptr = arg.map_or(ptr::null(), |s| s.as_ptr().cast::<u8>());
-    // SAFETY: `arg_ptr` is a valid NUL-terminated C string whenever required by `error`.
-    unsafe {
-        match error {
-            FuncArgError::IllegalArg => (crate::value::typval_retired::reovim_value_string_error)(
-                c"E125: Illegal argument: %s".as_ptr().cast(),
-                arg_ptr,
-            ),
-            FuncArgError::DuplicateArg => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E853: Duplicate argument name: %s".as_ptr().cast(),
-                    arg_ptr,
-                )
-            }
-            FuncArgError::NonDefaultAfterDefault => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E989: Non-default argument follows default argument"
-                        .as_ptr()
-                        .cast(),
-                )
-            }
-            FuncArgError::WhitespaceBeforeComma => {
-                crate::message::semsg_fmt(
-                    crate::value::typval_retired::reovim_value_translate(
-                        c"E1068: No white space allowed before '%s': %s"
-                            .as_ptr()
-                            .cast(),
-                    ),
-                    &[
-                        crate::message::FormatArg::Str(c",".as_ptr().cast()),
-                        crate::message::FormatArg::Str(arg_ptr),
-                    ],
-                );
-            }
-            FuncArgError::InvalidArg => (crate::value::typval_retired::reovim_value_string_error)(
-                super::eval_host::invarg(),
-                arg_ptr,
-            ),
-            FuncArgError::DeferOutsideFunc => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E193: %s not inside a function".as_ptr().cast(),
-                    c"defer".as_ptr().cast(),
-                )
-            }
-            FuncArgError::FuncNameRequired => (crate::value::typval_retired::reovim_value_message)(
-                c"E129: Function name required".as_ptr().cast(),
-            ),
-            FuncArgError::FuncrefRequired => (crate::value::typval_retired::reovim_value_message)(
-                c"E718: Funcref required".as_ptr().cast(),
-            ),
-            FuncArgError::SidOutsideScript => (crate::value::typval_retired::reovim_value_message)(
-                c"E81: Using <SID> not in a script context".as_ptr().cast(),
-            ),
-            FuncArgError::InvalidFuncNameStart => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E128: Function name must start with a capital or \"s:\": %s"
-                        .as_ptr()
-                        .cast(),
-                    arg_ptr,
-                )
-            }
-            FuncArgError::ColonInFuncName => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E884: Function name cannot contain a colon: %s"
-                        .as_ptr()
-                        .cast(),
-                    arg_ptr,
-                )
-            }
-            FuncArgError::InvalidExpr => (crate::value::typval_retired::reovim_value_string_error)(
-                super::eval_host::invexpr(),
-                arg_ptr,
-            ),
-            FuncArgError::DeferPartialWithDict => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E1300: Cannot use a partial with dictionary for :defer"
-                        .as_ptr()
-                        .cast(),
-                )
-            }
+fn argument_error(error: FuncArgError, arg: Option<&CStr>) {
+    let arg_cstr = arg.unwrap_or(c"");
+    match error {
+        FuncArgError::IllegalArg => {
+            safe_tv::emit_string_error(c"E125: Illegal argument: %s", arg_cstr);
+        }
+        FuncArgError::DuplicateArg => {
+            safe_tv::emit_string_error(c"E853: Duplicate argument name: %s", arg_cstr);
+        }
+        FuncArgError::NonDefaultAfterDefault => {
+            safe_tv::emit_error(c"E989: Non-default argument follows default argument");
+        }
+        FuncArgError::WhitespaceBeforeComma => {
+            safe_tv::emit_string_error(c"E1068: No white space allowed before ',': %s", arg_cstr);
+        }
+        FuncArgError::InvalidArg => {
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", arg_cstr);
+        }
+        FuncArgError::DeferOutsideFunc => {
+            safe_tv::emit_string_error(c"E193: %s not inside a function", c"defer");
+        }
+        FuncArgError::FuncNameRequired => {
+            safe_tv::emit_error(c"E129: Function name required");
+        }
+        FuncArgError::FuncrefRequired => {
+            safe_tv::emit_error(c"E718: Funcref required");
+        }
+        FuncArgError::SidOutsideScript => {
+            safe_tv::emit_error(c"E81: Using <SID> not in a script context");
+        }
+        FuncArgError::InvalidFuncNameStart => {
+            safe_tv::emit_string_error(
+                c"E128: Function name must start with a capital or \"s:\": %s",
+                arg_cstr,
+            );
+        }
+        FuncArgError::ColonInFuncName => {
+            safe_tv::emit_string_error(c"E884: Function name cannot contain a colon: %s", arg_cstr);
+        }
+        FuncArgError::InvalidExpr => {
+            safe_tv::emit_string_error(c"E15: Invalid expression: \"%s\"", arg_cstr);
+        }
+        FuncArgError::DeferPartialWithDict => {
+            safe_tv::emit_error(c"E1300: Cannot use a partial with dictionary for :defer");
         }
     }
 }
@@ -561,14 +589,12 @@ function!(safe func_init,reovim_user_func_init,()->(),{
 });
 function!(safe func_tbl_get,reovim_user_func_tbl_get,()->*mut HashTable,{fn_host::table()});
 function!(find_func,reovim_user_find_func,(key:*const u8)->*mut Function,{
+    // SAFETY: `key` is a valid NUL-terminated function name on the main thread.
     unsafe {
         let item=find_item(core::ffi::CStr::from_ptr(key.cast()));
         if (*item).key.is_null() || (*item).key==crate::hashtab::removed() {ptr::null_mut()}
         else {(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast()}
     }
-});
-function!(func_is_global,reovim_user_func_is_global,(fp:*const Function)->bool,{
-    unsafe {*name(fp)!=128}
 });
 /// Pure Safe Rust check for whether a function name is refcounted (anonymous digit or `<lambda>...`).
 #[inline]
@@ -592,61 +618,70 @@ pub fn check_func_argcount(arg_len: i32, default_len: i32, has_varargs: bool, co
     }
 }
 
-function!(func_name_refcount,reovim_user_func_name_refcount,(key:*const u8)->bool,{
-    // SAFETY: `key` is a valid NUL-terminated function name string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() };
-    is_refcounted_func_name_bytes(bytes)
-});
-function!(check_user_func_argcount,reovim_user_check_user_func_argcount,(fp:*mut Function,count:i32)->i32,{
-    // SAFETY: `fp` is a valid `ufunc_T*` on the main thread.
-    unsafe { check_func_argcount((*fp).args.len, (*fp).defaults.len, (*fp).varargs != 0, count) }
-});
-function!(func_remove,reovim_user_func_remove,(fp:*mut Function)->bool,{
+fn func_remove(fp: &Function) -> bool {
+    // SAFETY: `fp` has a NUL-terminated inline `name` stored in `fn_host::table()`.
     unsafe {
-        let item=find_item(core::ffi::CStr::from_ptr(name(fp).cast()));
-        if (*item).key.is_null() || (*item).key==crate::hashtab::removed() {return false;}
-        crate::hashtab::reovim_hash_remove_full(fn_host::table(),item);true
+        let item = find_item(CStr::from_ptr(name(fp).cast()));
+        if (*item).key.is_null() || (*item).key == crate::hashtab::removed() {
+            return false;
+        }
+        crate::hashtab::reovim_hash_remove_full(fn_host::table(), item);
+        true
     }
-});
-function!(func_clear_items,reovim_user_func_clear_items,(fp:*mut Function)->(),{
-    // SAFETY: `fp` is a valid `Function` on the main thread; all owned fields are cleared once.
+}
+fn func_clear_items(fp: &mut Function) {
+    vm::invalidate(fp);
+    // SAFETY: `fp` is an exclusively borrowed `Function`; its arrays and profiling pointers are owned.
     unsafe {
-        vm::invalidate(fp);
-        for array in [ptr::addr_of_mut!((*fp).args),ptr::addr_of_mut!((*fp).defaults),ptr::addr_of_mut!((*fp).lines)] {
+        for array in [&raw mut fp.args, &raw mut fp.defaults, &raw mut fp.lines] {
             garray::reovim_ga_clear_strings(array);
         }
-        if (*fp).flags & FC_LUAREF != 0 {retired::api_free_luaref((*fp).lua_ref);(*fp).lua_ref=crate::value::expression::evaluator::userfunc::retired::LUA_NOREF;}
-        if let Some((engine, id)) = (*fp).script_ref() {
-            crate::script::free_ref(engine, id);
-            (*fp).flags &= !FC_NATIVE_REF;
+        if fp.flags & FC_LUAREF != 0 {
+            retired::api_free_luaref(fp.lua_ref);
+            fp.lua_ref = retired::LUA_NOREF;
         }
-        crate::allocation::xfree((*fp).line_count.cast());(*fp).line_count=ptr::null_mut();
-        crate::allocation::xfree((*fp).line_total.cast());(*fp).line_total=ptr::null_mut();
-        crate::allocation::xfree((*fp).line_self.cast());(*fp).line_self=ptr::null_mut();
+        crate::allocation::xfree(fp.line_count.cast());
+        fp.line_count = ptr::null_mut();
+        crate::allocation::xfree(fp.line_total.cast());
+        fp.line_total = ptr::null_mut();
+        crate::allocation::xfree(fp.line_self.cast());
+        fp.line_self = ptr::null_mut();
     }
-});
-function!(func_clear,reovim_user_func_clear,(fp:*mut Function,force:bool)->(),{
-    // SAFETY: `fp` is a valid `Function` on the main thread.
-    unsafe {
-        if (*fp).cleared {return;}
-        (*fp).cleared=true;
-        func_clear_items(fp);
-        funccal_unref((*fp).scoped,fp,force);
+    if let Some((engine, id)) = fp.script_ref() {
+        crate::script::free_ref(engine, id);
+        fp.flags &= !FC_NATIVE_REF;
     }
-});
-function!(func_free,reovim_user_func_free,(fp:*mut Function)->(),{
+}
+fn func_clear(fp: &mut Function, force: bool) {
+    if fp.cleared {
+        return;
+    }
+    fp.cleared = true;
+    func_clear_items(fp);
+    let scoped = fp.scoped;
+    // SAFETY: `scoped` is null or a live `Call` frame on the main thread.
+    unsafe { funccal_unref(scoped, fp, force) };
+}
+unsafe fn func_free(fp: *mut Function) {
     // SAFETY: `fp` is an unreferenced `Function` allocated by `alloc_ufunc`.
     unsafe {
-        if (*fp).flags & (FC_DELETED | FC_REMOVED) == 0 {func_remove(fp);}
-        crate::allocation::xfree((*fp).expanded_name.cast());(*fp).expanded_name=ptr::null_mut();
+        if (*fp).flags & (FC_DELETED | FC_REMOVED) == 0 {
+            func_remove(&*fp);
+        }
+        crate::allocation::xfree((*fp).expanded_name.cast());
+        (*fp).expanded_name = ptr::null_mut();
         crate::allocation::xfree(fp.cast());
     }
-});
-function!(func_clear_free,reovim_user_func_clear_free,(fp:*mut Function,force:bool)->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {func_clear(fp,force);func_free(fp);}
-});
+}
+unsafe fn func_clear_free(fp: *mut Function, force: bool) {
+    // SAFETY: `fp` is a valid heap-allocated `Function` ready to tear down.
+    unsafe {
+        func_clear(&mut *fp, force);
+        func_free(fp);
+    }
+}
 function!(func_ptr_unref,reovim_user_func_ptr_unref,(fp:*mut Function)->(),{
+    // SAFETY: `fp` is null or a valid `Function` on the main thread.
     unsafe {
         if !fp.is_null() {(*fp).refs-=1;if (*fp).refs<=0 && (*fp).calls==0 {func_clear_free(fp,false);}}
     }
@@ -656,25 +691,42 @@ function!(func_ptr_ref,reovim_user_func_ptr_ref,(fp:*mut Function)->(),{
     unsafe {if !fp.is_null() {(*fp).refs+=1;}}
 });
 function!(func_ref,reovim_user_func_ref,(key:*mut u8)->(),{
+    // SAFETY: `key` is null or a valid NUL-terminated function name on the main thread.
     unsafe {
-        if key.is_null() || !func_name_refcount(key) {return;}
-        let fp=find_func(key);
-        if !fp.is_null() {(*fp).refs+=1;}
-        else if (*key).is_ascii_digit() {crate::message::reovim_internal_error(c"func_ref()".as_ptr().cast());}
+        if key.is_null() {
+            return;
+        }
+        let bytes = CStr::from_ptr(key.cast()).to_bytes();
+        if !is_refcounted_func_name_bytes(bytes) {
+            return;
+        }
+        let fp = find_func(key);
+        if !fp.is_null() {
+            (*fp).refs += 1;
+        } else if bytes.first().is_some_and(u8::is_ascii_digit) {
+            crate::message::reovim_internal_error(c"func_ref()".as_ptr().cast());
+        }
     }
 });
 function!(func_unref,reovim_user_func_unref,(key:*mut u8)->(),{
+    // SAFETY: `key` is null or a valid NUL-terminated function name on the main thread.
     unsafe {
-        if key.is_null() || !func_name_refcount(key) {return;}
-        let fp=find_func(key);
-        if fp.is_null() && (*key).is_ascii_digit() {
+        if key.is_null() {
+            return;
+        }
+        let bytes = CStr::from_ptr(key.cast()).to_bytes();
+        if !is_refcounted_func_name_bytes(bytes) {
+            return;
+        }
+        let fp = find_func(key);
+        if fp.is_null() && bytes.first().is_some_and(u8::is_ascii_digit) {
             crate::message::retired::msg::internal_error(c"func_unref()".as_ptr().cast());
             std::process::abort();
         }
         func_ptr_unref(fp);
     }
 });
-function!(free_funccal,reovim_user_free_funccal,(fc:*mut Call)->(),{
+unsafe fn free_funccal(fc: *mut Call) {
     // SAFETY: `fc` is a valid heap-allocated `Call` frame being torn down on the main thread.
     unsafe {
         for &fp in ga_ptrs::<Function>(&(*fc).functions) {
@@ -686,58 +738,120 @@ function!(free_funccal,reovim_user_free_funccal,(fc:*mut Call)->(),{
         func_ptr_unref((*fc).function);
         crate::allocation::xfree(fc.cast());
     }
-});
-function!(free_funccal_contents,reovim_user_free_funccal_contents,(fc:*mut Call)->(),{
+}
+unsafe fn free_funccal_contents(fc: *mut Call) {
+    // SAFETY: `fc` is a valid `Call` frame whose `locals`, `args`, and `varargs` are owned.
     unsafe {
         vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).locals.table));
         vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).args.table));
-        let mut item=(*fc).varargs.first;
-        while !item.is_null() {crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));item=(*item).next;}
+        let mut item = (*fc).varargs.first;
+        while !item.is_null() {
+            TypvalMut::from_mut(&mut (*item).value).clear();
+            item = (*item).next;
+        }
         free_funccal(fc);
     }
-});
-function!(cleanup_function_call,reovim_user_cleanup_function_call,(fc:*mut Call)->(),{
+}
+unsafe fn cleanup_function_call(fc: *mut Call) {
+    // SAFETY: `fc` is the active `Call` frame finishing on the main editor thread.
     unsafe {
-        let may_free=(*fc).refs<=0;
-        let mut free=true;
-        *fn_host::current()=(*fc).caller;
-        if may_free && (*fc).locals.refs==crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT {vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).locals.table));}
-        else {free=false;}
-        if may_free && (*fc).args.refs==crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT {reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).args.table), false);}
-        else {
-            free=false;let mut remaining=(*fc).args.table.used;let mut item=(*fc).args.table.array;
-            while remaining>0 {
-                if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
-                    let value=(*item).key.byte_sub(offset_of!(DictItem,key)).cast_mut().cast::<Value>();
-                    crate::value::reovim_tv_copy(value,value);remaining-=1;
+        let may_free = (*fc).refs <= 0;
+        let mut free = true;
+        *fn_host::current() = (*fc).caller;
+        if may_free
+            && (*fc).locals.refs
+                == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
+        {
+            vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).locals.table));
+        } else {
+            free = false;
+        }
+        if may_free
+            && (*fc).args.refs
+                == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
+        {
+            reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).args.table), false);
+        } else {
+            free = false;
+            let mut remaining = (*fc).args.table.used;
+            let mut item = (*fc).args.table.array;
+            while remaining > 0 {
+                if !(*item).key.is_null() && (*item).key != crate::hashtab::removed() {
+                    let value = (*item)
+                        .key
+                        .byte_sub(offset_of!(DictItem, key))
+                        .cast_mut()
+                        .cast::<Value>();
+                    crate::value::reovim_tv_copy(value, value);
+                    remaining -= 1;
                 }
-                item=item.add(1);
+                item = item.add(1);
             }
         }
-        if may_free && (*fc).varargs.refs==crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT {(*fc).varargs.first=ptr::null_mut();}
-        else {
-            free=false;let mut item=(*fc).varargs.first;
-            while !item.is_null() {let value=ptr::addr_of_mut!((*item).value);crate::value::reovim_tv_copy(value,value);item=(*item).next;}
+        if may_free
+            && (*fc).varargs.refs
+                == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
+        {
+            (*fc).varargs.first = ptr::null_mut();
+        } else {
+            free = false;
+            let mut item = (*fc).varargs.first;
+            while !item.is_null() {
+                let value = ptr::addr_of_mut!((*item).value);
+                crate::value::reovim_tv_copy(value, value);
+                item = (*item).next;
+            }
         }
-        if free {free_funccal(fc);}
-        else {
-            (*fc).caller= *fn_host::previous();*fn_host::previous()=fc;
-            if reovim_base::editor_globals::want_garbage_collect() {*fn_host::made_copy()=0;}
-            else {*fn_host::made_copy()+=1;if *fn_host::made_copy() >= (4096*1024/size_of::<Call>()) as i32 {*fn_host::made_copy()=0;reovim_base::editor_globals::set_want_garbage_collect(true);}}
+        if free {
+            free_funccal(fc);
+        } else {
+            (*fc).caller = *fn_host::previous();
+            *fn_host::previous() = fc;
+            if reovim_base::editor_globals::want_garbage_collect() {
+                *fn_host::made_copy() = 0;
+            } else {
+                *fn_host::made_copy() += 1;
+                if *fn_host::made_copy() >= (4096 * 1024 / size_of::<Call>()) as i32 {
+                    *fn_host::made_copy() = 0;
+                    reovim_base::editor_globals::set_want_garbage_collect(true);
+                }
+            }
         }
     }
-});
-function!(funccal_unref,reovim_user_funccal_unref,(fc:*mut Call,fp:*mut Function,force:bool)->(),{
+}
+fn unlink_previous_calls(mut pred: impl FnMut(&Call) -> bool) -> bool {
+    let mut freed = false;
+    // SAFETY: Unlinks matching `Call` frames from the main-thread `previous_funccal` list.
+    unsafe {
+        let mut link = fn_host::previous();
+        while !(*link).is_null() {
+            let fc = *link;
+            if pred(&*fc) {
+                *link = (*fc).caller;
+                free_funccal_contents(fc);
+                freed = true;
+            } else {
+                link = ptr::addr_of_mut!((*fc).caller);
+            }
+        }
+    }
+    freed
+}
+
+unsafe fn funccal_unref(fc: *mut Call, fp: *mut Function, force: bool) {
     // SAFETY: `fc` is null or a valid `Call` frame on the main thread.
     unsafe {
-        if fc.is_null() {return;}
-        (*fc).refs-=1;
-        if if force {(*fc).refs<=0} else {!referenced(&*fc)} {
-            let mut link=fn_host::previous();
-            while !(*link).is_null() {
-                if *link==fc {*link=(*fc).caller;free_funccal_contents(fc);return;}
-                link=ptr::addr_of_mut!((**link).caller);
-            }
+        if fc.is_null() {
+            return;
+        }
+        (*fc).refs -= 1;
+        if if force {
+            (*fc).refs <= 0
+        } else {
+            !referenced(&*fc)
+        } && unlink_previous_calls(|cur| core::ptr::eq(cur, fc))
+        {
+            return;
         }
         for slot in ga_ptrs_mut::<Function>(&mut (*fc).functions) {
             if *slot == fp {
@@ -745,8 +859,9 @@ function!(funccal_unref,reovim_user_funccal_unref,(fc:*mut Call,fp:*mut Function
             }
         }
     }
-});
+}
 function!(create_funccal,reovim_user_create_funccal,(fp:*mut Function,result:*mut Value)->*mut Call,{
+    // SAFETY: `fp` and `result` are valid on the main editor thread.
     unsafe {
         let fc=crate::allocation::xcalloc(1,size_of::<Call>()).cast::<Call>();
         (*fc).caller= *fn_host::current();*fn_host::current()=fc;(*fc).function=fp;
@@ -757,15 +872,19 @@ function!(safe remove_funccal,reovim_user_remove_funccal,()->(),{
     // SAFETY: Pops and frees the active `Call` frame on the editor main thread.
     unsafe {let fc=*fn_host::current();*fn_host::current()=(*fc).caller;free_funccal(fc);}
 });
-function!(register_closure,reovim_user_register_closure,(fp:*mut Function)->(),{
+unsafe fn register_closure(fp: *mut Function) {
     // SAFETY: `fp` and `*fn_host::current()` are valid on the main thread.
     unsafe {
-        if (*fp).scoped==*fn_host::current() {return;}
-        funccal_unref((*fp).scoped,fp,false);
-        let fc=*fn_host::current();(*fp).scoped=fc;(*fc).refs+=1;
+        if (*fp).scoped == *fn_host::current() {
+            return;
+        }
+        funccal_unref((*fp).scoped, fp, false);
+        let fc = *fn_host::current();
+        (*fp).scoped = fc;
+        (*fc).refs += 1;
         ga_push_ptr(&mut (*fc).functions, fp);
     }
-});
+}
 function!(save_funccal,reovim_user_save_funccal,(entry:*mut SavedCall)->(),{
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {(*entry).top= *fn_host::current();(*entry).next= *fn_host::stack();*fn_host::stack()=entry;*fn_host::current()=ptr::null_mut();}
@@ -783,26 +902,15 @@ function!(safe get_current_funccal,reovim_user_get_current_funccal,()->*mut Call
 });
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 function!(set_current_funccal,reovim_user_set_current_funccal,(fc:*mut Call)->(),{unsafe {*fn_host::current()=fc;}});
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-function!(fc_referenced,reovim_user_fc_referenced,(fc:*const Call)->bool,{
-    // SAFETY: `fc` is a valid non-null `Call` pointer per the FFI contract.
-    unsafe { referenced(&*fc) }
-});
-function!(can_free_funccal,reovim_user_can_free_funccal,(fc:*mut Call,id:i32)->bool,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {(*fc).varargs.copy_id!=id && (*fc).locals.copy_id!=id && (*fc).args.copy_id!=id && (*fc).copy_id!=id}
-});
+fn can_free_funccal(fc: &Call, id: i32) -> bool {
+    fc.varargs.copy_id != id && fc.locals.copy_id != id && fc.args.copy_id != id && fc.copy_id != id
+}
 function!(safe free_unref_funccal,reovim_user_free_unref_funccal,(id:i32,testing:i32)->bool,{
-    // SAFETY: Walks the main-thread `previous_funccal` list during GC sweep.
-    unsafe {
-        let mut freed=false;let mut link=fn_host::previous();
-        while !(*link).is_null() {
-            let fc=*link;
-            if can_free_funccal(fc,id) {*link=(*fc).caller;free_funccal_contents(fc);freed=true;}
-            else {link=ptr::addr_of_mut!((*fc).caller);}
-        }
-        if freed {gc::reovim_gc_collect(fn_host::gc(), testing != 0);}freed
+    let freed = unlink_previous_calls(|fc| can_free_funccal(fc, id));
+    if freed {
+        gc::collect(testing != 0);
     }
+    freed
 });
 function!(safe get_funccal,reovim_user_get_funccal,()->*mut Call,{
     // SAFETY: Walks the main-thread `current_funccal` stack up to `debug_backtrace_level`.
@@ -819,8 +927,11 @@ function!(safe get_funccal,reovim_user_get_funccal,()->*mut Call,{
     }
 });
 function!(func_has_ended,reovim_user_func_has_ended,(cookie:*mut core::ffi::c_void)->i32,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {let fc=cookie.cast::<Call>();i32::from(((*(*fc).function).flags&1!=0 && *fn_host::did_emsg()!=0 && !retired::aborted_in_try()) || (*fc).returned!=0)}
+    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline`.
+    unsafe {
+        let fc = &*cookie.cast::<Call>();
+        i32::from(func_aborted(&*fc.function) || fc.returned != 0)
+    }
 });
 function!(func_has_abort,reovim_user_func_has_abort,(cookie:*mut core::ffi::c_void)->i32,{
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -842,9 +953,14 @@ function!(func_level,reovim_user_func_level,(cookie:*mut core::ffi::c_void)->i32
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {(*cookie.cast::<Call>()).level}
 });
+fn with_current_call<R>(f: impl FnOnce(&mut Call) -> R) -> Option<R> {
+    let cur = get_current_funccal();
+    // SAFETY: Non-null `current_funccal` is live on the main thread for this non-reentrant borrow.
+    (!cur.is_null()).then(|| unsafe { f(&mut *cur) })
+}
+
 function!(safe current_func_returned,reovim_user_current_func_returned,()->i32,{
-    // SAFETY: Reads `returned` from the active `current_funccal` on the main thread.
-    unsafe {(**fn_host::current()).returned}
+    with_current_call(|fc| fc.returned).unwrap_or(0)
 });
 
 use crate::allocation::reovim_xstrnsave as duplicate;
@@ -874,40 +990,37 @@ pub(crate) fn format_func_name_into(raw_name: &[u8], out: &mut [u8]) -> i32 {
     }
 }
 
-function!(cat_func_name,reovim_user_cat_func_name,(buffer:*mut u8,capacity:usize,fp:*const Function)->i32,{
-    // SAFETY: `fp` has a NUL-terminated `name`, and `buffer` has `capacity` writable bytes.
+unsafe fn alloc_ufunc(key: *const u8, length: usize) -> *mut Function {
+    // SAFETY: `key` has `length` readable bytes on the main editor thread.
     unsafe {
-        let raw = core::ffi::CStr::from_ptr(name(fp).cast()).to_bytes();
-        let out = if capacity == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(buffer, capacity)
-        };
-        format_func_name_into(raw, out)
-    }
-});
-function!(alloc_ufunc,reovim_user_alloc_ufunc,(key:*const u8,length:usize)->*mut Function,{
-    unsafe {
-        let fp=crate::allocation::xcalloc(1,offset_of!(Function,name)+length+1).cast::<Function>();
-        ptr::copy_nonoverlapping(key,name(fp),length);*name(fp).add(length)=0;(*fp).name_len=length;
-        if *key==128 {
-            let capacity=length+3;(*fp).expanded_name=crate::allocation::xmalloc(capacity).cast();
-            let output=(*fp).expanded_name;
-            ptr::copy_nonoverlapping(b"<SNR>".as_ptr(),output,5);
-            let suffix=name(fp).add(3);
-            let suffix_len=garray::string_len(suffix).min(capacity-6);
-            ptr::copy_nonoverlapping(suffix,output.add(5),suffix_len);*output.add(5+suffix_len)=0;
+        let fp = crate::allocation::xcalloc(1, offset_of!(Function, name) + length + 1)
+            .cast::<Function>();
+        ptr::copy_nonoverlapping(key, name(fp), length);
+        *name(fp).add(length) = 0;
+        (*fp).name_len = length;
+        if *key == 128 {
+            let capacity = length + 3;
+            (*fp).expanded_name = crate::allocation::xmalloc(capacity).cast();
+            let output = (*fp).expanded_name;
+            ptr::copy_nonoverlapping(b"<SNR>".as_ptr(), output, 5);
+            let suffix = name(fp).add(3);
+            let suffix_len = garray::string_len(suffix).min(capacity - 6);
+            ptr::copy_nonoverlapping(suffix, output.add(5), suffix_len);
+            *output.add(5 + suffix_len) = 0;
         }
         fp
     }
-});
-function!(one_function_arg,reovim_user_one_function_arg,(arg:*mut u8,newargs:*mut GArray,skip:bool)->*mut u8,{
+}
+unsafe fn one_function_arg(arg: *mut u8, newargs: *mut GArray, skip: bool) -> *mut u8 {
     // SAFETY: `arg` points to a NUL-terminated Vim argument list; `newargs` is null or an initialized string `GArray`.
     unsafe {
         let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
         let Some(length) = validate_func_arg_name(arg_bytes) else {
             if !skip {
-                argument_error(FuncArgError::IllegalArg, Some(core::ffi::CStr::from_ptr(arg.cast())));
+                argument_error(
+                    FuncArgError::IllegalArg,
+                    Some(core::ffi::CStr::from_ptr(arg.cast())),
+                );
             }
             return arg;
         };
@@ -917,7 +1030,10 @@ function!(one_function_arg,reovim_user_one_function_arg,(arg:*mut u8,newargs:*mu
             let owned_bytes = &arg_bytes[..length];
             for &old in ga_ptrs::<u8>(&*newargs) {
                 if core::ffi::CStr::from_ptr(old.cast()).to_bytes() == owned_bytes {
-                    argument_error(FuncArgError::DuplicateArg, Some(core::ffi::CStr::from_ptr(owned.as_ptr().cast())));
+                    argument_error(
+                        FuncArgError::DuplicateArg,
+                        Some(core::ffi::CStr::from_ptr(owned.as_ptr().cast())),
+                    );
                     return arg;
                 }
             }
@@ -925,72 +1041,145 @@ function!(one_function_arg,reovim_user_one_function_arg,(arg:*mut u8,newargs:*mu
         }
         p
     }
-});
-function!(get_function_args,reovim_user_get_function_args,(argp:*mut *mut u8,end:u8,newargs:*mut GArray,varargs:*mut i32,defaults:*mut GArray,skip:bool)->i32,{
+}
+unsafe fn get_function_args(
+    argp: *mut *mut u8,
+    end: u8,
+    newargs: *mut GArray,
+    varargs: *mut i32,
+    defaults: *mut GArray,
+    skip: bool,
+) -> i32 {
     // SAFETY: `argp` points to a mutable NUL-terminated cursor; output pointers are null or valid.
     unsafe {
-        for target in [newargs,defaults] {if !target.is_null() {garray::reovim_ga_init(target,size_of::<*mut u8>() as i32,3);}}
-        if !varargs.is_null() {*varargs=0;}
-        let mut must_end=false;let mut any_default=false;let mut p=*argp;
-        let parse=||->bool {
-            while *p!=end {
-                if *p==b'.' && *p.add(1)==b'.' && *p.add(2)==b'.' {
-                    if !varargs.is_null() {*varargs=1;}p=p.add(3);must_end=true;
-                }else {
-                    let arg=p;p=one_function_arg(p,newargs,skip);if p==arg {break;}
-                    let white=crate::text::reovim_text_skipwhite(p);
-                    if *white==b'=' && !defaults.is_null() {
-                        any_default=true;p=crate::text::reovim_text_skipwhite(white.add(1));let expression=p;
+        for target in [newargs, defaults] {
+            if !target.is_null() {
+                garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
+            }
+        }
+        if !varargs.is_null() {
+            *varargs = 0;
+        }
+        let mut must_end = false;
+        let mut any_default = false;
+        let mut p = *argp;
+        let parse = || -> bool {
+            while *p != end {
+                if *p == b'.' && *p.add(1) == b'.' && *p.add(2) == b'.' {
+                    if !varargs.is_null() {
+                        *varargs = 1;
+                    }
+                    p = p.add(3);
+                    must_end = true;
+                } else {
+                    let arg = p;
+                    p = one_function_arg(p, newargs, skip);
+                    if p == arg {
+                        break;
+                    }
+                    let white = crate::text::reovim_text_skipwhite(p);
+                    if *white == b'=' && !defaults.is_null() {
+                        any_default = true;
+                        p = crate::text::reovim_text_skipwhite(white.add(1));
+                        let expression = p;
                         let mut value = empty_value();
-                        if reovim_eval1(&mut p,&mut value,ptr::null_mut())!=0 {
-                            while p>expression && matches!(*p.sub(1),b' '|b'\t') {p=p.sub(1);}
+                        if reovim_eval1(&mut p, &mut value, ptr::null_mut()) != 0 {
+                            while p > expression && matches!(*p.sub(1), b' ' | b'\t') {
+                                p = p.sub(1);
+                            }
                             let expr_len = p.offset_from(expression) as usize;
                             let owned = duplicate(expression, expr_len);
                             ga_push_ptr(&mut *defaults, owned);
-                        }else {must_end=true;}
-                    }else if any_default {argument_error(FuncArgError::NonDefaultAfterDefault,None);must_end=true;}
-                    if matches!(*p,b' '|b'\t') && *crate::text::reovim_text_skipwhite(p)==b',' {
-                        if !skip {argument_error(FuncArgError::WhitespaceBeforeComma,Some(core::ffi::CStr::from_ptr(p.cast())));return false;}p=crate::text::reovim_text_skipwhite(p);
+                        } else {
+                            must_end = true;
+                        }
+                    } else if any_default {
+                        argument_error(FuncArgError::NonDefaultAfterDefault, None);
+                        must_end = true;
                     }
-                    if *p==b',' {p=p.add(1);}else{must_end=true;}
+                    if matches!(*p, b' ' | b'\t') && *crate::text::reovim_text_skipwhite(p) == b','
+                    {
+                        if !skip {
+                            argument_error(
+                                FuncArgError::WhitespaceBeforeComma,
+                                Some(core::ffi::CStr::from_ptr(p.cast())),
+                            );
+                            return false;
+                        }
+                        p = crate::text::reovim_text_skipwhite(p);
+                    }
+                    if *p == b',' {
+                        p = p.add(1);
+                    } else {
+                        must_end = true;
+                    }
                 }
-                p=crate::text::reovim_text_skipwhite(p);
-                if must_end && *p!=end {if !skip {argument_error(FuncArgError::InvalidArg,Some(core::ffi::CStr::from_ptr((*argp).cast())));}break;}
+                p = crate::text::reovim_text_skipwhite(p);
+                if must_end && *p != end {
+                    if !skip {
+                        argument_error(
+                            FuncArgError::InvalidArg,
+                            Some(core::ffi::CStr::from_ptr((*argp).cast())),
+                        );
+                    }
+                    break;
+                }
             }
-            *p==end
+            *p == end
         };
-        let mut parse=parse;
-        if !parse() {for target in [newargs,defaults] {if !target.is_null(){garray::reovim_ga_clear_strings(target);}}return 0;}
-        *argp=p.add(1);1
+        let mut parse = parse;
+        if !parse() {
+            for target in [newargs, defaults] {
+                if !target.is_null() {
+                    garray::reovim_ga_clear_strings(target);
+                }
+            }
+            return 0;
+        }
+        *argp = p.add(1);
+        1
     }
-});
+}
+fn with_active_funccal<R>(f: impl FnOnce(&mut Call) -> R) -> Option<R> {
+    // SAFETY: Reads the active `funccal` on the main editor thread without re-entrancy.
+    unsafe {
+        let cur = *fn_host::current();
+        if cur.is_null() || (*cur).locals.refs == 0 {
+            None
+        } else {
+            let fc = get_funccal();
+            (!fc.is_null()).then(|| f(&mut *fc))
+        }
+    }
+}
+
 function!(safe get_funccal_local_dict,reovim_user_get_funccal_local_dict,()->*mut Dict,{
-    // SAFETY: Reads the active `funccal`'s `locals` dict on the editor main thread.
-    unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).locals)}}
+    with_active_funccal(|fc| &raw mut fc.locals).unwrap_or(ptr::null_mut())
 });
 function!(safe get_funccal_args_dict,reovim_user_get_funccal_args_dict,()->*mut Dict,{
-    // SAFETY: Reads the active `funccal`'s `args` dict on the editor main thread.
-    unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).args)}}
+    with_active_funccal(|fc| &raw mut fc.args).unwrap_or(ptr::null_mut())
 });
 function!(safe get_funccal_local_ht,reovim_user_get_funccal_local_ht,()->*mut HashTable,{
-    // SAFETY: Returns the hash table of `get_funccal_local_dict()` when non-null.
-    unsafe {let dict=get_funccal_local_dict();if dict.is_null(){ptr::null_mut()}else{ptr::addr_of_mut!((*dict).table)}}
+    with_active_funccal(|fc| &raw mut fc.locals.table).unwrap_or(ptr::null_mut())
 });
 function!(safe get_funccal_args_ht,reovim_user_get_funccal_args_ht,()->*mut HashTable,{
-    // SAFETY: Returns the hash table of `get_funccal_args_dict()` when non-null.
-    unsafe {let dict=get_funccal_args_dict();if dict.is_null(){ptr::null_mut()}else{ptr::addr_of_mut!((*dict).table)}}
+    with_active_funccal(|fc| &raw mut fc.args.table).unwrap_or(ptr::null_mut())
 });
 function!(safe get_funccal_local_var,reovim_user_get_funccal_local_var,()->*mut DictItem,{
-    // SAFETY: Returns `local_scope` of the active `funccal` on the editor main thread.
-    unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).local_scope).cast()}}
+    with_active_funccal(|fc| (&raw mut fc.local_scope).cast()).unwrap_or(ptr::null_mut())
 });
 function!(safe get_funccal_args_var,reovim_user_get_funccal_args_var,()->*mut DictItem,{
-    // SAFETY: Returns `arg_scope` of the active `funccal` on the editor main thread.
-    unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).arg_scope).cast()}}
+    with_active_funccal(|fc| (&raw mut fc.arg_scope).cast()).unwrap_or(ptr::null_mut())
 });
 function!(get_current_funccal_dict,reovim_user_get_current_funccal_dict,(table:*mut HashTable)->*mut Dict,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {let fc=*fn_host::current();if !fc.is_null() && table==ptr::addr_of_mut!((*fc).locals.table) {ptr::addr_of_mut!((*fc).locals)}else{ptr::null_mut()}}
+    with_current_call(|fc| {
+        if core::ptr::eq(&raw mut fc.locals.table, table) {
+            &raw mut fc.locals
+        } else {
+            ptr::null_mut()
+        }
+    })
+    .unwrap_or(ptr::null_mut())
 });
 
 function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut Value)->(),{
@@ -1035,102 +1224,171 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
     }
 });
 
-function!(find_hi_in_scoped_ht,reovim_user_find_hi_in_scoped_ht,(key:*const u8,out:*mut *mut HashTable)->*mut HashItem,{
-    // SAFETY: `key` is a valid NUL-terminated string; `out` is valid when a match is found.
+/// # Safety
+/// `key` must have `length` readable bytes and all closure frames must be live on the main thread.
+unsafe fn walk_scoped_tables<R>(
+    key: *const u8,
+    length: usize,
+    mut visit: impl FnMut(*mut HashTable, *const u8, usize) -> Option<R>,
+) -> Option<R> {
+    // SAFETY: Caller guarantees `key` validity and main-thread execution; `ScopedCallGuard` restores `*fn_host::current()`.
     unsafe {
-        let saved=*fn_host::current();
-        if saved.is_null() || (*(*saved).function).scoped.is_null(){return ptr::null_mut();}
-        let length=garray::string_len(key);let mut item=ptr::null_mut();
+        let saved = *fn_host::current();
+        if saved.is_null() || (*(*saved).function).scoped.is_null() {
+            return None;
+        }
         let _guard = ScopedCallGuard::new(saved);
         *fn_host::current() = (*(*saved).function).scoped;
         while !(*fn_host::current()).is_null() {
-            let mut suffix=ptr::null();let mut dict=ptr::null_mut();
-            let table=reovim_find_var_ht_dict(key,length,&mut suffix,&mut dict);
-            if !table.is_null() && *suffix!=0 {
-                let count=length-suffix.offset_from(key) as usize;
-                let hash=crate::reovim_hash_hash_len(suffix,count);
-                item=crate::hashtab::reovim_hash_lookup_host((*table).array,(*table).mask,suffix,count,hash);
-                if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {*out=table;break;}
+            let mut suffix = ptr::null();
+            let mut dict = ptr::null_mut();
+            let table = reovim_find_var_ht_dict(key, length, &mut suffix, &mut dict);
+            if !table.is_null() && *suffix != 0 {
+                let suffix_len = length - suffix.offset_from(key) as usize;
+                if let Some(found) = visit(table, suffix, suffix_len) {
+                    return Some(found);
+                }
             }
-            let parent=(*(**fn_host::current()).function).scoped;
-            if *fn_host::current()==parent {break;}*fn_host::current()=parent;
+            let parent = (*(**fn_host::current()).function).scoped;
+            if *fn_host::current() == parent {
+                break;
+            }
+            *fn_host::current() = parent;
         }
-        item
+        None
+    }
+}
+
+function!(find_hi_in_scoped_ht,reovim_user_find_hi_in_scoped_ht,(key:*const u8,out:*mut *mut HashTable)->*mut HashItem,{
+    // SAFETY: `key` is a valid NUL-terminated string; `out` is valid when a match is found.
+    unsafe {
+        let length = garray::string_len(key);
+        let mut last = ptr::null_mut();
+        walk_scoped_tables(key, length, |table, suffix, count| {
+            let hash = crate::reovim_hash_hash_len(suffix, count);
+            let item = crate::hashtab::reovim_hash_lookup_host(
+                (*table).array,
+                (*table).mask,
+                suffix,
+                count,
+                hash,
+            );
+            last = item;
+            if !(*item).key.is_null() && (*item).key != crate::hashtab::removed() {
+                *out = table;
+                Some(item)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(last)
     }
 });
 function!(find_var_in_scoped_ht,reovim_user_find_var_in_scoped_ht,(key:*const u8,length:usize,no_autoload:i32)->*mut DictItem,{
     // SAFETY: `key` has at least `length` readable bytes on the main thread.
     unsafe {
-        let saved=*fn_host::current();
-        if saved.is_null() || (*(*saved).function).scoped.is_null(){return ptr::null_mut();}
-        let mut item=ptr::null_mut();
-        let _guard = ScopedCallGuard::new(saved);
-        *fn_host::current() = (*(*saved).function).scoped;
-        while !(*fn_host::current()).is_null() {
-            let mut suffix=ptr::null();let mut dict=ptr::null_mut();
-            let table=reovim_find_var_ht_dict(key,length,&mut suffix,&mut dict);
-            if !table.is_null() && *suffix!=0 {
-                item=reovim_find_var_in_ht(table,i32::from(*key),suffix,length-suffix.offset_from(key) as usize,no_autoload);
-                if !item.is_null(){break;}
-            }
-            let parent=(*(**fn_host::current()).function).scoped;
-            if *fn_host::current()==parent{break;}*fn_host::current()=parent;
-        }
-        item
+        let first = i32::from(*key);
+        walk_scoped_tables(key, length, |table, suffix, suffix_len| {
+            let item = reovim_find_var_in_ht(table, first, suffix, suffix_len, no_autoload);
+            (!item.is_null()).then_some(item)
+        })
+        .unwrap_or(ptr::null_mut())
     }
 });
+fn mark_frame_gc_containers(fc: &mut Call, mark: i32) -> bool {
+    // SAFETY: `fc` is an exclusively borrowed `Call` frame on the main editor thread.
+    unsafe {
+        gc::reovim_gc_hash(&raw mut fc.locals.table, mark, ptr::null_mut())
+            || gc::reovim_gc_hash(&raw mut fc.args.table, mark, ptr::null_mut())
+            || gc::reovim_gc_list(&raw mut fc.varargs, mark, ptr::null_mut())
+    }
+}
+
 function!(safe set_ref_in_previous_funccal,reovim_user_set_ref_in_previous_funccal,(id:i32)->bool,{
     // SAFETY: Walks the main-thread `previous_funccal` list during GC marking.
     unsafe {
-        let mark=id+1;let mut fc=*fn_host::previous();
+        let mark = id + 1;
+        let mut fc = *fn_host::previous();
         while !fc.is_null() {
-            (*fc).copy_id=mark;
-            if gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).locals.table),mark,ptr::null_mut())
-                || gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).args.table),mark,ptr::null_mut())
-                || gc::reovim_gc_list(ptr::addr_of_mut!((*fc).varargs),mark,ptr::null_mut()){return true;}
-            fc=(*fc).caller;
+            (*fc).copy_id = mark;
+            if mark_frame_gc_containers(&mut *fc, mark) {
+                return true;
+            }
+            fc = (*fc).caller;
         }
         false
     }
 });
-function!(set_ref_in_funccal,reovim_user_set_ref_in_funccal,(fc:*mut Call,id:i32)->bool,{
+fn walk_call_stacks(mut visit: impl FnMut(&mut Call) -> bool) -> bool {
+    // SAFETY: Walks active `current_funccal` and saved `funccal` stacks on the main thread.
     unsafe {
-        if (*fc).copy_id!=id {
-            (*fc).copy_id=id;
-            if gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).locals.table),id,ptr::null_mut())
-                || gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).args.table),id,ptr::null_mut())
-                || gc::reovim_gc_list(ptr::addr_of_mut!((*fc).varargs),id,ptr::null_mut())
-                || vm::set_ref_in_slots(fc,id)
-                || set_ref_in_func(ptr::null_mut(),(*fc).function,id){return true;}
+        let mut fc = *fn_host::current();
+        while !fc.is_null() {
+            if visit(&mut *fc) {
+                return true;
+            }
+            fc = (*fc).caller;
+        }
+        let mut entry = *fn_host::stack();
+        while !entry.is_null() {
+            let mut fc = (*entry).top;
+            while !fc.is_null() {
+                if visit(&mut *fc) {
+                    return true;
+                }
+                fc = (*fc).caller;
+            }
+            entry = (*entry).next;
         }
         false
     }
-});
+}
+
+fn set_ref_in_func_scoped(fp: &Function, id: i32) -> bool {
+    let mut abort = false;
+    // SAFETY: `fp.scoped` chains live closure `Call` frames on the main editor thread.
+    unsafe {
+        let mut fc = fp.scoped;
+        while !fc.is_null() {
+            abort = abort || set_ref_in_funccal(&mut *fc, id);
+            fc = (*(*fc).function).scoped;
+        }
+    }
+    abort
+}
+
+fn set_ref_in_funccal(fc: &mut Call, id: i32) -> bool {
+    if fc.copy_id == id {
+        return false;
+    }
+    fc.copy_id = id;
+    if mark_frame_gc_containers(fc, id) || vm::set_ref_in_slots(fc, id) {
+        return true;
+    }
+    // SAFETY: `fc.function` is null or a live `Function` on the main thread.
+    unsafe { fc.function.as_ref() }.is_some_and(|fp| set_ref_in_func_scoped(fp, id))
+}
 function!(safe set_ref_in_call_stack,reovim_user_set_ref_in_call_stack,(id:i32)->bool,{
-    // SAFETY: Walks live `current_funccal` and saved call stacks during GC marking.
-    unsafe {
-        let mut fc=*fn_host::current();
-        while !fc.is_null(){if set_ref_in_funccal(fc,id){return true;}fc=(*fc).caller;}
-        let mut entry=*fn_host::stack();
-        while !entry.is_null(){
-            let mut fc=(*entry).top;
-            while !fc.is_null(){if set_ref_in_funccal(fc,id){return true;}fc=(*fc).caller;}
-            entry=(*entry).next;
-        }
-        false
-    }
+    walk_call_stacks(|fc| set_ref_in_funccal(fc, id))
 });
 function!(safe set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
     // SAFETY: Walks the main-thread user-function table during GC marking.
     unsafe {
-        let mut remaining=(*fn_host::table()).used as i32;let mut item=(*fn_host::table()).array;
-        while remaining>0 && !*crate::value::host::got_int() {
-            if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
-                remaining-=1;
-                let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
-                if !func_name_refcount(name(fp)) && set_ref_in_func(ptr::null_mut(),fp,id){return true;}
+        let mut remaining = (*fn_host::table()).used as i32;
+        let mut item = (*fn_host::table()).array;
+        while remaining > 0 && !host_got_int() {
+            if !(*item).key.is_null() && (*item).key != crate::hashtab::removed() {
+                remaining -= 1;
+                let fp = &*(*item)
+                    .key
+                    .byte_sub(offset_of!(Function, name))
+                    .cast::<Function>();
+                let key_bytes = CStr::from_ptr(name(fp).cast()).to_bytes();
+                if !is_refcounted_func_name_bytes(key_bytes) && set_ref_in_func_scoped(fp, id) {
+                    return true;
+                }
             }
-            item=item.add(1);
+            item = item.add(1);
         }
         false
     }
@@ -1149,18 +1407,24 @@ function!(safe set_ref_in_func_args,reovim_user_set_ref_in_func_args,(id:i32)->b
 function!(set_ref_in_func,reovim_user_set_ref_in_func,(key:*mut u8,fp:*mut Function,id:i32)->bool,{
     // SAFETY: `key` or `fp` is valid per the GC contract; `owned` is freed on drop.
     unsafe {
-        if key.is_null() && fp.is_null(){return false;}
-        let mut fp=fp;let mut owned=OwnedXString::null();let mut buffer=[0u8;41];let mut error=FuncCallError::Ok.as_code();
-        if fp.is_null(){
-            let key=parser::reovim_fname_trans_sid(key,buffer.as_mut_ptr(),owned.slot_mut(),&mut error);
-            fp=find_func(key);
+        if key.is_null() && fp.is_null() {
+            return false;
         }
-        let mut abort=false;
-        if !fp.is_null(){
-            let mut fc=(*fp).scoped;
-            while !fc.is_null(){abort=abort || set_ref_in_funccal(fc,id);fc=(*(*fc).function).scoped;}
+        let mut fp = fp;
+        let mut owned = OwnedXString::null();
+        let mut buffer = [0u8; 41];
+        let mut error = FuncCallError::Ok.as_code();
+        if fp.is_null() {
+            let key = parser::reovim_fname_trans_sid(
+                key,
+                buffer.as_mut_ptr(),
+                owned.slot_mut(),
+                &mut error,
+            );
+            fp = find_func(key);
         }
-        abort
+        fp.as_ref()
+            .is_some_and(|func| set_ref_in_func_scoped(func, id))
     }
 });
 
@@ -1190,8 +1454,12 @@ impl Default for ExceptionState {
     }
 }
 function!(safe can_add_defer,reovim_user_can_add_defer,()->bool,{
-    // SAFETY: Checks `current_funccal` on the editor main thread and reports E1286 if null.
-    unsafe {if (*fn_host::current()).is_null(){argument_error(FuncArgError::DeferOutsideFunc,None);false}else{true}}
+    if get_current_funccal().is_null() {
+        argument_error(FuncArgError::DeferOutsideFunc, None);
+        false
+    } else {
+        true
+    }
 });
 function!(add_defer,reovim_user_add_defer,(key:*mut u8,count:i32,args:*mut Value)->(),{
     // SAFETY: `key` is a valid NUL-terminated string and `args` has `count` initialized `Value`s.
@@ -1205,74 +1473,114 @@ function!(add_defer,reovim_user_add_defer,(key:*mut u8,count:i32,args:*mut Value
         for i in (0..count).rev(){ptr::copy_nonoverlapping(args.add(i as usize),ptr::addr_of_mut!((*item).args).cast::<Value>().add(i as usize),1);}
     }
 });
-function!(handle_defer_one,reovim_user_handle_defer_one,(fc:*mut Call)->(),{
+fn handle_defer_one(fc: &mut Call) {
     // SAFETY: `fc` is a valid `Call` frame whose `defer` array holds `Deferred` records.
     unsafe {
-        let mut index=(*fc).defer.len-1;
-        while index>=0 {
-            let item=(*fc).defer.data.cast::<Deferred>().add(index as usize);
-            if !(*item).name.is_null(){
-                let mut execution=FuncExec::evaluated();
+        let mut index = fc.defer.len - 1;
+        while index >= 0 {
+            let item = fc.defer.data.cast::<Deferred>().add(index as usize);
+            if !(*item).name.is_null() {
+                let mut execution = FuncExec::evaluated();
                 let mut result = empty_value();
                 let mut key = OwnedXString::from_raw((*item).name);
-                (*item).name=ptr::null_mut();
+                (*item).name = ptr::null_mut();
                 let mut state = ExceptionState::default();
                 retired::exception_state_save(ptr::addr_of_mut!(state).cast());
                 retired::exception_state_clear();
-                call_func(key.as_ptr(),-1,&mut result,(*item).count,ptr::addr_of_mut!((*item).args).cast::<Value>(),&mut execution);
+                call_func(
+                    key.as_ptr(),
+                    -1,
+                    &mut result,
+                    (*item).count,
+                    ptr::addr_of_mut!((*item).args).cast::<Value>(),
+                    &mut execution,
+                );
                 retired::exception_state_restore(ptr::addr_of_mut!(state).cast());
-                crate::value::typval_retired::entry_tv_clear(&mut result);
+                TypvalMut::from_mut(&mut result).clear();
                 key.clear();
-                for i in (0..(*item).count).rev(){crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).args).cast::<Value>().add(i as usize));}
+                for i in (0..(*item).count).rev() {
+                    TypvalMut::from_mut(&mut (*item).args[i as usize]).clear();
+                }
             }
-            index-=1;
+            index -= 1;
         }
-        garray::reovim_ga_clear(ptr::addr_of_mut!((*fc).defer));
+        garray::reovim_ga_clear(&raw mut fc.defer);
     }
-});
+}
 function!(safe invoke_all_defer,reovim_user_invoke_all_defer,()->(),{
-    // SAFETY: Runs deferred calls across active and saved `funccal` stacks on the main thread.
-    unsafe {
-        let mut fc=*fn_host::current();
-        while !fc.is_null(){handle_defer_one(fc);fc=(*fc).caller;}
-        let mut entry=*fn_host::stack();
-        while !entry.is_null(){
-            let mut fc=(*entry).top;
-            while !fc.is_null(){handle_defer_one(fc);fc=(*fc).caller;}
-            entry=(*entry).next;
-        }
-    }
+    walk_call_stacks(|fc| {
+        handle_defer_one(fc);
+        false
+    });
 });
 
 pub use reovim_user_invoke_all_defer as invoke_all_defer_native;
-function!(call_user_func_check,reovim_user_call_user_func_check,(fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,execution:*mut FuncExec,selfdict:*mut Dict)->i32,{
+unsafe fn call_user_func_check(
+    fp: *mut Function,
+    count: i32,
+    args: *mut Value,
+    result: *mut Value,
+    execution: *mut FuncExec,
+    selfdict: *mut Dict,
+) -> i32 {
     // SAFETY: `fp`, `args`, `result`, and `execution` satisfy the user-function ABI contract.
     unsafe {
-        if (*fp).flags & FC_LUAREF != 0 {return retired::typval_exec_lua_callable((*fp).lua_ref,count,args,result);}
+        if (*fp).flags & FC_LUAREF != 0 {
+            return retired::typval_exec_lua_callable((*fp).lua_ref, count, args, result);
+        }
         if let Some((engine, id)) = (*fp).script_ref() {
-            crate::upcalls_l6_api::reovim_upcall_l6a_call_script_ref(engine, id, count, args, result);
+            crate::upcalls_l6_api::reovim_upcall_l6a_call_script_ref(
+                engine, id, count, args, result,
+            );
             return FuncCallError::Ok.as_code();
         }
-        if (*fp).flags & FC_RANGE != 0 && !(*execution).doesrange.is_null(){*(*execution).doesrange=true;}
-        let error=check_user_func_argcount(fp,count);if error!=0{return error;}
-        if (*fp).flags & FC_DICT != 0 && selfdict.is_null(){FuncCallError::DictWithoutDict.as_code()}
-        else {
-            call_user_func(fp,count,args,result,(*execution).firstline,(*execution).lastline,if (*fp).flags & FC_DICT != 0{selfdict}else{ptr::null_mut()});
+        if (*fp).flags & FC_RANGE != 0 && !(*execution).doesrange.is_null() {
+            *(*execution).doesrange = true;
+        }
+        let error = check_func_argcount(
+            (*fp).args.len,
+            (*fp).defaults.len,
+            (*fp).varargs != 0,
+            count,
+        );
+        if error != 0 {
+            return error;
+        }
+        if (*fp).flags & FC_DICT != 0 && selfdict.is_null() {
+            FuncCallError::DictWithoutDict.as_code()
+        } else {
+            call_user_func(
+                fp,
+                count,
+                args,
+                result,
+                (*execution).firstline,
+                (*execution).lastline,
+                if (*fp).flags & FC_DICT != 0 {
+                    selfdict
+                } else {
+                    ptr::null_mut()
+                },
+            );
             FuncCallError::Ok.as_code()
         }
     }
-});
+}
 
-function!(argv_add_base,reovim_user_argv_add_base,(base:*mut Value,args:*mut *mut Value,count:*mut i32,storage:*mut Value,base_count:*mut i32)->(),{
-    // SAFETY: `storage` has capacity for `*count + 1` `Value`s.
-    unsafe {
-        if !base.is_null(){
-            ptr::copy(*args,storage.add(1),*count as usize);
-            ptr::copy(base,storage,1);
-            *count+=1;*args=storage;*base_count=1;
-        }
+fn prepend_base_into(
+    base: &Value,
+    external_src: Option<&[Value]>,
+    in_place_len: usize,
+    storage: &mut [Value; 21],
+) -> (*mut Value, i32, i32) {
+    let n = external_src.map_or(in_place_len, |s| s.len()).min(20);
+    match external_src {
+        Some(src) => storage[1..1 + n].copy_from_slice(&src[..n]),
+        None => storage.copy_within(0..n, 1),
     }
-});
+    storage[0] = *base;
+    (storage.as_mut_ptr(), (n + 1) as i32, 1)
+}
 function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut Value,input_count:i32,input:*mut Value,execution:*mut FuncExec)->i32,{
     // SAFETY: `key`, `result`, `input`, and `execution` satisfy the `call_func` ABI contract.
     unsafe {
@@ -1289,7 +1597,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                 buffer[length] = 0;
                 fname = buffer.as_mut_ptr();
             } else {
-                owned = OwnedXString::from_raw(duplicate(key, length));
+                owned = OwnedXString::from_bytes(key_slice);
                 fname = parser::reovim_fname_trans_sid(
                     owned.as_ptr(),
                     buffer.as_mut_ptr(),
@@ -1319,17 +1627,28 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                 *result = number_value(0);error=FuncCallError::Unknown.as_code();
                 if partial == super::vars::reovim_vars_get_partial(101_i32){
                     if length>0 {
-                        error=FuncCallError::Ok.as_code();argv_add_base((*execution).basetv,&mut args,&mut count,argv,&mut base_count);
+                        error=FuncCallError::Ok.as_code();
+                        if let Some(base) = (*execution).basetv.as_ref() {
+                            let n = count.max(0) as usize;
+                            let ext = (!core::ptr::eq(args, storage.as_ptr()) && n > 0 && !args.is_null())
+                                .then(|| core::slice::from_raw_parts(args, n));
+                            (args, count, base_count) = prepend_base_into(base, ext, n, &mut storage);
+                        }
                         retired::nlua_typval_call(key,length,args,count,result);
                     }else{owned.clear();diagnostic=c"v:lua".as_ptr().cast();}
-                }else if !fp.is_null() || !parser::reovim_builtin_function(resolved,-1) {
+                }else if !fp.is_null() || !parser::is_builtin_function_bytes(CStr::from_ptr(resolved.cast()).to_bytes()) {
                     if fp.is_null(){fp=find_func(resolved);}
                     if fp.is_null() && crate::autocmd::retired::apply_autocmds(retired::EVENT_FUNCUNDEFINED, resolved.cast(), resolved.cast(), true, ptr::null_mut()) && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){fp=find_func(resolved);}
                     if fp.is_null() && crate::runtime::retired::c_script_autoload(resolved,garray::string_len(resolved),true) && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){fp=find_func(resolved);}
                     if !fp.is_null() {
                         if (*fp).flags & FC_DELETED != 0{error=FuncCallError::Deleted.as_code();}else{
                             if let Some(fill)=(*execution).argv_func{count=fill(count,args,copied,fp.cast());}
-                            argv_add_base((*execution).basetv,&mut args,&mut count,argv,&mut base_count);
+                            if let Some(base) = (*execution).basetv.as_ref() {
+                                let n = count.max(0) as usize;
+                                let ext = (!core::ptr::eq(args, storage.as_ptr()) && n > 0 && !args.is_null())
+                                    .then(|| core::slice::from_raw_parts(args, n));
+                                (args, count, base_count) = prepend_base_into(base, ext, n, &mut storage);
+                            }
                             error=call_user_func_check(fp,count,args,result,execution,selfdict);
                         }
                     }
@@ -1339,8 +1658,12 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
             }
             if error==FuncCallError::Ok.as_code(){ret=1;}
         }
-        if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){user_func_error(error,if owned.is_null(){diagnostic}else{owned.as_ptr()},(*execution).found_var);}
-        while copied>0{copied-=1;crate::value::typval_retired::entry_tv_clear(argv.add((copied+base_count) as usize));}
+        if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){
+            let diag_ptr = if owned.is_null() { diagnostic } else { owned.as_ptr() };
+            let diag_cstr = CStr::from_ptr(diag_ptr.cast());
+            user_func_error(error, diag_cstr, (*execution).found_var);
+        }
+        while copied>0{copied-=1;TypvalMut::from_mut(&mut storage[(copied+base_count) as usize]).clear();}
         ret
     }
 });
@@ -1360,9 +1683,7 @@ function!(call_simple_func,reovim_user_call_simple_func,(key:*const u8,length:us
         *result = number_value(0);
         let raw = core::slice::from_raw_parts(key, length);
         let n = raw.iter().position(|&b| b == 0).unwrap_or(length);
-        let mut owned = Vec::with_capacity(n + 1);
-        owned.extend_from_slice(&raw[..n]);
-        owned.push(0);
+        let owned = OwnedXString::from_bytes(&raw[..n]);
         let mut error=FuncCallError::Ok.as_code();let mut translated=OwnedXString::null();let mut buffer=[0u8;41];
         let fname=parser::reovim_fname_trans_sid(owned.as_ptr(),buffer.as_mut_ptr(),translated.slot_mut(),&mut error);
         let resolved=if *fname==b'g' && *fname.add(1)==b':'{fname.add(2)}else{fname};
@@ -1372,7 +1693,9 @@ function!(call_simple_func,reovim_user_call_simple_func,(key:*const u8,length:us
             let mut execution=FuncExec::evaluated();error=call_user_func_check(fp,0,&mut arg,result,&mut execution,ptr::null_mut());
             if error==FuncCallError::Ok.as_code(){ret=1;}
         }
-        user_func_error(error,owned.as_ptr(),false);ret
+        let owned_cstr = CStr::from_ptr(owned.as_ptr().cast());
+        user_func_error(error, owned_cstr, false);
+        ret
     }
 });
 function!(printable_func_name,reovim_user_printable_func_name,(fp:*mut Function)->*mut u8,{
@@ -1380,8 +1703,14 @@ function!(printable_func_name,reovim_user_printable_func_name,(fp:*mut Function)
     unsafe {if (*fp).expanded_name.is_null(){name(fp)}else{(*fp).expanded_name}}
 });
 function!(translated_function_exists,reovim_user_translated_function_exists,(key:*const u8)->bool,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {if parser::reovim_builtin_function(key,-1){!crate::value::expression::evaluator::vars::retired::builtin_lookup(key).is_null()}else{!find_func(key).is_null()}}
+    // SAFETY: `key` is a valid NUL-terminated function name.
+    unsafe {
+        if parser::is_builtin_function_bytes(CStr::from_ptr(key.cast()).to_bytes()) {
+            !crate::value::expression::evaluator::vars::retired::builtin_lookup(key).is_null()
+        } else {
+            !find_func(key).is_null()
+        }
+    }
 });
 
 function!(function_exists,reovim_user_function_exists,(key:*const u8,no_deref:bool)->bool,{
@@ -1433,7 +1762,13 @@ pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut
 
 function!(safe function_list_modified,reovim_user_function_list_modified,(previous:i32)->i32,{
     // SAFETY: Compares `fn_host::table().changed` on the editor main thread.
-    unsafe {if previous!=(*fn_host::table()).changed{(crate::value::typval_retired::reovim_value_message)(fn_host::modified_error());1}else{0}}
+    let changed = unsafe { (*fn_host::table()).changed };
+    if previous != changed {
+        safe_tv::emit_error(c"E454: Function list was modified");
+        1
+    } else {
+        0
+    }
 });
 
 static FUNC_LINE_COPIES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -1453,6 +1788,7 @@ pub fn dump_userfunc_stats() {
 }
 
 function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
+    // SAFETY: `cookie` is a live `Call*` passed by `do_cmdline` on the editor main thread.
     unsafe {
         let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;
         if (*fc).debug_tick!=reovim_base::editor_globals::debug_tick() {
@@ -1460,7 +1796,7 @@ function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core
         }
         if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_end(cookie);}
         let mut line=ptr::null_mut();
-        if !((*fp).flags&1!=0 && *fn_host::did_emsg()!=0 && !retired::aborted_in_try()) && (*fc).returned==0 {
+        if !func_aborted(&*fp) && (*fc).returned == 0 {
             while (*fc).line<(*fp).lines.len && (*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize)).is_null(){(*fc).line+=1;}
             if (*fc).line<(*fp).lines.len {
                 let source=*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize);
@@ -1503,7 +1839,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
         if *start==128 && *start.add(1)==253 && *start.add(2)==82 {
             *cursor=(*cursor).add(3);let n=crate::value::expression::reovim_get_id_len(cursor.cast());return duplicate(start,(n+3) as usize);
         }
-        let mut lead=parser::reovim_eval_fname_script(start);
+        let mut lead = parser::eval_fname_script_bytes(CStr::from_ptr(start.cast()).to_bytes());
         if lead>2{start=start.add(lead as usize);}
         let mut lv = LValue::default();
         let end=lvalue::get_lval(start,ptr::null_mut(),&mut lv,false,skip,flags|16,if lead>2{0}else{2});
@@ -1522,7 +1858,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 else if (*tv).kind==PARTIAL && !(*tv).data.pointer.is_null(){
                     let bound=(*tv).data.pointer.cast::<Partial>();
                     if bound == super::vars::reovim_vars_get_partial(101_i32) && *end==b'.' {
-                        let len=super::eval_host::lua_name_check(end.add(1),true);
+                        let len = parser::check_luafunc_name_bytes(CStr::from_ptr(end.add(1).cast()).to_bytes(), true);
                         if len==0 {
                             argument_error(FuncArgError::InvalidExpr,Some(c"v:lua"));break 'translate;
                         }
@@ -1585,7 +1921,9 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     format_sid_prefix(None)
                 }
             } else {
-                if flags & 1 == 0 && parser::reovim_builtin_function((*lp).name, (*lp).len as i32) {
+                if flags & 1 == 0
+                    && parser::is_builtin_function_bytes(core::slice::from_raw_parts((*lp).name, (*lp).len))
+                {
                     argument_error(FuncArgError::InvalidFuncNameStart, Some(core::ffi::CStr::from_ptr(start.cast())));
                     break 'translate;
                 }
@@ -1599,14 +1937,8 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     break 'translate;
                 }
             }
-            let name_len = length as usize;
-            let total_len = prefix.len() + name_len;
-            output = crate::allocation::xmalloc(total_len + 1).cast::<u8>();
-            if !prefix.is_empty() {
-                ptr::copy_nonoverlapping(prefix.as_ptr(), output, prefix.len());
-            }
-            ptr::copy((*lp).name, output.add(prefix.len()), name_len);
-            *output.add(total_len) = 0;
+            let name_slice = core::slice::from_raw_parts((*lp).name, length as usize);
+            output = OwnedXString::from_parts(&prefix, name_slice).into_raw();
             *cursor = end;
         }
         lvalue::clear_lval(&mut *lp);output
@@ -1692,43 +2024,92 @@ function!(get_return_cmd,reovim_user_get_return_cmd,(value:*mut core::ffi::c_voi
     }
 });
 function!(callback_call_retnr,reovim_user_callback_call_retnr,(callback:*mut Callback,count:i32,args:*mut Value)->i64,{
+    let mut result = empty_value();
     // SAFETY: `callback` and `args` satisfy the callback ABI contract.
-    unsafe {
-        let mut result = empty_value();
-        if !reovim_callback_call(callback,count,args,&mut result){return -2;}
-        let number=crate::value::reovim_tv_get_number_chk(&result,ptr::null_mut());
-        crate::value::typval_retired::entry_tv_clear(&mut result);number
+    if unsafe { !reovim_callback_call(callback, count, args, &mut result) } {
+        return -2;
     }
+    let number = safe_tv::get_number(&result);
+    TypvalMut::from_mut(&mut result).clear();
+    number
 });
 
-function!(ex_defer_inner,reovim_user_ex_defer_inner,(key:*mut u8,cursor:*mut *mut u8,partial:*const Partial,context:*mut EvalArg)->i32,{
+unsafe fn ex_defer_inner(
+    key: *mut u8,
+    cursor: *mut *mut u8,
+    partial: *const Partial,
+    context: *mut EvalArg,
+) -> i32 {
     // SAFETY: `key`, `cursor`, `partial`, and `context` satisfy the `:defer` ABI contract.
     unsafe {
-        if !can_add_defer(){return 0;}
-        let mut storage = [empty_value(); 21];let args = storage.as_mut_ptr();
-        let mut bound=0;
-        if !partial.is_null(){
-            if !(*partial).dict.is_null(){argument_error(FuncArgError::DeferPartialWithDict,None);return 0;}
-            if (*partial).argc>0 {
-                bound=(*partial).argc;
-                for i in 0..bound{crate::value::reovim_tv_copy((*partial).argv.add(i as usize),args.add(i as usize));}
+        if !can_add_defer() {
+            return 0;
+        }
+        let mut storage = [empty_value(); 21];
+        let args = storage.as_mut_ptr();
+        let mut bound = 0;
+        if !partial.is_null() {
+            if !(*partial).dict.is_null() {
+                argument_error(FuncArgError::DeferPartialWithDict, None);
+                return 0;
+            }
+            if (*partial).argc > 0 {
+                bound = (*partial).argc;
+                for i in 0..bound {
+                    crate::value::reovim_tv_copy(
+                        (*partial).argv.add(i as usize),
+                        args.add(i as usize),
+                    );
+                }
             }
         }
-        let mut count=0;let mut success=parser::reovim_get_func_arguments(cursor,context,0,args.add(bound as usize),&mut count);count+=bound;
-        if success==1 {
-            if parser::reovim_builtin_function(key,-1){
-                let function=crate::value::expression::evaluator::vars::retired::builtin_lookup(key);
-                if function.is_null(){user_func_error(FuncCallError::Unknown.as_code(),key,false);success=0;}
-                else if reovim_check_internal_func(function,count)==-1{success=0;}
-            }else{
-                let fp=find_func(key);
-                if !fp.is_null(){let error=check_user_func_argcount(fp,count);if error!=0{user_func_error(error,key,false);success=0;}}
+        let mut count = 0;
+        let mut success = parser::reovim_get_func_arguments(
+            cursor,
+            context,
+            0,
+            args.add(bound as usize),
+            &mut count,
+        );
+        count += bound;
+        if success == 1 {
+            let key_cstr = CStr::from_ptr(key.cast());
+            if parser::reovim_builtin_function(key, -1) {
+                let function =
+                    crate::value::expression::evaluator::vars::retired::builtin_lookup(key);
+                if function.is_null() {
+                    user_func_error(FuncCallError::Unknown.as_code(), key_cstr, false);
+                    success = 0;
+                } else if reovim_check_internal_func(function, count) == -1 {
+                    success = 0;
+                }
+            } else {
+                let fp = find_func(key);
+                if !fp.is_null() {
+                    let error = check_func_argcount(
+                        (*fp).args.len,
+                        (*fp).defaults.len,
+                        (*fp).varargs != 0,
+                        count,
+                    );
+                    if error != 0 {
+                        user_func_error(error, key_cstr, false);
+                        success = 0;
+                    }
+                }
             }
         }
-        if success==0{while count>0{count-=1;crate::value::typval_retired::entry_tv_clear(args.add(count as usize));}return 0;}
-        add_defer(key,count,args);1
+        if success == 0 {
+            while count > 0 {
+                count -= 1;
+                TypvalMut::from_mut(&mut storage[count as usize]).clear();
+            }
+            return 0;
+        }
+        add_defer(key, count, args);
+        1
     }
-});
+}
 
 function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
     // SAFETY: Tears down all active `funccal`s and user functions during EXITFREE.
@@ -1743,8 +2124,8 @@ function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
             while remaining>0{
                 if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
                     let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
-                    if !func_name_refcount(name(fp)){
-                        let changed=(*fn_host::table()).changed;func_clear(fp,true);
+                    if !is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()){
+                        let changed=(*fn_host::table()).changed;func_clear(&mut *fp,true);
                         if changed!=(*fn_host::table()).changed{break;}
                     }
                     remaining-=1;
@@ -1758,7 +2139,7 @@ function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
             while remaining>0{
                 if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
                     remaining-=1;let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
-                    if func_name_refcount(name(fp)){skipped+=1;}
+                    if is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()){skipped+=1;}
                     else{func_free(fp);skipped=0;break;}
                 }
                 item=item.add(1);
@@ -1770,66 +2151,45 @@ function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
 
 function!(emsg_funcname,reovim_user_emsg_funcname,(message:*const u8,key:*const u8)->(),{
     // SAFETY: `message` and `key` are valid NUL-terminated C strings.
-    unsafe {
-        let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
-        let owned = format_snr_error_name(key_bytes);
-        let display = owned.as_ref().map_or(key, Vec::as_ptr);
-        (crate::value::typval_retired::reovim_value_string_error)(message,display);
-    }
+    let (msg_cstr, key_cstr) = unsafe { (CStr::from_ptr(message.cast()), CStr::from_ptr(key.cast())) };
+    emit_funcname_error(msg_cstr, key_cstr);
 });
-function!(user_func_error,reovim_user_user_func_error,(error:i32,key:*const u8,found_var:bool)->(),{
-    // SAFETY: `key` is a valid NUL-terminated function name string.
-    unsafe {
-        let Some(kind) = FuncCallError::from_code(error) else {
-            return;
-        };
-        if kind == FuncCallError::Unknown && found_var {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E1085: Not a callable type: %s".as_ptr().cast(),
-                key,
-            );
-            return;
-        }
-        let message = match kind {
-            FuncCallError::Unknown => super::eval_host::unknown_func(),
-            FuncCallError::TooManyArgs => crate::value::typval_retired::reovim_value_translate(
-                super::eval_host::too_many_args(),
-            ),
-            FuncCallError::TooFewArgs => crate::value::typval_retired::reovim_value_translate(
-                super::eval_host::too_few_args(),
-            ),
-            FuncCallError::SidOutsideScript => {
-                c"E120: Using <SID> not in a script context: %s"
-                    .as_ptr()
-                    .cast()
-            }
-            FuncCallError::DictWithoutDict => {
-                c"E725: Calling dict function without Dictionary: %s"
-                    .as_ptr()
-                    .cast()
-            }
-            FuncCallError::Deleted => c"E933: Function was deleted: %s".as_ptr().cast(),
-            FuncCallError::CannotUseAsMethod => {
-                c"E276: Cannot use function as a method: %s".as_ptr().cast()
-            }
-            FuncCallError::Ok => return,
-        };
-        emsg_funcname(message,key);
+fn user_func_error(error: i32, key: &CStr, found_var: bool) {
+    let Some(kind) = FuncCallError::from_code(error) else {
+        return;
+    };
+    if kind == FuncCallError::Unknown && found_var {
+        safe_tv::emit_string_error(c"E1085: Not a callable type: %s", key);
+        return;
     }
-});
+    let message = match kind {
+        FuncCallError::Unknown => c"E117: Unknown function: %s",
+        FuncCallError::TooManyArgs => c"E118: Too many arguments for function: %s",
+        FuncCallError::TooFewArgs => c"E119: Not enough arguments for function: %s",
+        FuncCallError::SidOutsideScript => c"E120: Using <SID> not in a script context: %s",
+        FuncCallError::DictWithoutDict => c"E725: Calling dict function without Dictionary: %s",
+        FuncCallError::Deleted => c"E933: Function was deleted: %s",
+        FuncCallError::CannotUseAsMethod => c"E276: Cannot use function as a method: %s",
+        FuncCallError::Ok => return,
+    };
+    emit_funcname_error(message, key);
+}
 
 pub use crate::value::abi_types::ExCommand;
 function!(ex_return,reovim_user_ex_return,(command:*mut ExCommand)->(),{
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
         let arg=(*command).arg;let mut returning=false;
-        if (*fn_host::current()).is_null(){(crate::value::typval_retired::reovim_value_message)(c"E133: :return not inside a function".as_ptr().cast());return;}
+        if get_current_funccal().is_null() {
+            safe_tv::emit_error(c"E133: :return not inside a function");
+            return;
+        }
         let mut context=EvalArg::parsing();context.flags=if (*command).skip!=0{0}else{1};
         let _skip_guard = ((*command).skip != 0).then(EmsgSkipGuard::enter);
         (*command).next=ptr::null_mut();let mut result = empty_value();
         if !matches!(*arg,0|b'|'|b'\n') && reovim_eval0(arg,&mut result,command.cast(),&mut context)!=0{
             if (*command).skip==0{returning=do_return(command.cast(),false,true,ptr::addr_of_mut!(result).cast());}
-            else{crate::value::typval_retired::entry_tv_clear(&mut result);}
+            else{TypvalMut::from_mut(&mut result).clear();}
         }else if (*command).skip==0{
             retired::update_force_abort();if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){returning=do_return(command.cast(),false,true,ptr::null_mut());}
         }
@@ -1846,40 +2206,86 @@ function!(ex_delfunction,reovim_user_ex_delfunction,(command:*mut ExCommand)->()
         let owned = OwnedXString::from_raw(trans_function_name(&mut cursor,(*command).skip!=0,0,&mut dict,ptr::null_mut()));
         let _new_key = OwnedXString::from_raw(dict.new_key);
         if owned.is_null(){if !dict.dict.is_null() && (*command).skip==0{argument_error(FuncArgError::FuncrefRequired,None);}return;}
-        if !super::eval_host::ends_command(i32::from(*crate::text::reovim_text_skipwhite(cursor))){(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);return;}
+        if !super::eval_host::ends_command(i32::from(*crate::text::reovim_text_skipwhite(cursor))){safe_tv::emit_string_error(c"E488: Trailing characters: %s", CStr::from_ptr(cursor.cast()));return;}
         (*command).next=super::eval_host::next_command(cursor);if !(*command).next.is_null(){*cursor=0;}
-        if (*owned.as_ptr()).is_ascii_digit() && dict.dict.is_null(){if (*command).skip==0{argument_error(FuncArgError::InvalidArg,Some(core::ffi::CStr::from_ptr((*command).arg.cast())));}return;}
+        if (*owned.as_ptr()).is_ascii_digit() && dict.dict.is_null(){if (*command).skip==0{argument_error(FuncArgError::InvalidArg,Some(CStr::from_ptr((*command).arg.cast())));}return;}
         let fp=if (*command).skip==0{find_func(owned.as_ptr())}else{ptr::null_mut()};
         drop(owned);
         if (*command).skip!=0{return;}
-        if fp.is_null(){if (*command).force==0{(crate::value::typval_retired::reovim_value_string_error)(c"E130: Unknown function: %s".as_ptr().cast(),(*command).arg);}return;}
-        if (*fp).calls>0{(crate::value::typval_retired::reovim_value_string_error)(c"E131: Cannot delete function %s: It is in use".as_ptr().cast(),(*command).arg);return;}
-        if (*fp).refs>2{(crate::value::typval_retired::reovim_value_string_error)(c"Cannot delete function %s: It is being used internally".as_ptr().cast(),(*command).arg);return;}
+        let cmd_arg = CStr::from_ptr((*command).arg.cast());
+        if fp.is_null(){if (*command).force==0{safe_tv::emit_string_error(c"E130: Unknown function: %s", cmd_arg);}return;}
+        if (*fp).calls>0{safe_tv::emit_string_error(c"E131: Cannot delete function %s: It is in use", cmd_arg);return;}
+        if (*fp).refs>2{safe_tv::emit_string_error(c"Cannot delete function %s: It is being used internally", cmd_arg);return;}
         if !dict.dict.is_null(){crate::value::reovim_tv_dict_item_remove(dict.dict,dict.item);}
-        else if (*fp).refs>if func_name_refcount(name(fp)){0}else{1}{if func_remove(fp){(*fp).refs-=1;}(*fp).flags |= FC_DELETED;}
+        else if (*fp).refs>if is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()){0}else{1}{if func_remove(&*fp){(*fp).refs-=1;}(*fp).flags |= FC_DELETED;}
         else{func_clear_free(fp,false);}
     }
 });
 
-function!(ex_call_inner,reovim_user_ex_call_inner,(command:*mut ExCommand,key:*mut u8,cursor:*mut *mut u8,start:*mut u8,initial:*const FuncExec,context:*mut EvalArg)->i32,{
+unsafe fn ex_call_inner(
+    command: *mut ExCommand,
+    key: *mut u8,
+    cursor: *mut *mut u8,
+    start: *mut u8,
+    initial: *const FuncExec,
+    context: *mut EvalArg,
+) -> i32 {
     // SAFETY: `command`, `key`, `cursor`, `initial`, and `context` satisfy the `:call` ABI contract.
     unsafe {
-        let mut line=(*command).firstline;let mut failed=0;
-        while line<=(*command).lastline {
-            if (*command).address_count>0{
-                if line>reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::eval_host::current_buffer()).read(reovim_state::typed_refs::buf::LINES){(crate::value::typval_retired::reovim_value_message)(c"E16: Invalid range".as_ptr().cast());break;}
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::eval_host::current_window()).write(reovim_state::typed_refs::win::CURSOR, reovim_base::Position { line, col: 0, extra: 0 });
+        let mut line = (*command).firstline;
+        let mut failed = 0;
+        while line <= (*command).lastline {
+            if (*command).address_count > 0 {
+                if line
+                    > reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *super::eval_host::current_buffer(),
+                    )
+                    .read(reovim_state::typed_refs::buf::LINES)
+                {
+                    safe_tv::emit_error(c"E16: Invalid range");
+                    break;
+                }
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *super::eval_host::current_window(),
+                )
+                .write(
+                    reovim_state::typed_refs::win::CURSOR,
+                    reovim_base::Position {
+                        line,
+                        col: 0,
+                        extra: 0,
+                    },
+                );
             }
-            *cursor=start;let mut range=false;let mut execution=ptr::read(initial);execution.doesrange=&mut range;
+            *cursor = start;
+            let mut range = false;
+            let mut execution = ptr::read(initial);
+            execution.doesrange = &mut range;
             let mut result = empty_value();
-            if parser::reovim_get_func_tv(key,-1,&mut result,cursor,context,&mut execution)==0{failed=1;break;}
-            let mut evaluate=EvalArg::parsing();evaluate.flags=1;
-            if parser::reovim_handle_subscript(cursor.cast(),&mut result,&mut evaluate,true)==0{failed=1;break;}
-            crate::value::typval_retired::entry_tv_clear(&mut result);if range || crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){break;}line+=1;
+            if parser::reovim_get_func_tv(key, -1, &mut result, cursor, context, &mut execution)
+                == 0
+            {
+                failed = 1;
+                break;
+            }
+            let mut evaluate = EvalArg::parsing();
+            evaluate.flags = 1;
+            if parser::reovim_handle_subscript(cursor.cast(), &mut result, &mut evaluate, true) == 0
+            {
+                failed = 1;
+                break;
+            }
+            TypvalMut::from_mut(&mut result).clear();
+            if range
+                || crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
+            {
+                break;
+            }
+            line += 1;
         }
         failed
     }
-});
+}
 function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
@@ -1889,7 +2295,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
             let mut result = empty_value();
             {
                 let _skip_guard = EmsgSkipGuard::enter();
-                if reovim_eval0((*command).arg,&mut result,command.cast(),&mut context)!=0{crate::value::typval_retired::entry_tv_clear(&mut result);}
+                if reovim_eval0((*command).arg,&mut result,command.cast(),&mut context)!=0{TypvalMut::from_mut(&mut result).clear();}
             }
             reovim_clear_evalarg(&mut context,command.cast());return;
         }
@@ -1897,7 +2303,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
         let owned = OwnedXString::from_raw(trans_function_name(&mut cursor,false,1,&mut dict,&mut partial));
         if !dict.new_key.is_null(){
             let new_key = OwnedXString::from_raw(dict.new_key);
-            (crate::value::typval_retired::reovim_value_string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),new_key.as_ptr());
+            safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", CStr::from_ptr(new_key.as_ptr().cast()));
         }
         if owned.is_null(){return;}
         if !dict.dict.is_null(){(*dict.dict).refs+=1;}
@@ -1905,7 +2311,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
         let key=parser::reovim_deref_func_name(owned.as_ptr().cast_mut(),&mut len,if partial.is_null(){&mut partial}else{ptr::null_mut()},false,&mut found);
         let start=crate::text::reovim_text_skipwhite(cursor);
         'execute: {
-            if *start!=b'('{(crate::value::typval_retired::reovim_value_string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),(*command).arg);break 'execute;}
+            if *start!=b'('{safe_tv::emit_string_error(c"E107: Missing parentheses: %s", CStr::from_ptr((*command).arg.cast()));break 'execute;}
 
             let failed = if (*command).index==crate::value::expression::evaluator::userfunc::retired::CMD_DEFER{cursor=start;ex_defer_inner(key,&mut cursor,partial,&mut context)==0}
             else{
@@ -1917,7 +2323,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
                 && (*(*command).stack.cast::<ConditionalStack>()).try_level > 0;
             if (!crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() || *fn_host::thrown()) && (!failed || in_try){
                 if !super::eval_host::ends_command(i32::from(*cursor)){
-                    if !failed && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){reovim_base::editor_globals::set_emsg_severe(1);(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);}
+                    if !failed && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){reovim_base::editor_globals::set_emsg_severe(1);safe_tv::emit_string_error(c"E488: Trailing characters: %s", CStr::from_ptr(cursor.cast()));}
                 }else{(*command).next=super::eval_host::next_command(cursor);}
             }
             reovim_clear_evalarg(&mut context,command.cast());
@@ -1960,86 +2366,196 @@ fn starts_with_keyword_delim(slice: &[u8], word: &[u8]) -> bool {
         )
 }
 
-function!(get_function_body,reovim_user_get_function_body,(command:*mut ExCommand,lines:*mut GArray,input:*mut u8,to_free:*mut *mut u8,show:bool)->i32,{
+#[inline]
+fn matches_heredoc_marker(
+    line_bytes: &[u8],
+    marker: &[u8],
+    trimmed: Option<&[u8]>,
+    heredoc: bool,
+) -> bool {
+    let candidate = match trimmed {
+        None => Some(line_bytes),
+        Some(_) if heredoc && line_bytes.iter().all(|b| matches!(b, b' ' | b'\t')) => {
+            Some(line_bytes)
+        }
+        Some(prefix_bytes) => line_bytes.strip_prefix(prefix_bytes),
+    };
+    candidate == Some(marker)
+}
+
+#[inline]
+fn adjust_body_indent(indent: i32, p_bytes: &[u8]) -> i32 {
+    if indent > 2 && p_bytes.starts_with(b"end") {
+        indent - 2
+    } else if p_bytes.starts_with(b"if")
+        || p_bytes.starts_with(b"wh")
+        || p_bytes.starts_with(b"for")
+        || p_bytes.starts_with(b"try")
+    {
+        indent + 2
+    } else {
+        indent
+    }
+}
+
+unsafe fn get_function_body(
+    command: *mut ExCommand,
+    lines: *mut GArray,
+    input: *mut u8,
+    to_free: *mut *mut u8,
+    show: bool,
+) -> i32 {
+    // SAFETY: `command`, `lines`, and `to_free` are valid main-thread pointers for `:function`.
     unsafe {
-        let mut wait=*fn_host::wait_return();let mut input=input;let mut indent=2;let mut nesting=0;
+        let mut wait = *fn_host::wait_return();
+        let mut input = input;
+        let mut indent = 2;
+        let mut nesting = 0;
         let mut marker: Option<Vec<u8>> = None;
         let mut trimmed: Option<Vec<u8>> = None;
-        let mut heredoc=false;let mut concatenate=true;let mut result=0;
+        let mut heredoc = false;
+        let mut concatenate = true;
+        let mut result = 0;
         'body: loop {
-            if *fn_host::key_typed(){reovim_base::editor_globals::set_msg_scroll(1);wait=false;}*fn_host::wait_return()=false;
-            let line;
-            if !input.is_null(){
-                line=input;let mut end=input;while !matches!(*end,0|b'\n'){end=end.add(1);}
-                if *end==0{input=end;}else{*end=0;input=end.add(1);}
-            }else{
-                crate::allocation::xfree((*to_free).cast());
-                line=if let Some(get)=(*command).getline{get(i32::from(b':'),(*command).cookie,indent,concatenate)}else{retired::getcmdline(i32::from(b':'),0,indent,concatenate)};
-                *to_free=line;
+            if *fn_host::key_typed() {
+                reovim_base::editor_globals::set_msg_scroll(1);
+                wait = false;
             }
-            if *fn_host::key_typed(){reovim_base::editor_globals::set_lines_left(*fn_host::rows()-1);}
-            if line.is_null(){
-                if let Some(ref m) = marker {
-                    let mut cstr = Vec::with_capacity(m.len() + 1);
-                    cstr.extend_from_slice(m);
-                    cstr.push(0);
-                    (crate::value::typval_retired::reovim_value_string_error)(c"E1145: Missing heredoc end marker: %s".as_ptr().cast(), cstr.as_ptr());
+            *fn_host::wait_return() = false;
+            let line;
+            if !input.is_null() {
+                line = input;
+                let mut end = input;
+                while !matches!(*end, 0 | b'\n') {
+                    end = end.add(1);
+                }
+                if *end == 0 {
+                    input = end;
                 } else {
-                    (crate::value::typval_retired::reovim_value_message)(c"E126: Missing :endfunction".as_ptr().cast());
+                    *end = 0;
+                    input = end.add(1);
+                }
+            } else {
+                crate::allocation::xfree((*to_free).cast());
+                line = if let Some(get) = (*command).getline {
+                    get(i32::from(b':'), (*command).cookie, indent, concatenate)
+                } else {
+                    retired::getcmdline(i32::from(b':'), 0, indent, concatenate)
+                };
+                *to_free = line;
+            }
+            if *fn_host::key_typed() {
+                reovim_base::editor_globals::set_lines_left(*fn_host::rows() - 1);
+            }
+            if line.is_null() {
+                if let Some(ref m) = marker {
+                    let owned_marker = OwnedXString::from_bytes(m);
+                    safe_tv::emit_string_error(
+                        c"E1145: Missing heredoc end marker: %s",
+                        CStr::from_ptr(owned_marker.as_ptr().cast()),
+                    );
+                } else {
+                    safe_tv::emit_error(c"E126: Missing :endfunction");
                 }
                 break 'body;
             }
-            if show{retired::ui_ext_cmdline_block_append(indent as usize,line);}
-            let sourced=retired::get_sourced_lnum((*command).getline,(*command).cookie);let current=*retired::reovim_userfunc_source_line();let offset=if current<sourced{sourced-current}else{0};
+            if show {
+                retired::ui_ext_cmdline_block_append(indent as usize, line);
+            }
+            let sourced = retired::get_sourced_lnum((*command).getline, (*command).cookie);
+            let current = *retired::reovim_userfunc_source_line();
+            let offset = if current < sourced {
+                sourced - current
+            } else {
+                0
+            };
             let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
             if let Some(ref m) = marker {
-                let candidate = match trimmed.as_deref() {
-                    None => Some(line_bytes),
-                    Some(_) if heredoc && body_white(line) == line => Some(line_bytes),
-                    Some(prefix_bytes) => line_bytes.strip_prefix(prefix_bytes),
-                };
-                if candidate == Some(m.as_slice()) {
+                if matches_heredoc_marker(line_bytes, m, trimmed.as_deref(), heredoc) {
                     marker = None;
                     trimmed = None;
                     concatenate = true;
                     heredoc = false;
                 }
-            }else{
-                let mut p=line;while matches!(*p,b' '|b'\t'|b':'){p=p.add(1);}
-                if body_command(&mut p,c"endfunction",4){
-                    let outer=nesting==0;nesting-=1;
-                    if outer{
-                        if *p==b'!'{p=p.add(1);}
-                        let next=if *p==b'|'{p.add(1)}else if !input.is_null() && *body_white(input)!=0{input}else{ptr::null_mut()};
-                        if next.is_null() && !matches!(*p,0|b'"') && *fn_host::verbose()>0{end_warning((!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast())));}
-                        if !next.is_null(){(*command).next=next;if !(*to_free).is_null(){crate::allocation::xfree((*(*command).command_line).cast());*(*command).command_line= *to_free;*to_free=ptr::null_mut();}}
-                        if *fn_host::did_emsg()==0{result=1;}break 'body;
+            } else {
+                let mut p = line;
+                while matches!(*p, b' ' | b'\t' | b':') {
+                    p = p.add(1);
+                }
+                if body_command(&mut p, c"endfunction", 4) {
+                    let outer = nesting == 0;
+                    nesting -= 1;
+                    if outer {
+                        if *p == b'!' {
+                            p = p.add(1);
+                        }
+                        let next = if *p == b'|' {
+                            p.add(1)
+                        } else if !input.is_null() && *body_white(input) != 0 {
+                            input
+                        } else {
+                            ptr::null_mut()
+                        };
+                        if next.is_null() && !matches!(*p, 0 | b'"') && *fn_host::verbose() > 0 {
+                            end_warning(
+                                (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast())),
+                            );
+                        }
+                        if !next.is_null() {
+                            (*command).next = next;
+                            if !(*to_free).is_null() {
+                                crate::allocation::xfree((*(*command).command_line).cast());
+                                *(*command).command_line = *to_free;
+                                *to_free = ptr::null_mut();
+                            }
+                        }
+                        if *fn_host::did_emsg() == 0 {
+                            result = 1;
+                        }
+                        break 'body;
                     }
                 }
                 let p_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                if indent>2 && p_bytes.starts_with(b"end"){indent-=2;}
-                else if p_bytes.starts_with(b"if") || p_bytes.starts_with(b"wh") || p_bytes.starts_with(b"for") || p_bytes.starts_with(b"try"){indent+=2;}
-                if body_command(&mut p,c"function",2){
-                    if *p==b'!'{p=body_white(p.add(1));}
-                    p=p.add(parser::reovim_eval_fname_script(p) as usize);
-                    let key=trans_function_name(&mut p,true,0,ptr::null_mut(),ptr::null_mut());crate::allocation::xfree(key.cast());
-                    if *body_white(p)==b'('{
-                        if nesting==49{(crate::value::typval_retired::reovim_value_message)(c"E1058: Function nesting too deep".as_ptr().cast());}
-                        else{nesting+=1;indent+=2;}
+                indent = adjust_body_indent(indent, p_bytes);
+                if body_command(&mut p, c"function", 2) {
+                    if *p == b'!' {
+                        p = body_white(p.add(1));
+                    }
+                    p = p.add(
+                        parser::eval_fname_script_bytes(CStr::from_ptr(p.cast()).to_bytes())
+                            as usize,
+                    );
+                    let key =
+                        trans_function_name(&mut p, true, 0, ptr::null_mut(), ptr::null_mut());
+                    crate::allocation::xfree(key.cast());
+                    if *body_white(p) == b'(' {
+                        if nesting == 49 {
+                            safe_tv::emit_error(c"E1058: Function nesting too deep");
+                        } else {
+                            nesting += 1;
+                            indent += 2;
+                        }
                     }
                 }
-                p=crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(p, ptr::null_mut(), 0);let saved=p;
-                if (body_command(&mut p,c"append",1) || body_command(&mut p,c"change",1) || body_command(&mut p,c"insert",1)) && matches!(*p,0|b' '|b'\t'|b'\n'|b'!'|b'|'){
+                p = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(p, ptr::null_mut(), 0);
+                let saved = p;
+                if (body_command(&mut p, c"append", 1)
+                    || body_command(&mut p, c"change", 1)
+                    || body_command(&mut p, c"insert", 1))
+                    && matches!(*p, 0 | b' ' | b'\t' | b'\n' | b'!' | b'|')
+                {
                     marker = Some(b".".to_vec());
-                }else{p=saved;}
-                let mut arg=body_white(crate::text::reovim_text_skiptowhite(p));
+                } else {
+                    p = saved;
+                }
+                let mut arg = body_white(crate::text::reovim_text_skiptowhite(p));
                 let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
                 let p_cmd_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                if arg_bytes.starts_with(b"<<") && heredoc_language_bytes(p_cmd_bytes){
-                    p=body_white(arg.add(2));
+                if arg_bytes.starts_with(b"<<") && heredoc_language_bytes(p_cmd_bytes) {
+                    p = body_white(arg.add(2));
                     let p_slice = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                    if starts_with_keyword_delim(p_slice, b"trim"){
-                        p=body_white(p.add(4));
+                    if starts_with_keyword_delim(p_slice, b"trim") {
+                        p = body_white(p.add(4));
                         let trim_len = body_white(line).offset_from(line) as usize;
                         trimmed = Some(line_bytes[..trim_len].to_vec());
                     }
@@ -2049,107 +2565,226 @@ function!(get_function_body,reovim_user_get_function_body,(command:*mut ExComman
                         let mlen = crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
                         Some(core::slice::from_raw_parts(p, mlen).to_vec())
                     };
-                    concatenate=false;heredoc=true;
+                    concatenate = false;
+                    heredoc = true;
                 }
-                if !heredoc{
-                    arg=p;
-                    if body_command(&mut arg,c"let",2) || body_command(&mut p,c"const",5){
-                        let mut count=0;let mut semicolon=0;
-                        arg=reovim_skip_var_list(arg,&mut count,&mut semicolon,true).cast_mut();
-                        if !arg.is_null(){arg=body_white(arg);}
-                        if !arg.is_null() && core::ffi::CStr::from_ptr(arg.cast()).to_bytes().starts_with(b"=<<"){
-                            p=body_white(arg.add(3));let mut has_trim=false;
-                            loop{
+                if !heredoc {
+                    arg = p;
+                    if body_command(&mut arg, c"let", 2) || body_command(&mut p, c"const", 5) {
+                        let mut count = 0;
+                        let mut semicolon = 0;
+                        arg =
+                            reovim_skip_var_list(arg, &mut count, &mut semicolon, true).cast_mut();
+                        if !arg.is_null() {
+                            arg = body_white(arg);
+                        }
+                        if !arg.is_null()
+                            && core::ffi::CStr::from_ptr(arg.cast())
+                                .to_bytes()
+                                .starts_with(b"=<<")
+                        {
+                            p = body_white(arg.add(3));
+                            let mut has_trim = false;
+                            loop {
                                 let p_slice = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                                if starts_with_keyword_delim(p_slice, b"trim"){p=body_white(p.add(4));has_trim=true;continue;}
-                                if starts_with_keyword_delim(p_slice, b"eval"){p=body_white(p.add(4));continue;}
+                                if starts_with_keyword_delim(p_slice, b"trim") {
+                                    p = body_white(p.add(4));
+                                    has_trim = true;
+                                    continue;
+                                }
+                                if starts_with_keyword_delim(p_slice, b"eval") {
+                                    p = body_white(p.add(4));
+                                    continue;
+                                }
                                 break;
                             }
-                            if has_trim{
+                            if has_trim {
                                 let trim_len = body_white(line).offset_from(line) as usize;
                                 trimmed = Some(line_bytes[..trim_len].to_vec());
                             }
-                            let mlen = crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
+                            let mlen =
+                                crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
                             marker = Some(core::slice::from_raw_parts(p, mlen).to_vec());
-                            concatenate=false;heredoc=true;
+                            concatenate = false;
+                            heredoc = true;
                         }
                     }
                 }
             }
-            garray::reovim_ga_grow(lines,1+offset);
-            let copy=duplicate(line,line_bytes.len());let data=(*lines).data.cast::<*mut u8>();*data.add((*lines).len as usize)=copy;(*lines).len+=1;
-            for _ in 0..offset{*data.add((*lines).len as usize)=ptr::null_mut();(*lines).len+=1;}
-            if !input.is_null() && *input==0{input=ptr::null_mut();}
+            garray::reovim_ga_grow(lines, 1 + offset);
+            let copy = duplicate(line, line_bytes.len());
+            let data = (*lines).data.cast::<*mut u8>();
+            *data.add((*lines).len as usize) = copy;
+            (*lines).len += 1;
+            for _ in 0..offset {
+                *data.add((*lines).len as usize) = ptr::null_mut();
+                (*lines).len += 1;
+            }
+            if !input.is_null() && *input == 0 {
+                input = ptr::null_mut();
+            }
         }
-        *fn_host::wait_return()|=wait;result
+        *fn_host::wait_return() |= wait;
+        result
     }
-});
+}
 
-function!(list_func_head,reovim_user_list_func_head,(fp:*mut Function,indent:bool,force:bool)->i32,{
+unsafe fn list_func_head(fp: *mut Function, indent: bool, force: bool) -> i32 {
     // SAFETY: `fp` is a valid `Function*` whose `args`/`defaults` arrays hold C strings.
     unsafe {
-        let changed=(*fn_host::table()).changed;crate::message::reovim_msg_start();if function_list_modified(changed)!=0{return 0;}
-        if indent{crate::message::reovim_msg_puts(c"   ".as_ptr().cast());}
-        crate::message::reovim_msg_puts(if force{c"function! ".as_ptr().cast()}else{c"function ".as_ptr().cast()});
-        crate::message::reovim_msg_puts(printable_func_name(fp));crate::message::reovim_msg_putchar(i32::from(b'('));
+        let changed = (*fn_host::table()).changed;
+        crate::message::reovim_msg_start();
+        if function_list_modified(changed) != 0 {
+            return 0;
+        }
+        if indent {
+            crate::message::reovim_msg_puts(c"   ".as_ptr().cast());
+        }
+        crate::message::reovim_msg_puts(if force {
+            c"function! ".as_ptr().cast()
+        } else {
+            c"function ".as_ptr().cast()
+        });
+        crate::message::reovim_msg_puts(printable_func_name(fp));
+        crate::message::reovim_msg_putchar(i32::from(b'('));
         let args = ga_ptrs::<u8>(&(*fp).args);
         let defaults = ga_ptrs::<u8>(&(*fp).defaults);
         let first_default = args.len().saturating_sub(defaults.len());
         for (index, &arg_name) in args.iter().enumerate() {
-            if index != 0 { crate::message::reovim_msg_puts(c", ".as_ptr().cast()); }
+            if index != 0 {
+                crate::message::reovim_msg_puts(c", ".as_ptr().cast());
+            }
             crate::message::reovim_msg_puts(arg_name);
             if index >= first_default {
                 crate::message::reovim_msg_puts(c" = ".as_ptr().cast());
                 crate::message::reovim_msg_puts(defaults[index - first_default]);
             }
         }
-        if (*fp).varargs!=0{if !args.is_empty(){crate::message::reovim_msg_puts(c", ".as_ptr().cast());}crate::message::reovim_msg_puts(c"...".as_ptr().cast());}
+        if (*fp).varargs != 0 {
+            if !args.is_empty() {
+                crate::message::reovim_msg_puts(c", ".as_ptr().cast());
+            }
+            crate::message::reovim_msg_puts(c"...".as_ptr().cast());
+        }
         crate::message::reovim_msg_putchar(i32::from(b')'));
-        for (flag,word) in [(FC_ABORT,c" abort"),(FC_RANGE,c" range"),(FC_DICT,c" dict"),(FC_CLOSURE,c" closure")]{if (*fp).flags&flag!=0{crate::message::reovim_msg_puts(word.as_ptr().cast());}}
-        crate::message::reovim_msg_clr_eos();if *fn_host::verbose()>0{retired::last_set_msg(ptr::read(ptr::addr_of!((*fp).script)));}1
+        for (flag, word) in [
+            (FC_ABORT, c" abort"),
+            (FC_RANGE, c" range"),
+            (FC_DICT, c" dict"),
+            (FC_CLOSURE, c" closure"),
+        ] {
+            if (*fp).flags & flag != 0 {
+                crate::message::reovim_msg_puts(word.as_ptr().cast());
+            }
+        }
+        crate::message::reovim_msg_clr_eos();
+        if *fn_host::verbose() > 0 {
+            retired::last_set_msg(ptr::read(ptr::addr_of!((*fp).script)));
+        }
+        1
     }
-});
-function!(list_functions,reovim_user_list_functions,(regexp:*mut RegMatch)->(),{
+}
+unsafe fn list_functions(regexp: *mut RegMatch) {
     // SAFETY: `regexp` is null or a valid `RegMatch*`; walks the function hash table.
     unsafe {
-        let changed=(*fn_host::table()).changed;let mut todo=(*fn_host::table()).used;let mut item=(*fn_host::table()).array;crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        while todo>0 && !*crate::value::host::got_int(){
-            if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
-                let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();todo-=1;
-                let show=if regexp.is_null(){!crate::message::reovim_message_filtered(name(fp)) && !func_name_refcount(name(fp))}else{!(*name(fp)).is_ascii_digit() && crate::regex::boundaries::reovim_regex_exec(regexp.cast(), name(fp), 0)};
-                if show && (list_func_head(fp,false,false)==0 || function_list_modified(changed)!=0){return;}
+        let changed = (*fn_host::table()).changed;
+        let mut todo = (*fn_host::table()).used;
+        let mut item = (*fn_host::table()).array;
+        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        while todo > 0 && !*crate::value::host::got_int() {
+            if !(*item).key.is_null() && (*item).key != crate::hashtab::removed() {
+                let fp = (*item)
+                    .key
+                    .byte_sub(offset_of!(Function, name))
+                    .cast_mut()
+                    .cast::<Function>();
+                todo -= 1;
+                let key_bytes = CStr::from_ptr(name(fp).cast()).to_bytes();
+                let show = if regexp.is_null() {
+                    !crate::message::reovim_message_filtered(name(fp))
+                        && !is_refcounted_func_name_bytes(key_bytes)
+                } else {
+                    !(*name(fp)).is_ascii_digit()
+                        && crate::regex::boundaries::reovim_regex_exec(regexp.cast(), name(fp), 0)
+                };
+                if show
+                    && (list_func_head(fp, false, false) == 0
+                        || function_list_modified(changed) != 0)
+                {
+                    return;
+                }
             }
-            item=item.add(1);
+            item = item.add(1);
         }
     }
-});
-function!(list_one_function,reovim_user_list_one_function,(command:*mut ExCommand,key:*mut u8,cursor:*mut u8)->*mut Function,{
+}
+unsafe fn list_one_function(
+    command: *mut ExCommand,
+    key: *mut u8,
+    cursor: *mut u8,
+) -> *mut Function {
     // SAFETY: `command`, `key`, and `cursor` satisfy the `:function` listing ABI contract.
     unsafe {
-        if !super::eval_host::ends_command(i32::from(*body_white(cursor))){(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);return ptr::null_mut();}
-        (*command).next=super::eval_host::next_command(cursor);if !(*command).next.is_null(){*cursor=0;}
-        if (*command).skip!=0 || *crate::value::host::got_int(){return ptr::null_mut();}
-        let fp=find_func(key);if fp.is_null(){emsg_funcname(c"E123: Undefined function: %s".as_ptr().cast(),key);return ptr::null_mut();}
-        let changed=(*fn_host::table()).changed;crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        if list_func_head(fp,(*command).force==0,(*command).force!=0)==0{return fp;}
+        if !super::eval_host::ends_command(i32::from(*body_white(cursor))) {
+            safe_tv::emit_string_error(
+                c"E488: Trailing characters: %s",
+                CStr::from_ptr(cursor.cast()),
+            );
+            return ptr::null_mut();
+        }
+        (*command).next = super::eval_host::next_command(cursor);
+        if !(*command).next.is_null() {
+            *cursor = 0;
+        }
+        if (*command).skip != 0 || *crate::value::host::got_int() {
+            return ptr::null_mut();
+        }
+        let fp = find_func(key);
+        if fp.is_null() {
+            emit_funcname_error(c"E123: Undefined function: %s", CStr::from_ptr(key.cast()));
+            return ptr::null_mut();
+        }
+        let changed = (*fn_host::table()).changed;
+        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        if list_func_head(fp, (*command).force == 0, (*command).force != 0) == 0 {
+            return fp;
+        }
         for (idx, &line_ptr) in ga_ptrs::<u8>(&(*fp).lines).iter().enumerate() {
-            if *crate::value::host::got_int() { break; }
+            if *crate::value::host::got_int() {
+                break;
+            }
             if !line_ptr.is_null() {
                 let index = idx as i32;
                 crate::message::reovim_msg_putchar(i32::from(b'\n'));
-                if (*command).force==0 {
-                    crate::message::reovim_msg_outnum(index+1);
-                    if index<9{crate::message::reovim_msg_putchar(i32::from(b' '));}
-                    if index<99{crate::message::reovim_msg_putchar(i32::from(b' '));}
-                    if function_list_modified(changed)!=0{break;}
+                if (*command).force == 0 {
+                    crate::message::reovim_msg_outnum(index + 1);
+                    if index < 9 {
+                        crate::message::reovim_msg_putchar(i32::from(b' '));
+                    }
+                    if index < 99 {
+                        crate::message::reovim_msg_putchar(i32::from(b' '));
+                    }
+                    if function_list_modified(changed) != 0 {
+                        break;
+                    }
                 }
-                crate::message::reovim_msg_prt_line(line_ptr, false);crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                crate::message::reovim_msg_prt_line(line_ptr, false);
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             }
         }
-        if !*crate::value::host::got_int(){crate::message::reovim_msg_putchar(i32::from(b'\n'));if function_list_modified(changed)==0{crate::message::reovim_msg_puts(if (*command).force!=0{c"endfunction".as_ptr().cast()}else{c"   endfunction".as_ptr().cast()});}}
+        if !*crate::value::host::got_int() {
+            crate::message::reovim_msg_putchar(i32::from(b'\n'));
+            if function_list_modified(changed) == 0 {
+                crate::message::reovim_msg_puts(if (*command).force != 0 {
+                    c"endfunction".as_ptr().cast()
+                } else {
+                    c"   endfunction".as_ptr().cast()
+                });
+            }
+        }
         fp
     }
-});
+}
 /// Pure Safe Rust formatter turning `s:name` or `<SID>name` into `<SNR>{id}_name`.
 fn format_scriptlocal_funcname_bytes(key: &[u8], script_id: u32) -> Option<Vec<u8>> {
     let suffix = key
@@ -2178,10 +2813,7 @@ function!(get_scriptlocal_funcname,reovim_user_get_scriptlocal_funcname,(key:*mu
             return ptr::null_mut();
         }
         let formatted = format_scriptlocal_funcname_bytes(key_bytes, id as u32).unwrap();
-        let result = crate::allocation::xmalloc(formatted.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(formatted.as_ptr(), result, formatted.len());
-        *result.add(formatted.len()) = 0;
-        result
+        OwnedXString::from_bytes(&formatted).into_raw()
     }
 });
 
@@ -2212,10 +2844,7 @@ function!(get_lambda_tv,reovim_user_get_lambda_tv,(cursor:*mut *mut u8,result:*m
                 garray::reovim_ga_init(lines.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
                 let len=end.offset_from(start) as usize;
                 let expr_slice = core::slice::from_raw_parts(start, len);
-                let line = crate::allocation::xmalloc(len + 8).cast::<u8>();
-                ptr::copy_nonoverlapping(b"return ".as_ptr(), line, 7);
-                ptr::copy_nonoverlapping(expr_slice.as_ptr(), line.add(7), len);
-                *line.add(7 + len) = 0;
+                let line = OwnedXString::from_parts(b"return ", expr_slice).into_raw();
                 ga_push_ptr(&mut *lines.as_mut_ptr(), line);
                 let mut flags = if expr_slice.windows(2).any(|v| v == b"a:") { 0 } else { FC_NOARGS };
                 (*fp).refs=1;crate::hashtab::reovim_hash_add(fn_host::table(),name(fp));
@@ -2248,30 +2877,49 @@ function!(save_function_name,reovim_user_save_function_name,(cursor:*mut *mut u8
         *cursor=p;saved
     }
 });
-function!(list_functions_matching_pat,reovim_user_list_functions_matching_pat,(command:*mut ExCommand)->*mut u8,{
+unsafe fn list_functions_matching_pat(command: *mut ExCommand) -> *mut u8 {
     // SAFETY: `command` is a valid `ExCommand*` whose `arg` starts with `/`.
     unsafe {
-        let mut cursor=crate::regex::boundaries::reovim_regex_skip((*command).arg.add(1), i32::from(b'/'), 1);
-        if (*command).skip==0 {
-            let saved=*cursor;*cursor=0;
-            let program = crate::regex::reovim_vim_regcomp((*command).arg.add(1), 1).cast::<core::ffi::c_void>();
-            *cursor=saved;
-            if !program.is_null(){
-                let mut regexp = RegMatch::new(program, *super::eval_host::ignorecase() != 0);
+        let mut cursor =
+            crate::regex::boundaries::reovim_regex_skip((*command).arg.add(1), i32::from(b'/'), 1);
+        if (*command).skip == 0 {
+            let saved = *cursor;
+            *cursor = 0;
+            let program = crate::regex::reovim_vim_regcomp((*command).arg.add(1), 1)
+                .cast::<core::ffi::c_void>();
+            *cursor = saved;
+            if !program.is_null() {
+                let mut regexp = RegMatch::new(program, host_ignorecase());
                 list_functions(&mut regexp);
                 crate::regex::boundaries::reovim_regex_free_program(program.cast());
             }
         }
-        if *cursor==b'/'{cursor=cursor.add(1);}cursor
+        if *cursor == b'/' {
+            cursor = cursor.add(1);
+        }
+        cursor
     }
-});
-function!(add_nr_var,reovim_user_add_nr_var,(dict:*mut Dict,item:*mut DictItem,key:*mut u8,number:i64)->(),{
+}
+/// # Safety
+/// `fc` and `dict` must be live on the main editor thread.
+unsafe fn insert_nr_arg(
+    fc: &mut Call,
+    fixed: &mut usize,
+    dict: *mut Dict,
+    key: &[u8],
+    number: i64,
+) {
+    // SAFETY: Caller guarantees `fc` and `dict` are valid on the main editor thread.
     unsafe {
-        let target=ptr::addr_of_mut!((*item).key).cast::<u8>();ptr::copy(key,target,garray::string_len(key)+1);(*item).flags=5;
-        crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*dict).table),target);
-        (*item).value.kind=NUMBER;(*item).value.lock=2;(*item).value.data.number=number;
+        let item = argument_slot(fc, fixed, key);
+        crate::hashtab::reovim_hash_add(
+            ptr::addr_of_mut!((*dict).table),
+            ptr::addr_of_mut!((*item).key).cast(),
+        );
+        (*item).value = number_value(number);
+        (*item).value.lock = 2;
     }
-});
+}
 
 #[repr(C)]
 pub struct BufferBlock {
@@ -2381,9 +3029,8 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             (*item).value.kind=DICT;(*item).value.lock=0;(*item).value.data.dict=selfdict;(*selfdict).refs+=1;
         }
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).args),ptr::addr_of_mut!((*fc).arg_scope).cast(),1);
-        if (*fp).flags & FC_NOARGS == 0{
-            let item=ptr::addr_of_mut!((*fc).fixed).cast::<FixedItem<21>>().add(fixed).cast::<DictItem>();fixed+=1;
-            add_nr_var(ptr::addr_of_mut!((*fc).args),item,c"0".as_ptr().cast_mut().cast(),i64::from((count-(*fp).args.len).max(0)));
+        if (*fp).flags & FC_NOARGS == 0 {
+            insert_nr_arg(&mut *fc, &mut fixed, ptr::addr_of_mut!((*fc).args), b"0", i64::from((count - (*fp).args.len).max(0)));
         }
         (*fc).args.lock=2;
         if (*fp).flags & FC_NOARGS == 0{
@@ -2392,10 +3039,9 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             (*item).value.kind=LIST;(*item).value.lock=2;(*item).value.data.list=ptr::addr_of_mut!((*fc).varargs);
         }
         crate::value::reovim_tv_list_init_static(ptr::addr_of_mut!((*fc).varargs));(*fc).varargs.lock=2;
-        if (*fp).flags & FC_NOARGS == 0{
-            for (key,value) in [(c"firstline",firstline),(c"lastline",lastline)]{
-                let item=ptr::addr_of_mut!((*fc).fixed).cast::<FixedItem<21>>().add(fixed).cast::<DictItem>();fixed+=1;
-                add_nr_var(ptr::addr_of_mut!((*fc).args),item,key.as_ptr().cast_mut().cast(),i64::from(value));
+        if (*fp).flags & FC_NOARGS == 0 {
+            for (key, value) in [(b"firstline".as_slice(), firstline), (b"lastline".as_slice(), lastline)] {
+                insert_nr_arg(&mut *fc, &mut fixed, ptr::addr_of_mut!((*fc).args), key, i64::from(value));
             }
         }
         let mut defaults=[ptr::null_mut::<Value>();20];let mut defaults_len=0;let mut failed_default=false;let mut index=0;
@@ -2403,25 +3049,23 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let fp_defaults = ga_ptrs::<u8>(&(*fp).defaults);
         while index<count || index<(*fp).args.len{
             let argument=index-(*fp).args.len;let mut default = number_value(-1);let mut is_default=false;let local;
-            let key;let len;let mut number_buf = [0u8; 24];
-            if argument<0{
-                key = fp_args[index as usize];local=lambda;
+            let formatted;
+            let key_slice: &[u8] = if argument<0{
+                let key = fp_args[index as usize];
+                local=lambda;
                 is_default=argument+(*fp).defaults.len>=0 && index>=count;
                 if is_default{
                     let mut expression = fp_defaults[(argument + (*fp).defaults.len) as usize];let mut context=EvalArg::parsing();context.flags=1;
                     if reovim_eval1(&mut expression,&mut default,&mut context)==0{failed_default=true;break;}
                 }
-                len=garray::string_len(key);
+                CStr::from_ptr(key.cast()).to_bytes()
             }else{
-                if (*fp).flags & FC_NOARGS != 0{break;}local=false;
-                let formatted = format!("{}", (argument + 1) as u32);
-                let bytes = formatted.as_bytes();
-                len = bytes.len();
-                number_buf[..len].copy_from_slice(bytes);
-                number_buf[len] = 0;
-                key = number_buf.as_mut_ptr();
-            }
-            let item=argument_slot(&mut *fc,&mut fixed,core::slice::from_raw_parts(key, len));let tv=ptr::addr_of_mut!((*item).value);
+                if (*fp).flags & FC_NOARGS != 0{break;}
+                local=false;
+                formatted = format!("{}", (argument + 1) as u32);
+                formatted.as_bytes()
+            };
+            let item=argument_slot(&mut *fc,&mut fixed,key_slice);let tv=ptr::addr_of_mut!((*item).value);
             ptr::copy_nonoverlapping(if is_default{&default}else{args.add(index as usize)},tv,1);(*tv).lock=2;
             if is_default{defaults[defaults_len]=tv;defaults_len+=1;}
             if local{crate::value::reovim_tv_copy(tv,tv);crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).locals.table),ptr::addr_of_mut!((*item).key).cast());}
@@ -2449,9 +3093,12 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let saved_error=*fn_host::did_emsg();*fn_host::did_emsg().cast_mut()=0;
         if failed_default && ((*fp).flags & FC_ABORT != 0 || *r.try_level>0){*fn_host::did_emsg().cast_mut()=1;}
         else if lambda{let mut expression=(*(*fp).lines.data.cast::<*mut u8>()).add(7);reovim_base::editor_globals::add_ex_nesting_level(1);let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);reovim_base::editor_globals::add_ex_nesting_level(-1);}
-        else if !vm::try_run(fc,fp,args){crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(ptr::null_mut(), Some(reovim_user_get_func_line), fc.cast(), retired::DOCMD_FUNC_FLAGS);}
-        handle_defer_one(*fn_host::current());*r.redraw_disabled-=1;
-        if (*fn_host::did_emsg()!=0 && (*fp).flags & FC_ABORT != 0) || (*result).kind==UNKNOWN{crate::value::typval_retired::entry_tv_clear(result);*result = number_value(-1);}
+        else if !vm::try_run(&mut *fc, &*fp, if count <= 0 || args.is_null() { &[] } else { core::slice::from_raw_parts(args, count as usize) }){crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(ptr::null_mut(), Some(reovim_user_get_func_line), fc.cast(), retired::DOCMD_FUNC_FLAGS);}
+        if let Some(cur) = (*fn_host::current()).as_mut() {
+            handle_defer_one(cur);
+        }
+        *r.redraw_disabled-=1;
+        if (*fn_host::did_emsg()!=0 && (*fp).flags & FC_ABORT != 0) || (*result).kind==UNKNOWN{TypvalMut::from_mut(&mut *result).clear();*result = number_value(-1);}
         if profile_call{
             let elapsed=retired::profile_sub_wait(wait_start,retired::profile_end(call_start));(*fp).time_total=(*fp).time_total.wrapping_add(elapsed);
             if elapsed>(*fp).time_children{(*fp).time_self=(*fp).time_self.wrapping_add(elapsed).wrapping_sub((*fp).time_children);}
@@ -2478,6 +3125,21 @@ fn find_byte_offset(bytes: &[u8], byte: u8) -> Option<usize> {
     bytes.iter().position(|&b| b == byte)
 }
 
+fn is_valid_funcname_suffix(arg_bytes: &[u8]) -> bool {
+    let base_off = if arg_bytes.first() == Some(&128) {
+        find_byte_offset(arg_bytes, b'_').map_or(3, |off| off + 1)
+    } else {
+        0
+    };
+    let base = &arg_bytes[base_off..];
+    base.first().is_some_and(|&b| {
+        crate::value::expression::is_name_start_char(i32::from(b as i8))
+            && base[1..]
+                .iter()
+                .all(|&c| crate::value::expression::is_name_char(i32::from(c as i8)))
+    })
+}
+
 function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
@@ -2489,7 +3151,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
         let paren = find_byte_offset(core::ffi::CStr::from_ptr(cursor.cast()).to_bytes(), b'(').is_some();
         if key.is_null() && (dictionary.dict.is_null() || !paren) && (*command).skip==0 {
             if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){
-                if !dictionary.new_key.is_null(){(crate::value::typval_retired::reovim_value_string_error)(c"E716: Key not present in Dictionary: \"%s\"".as_ptr().cast(),dictionary.new_key);}
+                if !dictionary.new_key.is_null(){safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", CStr::from_ptr(dictionary.new_key.cast()));}
                 return;
             }
             (*command).skip=1;
@@ -2503,7 +3165,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             if !paren{list_one_function(command,key.as_mut_ptr(),cursor);break 'define;}
             cursor=body_white(cursor);
             if *cursor!=b'('{
-                if (*command).skip==0{(crate::value::typval_retired::reovim_value_string_error)(c"E124: Missing '(': %s".as_ptr().cast(),(*command).arg);break 'define;}
+                if (*command).skip==0{safe_tv::emit_string_error(c"E124: Missing '(': %s", CStr::from_ptr((*command).arg.cast()));break 'define;}
                 if let Some(off) = find_byte_offset(core::ffi::CStr::from_ptr(cursor.cast()).to_bytes(), b'(') {
                     cursor = cursor.add(off);
                 }
@@ -2515,18 +3177,13 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                 let arg=if !key.is_null(){key.as_ptr()}else{dictionary.new_key};
                 if !arg.is_null() && (dictionary.item.is_null() || !matches!((*dictionary.item).value.kind,FUNC|PARTIAL))
                     && arg != dictionary.new_key{
-                        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-                        let base_off = if arg_bytes.first() == Some(&128) {
-                            find_byte_offset(arg_bytes, b'_').map_or(3, |off| off + 1)
-                        } else {
-                            0
-                        };
-                        let base = arg.add(base_off);
-                        let mut index=0;
-                        while *base.add(index)!=0 && if index==0{crate::value::expression::reovim_eval_isnamec1(i32::from(*base.add(index) as i8))}else{crate::value::expression::reovim_eval_isnamec(i32::from(*base.add(index) as i8))}{index+=1;}
-                        if *base.add(index)!=0{emsg_funcname(super::eval_host::invarg(),arg);break 'define;}
+                        let arg_cstr = CStr::from_ptr(arg.cast());
+                        if !is_valid_funcname_suffix(arg_cstr.to_bytes()) {
+                            emit_funcname_error(c"E475: Invalid argument: %s", arg_cstr);
+                            break 'define;
+                        }
                     }
-                if !dictionary.dict.is_null() && (*dictionary.dict).scope==2{(crate::value::typval_retired::reovim_value_message)(c"E862: Cannot use g: here".as_ptr().cast());break 'define;}
+                if !dictionary.dict.is_null() && (*dictionary.dict).scope==2{safe_tv::emit_error(c"E862: Cannot use g: here");break 'define;}
             }
             let mut varargs=0;
             if get_function_args(&mut cursor,b')',args.as_mut_ptr(),&mut varargs,defaults.as_mut_ptr(),(*command).skip!=0)==0{break 'define;}
@@ -2538,24 +3195,18 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             );
             cursor = cursor.add(consumed);
             if closure_err {
-                emsg_funcname(
-                    c"E932: Closure function should not be at top level: %s"
-                        .as_ptr()
-                        .cast(),
-                    if key.is_null() {
-                        c"".as_ptr().cast()
-                    } else {
-                        key.as_ptr()
-                    },
+                emit_funcname_error(
+                    c"E932: Closure function should not be at top level: %s",
+                    if key.is_null() { c"" } else { CStr::from_ptr(key.as_ptr().cast()) },
                 );
                 break 'define;
             }
             let input=if *cursor==b'\n'{cursor.add(1)}else{ptr::null_mut()};
-            if input.is_null() && !matches!(*cursor,0|b'"') && (*command).skip==0 && *fn_host::did_emsg()==0{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);}
+            if input.is_null() && !matches!(*cursor,0|b'"') && (*command).skip==0 && *fn_host::did_emsg()==0{safe_tv::emit_string_error(c"E488: Trailing characters: %s", CStr::from_ptr(cursor.cast()));}
             if *fn_host::key_typed(){
                 if (*command).skip==0 && (*command).force==0{
-                    if !dictionary.dict.is_null() && dictionary.new_key.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E717: Dictionary entry already exists".as_ptr().cast());}
-                    else if !key.is_null() && !find_func(key.as_ptr()).is_null(){emsg_funcname(c"E122: Function %s already exists, add ! to replace it".as_ptr().cast(),key.as_ptr());}
+                    if !dictionary.dict.is_null() && dictionary.new_key.is_null(){safe_tv::emit_error(c"E717: Dictionary entry already exists");}
+                    else if !key.is_null() && !find_func(key.as_ptr()).is_null(){emit_funcname_error(c"E122: Function %s already exists, add ! to replace it", CStr::from_ptr(key.as_ptr().cast()));}
                 }
                 if (*command).skip==0 && *fn_host::did_emsg()!=0{break 'define;}
                 if !retired::reovim_userfunc_command_ui(){crate::message::reovim_msg_putchar(i32::from(b'\n'));}*def_host::command_row()= *def_host::message_row();
@@ -2565,18 +3216,19 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             let mut name_len=0;
             if dictionary.dict.is_null(){
                 let mut table=ptr::null_mut();let value=reovim_find_var(key.as_ptr(),garray::string_len(key.as_ptr()),&mut table,0);
-                if !value.is_null() && (*value).value.kind==FUNC{emsg_funcname(c"E707: Function name conflicts with variable: %s".as_ptr().cast(),key.as_ptr());break 'define;}
+                if !value.is_null() && (*value).value.kind==FUNC{emit_funcname_error(c"E707: Function name conflicts with variable: %s", CStr::from_ptr(key.as_ptr().cast()));break 'define;}
                 fp=find_func(key.as_ptr());
                 if !fp.is_null(){
-                    if (*command).force==0 && ((*fp).script.id!=(*fn_host::script_context()).id || (*fp).script.sequence==(*fn_host::script_context()).sequence){emsg_funcname(c"E122: Function %s already exists, add ! to replace it".as_ptr().cast(),key.as_ptr());break 'define;}
-                    if (*fp).calls>0{emsg_funcname(c"E127: Cannot redefine function %s: It is in use".as_ptr().cast(),key.as_ptr());break 'define;}
+                    let key_cstr = CStr::from_ptr(key.as_ptr().cast());
+                    if (*command).force==0 && ((*fp).script.id!=(*fn_host::script_context()).id || (*fp).script.sequence==(*fn_host::script_context()).sequence){emit_funcname_error(c"E122: Function %s already exists, add ! to replace it", key_cstr);break 'define;}
+                    if (*fp).calls>0{emit_funcname_error(c"E127: Cannot redefine function %s: It is in use", key_cstr);break 'define;}
                     if (*fp).refs>1{(*fp).refs-=1;(*fp).flags |= FC_REMOVED;fp=ptr::null_mut();overwrite=true;}
                     else{
-                        let expanded=(*fp).expanded_name;key.clear();(*fp).expanded_name=ptr::null_mut();func_clear_items(fp);(*fp).expanded_name=expanded;(*fp).profiling=0;(*fp).profile_initialized=0;
+                        let expanded=(*fp).expanded_name;key.clear();(*fp).expanded_name=ptr::null_mut();func_clear_items(&mut *fp);(*fp).expanded_name=expanded;(*fp).profiling=0;(*fp).profile_initialized=0;
                     }
                 }
             }else{
-                if dictionary.new_key.is_null() && (*command).force==0{(crate::value::typval_retired::reovim_value_message)(c"E717: Dictionary entry already exists".as_ptr().cast());break 'define;}
+                if dictionary.new_key.is_null() && (*command).force==0{safe_tv::emit_error(c"E717: Dictionary entry already exists");break 'define;}
                 let lock=if dictionary.item.is_null(){(*dictionary.dict).lock}else{(*dictionary.item).value.lock};
                 if (crate::value::typval_retired::reovim_value_lock)(lock,(*command).arg,crate::value::TV_CSTRING){break 'define;}
                 *def_host::number()=(*def_host::number()).wrapping_add(1);
@@ -2597,7 +3249,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                             if source_len>suffix_len && crate::paths::retired::entry_path_fnamecmp(suffix,source.add(source_len-suffix_len))==0{matches=true;}
                         }
                     }
-                    if !matches{(crate::value::typval_retired::reovim_value_string_error)(c"E746: Function name does not match script file name: %s".as_ptr().cast(),key.as_ptr());break 'define;}
+                    if !matches{safe_tv::emit_string_error(c"E746: Function name does not match script file name: %s", CStr::from_ptr(key.as_ptr().cast()));break 'define;}
                 }
                 if name_len==0{name_len=garray::string_len(key.as_ptr());}fp=alloc_ufunc(key.as_ptr(),name_len);
                 if !dictionary.dict.is_null(){
@@ -2609,7 +3261,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                             crate::allocation::xfree(fp.cast());
                             break 'define;
                         }
-                    }else{crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*dictionary.item).value));}
+                    }else{TypvalMut::from_mut(&mut (*dictionary.item).value).clear();}
                     (*dictionary.item).value.kind=FUNC;(*dictionary.item).value.data.string=duplicate(key.as_ptr(),name_len);flags |= FC_DICT;
                 }
                 if overwrite{let item=find_item(core::ffi::CStr::from_ptr(key.as_ptr().cast()));(*item).key=name(fp);}
@@ -2669,10 +3321,6 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(context:*mut core::
 function!(list_func_vars,reovim_user_list_func_vars,(first:*mut i32)->(),{
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {if !(*fn_host::current()).is_null() && (**fn_host::current()).locals.refs>0{vars::reovim_vars_list_table(ptr::addr_of_mut!((**fn_host::current()).locals.table), c"l:".as_ptr().cast(), 0, first);}}
-});
-function!(eval_fname_sid,reovim_user_eval_fname_sid,(key:*const u8)->bool,{
-    // SAFETY: `key` is a valid NUL-terminated C string.
-    is_script_sid_bytes(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() })
 });
 
 pub mod direct {
@@ -2880,5 +3528,28 @@ mod heredoc_tests {
                 assert_eq!(err.as_code(), code);
             }
         }
+    }
+
+    #[test]
+    fn body_indent_heredoc_marker_and_funcname_work() {
+        assert_eq!(super::adjust_body_indent(2, b"endif"), 2);
+        assert_eq!(super::adjust_body_indent(4, b"endif"), 2);
+        assert_eq!(super::adjust_body_indent(2, b"if a > 0"), 4);
+        assert_eq!(super::adjust_body_indent(2, b"let x = 1"), 2);
+
+        assert!(super::matches_heredoc_marker(b"EOF", b"EOF", None, true));
+        assert!(!super::matches_heredoc_marker(b"  EOF", b"EOF", None, true));
+        assert!(super::matches_heredoc_marker(
+            b"  EOF",
+            b"EOF",
+            Some(b"  "),
+            true
+        ));
+        assert!(super::matches_heredoc_marker(b"", b"", Some(b"  "), true));
+
+        assert!(super::is_valid_funcname_suffix(b"Foo_1"));
+        assert!(super::is_valid_funcname_suffix(b"\x80\xfdR12_bar#baz"));
+        assert!(!super::is_valid_funcname_suffix(b"1Bad"));
+        assert!(!super::is_valid_funcname_suffix(b""));
     }
 }

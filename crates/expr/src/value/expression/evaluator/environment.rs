@@ -3,8 +3,9 @@
 use self::environment_funcs_retired::*;
 use super::*;
 use crate::allocation::xmemdupz;
+use crate::value::expression::safe_tv;
 use core::ffi::CStr;
-use reovim_features::safe_facade::tv_string_or_empty as string;
+use reovim_features::safe_facade::{ListRef, TypvalRef};
 
 const MICROSOFT: bool = cfg!(windows);
 const SEPARATOR: i8 = if cfg!(windows) {
@@ -48,80 +49,102 @@ pub fn split_env_entry_bytes(entry: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&entry[..eq], &entry[eq + 1..]))
 }
 
+fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        s.as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().into_owned().into_bytes()
+    }
+}
+
 pub(crate) fn reovim_f_environ(ret: &mut Value) {
-    // SAFETY: `ret` is a valid writable `Value`; `os_copy_fullenv` populates `size` NUL-terminated entries.
+    let entries: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
+        .map(|(k, v)| (os_str_bytes(&k), os_str_bytes(&v)))
+        .collect();
+    let mut key_buf = Vec::new();
+    let mut val_buf = Vec::new();
+    // SAFETY: `ret` is a valid writable `Value`; `reovim_tv_dict_alloc_ret` initializes `ret.data.dict`.
     unsafe {
         crate::value::reovim_tv_dict_alloc_ret(ret);
-        let size = funcs_retired::native::os_get_fullenv_size();
-        let env = crate::allocation::xmalloc(core::mem::size_of::<*mut u8>() * (size + 1))
-            .cast::<*mut u8>();
-        *env.add(size) = ptr::null_mut();
-        funcs_retired::native::os_copy_fullenv(env, size);
-        let mut key_buf = Vec::new();
-        for i in (0..size).rev() {
-            let text = *env.add(i);
-            let entry = CStr::from_ptr(text.cast()).to_bytes();
-            let Some((key_bytes, _val_bytes)) = split_env_entry_bytes(entry) else {
+        for (key_bytes, val_bytes) in entries.into_iter().rev() {
+            if key_bytes.is_empty() {
                 continue;
-            };
+            }
             let len = key_bytes.len();
-            let value = text.add(len + 1);
+            key_buf.clear();
+            key_buf.extend_from_slice(&key_bytes);
+            key_buf.push(0);
+            val_buf.clear();
+            val_buf.extend_from_slice(&val_bytes);
+            val_buf.push(0);
             if MICROSOFT {
-                let saved = *text.add(len);
-                *text.add(len) = 0;
-                let key = environment_funcs_retired::environment_uppercase(
-                    core::ffi::CStr::from_ptr(text.cast()),
-                );
-                *text.add(len) = saved;
+                let Ok(key_cstr) = CStr::from_bytes_with_nul(&key_buf) else {
+                    continue;
+                };
+                let key = environment_funcs_retired::environment_uppercase(key_cstr);
                 if crate::value::reovim_tv_dict_find(ret.data.dict, key, len as isize).is_null() {
-                    crate::value::reovim_tv_dict_add_str_len(ret.data.dict, key, len, value, -1);
+                    crate::value::reovim_tv_dict_add_str_len(
+                        ret.data.dict,
+                        key,
+                        len,
+                        val_buf.as_ptr(),
+                        -1,
+                    );
                 }
                 crate::allocation::xfree(key.cast());
             } else {
-                key_buf.clear();
-                key_buf.extend_from_slice(key_bytes);
-                key_buf.push(0);
                 let key = key_buf.as_ptr();
                 if crate::value::reovim_tv_dict_find(ret.data.dict, key, len as isize).is_null() {
-                    crate::value::reovim_tv_dict_add_str_len(ret.data.dict, key, len, value, -1);
+                    crate::value::reovim_tv_dict_add_str_len(
+                        ret.data.dict,
+                        key,
+                        len,
+                        val_buf.as_ptr(),
+                        -1,
+                    );
                 }
             }
         }
-        funcs_retired::native::os_free_fullenv(env);
     }
 }
 
 pub(crate) fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let p = crate::value::expression::evaluator::eval_host::getenv(string(
-            &args[0],
-            buf.as_mut_ptr(),
-        ));
-        if p.is_null() {
-            ret.kind = SPECIAL;
-            ret.data.small = 0;
-        } else {
-            ret.data.string = p;
-            ret.kind = STRING;
-        }
+    let mut buf = [0u8; 65];
+    let key = TypvalRef::from_ref(&args[0]).to_cstr_or_empty(&mut buf);
+    // SAFETY: `key` is a valid NUL-terminated C string pointer on the editor main thread.
+    let p = unsafe { crate::value::expression::evaluator::eval_host::getenv(key) };
+    if p.is_null() {
+        ret.kind = SPECIAL;
+        ret.data.small = 0;
+    } else {
+        ret.data.string = p;
+        ret.kind = STRING;
     }
 }
 
 pub(crate) fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
-    // SAFETY: `args` has at least 2 slots for `setenv(name, val)` on the editor main thread.
+    let mut namebuf = [0u8; 65];
+    let mut valuebuf = [0u8; 65];
+    let name = TypvalRef::from_ref(&args[0]).to_cstr_or_empty(&mut namebuf);
+    if crate::value::expression::safe_tv::is_secure() {
+        return;
+    }
+    let unset = args[1].kind == SPECIAL && safe_tv::is_empty(&args[1]);
+    let value = if unset {
+        ptr::null()
+    } else {
+        TypvalRef::from_ref(&args[1]).to_cstr_or_empty(&mut valuebuf)
+    };
+    // SAFETY: `name` and (when `!unset`) `value` are valid NUL-terminated C strings.
     unsafe {
-        let mut namebuf = [0u8; 65];
-        let mut valuebuf = [0u8; 65];
-        let name = string(&args[0], namebuf.as_mut_ptr());
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        if args[1].kind == SPECIAL && args[1].data.small == 0 {
+        if unset {
             funcs_retired::native::vim_unsetenv_ext(name);
         } else {
-            funcs_retired::native::vim_setenv_ext(name, string(&args[1], valuebuf.as_mut_ptr()));
+            funcs_retired::native::vim_setenv_ext(name, value);
         }
     }
 }
@@ -129,10 +152,7 @@ pub(crate) fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
 fn xdg_var_list(kind: i32, ret: &mut Value) {
     // SAFETY: `ret` is a valid writable `Value` on the editor thread.
     unsafe {
-        let list = crate::value::reovim_tv_list_alloc(-2);
-        ret.kind = LIST;
-        ret.data.list = list;
-        (*list).refs += 1;
+        let list = crate::value::reovim_tv_list_alloc_ret(ret, -2);
         let dirs = environment_funcs_retired::reovim_environment_xdg(kind);
         if dirs.is_null() {
             return;
@@ -163,38 +183,35 @@ fn xdg_var_list(kind: i32, ret: &mut Value) {
 pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
     ret.kind = STRING;
     ret.data.string = ptr::null_mut();
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let key = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
-        if key.is_null() {
-            return;
-        }
-        match StdpathTarget::from_bytes(CStr::from_ptr(key.cast()).to_bytes()) {
-            Some(StdpathTarget::Home(kind)) => {
-                ret.data.string = environment_funcs_retired::reovim_environment_home(kind);
-            }
-            Some(StdpathTarget::XdgSingle(kind)) => {
-                ret.data.string = environment_funcs_retired::reovim_environment_xdg(kind);
-            }
-            Some(StdpathTarget::XdgList(kind)) => xdg_var_list(kind, ret),
-            None => (crate::value::typval_retired::reovim_value_string_error)(
-                c"E6100: \"%s\" is not a valid stdpath".as_ptr().cast(),
-                key,
-            ),
+    let mut buf = [0u8; 65];
+    let Some(key) = safe_tv::get_string_buf(&args[0], &mut buf) else {
+        return;
+    };
+    match StdpathTarget::from_bytes(key.to_bytes()) {
+        Some(StdpathTarget::XdgList(kind)) => xdg_var_list(kind, ret),
+        None => safe_tv::emit_string_error(c"E6100: \"%s\" is not a valid stdpath", key),
+        Some(target) => {
+            // SAFETY: `kind` is a valid XDG/home directory index on the editor main thread.
+            ret.data.string = unsafe {
+                match target {
+                    StdpathTarget::Home(kind) => {
+                        environment_funcs_retired::reovim_environment_home(kind)
+                    }
+                    StdpathTarget::XdgSingle(kind) => {
+                        environment_funcs_retired::reovim_environment_xdg(kind)
+                    }
+                    StdpathTarget::XdgList(_) => unreachable!(),
+                }
+            };
         }
     }
 }
 
 pub(crate) fn reovim_f_hostname(ret: &mut Value) {
-    // SAFETY: `buf` is a 256-byte writable stack buffer and `ret` is a valid writable `Value`.
-    unsafe {
-        let mut buf = [0u8; 256];
-        funcs_retired::native::os_get_hostname(buf.as_mut_ptr(), 256);
-        ret.kind = STRING;
-        let len = CStr::from_ptr(buf.as_ptr().cast()).to_bytes().len();
-        ret.data.string = xmemdupz(buf.as_ptr().cast(), len);
-    }
+    let mut buf = [0u8; 256];
+    reovim_base::environment_identity::write_hostname(&mut buf);
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    safe_tv::set_string_bytes(ret, &buf[..len]);
 }
 
 pub(crate) fn reovim_f_getpid(ret: &mut Value) {
@@ -230,23 +247,16 @@ pub fn proftime_to_seconds(time: u64) -> f64 {
 }
 
 fn list_to_proftime(arg: &Value) -> Option<u64> {
-    if arg.kind != LIST {
+    let list_ptr = TypvalRef::from_ref(arg).as_list_ptr()?;
+    // SAFETY: `as_list_ptr` guarantees `list_ptr` is non-null and live for `arg`'s borrow.
+    let list = unsafe { ListRef::from_ptr(list_ptr)? };
+    if list.len() != 2 {
         return None;
     }
-    // SAFETY: `arg.kind == LIST` guarantees `arg.data.list` is null or a valid `List*`.
-    unsafe {
-        let list = arg.data.list;
-        if list.is_null() || (*list).len != 2 {
-            return None;
-        }
-        let mut error = false;
-        let high = crate::value::reovim_tv_list_find_nr(list, 0, &mut error) as i32;
-        let low = crate::value::reovim_tv_list_find_nr(list, 1, &mut error) as i32;
-        if error {
-            return None;
-        }
-        Some(proftime_from_words(high, low))
-    }
+    let mut items = list.iter();
+    let high = items.next()?.get_number_checked();
+    let low = items.next()?.get_number_checked();
+    Some(proftime_from_words(high? as i32, low? as i32))
 }
 
 pub(crate) fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
@@ -266,24 +276,26 @@ pub(crate) fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
         }
     };
     let (high, low) = proftime_to_words(result);
-    // SAFETY: `ret` is a valid writable `Value`; `reovim_tv_list_alloc_ret` initializes `ret.data.list`.
-    unsafe {
-        crate::value::reovim_tv_list_alloc_ret(ret, 2);
-        crate::value::reovim_tv_list_append_number(ret.data.list, i64::from(high));
-        crate::value::reovim_tv_list_append_number(ret.data.list, i64::from(low));
-    }
+    let mut out = safe_tv::ListOut::alloc_ret(ret, 2);
+    out.push_number(i64::from(high));
+    out.push_number(i64::from(low));
 }
 
 pub(crate) fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
     ret.kind = STRING;
     ret.data.string = ptr::null_mut();
     if let Some(time) = list_to_proftime(&args[0]) {
-        // SAFETY: `profile_msg` returns a static NUL-terminated buffer; `xmemdupz` duplicates it.
-        unsafe {
-            let text = funcs_retired::native::profile_msg(time);
-            let len = CStr::from_ptr(text.cast()).to_bytes().len();
-            ret.data.string = xmemdupz(text.cast(), len);
+        let signed = if time <= i64::MAX as u64 {
+            time as i64
+        } else {
+            -((u64::MAX - time) as i64)
+        };
+        let seconds = signed as f64 / 1_000_000_000.0;
+        let mut formatted = format!("{seconds:10.6}");
+        if formatted.len() > 49 {
+            formatted.truncate(49);
         }
+        safe_tv::set_string_bytes(ret, formatted.as_bytes());
     }
 }
 

@@ -82,6 +82,11 @@ impl OwnedValue {
     }
 
     #[inline]
+    fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    #[inline]
     fn as_ptr(&self) -> *const Value {
         &self.0
     }
@@ -125,6 +130,16 @@ impl OwnedByteGArray {
     #[inline]
     fn as_mut_ptr(&mut self) -> *mut GArray {
         &mut self.0
+    }
+
+    #[inline]
+    fn append(&mut self, bytes: &[u8]) {
+        append_garray(&mut self.0, bytes);
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.0.len as usize
     }
 
     #[inline]
@@ -397,9 +412,9 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
         }
         let mut end = (*arg).cast_const();
         let Some(_recurse) = ParserRecurseGuard::enter() else {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E1169: Expression too recursive: %s".as_ptr().cast(),
-                *arg,
+            safe_tv::emit_string_error(
+                c"E1169: Expression too recursive: %s",
+                core::ffi::CStr::from_ptr((*arg).cast()),
             );
             return 0;
         };
@@ -452,9 +467,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                 if **arg == b')' {
                     *arg = (*arg).add(1);
                 } else if r == 1 {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E110: Missing ')'".as_ptr().cast(),
-                    );
+                    safe_tv::emit_error(c"E110: Missing ')'");
                     clear_value(ret);
                     r = 0;
                 }
@@ -560,16 +573,9 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
         } else if **arg != b'(' {
             if verbose {
                 if *whitespace(*arg) == b'(' {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E274: No white space allowed before parenthesis"
-                            .as_ptr()
-                            .cast(),
-                    );
+                    safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
                 } else {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E107: Missing parentheses: %s".as_ptr().cast(),
-                        c"lambda".as_ptr().cast(),
-                    );
+                    safe_tv::emit_string_error(c"E107: Missing parentheses: %s", c"lambda");
                 }
             }
             clear_value(ret);
@@ -650,9 +656,9 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
         if source_bytes.get(idx) != Some(&b'"')
             && !(interpolate && source_bytes.get(idx) == Some(&b'{'))
         {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E114: Missing quote: %s".as_ptr().cast(),
-                source,
+            safe_tv::emit_string_error(
+                c"E114: Missing quote: %s",
+                core::ffi::CStr::from_ptr(source.cast()),
             );
             return 0;
         }
@@ -687,12 +693,11 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                         if is_hex {
                             out.push(val as u8);
                         } else {
-                            let mut utf_buf = [0u8; 8];
-                            let n = crate::unicode::reovim_utf_char2bytes(
+                            let mut utf_buf = [0u8; 7];
+                            out.extend_from_slice(safe_tv::encode_utf_char(
                                 val as i32,
-                                utf_buf.as_mut_ptr(),
-                            ) as usize;
-                            out.extend_from_slice(&utf_buf[..n]);
+                                &mut utf_buf,
+                            ));
                         }
                     } else {
                         // Preserves original behavior when no hex digits follow `\x`/`\u`/`\U`.
@@ -744,8 +749,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                 pos += step;
             }
         }
-        (*ret).kind = STRING;
-        (*ret).data.string = duplicate(out.as_ptr(), out.len());
+        safe_tv::set_string_bytes(&mut *ret, &out);
         if source_bytes.get(pos) == Some(&b'"') && !interpolate {
             pos += 1;
         }
@@ -788,9 +792,9 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
         let end = find_option_var_end(e, arg, &mut index, &mut flags).cast_mut();
         if end.is_null() {
             if !ret.is_null() {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E112: Option name missing: %s".as_ptr().cast(),
-                    *arg,
+                safe_tv::emit_string_error(
+                    c"E112: Option name missing: %s",
+                    core::ffi::CStr::from_ptr((*arg).cast()),
                 );
             }
             return 0;
@@ -805,9 +809,9 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
         let mut result = 1;
         if index == INVALID_OPTION && !tty {
             if !ret.is_null() {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E113: Unknown option: %s".as_ptr().cast(),
-                    *arg,
+                safe_tv::emit_string_error(
+                    c"E113: Unknown option: %s",
+                    core::ffi::CStr::from_ptr((*arg).cast()),
                 );
             }
             result = 0;
@@ -847,14 +851,16 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
         let mut keylen = -1;
         if **arg == b'.' {
             key = (*arg).add(1);
-            keylen = 0;
-            while is_dict_char(i32::from(*key.offset(keylen) as i8)) {
-                keylen += 1;
-            }
-            if keylen == 0 {
+            let rest = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+            let dict_len = rest
+                .iter()
+                .take_while(|&&b| is_dict_char(i32::from(b as i8)))
+                .count();
+            if dict_len == 0 {
                 return 0;
             }
-            *arg = whitespace(key.offset(keylen).cast_mut());
+            keylen = dict_len as isize;
+            *arg = whitespace(key.add(dict_len).cast_mut());
         } else {
             *arg = whitespace((*arg).add(1));
             if **arg == b':' {
@@ -877,9 +883,7 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
             }
             if **arg != b']' {
                 if verbose {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E111: Missing ']'".as_ptr().cast(),
-                    );
+                    safe_tv::emit_error(c"E111: Missing ']'");
                 }
                 return 0;
             }
@@ -906,8 +910,8 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
     // SAFETY: `ret` is a live `Value`; `first`/`second`/`key` obey the Vimscript subscript contract.
     unsafe {
         let mut key = key;
-        let mut n1 = if !first.is_null() && (*ret).kind != DICT {
-            value_number(first, ptr::null_mut())
+        let mut n1 = if (*ret).kind != DICT {
+            first.as_ref().map_or(0, safe_tv::get_number)
         } else {
             0
         };
@@ -915,31 +919,27 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
         if range {
             if (*ret).kind == DICT {
                 if verbose {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E719: Cannot slice a Dictionary".as_ptr().cast(),
-                    );
+                    safe_tv::emit_error(c"E719: Cannot slice a Dictionary");
                 }
                 return 0;
             }
-            n2 = if second.is_null() {
-                i64::MAX
-            } else {
-                value_number(second, ptr::null_mut())
-            };
+            n2 = second.as_ref().map_or(i64::MAX, safe_tv::get_number);
         }
         match (*ret).kind {
             NUMBER | STRING => {
                 let mut buf = [0u8; 65];
-                let s = string_value(e, &*ret, &mut buf);
-                let len = garray::string_len(s);
+                let s = safe_tv::get_string_buf(&*ret, &mut buf).unwrap_or(c"");
+                let bytes = s.to_bytes();
                 let out = if exclusive {
                     if range {
-                        string_slice(&e.expression, s, n1, n2, true)
+                        string_slice(&e.expression, bytes.as_ptr(), n1, n2, true)
                     } else {
-                        char_from_string(&e.expression, s, n1)
+                        char_from_string(&e.expression, bytes.as_ptr(), n1)
                     }
-                } else if let Some(slice_range) = resolve_byte_slice_range(len, range, n1, n2) {
-                    duplicate(s.add(slice_range.start), slice_range.len())
+                } else if let Some(slice_range) =
+                    resolve_byte_slice_range(bytes.len(), range, n1, n2)
+                {
+                    crate::value::duplicate_bytes(&bytes[slice_range])
                 } else {
                     ptr::null_mut()
                 };
@@ -993,11 +993,9 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                             ],
                         );
                     } else {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E716: Key not present in Dictionary: \"%s\""
-                                .as_ptr()
-                                .cast(),
-                            key,
+                        safe_tv::emit_string_error(
+                            c"E716: Key not present in Dictionary: \"%s\"",
+                            core::ffi::CStr::from_ptr(key.cast()),
                         );
                     }
                 }
@@ -1039,7 +1037,8 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
             } else {
                 *arg = (*arg).add(1);
                 lua_name = *arg;
-                let len = check_luafunc_name(e, *arg, true);
+                let rest = core::ffi::CStr::from_ptr((*arg).cast()).to_bytes();
+                let len = check_luafunc_name_bytes(rest, true);
                 if len == 0 {
                     clear_value(ret);
                     result = 0;
@@ -1119,11 +1118,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
     // SAFETY: `source` is a live `Value`, `target` is writable, and optional `conversion` is live.
     unsafe {
         let Some(_recurse) = CopyRecurseGuard::enter() else {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E698: Variable nested too deep for making a copy"
-                    .as_ptr()
-                    .cast(),
-            );
+            safe_tv::emit_error(c"E698: Variable nested too deep for making a copy");
             return 0;
         };
         let mut result = 1;
@@ -1195,9 +1190,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                 }
             }
             _ => {
-                crate::value::expression::evaluator::retired::hosts::internal_error(
-                    c"var_item_copy(UNKNOWN)".as_ptr().cast(),
-                );
+                safe_tv::emit_internal_error(c"var_item_copy(UNKNOWN)");
                 result = 0;
             }
         }
@@ -1329,8 +1322,8 @@ parser!(call_func_retstr, (e, name: *const u8, argc: i32, args: *mut Value) -> *
             return ptr::null_mut();
         }
         let mut buf = [0u8; 65];
-        let s = string_value(e, &*ret.as_ptr(), &mut buf);
-        duplicate(s, garray::string_len(s)).cast()
+        let s = safe_tv::get_string_buf(ret.as_value(), &mut buf).unwrap_or(c"");
+        crate::value::duplicate_bytes(s.to_bytes()).cast()
     }
 });
 parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> *mut c_void, {
@@ -1340,7 +1333,7 @@ parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> 
         if call_vim_function(e, name, argc, args, ret.as_mut_ptr()) == 0 {
             return ptr::null_mut();
         }
-        if (*ret.as_ptr()).kind != LIST {
+        if ret.as_value().kind != LIST {
             return ptr::null_mut();
         }
         ret.take().data.list.cast()
@@ -1445,8 +1438,7 @@ parser!(typval_tostring, (e, tv: *mut Value, quotes: bool) -> *mut u8, {
     // SAFETY: `tv` is NULL or a live `Value`.
     unsafe {
         if tv.is_null() {
-            let s = c"(does not exist)".as_ptr().cast();
-            duplicate(s, 16)
+            crate::value::duplicate_bytes(b"(does not exist)")
         } else if !quotes && (*tv).kind == STRING {
             let s = if (*tv).data.string.is_null() {
                 crate::value::host::empty()
@@ -1469,19 +1461,7 @@ parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
     }
 });
 #[inline]
-fn string_value(_e: &EvaluatorFrame, tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
-    // SAFETY: `tv` is a live `Value` and `buf` is a 65-byte stack buffer for numeric formatting.
-    unsafe {
-        let s = value_string(tv, buf.as_mut_ptr());
-        if s.is_null() {
-            crate::value::host::empty()
-        } else {
-            s
-        }
-    }
-}
-#[inline]
-fn append(_e: &EvaluatorFrame, array: &mut GArray, bytes: &[u8]) {
+pub(super) fn append_garray(array: &mut GArray, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
@@ -1509,9 +1489,9 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
         let start = whitespace(source.add(1));
         let mut end = start;
         if *start == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E1279: Missing '}': %s".as_ptr().cast(),
-                source,
+            safe_tv::emit_string_error(
+                c"E1279: Missing '}': %s",
+                core::ffi::CStr::from_ptr(source.cast()),
             );
             return ptr::null_mut();
         }
@@ -1520,9 +1500,9 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
         }
         end = whitespace(end);
         if *end != b'}' {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E1279: Missing '}': %s".as_ptr().cast(),
-                source,
+            safe_tv::emit_string_error(
+                c"E1279: Missing '}': %s",
+                core::ffi::CStr::from_ptr(source.cast()),
             );
             return ptr::null_mut();
         }
@@ -1539,8 +1519,7 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
             if result.is_null() {
                 return ptr::null_mut();
             }
-            append(
-                e,
+            append_garray(
                 &mut *array,
                 core::ffi::CStr::from_ptr(result.as_ptr().cast()).to_bytes(),
             );
@@ -1568,11 +1547,10 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
                 );
                 return ptr::null_mut();
             }
-            append(
-                e,
-                &mut array.0,
-                core::slice::from_raw_parts(start, p.offset_from(start) as usize),
-            );
+            array.append(core::slice::from_raw_parts(
+                start,
+                p.offset_from(start) as usize,
+            ));
             if *p == 0 {
                 break;
             }
@@ -1585,7 +1563,7 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
                 return ptr::null_mut();
             }
         }
-        append(e, &mut array.0, b"\0");
+        array.append(b"\0");
         array.into_raw()
     }
 });
@@ -1593,25 +1571,23 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
     // SAFETY: `source` points to `$VAR`, `tv` is a live `Value`, `endchars`/`operation` are NULL or NUL-terminated.
     unsafe {
         if constant {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E996: Cannot lock an environment variable".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E996: Cannot lock an environment variable");
             return ptr::null_mut();
         }
         let mut arg = source.add(1).cast_const();
         let name = arg;
         let len = get_env_len(&e.expression, &mut arg);
         if len == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E475: Invalid argument: %s".as_ptr().cast(),
-                source,
+            safe_tv::emit_string_error(
+                c"E475: Invalid argument: %s",
+                core::ffi::CStr::from_ptr(source.cast()),
             );
             return ptr::null_mut();
         }
         if !operation.is_null() && is_invalid_string_let_op(*operation) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                operation,
+            safe_tv::emit_string_error(
+                c"E734: Wrong variable type for %s=",
+                core::ffi::CStr::from_ptr(operation.cast()),
             );
             return ptr::null_mut();
         }
@@ -1622,9 +1598,7 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
             )
             .is_null()
         {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E18: Unexpected characters in :let".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E18: Unexpected characters in :let");
             return ptr::null_mut();
         }
         if eval_host::secure() {
@@ -1633,23 +1607,25 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
         let end = name.add(len as usize).cast_mut();
         let saved = *end;
         *end = 0;
-        let mut buf = [0u8; 65];
-        let mut s = value_string(tv, buf.as_mut_ptr());
         let owned: Vec<u8>;
-        if !s.is_null() && !operation.is_null() && *operation == b'.' {
+        let mut buf = [0u8; 65];
+        let mut s_cstr = safe_tv::get_string_buf(&*tv, &mut buf);
+        if let Some(cur) = s_cstr
+            && !operation.is_null()
+            && *operation == b'.'
+        {
             let previous = OwnedXString::from_raw(eval_host::getenv(name));
             if !previous.is_null() {
                 let prev_bytes = core::ffi::CStr::from_ptr(previous.as_ptr().cast()).to_bytes();
-                let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-                owned = concat_cstr_bytes(prev_bytes, s_bytes);
-                s = owned.as_ptr();
+                owned = concat_cstr_bytes(prev_bytes, cur.to_bytes());
+                s_cstr = Some(core::ffi::CStr::from_bytes_with_nul_unchecked(&owned));
             }
         }
-        let out = if s.is_null() {
-            ptr::null_mut()
-        } else {
-            crate::environment::access::reovim_vim_setenv_ext(name, s);
+        let out = if let Some(s) = s_cstr {
+            crate::environment::access::reovim_vim_setenv_ext(name, s.as_ptr().cast());
             arg.cast_mut()
+        } else {
+            ptr::null_mut()
         };
         *end = saved;
         out
@@ -1659,16 +1635,14 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
     // SAFETY: `source` points to `@reg`, `tv` is a live `Value`, `endchars`/`operation` are NULL or NUL-terminated.
     unsafe {
         if constant {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E996: Cannot lock a register".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E996: Cannot lock a register");
             return ptr::null_mut();
         }
         let arg = source.add(1);
         if !operation.is_null() && is_invalid_string_let_op(*operation) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                operation,
+            safe_tv::emit_string_error(
+                c"E734: Wrong variable type for %s=",
+                core::ffi::CStr::from_ptr(operation.cast()),
             );
             return ptr::null_mut();
         }
@@ -1679,36 +1653,37 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
             )
             .is_null()
         {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E18: Unexpected characters in :let".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E18: Unexpected characters in :let");
             return ptr::null_mut();
         }
         let register = resolve_register_code(*arg);
-        let mut buf = [0u8; 65];
-        let mut s = value_string(tv, buf.as_mut_ptr());
         let owned: Vec<u8>;
-        if !s.is_null() && !operation.is_null() && *operation == b'.' {
+        let mut buf = [0u8; 65];
+        let mut s_cstr = safe_tv::get_string_buf(&*tv, &mut buf);
+        if let Some(cur) = s_cstr
+            && !operation.is_null()
+            && *operation == b'.'
+        {
             let previous = OwnedXString::from_raw(
                 crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast(),
             );
             if !previous.is_null() {
                 let prev_bytes = core::ffi::CStr::from_ptr(previous.as_ptr().cast()).to_bytes();
-                let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-                owned = concat_cstr_bytes(prev_bytes, s_bytes);
-                s = owned.as_ptr();
+                owned = concat_cstr_bytes(prev_bytes, cur.to_bytes());
+                s_cstr = Some(core::ffi::CStr::from_bytes_with_nul_unchecked(&owned));
             }
         }
-        if s.is_null() {
-            ptr::null_mut()
-        } else {
+        if let Some(s) = s_cstr {
+            let bytes = s.to_bytes();
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                 register,
-                s,
-                garray::string_len(s) as isize,
+                bytes.as_ptr(),
+                bytes.len() as isize,
                 0,
             );
             arg.add(1)
+        } else {
+            ptr::null_mut()
         }
     }
 });
@@ -1805,9 +1780,7 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                     (*item).value.data.dict
                 };
                 if d.is_null() {
-                    crate::value::expression::evaluator::retired::hosts::internal_error(
-                        c"do_unlet()".as_ptr().cast(),
-                    );
+                    safe_tv::emit_internal_error(c"do_unlet()");
                     return 0;
                 }
             }
@@ -1852,9 +1825,9 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
         if force {
             1
         } else {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E108: No such variable: \"%s\"".as_ptr().cast(),
-                name,
+            safe_tv::emit_string_error(
+                c"E108: No such variable: \"%s\"",
+                core::ffi::CStr::from_ptr(name.cast()),
             );
             0
         }
@@ -1946,9 +1919,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
     // SAFETY: `name` is a NUL-terminated lvalue expression; `var_host` globals are live.
     unsafe {
         if !is_name_start_char(i32::from(*name as i8)) {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E474: Invalid argument".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E474: Invalid argument");
             return 0;
         }
         *var_host::redir_name() = duplicate(name, garray::string_len(name));
@@ -1981,9 +1952,9 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
                     end,
                 );
             } else {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    name,
+                safe_tv::emit_string_error(
+                    c"E475: Invalid argument: %s",
+                    core::ffi::CStr::from_ptr(name.cast()),
                 );
             }
             *var_host::redir_end() = ptr::null_mut();
@@ -2031,8 +2002,7 @@ parser!(var_redir_str, (e, source: *const u8, length: i32) -> (), {
         } else {
             length as usize
         };
-        append(
-            e,
+        append_garray(
             &mut *var_host::redir_array(),
             core::slice::from_raw_parts(source, len),
         );
@@ -2043,7 +2013,7 @@ parser!(var_redir_stop, (e) -> (), {
     unsafe {
         if !(*var_host::redir_value()).is_null() {
             if !(*var_host::redir_end()).is_null() {
-                append(e, &mut *var_host::redir_array(), b"\0");
+                append_garray(&mut *var_host::redir_array(), b"\0");
                 let mut tv = Value {
                     kind: STRING,
                     lock: 0,
@@ -2308,9 +2278,7 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
         let mut valid = true;
         while !item.is_null() {
             if argc == limit {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E699: Too many arguments".as_ptr().cast(),
-                );
+                safe_tv::emit_error(c"E699: Too many arguments");
                 valid = false;
                 break;
             }
@@ -2440,57 +2408,49 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
             return;
         }
         let list = data.cast::<List>();
-        let scan_for = |byte: u8, from: usize| {
-            let at = source.add(from);
-            crate::text::reovim_text_memscan(at, byte as _, len - from).offset_from(at) as usize
-        };
-        let scan = |from: usize| scan_for(b'\n', from);
+        let bytes = core::slice::from_raw_parts(source, len);
         // Command output rarely holds NUL: scan once instead of once per line.
-        let has_nul = scan_for(0, 0) < len;
-        let mut offset = 0usize;
+        let has_nul = bytes.contains(&0);
+        let mut lines = bytes.split(|&b| b == b'\n');
         let last = (*list).last;
-        if !last.is_null() {
-            let n = scan(0);
-            if n > 0 {
-                let old = (*last).value.data.string;
-                let old_len = if old.is_null() {
-                    0
-                } else {
-                    garray::string_len(old)
-                };
-                let out = crate::value::expression::evaluator::retired::hosts::xrealloc(
-                    old.cast(),
-                    old_len + n + 1,
-                )
-                .cast::<u8>();
-                (*last).value.data.string = out;
-                let tail = out.add(old_len);
-                ptr::copy_nonoverlapping(source, tail, n);
-                *tail.add(n) = 0;
-                if has_nul {
-                    crate::text::reovim_text_memsub(tail, 0, b'\n' as _, n);
-                }
+        if !last.is_null()
+            && let Some(first_line) = lines.next()
+            && !first_line.is_empty()
+        {
+            let old = (*last).value.data.string;
+            let old_len = if old.is_null() {
+                0
+            } else {
+                garray::string_len(old)
+            };
+            let out = crate::value::expression::evaluator::retired::hosts::xrealloc(
+                old.cast(),
+                old_len + first_line.len() + 1,
+            )
+            .cast::<u8>();
+            (*last).value.data.string = out;
+            let tail = core::slice::from_raw_parts_mut(out.add(old_len), first_line.len() + 1);
+            if has_nul {
+                copy_replacing_nul_with_nl(first_line, &mut tail[..first_line.len()]);
+            } else {
+                tail[..first_line.len()].copy_from_slice(first_line);
             }
-            offset = n + 1;
+            tail[first_line.len()] = 0;
         }
-        while offset < len {
-            let start = offset;
-            let n = scan(start);
-            offset = start + n;
-            let out = if n == 0 {
+        for line in lines {
+            let out = if line.is_empty() {
                 ptr::null_mut()
             } else {
-                let out = duplicate(source.add(start), n);
+                let buf = crate::value::duplicate_bytes(line);
                 if has_nul {
-                    crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
+                    copy_replacing_nul_with_nl(
+                        line,
+                        core::slice::from_raw_parts_mut(buf, line.len()),
+                    );
                 }
-                out
+                buf
             };
             list_append_allocated(list, out);
-            offset += 1;
-        }
-        if offset == len {
-            list_append_allocated(list, ptr::null_mut());
         }
     }
 });
@@ -2623,11 +2583,7 @@ fn encode_result(
         if kind == EncodeKind::Echo && matches!(tv.kind, STRING | FUNC) {
             let s = tv.data.string;
             if !s.is_null() {
-                append(
-                    e,
-                    &mut array.0,
-                    core::ffi::CStr::from_ptr(s.cast()).to_bytes(),
-                );
+                array.append(core::ffi::CStr::from_ptr(s.cast()).to_bytes());
             }
         } else {
             let label = match kind {
@@ -2654,9 +2610,9 @@ fn encode_result(
             encoding::retired::did_echo_string_emsg_set(false);
         }
         if let Some(out_len) = len {
-            *out_len = array.0.len as usize;
+            *out_len = array.len();
         }
-        append(e, &mut array.0, b"\0");
+        array.append(b"\0");
         array.into_raw()
     }
 }
@@ -2686,18 +2642,24 @@ parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
         if (*dict).table.used != 2 {
             return false;
         }
-        let tag = dict_find(dict, c"_TYPE".as_ptr().cast(), 5);
-        if tag.is_null()
-            || (*tag).value.kind != LIST
-            || (*tag).value.data.list.cast_const() != encoding::retired::reovim_codec_msgpack_string()
+        let Some(dict_ref) = crate::value::DictRef::from_raw(dict) else {
+            return false;
+        };
+        let Some(tag) = dict_ref.find_value(b"_TYPE") else {
+            return false;
+        };
+        if tag.kind() != LIST
+            || (*tag.as_ptr()).data.list.cast_const() != encoding::retired::reovim_codec_msgpack_string()
         {
             return false;
         }
-        let value = dict_find(dict, c"_VAL".as_ptr().cast(), 4);
-        if value.is_null() || (*value).value.kind != LIST {
+        let Some(value) = dict_ref.find_value(b"_VAL") else {
+            return false;
+        };
+        if value.kind() != LIST {
             return false;
         }
-        let mut item = first((*value).value.data.list);
+        let mut item = first((*value.as_ptr()).data.list);
         while !item.is_null() {
             if (*item).value.kind != STRING {
                 return false;
@@ -2831,7 +2793,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
     // SAFETY: `array` is a live `GArray`; `source` is NULL or valid for `len` bytes.
     unsafe {
         if source.is_null() {
-            append(e, &mut *array, b"\"\"");
+            append_garray(&mut *array, b"\"\"");
             return 1;
         }
         let slice = core::slice::from_raw_parts(source, len);
@@ -2842,7 +2804,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             |c| crate::text_unicode::reovim_text_charlen(c) as usize,
         ) {
             Ok(encoded) => {
-                append(e, &mut *array, &encoded);
+                append_garray(&mut *array, &encoded);
                 1
             }
             Err(err) => {
@@ -2864,7 +2826,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
         let mut array = OwnedByteGArray::new(80);
         for i in 0..size {
             if i != 0 {
-                append(e, &mut array.0, b", ");
+                array.append(b", ");
             }
             let v = ptr::read(entries.add(i));
             let path = match v.kind {
@@ -2939,10 +2901,10 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                 _ => ptr::null(),
             };
             if !path.is_null() {
-                append(e, &mut array.0, core::ffi::CStr::from_ptr(path.cast()).to_bytes());
+                array.append(core::ffi::CStr::from_ptr(path.cast()).to_bytes());
             }
         }
-        append(e, &mut array.0, b"\0");
+        array.append(b"\0");
         let fmt = crate::value::typval_retired::reovim_value_translate(message);
         let arg1 = crate::value::typval_retired::reovim_value_translate(object);
         let arg2 = if size == 0 {
@@ -2993,11 +2955,11 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
         {
             0
         } else {
-            let value = tv.as_ptr();
-            match (*value).kind {
-                NUMBER => (*value).data.number,
-                STRING if !(*value).data.string.is_null() => {
-                    let bytes = core::ffi::CStr::from_ptr((*value).data.string.cast()).to_bytes();
+            let value = tv.as_value();
+            match value.scalar_snapshot() {
+                Some(crate::value::ScalarSnapshot::Number(n)) => n,
+                None if value.kind == STRING && !value.data.string.is_null() => {
+                    let bytes = core::ffi::CStr::from_ptr(value.data.string.cast()).to_bytes();
                     let (parsed_prefix, level) = parse_foldexpr_string_bytes(bytes);
                     if let Some(ch) = parsed_prefix {
                         *prefix = i32::from(ch);
@@ -3031,15 +2993,16 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
             {
                 super::retired::hosts::reovim_parser_empty_object(output);
             } else {
-                if (*tv.as_ptr()).kind == LIST {
+                if tv.as_value().kind == LIST {
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(
                         tv.as_mut_ptr().cast(),
                         output,
                     );
                 } else {
                     let mut buf = [0u8; 65];
+                    let s = safe_tv::get_string_buf(tv.as_value(), &mut buf).unwrap_or(c"");
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
-                        string_value(e, &*tv.as_ptr(), &mut buf).cast(),
+                        s.as_ptr().cast(),
                         output,
                     );
                 }
@@ -3261,7 +3224,8 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
         let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
         let mut len = if bytes.starts_with(b"v:lua.") {
             lua = name.add(6);
-            *arg = crate::text::reovim_text_skipwhite(skip_luafunc_name(e, lua).cast_mut());
+            let skipped = skip_luafunc_name_bytes(&bytes[6..]);
+            *arg = crate::text::reovim_text_skipwhite(lua.add(skipped));
             (*arg).offset_from(lua) as i32
         } else {
             let n = get_name_len(e, arg.cast(), alias.slot_mut(), evaluate, true);
@@ -3275,24 +3239,24 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
         if len <= 0 {
             if verbose {
                 if lua.is_null() {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E260: Missing name after ->".as_ptr().cast(),
-                    );
+                    safe_tv::emit_error(c"E260: Missing name after ->");
                 } else {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        eval_host::invexpr(),
-                        name,
+                    safe_tv::emit_string_error(
+                        core::ffi::CStr::from_ptr(eval_host::invexpr().cast()),
+                        core::ffi::CStr::from_ptr(name.cast()),
                     );
                 }
             }
             result = 0;
         } else {
             *arg = crate::text::reovim_text_skipwhite(*arg);
-            let mut paren = *arg;
-            while *paren != 0 && *paren != b'(' {
-                paren = paren.add(1);
-            }
-            if **arg != b'(' && lua.is_null() && alias.is_null() && *paren == b'(' {
+            let rest = core::ffi::CStr::from_ptr((*arg).cast()).to_bytes();
+            if **arg != b'('
+                && lua.is_null()
+                && alias.is_null()
+                && let Some(paren_off) = rest.iter().position(|&b| b == b'(')
+            {
+                let paren = (*arg).add(paren_off);
                 *arg = name;
                 *paren = 0;
                 let mut reference = OwnedValue::empty();
@@ -3301,9 +3265,9 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     result = 0;
                 } else if *crate::text::reovim_text_skipwhite(*arg) != 0 {
                     if verbose {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            eval_host::trailing_arg(),
-                            *arg,
+                        safe_tv::emit_string_error(
+                            core::ffi::CStr::from_ptr(eval_host::trailing_arg().cast()),
+                            core::ffi::CStr::from_ptr((*arg).cast()),
                         );
                     }
                     result = 0;
@@ -3316,9 +3280,7 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     let partial = reference.0.data.pointer.cast::<Partial>();
                     if (*partial).argc > 0 || !(*partial).dict.is_null() {
                         if verbose {
-                            (crate::value::typval_retired::reovim_value_message)(
-                                c"E1265: Cannot use a partial here".as_ptr().cast(),
-                            );
+                            safe_tv::emit_error(c"E1265: Cannot use a partial here");
                         }
                         result = 0;
                     } else {
@@ -3338,9 +3300,9 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     }
                 } else {
                     if verbose {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E1085: Not a callable type: %s".as_ptr().cast(),
-                            name,
+                        safe_tv::emit_string_error(
+                            c"E1085: Not a callable type: %s",
+                            core::ffi::CStr::from_ptr(name.cast()),
                         );
                     }
                     result = 0;
@@ -3351,19 +3313,15 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
             if result == 1 {
                 if **arg != b'(' {
                     if verbose {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E107: Missing parentheses: %s".as_ptr().cast(),
-                            name,
+                        safe_tv::emit_string_error(
+                            c"E107: Missing parentheses: %s",
+                            core::ffi::CStr::from_ptr(name.cast()),
                         );
                     }
                     result = 0;
                 } else if matches!(*(*arg).sub(1), b' ' | b'\t') {
                     if verbose {
-                        (crate::value::typval_retired::reovim_value_message)(
-                            c"E274: No white space allowed before parenthesis"
-                                .as_ptr()
-                                .cast(),
-                        );
+                        safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
                     }
                     result = 0;
                 } else if !lua.is_null() {

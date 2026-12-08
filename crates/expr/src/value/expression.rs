@@ -1088,13 +1088,6 @@ pub fn xoshiro128starstar_step(s: &mut [u32; 4]) -> u32 {
     s[3] = s[3].rotate_left(11);
     result
 }
-expression!(shuffle_xoshiro128starstar, reovim_shuffle_xoshiro128starstar, (_e, x: *mut u32, y: *mut u32, z: *mut u32, w: *mut u32) -> u32, {
-    // SAFETY: preserve sequential raw writes even for aliasing seed pointers; rotate/wrapping operations match unsigned C.
-    unsafe {
-        let result=(*y).wrapping_mul(5).rotate_left(7).wrapping_mul(9); let t=*y<<9;
-        *z^=*x; *w^=*y; *y^=*z; *x^=*w; *z^=t; *w=(*w).rotate_left(11); result
-    }
-});
 pub fn reovim_f_srand(args: &mut [Value], ret: &mut Value) {
     let mut list = safe_tv::ListOut::alloc_ret(ret, 4);
     let mut seed = if args.first().is_none_or(|v| v.kind == UNKNOWN) {

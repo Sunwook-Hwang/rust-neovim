@@ -4,7 +4,7 @@ use super::*;
 use crate::value::expression::{DictWatcher, Partial};
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, TabpageRef, WindowRef, buf, tab, win,
+    BufferIter, BufferTag, FieldOffset, TabpageIter, WindowIter, WindowRef, buf, tab, win,
 };
 
 #[repr(C)]
@@ -58,34 +58,31 @@ fn exestack_shrink_target(len: i32, maxlen: i32, growsize: i32) -> Option<i32> {
 fn callback(
     cb: &mut Callback,
     id: i32,
-    hash: *mut *mut HashStack,
-    list: *mut *mut ListStack,
+    hash: Option<&mut *mut HashStack>,
+    list: Option<&mut *mut ListStack>,
 ) -> bool {
-    // SAFETY: `cb` is a live `Callback` on the editor main thread; `data.pointer` is active when `kind == 2`.
-    unsafe {
-        match cb.kind {
-            0 | 1 => false,
-            2 => {
-                let tv = Value {
-                    kind: PARTIAL,
-                    lock: 0,
-                    data: Payload {
-                        pointer: cb.data.pointer,
-                    },
-                };
-                reovim_gc_item(&tv, id, hash.as_mut(), list.as_mut())
-            }
-            3 => hosts::abort(),
-            _ => unreachable!(),
+    match cb.kind {
+        0 | 1 => false,
+        2 => {
+            // SAFETY: `cb.kind == 2` (`CallbackKind::Partial`) guarantees `cb.data.pointer` is active.
+            let pointer = unsafe { cb.data.pointer };
+            let tv = Value {
+                kind: PARTIAL,
+                lock: 0,
+                data: Payload { pointer },
+            };
+            reovim_gc_item(&tv, id, hash, list)
         }
+        3 => std::process::abort(),
+        _ => unreachable!(),
     }
 }
 
 fn set_ref_in_item_dict(
     dict: Option<&mut Dict>,
     id: i32,
-    hash: *mut *mut HashStack,
-    list: *mut *mut ListStack,
+    hash: Option<&mut *mut HashStack>,
+    mut list: Option<&mut *mut ListStack>,
 ) -> bool {
     let Some(dict) = dict else {
         return false;
@@ -94,35 +91,42 @@ fn set_ref_in_item_dict(
         return false;
     }
     dict.copy_id = id;
-    // SAFETY: `dict`, `hash`, and `list` obey the iterative GC marking contract.
+    let Some(head) = hash else {
+        let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
+        // SAFETY: `dict.table` is live and `list_ptr` is null or a valid GC list stack.
+        return unsafe { reovim_gc_hash(&raw mut dict.table, id, list_ptr) };
+    };
+    let node = Box::into_raw(Box::new(HashStack {
+        table: &raw mut dict.table,
+        previous: *head,
+    }));
+    *head = node;
+    // SAFETY: `dict.watchers` is an initialized circular `DictWatcher` list on the editor main thread.
     unsafe {
-        if hash.is_null() {
-            return reovim_gc_hash(ptr::addr_of_mut!(dict.table), id, list);
-        }
-        let node = Box::into_raw(Box::new(HashStack {
-            table: ptr::addr_of_mut!(dict.table),
-            previous: *hash,
-        }));
-        *hash = node;
-        let head = ptr::addr_of_mut!(dict.watchers);
-        let mut cur = (*head).next;
-        while cur != head {
+        let watchers_head = &raw mut dict.watchers;
+        let mut cur = (*watchers_head).next;
+        while cur != watchers_head {
             let watcher = cur
                 .cast::<u8>()
                 .sub(core::mem::offset_of!(DictWatcher, node))
                 .cast::<DictWatcher>();
-            let _ = callback(&mut (*watcher).callback, id, hash, list);
+            let _ = callback(
+                &mut (*watcher).callback,
+                id,
+                Some(head),
+                list.as_deref_mut(),
+            );
             cur = (*cur).next;
         }
-        false
     }
+    false
 }
 
 fn set_ref_in_item_list(
     value: Option<&mut List>,
     id: i32,
-    hash: *mut *mut HashStack,
-    list: *mut *mut ListStack,
+    hash: Option<&mut *mut HashStack>,
+    list: Option<&mut *mut ListStack>,
 ) -> bool {
     let Some(value) = value else {
         return false;
@@ -132,25 +136,24 @@ fn set_ref_in_item_list(
     }
     value.copy_id = id;
     let value_ptr = core::ptr::from_mut(value);
-    // SAFETY: `value`, `hash`, and `list` obey the iterative GC marking contract.
-    unsafe {
-        if list.is_null() {
-            return reovim_gc_list(value_ptr, id, hash);
-        }
+    if let Some(head) = list {
         let node = Box::into_raw(Box::new(ListStack {
             list: value_ptr,
-            previous: *list,
+            previous: *head,
         }));
-        *list = node;
-        false
+        *head = node;
+        return false;
     }
+    let hash_ptr = hash.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `value_ptr` is a live `List*` and `hash_ptr` is null or a valid GC hash stack.
+    unsafe { reovim_gc_list(value_ptr, id, hash_ptr) }
 }
 
 fn set_ref_in_item_partial(
     partial: Option<&mut Partial>,
     id: i32,
-    hash: *mut *mut HashStack,
-    list: *mut *mut ListStack,
+    mut hash: Option<&mut *mut HashStack>,
+    mut list: Option<&mut *mut ListStack>,
 ) -> bool {
     let Some(partial) = partial else {
         return false;
@@ -160,28 +163,27 @@ fn set_ref_in_item_partial(
     }
     partial.copy_id = id;
     // SAFETY: `partial` is a live `Partial` whose `argv[0..argc]` are initialized `Value`s.
-    unsafe {
-        let mut abort =
-            userfunc::reovim_user_set_ref_in_func(partial.name, partial.func.cast(), id);
-        if !partial.dict.is_null() {
-            let tv = Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict: partial.dict },
-            };
-            abort = abort || reovim_gc_item(&tv, id, hash.as_mut(), list.as_mut());
-        }
-        for i in 0..partial.argc {
-            abort = abort
-                || reovim_gc_item(
-                    &*partial.argv.add(i as usize),
-                    id,
-                    hash.as_mut(),
-                    list.as_mut(),
-                );
-        }
-        abort
+    let (mut abort, argv) = unsafe {
+        let abort = userfunc::reovim_user_set_ref_in_func(partial.name, partial.func.cast(), id);
+        let argv = if partial.argc > 0 && !partial.argv.is_null() {
+            core::slice::from_raw_parts(partial.argv, partial.argc as usize)
+        } else {
+            &[]
+        };
+        (abort, argv)
+    };
+    if !partial.dict.is_null() {
+        let tv = Value {
+            kind: DICT,
+            lock: 0,
+            data: Payload { dict: partial.dict },
+        };
+        abort = abort || reovim_gc_item(&tv, id, hash.as_deref_mut(), list.as_deref_mut());
     }
+    for arg in argv {
+        abort = abort || reovim_gc_item(arg, id, hash.as_deref_mut(), list.as_deref_mut());
+    }
+    abort
 }
 
 pub(crate) fn reovim_gc_item(
@@ -190,20 +192,15 @@ pub(crate) fn reovim_gc_item(
     hash: Option<&mut *mut HashStack>,
     list: Option<&mut *mut ListStack>,
 ) -> bool {
-    let hash_ptr = hash.map_or(ptr::null_mut(), ptr::from_mut);
-    let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `tv` is an initialized `Value` on the editor main thread; optional stack pointers are live.
+    // SAFETY: `tv` is an initialized `Value` on the editor main thread; container pointers are valid.
     unsafe {
         match tv.kind {
-            DICT => set_ref_in_item_dict(tv.data.dict.as_mut(), id, hash_ptr, list_ptr),
-            LIST => set_ref_in_item_list(tv.data.list.as_mut(), id, hash_ptr, list_ptr),
+            DICT => set_ref_in_item_dict(tv.data.dict.as_mut(), id, hash, list),
+            LIST => set_ref_in_item_list(tv.data.list.as_mut(), id, hash, list),
             FUNC => userfunc::reovim_user_set_ref_in_func(tv.data.string, ptr::null_mut(), id),
-            PARTIAL => set_ref_in_item_partial(
-                tv.data.pointer.cast::<Partial>().as_mut(),
-                id,
-                hash_ptr,
-                list_ptr,
-            ),
+            PARTIAL => {
+                set_ref_in_item_partial(tv.data.pointer.cast::<Partial>().as_mut(), id, hash, list)
+            }
             _ => false,
         }
     }
@@ -350,23 +347,23 @@ pub fn reovim_gc_scripts(id: i32) -> bool {
 }
 
 pub fn collect(testing: bool) -> bool {
-    // SAFETY: Invokes `reovim_gc_collect` with the canonical GC host on the editor main thread.
-    unsafe {
-        reovim_gc_collect(
-            crate::value::expression::evaluator::eval_host::gc(),
-            testing,
-        )
-    }
+    gc_collect_inner(testing)
 }
 
 /// # Safety
 /// Host services and C-owned GC stacks satisfy the pinned marking contract.
 pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) -> bool {
+    gc_collect_inner(testing)
+}
+
+fn gc_collect_inner(testing: bool) -> bool {
+    if !testing {
+        reovim_base::editor_globals::set_want_garbage_collect(false);
+        reovim_base::editor_globals::set_may_garbage_collect(false);
+    }
     // SAFETY: Runs full mark-and-sweep GC over all editor roots on the main thread.
     unsafe {
         if !testing {
-            reovim_base::editor_globals::set_want_garbage_collect(false);
-            reovim_base::editor_globals::set_may_garbage_collect(false);
             *hosts::garbage_collect_at_exit_ptr() = false;
         }
         let stack = hosts::exestack.get().cast::<GArray>();
@@ -381,34 +378,39 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
         let id = super::retired::get_copyID();
         let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
         abort = abort || reovim_gc_scripts(id);
-        let mut buffer = *crate::startup::globals_retired::firstbuf
+        let first_buf = *crate::startup::globals_retired::firstbuf
             .get()
             .cast_const()
             .cast::<*mut c_void>();
-        while let Some(buf_ref) = BufferRef::from_raw(buffer) {
+        for buf_ref in BufferIter::from_raw(first_buf) {
+            let live_buf = buf_ref.as_live();
             abort = abort
-                || reovim_gc_item(&*buf_ref.field(buf::SCOPE_VARIABLE).cast(), id, None, None);
+                || reovim_gc_item(
+                    &*live_buf.field_ptr(buf::SCOPE_VARIABLE).cast(),
+                    id,
+                    None,
+                    None,
+                );
             for cb_ptr in [
-                buf_ref.field(buf::PROMPT_CALLBACK).cast::<Callback>(),
-                buf_ref.field(buf::PROMPT_INTERRUPT).cast::<Callback>(),
-                buf_ref.field(BUF_CFU_CB),
-                buf_ref.field(BUF_OFU_CB),
-                buf_ref.field(BUF_TSRFU_CB),
-                buf_ref.field(buf::TAGFUNC_CB).cast::<Callback>(),
-                buf_ref.field(BUF_FFU_CB),
+                live_buf.field_ptr(buf::PROMPT_CALLBACK).cast::<Callback>(),
+                live_buf.field_ptr(buf::PROMPT_INTERRUPT).cast::<Callback>(),
+                live_buf.field_ptr(BUF_CFU_CB),
+                live_buf.field_ptr(BUF_OFU_CB),
+                live_buf.field_ptr(BUF_TSRFU_CB),
+                live_buf.field_ptr(buf::TAGFUNC_CB).cast::<Callback>(),
+                live_buf.field_ptr(BUF_FFU_CB),
             ] {
-                abort = abort || callback(&mut *cb_ptr, id, ptr::null_mut(), ptr::null_mut());
+                abort = abort || callback(&mut *cb_ptr, id, None, None);
             }
-            let cpt = buf_ref.read(BUF_CPT_CB);
+            let cpt = live_buf.read(BUF_CPT_CB);
             if !abort && !cpt.is_null() {
                 abort = abort
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(
                         cpt.cast(),
-                        buf_ref.read(BUF_CPT_COUNT),
+                        live_buf.read(BUF_CPT_COUNT),
                         id,
                     );
             }
-            buffer = buf_ref.read(buf::NEXT);
         }
         abort = abort || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id);
         abort = abort || hosts::set_ref_in_opfunc(id);
@@ -422,24 +424,24 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
             .get()
             .cast_const()
             .cast::<*mut c_void>();
-        let mut tab = hosts::first_tabpage();
-        while let Some(tab_ref) = TabpageRef::from_raw(tab) {
-            let mut window = if tab == curtab_ptr {
+        for tab_ref in TabpageIter::from_raw(hosts::first_tabpage()) {
+            let live_tab = tab_ref.as_live();
+            let first_win = if tab_ref.as_ptr() == curtab_ptr {
                 firstwin_ptr
             } else {
-                tab_ref.read(tab::FIRST)
+                live_tab.read(tab::FIRST)
             };
-            while let Some(win_ref) = WindowRef::from_raw(window) {
-                abort =
-                    abort || reovim_gc_item(&*win_ref.field(win::WINVAR).cast(), id, None, None);
-                window = win_ref.read(win::NEXT);
+            for win_ref in WindowIter::from_raw(first_win) {
+                let live_win = win_ref.as_live();
+                abort = abort
+                    || reovim_gc_item(&*live_win.field_ptr(win::WINVAR).cast(), id, None, None);
             }
-            tab = tab_ref.read(tab::NEXT);
         }
         for i in 0..hosts::reovim_gc_autocmd_count() {
             if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
-                abort =
-                    abort || reovim_gc_item(&*win_ref.field(win::WINVAR).cast(), id, None, None);
+                let live_win = win_ref.as_live();
+                abort = abort
+                    || reovim_gc_item(&*live_win.field_ptr(win::WINVAR).cast(), id, None, None);
             }
         }
         let mut cursor = ptr::null();
@@ -456,10 +458,10 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
                 break;
             }
         }
-        let mut tab = hosts::first_tabpage();
-        while let Some(tab_ref) = TabpageRef::from_raw(tab) {
-            abort = abort || reovim_gc_item(&*tab_ref.field(tab::WINVAR).cast(), id, None, None);
-            tab = tab_ref.read(tab::NEXT);
+        for tab_ref in TabpageIter::from_raw(hosts::first_tabpage()) {
+            let live_tab = tab_ref.as_live();
+            abort =
+                abort || reovim_gc_item(&*live_tab.field_ptr(tab::WINVAR).cast(), id, None, None);
         }
         abort = abort || reovim_gc_globals(id) != 0;
         abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);
@@ -484,8 +486,8 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
                 let _ = callback(
                     &mut *channel.add(CHANNEL_OFFSETS[2]).cast::<Callback>(),
                     id,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
+                    None,
+                    None,
                 );
             }
         }
@@ -499,8 +501,8 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
                 let _ = callback(
                     &mut *timer.add(TIMER_OFFSET).cast::<Callback>(),
                     id,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
+                    None,
+                    None,
                 );
             }
         }

@@ -4,6 +4,7 @@ use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::options::{OptionData, OptionString, OptionValue};
 use crate::value::expression::evaluator::{parser, userfunc};
+use reovim_features::safe_facade::{TypvalMut, TypvalRef};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Context {
@@ -71,20 +72,20 @@ fn ctx_set_shada(value: OptionValue) {
     }
 }
 
-fn empty_string() -> ApiString {
+const fn empty_string() -> ApiString {
     ApiString {
         data: ptr::null_mut(),
         size: 0,
     }
 }
-fn empty_array() -> ApiArray {
+const fn empty_array() -> ApiArray {
     ApiArray {
         size: 0,
         capacity: 0,
         items: ptr::null_mut(),
     }
 }
-fn empty_context() -> Context {
+const fn empty_context() -> Context {
     Context {
         regs: empty_string(),
         jumps: empty_string(),
@@ -93,97 +94,116 @@ fn empty_context() -> Context {
         funcs: empty_array(),
     }
 }
+
+fn is_saveable_func_name(name: &[u8], script_only: bool) -> bool {
+    let lambda = name.starts_with(b"<lambda>");
+    let script = name.first() == Some(&128);
+    !lambda && (!script_only || script)
+}
+
+fn free_context_fields(ctx: &mut Context) {
+    // SAFETY: Each `Context` field owns its encoded API string or function array.
+    unsafe {
+        ctx_free_string(ctx.regs);
+        ctx_free_string(ctx.jumps);
+        ctx_free_string(ctx.bufs);
+        ctx_free_string(ctx.gvars);
+        ctx_free_array(ctx.funcs);
+    }
+}
+
+/// # Safety
+/// `ctx` must point to a valid, exclusively accessible `Context` with owned API payloads.
 pub unsafe extern "C" fn free(ctx: *mut Context) {
-    unsafe {
-        ctx_free_string((*ctx).regs);
-        ctx_free_string((*ctx).jumps);
-        ctx_free_string((*ctx).bufs);
-        ctx_free_string((*ctx).gvars);
-        ctx_free_array((*ctx).funcs);
+    if !ctx.is_null() {
+        // SAFETY: Caller guarantees `ctx` is a valid mutable `Context` pointer.
+        free_context_fields(unsafe { &mut *ctx });
     }
 }
+
 fn save_functions(ctx: &mut Context, script_only: bool) {
-    // SAFETY: Runs on the editor main thread; `ctx.funcs` is owned by `ctx` and `table` is the live userfunc hashtab.
+    ctx.funcs = empty_array();
+    let table = userfunc::reovim_user_func_tbl_get();
+    let mut error = ApiError {
+        kind: NO_ERROR,
+        message: ptr::null_mut(),
+    };
+    let mut cmd = Vec::new();
+    // SAFETY: Runs on the editor main thread; `table` is the live userfunc hashtab with `mask + 1` slots.
     unsafe {
-        ctx.funcs = empty_array();
-        let table = userfunc::reovim_user_func_tbl_get();
-        let mut todo = (*table).used;
-        let mut slot = (*table).array;
-        let mut error = ApiError {
-            kind: NO_ERROR,
-            message: ptr::null_mut(),
-        };
-        while todo > 0 {
-            let key = (*slot).key;
-            if !key.is_null() && key != crate::value::host::removed() {
-                todo -= 1;
-                let length = garray::string_len(key);
-                let lambda = length >= 8 && core::slice::from_raw_parts(key, 8) == b"<lambda>";
-                let script = *key == 128;
-                if !lambda && (!script_only || script) {
-                    let cmd = allocation::reovim_xmalloc(length + 7).cast::<u8>();
-                    ptr::copy_nonoverlapping(b"func! ".as_ptr(), cmd, 6);
-                    ptr::copy_nonoverlapping(key, cmd.add(6), length + 1);
-                    let text = ctx_execute(
-                        ApiString {
-                            data: cmd,
-                            size: length + 6,
-                        },
-                        &mut error,
-                    );
-                    crate::allocation::xfree(cmd.cast());
-                    if error.kind == NO_ERROR {
-                        let array = &mut ctx.funcs;
-                        if array.size == array.capacity {
-                            let capacity = if array.capacity == 0 {
-                                8
-                            } else {
-                                array.capacity * 2
-                            };
-                            array.items = allocation::reovim_xrealloc(
-                                array.items.cast(),
-                                capacity * core::mem::size_of::<ApiObject>(),
-                            )
-                            .cast();
-                            array.capacity = capacity;
-                        }
-                        ptr::write(
-                            array.items.add(array.size),
-                            ApiObject {
-                                kind: 4,
-                                data: ApiData { string: text },
-                            },
-                        );
-                        array.size += 1;
-                    }
-                    ctx_clear_error(&mut error);
-                }
+        if table.is_null() || (*table).array.is_null() {
+            return;
+        }
+        let removed = crate::value::host::removed();
+        let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
+        for slot in slots {
+            if !slot.is_live(removed) {
+                continue;
             }
-            slot = slot.add(1);
+            let key_bytes = core::ffi::CStr::from_ptr(slot.key.cast()).to_bytes();
+            if !is_saveable_func_name(key_bytes, script_only) {
+                continue;
+            }
+            cmd.clear();
+            cmd.extend_from_slice(b"func! ");
+            cmd.extend_from_slice(key_bytes);
+            cmd.push(0);
+            let text = ctx_execute(
+                ApiString {
+                    data: cmd.as_mut_ptr(),
+                    size: key_bytes.len() + 6,
+                },
+                &mut error,
+            );
+            if error.kind == NO_ERROR {
+                let array = &mut ctx.funcs;
+                if array.size == array.capacity {
+                    let capacity = if array.capacity == 0 {
+                        8
+                    } else {
+                        array.capacity * 2
+                    };
+                    array.items = allocation::reovim_xrealloc(
+                        array.items.cast(),
+                        capacity * core::mem::size_of::<ApiObject>(),
+                    )
+                    .cast();
+                    array.capacity = capacity;
+                }
+                let out_slots = core::slice::from_raw_parts_mut(array.items, array.capacity);
+                out_slots[array.size] = ApiObject {
+                    kind: 4,
+                    data: ApiData { string: text },
+                };
+                array.size += 1;
+            }
+            ctx_clear_error(&mut error);
         }
     }
 }
+
 fn restore_functions(ctx: &Context) {
-    // SAFETY: `ctx.funcs.items` holds `ctx.funcs.size` initialized `ApiObject` strings.
+    if ctx.funcs.items.is_null() || ctx.funcs.size == 0 {
+        return;
+    }
+    // SAFETY: `ctx.funcs.items` holds `ctx.funcs.size` initialized NUL-terminated `ApiObject` strings.
     unsafe {
-        let mut index = 0;
-        while index < ctx.funcs.size {
-            ctx_command(core::ffi::CStr::from_ptr(
-                (*ctx.funcs.items.add(index)).data.string.data.cast(),
-            ));
-            index += 1;
+        let items = core::slice::from_raw_parts(ctx.funcs.items, ctx.funcs.size);
+        for item in items {
+            ctx_command(core::ffi::CStr::from_ptr(item.data.string.data.cast()));
         }
     }
 }
+
 fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
+    let mut output = empty_string();
+    let mut value = Value {
+        kind: 0,
+        lock: 0,
+        data: Payload { number: 0 },
+    };
     // SAFETY: `array` is a valid `ApiArray` and `error` is a valid mutable `ApiError`.
     unsafe {
-        let mut output = empty_string();
-        let mut value = Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
         ctx_object_to_vim(
             ApiObject {
                 kind: 5,
@@ -192,13 +212,12 @@ fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
             &mut value,
             error,
         );
-        if value.kind != 4
-            || !parser::reovim_encode_vim_list_to_buf(
-                value.data.list,
-                &mut output.size,
-                &mut output.data,
-            )
-        {
+        let encoded = TypvalRef::from_ref(&value)
+            .as_list_ptr()
+            .is_some_and(|list| {
+                parser::reovim_encode_vim_list_to_buf(list, &mut output.size, &mut output.data)
+            });
+        if !encoded {
             ctx_error(
                 error,
                 EXCEPTION_ERROR,
@@ -207,17 +226,17 @@ fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
                     .cast(),
             );
         }
-        crate::value::typval_retired::entry_tv_clear(&mut value);
-        output
     }
+    TypvalMut::from_mut(&mut value).clear();
+    output
 }
+
 /// # Safety
 /// Direct C entry point for `ctx_free_all`.
 pub unsafe extern "C" fn ctx_free_all() {
     let drained: Vec<Context> = CTX_STACK.with_borrow_mut(core::mem::take);
     for mut ctx in drained {
-        // SAFETY: each saved `Context` owns its encoded strings and function array.
-        unsafe { free(&raw mut ctx) };
+        free_context_fields(&mut ctx);
     }
 }
 
@@ -243,46 +262,48 @@ pub use free as ctx_free;
 /// # Safety
 /// Direct C entry point for `ctx_save`.
 pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
+    let mut local = empty_context();
+    // SAFETY: When non-null, caller guarantees `ctx` points to a valid writable `Context`; shada upcalls run on the main thread.
     unsafe {
-        let mut local = empty_context();
-        let target = if ctx.is_null() { &raw mut local } else { ctx };
+        let target = if ctx.is_null() { &mut local } else { &mut *ctx };
         if flags & 1 != 0 {
-            (*target).regs = shada_encode_regs();
+            target.regs = shada_encode_regs();
         }
         if flags & 2 != 0 {
-            (*target).jumps = shada_encode_jumps();
+            target.jumps = shada_encode_jumps();
         }
         if flags & 4 != 0 {
-            (*target).bufs = shada_encode_buflist();
+            target.bufs = shada_encode_buflist();
         }
         if flags & 8 != 0 {
-            (*target).gvars = shada_encode_gvars();
+            target.gvars = shada_encode_gvars();
         }
         if flags & 32 != 0 {
-            save_functions(&mut *target, false);
+            save_functions(target, false);
         } else if flags & 16 != 0 {
-            save_functions(&mut *target, true);
+            save_functions(target, true);
         }
-        if ctx.is_null() {
-            CTX_STACK.with_borrow_mut(|stack| stack.push(local));
-        }
+    }
+    if ctx.is_null() {
+        CTX_STACK.with_borrow_mut(|stack| stack.push(local));
     }
 }
 
 /// # Safety
 /// Direct C entry point for `ctx_restore`.
 pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
+    let free_after = ctx.is_null();
+    let mut popped;
+    // SAFETY: When non-null, caller guarantees `ctx` points to a valid `Context`; shada/option upcalls run on the main thread.
     unsafe {
-        let free_after = ctx.is_null();
-        let mut popped;
-        let ctx = if free_after {
+        let target = if free_after {
             let Some(item) = CTX_STACK.with_borrow_mut(Vec::pop) else {
                 return false;
             };
             popped = item;
-            &raw mut popped
+            &mut popped
         } else {
-            ctx
+            &mut *ctx
         };
         let saved = ctx_get_shada();
         ctx_set_shada(OptionValue {
@@ -295,74 +316,71 @@ pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
             },
         });
         if flags & 1 != 0 {
-            ctx_read_shada((*ctx).regs, SHADA_READ_FLAGS);
+            ctx_read_shada(target.regs, SHADA_READ_FLAGS);
         }
         if flags & 2 != 0 {
-            ctx_read_shada((*ctx).jumps, SHADA_READ_FLAGS);
+            ctx_read_shada(target.jumps, SHADA_READ_FLAGS);
         }
         if flags & 4 != 0 {
-            ctx_read_shada((*ctx).bufs, SHADA_READ_FLAGS);
+            ctx_read_shada(target.bufs, SHADA_READ_FLAGS);
         }
         if flags & 8 != 0 {
-            ctx_read_shada((*ctx).gvars, SHADA_READ_FLAGS);
+            ctx_read_shada(target.gvars, SHADA_READ_FLAGS);
         }
         if flags & 32 != 0 {
-            restore_functions(&*ctx);
+            restore_functions(target);
         }
         if free_after {
-            free(ctx);
+            free_context_fields(target);
         }
         ctx_set_shada(saved);
         optval_free(saved);
-        true
     }
+    true
 }
 
 /// # Safety
 /// Direct C entry point for `ctx_to_dict`.
 pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
+    // SAFETY: Caller guarantees `ctx` is valid and `arena` is valid or null on the editor main thread.
     unsafe {
         let items =
             allocation::reovim_arena_alloc(arena, 5 * core::mem::size_of::<ApiPair>(), true)
                 .cast::<ApiPair>();
+        let pairs = core::slice::from_raw_parts_mut(items, 5);
+        let ctx_ref = &*ctx;
         let fields = [
-            (c"regs", (*ctx).regs),
-            (c"jumps", (*ctx).jumps),
-            (c"bufs", (*ctx).bufs),
-            (c"gvars", (*ctx).gvars),
+            (c"regs", ctx_ref.regs),
+            (c"jumps", ctx_ref.jumps),
+            (c"bufs", ctx_ref.bufs),
+            (c"gvars", ctx_ref.gvars),
         ];
         for (index, (key, text)) in fields.iter().enumerate() {
-            ptr::write(
-                items.add(index),
-                ApiPair {
-                    key: ApiString {
-                        data: key.as_ptr().cast_mut().cast(),
-                        size: key.count_bytes(),
-                    },
-                    value: ApiObject {
-                        kind: 5,
-                        data: ApiData {
-                            array: ctx_string_to_array(*text, false, arena),
-                        },
-                    },
-                },
-            );
-        }
-        ptr::write(
-            items.add(4),
-            ApiPair {
+            pairs[index] = ApiPair {
                 key: ApiString {
-                    data: c"funcs".as_ptr().cast_mut().cast(),
-                    size: 5,
+                    data: key.as_ptr().cast_mut().cast(),
+                    size: key.count_bytes(),
                 },
                 value: ApiObject {
                     kind: 5,
                     data: ApiData {
-                        array: ctx_copy_array((*ctx).funcs, arena),
+                        array: ctx_string_to_array(*text, false, arena),
                     },
                 },
+            };
+        }
+        pairs[4] = ApiPair {
+            key: ApiString {
+                data: c"funcs".as_ptr().cast_mut().cast(),
+                size: 5,
             },
-        );
+            value: ApiObject {
+                kind: 5,
+                data: ApiData {
+                    array: ctx_copy_array(ctx_ref.funcs, arena),
+                },
+            },
+        };
         ApiDict {
             size: 5,
             capacity: 5,
@@ -378,36 +396,43 @@ pub unsafe extern "C" fn ctx_from_dict(
     ctx: *mut Context,
     error: *mut ApiError,
 ) -> i32 {
+    if dict.items.is_null() || dict.size == 0 {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `dict.items` holds `dict.size` initialized `ApiPair`s and `ctx`/`error` are valid.
     unsafe {
         let mut flags = 0;
-        let mut index = 0;
-        while index < dict.size && (*error).kind == NO_ERROR {
-            let item = *dict.items.add(index);
-            index += 1;
-            if item.value.kind != 5 {
+        let items = core::slice::from_raw_parts(dict.items, dict.size);
+        let ctx_ref = &mut *ctx;
+        let err_ref = &mut *error;
+        for &item in items {
+            if err_ref.kind != NO_ERROR {
+                break;
+            }
+            if item.value.kind != 5 || item.key.data.is_null() {
                 continue;
             }
             let key = core::ffi::CStr::from_ptr(item.key.data.cast()).to_bytes();
             match key {
                 b"regs" => {
                     flags |= 1;
-                    (*ctx).regs = array_string(item.value.data.array, &mut *error);
+                    ctx_ref.regs = array_string(item.value.data.array, err_ref);
                 }
                 b"jumps" => {
                     flags |= 2;
-                    (*ctx).jumps = array_string(item.value.data.array, &mut *error);
+                    ctx_ref.jumps = array_string(item.value.data.array, err_ref);
                 }
                 b"bufs" => {
                     flags |= 4;
-                    (*ctx).bufs = array_string(item.value.data.array, &mut *error);
+                    ctx_ref.bufs = array_string(item.value.data.array, err_ref);
                 }
                 b"gvars" => {
                     flags |= 8;
-                    (*ctx).gvars = array_string(item.value.data.array, &mut *error);
+                    ctx_ref.gvars = array_string(item.value.data.array, err_ref);
                 }
                 b"funcs" => {
                     flags |= 32;
-                    (*ctx).funcs = ctx_copy_object(item.value, ptr::null_mut()).data.array;
+                    ctx_ref.funcs = ctx_copy_object(item.value, ptr::null_mut()).data.array;
                 }
                 _ => {}
             }
@@ -430,3 +455,18 @@ crate::foundations::layout!(
         items
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::is_saveable_func_name;
+
+    #[test]
+    fn is_saveable_func_name_filters_lambdas_and_script_locals() {
+        assert!(is_saveable_func_name(b"MyGlobalFunc", false));
+        assert!(!is_saveable_func_name(b"MyGlobalFunc", true));
+        assert!(is_saveable_func_name(b"\x80SNR_1_helper", false));
+        assert!(is_saveable_func_name(b"\x80SNR_1_helper", true));
+        assert!(!is_saveable_func_name(b"<lambda>42", false));
+        assert!(!is_saveable_func_name(b"<lambda>42", true));
+    }
+}

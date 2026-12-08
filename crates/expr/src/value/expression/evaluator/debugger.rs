@@ -313,39 +313,47 @@ pub(crate) fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
 pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
     retired::debug_skipped_set(false);
     let name = retired::debug_breakpoint_name_get();
-    // SAFETY: `command` is a live `ExCommand`; `name` (if non-null) is a valid NUL-terminated C string.
-    unsafe {
-        if !name.is_null() {
-            if command.skip == 0 {
-                let cstr = CStr::from_ptr(name.cast());
-                let (prefix, suffix) = if cstr.to_bytes().starts_with(&SNR) {
-                    (c"<SNR>", CStr::from_ptr(name.add(3).cast()))
-                } else {
-                    (c"", cstr)
-                };
-                retired::emit_message(DebugMsg::BreakpointHit {
-                    line: retired::debug_breakpoint_lnum_get(),
-                    prefix,
-                    name: suffix,
-                });
-                retired::debug_breakpoint_name_set(ptr::null_mut());
-                reovim_debug_loop(CStr::from_ptr(command.command.cast()));
-            } else {
-                retired::debug_skipped_set(true);
-                retired::debug_skipped_name_set(name);
-                retired::debug_breakpoint_name_set(ptr::null_mut());
-            }
-        } else if reovim_base::editor_globals::ex_nesting_level()
-            <= reovim_base::editor_globals::debug_break_level()
-        {
-            if command.skip == 0 {
-                reovim_debug_loop(CStr::from_ptr(command.command.cast()));
-            } else {
-                retired::debug_skipped_set(true);
-                retired::debug_skipped_name_set(ptr::null_mut());
-            }
-        }
+    let should_break = !name.is_null()
+        || reovim_base::editor_globals::ex_nesting_level()
+            <= reovim_base::editor_globals::debug_break_level();
+    if !should_break {
+        return;
     }
+    if command.skip != 0 {
+        retired::debug_skipped_set(true);
+        retired::debug_skipped_name_set(if name.is_null() {
+            ptr::null_mut()
+        } else {
+            name
+        });
+        if !name.is_null() {
+            retired::debug_breakpoint_name_set(ptr::null_mut());
+        }
+        return;
+    }
+    // SAFETY: `name` (when non-null) and `command.command` are valid NUL-terminated C strings.
+    let (name_cstr, cmd_cstr) = unsafe {
+        (
+            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+            CStr::from_ptr(command.command.cast()),
+        )
+    };
+    if let Some(name_cstr) = name_cstr {
+        let (prefix, suffix) = if name_cstr.to_bytes().starts_with(&SNR) {
+            let tail =
+                CStr::from_bytes_with_nul(&name_cstr.to_bytes_with_nul()[3..]).unwrap_or(name_cstr);
+            (c"<SNR>", tail)
+        } else {
+            (c"", name_cstr)
+        };
+        retired::emit_message(DebugMsg::BreakpointHit {
+            line: retired::debug_breakpoint_lnum_get(),
+            prefix,
+            name: suffix,
+        });
+        retired::debug_breakpoint_name_set(ptr::null_mut());
+    }
+    reovim_debug_loop(cmd_cstr);
 }
 
 pub(crate) fn reovim_debug_check_skipped(command: &mut ExCommand) -> bool {
@@ -392,25 +400,19 @@ fn find_entry_mut(
 
 fn find_in_table(
     file: bool,
-    filename: *mut u8,
+    filename: &CStr,
     after: i32,
     table: BreakTable,
-    force: *mut bool,
+    mut force: Option<&mut bool>,
 ) -> i32 {
     if retired::with_table(table, <[BreakpointEntry]>::is_empty) {
         return 0;
     }
     let is_prof = table == BreakTable::Profiling;
-    let expanded_snr = if !file && !filename.is_null() {
-        // SAFETY: `filename` is a valid NUL-terminated C string from the caller.
-        let bytes = unsafe { CStr::from_ptr(filename.cast()) }.to_bytes();
-        format_snr_name(bytes)
-    } else {
-        None
-    };
-    let match_name_ptr: *mut u8 = expanded_snr
-        .as_ref()
-        .map_or(filename, |s| s.as_ptr().cast_mut().cast());
+    let expanded_snr = (!file)
+        .then(|| format_snr_name(filename.to_bytes()))
+        .flatten();
+    let match_name: &CStr = expanded_snr.as_deref().unwrap_or(filename);
 
     let mut best_line = 0i32;
     let mut index = 0usize;
@@ -452,23 +454,23 @@ fn find_in_table(
                     let Some(prog) = entry.program.as_mut() else {
                         return;
                     };
-                    // SAFETY: `prog` is a live `vim_regcomp` program; `match_name_ptr` is NUL-terminated;
-                    // `force` (if non-null) is a valid writable `bool*`.
-                    unsafe {
-                        let interrupted = *retired::got_int();
+                    let interrupted = retired::got_int_get();
+                    // SAFETY: `prog` is a live `vim_regcomp` program and `match_name` is NUL-terminated.
+                    let matched = unsafe {
                         *retired::got_int() = false;
                         let matched = retired::vim_regexec_prog(
                             prog.as_ptr_mut().cast(),
                             false,
-                            match_name_ptr,
+                            match_name.as_ptr().cast_mut().cast(),
                             0,
                         );
                         *retired::got_int() |= interrupted;
-                        if matched {
-                            best_line = entry.key.line;
-                            if !force.is_null() {
-                                *force = entry.force;
-                            }
+                        matched
+                    };
+                    if matched {
+                        best_line = entry.key.line;
+                        if let Some(force_ref) = force.as_deref_mut() {
+                            *force_ref = entry.force;
                         }
                     }
                 });
@@ -495,7 +497,11 @@ fn find_in_table(
                             // SAFETY: Both `curr` and `prev` are live owned `Value*`s.
                             let differs = unsafe {
                                 reovim_typval_compare(curr.as_ptr(), prev.as_ptr(), 9, false) == 1
-                                    && (*curr.as_ptr()).data.number == 0
+                                    && reovim_features::safe_facade::TypvalRef::from_ref(
+                                        &*curr.as_ptr(),
+                                    )
+                                    .as_number()
+                                        == Some(0)
                             };
                             if differs {
                                 retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
@@ -541,13 +547,7 @@ fn find_in_table(
 }
 
 pub(crate) fn reovim_debug_find_breakpoint(file: bool, filename: &CStr, after: i32) -> i32 {
-    find_in_table(
-        file,
-        filename.as_ptr().cast_mut().cast(),
-        after,
-        BreakTable::Breakpoints,
-        ptr::null_mut(),
-    )
+    find_in_table(file, filename, after, BreakTable::Breakpoints, None)
 }
 
 pub(crate) fn reovim_debug_has_profiling(
@@ -555,13 +555,7 @@ pub(crate) fn reovim_debug_has_profiling(
     filename: &CStr,
     force: Option<&mut bool>,
 ) -> bool {
-    find_in_table(
-        file,
-        filename.as_ptr().cast_mut().cast(),
-        0,
-        BreakTable::Profiling,
-        force.map_or(ptr::null_mut(), ptr::from_mut),
-    ) != 0
+    find_in_table(file, filename, 0, BreakTable::Profiling, force) != 0
 }
 
 #[inline]
@@ -953,6 +947,84 @@ pub fn parse_debug_prompt_cmd(line: &[u8], prev_cmd: i32) -> (DebugPromptAction,
     (action, last_cmd)
 }
 
+/// Pure Safe Rust debugger prompt action dispatcher.
+/// Returns `Some(set_got_int)` to exit the debug loop, or `None` to prompt again.
+fn dispatch_debug_prompt_action(
+    action: DebugPromptAction,
+    cmd_cstr: &CStr,
+    line_cstr: &CStr,
+) -> Option<bool> {
+    match action {
+        DebugPromptAction::Cont => {
+            reovim_base::editor_globals::set_debug_break_level(-1);
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
+            Some(false)
+        }
+        DebugPromptAction::Next => {
+            reovim_base::editor_globals::set_debug_break_level(
+                reovim_base::editor_globals::ex_nesting_level(),
+            );
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
+            Some(false)
+        }
+        DebugPromptAction::Step => {
+            reovim_base::editor_globals::set_debug_break_level(9999);
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
+            Some(false)
+        }
+        DebugPromptAction::Finish => {
+            reovim_base::editor_globals::set_debug_break_level(
+                reovim_base::editor_globals::ex_nesting_level().wrapping_sub(1),
+            );
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
+            Some(false)
+        }
+        DebugPromptAction::Quit => {
+            reovim_base::editor_globals::set_debug_break_level(-1);
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
+            Some(true)
+        }
+        DebugPromptAction::Interrupt => {
+            reovim_base::editor_globals::set_debug_break_level(9999);
+            retired::debug_last_command_set(3);
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
+            Some(true)
+        }
+        DebugPromptAction::Backtrace => {
+            show_backtrace(cmd_cstr);
+            None
+        }
+        DebugPromptAction::Frame(arg) => {
+            match arg {
+                None => show_backtrace(cmd_cstr),
+                Some(bytes) => set_backtrace_level(&bytes),
+            }
+            None
+        }
+        DebugPromptAction::Up => {
+            reovim_base::editor_globals::set_debug_backtrace_level(
+                reovim_base::editor_globals::debug_backtrace_level().wrapping_add(1),
+            );
+            check_backtrace_level();
+            None
+        }
+        DebugPromptAction::Down => {
+            reovim_base::editor_globals::set_debug_backtrace_level(
+                reovim_base::editor_globals::debug_backtrace_level().wrapping_sub(1),
+            );
+            check_backtrace_level();
+            None
+        }
+        DebugPromptAction::ExecuteEx => {
+            let level = reovim_base::editor_globals::debug_break_level();
+            reovim_base::editor_globals::set_debug_break_level(-1);
+            retired::execute_line(line_cstr, DOCMD_FLAGS);
+            reovim_base::editor_globals::set_debug_break_level(level);
+            None
+        }
+    }
+}
+
 pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
     // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
     unsafe {
@@ -1050,75 +1122,17 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
                 let (action, new_last_cmd) =
                     parse_debug_prompt_cmd(line.as_bytes(), retired::debug_last_command_get());
                 retired::debug_last_command_set(new_last_cmd);
-                match action {
-                    DebugPromptAction::Cont => {
-                        reovim_base::editor_globals::set_debug_break_level(-1);
-                        reovim_base::editor_globals::set_debug_backtrace_level(0);
-                        break;
-                    }
-                    DebugPromptAction::Next => {
-                        reovim_base::editor_globals::set_debug_break_level(
-                            reovim_base::editor_globals::ex_nesting_level(),
-                        );
-                        reovim_base::editor_globals::set_debug_backtrace_level(0);
-                        break;
-                    }
-                    DebugPromptAction::Step => {
-                        reovim_base::editor_globals::set_debug_break_level(9999);
-                        reovim_base::editor_globals::set_debug_backtrace_level(0);
-                        break;
-                    }
-                    DebugPromptAction::Finish => {
-                        reovim_base::editor_globals::set_debug_break_level(
-                            reovim_base::editor_globals::ex_nesting_level().wrapping_sub(1),
-                        );
-                        reovim_base::editor_globals::set_debug_backtrace_level(0);
-                        break;
-                    }
-                    DebugPromptAction::Quit => {
+                let is_ex = matches!(action, DebugPromptAction::ExecuteEx);
+                if let Some(set_got_int) =
+                    dispatch_debug_prompt_action(action, cmd_cstr, line.as_cstr())
+                {
+                    if set_got_int {
                         (*retired::got_int()) = true;
-                        reovim_base::editor_globals::set_debug_break_level(-1);
-                        reovim_base::editor_globals::set_debug_backtrace_level(0);
-                        break;
                     }
-                    DebugPromptAction::Interrupt => {
-                        (*retired::got_int()) = true;
-                        reovim_base::editor_globals::set_debug_break_level(9999);
-                        retired::debug_last_command_set(3);
-                        reovim_base::editor_globals::set_debug_backtrace_level(0);
-                        break;
-                    }
-                    DebugPromptAction::Backtrace => {
-                        show_backtrace(cmd_cstr);
-                        continue;
-                    }
-                    DebugPromptAction::Frame(arg) => {
-                        match arg {
-                            None => show_backtrace(cmd_cstr),
-                            Some(bytes) => set_backtrace_level(&bytes),
-                        }
-                        continue;
-                    }
-                    DebugPromptAction::Up => {
-                        reovim_base::editor_globals::set_debug_backtrace_level(
-                            reovim_base::editor_globals::debug_backtrace_level().wrapping_add(1),
-                        );
-                        check_backtrace_level();
-                        continue;
-                    }
-                    DebugPromptAction::Down => {
-                        reovim_base::editor_globals::set_debug_backtrace_level(
-                            reovim_base::editor_globals::debug_backtrace_level().wrapping_sub(1),
-                        );
-                        check_backtrace_level();
-                        continue;
-                    }
-                    DebugPromptAction::ExecuteEx => {
-                        let level = reovim_base::editor_globals::debug_break_level();
-                        reovim_base::editor_globals::set_debug_break_level(-1);
-                        retired::execute_line(line.as_cstr(), DOCMD_FLAGS);
-                        reovim_base::editor_globals::set_debug_break_level(level);
-                    }
+                    break;
+                }
+                if !is_ex {
+                    continue;
                 }
             }
             reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));

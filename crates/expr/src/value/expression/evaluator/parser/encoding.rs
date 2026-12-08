@@ -3,19 +3,25 @@ use super::*;
 pub use crate::value::expr_types::Event;
 use crate::viml_vec::{self as viml, Vector};
 type Stack = Vector<ConversionValue, 8>;
-struct Walker<const FORMAT: i32> {
+enum OutputSink<'a> {
+    GArray(&'a mut GArray),
+    Packer(&'a mut PackerBuffer),
+    Api(*mut c_void),
+}
+
+struct Walker<'a, const FORMAT: i32> {
     specials: bool,
     types: *const *const List,
-    output: *mut c_void,
+    output: OutputSink<'a>,
     label: *const u8,
     stack: *mut Stack,
     copy_id: i32,
 }
-impl<const FORMAT: i32> Walker<FORMAT> {
-    fn event(&self, event: Event) -> bool {
+impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
+    fn event(&mut self, event: Event) -> bool {
         self.output_event(&event)
     }
-    fn simple(&self, kind: i32, value: *mut Value) -> bool {
+    fn simple(&mut self, kind: i32, value: *mut Value) -> bool {
         if FORMAT == 3 {
             match kind {
                 0 => self.pack_check(),
@@ -32,15 +38,18 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                 return true;
             }
             if matches!(kind, 16 | 17 | 20..=22) {
-                // SAFETY: `self.output` is a valid API output sink for the lifetime of `Walker<4>`.
+                let OutputSink::Api(output) = self.output else {
+                    unreachable!();
+                };
+                // SAFETY: `output` is a valid API output sink for the lifetime of `Walker<4>`.
                 return unsafe {
-                    crate::upcalls_l6_api::reovim_upcall_l6a_output_control(self.output, kind)
+                    crate::upcalls_l6_api::reovim_upcall_l6a_output_control(output, kind)
                 };
             }
         }
         self.event(Event::new(kind, value))
     }
-    fn sized(&self, kind: i32, value: *mut Value, length: usize) -> bool {
+    fn sized(&mut self, kind: i32, value: *mut Value, length: usize) -> bool {
         if FORMAT == 3 && matches!(kind, 15 | 19) {
             self.pack_count(length, kind == 19);
             return true;
@@ -49,7 +58,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         event.length = length;
         self.event(event)
     }
-    fn numeric(&self, kind: i32, value: *mut Value, number: i64) -> bool {
+    fn numeric(&mut self, kind: i32, value: *mut Value, number: i64) -> bool {
         // one() already performs the pack-capacity check. Integer output
         // has no error/frame callback and needs no general Event payload.
         if FORMAT == 3 {
@@ -65,16 +74,19 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             return true;
         }
         if FORMAT == 4 && matches!(kind, 2..=4) {
-            // SAFETY: `self.output` is a valid API output sink for the lifetime of `Walker<4>`.
+            let OutputSink::Api(output) = self.output else {
+                unreachable!();
+            };
+            // SAFETY: `output` is a valid API output sink for the lifetime of `Walker<4>`.
             return unsafe {
-                crate::upcalls_l6_api::reovim_upcall_l6a_output_numeric(self.output, kind, number)
+                crate::upcalls_l6_api::reovim_upcall_l6a_output_numeric(output, kind, number)
             };
         }
         let mut event = Event::new(kind, value);
         event.number = number;
         self.event(event)
     }
-    fn text(&self, kind: i32, value: *mut Value, slice: &[u8]) -> bool {
+    fn text(&mut self, kind: i32, value: *mut Value, slice: &[u8]) -> bool {
         if FORMAT == 3 && matches!(kind, 6 | 7) {
             self.pack_string_slice(slice, kind == 7);
             return true;
@@ -85,9 +97,12 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             (slice.as_ptr(), slice.len())
         };
         if FORMAT == 4 && matches!(kind, 6 | 7) {
-            // SAFETY: `self.output` is valid for `Walker<4>` and `bytes` has `length` bytes.
+            let OutputSink::Api(output) = self.output else {
+                unreachable!();
+            };
+            // SAFETY: `output` is valid for `Walker<4>` and `bytes` has `length` bytes.
             return unsafe {
-                crate::upcalls_l6_api::reovim_upcall_l6a_output_text(self.output, bytes, length)
+                crate::upcalls_l6_api::reovim_upcall_l6a_output_text(output, bytes, length)
             };
         }
         let mut event = Event::new(kind, value);
@@ -100,7 +115,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         unsafe { viml::push(self.stack, value) }
     }
     // Native NOTDONE=2, successful recursion=1, failure=0.
-    fn reference(&self, container: *const c_void, id: &mut i32, kind: i32) -> i32 {
+    fn reference(&mut self, container: *const c_void, id: &mut i32, kind: i32) -> i32 {
         if *id == self.copy_id {
             let mut event = Event::new(23, ptr::null_mut());
             event.container = container;
@@ -111,7 +126,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             2
         }
     }
-    fn list(&self, value: *mut Value, list: *mut List, kind: i32) -> bool {
+    fn list(&mut self, value: *mut Value, list: *mut List, kind: i32) -> bool {
         // SAFETY: `list` is either null or a live Vimscript `List` owned by the walked `Value`.
         unsafe {
             if list.is_null() {
@@ -146,8 +161,11 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                             (*next).value
                         ))
                     {
+                        let OutputSink::Api(output) = self.output else {
+                            unreachable!();
+                        };
                         crate::upcalls_l6_api::reovim_upcall_l6a_output_leaf(
-                            self.output,
+                            output,
                             ptr::addr_of!((*item).value),
                         );
                         item = next;
@@ -157,8 +175,11 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         }
                         break;
                     }
+                    let OutputSink::Api(output) = self.output else {
+                        unreachable!();
+                    };
                     crate::upcalls_l6_api::reovim_upcall_l6a_output_list_leaf(
-                        self.output,
+                        output,
                         ptr::addr_of!((*item).value),
                     );
                     item = next;
@@ -195,7 +216,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             true
         }
     }
-    fn dict(&self, value: *mut Value, location: *mut *mut Dict) -> bool {
+    fn dict(&mut self, value: *mut Value, location: *mut *mut Dict) -> bool {
         // SAFETY: `location` points to a non-null live `Dict` slot in the walked `Value` or `Partial`.
         unsafe {
             let dict = *location;
@@ -225,27 +246,27 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         }
     }
     // Malformed special representations fall back to ordinary dictionary output.
-    fn special(&self, value: &mut Value) -> Option<bool> {
+    fn special(&mut self, value: &mut Value) -> Option<bool> {
         // SAFETY: `value` has `DICT` kind with a non-null `data.dict` pointer.
         unsafe {
             let dict = value.data.dict;
             if !self.specials || (*dict).table.used != 2 {
                 return None;
             }
-            let ty = reovim_tv_dict_find(dict, c"_TYPE".as_ptr().cast(), 5);
-            if ty.is_null() || (*ty).value.kind != LIST {
+            let dict_ref = crate::value::DictRef::from_raw(dict)?;
+            let ty = dict_ref.find_value(b"_TYPE")?;
+            if ty.kind() != LIST {
                 return None;
             }
-            let data = reovim_tv_dict_find(dict, c"_VAL".as_ptr().cast(), 4);
-            if data.is_null() {
-                return None;
-            }
-            let kind = (0..8).find(|&i| (*ty).value.data.list.cast_const() == *self.types.add(i));
+            let data = dict_ref.find_value(b"_VAL")?;
+            let ty_list = (*ty.as_ptr()).data.list.cast_const();
+            let types = self.types;
+            let kind = (0..8).find(|&i| ty_list == *types.add(i));
             if !self.simple(0, value) {
                 return Some(false);
             }
             let kind = kind?;
-            let data = ptr::addr_of_mut!((*data).value);
+            let data = data.as_ptr();
             Some(match kind {
                 0 => self.simple(1, value),
                 1 => {
@@ -267,13 +288,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         *number = (*item).value.data.number;
                         item = (*item).next;
                     }
-                    if numbers[0] == 0 || numbers[1..].iter().any(|&n| n < 0) {
-                        return None;
-                    }
-                    let unsigned = ((numbers[1] as u64) << 62)
-                        | ((numbers[2] as u64) << 31)
-                        | (numbers[3] as u64);
-                    if numbers[0] > 0 {
+                    let (positive, unsigned) = decode_msgpack_int_parts(numbers)?;
+                    if positive {
                         let mut event = Event::new(4, value);
                         event.unsigned_number = unsigned;
                         self.event(event)
@@ -351,13 +367,39 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             })
         }
     }
-    fn one(&self, value: &mut Value) -> bool {
+    fn one(&mut self, value: &mut Value) -> bool {
         let value_ptr = core::ptr::from_mut(value);
-        // SAFETY: `value` is a live Vimscript `Value`; union reads are gated by `value.kind`.
-        unsafe {
-            if !self.simple(0, value_ptr) {
-                return false;
+        if !self.simple(0, value_ptr) {
+            return false;
+        }
+        if let Some(snapshot) = value.scalar_snapshot() {
+            match snapshot {
+                crate::value::ScalarSnapshot::Number(n) => return self.numeric(3, value_ptr, n),
+                crate::value::ScalarSnapshot::Float(f) => {
+                    let mut event = Event::new(5, value_ptr);
+                    event.floating = f;
+                    return self.event(event);
+                }
+                crate::value::ScalarSnapshot::Bool(small) => {
+                    return match small {
+                        0 => self.numeric(2, value_ptr, 0),
+                        1 => self.numeric(2, value_ptr, 1),
+                        _ => true,
+                    };
+                }
+                crate::value::ScalarSnapshot::Special(small) => {
+                    return if small == 0 {
+                        self.simple(1, value_ptr)
+                    } else {
+                        true
+                    };
+                }
+                crate::value::ScalarSnapshot::Unknown => return self.simple(25, value_ptr),
+                crate::value::ScalarSnapshot::NullContainer(_) => {}
             }
+        }
+        // SAFETY: `value` is a live non-scalar `Value`; union reads are gated by `value.kind`.
+        unsafe {
             match value.kind {
                 STRING => {
                     let text = value.data.string;
@@ -367,24 +409,6 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         core::slice::from_raw_parts(text, garray::string_len(text))
                     };
                     self.text(6, value_ptr, slice)
-                }
-                NUMBER => self.numeric(3, value_ptr, value.data.number),
-                FLOAT => {
-                    let mut event = Event::new(5, value_ptr);
-                    event.floating = value.data.float;
-                    self.event(event)
-                }
-                BOOL => match value.data.small {
-                    0 => self.numeric(2, value_ptr, 0),
-                    1 => self.numeric(2, value_ptr, 1),
-                    _ => true,
-                },
-                SPECIAL => {
-                    if value.data.small == 0 {
-                        self.simple(1, value_ptr)
-                    } else {
-                        true
-                    }
                 }
                 BLOB => {
                     let blob = value.data.blob;
@@ -455,12 +479,11 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         self.dict(value_ptr, location)
                     }
                 }
-                UNKNOWN => self.simple(25, value_ptr),
                 _ => unreachable!(),
             }
         }
     }
-    fn walk(&self, root: &mut Value) -> bool {
+    fn walk(&mut self, root: &mut Value) -> bool {
         // SAFETY: `self.stack` is initialized for the lifetime of `Walker` and holds live frames.
         unsafe {
             if !self.one(root) {
@@ -628,6 +651,10 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         }
     }
 }
+/// Dispatches recursive value encoding for Vimscript/JSON/msgpack (`format` 0..=3).
+///
+/// # Safety
+/// `types`, `output`, `root`, and `label` must satisfy the format-specific `walk` contract.
 pub(super) unsafe fn encode_walk(
     specials: bool,
     types: *const *const List,
@@ -636,6 +663,7 @@ pub(super) unsafe fn encode_walk(
     root: *mut Value,
     label: *const u8,
 ) -> i32 {
+    // SAFETY: Caller supplies valid `types`, sink `output`, live `root`, and C string `label`.
     unsafe {
         match format {
             0 => walk::<0>(specials, types, output, root, label),
@@ -661,7 +689,13 @@ unsafe fn walk<const FORMAT: i32>(
         let mut storage = [0usize; STACK_WORDS];
         let stack = storage.as_mut_ptr().cast::<Stack>();
         viml::initialize(stack);
-        let walker = Walker::<FORMAT> {
+        let output = match FORMAT {
+            0..=2 => OutputSink::GArray(&mut *output.cast()),
+            3 => OutputSink::Packer(&mut *output.cast()),
+            4 => OutputSink::Api(output),
+            _ => unreachable!(),
+        };
+        let mut walker = Walker::<FORMAT> {
             specials,
             types,
             output,
@@ -675,7 +709,7 @@ unsafe fn walk<const FORMAT: i32>(
     }
 }
 
-impl<const FORMAT: i32> Walker<FORMAT> {
+impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
     fn frame(&self) -> EvaluatorFrame {
         EvaluatorFrame {
             expression: ExpressionFrame {
@@ -686,87 +720,99 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             },
         }
     }
-    fn write(&self, bytes: &[u8]) {
-        // SAFETY: `self.output` is a valid `GArray` sink for text formats in `Walker`.
-        unsafe { append(&self.frame(), &mut *self.output.cast(), bytes) }
+    fn write(&mut self, bytes: &[u8]) {
+        let OutputSink::GArray(ref mut array) = self.output else {
+            unreachable!();
+        };
+        append_garray(array, bytes);
     }
-    fn decimal(&self, number: u64, negative: bool) {
+    fn decimal(&mut self, number: u64, negative: bool) {
         let mut buf = [0u8; 21];
-        self.write(format_decimal_bytes(number, negative, &mut buf));
+        let len = format_decimal_bytes(number, negative, &mut buf).len();
+        let start = buf.len() - len;
+        self.write(&buf[start..]);
     }
     fn error(&self, message: &'static core::ffi::CStr) -> bool {
-        // SAFETY: `message` is a static NUL-terminated format literal.
-        unsafe {
-            (crate::value::typval_retired::reovim_value_message)(
-                crate::value::typval_retired::reovim_value_translate(message.as_ptr().cast()),
-            );
-        }
+        crate::value::expression::safe_tv::emit_error(message);
         false
     }
-    fn quoted_slice(&self, bytes: &[u8]) {
+    fn quoted_slice(&mut self, bytes: &[u8]) {
         write_vim_quoted_bytes(bytes, |chunk| self.write(chunk));
     }
-    fn pack_check(&self) {
-        // SAFETY: `self.output` is a valid `PackerBuffer` for `Walker<3>`.
+    fn pack_check(&mut self) {
+        let OutputSink::Packer(ref mut p) = self.output else {
+            unreachable!();
+        };
+        // SAFETY: `p` is a valid `PackerBuffer` for `Walker<3>`.
         unsafe {
-            let p = self.output.cast::<PackerBuffer>();
+            let p: *mut PackerBuffer = &mut **p;
             if (*p).end.offset_from((*p).position) < 18 {
                 ((*p).flush)(p);
             }
         }
     }
-    fn packed(&self, bytes: &[u8]) {
-        // SAFETY: `self.output` is a valid `PackerBuffer` with reserved capacity for `bytes`.
+    fn packed(&mut self, bytes: &[u8]) {
+        let OutputSink::Packer(ref mut p) = self.output else {
+            unreachable!();
+        };
+        // SAFETY: `p` is a valid `PackerBuffer` with reserved capacity for `bytes`.
         unsafe {
-            let p = self.output.cast::<PackerBuffer>();
-            ptr::copy_nonoverlapping(bytes.as_ptr(), (*p).position, bytes.len());
-            (*p).position = (*p).position.add(bytes.len());
+            ptr::copy_nonoverlapping(bytes.as_ptr(), p.position, bytes.len());
+            p.position = p.position.add(bytes.len());
         }
     }
-    fn pack_raw_slice(&self, bytes: &[u8]) {
+    fn pack_raw_slice(&mut self, bytes: &[u8]) {
         let length = bytes.len();
-        // SAFETY: `self.output` is a valid `PackerBuffer` for `Walker<3>` and `bytes` is a valid slice.
-        unsafe {
-            let p = self.output.cast::<PackerBuffer>();
-            if length > (*p).end.offset_from((*p).position) as usize {
-                crate::event::packer::reserve_owned_raw(p.cast(), length);
-            }
-            let mut offset = 0;
-            while offset < length {
-                let remaining = (*p).end.offset_from((*p).position) as usize;
-                let n = (length - offset).min(remaining);
-                ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), (*p).position, n);
-                (*p).position = (*p).position.add(n);
-                offset += n;
-                if offset < length {
-                    ((*p).flush)(p);
+        {
+            let OutputSink::Packer(ref mut p) = self.output else {
+                unreachable!();
+            };
+            // SAFETY: `p` is a valid `PackerBuffer` for `Walker<3>` and `bytes` is a valid slice.
+            unsafe {
+                let p: *mut PackerBuffer = &mut **p;
+                if length > (*p).end.offset_from((*p).position) as usize {
+                    crate::event::packer::reserve_owned_raw(p.cast(), length);
+                }
+                let mut offset = 0;
+                while offset < length {
+                    let remaining = (*p).end.offset_from((*p).position) as usize;
+                    let n = (length - offset).min(remaining);
+                    ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), (*p).position, n);
+                    (*p).position = (*p).position.add(n);
+                    offset += n;
+                    if offset < length {
+                        ((*p).flush)(p);
+                    }
                 }
             }
         }
         self.pack_check();
     }
-    fn pack_uint(&self, number: u64) {
+    fn pack_uint(&mut self, number: u64) {
         let (buf, len) = encode_msgpack_uint(number);
         self.packed(&buf[..len]);
     }
-    fn pack_integer(&self, number: i64) {
+    fn pack_integer(&mut self, number: i64) {
         let (buf, len) = encode_msgpack_int(number);
         self.packed(&buf[..len]);
     }
-    fn pack_count(&self, count: usize, map: bool) {
+    fn pack_count(&mut self, count: usize, map: bool) {
         let (buf, len) = encode_msgpack_count(count, map);
         self.packed(&buf[..len]);
     }
-    fn pack_string_slice(&self, bytes: &[u8], string: bool) {
+    fn pack_string_slice(&mut self, bytes: &[u8], string: bool) {
         let (buf, len) = encode_msgpack_str_header(bytes.len(), string);
         self.packed(&buf[..len]);
         self.pack_raw_slice(bytes);
     }
-    fn output_event(&self, event: &Event) -> bool {
+    fn output_event(&mut self, event: &Event) -> bool {
         // SAFETY: `Walker` owns valid `output`/`stack` sinks and `event` fields match its active tag.
         unsafe {
             if FORMAT == 4 {
-                return crate::upcalls_l6_api::reovim_upcall_l6a_output(self.output, event);
+                let OutputSink::Api(output) = self.output else {
+                    unreachable!();
+                };
+                return crate::upcalls_l6_api::reovim_upcall_l6a_output(output, event);
             }
             let format = FORMAT;
             let frame = self.frame();
@@ -796,22 +842,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     }
                     8 => {
                         let len = event.length;
-                        if len == 1 {
-                            self.packed(&[0xd4]);
-                        } else if len == 2 {
-                            self.packed(&[0xd5]);
-                        } else if len <= 0xff {
-                            self.packed(&[0xc7]);
-                        } else if len < 0xffff {
-                            self.packed(&[0xc8]);
-                            self.packed(&(len as u16).to_be_bytes());
-                        } else if len < 0xffff_ffff {
-                            self.packed(&[0xc9]);
-                            self.packed(&(len as u32).to_be_bytes());
-                        } else {
-                            std::process::abort();
-                        }
-                        self.packed(&[event.number as u8]);
+                        let (hdr, hdr_len) = encode_msgpack_ext_header(len, event.number as i8);
+                        self.packed(&hdr[..hdr_len]);
                         let ext_slice = if event.bytes.is_null() || len == 0 {
                             &[]
                         } else {
@@ -834,9 +866,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     10 => {
                         return conv_error(
                             &frame,
-                            crate::value::typval_retired::reovim_value_translate(
-                                failed_function.as_ptr().cast(),
-                            ),
+                            failed_function.as_ptr().cast(),
                             self.stack.cast(),
                             self.label,
                         ) != 0;
@@ -846,20 +876,16 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     23 => {
                         return conv_error(
                             &frame,
-                            crate::value::typval_retired::reovim_value_translate(
-                                c"E5005: Unable to dump %s: container references itself in %s"
-                                    .as_ptr()
-                                    .cast(),
-                            ),
+                            c"E5005: Unable to dump %s: container references itself in %s"
+                                .as_ptr()
+                                .cast(),
                             self.stack.cast(),
                             self.label,
                         ) != 0;
                     }
                     25 => {
-                        crate::value::expression::evaluator::retired::hosts::internal_error(
-                            c"_typval_encode_msgpack_convert_one_value()"
-                                .as_ptr()
-                                .cast(),
+                        crate::value::expression::safe_tv::emit_internal_error(
+                            c"_typval_encode_msgpack_convert_one_value()",
                         );
                         return false;
                     }
@@ -909,13 +935,10 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                 }
                 6 | 7 => {
                     if format == 2 {
-                        if convert_to_json_string(
-                            &frame,
-                            self.output.cast(),
-                            event.bytes,
-                            event.length,
-                        ) == 0
-                        {
+                        let OutputSink::GArray(ref mut array) = self.output else {
+                            unreachable!();
+                        };
+                        if convert_to_json_string(&frame, *array, event.bytes, event.length) == 0 {
                             return false;
                         }
                     } else {
@@ -934,81 +957,45 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                 }
                 9 => {
                     let blob = event.container.cast::<Blob>();
-                    let len = event.length;
-                    let mut chunk = [0u8; 256];
-                    let mut used = 0;
-                    self.write(if format == 2 { b"[" } else { b"0z" });
-                    for i in 0..len {
-                        // At most comma/space + three decimal digits per byte.
-                        if used > chunk.len() - 5 {
-                            self.write(&chunk[..used]);
-                            used = 0;
-                        }
-                        let byte = *(*blob).array.data.add(i);
-                        if format == 2 {
-                            if i != 0 {
-                                chunk[used..used + 2].copy_from_slice(b", ");
-                                used += 2;
-                            }
-                            if byte >= 100 {
-                                chunk[used] = b'0' + byte / 100;
-                                used += 1;
-                            }
-                            if byte >= 10 {
-                                chunk[used] = b'0' + byte / 10 % 10;
-                                used += 1;
-                            }
-                            chunk[used] = b'0' + byte % 10;
-                            used += 1;
+                    let slice =
+                        if blob.is_null() || (*blob).array.data.is_null() || event.length == 0 {
+                            &[]
                         } else {
-                            if i != 0 && i % 4 == 0 {
-                                chunk[used] = b'.';
-                                used += 1;
-                            }
-                            let hex = b"0123456789ABCDEF";
-                            chunk[used] = hex[(byte >> 4) as usize];
-                            chunk[used + 1] = hex[(byte & 15) as usize];
-                            used += 2;
-                        }
-                    }
-                    self.write(&chunk[..used]);
-                    if format == 2 {
-                        self.write(b"]");
-                    }
+                            core::slice::from_raw_parts((*blob).array.data, event.length)
+                        };
+                    format_blob_text(slice, format == 2, |chunk| self.write(chunk));
                 }
                 10 => {
                     if format == 2 {
                         return conv_error(
                             &frame,
-                            crate::value::typval_retired::reovim_value_translate(
-                                failed_function.as_ptr().cast(),
-                            ),
+                            failed_function.as_ptr().cast(),
                             self.stack.cast(),
                             self.label,
                         ) != 0;
                     }
                     if event.bytes.is_null() {
-                        crate::value::expression::evaluator::retired::hosts::internal_error(
-                            c"string(): NULL function name".as_ptr().cast(),
+                        crate::value::expression::safe_tv::emit_internal_error(
+                            c"string(): NULL function name",
                         );
                         self.write(b"function(NULL");
                     } else {
-                        self.write(b"function(");
-                        let array = self.output.cast::<GArray>();
-                        let offset = (*array).len as usize;
                         let prefix_len = garray::string_len(event.prefix);
-                        if prefix_len > 0 {
-                            self.write(core::slice::from_raw_parts(event.prefix, prefix_len));
-                        }
+                        let prefix_slice = if prefix_len == 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(event.prefix, prefix_len)
+                        };
                         let name_len = garray::string_len(event.bytes);
                         let name_slice = if name_len == 0 {
                             &[]
                         } else {
                             core::slice::from_raw_parts(event.bytes, name_len)
                         };
-                        self.quoted_slice(name_slice);
-                        *(*array).data.add(offset) = b'\'';
-                        ptr::copy(event.prefix, (*array).data.add(offset + 1), prefix_len);
+                        self.write(b"function('");
+                        self.write(prefix_slice);
+                        write_vim_quoted_inner(name_slice, |chunk| self.write(chunk));
+                        self.write(b"'");
                     }
                 }
                 11 => {
@@ -1036,20 +1023,19 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         self.error(c"E724: unable to correctly dump variable with self-referencing container");
                     }
                     if format != 2 {
-                        let mut backref = 0;
-                        while backref < (*self.stack).size {
-                            let entry = &*(*self.stack).items.add(backref);
-                            if entry.kind == event.container_kind
-                                && (if entry.kind == 0 {
-                                    entry.data.dict.dict.cast_const().cast()
-                                } else {
-                                    entry.data.list.list.cast_const().cast()
-                                }) == event.container
-                            {
-                                break;
-                            }
-                            backref += 1;
-                        }
+                        let stack_entries =
+                            core::slice::from_raw_parts((*self.stack).items, (*self.stack).size);
+                        let backref = stack_entries
+                            .iter()
+                            .position(|entry| {
+                                entry.kind == event.container_kind
+                                    && (if entry.kind == 0 {
+                                        entry.data.dict.dict.cast_const().cast()
+                                    } else {
+                                        entry.data.list.list.cast_const().cast()
+                                    }) == event.container
+                            })
+                            .unwrap_or(stack_entries.len());
                         self.write(if format == 0 {
                             b"{E724@"
                         } else if event.container_kind == 0 {
@@ -1071,15 +1057,11 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     }
                 }
                 25 => {
-                    crate::value::expression::evaluator::retired::hosts::internal_error(
-                        match format {
-                            0 => c"_typval_encode_string_convert_one_value()",
-                            1 => c"_typval_encode_echo_convert_one_value()",
-                            _ => c"_typval_encode_json_convert_one_value()",
-                        }
-                        .as_ptr()
-                        .cast(),
-                    );
+                    crate::value::expression::safe_tv::emit_internal_error(match format {
+                        0 => c"_typval_encode_string_convert_one_value()",
+                        1 => c"_typval_encode_echo_convert_one_value()",
+                        _ => c"_typval_encode_json_convert_one_value()",
+                    });
                     return false;
                 }
                 _ => unreachable!(),
@@ -1110,7 +1092,11 @@ pub(in super::super) unsafe fn encode(
 }
 
 /// API Object output uses ordinary dictionaries and consumes funcrefs atomically.
+///
+/// # Safety
+/// `output` must be a valid API output sink and `root` must point to a live `Value`.
 pub unsafe fn encode_api_objects(output: *mut c_void, root: *mut Value) -> i32 {
+    // SAFETY: Caller supplies a valid API sink `output` and live `root` `Value`.
     unsafe {
         walk::<4>(
             false,
@@ -1140,9 +1126,8 @@ fn format_decimal_bytes(mut number: u64, negative: bool, buf: &mut [u8; 21]) -> 
     &buf[index..]
 }
 
-/// Emits a Vimscript single-quoted string (`'` doubled) in slices to `sink`.
-fn write_vim_quoted_bytes(bytes: &[u8], mut sink: impl FnMut(&[u8])) {
-    sink(b"'");
+/// Emits the inner escaped body of a Vimscript single-quoted string (`'` doubled) without outer quotes.
+fn write_vim_quoted_inner(bytes: &[u8], mut sink: impl FnMut(&[u8])) {
     let mut start = 0;
     for (i, &b) in bytes.iter().enumerate() {
         if b == b'\'' {
@@ -1152,7 +1137,91 @@ fn write_vim_quoted_bytes(bytes: &[u8], mut sink: impl FnMut(&[u8])) {
         }
     }
     sink(&bytes[start..]);
+}
+
+/// Emits a Vimscript single-quoted string (`'` doubled) in slices to `sink`.
+fn write_vim_quoted_bytes(bytes: &[u8], mut sink: impl FnMut(&[u8])) {
     sink(b"'");
+    write_vim_quoted_inner(bytes, &mut sink);
+    sink(b"'");
+}
+
+/// Decodes a 4-element msgpack special integer tuple `[sign, hi, mid, lo]` into `(is_positive, mag)`.
+fn decode_msgpack_int_parts(numbers: [i64; 4]) -> Option<(bool, u64)> {
+    if numbers[0] == 0 || numbers[1..].iter().any(|&n| n < 0) {
+        return None;
+    }
+    let unsigned = ((numbers[1] as u64) << 62) | ((numbers[2] as u64) << 31) | (numbers[3] as u64);
+    Some((numbers[0] > 0, unsigned))
+}
+
+/// Formats a blob slice as JSON (`[b0, b1, ...]`) or Vimscript (`0zAABBCCDD.EEFF`) in chunks.
+fn format_blob_text(bytes: &[u8], is_json: bool, mut sink: impl FnMut(&[u8])) {
+    let mut chunk = [0u8; 256];
+    let mut used = 0;
+    sink(if is_json { b"[" } else { b"0z" });
+    for (i, &byte) in bytes.iter().enumerate() {
+        if used > chunk.len() - 5 {
+            sink(&chunk[..used]);
+            used = 0;
+        }
+        if is_json {
+            if i != 0 {
+                chunk[used..used + 2].copy_from_slice(b", ");
+                used += 2;
+            }
+            if byte >= 100 {
+                chunk[used] = b'0' + byte / 100;
+                used += 1;
+            }
+            if byte >= 10 {
+                chunk[used] = b'0' + byte / 10 % 10;
+                used += 1;
+            }
+            chunk[used] = b'0' + byte % 10;
+            used += 1;
+        } else {
+            if i != 0 && i % 4 == 0 {
+                chunk[used] = b'.';
+                used += 1;
+            }
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            chunk[used] = HEX[(byte >> 4) as usize];
+            chunk[used + 1] = HEX[(byte & 15) as usize];
+            used += 2;
+        }
+    }
+    sink(&chunk[..used]);
+    if is_json {
+        sink(b"]");
+    }
+}
+
+#[inline]
+fn encode_msgpack_ext_header(length: usize, ext_type: i8) -> ([u8; 6], usize) {
+    let mut buf = [0u8; 6];
+    let n = if length == 1 {
+        buf[0] = 0xd4;
+        1
+    } else if length == 2 {
+        buf[0] = 0xd5;
+        1
+    } else if length <= 0xff {
+        buf[0] = 0xc7;
+        1
+    } else if length < 0xffff {
+        buf[0] = 0xc8;
+        buf[1..3].copy_from_slice(&(length as u16).to_be_bytes());
+        3
+    } else if length < 0xffff_ffff {
+        buf[0] = 0xc9;
+        buf[1..5].copy_from_slice(&(length as u32).to_be_bytes());
+        5
+    } else {
+        std::process::abort();
+    };
+    buf[n] = ext_type as u8;
+    (buf, n + 1)
 }
 
 #[inline]
@@ -1313,5 +1382,40 @@ mod msgpack_header_tests {
         out.clear();
         write_vim_quoted_bytes(b"", |chunk| out.extend_from_slice(chunk));
         assert_eq!(out, b"''");
+
+        out.clear();
+        write_vim_quoted_inner(b"g:a'b", |chunk| out.extend_from_slice(chunk));
+        assert_eq!(out, b"g:a''b");
+    }
+
+    #[test]
+    fn decodes_msgpack_int_parts_and_ext_headers() {
+        assert_eq!(decode_msgpack_int_parts([0, 0, 0, 1]), None);
+        assert_eq!(decode_msgpack_int_parts([1, -1, 0, 0]), None);
+        assert_eq!(decode_msgpack_int_parts([1, 0, 0, 42]), Some((true, 42)));
+        assert_eq!(
+            decode_msgpack_int_parts([-1, 0, 1, 5]),
+            Some((false, (1 << 31) | 5))
+        );
+
+        let (b, n) = encode_msgpack_ext_header(1, -5);
+        assert_eq!(&b[..n], &[0xd4, (-5i8) as u8]);
+        let (b, n) = encode_msgpack_ext_header(2, 7);
+        assert_eq!(&b[..n], &[0xd5, 7]);
+        let (b, n) = encode_msgpack_ext_header(300, 3);
+        assert_eq!(&b[..n], &[0xc8, 0x01, 0x2c, 3]);
+    }
+
+    #[test]
+    fn formats_blob_text_in_vim_and_json_modes() {
+        let mut out = Vec::new();
+        format_blob_text(&[0x01, 0x23, 0x45, 0x67, 0x89], false, |c| {
+            out.extend_from_slice(c)
+        });
+        assert_eq!(out, b"0z01234567.89");
+
+        out.clear();
+        format_blob_text(&[1, 25, 255], true, |c| out.extend_from_slice(c));
+        assert_eq!(out, b"[1, 25, 255]");
     }
 }

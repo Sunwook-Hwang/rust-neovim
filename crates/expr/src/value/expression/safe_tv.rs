@@ -418,6 +418,34 @@ pub(crate) fn check_dict_arg(args: &[Value], idx: usize) -> bool {
     }
 }
 
+/// Safe query for `secure` / sandbox write protection.
+#[inline]
+pub(crate) fn is_secure() -> bool {
+    // SAFETY: Single-threaded editor runtime; `secure` flag is initialized.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
+}
+
+/// Safe query for evaluator `aborting()`.
+#[inline]
+pub(crate) fn is_aborting() -> bool {
+    // SAFETY: Single-threaded editor runtime; aborting state is initialized.
+    unsafe { crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() }
+}
+
+/// Safe wrapper over `update_force_abort()`.
+#[inline]
+pub(crate) fn update_force_abort() {
+    // SAFETY: Single-threaded editor runtime; force-abort state is initialized.
+    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort() }
+}
+
+/// Safe wrapper over `os_fast_breakcheck()`.
+#[inline]
+pub(crate) fn fast_breakcheck() {
+    // SAFETY: Single-threaded editor runtime; breakcheck state is initialized.
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
+}
+
 /// Safe handle to a newly-allocated return `List` stored inside `ret`.
 pub(crate) struct ListOut {
     list: *mut List,

@@ -1,7 +1,8 @@
 //! Timer lifetime and callback control; platform watcher storage stays opaque.
 use super::retired::hosts;
 use super::*;
-use reovim_features::safe_facade::{DictRef, TypvalRef};
+use crate::value::expression::safe_tv;
+use reovim_features::safe_facade::{TypvalKind, TypvalMut, TypvalRef};
 
 pub type TimerHost = u8;
 
@@ -87,11 +88,11 @@ unsafe fn timer_decref(t: *mut TimerRecord) {
     }
 }
 
-pub fn reovim_timer_find(number: i64) -> *mut u8 {
-    // SAFETY: Global `timers` map is live on the editor main thread.
+fn find_timer<'a>(number: i64) -> Option<&'a mut TimerRecord> {
+    let key = number as u64;
+    let empty = ptr::null_mut::<u8>();
+    // SAFETY: Global `timers` map is live on the editor main thread and stores valid `TimerRecord*` entries.
     unsafe {
-        let key = number as u64;
-        let empty = ptr::null_mut::<u8>();
         let slot = crate::maps::reovim_map_get(
             timer_map(),
             ptr::addr_of!(key).cast(),
@@ -100,30 +101,56 @@ pub fn reovim_timer_find(number: i64) -> *mut u8 {
             core::mem::size_of::<*mut u8>(),
             ptr::addr_of!(empty).cast(),
         );
-        *slot.cast::<*mut u8>()
+        let raw = *slot.cast::<*mut u8>();
+        raw.cast::<TimerRecord>().as_mut()
     }
 }
 
-pub(crate) fn reovim_timer_info(ret: &mut Value, timer: &mut TimerRecord) {
-    // SAFETY: `ret` holds an initialized `LIST` and `timer` is a live `TimerRecord` on the editor thread.
+fn for_each_timer(mut visit: impl FnMut(&mut TimerRecord)) {
+    let map = timer_map();
+    // SAFETY: Global `timers` map is live on the editor main thread and holds `keys` timer slots.
     unsafe {
-        let d = crate::value::reovim_tv_dict_alloc();
-        crate::value::reovim_tv_list_append_dict(ret.data.list, d);
-        for (key, number) in [
-            (c"id", i64::from(timer.id)),
-            (c"time", timer.timeout),
-            (c"paused", i64::from(timer.paused)),
-            (c"repeat", i64::from(timer.repeat.max(-1))),
-        ] {
-            crate::value::reovim_tv_dict_add_nr(
-                d,
-                key.as_ptr().cast(),
-                key.to_bytes().len(),
-                number,
-            );
+        let count = (*map).set.hash.keys as usize;
+        let values = if count == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*map).values.cast::<*mut TimerRecord>(), count)
+        };
+        for &raw in values {
+            if let Some(timer) = raw.as_mut() {
+                visit(timer);
+            }
+        }
+    }
+}
+
+pub fn reovim_timer_find(number: i64) -> *mut u8 {
+    find_timer(number).map_or(ptr::null_mut(), |t| ptr::from_mut(t).cast())
+}
+
+pub(crate) fn reovim_timer_info(ret: &mut Value, timer: &mut TimerRecord) {
+    let Some(list_ptr) = TypvalRef::from_ref(ret).as_list_ptr() else {
+        return;
+    };
+    let Some(mut d) = DictMut::alloc() else {
+        return;
+    };
+    for (key, number) in [
+        (b"id".as_slice(), i64::from(timer.id)),
+        (b"time".as_slice(), timer.timeout),
+        (b"paused".as_slice(), i64::from(timer.paused)),
+        (b"repeat".as_slice(), i64::from(timer.repeat.max(-1))),
+    ] {
+        d.add_number(key, number);
+    }
+    let d_ptr = d.as_ptr();
+    // SAFETY: `list_ptr` is a live `List`, `d_ptr` is a live `Dict`, and `timer` is live on the editor main thread.
+    unsafe {
+        if let Some(mut list) = ListMut::from_raw(list_ptr) {
+            list.append_dict(d);
         }
         let item = crate::value::reovim_tv_dict_item_alloc_len(c"callback".as_ptr().cast(), 8);
-        if crate::value::reovim_tv_dict_add(d, item) == 0 {
+        if crate::value::reovim_tv_dict_add(d_ptr, item) == 0 {
             crate::allocation::xfree(item.cast());
             return;
         }
@@ -135,25 +162,14 @@ pub(crate) fn reovim_timer_info(ret: &mut Value, timer: &mut TimerRecord) {
 }
 
 pub(crate) fn reovim_timer_info_all(ret: &mut Value) {
-    // SAFETY: Global `timers` map is live and `ret` is writable on the editor main thread.
-    unsafe {
-        let map = timer_map();
-        let count = (*map).set.hash.keys as usize;
-        crate::value::reovim_tv_list_alloc_ret(ret, count as isize);
-        let values = if count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*map).values.cast::<*mut TimerRecord>(), count)
-        };
-        for &raw in values {
-            if !raw.is_null() {
-                let timer = &mut *raw;
-                if timer.is_visible() {
-                    reovim_timer_info(ret, timer);
-                }
-            }
-        }
+    if ValueMut::from_value(ret).alloc_list(-1).is_none() {
+        return;
     }
+    for_each_timer(|timer| {
+        if timer.is_visible() {
+            reovim_timer_info(ret, timer);
+        }
+    });
 }
 
 pub(crate) fn reovim_timer_stop(timer: &mut TimerRecord) {
@@ -194,6 +210,8 @@ pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
 }
 
 pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: &Callback) -> u64 {
+    let id = hosts::next_timer_id();
+    let queue = hosts::reovim_timer_new_queue();
     // SAFETY: Global `timers` map and watcher subsystem are live on the editor main thread.
     unsafe {
         let t =
@@ -204,12 +222,11 @@ pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: &Callback)
         (*t).errors = 0;
         (*t).repeat = repeat;
         (*t).timeout = timeout;
-        let id = hosts::next_timer_id();
         (*t).id = id;
         (*t).callback = *callback;
         let w = (*t).watcher_ptr();
         hosts::reovim_timer_initialize(w.cast(), t.cast());
-        *w.add(WATCHER_OFF_EVENTS).cast::<*mut c_void>() = hosts::reovim_timer_new_queue();
+        *w.add(WATCHER_OFF_EVENTS).cast::<*mut c_void>() = queue;
         *w.add(WATCHER_OFF_BLOCKABLE).cast::<bool>() = true;
         crate::event::watchers::entry_time_watcher_start(
             w.cast(),
@@ -235,6 +252,16 @@ pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: &Callback)
 }
 
 pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) {
+    let mut argv = [Value {
+        kind: UNKNOWN,
+        lock: 0,
+        data: Payload { number: 0 },
+    }; 2];
+    let mut ret = Value {
+        kind: UNKNOWN,
+        lock: 0,
+        data: Payload { number: 0 },
+    };
     // SAFETY: `data` is the `TimerRecord*` firing on the editor main thread.
     unsafe {
         let t = data.cast::<TimerRecord>();
@@ -248,18 +275,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         if tick_repeat_should_stop(&mut (*t).repeat) {
             reovim_timer_stop(&mut *t);
         }
-        let mut argv = [Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        }; 2];
-        argv[0].kind = NUMBER;
-        argv[0].data.number = i64::from((*t).id);
-        let mut ret = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        ValueMut::from_value(&mut argv[0]).set_number(i64::from((*t).id));
         reovim_callback_call(&raw mut (*t).callback, 1, argv.as_mut_ptr(), &mut ret);
         if hosts::called_emsg() > before && *hosts::did_emsg_ptr() != 0 {
             (*t).errors += 1;
@@ -276,7 +292,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         if (*t).errors >= 3 {
             reovim_timer_stop(&mut *t);
         }
-        crate::value::typval_retired::entry_tv_clear(&mut ret);
+        TypvalMut::from_mut(&mut ret).clear();
         if !(*t).stopped && (*t).timeout == 0 {
             crate::event::watchers::entry_time_watcher_start(
                 (*t).watcher_ptr().cast(),
@@ -290,21 +306,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
 }
 
 pub fn reovim_timer_stop_all() {
-    // SAFETY: Global `timers` map is live on the editor main thread.
-    unsafe {
-        let map = timer_map();
-        let count = (*map).set.hash.keys as usize;
-        let values = if count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*map).values.cast::<*mut TimerRecord>(), count)
-        };
-        for &raw in values {
-            if !raw.is_null() {
-                reovim_timer_stop(&mut *raw);
-            }
-        }
-    }
+    for_each_timer(reovim_timer_stop);
 }
 
 pub(crate) fn reovim_timer_teardown() {
@@ -316,94 +318,82 @@ pub(crate) fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
         reovim_timer_info_all(ret);
         return;
     }
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
-    unsafe {
-        crate::value::reovim_tv_list_alloc_ret(ret, -1);
-        if crate::value::expression::reovim_tv_check_for_number_arg(args.as_mut_ptr(), 0) == 0 {
-            return;
-        }
-        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
-        let raw = reovim_timer_find(id).cast::<TimerRecord>();
-        if !raw.is_null() {
-            let timer = &mut *raw;
-            if timer.is_visible() {
-                reovim_timer_info(ret, timer);
-            }
-        }
+    if ValueMut::from_value(ret).alloc_list(-1).is_none() {
+        return;
+    }
+    if !safe_tv::check_number_arg(args, 0) {
+        return;
+    }
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    if let Some(timer) = find_timer(id)
+        && timer.is_visible()
+    {
+        reovim_timer_info(ret, timer);
     }
 }
 
 pub(crate) fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
-    // SAFETY: `args` has at least 2 slots per builtin arity; main-thread watcher control.
-    unsafe {
-        if args[0].kind != NUMBER {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E39: Number expected".as_ptr().cast(),
-            );
-            return;
-        }
-        let paused = TypvalRef::from_ref(&args[1]).get_number_or_minus_one() != 0;
-        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
-        let raw = reovim_timer_find(id).cast::<TimerRecord>();
-        if !raw.is_null() {
-            let timer = &mut *raw;
-            let old = timer.paused;
-            if !old && paused {
-                crate::event::watchers::entry_time_watcher_stop(timer.watcher_ptr().cast());
-            } else if old && !paused {
-                let timeout = timer.timeout as u64;
+    if TypvalRef::from_ref(&args[0]).kind() != TypvalKind::Number {
+        safe_tv::emit_error(c"E39: Number expected");
+        return;
+    }
+    let paused = TypvalRef::from_ref(&args[1]).get_number_or_minus_one() != 0;
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    let Some(timer) = find_timer(id) else {
+        return;
+    };
+    let old = timer.paused;
+    if old != paused {
+        let timeout = timer.timeout as u64;
+        let watcher = timer.watcher_ptr().cast();
+        // SAFETY: `timer.watcher` is a live `TimeWatcher` on the editor main thread.
+        unsafe {
+            if paused {
+                crate::event::watchers::entry_time_watcher_stop(watcher);
+            } else {
                 crate::event::watchers::entry_time_watcher_start(
-                    timer.watcher_ptr().cast(),
+                    watcher,
                     hosts::reovim_timer_due_cb,
                     timeout,
                     timeout,
                 );
             }
-            timer.paused = paused;
         }
+        timer.paused = paused;
     }
 }
 
 pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
     let mut repeat = 1;
-    ret.data.number = -1;
-    // SAFETY: `args` has at least 2 slots per builtin arity; main-thread editor state.
-    unsafe {
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        if args.len() > 2 {
-            if crate::value::expression::reovim_tv_check_for_nonnull_dict_arg(args.as_mut_ptr(), 2)
-                == 0
-            {
-                return;
-            }
-            if let Some(dref) = DictRef::from_ptr(args[2].data.dict)
-                && let Some(val) = dref.find("repeat")
-            {
-                repeat = normalize_repeat(val.get_number_or_minus_one() as i32);
-            }
-        }
-        let mut cb = empty_callback();
-        if !reovim_callback_from_typval(&mut cb, &args[1]) {
-            return;
-        }
-        let timeout = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
-        ret.data.number = reovim_timer_start(timeout, repeat, &cb) as i64;
+    safe_tv::set_number(ret, -1);
+    // SAFETY: Queries main-thread sandbox state.
+    if unsafe { crate::value::expression::evaluator::eval_host::secure() } {
+        return;
     }
+    if args.len() > 2 {
+        let Some(dict) = EvalArgs::from_slice(args).check_dict(2) else {
+            return;
+        };
+        if let Some(val) = dict.find_value(b"repeat") {
+            repeat = normalize_repeat(val.number_strict() as i32);
+        }
+    }
+    let mut cb = empty_callback();
+    // SAFETY: `cb` is stack-allocated and `args[1]` is a live `Value` on the editor main thread.
+    if !unsafe { reovim_callback_from_typval(&mut cb, &args[1]) } {
+        return;
+    }
+    let timeout = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    safe_tv::set_number(ret, reovim_timer_start(timeout, repeat, &cb) as i64);
 }
 
 pub(crate) fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
-    // SAFETY: `args` has at least 1 slot per builtin arity on the editor main thread.
-    unsafe {
-        if crate::value::expression::reovim_tv_check_for_number_arg(args.as_mut_ptr(), 0) == 0 {
-            return;
-        }
-        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
-        let t = reovim_timer_find(id).cast::<TimerRecord>();
-        if !t.is_null() {
-            reovim_timer_stop(&mut *t);
-        }
+    if !safe_tv::check_number_arg(args, 0) {
+        return;
+    }
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    if let Some(timer) = find_timer(id) {
+        reovim_timer_stop(timer);
     }
 }
 
