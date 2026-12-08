@@ -350,26 +350,29 @@ fn mpack_exit_bytes(result: &mut Value, raw_buf: *mut u8, bytes_slice: &[u8]) {
     *result = decode_allocated_bytes(raw_buf, Some(bytes_slice), false);
 }
 
-fn mpack_exit_ext(result: &mut Value, ext_type: i32) -> *mut List {
-    let mut bytes_ptr = ptr::null_mut();
+fn mpack_exit_ext(result: &mut Value, ext_type: i32, raw_buf: *mut c_void, length: usize) {
+    let mut pending_buf = Some(raw_buf);
     decode_special_list_with(result, MP_EXT, 2, |list| {
         list.append_number(i64::from(ext_type));
-        if let Some(bytes) = list.append_new_list(-3) {
-            bytes_ptr = ptr::from_mut(bytes);
+        let bytes = list.append_new_list(-3);
+        if let Some(buf) = pending_buf.take() {
+            finish_ext_bytes(bytes, buf, length);
         }
     });
-    bytes_ptr
+    if let Some(buf) = pending_buf {
+        finish_ext_bytes(None, buf, length);
+    }
 }
 
-fn finish_ext_bytes(bytes_ptr: *mut List, raw_buf: *mut c_void, length: usize) {
+fn finish_ext_bytes(bytes: Option<&mut List>, raw_buf: *mut c_void, length: usize) {
     if raw_buf.is_null() {
         return;
     }
-    // SAFETY: `raw_buf` was allocated by `allocate_zero_end` for `length` bytes, and `bytes_ptr` (when non-null) is a freshly allocated `List`.
+    // SAFETY: `raw_buf` was allocated by `allocate_zero_end` for `length` bytes, and `bytes` (when `Some`) is a freshly allocated `List`.
     unsafe {
-        if !bytes_ptr.is_null() {
+        if let Some(list) = bytes {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(
-                bytes_ptr.cast(),
+                ptr::from_mut(list).cast(),
                 raw_buf.cast(),
                 length,
             );
@@ -468,8 +471,7 @@ pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node
             mpack_exit_bytes(result, raw_buf.cast(), bytes_slice.unwrap_or(&[]));
         }
         Some(MpackTokenKind::Ext) => {
-            let bytes_ptr = mpack_exit_ext(result, ext_type);
-            finish_ext_bytes(bytes_ptr, raw_buf, length);
+            mpack_exit_ext(result, ext_type, raw_buf, length);
         }
         Some(MpackTokenKind::Map) => {
             let mut entries = map_entries.unwrap_or_default();

@@ -3,7 +3,6 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-pub(super) use crate::completion::retired::ExpandInit;
 pub(super) use crate::fileio::retired::{
     c_delete_recursive as delete_recursive, c_file_pat_to_reg_pat as file_pat_to_reg_pat,
     c_vim_copyfile as vim_copyfile, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
@@ -54,10 +53,9 @@ fn option_var_ptr(opt_idx: i32) -> *mut c_void {
 }
 
 pub(super) fn fs_lstat(path: &core::ffi::CStr) -> Option<FileData> {
-    let mut info = crate::filesystem::Stat::default();
-    // SAFETY: `path` is guaranteed NUL-terminated and `info` is writable `Stat` storage.
-    unsafe { crate::filesystem::reovim_os_fileinfo_link(path.as_ptr().cast(), &mut info) }
-        .then(|| FileData::from_stat(&info))
+    crate::runtime_rs::uv::fs::lstat(path)
+        .ok()
+        .map(|info| FileData::from_stat(&info))
 }
 
 pub(super) unsafe fn fs_stream_info(stream: *mut c_void) -> Option<FileData> {
@@ -116,13 +114,14 @@ pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&co
     }
 }
 
-pub(super) extern "C" fn fs_global_directory() -> *const u8 {
-    // SAFETY: Reads main-thread `globaldir` option pointer.
+pub(super) fn fs_global_directory() -> Option<&'static [u8]> {
+    // SAFETY: Reads main-thread `globaldir` option pointer (null or NUL-terminated string).
     unsafe {
-        *crate::startup::globals_retired::globaldir
+        let p = *crate::startup::globals_retired::globaldir
             .get()
             .cast_const()
-            .cast::<*const u8>()
+            .cast::<*const u8>();
+        (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast()).to_bytes())
     }
 }
 
@@ -242,11 +241,16 @@ eval_entry! {
     safe
     "f_browse" => entry_f_browse => f_browse;
     "f_browsedir" => entry_f_browsedir => f_browsedir;
+    "f_filereadable" => entry_f_filereadable => f_filereadable;
+    "f_filewritable" => entry_f_filewritable => f_filewritable;
+    "f_getcwd" => entry_f_getcwd => f_getcwd;
+    "f_getfperm" => entry_f_getfperm => f_getfperm;
     "f_getfsize" => entry_f_getfsize => f_getfsize;
     "f_getftime" => entry_f_getftime => f_getftime;
     "f_getftype" => entry_f_getftype => f_getftype;
     "f_haslocaldir" => entry_f_haslocaldir => f_haslocaldir;
     "f_isabsolutepath" => entry_f_isabsolutepath => f_isabsolutepath;
+    "f_isdirectory" => entry_f_isdirectory => f_isdirectory;
 }
 
 eval_entry! {
@@ -255,17 +259,12 @@ eval_entry! {
     "f_executable" => entry_f_executable => reovim_fs_executable;
     "f_exepath" => entry_f_exepath => reovim_fs_exepath;
     "f_filecopy" => entry_f_filecopy => reovim_fs_filecopy;
-    "f_filereadable" => entry_f_filereadable => reovim_fs_filereadable;
-    "f_filewritable" => entry_f_filewritable => reovim_fs_filewritable;
     "f_finddir" => entry_f_finddir => reovim_fs_finddir;
     "f_findfile" => entry_f_findfile => reovim_fs_findfile;
     "f_fnamemodify" => entry_f_fnamemodify => reovim_fs_fnamemodify;
-    "f_getcwd" => entry_f_getcwd => reovim_fs_getcwd;
-    "f_getfperm" => entry_f_getfperm => reovim_fs_getfperm;
     "f_glob" => entry_f_glob => reovim_fs_glob;
     "f_glob2regpat" => entry_f_glob2regpat => reovim_fs_glob2regpat;
     "f_globpath" => entry_f_globpath => reovim_fs_globpath;
-    "f_isdirectory" => entry_f_isdirectory => reovim_fs_isdirectory;
     "f_mkdir" => entry_f_mkdir => reovim_fs_mkdir;
     "f_pathshorten" => entry_f_pathshorten => reovim_fs_pathshorten;
     "f_readblob" => entry_f_readblob => reovim_fs_readblob;

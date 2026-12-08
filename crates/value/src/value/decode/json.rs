@@ -23,6 +23,11 @@ pub struct NativeVec<T> {
     items: *mut T,
 }
 
+fn cstr_prefix(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
 fn error_slice(format: &core::ffi::CStr, slice: &[u8]) {
     // SAFETY: `format` is a NUL-terminated format string and `slice` is a valid byte range.
     unsafe {
@@ -134,14 +139,9 @@ impl<'a> JsonDecoder<'a> {
         }
     }
 
-    fn string_error_at(&self, format: &core::ffi::CStr, pos: usize) {
-        // SAFETY: `format` is NUL-terminated and `self.buf` is backed by a NUL-terminated buffer at `pos <= self.buf.len()`.
-        unsafe {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                format.as_ptr().cast(),
-                self.buf.as_ptr().add(pos),
-            );
-        }
+    fn slice_error_at(&self, format: &core::ffi::CStr, pos: usize) {
+        let tail = self.buf.get(pos..).unwrap_or(&[]);
+        error_slice(format, cstr_prefix(tail));
     }
 
     fn pop_value(&mut self, mut object: JsonValue, closed_start: Option<usize>) -> i32 {
@@ -155,7 +155,7 @@ impl<'a> JsonDecoder<'a> {
         match &mut container.kind {
             ContainerKind::List(list) => {
                 if list.len != 0 && !object.comma {
-                    self.string_error_at(c"E474: Expected comma before list item: %s", location);
+                    self.slice_error_at(c"E474: Expected comma before list item: %.*s", location);
                     object.value.clear();
                     return 0;
                 }
@@ -163,8 +163,8 @@ impl<'a> JsonDecoder<'a> {
             }
             ContainerKind::Dict(dict) if container.index == stack_len.wrapping_sub(2) => {
                 if !object.colon {
-                    self.string_error_at(
-                        c"E474: Expected colon before dictionary value: %s",
+                    self.slice_error_at(
+                        c"E474: Expected colon before dictionary value: %.*s",
                         location,
                     );
                     object.value.clear();
@@ -190,8 +190,8 @@ impl<'a> JsonDecoder<'a> {
                 if container.index == stack_len.wrapping_sub(2) =>
             {
                 if !object.colon {
-                    self.string_error_at(
-                        c"E474: Expected colon before dictionary value: %s",
+                    self.slice_error_at(
+                        c"E474: Expected colon before dictionary value: %.*s",
                         location,
                     );
                     object.value.clear();
@@ -207,13 +207,13 @@ impl<'a> JsonDecoder<'a> {
             }
             ContainerKind::Dict(dict) => {
                 if !object.special && object.value.kind != STRING {
-                    self.string_error_at(c"E474: Expected string key: %s", self.pos);
+                    self.slice_error_at(c"E474: Expected string key: %.*s", self.pos);
                     object.value.clear();
                     return 0;
                 }
                 if !object.comma && dict.table.used != 0 {
-                    self.string_error_at(
-                        c"E474: Expected comma before dictionary key: %s",
+                    self.slice_error_at(
+                        c"E474: Expected comma before dictionary key: %.*s",
                         location,
                     );
                     object.value.clear();
@@ -248,7 +248,7 @@ impl<'a> JsonDecoder<'a> {
             }
             ContainerKind::SpecialMap { .. } => {
                 if !object.special && object.value.kind != STRING {
-                    self.string_error_at(c"E474: Expected string key: %s", self.pos);
+                    self.slice_error_at(c"E474: Expected string key: %.*s", self.pos);
                     object.value.clear();
                     return 0;
                 }
@@ -1110,5 +1110,13 @@ mod tests {
         // 2-byte and 3-byte BMP escapes (\u00E9 = é, \uD55C = 한)
         let n = decode_escaped_json_bytes(b"\\u00E9\\uD55C", &mut out);
         assert_eq!(&out[..n], "é한".as_bytes());
+    }
+
+    #[test]
+    fn cstr_prefix_stops_at_first_nul() {
+        assert_eq!(cstr_prefix(b"abc"), b"abc");
+        assert_eq!(cstr_prefix(b"abc\0def"), b"abc");
+        assert_eq!(cstr_prefix(b"\0rest"), b"");
+        assert_eq!(cstr_prefix(b""), b"");
     }
 }

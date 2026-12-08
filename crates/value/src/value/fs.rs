@@ -206,22 +206,24 @@ filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
             i64::from(retired::vim_copyfile(control::reovim_value_get_string(args), control::reovim_value_get_string(args.add(1))) == 1);
     }
 });
-filesystem!(reovim_fs_getfperm,(h,args:*mut Value,result:*mut Value)->(),{
-    let permission = crate::filesystem::reovim_os_getperm(control::reovim_value_get_string(args));
-    let mut text = ptr::null_mut();
-    if permission >= 0 {
-        let formatted = format_permissions(permission);
-        text = crate::allocation::reovim_xstrdup(formatted.as_ptr());
-    }
-    (*result).kind = STRING;
-    (*result).data.string = text;
-});
-pub(super) fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+fn arg_path_cstr(args: EvalArgs<'_>) -> Option<std::ffi::CString> {
     let mut nbuf = [0u8; 65];
-    let size = args
-        .get(0)
+    args.get(0)
         .and_then(|arg| arg.str_bytes(&mut nbuf))
         .and_then(|bytes| std::ffi::CString::new(bytes).ok())
+}
+
+pub(super) fn f_getfperm(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_empty_string();
+    if let Some(cstr) = arg_path_cstr(args)
+        && let Some(data) = Fs.stat(&cstr)
+    {
+        let formatted = format_permissions(data.mode as i32);
+        ret.set_bytes(&formatted[..9]);
+    }
+}
+pub(super) fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let size = arg_path_cstr(args)
         .and_then(|cstr| Fs.stat(&cstr))
         .map_or(-1, |data| {
             file_size_result(is_mode(data.mode, 2), data.size)
@@ -229,21 +231,14 @@ pub(super) fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(size);
 }
 pub(super) fn f_getftime(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let mut nbuf = [0u8; 65];
-    let time = args
-        .get(0)
-        .and_then(|arg| arg.str_bytes(&mut nbuf))
-        .and_then(|bytes| std::ffi::CString::new(bytes).ok())
+    let time = arg_path_cstr(args)
         .and_then(|cstr| Fs.stat(&cstr))
         .map_or(-1, |data| data.time);
     ret.set_number(time);
 }
 pub(super) fn f_getftype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_empty_string();
-    let mut nbuf = [0u8; 65];
-    if let Some(arg0) = args.get(0)
-        && let Some(bytes) = arg0.str_bytes(&mut nbuf)
-        && let Ok(cstr) = std::ffi::CString::new(bytes)
+    if let Some(cstr) = arg_path_cstr(args)
         && let Some(data) = retired::fs_lstat(&cstr)
     {
         ret.set_bytes(file_type_name(data.mode).to_bytes());
@@ -276,16 +271,32 @@ filesystem!(reovim_fs_rename,(h,args:*mut Value,result:*mut Value)->(),{
         (*result).data.number = i64::from(retired::vim_rename(first, second));
     }
 });
-filesystem!(reovim_fs_filereadable,(h,args:*mut Value,result:*mut Value)->(),{
-    let name = control::reovim_value_get_string(args);
-    (*result).data.number = i64::from(*name != 0 && !crate::filesystem::reovim_os_isdir(name) && crate::filesystem::reovim_os_file_is_readable(name));
-});
-filesystem!(reovim_fs_filewritable,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = i64::from(crate::filesystem::reovim_os_file_is_writable(control::reovim_value_get_string(args)));
-});
-filesystem!(reovim_fs_isdirectory,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = i64::from(crate::filesystem::reovim_os_isdir(control::reovim_value_get_string(args)));
-});
+pub(super) fn f_filereadable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let readable = arg_path_cstr(args)
+        .filter(|cstr| !cstr.as_bytes().is_empty())
+        .is_some_and(|cstr| {
+            !Fs.stat(&cstr).is_some_and(|data| is_mode(data.mode, 2))
+                && crate::runtime_rs::uv::fs::access(&cstr, 4).is_ok()
+        });
+    ret.set_number(i64::from(readable));
+}
+pub(super) fn f_filewritable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let writable = arg_path_cstr(args).map_or(0, |cstr| {
+        if crate::runtime_rs::uv::fs::access(&cstr, 2).is_err() {
+            0
+        } else if Fs.stat(&cstr).is_some_and(|data| is_mode(data.mode, 2)) {
+            2
+        } else {
+            1
+        }
+    });
+    ret.set_number(writable);
+}
+pub(super) fn f_isdirectory(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let is_dir = arg_path_cstr(args)
+        .is_some_and(|cstr| Fs.stat(&cstr).is_some_and(|data| is_mode(data.mode, 2)));
+    ret.set_number(i64::from(is_dir));
+}
 
 /// Parsed scope arguments for `getcwd([winnr [, tabnr]])` and `haslocaldir([winnr [, tabnr]])`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -429,37 +440,31 @@ pub unsafe fn getcwd_current(buf: *mut u8, cap: usize) -> (*const u8, usize) {
     }
 }
 
-filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).kind = STRING;
-    (*result).data.string = ptr::null_mut();
-    let Some((scope, tab, window)) = directory_scope(h, EvalArgs::from_raw(args)) else {
+pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let h = Fs;
+    ret.set_empty_string();
+    let Some((scope, tab, window)) = directory_scope(h, args) else {
         return;
     };
-    let mut from = ptr::null();
+    let mut from = None;
     if scope == 0 {
         from = h.window_local(window);
     }
-    if from.is_null() && (scope == 0 || scope == 1) {
+    if from.is_none() && (scope == 0 || scope == 1) {
         from = h.tab_local(tab);
     }
-    if from.is_null() && scope >= 0 {
+    if from.is_none() && scope >= 0 {
         from = retired::fs_global_directory();
     }
-    if !from.is_null() {
-        (*result).data.string = crate::allocation::reovim_xstrdup(from);
-    } else {
-        let mut cwd = vec![0u8; MAX_PATH];
-        let ptr = cwd.as_mut_ptr();
-        if crate::filesystem::operations::reovim_os_dirname(ptr, MAX_PATH) == 0 {
-            (*result).data.string = crate::allocation::reovim_xstrdup(c"".as_ptr().cast());
-        } else {
-            (*result).data.string = crate::allocation::reovim_xstrdup(ptr);
-        }
-    }
+    let mut bytes = match from {
+        Some(dir) => dir.to_vec(),
+        None => crate::runtime_rs::uv::os::cwd().unwrap_or_default(),
+    };
     if BACKSLASH {
-        crate::paths::native::adjust_slashes((*result).data.string);
+        reovim_base::paths::forward_slash_bytes(&mut bytes);
     }
-});
+    ret.set_bytes(&bytes);
+}
 pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let h = Fs;
     ret.set_number(0);
@@ -468,8 +473,8 @@ pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     ret.set_number(i64::from(select_haslocaldir_scope(
         scope,
-        !h.window_local(window).is_null(),
-        !h.tab_local(tab).is_null(),
+        h.window_local(window).is_some(),
+        h.tab_local(tab).is_some(),
     )));
 }
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
@@ -1245,21 +1250,15 @@ impl ExpandStorage {
     const EXPAND_FILES: i32 = 2;
 
     fn new_files() -> Self {
-        let mut storage = Self {
+        Self {
             _head: [0u8; 8],
-            xp_context: 0,
+            xp_context: Self::EXPAND_FILES,
             _mid1: [0u8; 68],
-            xp_numfiles: 0,
+            xp_numfiles: -1,
             _mid2: [0u8; 20],
             xp_files: ptr::null(),
             _tail: [0u8; 1024 - 104 - core::mem::size_of::<*const *const u8>()],
-        };
-        // SAFETY: `storage` is 16-byte aligned 1024-byte `expand_T` storage; `ExpandInit` initializes it.
-        unsafe {
-            retired::ExpandInit(ptr::addr_of_mut!(storage).cast());
         }
-        storage.xp_context = Self::EXPAND_FILES;
-        storage
     }
 
     #[inline]
@@ -1792,20 +1791,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
         };
     } else {
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let mut link_buf = vec![0u8; MAX_PATH + 1];
-        let mut probe_z = Vec::with_capacity(name_bytes.len() + 1);
-        match resolve_symlinks_posix(name_bytes, |candidate| {
-            probe_z.clear();
-            probe_z.extend_from_slice(candidate);
-            probe_z.push(0);
-            let n = core::ffi::CStr::from_bytes_until_nul(&probe_z)
-                .map_or(-1, |path| h.read_link(path, &mut link_buf[..MAX_PATH]));
-            if n <= 0 {
-                None
-            } else {
-                Some(link_buf[..n as usize].to_vec())
-            }
-        }) {
+        match resolve_symlinks_posix(name_bytes, |candidate| h.read_link_bytes(candidate)) {
             Ok(resolved) => {
                 (*result).data.string =
                     crate::allocation::xmemdupz(resolved.as_ptr().cast(), resolved.len()).cast();
@@ -1862,10 +1848,9 @@ impl Fs {
     }
     #[inline]
     fn stat(&self, path: &core::ffi::CStr) -> Option<FileData> {
-        let mut st = crate::filesystem::Stat::default();
-        // SAFETY: `path` is guaranteed NUL-terminated and `st` is writable `Stat` storage.
-        unsafe { crate::filesystem::reovim_os_fileinfo(path.as_ptr().cast(), &mut st) }
-            .then(|| FileData::from_stat(&st))
+        crate::runtime_rs::uv::fs::stat(path)
+            .ok()
+            .map(|st| FileData::from_stat(&st))
     }
     #[inline]
     fn current_tab(&self) -> Option<reovim_base::typed_refs::LiveTabpage<'static>> {
@@ -1876,16 +1861,21 @@ impl Fs {
         crate::value::window::host::curwin_live()
     }
     #[inline]
-    fn window_local(&self, window: Option<reovim_base::typed_refs::LiveWindow<'_>>) -> *const u8 {
-        window.map_or(ptr::null(), |w| {
-            w.read(reovim_base::typed_refs::win::LOCALDIR).cast_const()
-        })
+    fn window_local<'a>(
+        &self,
+        window: Option<reovim_base::typed_refs::LiveWindow<'a>>,
+    ) -> Option<&'a [u8]> {
+        window
+            .filter(|w| !w.read(reovim_base::typed_refs::win::LOCALDIR).is_null())
+            .map(|w| w.read_cstr_bytes(reovim_base::typed_refs::win::LOCALDIR))
     }
     #[inline]
-    fn tab_local(&self, tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>) -> *const u8 {
-        tab.map_or(ptr::null(), |t| {
-            t.read(reovim_base::typed_refs::tab::LOCALDIR).cast_const()
-        })
+    fn tab_local<'a>(
+        &self,
+        tab: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
+    ) -> Option<&'a [u8]> {
+        tab.filter(|t| !t.read(reovim_base::typed_refs::tab::LOCALDIR).is_null())
+            .map(|t| t.read_cstr_bytes(reovim_base::typed_refs::tab::LOCALDIR))
     }
     #[inline]
     fn suffixes(&self) -> *const u8 {
@@ -1906,16 +1896,22 @@ impl Fs {
         }
     }
     #[inline]
-    fn read_link(&self, path: &core::ffi::CStr, buf: &mut [u8]) -> isize {
+    fn read_link_bytes(&self, path: &[u8]) -> Option<Vec<u8>> {
+        if path.contains(&0) {
+            return None;
+        }
         #[cfg(unix)]
-        // SAFETY: `path` is guaranteed NUL-terminated and `buf` is writable for `buf.len()` bytes.
-        unsafe {
-            control::readlink(path.as_ptr().cast(), buf.as_mut_ptr(), buf.len())
+        {
+            use std::os::unix::ffi::{OsStrExt, OsStringExt};
+            std::fs::read_link(std::ffi::OsStr::from_bytes(path))
+                .ok()
+                .map(|target| target.into_os_string().into_vec())
+                .filter(|bytes| !bytes.is_empty())
         }
         #[cfg(not(unix))]
         {
-            let _ = (path, buf);
-            -1
+            let _ = path;
+            None
         }
     }
 }
