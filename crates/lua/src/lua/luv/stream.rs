@@ -155,84 +155,72 @@ pub(super) struct Buffers {
 }
 
 #[inline(never)]
-pub(super) unsafe fn buffers(l: *mut State, index: i32) -> Buffers {
-    // SAFETY: Lua owns both the descriptor userdata and the temporary table holding the string
-    // conversions. No Rust allocation needs destruction if Lua raises an argument or memory error.
-    unsafe {
-        let i = if index < 0 {
-            lua::lua_gettop(l) + index + 1
-        } else {
-            index
-        };
-        let table = lua::lua_type(l, i) == 5;
-        let count = if table {
-            let n = lua::lua_objlen(l, i);
-            if n == 0 {
-                lua::luaL_argerror(
-                    l,
-                    index,
-                    c"expected non-empty table of strings".as_ptr().cast(),
-                );
-            }
-            n
-        } else {
-            if lua::lua_isstring(l, i) == 0 {
-                let name = lua::lua_typename(l, lua::lua_type(l, i));
-                let msg = lua::lua_pushfstring(
-                    l,
-                    c"data must be string or table of strings, got %s"
-                        .as_ptr()
-                        .cast(),
-                    name,
-                );
-                lua::luaL_argerror(l, index, msg);
-            }
-            1
-        };
-        if !is_valid_buffer_count(count) {
-            lua::luaL_error(l, c"Failed to allocate buffer array".as_ptr().cast());
+pub(super) fn buffers(s: LuvStack, index: i32) -> Buffers {
+    let i = handle::resolve_stack_index(s.get_top(), index);
+    let table = s.type_at(i) == 5;
+    let count = if table {
+        let n = s.obj_len(i);
+        if n == 0 {
+            s.arg_error(index, c"expected non-empty table of strings");
         }
-        let descriptors =
-            lua::lua_newuserdata(l, count * size_of::<uv::Buffer>()).cast::<uv::Buffer>();
-        let values = if table {
-            lua::lua_createtable(l, count as i32, 0);
-            lua::lua_gettop(l)
+        n
+    } else {
+        if !s.is_string(i) {
+            let name = super::lua_type_name(s.type_at(i));
+            let msg = std::ffi::CString::new(format!(
+                "data must be string or table of strings, got {name}"
+            ))
+            .unwrap_or_else(|_| {
+                std::ffi::CString::new("data must be string or table of strings").unwrap()
+            });
+            s.arg_error(index, &msg);
+        }
+        1
+    };
+    if !is_valid_buffer_count(count) {
+        s.raise_error("Failed to allocate buffer array");
+    }
+    let descriptors = s
+        .inner()
+        .new_userdata(count * size_of::<uv::Buffer>())
+        .cast::<uv::Buffer>();
+    let values = if table {
+        s.create_table(count as i32, 0);
+        s.get_top()
+    } else {
+        i
+    };
+    for row in 0..count {
+        let source = if table {
+            s.raw_geti(i, (row + 1) as i32);
+            if !s.is_string(-1) {
+                let name = super::lua_type_name(s.type_at(-1));
+                let msg = std::ffi::CString::new(format!(
+                    "expected table of strings, found {name} in the table"
+                ))
+                .unwrap_or_else(|_| std::ffi::CString::new("expected table of strings").unwrap());
+                s.arg_error(index, &msg);
+            }
+            -1
         } else {
             i
         };
-        for row in 0..count {
-            let source = if table {
-                lua::lua_rawgeti(l, i, (row + 1) as i32);
-                if lua::lua_isstring(l, -1) == 0 {
-                    let name = lua::lua_typename(l, lua::lua_type(l, -1));
-                    let msg = lua::lua_pushfstring(
-                        l,
-                        c"expected table of strings, found %s in the table"
-                            .as_ptr()
-                            .cast(),
-                        name,
-                    );
-                    lua::luaL_argerror(l, index, msg);
-                }
-                -1
-            } else {
-                i
-            };
-            let mut length = 0;
-            let bytes = lua::lua_tolstring(l, source, &mut length);
+        let bytes = s.bytes_at(source);
+        // SAFETY: `descriptors` was allocated by `new_userdata` for `count` `uv::Buffer` elements.
+        unsafe {
             descriptors
                 .add(row)
-                .write(uv::Buffer::new(bytes.cast_mut(), length));
-            if table {
-                lua::lua_rawseti(l, values, (row + 1) as i32);
-            }
+                .write(uv::Buffer::new(bytes.as_ptr().cast_mut(), bytes.len()));
         }
-        Buffers {
-            descriptors,
-            count: count as u32,
-            values,
-            table,
+        if table {
+            s.raw_seti(values, (row + 1) as i32);
         }
+    }
+    Buffers {
+        descriptors,
+        count: count as u32,
+        values,
+        table,
     }
 }
 
@@ -278,7 +266,7 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         } else {
             ptr::null_mut()
         };
-        let bufs = buffers(s.raw(), 2);
+        let bufs = buffers(s, 2);
         if immediate {
             return s.push_result(uv::try_write(h, bufs.descriptors, bufs.count, send));
         }
@@ -314,18 +302,19 @@ fn try_write2(s: LuvStack) -> i32 {
     write_impl(s, true, true)
 }
 
-fn readable(s: LuvStack) -> i32 {
-    // SAFETY: check validates the handle and Lua accepts a native boolean.
-    let is_readable = unsafe { uv::readable(check(s, 1)) != 0 };
-    s.push_bool(is_readable);
+fn stream_bool_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
+    // SAFETY: `check` validates the live stream handle before invoking `op`.
+    let flag = unsafe { op(check(s, 1)) != 0 };
+    s.push_bool(flag);
     1
 }
 
+fn readable(s: LuvStack) -> i32 {
+    stream_bool_query(s, uv::readable)
+}
+
 fn writable(s: LuvStack) -> i32 {
-    // SAFETY: check validates the handle and Lua accepts a native boolean.
-    let is_writable = unsafe { uv::writable(check(s, 1)) != 0 };
-    s.push_bool(is_writable);
-    1
+    stream_bool_query(s, uv::writable)
 }
 
 fn set_blocking(s: LuvStack) -> i32 {

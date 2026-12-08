@@ -493,29 +493,31 @@ pub(super) fn push_ts_ptr(lua: LuaStack, pointer: *const c_void, meta: TsMeta) {
     lua.set_metatable(-2);
 }
 
-/// # Safety
-/// Tree ownership transfers to a Native Lua userdata with the original metatable.
-pub unsafe extern "C-unwind" fn reovim_ts_push_tree(state: *mut State, tree: *const c_void) {
-    // SAFETY: `state` is a live `lua_State*`.
-    let lua = unsafe { LuaStack::from_raw(state) };
+/// Pushes a Tree-sitter tree handle onto `lua` (or `nil` if `tree` is null).
+pub(super) fn reovim_ts_push_tree(lua: LuaStack, tree: *const c_void) {
     if tree.is_null() {
         lua.push_nil();
         return;
     }
     push_ts_ptr(lua, tree, TsMeta::Tree);
 }
-unsafe fn tree(state: *mut State) -> *const c_void {
-    // SAFETY: `check_udata` validates `TsMeta::Tree` userdata storing a `*const c_void` tree pointer.
-    unsafe { *check_udata(LuaStack::from_raw(state), 1, TsMeta::Tree).cast::<*const c_void>() }
+fn check_udata_ptr(lua: LuaStack, index: i32, meta: TsMeta) -> *mut c_void {
+    let slot = check_udata(lua, index, meta).cast::<*mut c_void>();
+    // SAFETY: `check_udata` validates `meta` userdata storing a single `*mut c_void` handle.
+    unsafe { *slot }
+}
+fn tree(lua: LuaStack) -> *const c_void {
+    check_udata_ptr(lua, 1, TsMeta::Tree).cast_const()
 }
 binding!(reovim_ts_tree_copy, (s), {
-    let t = tree(s);
+    let lua = LuaStack::from_raw(s);
+    let t = tree(lua);
     let copy = ts_tree_copy(t);
-    reovim_ts_push_tree(s, copy);
+    reovim_ts_push_tree(lua, copy);
     1
 });
 binding!(reovim_ts_tree_gc, (s), {
-    let t = tree(s);
+    let t = tree(LuaStack::from_raw(s));
     retired::reaper_delete_tree(t.cast_mut());
     0
 });
@@ -524,11 +526,12 @@ binding!(reovim_ts_tree_tostring, (s), {
     1
 });
 binding!(reovim_ts_tree_root, (s), {
-    let t = tree(s);
+    let lua = LuaStack::from_raw(s);
+    let t = tree(lua);
     let root = ts_tree_root_node(t);
     let node = lua_newuserdata(s, size_of::<Node>()).cast::<Node>();
     *node = root;
-    push_meta(LuaStack::from_raw(s), TsMeta::Node);
+    push_meta(lua, TsMeta::Node);
     lua_setmetatable(s, -2);
     lua_createtable(s, 1, 0);
     lua_pushvalue(s, 1);
@@ -541,7 +544,8 @@ binding!(reovim_ts_tree_edit, (s), {
         lua_pushstring(s, c"not enough args to tree:edit()".as_ptr().cast());
         return lua_error(s);
     }
-    let t = tree(s);
+    let lua = LuaStack::from_raw(s);
+    let t = tree(lua);
     let start_byte = luaL_checkinteger(s, 2) as u32;
     let old_end_byte = luaL_checkinteger(s, 3) as u32;
     let new_end_byte = luaL_checkinteger(s, 4) as u32;
@@ -567,7 +571,7 @@ binding!(reovim_ts_tree_edit, (s), {
     };
     let new_tree = ts_tree_copy(t);
     ts_tree_edit(new_tree, &edit);
-    reovim_ts_push_tree(s, new_tree);
+    reovim_ts_push_tree(lua, new_tree);
     1
 });
 /// Pushes a Lua array of range tables (`{sr, sc, [sb,] er, ec [, eb]}`) onto `lua`.
@@ -600,9 +604,7 @@ pub(super) fn push_ranges(lua: LuaStack, ranges: &[Range], bytes: bool) {
 }
 
 fn check_ts_ptr(lua: LuaStack, index: i32, meta: TsMeta, error: &CStr) -> *mut c_void {
-    let slot = check_udata(lua, index, meta).cast::<*mut c_void>();
-    // SAFETY: `check_udata` validates `meta` userdata storing a single `*mut c_void` handle.
-    let pointer = unsafe { *slot };
+    let pointer = check_udata_ptr(lua, index, meta);
     if pointer.is_null() {
         lua.arg_error(index, error);
     }
@@ -614,8 +616,8 @@ pub(super) fn reovim_ts_parser_check(lua: LuaStack, index: i32) -> *mut c_void {
 }
 
 binding!(reovim_ts_tree_get_ranges, (s), {
-    let t = tree(s);
     let lua = LuaStack::from_raw(s);
+    let t = tree(lua);
     let bytes = lua.get_top() >= 2 && lua.to_bool(2);
     let mut length = 0;
     let ranges = ts_tree_included_ranges(t, &mut length);
@@ -1089,7 +1091,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
         } else {
             ts_tree_get_changed_ranges(old_tree, new_tree, &mut length)
         };
-        reovim_ts_push_tree(state, new_tree);
+        reovim_ts_push_tree(lua, new_tree);
         let slice = if changed.is_null() || length == 0 {
             &[]
         } else {

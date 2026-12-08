@@ -1,8 +1,8 @@
 //! Lua signal watchers following luv 1.52.1-0.
 
 use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle};
-use crate::{ffi::luajit as lua, runtime_rs::uv::luv_watch as uv};
-use core::{ffi::CStr, ptr};
+use crate::runtime_rs::uv::luv_watch as uv;
+use core::ffi::CStr;
 
 const KIND: HandleKind = HandleKind::Signal;
 
@@ -144,13 +144,14 @@ fn new(s: LuvStack) -> i32 {
 }
 
 unsafe extern "C-unwind" fn callback(h: RawHandle, signum: i32) {
-    // SAFETY: The watcher roots its sidecar; the signum maps to a static C string
-    // or null, which lua_pushstring represents as nil.
+    // SAFETY: The watcher roots its sidecar; the signum maps to a static C string or nil.
     unsafe {
         let data = handle::data(h);
-        let l = (*(*data).ctx).state;
-        let name = signal_name(signum).map_or(ptr::null(), CStr::as_ptr);
-        lua::lua_pushstring(l, name.cast());
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        match signal_name(signum) {
+            Some(name) => s.push_cstr(name),
+            None => s.push_nil(),
+        }
         handle::call_callback(data, CallbackSlot::Event, 1);
     }
 }
@@ -191,9 +192,7 @@ fn start_oneshot(s: LuvStack) -> i32 {
 }
 
 fn stop(s: LuvStack) -> i32 {
-    // SAFETY: check_kind returns a live signal handle or raises a Lua error.
-    let status = unsafe { uv::signal_stop(handle::check_kind(s, 1, KIND)) };
-    s.push_result(status)
+    handle::run_handle_op(s, KIND, uv::signal_stop)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

@@ -464,7 +464,7 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
     let state = lua.as_ptr();
     // SAFETY: `state` is a live main-thread `lua_State*`; `tree` and `changed` are exclusively owned.
     unsafe {
-        reovim_ts_push_tree(state, tree);
+        reovim_ts_push_tree(lua, tree);
         let slice = if changed.is_null() || changed_len == 0 {
             &[]
         } else {

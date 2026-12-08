@@ -249,9 +249,7 @@ pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
 
 fn kill_process(s: LuvStack) -> i32 {
     let sig = parse_signal(s, 2);
-    // SAFETY: `handle::check_kind` validates the live process handle.
-    let status = unsafe { uv::kill_process(handle::check_kind(s, 1, KIND), sig) };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, KIND, sig, uv::kill_process)
 }
 
 fn kill(s: LuvStack) -> i32 {
@@ -261,7 +259,7 @@ fn kill(s: LuvStack) -> i32 {
 }
 
 fn get_pid(s: LuvStack) -> i32 {
-    // SAFETY: check_kind validates that the userdata contains a process handle.
+    // SAFETY: `check_kind` validates that the userdata contains a process handle.
     let pid = unsafe { uv::pid(handle::check_kind(s, 1, KIND)) };
     s.push_integer(pid as isize);
     1

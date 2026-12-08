@@ -1,8 +1,8 @@
 //! Lua filesystem event watchers following luv 1.52.1-0.
 
 use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle};
-use crate::{ffi::luajit as lua, runtime_rs::uv::luv_watch as uv};
-use core::{ffi::c_char, ptr};
+use crate::runtime_rs::uv::luv_watch as uv;
+use core::ffi::{CStr, c_char};
 
 const KIND: HandleKind = HandleKind::FsEvent;
 
@@ -20,14 +20,17 @@ unsafe extern "C-unwind" fn callback(
     // is nullable and otherwise a C string valid for this callback.
     unsafe {
         let data = handle::data(h);
-        let l = (*(*data).ctx).state;
-        LuvStack::from_raw(l).push_status(status);
-        lua::lua_pushstring(l, filename.cast());
-        lua::lua_createtable(l, 0, 2);
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        s.push_status(status);
+        if filename.is_null() {
+            s.push_nil();
+        } else {
+            s.push_bytes(CStr::from_ptr(filename).to_bytes());
+        }
+        s.create_table(0, 2);
         for (mask, name) in [(uv::FS_RENAME, c"rename"), (uv::FS_CHANGE, c"change")] {
             if events & mask != 0 {
-                lua::lua_pushboolean(l, 1);
-                lua::lua_setfield(l, -2, name.as_ptr().cast());
+                s.set_bool_field(name, true);
             }
         }
         handle::call_callback(data, CallbackSlot::Event, 3);
@@ -62,10 +65,10 @@ fn parse_fs_event_flags(s: LuvStack, idx: i32) -> u32 {
 
 fn start(s: LuvStack) -> i32 {
     let flags = parse_fs_event_flags(s, 3);
-    // SAFETY: Lua validates the stack arguments; the path remains live through the call.
+    let h = handle::check_kind(s, 1, KIND);
+    let path = s.check_cstr_ptr(2);
+    // SAFETY: `check_kind` validated `h` and `path` is a NUL-terminated Lua string rooted on stack.
     let status = unsafe {
-        let h = handle::check_kind(s, 1, KIND);
-        let path = lua::luaL_checklstring(s.raw(), 2, ptr::null_mut());
         handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 4);
         uv::fs_event_start(h, callback, path.cast(), flags)
     };
@@ -73,21 +76,11 @@ fn start(s: LuvStack) -> i32 {
 }
 
 fn stop(s: LuvStack) -> i32 {
-    // SAFETY: check_kind returns a live filesystem event handle or raises a Lua error.
-    let status = unsafe { uv::fs_event_stop(handle::check_kind(s, 1, KIND)) };
-    s.push_result(status)
+    handle::run_handle_op(s, KIND, uv::fs_event_stop)
 }
 
 fn getpath(s: LuvStack) -> i32 {
-    let mut path = [0; uv::PATH_CAPACITY];
-    // SAFETY: check_kind validates h; libuv returns the initialized byte count on success.
-    match unsafe { uv::fs_event_path(handle::check_kind(s, 1, KIND), &mut path) } {
-        Ok(len) => {
-            s.push_bytes(&path[..len]);
-            1
-        }
-        Err(status) => s.push_error(status),
-    }
+    handle::run_handle_path_query::<{ uv::PATH_CAPACITY }>(s, KIND, uv::fs_event_path)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

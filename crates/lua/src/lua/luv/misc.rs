@@ -543,14 +543,15 @@ pub(super) fn luv_os_environ(s: LuvStack) -> i32 {
     }
 }
 
-/// `uv.if_indextoname(ifindex) -> string | (nil, err, name)`
-pub(super) fn luv_if_indextoname(s: LuvStack) -> i32 {
+fn if_index_query(
+    s: LuvStack,
+    op: unsafe fn(u32, *mut core::ffi::c_char, *mut usize) -> i32,
+) -> i32 {
     let idx = s.check_integer(1) as u32;
     let mut buf = [0u8; 64];
     let mut size = buf.len();
     // SAFETY: `buf` is writable for `size` bytes; on success libuv writes `size` bytes.
-    let status =
-        unsafe { crate::ffi::libuv::uv_if_indextoname(idx, buf.as_mut_ptr().cast(), &mut size) };
+    let status = unsafe { op(idx, buf.as_mut_ptr().cast(), &mut size) };
     if status < 0 {
         return s.push_uv_error(status, None);
     }
@@ -558,19 +559,14 @@ pub(super) fn luv_if_indextoname(s: LuvStack) -> i32 {
     1
 }
 
+/// `uv.if_indextoname(ifindex) -> string | (nil, err, name)`
+pub(super) fn luv_if_indextoname(s: LuvStack) -> i32 {
+    if_index_query(s, crate::ffi::libuv::uv_if_indextoname)
+}
+
 /// `uv.if_indextoiid(ifindex) -> string | (nil, err, name)`
 pub(super) fn luv_if_indextoiid(s: LuvStack) -> i32 {
-    let idx = s.check_integer(1) as u32;
-    let mut buf = [0u8; 64];
-    let mut size = buf.len();
-    // SAFETY: `buf` is writable for `size` bytes; on success libuv writes `size` bytes.
-    let status =
-        unsafe { crate::ffi::libuv::uv_if_indextoiid(idx, buf.as_mut_ptr().cast(), &mut size) };
-    if status < 0 {
-        return s.push_uv_error(status, None);
-    }
-    s.push_bytes(&buf[..size.min(buf.len())]);
-    1
+    if_index_query(s, crate::ffi::libuv::uv_if_indextoiid)
 }
 
 /// `uv.setgid(gid)`
@@ -639,12 +635,11 @@ fn push_rusage_table(s: LuvStack, r: &UvRusage) {
     }
 }
 
-/// `uv.getrusage() -> table | (nil, err, name)`
-pub(super) fn luv_getrusage(s: LuvStack) -> i32 {
+fn rusage_query(s: LuvStack, op: unsafe fn(*mut core::ffi::c_void) -> i32) -> i32 {
     let mut rusage = core::mem::MaybeUninit::<UvRusage>::zeroed();
     // SAFETY: `UvRusage` matches libuv's `uv_rusage_t` ABI; initialized on success.
     let res = unsafe {
-        let ret = crate::ffi::libuv::uv_getrusage(rusage.as_mut_ptr().cast());
+        let ret = op(rusage.as_mut_ptr().cast());
         if ret < 0 {
             Err(ret)
         } else {
@@ -660,25 +655,14 @@ pub(super) fn luv_getrusage(s: LuvStack) -> i32 {
     }
 }
 
+/// `uv.getrusage() -> table | (nil, err, name)`
+pub(super) fn luv_getrusage(s: LuvStack) -> i32 {
+    rusage_query(s, crate::ffi::libuv::uv_getrusage)
+}
+
 /// `uv.getrusage_thread() -> table | (nil, err, name)`
 pub(super) fn luv_getrusage_thread(s: LuvStack) -> i32 {
-    let mut rusage = core::mem::MaybeUninit::<UvRusage>::zeroed();
-    // SAFETY: `UvRusage` matches libuv's `uv_rusage_t` ABI; initialized on success.
-    let res = unsafe {
-        let ret = crate::ffi::libuv::uv_getrusage_thread(rusage.as_mut_ptr().cast());
-        if ret < 0 {
-            Err(ret)
-        } else {
-            Ok(rusage.assume_init())
-        }
-    };
-    match res {
-        Ok(r) => {
-            push_rusage_table(s, &r);
-            1
-        }
-        Err(ret) => s.push_uv_error(ret, None),
-    }
+    rusage_query(s, crate::ffi::libuv::uv_getrusage_thread)
 }
 
 /// `uv.gettimeofday() -> sec, usec | (nil, err, name)`

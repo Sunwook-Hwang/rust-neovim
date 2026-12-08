@@ -354,16 +354,18 @@ predicate!(is_active, is_active);
 predicate!(is_closing, handle_is_closing);
 predicate!(has_ref, has_ref);
 
-fn add_ref(s: LuvStack) -> i32 {
-    // SAFETY: check validates the libuv handle before changing its loop reference.
-    unsafe { uv::add_ref(check(s, 1)) };
+fn handle_void_op(s: LuvStack, op: unsafe extern "C" fn(RawHandle)) -> i32 {
+    // SAFETY: `check` validates the live libuv handle before invoking `op`.
+    unsafe { op(check(s, 1)) };
     0
 }
 
+fn add_ref(s: LuvStack) -> i32 {
+    handle_void_op(s, uv::add_ref)
+}
+
 fn unref(s: LuvStack) -> i32 {
-    // SAFETY: check validates the libuv handle before changing its loop reference.
-    unsafe { uv::unref_handle(check(s, 1)) };
-    0
+    handle_void_op(s, uv::unref_handle)
 }
 
 fn buffer_size(s: LuvStack, send: bool) -> i32 {
@@ -550,6 +552,23 @@ pub(super) fn run_handle_usize_query(
     let value = unsafe { op(check_kind(s, 1, kind)) };
     s.push_integer(value as isize);
     1
+}
+
+/// Query a path string from a validated handle into a stack buffer (`fs_event_getpath`, `fs_poll_getpath`).
+pub(super) fn run_handle_path_query<const N: usize>(
+    s: LuvStack,
+    kind: HandleKind,
+    op: unsafe fn(RawHandle, &mut [u8]) -> Result<usize, i32>,
+) -> i32 {
+    let mut path = [0u8; N];
+    // SAFETY: `check_kind` validates the handle; `op` returns the initialized byte length on `Ok`.
+    match unsafe { op(check_kind(s, 1, kind), &mut path) } {
+        Ok(len) => {
+            s.push_bytes(&path[..len]);
+            1
+        }
+        Err(status) => s.push_error(status),
+    }
 }
 
 #[cfg(test)]

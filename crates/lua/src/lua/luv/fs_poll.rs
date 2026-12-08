@@ -1,8 +1,7 @@
 //! Lua filesystem poll watchers following luv 1.52.1-0.
 
 use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle, stat::push_stat};
-use crate::{ffi::luajit as lua, filesystem::Stat, runtime_rs::uv::luv_watch as uv};
-use core::ptr;
+use crate::{filesystem::Stat, runtime_rs::uv::luv_watch as uv};
 
 const KIND: HandleKind = HandleKind::FsPoll;
 
@@ -36,10 +35,10 @@ unsafe extern "C-unwind" fn callback(
 
 fn start(s: LuvStack) -> i32 {
     let interval = s.check_integer(3) as u32;
-    // SAFETY: Lua validates the stack arguments; the path remains live through the call.
+    let h = handle::check_kind(s, 1, KIND);
+    let path = s.check_cstr_ptr(2);
+    // SAFETY: `check_kind` validated `h` and `path` is a NUL-terminated Lua string rooted on stack.
     let status = unsafe {
-        let h = handle::check_kind(s, 1, KIND);
-        let path = lua::luaL_checklstring(s.raw(), 2, ptr::null_mut());
         handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 4);
         uv::fs_poll_start(h, callback, path.cast(), interval)
     };
@@ -47,21 +46,11 @@ fn start(s: LuvStack) -> i32 {
 }
 
 fn stop(s: LuvStack) -> i32 {
-    // SAFETY: check_kind returns a live filesystem poll handle or raises a Lua error.
-    let status = unsafe { uv::fs_poll_stop(handle::check_kind(s, 1, KIND)) };
-    s.push_result(status)
+    handle::run_handle_op(s, KIND, uv::fs_poll_stop)
 }
 
 fn getpath(s: LuvStack) -> i32 {
-    let mut path = [0; uv::PATH_CAPACITY];
-    // SAFETY: check_kind validates h; libuv returns the initialized byte count on success.
-    match unsafe { uv::fs_poll_path(handle::check_kind(s, 1, KIND), &mut path) } {
-        Ok(len) => {
-            s.push_bytes(&path[..len]);
-            1
-        }
-        Err(status) => s.push_error(status),
-    }
+    handle::run_handle_path_query::<{ uv::PATH_CAPACITY }>(s, KIND, uv::fs_poll_path)
 }
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[

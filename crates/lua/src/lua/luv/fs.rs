@@ -609,7 +609,7 @@ fn write(s: LuvStack) -> i32 {
     // SAFETY: stream::buffers anchors its descriptors through submission. The request
     // independently roots each source string until libuv stops reading its bytes.
     unsafe {
-        let buffers = stream::buffers(l, 2);
+        let buffers = stream::buffers(s, 2);
         // The buffer conversion added values to the stack. An absent callback must still
         // be recognized as absent rather than interpreting one of those values at index 4.
         let raw = if has_callback {

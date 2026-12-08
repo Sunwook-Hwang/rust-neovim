@@ -433,7 +433,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
     // The new request keeps all payload strings alive through native completion.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let buffers = stream::buffers(s.raw(), 2);
+        let buffers = stream::buffers(s, 2);
         let reference = if callback {
             req::continuation(s, 5)
         } else {
@@ -467,7 +467,7 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
     // SAFETY: The synchronous call uses the checked handle and Lua-rooted bytes.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let buffers = stream::buffers(s.raw(), 2);
+        let buffers = stream::buffers(s, 2);
         let addr_ptr = destination(s, &mut addr, 3, 4, top);
         libuv::uv_udp_try_send(raw, buffers.descriptors.cast(), buffers.count, addr_ptr)
     };
@@ -488,8 +488,7 @@ fn batch_message(
     let element = s.get_top();
     s.get_field(element, c"data");
     let datum = element + 1;
-    // SAFETY: `s.raw()` is a live Lua state; `stream::buffers` anchors descriptors on the stack.
-    let buffers = unsafe { stream::buffers(s.raw(), -1) };
+    let buffers = stream::buffers(s, -1);
     let top = s.get_top();
     s.create_table(top - datum + 1, 0);
     for index in datum..=top {

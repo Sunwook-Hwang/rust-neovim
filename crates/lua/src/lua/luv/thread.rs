@@ -530,12 +530,9 @@ fn luv_thread_getname(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setname(s: LuvStack) -> i32 {
-    let mut len = 0usize;
-    // SAFETY: `luaL_checklstring` returns a NUL-terminated Lua string rooted on the stack.
-    let status = unsafe {
-        let name = luajit::luaL_checklstring(s.raw(), 1, &mut len);
-        native_thread::uv_thread_setname(name.cast())
-    };
+    let name = s.check_cstr_ptr(1);
+    // SAFETY: `check_cstr_ptr` returns a NUL-terminated Lua string rooted on the stack.
+    let status = unsafe { native_thread::uv_thread_setname(name.cast()) };
     s.push_result(status)
 }
 
@@ -571,10 +568,9 @@ fn luv_new_sem(s: LuvStack) -> i32 {
 }
 
 fn luv_sem_gc(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state with an owning `uv_sem` userdata at index 1.
+    let ud = s.inner().check_udata(1, SEM_MT).cast::<*mut SemStorage>();
+    // SAFETY: `check_udata` validated `uv_sem` userdata at index 1.
     unsafe {
-        let ud =
-            luajit::luaL_checkudata(s.raw(), 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
         if !(*ud).is_null() {
             native_thread::uv_sem_destroy((*ud).cast());
             let _ = Box::from_raw(*ud);
@@ -584,28 +580,23 @@ fn luv_sem_gc(s: LuvStack) -> i32 {
     0
 }
 
-fn luv_sem_post(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state with `uv_sem` userdata at index 1.
+fn sem_void_op(s: LuvStack, op: unsafe fn(*mut c_void)) -> i32 {
+    let ud = s.inner().check_udata(1, SEM_MT).cast::<*mut SemStorage>();
+    // SAFETY: `check_udata` validated `uv_sem` userdata at index 1.
     unsafe {
-        let ud =
-            luajit::luaL_checkudata(s.raw(), 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
         if !(*ud).is_null() {
-            native_thread::uv_sem_post((*ud).cast());
+            op((*ud).cast());
         }
     }
     0
 }
 
+fn luv_sem_post(s: LuvStack) -> i32 {
+    sem_void_op(s, native_thread::uv_sem_post)
+}
+
 fn luv_sem_wait(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state with `uv_sem` userdata at index 1.
-    unsafe {
-        let ud =
-            luajit::luaL_checkudata(s.raw(), 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
-        if !(*ud).is_null() {
-            native_thread::uv_sem_wait((*ud).cast());
-        }
-    }
-    0
+    sem_void_op(s, native_thread::uv_sem_wait)
 }
 
 fn luv_sem_trywait(s: LuvStack) -> i32 {

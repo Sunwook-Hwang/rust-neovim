@@ -1,11 +1,8 @@
 //! Lua pipe handles, named connections, and descriptor pairs.
 
 use super::{HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, req, stream};
-use crate::{
-    ffi::luajit as lua,
-    runtime_rs::uv::{luv_handle, luv_pipe_tty as uv},
-};
-use core::ptr;
+use crate::runtime_rs::uv::{luv_handle, luv_pipe_tty as uv};
+use core::ffi::CStr;
 
 const KIND: HandleKind = HandleKind::Pipe;
 const LUA_TBOOLEAN: i32 = 1;
@@ -35,28 +32,24 @@ fn new(s: LuvStack) -> i32 {
 
 fn open(s: LuvStack) -> i32 {
     let fd = s.check_integer(2) as i32;
-    // SAFETY: The handle and descriptor are checked; libuv owns the descriptor on success.
-    let status = unsafe { uv::pipe_open(handle::check_kind(s, 1, KIND), fd) };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, KIND, fd, uv::pipe_open)
 }
 
 fn bind(s: LuvStack) -> i32 {
+    let h = handle::check_kind(s, 1, KIND);
+    let name = s.check_cstr_ptr(2);
     // SAFETY: The live pipe and its NUL-terminated name remain valid through the native call.
-    let status = unsafe {
-        let h = handle::check_kind(s, 1, KIND);
-        let name = lua::luaL_checklstring(s.raw(), 2, ptr::null_mut());
-        uv::pipe_bind(h, name)
-    };
+    let status = unsafe { uv::pipe_bind(h, name) };
     s.push_result(status)
 }
 
 fn connect(s: LuvStack) -> i32 {
-    // SAFETY: Lua validates h and name. The registration roots the request until completion.
+    let h = handle::check_kind(s, 1, KIND);
+    let name = s.check_cstr_ptr(2);
+    let continuation = req::continuation(s, 3);
+    // SAFETY: Lua validates `h` and `name`. The registration roots the request until completion.
     unsafe {
         let ctx = context(s.raw());
-        let h = handle::check_kind(s, 1, KIND);
-        let name = lua::luaL_checklstring(s.raw(), 2, ptr::null_mut());
-        let continuation = req::continuation(s, 3);
         let r = req::alloc(s.raw(), ctx, ReqKind::Connect, continuation);
         uv::pipe_connect(r, h, name, stream::complete);
     }
@@ -79,28 +72,25 @@ fn opt_flags(s: LuvStack, index: i32) -> u32 {
 
 fn bind2(s: LuvStack) -> i32 {
     let flags = opt_flags(s, 3);
-    // SAFETY: Lua owns the name and its length; libuv reads it before returning.
-    let status = unsafe {
-        let h = handle::check_kind(s, 1, KIND);
-        let mut len = 0;
-        let name = lua::luaL_checklstring(s.raw(), 2, &mut len);
-        uv::pipe_bind2(h, name, len, flags)
-    };
+    let h = handle::check_kind(s, 1, KIND);
+    let name = s.check_lstring(2);
+    // SAFETY: Lua owns `name` on the stack; libuv reads it before returning.
+    let status = unsafe { uv::pipe_bind2(h, name.as_ptr(), name.len(), flags) };
     s.push_result(status)
 }
 
 fn connect2(s: LuvStack) -> i32 {
     let flags = opt_flags(s, 3);
+    let h = handle::check_kind(s, 1, KIND);
+    let name = s.check_lstring(2);
+    let (name_ptr, name_len) = (name.as_ptr(), name.len());
+    let continuation = req::continuation(s, 4);
     // SAFETY: The request is anchored until asynchronous completion. A synchronous
     // rejection schedules no callback and leaves the request on top for disposal.
     unsafe {
         let ctx = context(s.raw());
-        let h = handle::check_kind(s, 1, KIND);
-        let mut len = 0;
-        let name = lua::luaL_checklstring(s.raw(), 2, &mut len);
-        let continuation = req::continuation(s, 4);
         let r = req::alloc(s.raw(), ctx, ReqKind::Connect, continuation);
-        let status = uv::pipe_connect2(r, h, name, len, flags, stream::complete);
+        let status = uv::pipe_connect2(r, h, name_ptr, name_len, flags, stream::complete);
         if status < 0 {
             req::cleanup(s.raw(), req::detach(r));
             s.set_top(-2);
@@ -145,15 +135,16 @@ fn pending_count(s: LuvStack) -> i32 {
 }
 
 fn pending_type(s: LuvStack) -> i32 {
+    let h = handle::check_kind(s, 1, KIND);
     // SAFETY: Valid native handle types map to static NUL-terminated names.
-    unsafe {
-        let h = handle::check_kind(s, 1, KIND);
-        let name = luv_handle::kind_name(uv::pipe_pending_type(h));
-        if name.is_null() {
+    let name = unsafe {
+        let ptr = luv_handle::kind_name(uv::pipe_pending_type(h));
+        if ptr.is_null() {
             return 0;
         }
-        lua::lua_pushstring(s.raw(), name);
-    }
+        CStr::from_ptr(ptr.cast())
+    };
+    s.push_cstr(name);
     1
 }
 
@@ -168,9 +159,7 @@ pub const fn pipe_chmod_flags(option_index: i32) -> i32 {
 
 fn chmod(s: LuvStack) -> i32 {
     let flags = pipe_chmod_flags(s.check_option(2, &[c"r", c"w", c"rw", c"wr"]));
-    // SAFETY: `handle::check_kind` validates the live `uv_pipe_t` handle.
-    let status = unsafe { uv::pipe_chmod(handle::check_kind(s, 1, KIND), flags) };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, KIND, flags, uv::pipe_chmod)
 }
 
 fn fd_flags(s: LuvStack, index: i32) -> i32 {

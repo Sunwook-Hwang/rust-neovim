@@ -87,9 +87,7 @@ fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {
 
 fn set_mode(s: LuvStack) -> i32 {
     let mode = parse_tty_mode(s, 2);
-    // SAFETY: `handle::check_kind` validates the live `uv_tty_t` handle.
-    let status = unsafe { uv::tty_set_mode(handle::check_kind(s, 1, KIND), mode) };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, KIND, mode, uv::tty_set_mode)
 }
 
 fn reset_mode(s: LuvStack) -> i32 {
