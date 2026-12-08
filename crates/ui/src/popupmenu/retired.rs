@@ -1,14 +1,7 @@
-//! Retired `popupmenu.c` (REOVIM_RUST_CORE): its C entry points and its file-scope popup
-//! state (`static ReovimPumState reovim_pum_state`) now live here.
+//! Retired `popupmenu.c` (REOVIM_RUST_CORE): its C entry points live here.
 #![allow(non_upper_case_globals)]
-use super::State as PumState;
 use crate::{input::complete::PopupItem, menu::ownership::Menu};
 use core::{ffi::c_void, mem};
-use reovim_base::SyncCell;
-
-/// `static ReovimPumState reovim_pum_state;` (zero-initialized).
-// SAFETY: `PumState` is a C-layout POD struct valid when all-zero initialized.
-pub(super) static PUM_STATE: SyncCell<PumState> = SyncCell::new(unsafe { mem::zeroed() });
 
 /// `sizeof(exarg_T)`: the `exarg_T ea;` scratch of the entry points and `exarg_size`.
 const EXARG_SIZE: usize = 192;
