@@ -3375,35 +3375,39 @@ fn reovim_syntax_subcommand_count() -> usize {
 fn reovim_syntax_subcommand_name(i: usize) -> *mut u8 {
     SYNTAX_SUBCOMMAND_NAMES[i].as_ptr().cast_mut().cast()
 }
-unsafe extern "C" fn reovim_syntax_subcommand_call(i: usize, args: *mut c_void, syncing: i32) {
-    // SAFETY: `reovim_syntax_subcommand_call` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        match i {
-            0 => syn_cmd_toggle(args, SynToggleCmd::Case),
-            1 => syn_cmd_clear(args, syncing),
-            2 => syn_cmd_cluster(args, syncing),
-            3 => syn_cmd_toggle(args, SynToggleCmd::Conceal),
-            4 => syn_cmd_onoff(args, c"syntax".as_ptr().cast_mut().cast()),
-            5 => syn_cmd_toggle(args, SynToggleCmd::Foldlevel),
-            6 => syn_cmd_include(args, syncing),
-            7 => syn_cmd_iskeyword(args, syncing),
-            8 => syn_cmd_keyword(args, syncing),
-            9 => syn_cmd_list(args, syncing),
-            10 => syn_cmd_onoff(args, c"manual".as_ptr().cast_mut().cast()),
-            11 => syn_cmd_match(args, syncing),
-            12 => syn_cmd_onoff(args, c"syntax".as_ptr().cast_mut().cast()),
-            13 => syn_cmd_onoff(args, c"nosyntax".as_ptr().cast_mut().cast()),
-            14 => syn_cmd_region(args, syncing),
-            15 => {
-                command_next(args, syn_hf::check_nextcmd(command_argument(args)));
-                if !command_skipped(args) {
-                    reovim_syntax_init_highlight(true, true);
-                }
+fn reovim_syntax_subcommand_call(
+    i: usize,
+    args: &mut crate::value::abi_types::Exarg,
+    syncing: i32,
+) {
+    match i {
+        0 => syn_cmd_toggle(args, SynToggleCmd::Case),
+        1 => syn_cmd_clear(args, syncing),
+        2 => syn_cmd_cluster(args, syncing),
+        3 => syn_cmd_toggle(args, SynToggleCmd::Conceal),
+        4 => syn_cmd_onoff(args, c"syntax"),
+        5 => syn_cmd_toggle(args, SynToggleCmd::Foldlevel),
+        6 => syn_cmd_include(args, syncing),
+        7 => syn_cmd_iskeyword(args, syncing),
+        8 => syn_cmd_keyword(args, syncing),
+        9 => syn_cmd_list(args, syncing),
+        10 => syn_cmd_onoff(args, c"manual"),
+        11 => syn_cmd_match(args, syncing),
+        12 => syn_cmd_onoff(args, c"syntax"),
+        13 => syn_cmd_onoff(args, c"nosyntax"),
+        14 => syn_cmd_region(args, syncing),
+        15 => {
+            // SAFETY: `args.arg` is a valid NUL-terminated command argument on the main editor thread.
+            let next = unsafe { syn_hf::check_nextcmd(command_argument(args)) };
+            command_next(args, next);
+            if !command_skipped(args) {
+                // SAFETY: `reovim_syntax_init_highlight` runs on the main editor thread.
+                unsafe { reovim_syntax_init_highlight(true, true) };
             }
-            16 => syn_cmd_toggle(args, SynToggleCmd::Spell),
-            17 => syn_cmd_sync(args, syncing),
-            _ => syn_cmd_list(args, syncing),
         }
+        16 => syn_cmd_toggle(args, SynToggleCmd::Spell),
+        17 => syn_cmd_sync(args, syncing),
+        _ => syn_cmd_list(args, syncing),
     }
 }
 use crate::highlight_group::boundary::reovim_group_highlight_group_name as reovim_syntax_group_name;
@@ -3677,14 +3681,12 @@ fn syn_incl_toplevel(id: i32, flags: &mut i32) {
         }
     }
 }
-unsafe fn syn_check_cluster(name: *mut u8, length: i32) -> i32 {
-    // SAFETY: `name` has at least `length` readable bytes and `window_block()` is live.
+fn syn_check_cluster(bytes: &[u8]) -> i32 {
+    // SAFETY: `window_block()` is live on the main editor thread; `bytes` is a valid byte slice.
     unsafe {
-        let len = length.max(0) as usize;
-        let bytes = core::slice::from_raw_parts(name, len);
         let id = find_cluster_id_slice(&*window_block(), bytes);
         if id == 0 {
-            let owned = syn_hf::strndup(name, len);
+            let owned = syn_hf::strndup(bytes.as_ptr(), bytes.len());
             syn_add_cluster(owned)
         } else {
             id
@@ -3803,19 +3805,14 @@ use crate::menu::registry::skipwhite;
 fn ends_command(byte: u8) -> bool {
     matches!(byte, 0 | b'|' | b'"' | b'\n')
 }
-unsafe fn command_argument(args: *mut c_void) -> *mut u8 {
-    // SAFETY: `command_argument` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { load(args, syn_hf::ex_arg()) }
+fn command_argument(args: &crate::value::abi_types::Exarg) -> *mut u8 {
+    args.arg
 }
-unsafe fn command_skipped(args: *mut c_void) -> bool {
-    // SAFETY: `command_skipped` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { load::<i32>(args, syn_hf::ex_skip()) != 0 }
+fn command_skipped(args: &crate::value::abi_types::Exarg) -> bool {
+    args.skip != 0
 }
-unsafe fn command_next(args: *mut c_void, p: *mut u8) {
-    // SAFETY: `command_next` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        *field::<*mut u8>(args, syn_hf::ex_nextcmd()) = p;
-    }
+fn command_next(args: &mut crate::value::abi_types::Exarg, p: *mut u8) {
+    args.nextcmd = p;
 }
 fn parse_syn_conceal_arg(arg: &[u8]) -> Option<Option<i32>> {
     if arg.is_empty() {
@@ -3970,7 +3967,7 @@ fn apply_syn_toggle_cmd(
     }
 }
 
-unsafe fn syn_cmd_toggle(args: *mut c_void, cmd: SynToggleCmd) {
+fn syn_cmd_toggle(args: &mut crate::value::abi_types::Exarg, cmd: SynToggleCmd) {
     // SAFETY: `syn_cmd_toggle` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let arg = command_argument(args);
@@ -3995,7 +3992,7 @@ unsafe fn syn_cmd_toggle(args: *mut c_void, cmd: SynToggleCmd) {
         }
     }
 }
-unsafe fn syn_cmd_iskeyword(args: *mut c_void, _syncing: i32) {
+fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
     // SAFETY: `syn_cmd_iskeyword` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         if command_skipped(args) {
@@ -4038,7 +4035,7 @@ unsafe fn syn_cmd_iskeyword(args: *mut c_void, _syncing: i32) {
         reovim_syntax_redraw(*syn_hf::curwin(), 40);
     }
 }
-unsafe fn syn_cmd_clear(args: *mut c_void, syncing: i32) {
+fn syn_cmd_clear(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
     // SAFETY: `syn_cmd_clear` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let mut arg = command_argument(args);
@@ -4711,7 +4708,7 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
         }
     }
 }
-unsafe fn syn_cmd_list(args: *mut c_void, syncing: i32) {
+fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
     // SAFETY: `syn_cmd_list` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let mut arg = command_argument(args);
@@ -4808,7 +4805,7 @@ unsafe fn syn_cmd_list(args: *mut c_void, syncing: i32) {
         command_next(args, syn_hf::check_nextcmd(arg));
     }
 }
-unsafe fn syn_cmd_onoff(args: *mut c_void, name: *mut u8) {
+fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CStr) {
     // SAFETY: `syn_cmd_onoff` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         command_next(args, syn_hf::check_nextcmd(command_argument(args)));
@@ -4817,12 +4814,7 @@ unsafe fn syn_cmd_onoff(args: *mut c_void, name: *mut u8) {
             let mut command = [0u8; 100];
             command[..3].copy_from_slice(b"so ");
             let tmpl = core::ffi::CStr::from_ptr(syn_hf::syntax_fname().cast()).to_bytes();
-            let arg = if name.is_null() {
-                &[][..]
-            } else {
-                core::ffi::CStr::from_ptr(name.cast()).to_bytes()
-            };
-            let _ = format_single_str_template_into(&mut command[3..], tmpl, arg);
+            let _ = format_single_str_template_into(&mut command[3..], tmpl, name.to_bytes());
             syn_hf::command(command.as_mut_ptr());
         }
     }
@@ -4831,20 +4823,19 @@ fn syn_maybe_enable() {
     // SAFETY: `syn_maybe_enable` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         if !syn_hf::did_syntax_onoff() {
-            let mut storage = [0usize; 128];
-            let args = storage.as_mut_ptr().cast::<c_void>();
-            *field::<*mut u8>(args, syn_hf::ex_arg()) = c"".as_ptr().cast_mut().cast();
-            *field::<i32>(args, syn_hf::ex_skip()) = 0;
-            syn_cmd_onoff(args, c"syntax".as_ptr().cast_mut().cast());
+            let mut args: crate::value::abi_types::Exarg = mem::zeroed();
+            args.arg = c"".as_ptr().cast_mut().cast();
+            args.skip = 0;
+            syn_cmd_onoff(&mut args, c"syntax");
         }
     }
 }
 export!(safe_entry "syn_maybe_enable", entry_syn_maybe_enable, reovim_syn_maybe_enable, syn_maybe_enable,()->());
-unsafe fn ex_syntax(args: *mut c_void) {
+fn ex_syntax(args: &mut crate::value::abi_types::Exarg) {
     // SAFETY: `ex_syntax` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let arg = command_argument(args);
-        syn_hf::set_syn_cmdlinep(load(args, syn_hf::ex_cmdlinep()));
+        syn_hf::set_syn_cmdlinep(args.cmdlinep);
         let arg_bytes = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
         let name = ascii_alpha_prefix(arg_bytes);
         let end = arg.add(name.len());
@@ -4855,7 +4846,7 @@ unsafe fn ex_syntax(args: *mut c_void) {
         while i < reovim_syntax_subcommand_count() {
             if name == std::ffi::CStr::from_ptr(reovim_syntax_subcommand_name(i).cast()).to_bytes()
             {
-                *field::<*mut u8>(args, syn_hf::ex_arg()) = skipwhite(end);
+                args.arg = skipwhite(end);
                 reovim_syntax_subcommand_call(i, args, 0);
                 break;
             }
@@ -4872,8 +4863,8 @@ unsafe fn ex_syntax(args: *mut c_void) {
         }
     }
 }
-export!(entry "ex_syntax", entry_ex_syntax, reovim_ex_syntax, ex_syntax,(args:*mut c_void)->());
-unsafe fn ex_ownsyntax(args: *mut c_void) {
+export!(entry_body "ex_syntax", entry_ex_syntax, reovim_ex_syntax, (args:*mut c_void)->(), ex_syntax(&mut *args.cast::<crate::value::abi_types::Exarg>()));
+fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
     // SAFETY: `ex_ownsyntax` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         if window_block()
@@ -4925,8 +4916,8 @@ unsafe fn ex_ownsyntax(args: *mut c_void) {
         }
     }
 }
-export!(entry "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, ex_ownsyntax,(args:*mut c_void)->());
-unsafe fn ex_syntime(args: *mut c_void) {
+export!(entry_body "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, (args:*mut c_void)->(), ex_ownsyntax(&mut *args.cast::<crate::value::abi_types::Exarg>()));
+fn ex_syntime(args: &mut crate::value::abi_types::Exarg) {
     // SAFETY: `ex_syntime` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let arg = command_argument(args);
@@ -4939,7 +4930,7 @@ unsafe fn ex_syntime(args: *mut c_void) {
         }
     }
 }
-export!(entry "ex_syntime", entry_ex_syntime, reovim_ex_syntime, ex_syntime,(args:*mut c_void)->());
+export!(entry_body "ex_syntime", entry_ex_syntime, reovim_ex_syntime, (args:*mut c_void)->(), ex_syntime(&mut *args.cast::<crate::value::abi_types::Exarg>()));
 fn cmp_syntime_desc(a: u64, b: u64) -> core::cmp::Ordering {
     if a == b {
         core::cmp::Ordering::Equal
@@ -5366,7 +5357,7 @@ fn parse_cluster_op(bytes: &[u8]) -> Option<(usize, ClusterOp)> {
     None
 }
 
-unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
+fn syn_cmd_cluster(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
     // SAFETY: `syn_cmd_cluster` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let arg = command_argument(args);
@@ -5380,7 +5371,10 @@ unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
         let end = arg.add(end_off);
         let mut rest = next_off.map_or(ptr::null_mut(), |off| arg.add(off));
         if !rest.is_null() {
-            let mut id = syn_check_cluster(arg, end.offset_from(arg) as i32);
+            let mut id = syn_check_cluster(core::slice::from_raw_parts(
+                arg,
+                end.offset_from(arg).max(0) as usize,
+            ));
             if id == 0 {
                 return;
             }
@@ -5420,7 +5414,7 @@ unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
         }
     }
 }
-unsafe fn syn_cmd_include(args: *mut c_void, _syncing: i32) {
+fn syn_cmd_include(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
     // SAFETY: `syn_cmd_include` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let mut arg = command_argument(args);
@@ -5439,20 +5433,25 @@ unsafe fn syn_cmd_include(args: *mut c_void, _syncing: i32) {
                 syn_hf::plain_error(c"E397: Filename required".as_ptr().cast());
                 return;
             }
-            group = syn_check_cluster(arg, end.offset_from(arg) as i32);
+            group = syn_check_cluster(core::slice::from_raw_parts(
+                arg,
+                end.offset_from(arg).max(0) as usize,
+            ));
             if group == 0 {
                 return;
             }
-            *field::<*mut u8>(args, syn_hf::ex_arg()) = rest;
+            args.arg = rest;
         }
-        *field::<u32>(args, syn_hf::ex_argt()) |= 0x008 | 0x010;
-        reovim_command::command::filename::reovim_separate_nextcmd(args.cast());
+        args.argt |= 0x008 | 0x010;
+        reovim_command::command::filename::reovim_separate_nextcmd(
+            core::ptr::from_mut(args).cast(),
+        );
         let arg = command_argument(args);
         let source = *arg == b'<' || *arg == b'$' || syn_hf::path_absolute(arg);
         if source {
             let mut error = ptr::null();
             if crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(
-                args.cast(),
+                core::ptr::from_mut(args).cast(),
                 syn_hf::syn_cmdlinep(),
                 &mut error,
             ) == 0
@@ -5599,10 +5598,7 @@ unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip:
                         id = if skip {
                             -1
                         } else {
-                            syn_check_cluster(
-                                cluster_name.as_ptr().cast_mut(),
-                                cluster_name.len() as i32,
-                            )
+                            syn_check_cluster(cluster_name)
                         };
                     }
                     IdListToken::Group(group_name) => {
@@ -5941,7 +5937,7 @@ pub(crate) fn push_unescaped_syn_keyword(input: &[u8], out: &mut Vec<u8>) -> usi
     i
 }
 
-unsafe fn syn_cmd_keyword(args: *mut c_void, _syncing: i32) {
+fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
     // SAFETY: `syn_cmd_keyword` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let arg = command_argument(args);
@@ -5970,12 +5966,7 @@ unsafe fn syn_cmd_keyword(args: *mut c_void, _syncing: i32) {
                 let mut conceal = 0;
                 let mut count = 0;
                 while !rest.is_null() && !ends_command(*rest) {
-                    rest = get_syn_options(
-                        rest,
-                        &mut opt,
-                        &mut conceal,
-                        load(args, syn_hf::ex_skip()),
-                    );
+                    rest = get_syn_options(rest, &mut opt, &mut conceal, args.skip);
                     if rest.is_null() || ends_command(*rest) {
                         break;
                     }
@@ -6036,7 +6027,7 @@ unsafe fn syn_cmd_keyword(args: *mut c_void, _syncing: i32) {
         syn_stack_free_all(&mut *window_block());
     }
 }
-unsafe fn syn_cmd_match(args: *mut c_void, syncing: i32) {
+fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
     // SAFETY: `syn_cmd_match` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let arg = command_argument(args);
@@ -6059,14 +6050,14 @@ unsafe fn syn_cmd_match(args: *mut c_void, syncing: i32) {
             cont_in_list: ptr::null_mut(),
             next_list: ptr::null_mut(),
         };
-        rest = get_syn_options(rest, &mut opt, &mut conceal, load(args, syn_hf::ex_skip()));
+        rest = get_syn_options(rest, &mut opt, &mut conceal, args.skip);
         init_syn_patterns();
         let mut value = SynPattern::default();
         rest = get_syn_pattern(rest, &mut value);
         if *crate::regex::had_eol() != 0 && opt.flags & 0x800 == 0 {
             opt.flags |= 8;
         }
-        rest = get_syn_options(rest, &mut opt, &mut conceal, load(args, syn_hf::ex_skip()));
+        rest = get_syn_options(rest, &mut opt, &mut conceal, args.skip);
         if !rest.is_null() {
             command_next(args, syn_hf::check_nextcmd(rest));
             if !ends_command(*rest) || command_skipped(args) {
@@ -6156,7 +6147,7 @@ pub(crate) fn parse_syn_region_key(input: &[u8]) -> Option<(SynRegionKey, usize)
     Some((kind, key_len))
 }
 
-unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
+fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
     // SAFETY: Caller passes a valid `exarg_T` pointer and live `SyntaxHost`.
     unsafe {
         let arg = command_argument(args);
@@ -6182,7 +6173,7 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
             next_list: ptr::null_mut(),
         };
         while !rest.is_null() && !ends_command(*rest) {
-            rest = get_syn_options(rest, &mut opt, &mut conceal, load(args, syn_hf::ex_skip()));
+            rest = get_syn_options(rest, &mut opt, &mut conceal, args.skip);
             if rest.is_null() || ends_command(*rest) {
                 break;
             }
@@ -6323,7 +6314,7 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
         }
     }
 }
-unsafe fn syn_cmd_sync(args: *mut c_void, _syncing: i32) {
+fn syn_cmd_sync(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
     // SAFETY: Caller passes a valid `exarg_T` pointer and live `SyntaxHost`.
     unsafe {
         let mut start = command_argument(args);
@@ -6427,25 +6418,25 @@ unsafe fn syn_cmd_sync(args: *mut c_void, _syncing: i32) {
                     next = skipwhite(end.add(1));
                 }
                 Some(SynSyncArg::Match) => {
-                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    args.arg = next;
                     syn_cmd_match(args, 1);
                     finished = true;
                     break;
                 }
                 Some(SynSyncArg::Region) => {
-                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    args.arg = next;
                     syn_cmd_region(args, 1);
                     finished = true;
                     break;
                 }
                 Some(SynSyncArg::Clear) => {
-                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    args.arg = next;
                     syn_cmd_clear(args, 1);
                     finished = true;
                     break;
                 }
                 None => {
-                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    args.arg = next;
                     illegal = true;
                     finished = true;
                     break;
