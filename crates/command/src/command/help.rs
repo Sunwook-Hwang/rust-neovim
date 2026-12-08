@@ -698,7 +698,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                         if i64::from(super::read_at::<i32>(window(), offsets(), 5)) < *height() {
                             crate::value::window::control::reovim_win_setheight(*height() as i32);
                         }
-                        alt = super::ranges::read(buffer(), 3);
+                        alt = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                            .read(reovim_state::typed_refs::buf::NUMBER);
                         crate::command::file_edit::reovim_do_ecmd(
                             0,
                             ptr::null_mut(),
@@ -711,7 +712,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                         if *modifier_flags() & id(12) == 0 {
                             *super::slot_at::<i32>(window(), offsets(), 6) = alt;
                         }
-                        empty = super::ranges::read(buffer(), 3);
+                        empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                            .read(reovim_state::typed_refs::buf::NUMBER);
                     }
                 }
             }
@@ -720,7 +722,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             reovim_base::editor_globals::set_restart_edit(0);
             *key_typed() = old_key;
             retired::do_tag(tag, id(13), 1, 0, true);
-            if empty != 0 && super::ranges::read::<i32>(buffer(), 3) != empty {
+            if empty != 0
+                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                    .read(reovim_state::typed_refs::buf::NUMBER)
+                    != empty
+            {
                 let b = crate::value::window::frame::direct::buflist_findnr(empty);
                 if !b.is_null() && super::read_at::<i32>(b, offsets(), 3) == 0 {
                     crate::value::window::reovim_wipe_buffer(b, true);

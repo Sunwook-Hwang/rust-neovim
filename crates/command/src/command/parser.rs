@@ -11,9 +11,8 @@ use super::{
     lookup::reovim_cmd_after_range,
     operations::cursor,
     ranges::{
-        Exarg, lines, read, reovim_cmd_all_range, reovim_cmd_current_tab,
-        reovim_cmd_current_window, reovim_cmd_default_range, reovim_cmd_parse_count,
-        reovim_cmd_set_address,
+        Exarg, lines, reovim_cmd_all_range, reovim_cmd_current_tab, reovim_cmd_current_window,
+        reovim_cmd_default_range, reovim_cmd_parse_count, reovim_cmd_set_address, win_arglist_len,
     },
     substitution::reovim_vimgrep_pattern,
 };
@@ -334,23 +333,53 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 3 => {
                                     let mut b = *super::ranges::first_buffer();
-                                    while !read::<*mut c_void>(b, 0).is_null()
-                                        && read::<*mut c_void>(b, 2).is_null()
+                                    while !reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                        b,
+                                    )
+                                    .read(reovim_state::typed_refs::buf::NEXT)
+                                    .is_null()
+                                        && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                            b,
+                                        )
+                                        .read(reovim_state::typed_refs::buf::MEMFILE)
+                                        .is_null()
                                     {
-                                        b = read(b, 0);
+                                        b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                            .read(reovim_state::typed_refs::buf::NEXT);
                                     }
-                                    (*e).line1 = read(b, 3);
+                                    (*e).line1 =
+                                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                            .read(reovim_state::typed_refs::buf::NUMBER);
                                     b = *super::ranges::last_buffer();
-                                    while !read::<*mut c_void>(b, 1).is_null()
-                                        && read::<*mut c_void>(b, 2).is_null()
+                                    while !reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                        b,
+                                    )
+                                    .read(reovim_state::typed_refs::buf::PREV)
+                                    .is_null()
+                                        && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                            b,
+                                        )
+                                        .read(reovim_state::typed_refs::buf::MEMFILE)
+                                        .is_null()
                                     {
-                                        b = read(b, 1);
+                                        b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                            .read(reovim_state::typed_refs::buf::PREV);
                                     }
-                                    (*e).line2 = read(b, 3);
+                                    (*e).line2 =
+                                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                            .read(reovim_state::typed_refs::buf::NUMBER);
                                 }
                                 4 => {
-                                    (*e).line1 = read(*super::ranges::first_buffer(), 3);
-                                    (*e).line2 = read(*super::ranges::last_buffer(), 3);
+                                    (*e).line1 =
+                                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                            *super::ranges::first_buffer(),
+                                        )
+                                        .read(reovim_state::typed_refs::buf::NUMBER);
+                                    (*e).line2 =
+                                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                            *super::ranges::last_buffer(),
+                                        )
+                                        .read(reovim_state::typed_refs::buf::NUMBER);
                                 }
                                 1 | 5 => {
                                     if (*e).cmdidx >= 0 {
@@ -369,7 +398,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                     break 'parse 0;
                                 }
                                 2 => {
-                                    let len = read::<i32>(read(*super::ranges::window(), 8), 9);
+                                    let len = win_arglist_len(*super::ranges::window());
                                     (*e).line1 = i32::from(len != 0);
                                     (*e).line2 = len;
                                 }
@@ -584,8 +613,15 @@ fn current_address(e: *mut Exarg, domain: i32) -> i32 {
         match domain {
             0 | 10 => (*cursor()).line,
             1 => reovim_cmd_current_window(*super::ranges::window()),
-            2 => read::<i32>(*super::ranges::window(), 7) + 1,
-            3 | 4 => read(*super::ranges::buffer(), 3),
+            2 => {
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
+                    .read(reovim_state::typed_refs::win::ARG_INDEX)
+                    + 1
+            }
+            3 | 4 => {
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    .read(reovim_state::typed_refs::buf::NUMBER)
+            }
             5 => reovim_cmd_current_tab(*super::ranges::tab()),
             8 => crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32,
             7 => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
@@ -630,19 +666,28 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         match domain {
                             0 | 10 => lines(),
                             1 => reovim_cmd_current_window(ptr::null()),
-                            2 => read::<i32>(read(*super::ranges::window(), 8), 9),
+                            2 => win_arglist_len(*super::ranges::window()),
                             3 => {
                                 let mut b = *super::ranges::last_buffer();
-                                while read::<*mut c_void>(b, 2).is_null() {
-                                    let previous = read::<*mut c_void>(b, 1);
+                                while reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                    .read(reovim_state::typed_refs::buf::MEMFILE)
+                                    .is_null()
+                                {
+                                    let previous =
+                                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                            .read(reovim_state::typed_refs::buf::PREV);
                                     if previous.is_null() {
                                         break;
                                     }
                                     b = previous;
                                 }
-                                read(b, 3)
+                                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                    .read(reovim_state::typed_refs::buf::NUMBER)
                             }
-                            4 => read(*super::ranges::last_buffer(), 3),
+                            4 => reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *super::ranges::last_buffer(),
+                            )
+                            .read(reovim_state::typed_refs::buf::NUMBER),
                             5 => reovim_cmd_current_tab(ptr::null()),
                             8 => {
                                 // every entry counts here; the range host only has the valid size

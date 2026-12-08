@@ -1,6 +1,6 @@
 //! Buffer, window and tab Ex controllers preserve live state across autocommands.
 use super::{
-    ranges::{Exarg, read, reovim_cmd_current_tab},
+    ranges::{Exarg, reovim_cmd_current_tab},
     services::reovim_ex_errmsg,
 };
 use crate::{
@@ -12,6 +12,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_state::typed_refs::{TabpageRef, WindowRef, tab, win};
 
 fn bufdel_action_for_cmdidx(cmdidx: i32, bdelete_id: i32, bwipeout_id: i32) -> i32 {
     if cmdidx == bdelete_id {
@@ -54,14 +55,6 @@ fn has_preceding_minus_before_cmd(cmdline_prefix: &[u8]) -> bool {
     cmdline_prefix[idx] == b'-'
 }
 
-#[inline(always)]
-pub(crate) fn offsets() -> *const usize {
-    super::ex_docmd_retired::reovim_ex_navigation_offsets.as_ptr()
-}
-#[inline(always)]
-pub(crate) fn ids() -> *const i32 {
-    super::ex_docmd_retired::reovim_ex_navigation_ids.as_ptr()
-}
 #[inline(always)]
 pub(crate) fn last_window() -> *mut *mut c_void {
     crate::startup::globals_retired::lastwin
@@ -284,11 +277,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
     unsafe {
         let mut p = *super::ranges::first_window();
         while !p.is_null() {
-            if *super::slot_at::<i32>(p, self::offsets(), 0) != 0 {
+            let win_ref = WindowRef::from_raw_unchecked(p);
+            if win_ref.read(win::PREVIEW) != 0 {
                 super::ex_docmd_retired::ex_win_close((*e).forceit, p, ptr::null_mut());
                 break;
             }
-            p = read(p, 5);
+            p = win_ref.read(win::NEXT);
         }
     }
 }
@@ -329,19 +323,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
             *super::ranges::window()
         };
         let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let win_ref = WindowRef::from_raw_unchecked(p);
         if *self::split() & id(15) != 0 {
-            let n = compute_resize_target(
-                arg_bytes,
-                *super::slot_at::<i32>(p, self::offsets(), 2),
-                *self::columns(),
-            );
+            let n = compute_resize_target(arg_bytes, win_ref.read(win::WIDTH), *self::columns());
             super::ex_docmd_retired::win_setwidth_win(n, p);
         } else {
-            let n = compute_resize_target(
-                arg_bytes,
-                *super::slot_at::<i32>(p, self::offsets(), 3),
-                *self::rows() - 1,
-            );
+            let n = compute_resize_target(arg_bytes, win_ref.read(win::HEIGHT), *self::rows() - 1);
             super::ex_docmd_retired::win_setheight_win(n, p);
         }
     }
@@ -372,7 +359,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
             return;
         }
         let p = selected(&*e);
-        if !*super::slot_at::<bool>(p, self::offsets(), 1)
+        if !WindowRef::from_raw_unchecked(p).read(win::FLOATING)
             && super::ex_docmd_retired::window_layout_locked(id(4))
         {
             return;
@@ -509,25 +496,25 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, forc
             return;
         }
         super::ex_docmd_retired::trigger_tabclosedpre(tab);
-        *super::slot_at::<bool>(tab, self::offsets(), 6) = true;
+        TabpageRef::from_raw_unchecked(tab).write(tab::CLOSED_PRE, true);
         let mut done = 0;
         loop {
             done += 1;
             if done >= 1000 {
                 break;
             }
-            let p = *super::slot_at::<*mut c_void>(tab, self::offsets(), 5);
+            let p = TabpageRef::from_raw_unchecked(tab).read(tab::LAST);
             super::ex_docmd_retired::ex_win_close(force, p, tab);
             if !super::ex_docmd_retired::valid_tabpage(tab) {
                 break;
             }
-            if *super::slot_at::<*mut c_void>(tab, self::offsets(), 5) == p {
+            if TabpageRef::from_raw_unchecked(tab).read(tab::LAST) == p {
                 done = 1000;
                 break;
             }
         }
         if done >= 1000 {
-            *super::slot_at::<bool>(tab, self::offsets(), 6) = false;
+            TabpageRef::from_raw_unchecked(tab).write(tab::CLOSED_PRE, false);
         }
     }
 }
@@ -539,9 +526,9 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
             return;
         }
         super::ex_docmd_retired::trigger_tabclosedpre(*super::ranges::tab());
-        *super::slot_at::<bool>(*super::ranges::tab(), self::offsets(), 6) = true;
+        TabpageRef::from_raw_unchecked(*super::ranges::tab()).write(tab::CLOSED_PRE, true);
         let saved = *super::ranges::tab();
-        while *super::slot_at::<bool>(*super::ranges::window(), self::offsets(), 1) {
+        while WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::FLOATING) {
             super::ex_docmd_retired::ex_win_close(force, *super::ranges::window(), ptr::null_mut());
         }
         if *super::ranges::first_window() != *self::last_window() {
@@ -551,7 +538,7 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
             super::ex_docmd_retired::ex_win_close(force, *super::ranges::window(), ptr::null_mut());
         }
         if *super::ranges::tab() == saved {
-            *super::slot_at::<bool>(*super::ranges::tab(), self::offsets(), 6) = false;
+            TabpageRef::from_raw_unchecked(*super::ranges::tab()).write(tab::CLOSED_PRE, false);
         }
     }
 }
@@ -562,7 +549,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
             reovim_base::editor_globals::set_cmdwin_result(id(16));
             return;
         }
-        if read::<*mut c_void>(*super::ranges::first_tab(), 10).is_null() {
+        if TabpageRef::from_raw_unchecked(*super::ranges::first_tab())
+            .read(tab::NEXT)
+            .is_null()
+        {
             nav_error(6, ptr::null());
             return;
         }
@@ -594,7 +584,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
             reovim_base::editor_globals::set_cmdwin_result(id(16));
             return;
         }
-        if read::<*mut c_void>(*super::ranges::first_tab(), 10).is_null() {
+        if TabpageRef::from_raw_unchecked(*super::ranges::first_tab())
+            .read(tab::NEXT)
+            .is_null()
+        {
             nav_error(5, ptr::null());
             return;
         }
@@ -610,17 +603,22 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
             let mut tab = *super::ranges::first_tab();
             let mut stop = false;
             while !tab.is_null() {
-                if *super::slot_at::<*mut c_void>(tab, self::offsets(), 4) != *self::topframe() {
+                let tab_ref = TabpageRef::from_raw_unchecked(tab);
+                if tab_ref.read(tab::FRAME) != *self::topframe() {
                     reovim_ex_close_other_tab(tab, (*e).forceit);
                     if super::ex_docmd_retired::valid_tabpage(tab) {
                         stop = true;
                     }
                     break;
                 }
-                tab = read(tab, 10);
+                tab = tab_ref.read(tab::NEXT);
             }
             assert!(!(*super::ranges::first_tab()).is_null());
-            if read::<*mut c_void>(*super::ranges::first_tab(), 10).is_null() || stop {
+            if TabpageRef::from_raw_unchecked(*super::ranges::first_tab())
+                .read(tab::NEXT)
+                .is_null()
+                || stop
+            {
                 break;
             }
         }

@@ -60,14 +60,6 @@ impl Default for Operator {
     }
 }
 #[inline(always)]
-fn offsets() -> *const usize {
-    super::ex_docmd_retired::reovim_ex_operation_offsets.as_ptr()
-}
-#[inline(always)]
-fn ids() -> *const i32 {
-    super::ex_docmd_retired::reovim_ex_operation_ids.as_ptr()
-}
-#[inline(always)]
 fn virtual_op() -> *mut i32 {
     crate::startup::globals_retired::virtual_op
         .get()
@@ -150,16 +142,13 @@ fn format_i64(mut value: i64, buf: &mut [u8; 24]) -> &[u8] {
     let _ = &mut value;
     &buf[pos..]
 }
-fn state<T: Copy>(p: *mut c_void, i: usize) -> T {
-    // SAFETY: Caller supplies a valid native struct pointer and in-bounds operation offset index.
-    unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
-}
+const U_HEADER_NEXT_OFFSET: usize = 0;
+const U_HEADER_SEQ_OFFSET: usize = 32;
 pub(super) fn cursor() -> *mut Position {
-    // SAFETY: Main-thread `curwin` and cursor offset are initialized.
+    // SAFETY: Main-thread `curwin` is initialized.
     unsafe {
-        (*super::ranges::window())
-            .cast::<u8>()
-            .add(*offsets())
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
+            .field(reovim_state::typed_refs::win::CURSOR)
             .cast()
     }
 }
@@ -218,12 +207,14 @@ pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
             (*oa).op_type = id(12);
             super::ex_docmd_retired::op_yank(oa.cast(), true);
         } else {
-            (*oa).op_type =
-                if ((*e).cmdidx == id(2)) ^ (state::<i32>(*super::ranges::window(), 1) != 0) {
-                    id(13)
-                } else {
-                    id(14)
-                };
+            (*oa).op_type = if ((*e).cmdidx == id(2))
+                ^ (reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
+                    .read(reovim_state::typed_refs::win::RIGHTLEFT) != 0)
+            {
+                id(13)
+            } else {
+                id(14)
+            };
             super::ex_docmd_retired::op_shift(oa.cast(), false, (*e).amount);
         }
         *virtual_op() = -1;
@@ -233,7 +224,11 @@ pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if state::<i32>(*super::ranges::buffer(), 2) & id(17) != 0 {
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+            .read(reovim_state::typed_refs::buf::MLFLAGS)
+            & id(17)
+            != 0
+        {
             operation_error(0, ptr::null());
         } else {
             let mut line = (*e).line1;
@@ -411,23 +406,29 @@ pub(crate) extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg) {
         }
         let step = (*e).line2;
         if (*e).forceit != 0 {
-            let buf = *super::ranges::buffer();
-            if step >= state::<i32>(buf, 3) {
+            let buf =
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            if step >= buf.read(reovim_state::typed_refs::buf::U_SEQ_CUR) {
                 operation_error(6, ptr::null());
                 return;
             }
-            let current = state::<*mut c_void>(buf, 4);
+            let current = buf.read(reovim_state::typed_refs::buf::U_CURHEAD);
             let mut p = if !current.is_null() {
                 current
             } else {
-                state(buf, 5)
+                buf.read(reovim_state::typed_refs::buf::U_NEWHEAD)
             };
             let mut count = 0;
-            while !p.is_null() && state::<i32>(p, 7) > step {
-                p = state(p, 6);
+            while !p.is_null() && *p.cast::<u8>().add(U_HEADER_SEQ_OFFSET).cast::<i32>() > step {
+                p = *p
+                    .cast::<u8>()
+                    .add(U_HEADER_NEXT_OFFSET)
+                    .cast::<*mut c_void>();
                 count += 1;
             }
-            if step != 0 && (p.is_null() || state::<i32>(p, 7) < step) {
+            if step != 0
+                && (p.is_null() || *p.cast::<u8>().add(U_HEADER_SEQ_OFFSET).cast::<i32>() < step)
+            {
                 operation_error(6, ptr::null());
                 return;
             }

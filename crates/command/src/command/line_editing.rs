@@ -3,7 +3,7 @@ use super::{
     ex_cmds_retired::append_indent_ptr,
     lines::Getter,
     operations::cursor,
-    ranges::{Exarg, lines, read},
+    ranges::{Exarg, lines},
 };
 use crate::command::ex_docmd_retired::normal_native;
 use crate::{
@@ -46,9 +46,11 @@ fn move_folds(first: i32, last: i32, dest: i32) {
                         dest,
                     );
                 }
-                win = read(win, 5);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT);
             }
-            tab = read(tab, 10);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT);
         }
     }
 }

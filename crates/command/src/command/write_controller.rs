@@ -4,7 +4,7 @@ use super::{
     display::reovim_not_exiting,
     ex_cmds_retired::write_controller_native as native,
     lifecycle::reovim_cmd_before_quit_all,
-    ranges::{Exarg, lines, read},
+    ranges::{Exarg, lines},
     write_commands::{reovim_write_disabled, reovim_write_mkdir, reovim_write_writable},
 };
 use crate::allocation::reovim_xfree;
@@ -422,12 +422,14 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
             {
                 super::ex_cmds_retired::no_write_message_buf(buffer);
                 errors += 1;
-                buffer = read(buffer, 0);
+                buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .read(reovim_state::typed_refs::buf::NEXT);
                 continue;
             } else if !super::ex_cmds_retired::bufIsChanged(buffer)
                 || super::ex_cmds_retired::bt_dontwrite(buffer)
             {
-                buffer = read(buffer, 0);
+                buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .read(reovim_state::typed_refs::buf::NEXT);
                 continue;
             }
             if reovim_write_disabled() {
@@ -435,7 +437,14 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
                 break;
             }
             if (*super::slot_at::<*mut u8>(buffer, native::offsets(), 1)).is_null() {
-                write_ctrl_error(8, ptr::null(), i64::from(read::<i32>(buffer, 3)));
+                write_ctrl_error(
+                    8,
+                    ptr::null(),
+                    i64::from(
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                            .read(reovim_state::typed_refs::buf::NUMBER),
+                    ),
+                );
                 errors += 1;
             } else if reovim_check_readonly(&raw mut (*e).forceit, buffer) != 0
                 || reovim_check_overwrite(
@@ -460,7 +469,8 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
                 }
             }
             (*e).forceit = force;
-            buffer = read(buffer, 0);
+            buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::NEXT);
         }
         if *super::buffer_commands::exiting() {
             if errors == 0 {

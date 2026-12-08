@@ -1,8 +1,5 @@
 //! Ex UI connection, Lua command dispatch and tab-list controllers.
-use super::{
-    ex_docmd_retired::ui_native as native,
-    ranges::{Exarg, read},
-};
+use super::{ex_docmd_retired::ui_native as native, ranges::Exarg};
 use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
     decoration::ApiError, environment::access::os_getenv_noalloc, event::lifecycle::leave::getout,
@@ -269,7 +266,8 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 if !*super::slot_at::<bool>(w, native::offsets(), 3)
                     || *super::slot_at::<bool>(w, native::offsets(), 4)
                 {
-                    w = read(w, 5);
+                    w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::NEXT);
                     continue;
                 }
                 msg_putchar(10);
@@ -306,9 +304,11 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     false,
                 );
                 os_breakcheck();
-                w = read(w, 5);
+                w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::NEXT);
             }
-            tab = read(tab, 10);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT);
         }
     }
 }

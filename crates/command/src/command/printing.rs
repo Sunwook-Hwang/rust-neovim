@@ -569,7 +569,8 @@ pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
                 crate::command::ex_docmd_retired::win_enter(w, undo);
                 return false;
             }
-            w = super::ranges::read(w, 5);
+            w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::NEXT);
         }
         let size = (reovim_base::editor_globals::g_do_tagpreview()).max(0);
         if super::help::retired::win_split(size, 0) == 0 {

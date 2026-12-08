@@ -6,12 +6,10 @@ use crate::{
     value::expression::text::reovim_getdigits_int32,
 };
 use core::{ffi::c_void, mem, ptr, slice};
-use reovim_state::typed_refs::{BufferRef, LiveBuffer, TabpageRef, WindowRef, buf, tab, win};
+use reovim_state::typed_refs::{
+    BufferRef, LiveBuffer, LiveTabpage, LiveWindow, TabpageRef, WindowRef, buf, tab, win,
+};
 
-#[inline(always)]
-pub(crate) fn offsets() -> *const usize {
-    super::ex_docmd_retired::reovim_ex_range_offsets.as_ptr()
-}
 #[inline(always)]
 pub(crate) fn first_buffer() -> *mut *mut c_void {
     crate::startup::globals_retired::firstbuf
@@ -65,8 +63,8 @@ pub(crate) fn first_tab() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn ids() -> *const i32 {
-    super::ex_docmd_retired::reovim_ex_range_ids.as_ptr()
+pub(crate) fn ids() -> &'static [i32] {
+    &super::ex_docmd_retired::reovim_ex_range_ids
 }
 const LINES: i32 = 0;
 const WINDOWS: i32 = 1;
@@ -80,17 +78,21 @@ const QUICKFIX: i32 = 8;
 const UNSIGNED: i32 = 9;
 const OTHER: i32 = 10;
 const NONE: i32 = 11;
-pub(super) fn read<T: Copy>(p: *mut c_void, i: usize) -> T {
-    // SAFETY: Caller supplies a valid native struct pointer and in-bounds range offset index.
-    unsafe { *p.cast::<u8>().add(*self::offsets().add(i)).cast::<T>() }
-}
 pub(super) fn lines() -> i32 {
     // SAFETY: Main-thread `curbuf` has a valid line count field.
     unsafe { BufferRef::from_raw_unchecked(*self::buffer()).read(buf::LINES) }
 }
+/// Returns the argument list length (`w_alist->al_ga.ga_len`) for `win`.
+pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a valid `win_T*` whose `w_alist` points to a live `alist_T` (`ga_len` at offset 0).
+    unsafe {
+        let alist = WindowRef::from_raw_unchecked(win).read(win::ALIST);
+        *alist.cast::<i32>()
+    }
+}
 fn arguments() -> i32 {
     // SAFETY: Main-thread `curwin` has a valid arglist pointer and length.
-    unsafe { read(read(*self::window(), 8), 9) }
+    unsafe { win_arglist_len(*self::window()) }
 }
 fn loaded(b: LiveBuffer<'_>) -> bool {
     !b.read(buf::MEMFILE).is_null()
@@ -274,10 +276,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8
         } else {
             LINES
         };
-        if (*e).cmdidx == *self::ids() && !p.is_null() {
+        if (*e).cmdidx == self::ids()[0] && !p.is_null() {
             reovim_cmd_window_address(reovim_text_skipwhite(p), e);
         }
-        if ((*e).cmdidx == *self::ids().add(1) || (*e).cmdidx == *self::ids().add(2))
+        if ((*e).cmdidx == self::ids()[1] || (*e).cmdidx == self::ids()[2])
             && crate::storage::buffer::bt_quickfix(*self::buffer())
         {
             (*e).addr_type = OTHER;
@@ -289,9 +291,17 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8
 pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
     unsafe {
         match (*e).addr_type {
-            LINES | OTHER => read::<i32>(*self::window(), 6).min(lines()),
+            LINES | OTHER => LiveWindow::from_raw(*self::window())
+                .expect("curwin is non-null")
+                .read(win::CURSOR)
+                .line
+                .min(lines()),
             WINDOWS => reovim_cmd_current_window(*self::window()),
-            ARGUMENTS => (read::<i32>(*self::window(), 7) + 1).min(arguments()),
+            ARGUMENTS => (LiveWindow::from_raw(*self::window())
+                .expect("curwin is non-null")
+                .read(win::ARG_INDEX)
+                + 1)
+            .min(arguments()),
             LOADED | BUFFERS => {
                 number(LiveBuffer::from_raw(*self::buffer()).expect("curbuf is non-null"))
             }
@@ -467,9 +477,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
         if (*e).argt & 1 != 0 {
             let invalid = match (*e).addr_type {
                 LINES => {
-                    let extra = i32::from(
-                        (*e).cmdidx == *self::ids().add(3) || (*e).cmdidx == *self::ids().add(4),
-                    );
+                    let extra =
+                        i32::from((*e).cmdidx == self::ids()[3] || (*e).cmdidx == self::ids()[4]);
                     (*e).line2 > lines().wrapping_add(extra)
                 }
                 ARGUMENTS => {

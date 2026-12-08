@@ -301,7 +301,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
                 let empty = super::read_at::<*mut u8>(b, offsets(), 2).is_null();
                 if empty {
                     crate::value::window::reovim_buf_set_name(
-                        super::ranges::read(b, 3),
+                        BufferRef::from_raw_unchecked(b).read(buf::NUMBER),
                         c"Untitled".as_ptr().cast_mut().cast(),
                     );
                 }
@@ -408,7 +408,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, forc
             super::read_at(b, offsets(), 1),
             super::read_at(b, offsets(), 2),
             1,
-            super::ranges::read(b, 4),
+            BufferRef::from_raw_unchecked(b).read(buf::LINES),
             ptr::null_mut(),
             false,
             force,
@@ -799,9 +799,9 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
                     }
                     return;
                 }
-                w = super::ranges::read(w, 5);
+                w = WindowRef::from_raw_unchecked(w).read(win::NEXT);
             }
-            t = super::ranges::read(t, 10);
+            t = TabpageRef::from_raw_unchecked(t).read(tab::NEXT);
         }
         let mut split = false;
         if !super::ex_cmds_retired::buf_hide(current()) {
@@ -992,7 +992,7 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                         1,
                         next_number,
                     );
-                    if super::ranges::read::<i32>(current(), 3) != next_number {
+                    if BufferRef::from_raw_unchecked(current()).read(buf::NUMBER) != next_number {
                         break;
                     }
                 }

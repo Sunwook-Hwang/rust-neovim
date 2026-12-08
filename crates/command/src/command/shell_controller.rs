@@ -5,7 +5,7 @@ use super::{
         shell_native as native, substitution_native as sub, write_controller_native as wc,
     },
     operations::cursor,
-    ranges::{Exarg, lines, read},
+    ranges::{Exarg, lines},
     substitution::{reovim_filter_command, reovim_filter_has_previous},
     write_commands::reovim_write_secure,
 };
@@ -74,7 +74,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
                     );
                     break;
                 }
-                buffer = read(buffer, 0);
+                buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .read(reovim_state::typed_refs::buf::NEXT);
             }
         }
         super::ex_cmds_retired::ui_cursor_goto(

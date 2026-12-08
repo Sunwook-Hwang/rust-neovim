@@ -1,7 +1,7 @@
 //! Ex file read/recovery/edit and shada controllers borrow current Native storage.
 use super::{
     operations::cursor,
-    ranges::{Exarg, lines, read},
+    ranges::{Exarg, lines},
 };
 use core::{ffi::c_void, ptr};
 #[inline(always)]
@@ -160,7 +160,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
 pub unsafe extern "C" fn reovim_ex_other_file(number: i32, name: *mut u8) -> bool {
     unsafe {
         if number != 0 {
-            return number != read::<i32>(buffer(), 3);
+            return number
+                != reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                    .read(reovim_state::typed_refs::buf::NUMBER);
         }
         if name.is_null() {
             return true;
@@ -200,7 +202,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let m = read::<*mut c_void>(buffer(), 2);
+        let m = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+            .read(reovim_state::typed_refs::buf::MEMFILE);
         if m.is_null() || super::read_at::<*mut u8>(m, offsets(), 3).is_null() {
             crate::message::smsg_bytes(0, b"No swap file");
         } else {

@@ -6,7 +6,7 @@ use super::{
     lifecycle::reovim_cmd_expression_locked,
     lines::{Getter, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
     operations::{Operator, cursor},
-    ranges::{Exarg, read},
+    ranges::Exarg,
 };
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
@@ -420,11 +420,16 @@ pub extern "C" fn reovim_ex_syncbind() {
             while !w.is_null() {
                 let b = *super::slot_at::<*mut c_void>(w, native::offsets(), 3);
                 if *super::slot_at::<i32>(w, native::offsets(), 1) != 0 && !b.is_null() {
-                    let y = super::ex_docmd_retired::plines_m_win_fill(w, 1, read(b, 4))
-                        - super::ex_docmd_retired::get_scrolloff_value(win()) as i32;
+                    let y = super::ex_docmd_retired::plines_m_win_fill(
+                        w,
+                        1,
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                            .read(reovim_state::typed_refs::buf::LINES),
+                    ) - super::ex_docmd_retired::get_scrolloff_value(win()) as i32;
                     top = top.min(y);
                 }
-                w = read(w, 5);
+                w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::NEXT);
             }
             top = top.max(1);
         }
@@ -442,7 +447,8 @@ pub extern "C" fn reovim_ex_syncbind() {
                 super::ex_docmd_retired::cursor_correct(w);
                 *super::slot_at::<bool>(w, native::offsets(), 5) = true;
             }
-            w = read(w, 5);
+            w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::NEXT);
         }
         if *super::slot_at::<i32>(win(), native::offsets(), 1) != 0 {
             reovim_base::editor_globals::set_did_syncbind(true);

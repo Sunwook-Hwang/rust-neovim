@@ -9,7 +9,7 @@ use super::{
     lifecycle::{reovim_cmd_before_quit, reovim_cmd_before_quit_all, reovim_cmd_check_more},
     navigation::{reovim_ex_back_window, reovim_ex_prepare_preview},
     operations::cursor,
-    ranges::{Exarg, read},
+    ranges::Exarg,
 };
 use crate::command::ex_docmd_retired::{editing_native, normal_native};
 use crate::{
@@ -87,12 +87,16 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
         if (*e).addr_count > 0 {
             win = *super::ranges::first_window();
             let mut nr = (*e).line2;
-            while !read::<*mut c_void>(win, 5).is_null() {
+            while !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .is_null()
+            {
                 nr -= 1;
                 if nr <= 0 {
                     break;
                 }
-                win = read(win, 5);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT);
             }
         }
         if crate::command::ex_docmd_retired::curbuf_locked()
@@ -481,7 +485,8 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
             && *super::buffer_commands::modifier_flags() & id(29) == 0
         {
             *super::slot_offset::<i32>(old, editing_native::offset(7)) =
-                read(*super::ranges::buffer(), 3);
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    .read(reovim_state::typed_refs::buf::NUMBER);
         }
         reovim_base::editor_globals::set_ex_no_reprint(true);
     }
@@ -559,7 +564,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
                         && *super::buffer_commands::modifier_flags() & id(29) == 0
                     {
                         *super::slot_offset::<i32>(old, editing_native::offset(7)) =
-                            read(*super::ranges::buffer(), 3);
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *super::ranges::buffer(),
+                            )
+                            .read(reovim_state::typed_refs::buf::NUMBER);
                     }
                 }
             } else if editing_native::split(

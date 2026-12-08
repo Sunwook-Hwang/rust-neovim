@@ -1,8 +1,5 @@
 //! Substitute preview assembly and highlight placement borrow Native buffer storage.
-use super::{
-    operations::cursor,
-    ranges::{Exarg, read},
-};
+use super::{operations::cursor, ranges::Exarg};
 use crate::{
     allocation::{reovim_xfree, reovim_xrealloc, reovim_xstrdup},
     decoration::{ApiString, MarkPos},
@@ -183,7 +180,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                     if next == result.end.row {
                         end.row = preview_line + 1;
                     }
-                    let line = if next == read::<i32>(original, 4) + 1 {
+                    let line = if next
+                        == reovim_state::typed_refs::BufferRef::from_raw_unchecked(original)
+                            .read(reovim_state::typed_refs::buf::LINES)
+                            + 1
+                    {
                         c"".as_ptr().cast()
                     } else {
                         let line = crate::storage::memline::reovim_ml_get_buf(original, next);

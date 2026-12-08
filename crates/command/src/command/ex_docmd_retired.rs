@@ -1339,15 +1339,10 @@ pub(super) static reovim_ex_argument_offsets: [usize; 13] =
 pub(super) static reovim_ex_argument_ids: [i32; 11] =
     [205, 382, 410, 415, 344, 197, 151, 135, 139, 138, 136];
 pub(super) static reovim_ex_lookup_ids: [i32; 3] = [556, 548, 278];
-pub(super) static reovim_ex_range_offsets: [usize; 11] =
-    [120, 128, 16, 0, 8, 112, 136, 784, 776, 0, 8];
 pub(super) static reovim_ex_range_ids: [i32; 5] = [527, 59, 243, 119, 122];
-pub(super) static reovim_ex_operation_offsets: [usize; 8] =
-    [136, 1008, 40, 7792, 7768, 7760, 0, 32];
 pub(super) static reovim_ex_operation_ids: [i32; 18] = [
     546, 109, 553, 304, 549, 210, 272, 410, 134, 6, 5, 1, 2, 5, 4, 1, 2, 1,
 ];
-pub(super) static reovim_ex_navigation_offsets: [usize; 7] = [996, 10417, 444, 420, 16, 48, 80];
 pub(super) static reovim_ex_navigation_ids: [i32; 19] = [
     25, 42, 79, 311, 181, 459, 461, 458, 466, 460, 464, 465, 463, 454, 0, 2, -13821, 10, 462,
 ];
