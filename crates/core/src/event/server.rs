@@ -437,24 +437,24 @@ mod tests {
         let mut reg = ServerRegistry::default();
         assert_eq!(reg.next_count(), 0);
         assert_eq!(reg.next_count(), 1);
-        assert_eq!(reg.first(), None);
+        assert_eq!(reg.first_addr(), None);
 
         let a = core::ptr::without_provenance_mut::<c_void>(0x1000);
         let b = core::ptr::without_provenance_mut::<c_void>(0x2000);
         let c = core::ptr::without_provenance_mut::<c_void>(0x3000);
-        reg.push(a);
-        reg.push(b);
-        reg.push(c);
-        assert_eq!(reg.first(), Some(a));
+        reg.push(a, CString::new("a").unwrap());
+        reg.push(b, CString::new("b").unwrap());
+        reg.push(c, CString::new("c").unwrap());
+        assert_eq!(reg.first_addr(), Some(c"a"));
         assert_eq!(reg.snapshot(), vec![a, b, c]);
 
         // Removing the first swaps in the last, matching Neovim's server_stop behavior.
         assert_eq!(reg.swap_remove(0), a);
-        assert_eq!(reg.first(), Some(c));
+        assert_eq!(reg.first_addr(), Some(c"c"));
         assert_eq!(reg.snapshot(), vec![c, b]);
 
         assert_eq!(reg.take_all(), vec![c, b]);
-        assert_eq!(reg.first(), None);
+        assert_eq!(reg.first_addr(), None);
         assert!(reg.snapshot().is_empty());
     }
 
