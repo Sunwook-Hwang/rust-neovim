@@ -755,9 +755,10 @@ fn leaf_fits(value: &Object, room: usize) -> bool {
         return false;
     }
     match view_object(value) {
-        ObjectView::Nil | ObjectView::Boolean(_) | ObjectView::Integer(_) | ObjectView::Float(_) => {
-            true
-        }
+        ObjectView::Nil
+        | ObjectView::Boolean(_)
+        | ObjectView::Integer(_)
+        | ObjectView::Float(_) => true,
         ObjectView::String(s) => room >= 23 && s.len() <= room - 23,
         ObjectView::Array(items) => {
             if items.is_empty() {
