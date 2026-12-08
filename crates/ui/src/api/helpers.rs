@@ -1,6 +1,5 @@
 #![allow(unused_variables)]
 //! API ownership, keysets, error state and borrowed editor handles.
-use reovim_base::SyncCell;
 pub const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
@@ -19,6 +18,7 @@ use crate::{
     },
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, VaList, c_void},
     mem, ptr,
 };
@@ -176,14 +176,6 @@ pub mod helpers_hf {
     #[inline(always)]
     pub(crate) fn packed() -> *const u8 {
         PACKED_API_METADATA.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn metadata() -> *mut Object {
-        API_METADATA.get()
-    }
-    #[inline(always)]
-    pub(crate) fn metadata_memory() -> *mut *mut c_void {
-        API_METADATA_MEMORY.get()
     }
     #[inline(always)]
     pub(crate) fn scratch() -> *mut u8 {
@@ -1366,30 +1358,65 @@ unsafe fn dict_set(
         ret
     }
 }
-pub unsafe fn metadata() -> Object {
-    unsafe {
-        if (*helpers_hf::metadata()).kind == 0 {
-            let mut arena = Arena {
-                block: ptr::null_mut(),
-                position: 0,
-                size: 0,
-            };
-            let mut err = Error {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
-            *helpers_hf::metadata() = unpacker::reovim_unpack(
-                helpers_hf::packed(),
-                PACKED_API_METADATA.len(),
-                &mut arena,
-                &mut err,
-            );
-            if err.kind != -1 || (*helpers_hf::metadata()).kind != 6 {
-                std::process::abort();
-            }
-            *helpers_hf::metadata_memory() = allocation::reovim_arena_finish(&mut arena).cast();
+#[derive(Clone, Copy)]
+struct ApiMetadataCache {
+    object: Object,
+    _memory: *mut c_void,
+}
+
+impl ApiMetadataCache {
+    const fn empty() -> Self {
+        Self {
+            object: Object {
+                kind: 0,
+                data: ApiData { integer: 0 },
+            },
+            _memory: ptr::null_mut(),
         }
-        *helpers_hf::metadata()
+    }
+
+    fn is_initialized(&self) -> bool {
+        self.object.kind != 0
+    }
+}
+
+thread_local! {
+    static API_METADATA_CACHE: Cell<ApiMetadataCache> = const { Cell::new(ApiMetadataCache::empty()) };
+}
+
+pub unsafe fn metadata() -> Object {
+    let cached = API_METADATA_CACHE.with(Cell::get);
+    if cached.is_initialized() {
+        return cached.object;
+    }
+    // SAFETY: `PACKED_API_METADATA` is a valid static msgpack blob; `unpacker` initializes `arena`.
+    unsafe {
+        let mut arena = Arena {
+            block: ptr::null_mut(),
+            position: 0,
+            size: 0,
+        };
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let object = unpacker::reovim_unpack(
+            helpers_hf::packed(),
+            PACKED_API_METADATA.len(),
+            &mut arena,
+            &mut err,
+        );
+        if err.kind != -1 || object.kind != 6 {
+            std::process::abort();
+        }
+        let memory = allocation::reovim_arena_finish(&mut arena).cast();
+        API_METADATA_CACHE.with(|cell| {
+            cell.set(ApiMetadataCache {
+                object,
+                _memory: memory,
+            });
+        });
+        object
     }
 }
 unsafe fn free_message(m: &mut Message) {
@@ -1737,11 +1764,6 @@ pub use copy_object as reovim_api_copy_object_native;
 // state and C entry points live here.
 const IOSIZE: usize = 1024 + 1;
 static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
-static API_METADATA: SyncCell<Object> = SyncCell::new(Object {
-    kind: 0,
-    data: ApiData { integer: 0 },
-});
-static API_METADATA_MEMORY: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 use crate::ffi::libc_ext::vsnprintf;
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
@@ -1988,5 +2010,12 @@ mod tests {
             b"foo.vim: boom"
         );
         assert_eq!(super::format_exception_error(b"", 5, b"boom"), b"boom");
+    }
+
+    #[test]
+    fn api_metadata_cache_starts_uninitialized() {
+        let cache = super::ApiMetadataCache::empty();
+        assert!(!cache.is_initialized());
+        assert_eq!(cache.object.kind, 0);
     }
 }

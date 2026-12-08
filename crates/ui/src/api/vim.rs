@@ -863,11 +863,6 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
     /// Host layouts and arguments follow the original editor API ownership contract.
     pub unsafe fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
 }}
-macro_rules! export_c {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-    /// # Safety
-    /// Host layouts and arguments follow the original editor API ownership contract.
-    pub unsafe fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
-}}
 export!(reovim_api_vim_get_var,get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object);
 export!(reovim_api_vim_set_var,set_var,(name:String,o:Object,err:*mut Error)->());
 export!(reovim_api_vim_del_var,del_var,(name:String,err:*mut Error)->());
@@ -1301,42 +1296,29 @@ unsafe fn del_current_line(arena: *mut Arena, err: *mut Error) {
         super::buffer::reovim_api_buffer_legacy_del_line(b, l, arena, err)
     }
 }
-#[repr(C)]
-pub struct RuntimeCookie {
-    pub builder: helpers::Builder,
-    pub arena: *mut Arena,
+struct RuntimeCollector {
+    items: Vec<Object>,
+    arena: *mut Arena,
 }
-struct RuntimeCall {
-    cookie: RuntimeCookie,
-}
-unsafe fn runtime_callback(n: i32, names: *mut *mut u8, all: bool, data: *mut c_void) -> bool {
+
+unsafe extern "C" fn find_runtime_callback(
+    n: i32,
+    names: *mut *mut u8,
+    all: bool,
+    data: *mut c_void,
+) -> bool {
+    // SAFETY: `data` points to the live `RuntimeCollector` on `runtime_file`'s stack and
+    // `names` has `n` NUL-terminated path strings for the duration of the callback.
     unsafe {
-        let cookie = &mut *data.cast::<RuntimeCookie>();
-        let b = &mut cookie.builder;
+        let collector = &mut *data.cast::<RuntimeCollector>();
         for i in 0..n {
-            if b.array.size == b.array.capacity {
-                // Match the Native small-vector growth, retaining its inline sixteen slots.
-                let capacity = b.array.capacity * 2;
-                let inline = ptr::addr_of_mut!(b.initial).cast::<Object>();
-                b.array.items = if b.array.items == inline {
-                    let items =
-                        allocation::reovim_xmalloc(capacity * mem::size_of::<Object>()).cast();
-                    ptr::copy_nonoverlapping(inline, items, b.array.size);
-                    items
-                } else {
-                    allocation::reovim_xrealloc(
-                        b.array.items.cast(),
-                        capacity * mem::size_of::<Object>(),
-                    )
-                    .cast()
-                };
-                b.array.capacity = capacity;
-            }
             let name = cstring(*names.add(i as usize));
-            append(
-                &mut b.array,
-                string(helpers::reovim_api_arena_string(cookie.arena, name)),
-            );
+            collector
+                .items
+                .push(string(helpers::reovim_api_arena_string(
+                    collector.arena,
+                    name,
+                )));
             if !all {
                 return true;
             }
@@ -1344,35 +1326,13 @@ unsafe fn runtime_callback(n: i32, names: *mut *mut u8, all: bool, data: *mut c_
         n > 0
     }
 }
-unsafe extern "C" fn find_runtime_callback(
-    n: i32,
-    names: *mut *mut u8,
-    all: bool,
-    data: *mut c_void,
-) -> bool {
-    unsafe {
-        let call = &mut *data.cast::<RuntimeCall>();
-        runtime_callback(n, names, all, ptr::addr_of_mut!(call.cookie).cast())
-    }
-}
-unsafe fn native_runtime_callback(
-    n: i32,
-    names: *mut *mut u8,
-    all: bool,
-    data: *mut c_void,
-) -> bool {
-    unsafe { runtime_callback(n, names, all, data) }
-}
 unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Error) -> Array {
+    // SAFETY: Caller passes valid API string, arena, and error pointers on the main thread.
     unsafe {
-        let mut call = RuntimeCall {
-            cookie: RuntimeCookie {
-                arena,
-                builder: mem::zeroed(),
-            },
+        let mut collector = RuntimeCollector {
+            items: Vec::with_capacity(16),
+            arena,
         };
-        call.cookie.builder.array.capacity = 16;
-        call.cookie.builder.array.items = call.cookie.builder.initial.as_mut_ptr();
         let flags = vim_hf::runtime_flags()[0] | if all { vim_hf::runtime_flags()[1] } else { 0 };
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(&mut saved);
@@ -1384,10 +1344,14 @@ unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Err
             },
             flags,
             find_runtime_callback,
-            ptr::addr_of_mut!(call).cast(),
+            ptr::addr_of_mut!(collector).cast(),
         );
         helpers::reovim_api_try_leave(&saved, err);
-        helpers::reovim_api_arena_take_arraybuilder(arena, &mut call.cookie.builder)
+        let mut out = helpers::arena_array(arena, collector.items.len());
+        for item in collector.items {
+            append(&mut out, item);
+        }
+        out
     }
 }
 unsafe fn runtime_paths(arena: *mut Arena, err: *mut Error) -> Array {
@@ -2691,8 +2655,6 @@ unsafe fn eval_statusline(
     }
 }
 export!(reovim_api_vim_eval_statusline,eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict);
-
-export_c!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*mut *mut u8,all:bool,data:*mut c_void)->bool);
 
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
