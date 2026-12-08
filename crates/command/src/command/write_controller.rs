@@ -396,7 +396,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
 }
 /// # Safety
 /// Buffer references are validated after writes/autocommands; iteration restarts exactly as Native when a buffer was deleted.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
+pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:wqall`/`:wall`.
     unsafe {
         let mut errors = 0;
         let force = (*e).forceit;

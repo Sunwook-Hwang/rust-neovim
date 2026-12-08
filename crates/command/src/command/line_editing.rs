@@ -243,7 +243,8 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
 
 /// # Safety
 /// Getter owns each returned line; the Ex stack and buffer remain live while the callback may replace current state.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
+pub(crate) fn reovim_ex_append(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:append`/`:insert`.
     unsafe {
         let mut undo = false;
         let mut line = (*e).line2;

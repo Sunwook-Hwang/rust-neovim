@@ -752,21 +752,21 @@ pub unsafe extern "C-unwind" fn retired_do_ascii(_eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_align")]
 pub unsafe extern "C-unwind" fn retired_ex_align(eap: *mut Exarg) {
-    unsafe { reovim_ex_align(eap) }
+    reovim_ex_align(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_sort")]
 pub unsafe extern "C-unwind" fn retired_ex_sort(eap: *mut Exarg) {
-    unsafe { reovim_ex_sort(eap) }
+    reovim_ex_sort(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_uniq")]
 pub unsafe extern "C-unwind" fn retired_ex_uniq(eap: *mut Exarg) {
-    unsafe { reovim_ex_uniq(eap) }
+    reovim_ex_uniq(eap);
 }
 
 pub use crate::command::buffer_commands::reovim_cmd_check_filename as retired_check_fname;
@@ -798,80 +798,70 @@ pub(crate) use crate::command::write_controller::{
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_file")]
 pub unsafe extern "C-unwind" fn retired_ex_file(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_file(eap) }
+    reovim_ex_file(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_update")]
 pub unsafe extern "C-unwind" fn retired_ex_update(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_update(eap) }
+    reovim_ex_update(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_write")]
 pub unsafe extern "C-unwind" fn retired_ex_write(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_write(eap) }
+    reovim_ex_write(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_wnext")]
 pub unsafe extern "C-unwind" fn retired_ex_wnext(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_wnext(eap) }
+    reovim_ex_wnext(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "do_wqall")]
 pub unsafe extern "C-unwind" fn retired_do_wqall(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_do_wqall(eap) }
+    reovim_do_wqall(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_append")]
 pub unsafe extern "C-unwind" fn retired_ex_append(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_append(eap) }
+    reovim_ex_append(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_change")]
 pub unsafe extern "C-unwind" fn retired_ex_change(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_change(eap) }
+    reovim_ex_change(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_z")]
 pub unsafe extern "C-unwind" fn retired_ex_z(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_z(eap) }
+    reovim_ex_z(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_global")]
 pub unsafe extern "C-unwind" fn retired_ex_global(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_global(eap) }
+    reovim_ex_global(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_substitute")]
 pub unsafe extern "C-unwind" fn retired_ex_substitute(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_substitute_entry(eap) }
+    reovim_ex_substitute_entry(eap);
 }
 
 /// # Safety
@@ -882,16 +872,14 @@ pub unsafe extern "C-unwind" fn retired_ex_substitute_preview(
     cmdpreview_ns: i32,
     cmdpreview_bufnr: i32,
 ) -> i32 {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_substitute_preview_entry(eap, cmdpreview_ns, cmdpreview_bufnr) }
+    reovim_ex_substitute_preview_entry(eap, cmdpreview_ns, cmdpreview_bufnr)
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_oldfiles")]
 pub unsafe extern "C-unwind" fn retired_ex_oldfiles(eap: *mut Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { reovim_ex_oldfiles(eap) }
+    reovim_ex_oldfiles(eap);
 }
 
 // ============================================================================
@@ -902,89 +890,89 @@ pub unsafe extern "C-unwind" fn retired_ex_oldfiles(eap: *mut Exarg) {
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_ruby")]
 pub unsafe extern "C-unwind" fn retired_ex_ruby(eap: *mut Exarg) {
-    unsafe { reovim_script_host_execute(s(c"ruby"), eap) }
+    reovim_script_host_execute(s(c"ruby"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_rubyfile")]
 pub unsafe extern "C-unwind" fn retired_ex_rubyfile(eap: *mut Exarg) {
-    unsafe { reovim_script_host_file(s(c"ruby"), eap) }
+    reovim_script_host_file(s(c"ruby"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_rubydo")]
 pub unsafe extern "C-unwind" fn retired_ex_rubydo(eap: *mut Exarg) {
-    unsafe { reovim_script_host_range(s(c"ruby"), eap) }
+    reovim_script_host_range(s(c"ruby"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_python3")]
 pub unsafe extern "C-unwind" fn retired_ex_python3(eap: *mut Exarg) {
-    unsafe { reovim_script_host_execute(s(c"python3"), eap) }
+    reovim_script_host_execute(s(c"python3"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_py3file")]
 pub unsafe extern "C-unwind" fn retired_ex_py3file(eap: *mut Exarg) {
-    unsafe { reovim_script_host_file(s(c"python3"), eap) }
+    reovim_script_host_file(s(c"python3"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_pydo3")]
 pub unsafe extern "C-unwind" fn retired_ex_pydo3(eap: *mut Exarg) {
-    unsafe { reovim_script_host_range(s(c"python3"), eap) }
+    reovim_script_host_range(s(c"python3"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_perl")]
 pub unsafe extern "C-unwind" fn retired_ex_perl(eap: *mut Exarg) {
-    unsafe { reovim_script_host_execute(s(c"perl"), eap) }
+    reovim_script_host_execute(s(c"perl"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_perlfile")]
 pub unsafe extern "C-unwind" fn retired_ex_perlfile(eap: *mut Exarg) {
-    unsafe { reovim_script_host_file(s(c"perl"), eap) }
+    reovim_script_host_file(s(c"perl"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_perldo")]
 pub unsafe extern "C-unwind" fn retired_ex_perldo(eap: *mut Exarg) {
-    unsafe { reovim_script_host_range(s(c"perl"), eap) }
+    reovim_script_host_range(s(c"perl"), eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_listdo")]
 pub unsafe extern "C-unwind" fn retired_ex_listdo(eap: *mut Exarg) {
-    unsafe { reovim_ex_listdo(eap) }
+    reovim_ex_listdo(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_compiler")]
 pub unsafe extern "C-unwind" fn retired_ex_compiler(eap: *mut Exarg) {
-    unsafe { reovim_ex_compiler(eap) }
+    reovim_ex_compiler(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_checktime")]
 pub unsafe extern "C-unwind" fn retired_ex_checktime(eap: *mut Exarg) {
-    unsafe { reovim_ex_checktime(eap) }
+    reovim_ex_checktime(eap);
 }
 
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_drop")]
 pub unsafe extern "C-unwind" fn retired_ex_drop(eap: *mut Exarg) {
-    unsafe { reovim_ex_drop(eap) }
+    reovim_ex_drop(eap);
 }

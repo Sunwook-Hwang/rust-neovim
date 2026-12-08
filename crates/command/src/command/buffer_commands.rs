@@ -437,7 +437,8 @@ pub fn reovim_cmd_check_filename() -> i32 {
 }
 /// # Safety
 /// Native timestamp callbacks may change current state; suppression is restored afterward.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_checktime(e: *mut Exarg) {
+pub(crate) fn reovim_ex_checktime(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:checktime`.
     unsafe {
         let saved = reovim_base::editor_globals::no_check_timestamps();
         reovim_base::editor_globals::set_no_check_timestamps(0);
@@ -598,7 +599,8 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
 }
 /// # Safety
 /// Compiler runtime callbacks may mutate variables and Exarg; all state is reread.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_compiler(e: *mut Exarg) {
+pub(crate) fn reovim_ex_compiler(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:compiler`.
     unsafe {
         if *(*e).arg == 0 {
             super::services::command(
@@ -691,7 +693,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_compiler(e: *mut Exarg) {
 }
 /// # Safety
 /// Script allocation is transferred to the provider argument list exactly once.
-pub(crate) unsafe extern "C-unwind" fn reovim_script_host_execute(name: *const u8, e: *mut Exarg) {
+pub(crate) fn reovim_script_host_execute(name: *const u8, e: *mut Exarg) {
+    // SAFETY: `name` is a static provider name and `e` is a valid main-thread `Exarg*`.
     unsafe {
         let mut len = 0;
         let script = crate::completion::reovim_script_get(e.cast(), &mut len);
@@ -712,7 +715,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_script_host_execute(name: *const u
 }
 /// # Safety
 /// Full filename buffer capacity follows the Native MAXPATHL constant.
-pub(crate) unsafe extern "C-unwind" fn reovim_script_host_file(name: *const u8, e: *mut Exarg) {
+pub(crate) fn reovim_script_host_file(name: *const u8, e: *mut Exarg) {
+    // SAFETY: `name` is a static provider name and `e` is a valid main-thread `Exarg*`.
     unsafe {
         if (*e).skip == 0 {
             let mut path = [0u8; 4096];
@@ -739,7 +743,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_script_host_file(name: *const u8, 
 }
 /// # Safety
 /// Borrowed argument strings are copied into a provider-owned list.
-pub(crate) unsafe extern "C-unwind" fn reovim_script_host_range(name: *const u8, e: *mut Exarg) {
+pub(crate) fn reovim_script_host_range(name: *const u8, e: *mut Exarg) {
+    // SAFETY: `name` is a static provider name and `e` is a valid main-thread `Exarg*`.
     unsafe {
         if (*e).skip == 0 {
             let args = crate::value::tv_list_alloc(3);
@@ -758,7 +763,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_script_host_range(name: *const u8,
 }
 /// # Safety
 /// Argument list and Native window references follow drop-command reentry contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_drop(e: *mut Exarg) {
+pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:drop`.
     unsafe {
         super::ex_cmds_retired::set_arglist((*e).arg);
         if argument_count() == 0 {
@@ -820,7 +826,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_drop(e: *mut Exarg) {
 }
 /// # Safety
 /// Iterator nodes are validated or replaced after commands that may close windows/buffers.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
+pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argdo`/`:bufdo`/`:windo`/`:tabdo`/`:cdo`/`:ldo`.
     unsafe {
         if super::read_at::<i32>(window(), offsets(), 9) != 0 {
             if ((*e).cmdidx == id(9) || (*e).cmdidx == id(11)) && (*e).forceit == 0 {

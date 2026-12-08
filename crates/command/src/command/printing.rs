@@ -334,7 +334,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
 }
 /// # Safety
 /// Exarg and live cursor/buffer fields are refreshed after indent/undo callbacks.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg) {
+pub(crate) fn reovim_ex_align(e: *mut Exarg) {
     // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; buffer/window globals remain live.
     unsafe {
         if super::read_at::<i32>(
@@ -626,7 +626,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, 
 }
 /// # Safety
 /// Ex ranges satisfy Native line arithmetic constraints; cursor/message state remains live.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg) {
+pub(crate) fn reovim_ex_z(e: *mut Exarg) {
     // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; window and cursor globals remain live.
     unsafe {
         let line = (*e).line2;
@@ -735,7 +735,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
 
 /// # Safety
 /// Exarg ranges are validated by Native; deletion callbacks may update live buffer state.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg) {
+pub(crate) fn reovim_ex_change(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:change`.
     unsafe {
         if (*e).line2 >= (*e).line1
             && crate::storage::undo::reovim_undo_save_current((*e).line1 - 1, (*e).line2 + 1) == 0

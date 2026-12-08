@@ -61,7 +61,8 @@ unsafe fn global_message(kind: i32, pattern: *const u8) {
 
 /// # Safety
 /// Regex storage initializes only active slots; marked-line execution may replace current buffer/window.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
+pub(crate) fn reovim_ex_global(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:global`/`:vglobal`.
     unsafe {
         if reovim_base::editor_globals::global_busy() != 0
             && ((*e).line1 != 1 || (*e).line2 != lines())
@@ -230,7 +231,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
 
 /// # Safety
 /// Oldfile list remains Native-owned across messages; expansion string is freed after the editor callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
+pub(crate) fn reovim_ex_oldfiles(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:oldfiles`.
     unsafe {
         let list = super::ex_docmd_retired::reovim_filename_oldfiles();
         let mut number = 0;
@@ -291,7 +293,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
 
 /// # Safety
 /// Exarg is borrowed through synchronous substitution execution; profile callback supplies Native zero time.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_entry(e: *mut Exarg) {
+pub(crate) fn reovim_ex_substitute_entry(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:substitute`.
     unsafe {
         reovim_do_sub(e, crate::profile::reovim_profile_zero(), 0, 0);
     }
@@ -299,11 +302,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_entry(e: *mut Exarg)
 
 /// # Safety
 /// Argument pointer is restored after preview substitution; bytes are interpreted with Native ASCII classification.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_preview_entry(
+pub(crate) fn reovim_ex_substitute_preview_entry(
     e: *mut Exarg,
     namespace: i32,
     buffer: i32,
 ) -> i32 {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:substitute` preview.
     unsafe {
         if *(*e).arg != 0 && !(*(*e).arg).is_ascii_alphanumeric() {
             let saved = (*e).arg;

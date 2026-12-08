@@ -131,7 +131,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(e: *mut Exarg, name: *
 }
 /// # Safety
 /// Buffer fields are re-read after Native services that may reenter the editor.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg) {
+pub(crate) fn reovim_ex_update(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:update`.
     unsafe {
         if crate::storage::undo::reovim_undo_current_changed()
             || (!crate::value::window::bt_nofilename(buf())
@@ -153,7 +154,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg) {
 }
 /// # Safety
 /// Exarg is mutable and all line counts come from the live current buffer.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg) {
+pub(crate) fn reovim_ex_write(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:write`.
     unsafe {
         if (*e).cmdidx == id(1) {
             (*e).line1 = 1;
@@ -168,7 +170,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg) {
 }
 /// # Safety
 /// Command has a second character, as required by the Native command table.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg) {
+pub(crate) fn reovim_ex_wnext(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:wnext`/`:wprevious`.
     unsafe {
         let index =
             *super::slot_at::<i32>(win(), super::ex_cmds_retired::write_native::offsets(), 4);
@@ -232,7 +235,8 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
 }
 /// # Safety
 /// Exarg strings and live current buffer fields retain Native command lifetimes.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg) {
+pub(crate) fn reovim_ex_file(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:file`.
     unsafe {
         if (*e).addr_count > 0 && (*(*e).arg != 0 || (*e).line2 > 0 || (*e).addr_count > 1) {
             write_error(WriteError::InvalidArgument);
