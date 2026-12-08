@@ -134,19 +134,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(e: *mut Exarg, name: *
 pub(crate) fn reovim_ex_update(e: *mut Exarg) {
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:update`.
     unsafe {
+        let full_name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
+            .read(reovim_state::typed_refs::buf::FULL_NAME);
         if crate::storage::undo::reovim_undo_current_changed()
             || (!crate::value::window::bt_nofilename(buf())
-                && !(*super::slot_at::<*mut u8>(
-                    buf(),
-                    super::ex_cmds_retired::write_native::offsets(),
-                    0,
-                ))
-                .is_null()
-                && !crate::filesystem::os_path_exists(*super::slot_at::<*mut u8>(
-                    buf(),
-                    super::ex_cmds_retired::write_native::offsets(),
-                    0,
-                )))
+                && !full_name.is_null()
+                && !crate::filesystem::os_path_exists(full_name))
         {
             super::write_controller::reovim_do_write(e);
         }
@@ -173,8 +166,8 @@ pub(crate) fn reovim_ex_write(e: *mut Exarg) {
 pub(crate) fn reovim_ex_wnext(e: *mut Exarg) {
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:wnext`/`:wprevious`.
     unsafe {
-        let index =
-            *super::slot_at::<i32>(win(), super::ex_cmds_retired::write_native::offsets(), 4);
+        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
+            .read(reovim_state::typed_refs::win::ARG_INDEX);
         let next = if *(*e).cmd.add(1) == b'n' {
             index.wrapping_add((*e).line2)
         } else {
@@ -196,24 +189,21 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
         if original != buf() || crate::ex_eval::aborting() {
             return 0;
         }
-        let full =
-            *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 0);
-        let short =
-            *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 1);
-        let display =
-            *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 2);
-        *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 0) =
-            ptr::null_mut();
-        *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 1) =
-            ptr::null_mut();
+        let cur = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf());
+        let full = cur.read(reovim_state::typed_refs::buf::FULL_NAME);
+        let short = cur.read(reovim_state::typed_refs::buf::SFNAME);
+        let display = cur.read(reovim_state::typed_refs::buf::FNAME);
+        cur.write(reovim_state::typed_refs::buf::FULL_NAME, ptr::null_mut());
+        cur.write(reovim_state::typed_refs::buf::SFNAME, ptr::null_mut());
         if crate::value::window::frame::direct::setfname(buf(), name, ptr::null_mut(), true) == 0 {
-            *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 0) =
-                full;
-            *super::slot_at::<*mut u8>(buf(), super::ex_cmds_retired::write_native::offsets(), 1) =
-                short;
+            let cur = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf());
+            cur.write(reovim_state::typed_refs::buf::FULL_NAME, full);
+            cur.write(reovim_state::typed_refs::buf::SFNAME, short);
             return 0;
         }
-        *super::slot_at::<i32>(buf(), super::ex_cmds_retired::write_native::offsets(), 3) |= id(4);
+        let cur = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf());
+        let flags = cur.read(reovim_state::typed_refs::buf::FLAGS);
+        cur.write(reovim_state::typed_refs::buf::FLAGS, flags | id(4));
         if !display.is_null() && *display != 0 {
             let old = crate::value::window::frame::direct::buflist_new(
                 full,
@@ -222,8 +212,11 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
                 0,
             );
             if !old.is_null() && *super::buffer_commands::modifier_flags() & id(5) == 0 {
-                *super::slot_at::<i32>(win(), super::ex_cmds_retired::write_native::offsets(), 5) =
-                    *super::slot_at::<i32>(old, super::ex_cmds_retired::write_native::offsets(), 6);
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win()).write(
+                    reovim_state::typed_refs::win::ALT_FNUM,
+                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(old)
+                        .read(reovim_state::typed_refs::buf::NUMBER),
+                );
             }
         }
         reovim_xfree(full.cast());
@@ -277,14 +270,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             crate::storage::buffer_retired::otherfile(full)
         } else {
             number
-                != *super::slot_at::<i32>(buf(), super::ex_cmds_retired::write_native::offsets(), 6)
+                != reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
+                    .read(reovim_state::typed_refs::buf::NUMBER)
         };
         if other {
             *super::buffer_commands::no_wait() += 1;
         }
         if other
             && !force
-            && *super::slot_at::<i32>(buf(), super::ex_cmds_retired::write_native::offsets(), 7)
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
+                .read(reovim_state::typed_refs::buf::WINDOWS)
                 == 1
             && !super::ex_cmds_retired::buf_hide(buf())
             && crate::storage::undo::reovim_undo_current_changed()

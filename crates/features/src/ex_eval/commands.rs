@@ -10,39 +10,26 @@ use super::{
 use crate::{
     allocation::reovim_xmalloc,
     upcalls_l4_eval as l4e,
-    value::{Payload, Value, expr_types::EvalArg},
+    value::{Payload, Value, abi_types::Exarg, expr_types::EvalArg},
 };
 use core::{ffi::c_void, ptr};
 
-pub(super) fn field<T>(command: *mut c_void, index: usize) -> *mut T {
-    // SAFETY: `index` is within `reovim_ex_command_offsets` and `command` is a valid `exarg_T*`.
-    unsafe {
-        command
-            .cast::<u8>()
-            .add(
-                *(&raw const retired::reovim_ex_command_offsets)
-                    .cast::<usize>()
-                    .add(index),
-            )
-            .cast()
-    }
-}
 pub(super) fn stack(command: *mut c_void) -> *mut ConditionalStack {
     // SAFETY: `command` is a valid `exarg_T*`.
-    unsafe { *field(command, 4) }
+    unsafe { (*command.cast::<Exarg>()).cstack.cast() }
 }
 fn arg(command: *mut c_void) -> *mut u8 {
     // SAFETY: `command` is a valid `exarg_T*`.
-    unsafe { *field(command, 0) }
+    unsafe { (*command.cast::<Exarg>()).arg }
 }
 fn id(command: *mut c_void) -> i32 {
     // SAFETY: `command` is a valid `exarg_T*`.
-    unsafe { *field(command, 1) }
+    unsafe { (*command.cast::<Exarg>()).cmdidx }
 }
 pub(super) fn error(command: *mut c_void, kind: i32) {
     // SAFETY: `command` is a valid `exarg_T*` and `kind` is a valid error index.
     unsafe {
-        *field::<*const u8>(command, 3) = retired::reovim_ex_command_text(kind);
+        (*command.cast::<Exarg>()).errmsg = retired::reovim_ex_command_text(kind).cast_mut();
     }
 }
 fn should_skip_cond(
@@ -75,7 +62,7 @@ command!(reovim_ex_eval, e, {
         ptr::null(),
         &mut context,
         e,
-        *field::<i32>(e, 2) != 0,
+        (*e.cast::<Exarg>()).skip != 0,
     );
     if l4e::reovim_upcall_l4e_x_eval0(ptr::null(), arg(e), &mut value, e, &mut context) == 1 {
         let _ = crate::value::control::clear::reovim_value_clear_full(&mut value);
@@ -139,7 +126,7 @@ command!(reovim_ex_else, e, {
         skipped = true;
     }
     if skipped || (*s).flags[(*s).index as usize] & 1 != 0 {
-        if (*field::<*const u8>(e, 3)).is_null() {
+        if (*e.cast::<Exarg>()).errmsg.is_null() {
             (*s).flags[(*s).index as usize] = 1;
         }
         skipped = true;
@@ -170,7 +157,7 @@ command!(reovim_ex_else, e, {
         }
         if !skipped && !failed {
             (*s).flags[(*s).index as usize] = if result { 3 } else { 0 };
-        } else if (*field::<*const u8>(e, 3)).is_null() {
+        } else if (*e.cast::<Exarg>()).errmsg.is_null() {
             (*s).flags[(*s).index as usize] = 1;
         }
     } else {
@@ -324,13 +311,13 @@ command!(reovim_ex_throw, e, {
             ptr::null(),
             source,
             e,
-            *field::<i32>(e, 2) != 0,
+            (*e.cast::<Exarg>()).skip != 0,
         )
     } else {
         (life::error())(retired::reovim_ex_command_text(15));
         ptr::null_mut()
     };
-    if *field::<i32>(e, 2) == 0 && !value.is_null() {
+    if (*e.cast::<Exarg>()).skip == 0 && !value.is_null() {
         if reovim_throw_exception(value.cast(), 0, ptr::null()) == 0 {
             reovim_base::allocation::ops::free(value.cast());
         } else {

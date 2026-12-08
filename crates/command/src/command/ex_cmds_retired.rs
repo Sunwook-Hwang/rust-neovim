@@ -346,7 +346,6 @@ static reovim_printing_offsets: [usize; 16] = [
 pub(super) static reovim_printing_ids: [i32; 16] =
     [373, 229, 63, 2, 1, 2048, 5, 13, 102, -6, 49, 2, 1, 1, 4, 1];
 
-static reovim_write_offsets: [usize; 8] = [160, 168, 176, 140, 784, 768, 0, 136];
 pub(super) static reovim_write_ids: [i32; 14] = [2, 387, 5, 4, 8, 256, 70, 1, 2, 0, -1, 6, 1, 8];
 
 static reovim_write_controller_offsets: [usize; 10] =
@@ -578,10 +577,6 @@ pub(crate) mod printing_native {
 pub(crate) mod write_native {
     use super::*;
 
-    #[inline(always)]
-    pub(crate) fn offsets() -> *const usize {
-        (&raw const reovim_write_offsets).cast()
-    }
     #[inline(always)]
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_write_ids).cast()

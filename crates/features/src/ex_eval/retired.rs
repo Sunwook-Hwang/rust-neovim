@@ -93,9 +93,6 @@ const _: () = assert!(size_of::<RegMatch>() == REGMATCH_SIZE);
 /// File-scope `static bool cause_abort = false;` from `ex_eval.c`.
 static CAUSE_ABORT: AtomicBool = AtomicBool::new(false);
 
-/// `offsetof(exarg_T, arg / cmdidx / skip / errmsg / cstack)`.
-pub(super) static reovim_ex_command_offsets: [usize; 5] = [0, 64, 72, 160, 184];
-
 /// `CMD_else`, `CMD_elseif`, `CMD_while`, `CMD_endwhile`.
 pub(super) static reovim_ex_command_ids: [i32; 4] = [140, 141, 525, 147];
 

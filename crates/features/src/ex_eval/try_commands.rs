@@ -3,7 +3,7 @@ use super::retired::{exc, life};
 use super::{
     RewindTarget,
     cleanup::{reovim_cleanup_conditionals, reovim_do_throw},
-    commands::{error, field, reovim_ex_break, reovim_ex_continue, stack},
+    commands::{error, reovim_ex_break, reovim_ex_continue, stack},
     get_end_emsg,
     lifecycle::{
         Exception, reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow,
@@ -25,7 +25,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
             give_up = true;
         } else {
             if (*s).flags[(*s).index as usize] & 256 == 0 {
-                *field::<*const u8>(e, 3) = get_end_emsg(&*s);
+                (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
                 skipped = true;
             }
             index = (*s).index;
@@ -39,17 +39,14 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
                 rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             }
         }
-        let argument = *field::<*mut u8>(e, 0);
+        let argument = (*e.cast::<crate::value::abi_types::Exarg>()).arg;
         let pattern;
         let end;
-        let next = e
-            .cast::<u8>()
-            .add(retired::EXARG_NEXTCMD_OFFSET)
-            .cast::<*mut u8>();
+        let next = &raw mut (*e.cast::<crate::value::abi_types::Exarg>()).nextcmd;
         if crate::completion::user::reovim_ends_excmd(i32::from(*argument as i8)) != 0 {
             pattern = c".*".as_ptr().cast_mut().cast::<u8>();
             end = ptr::null_mut();
-            *next = retired::find_nextcmd(*field(e, 0));
+            *next = retired::find_nextcmd(argument);
         } else {
             pattern = argument.add(1);
             end = retired::reovim_ex_try_skip_pattern(pattern, i32::from(*argument as i8), 1);
@@ -142,7 +139,7 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
             return;
         }
         if (*s).flags[(*s).index as usize] & 256 == 0 {
-            *field::<*const u8>(e, 3) = get_end_emsg(&*s);
+            (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
             pending = 1;
         }
         if (*s).flags[index as usize] & 512 != 0 {
@@ -200,7 +197,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             || *exc::thrown()
             || (*s).flags[(*s).index as usize] & 1 == 0;
         if (*s).flags[(*s).index as usize] & 256 == 0 {
-            *field::<*const u8>(e, 3) = get_end_emsg(&*s);
+            (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
             rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             skipped = true;
             if *exc::thrown() {
