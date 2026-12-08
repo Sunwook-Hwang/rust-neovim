@@ -5,6 +5,7 @@ use crate::value::expression::safe_tv;
 use crate::value::{ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalRef};
+use reovim_state::typed_refs::{LiveBuffer, buf, win};
 
 pub type SystemHost = u8;
 /// `PROF_YES`
@@ -18,24 +19,46 @@ const CHANNEL_PROCESS: usize = 32;
 /// `kChannelStreamProc`
 const PROCESS_TYPE: i32 = 0;
 
-enum SystemDiag {
+enum SystemDiag<'a> {
     ExpectedStringOrList,
     EmptyList,
-    NotExecutable(*const u8),
+    NotExecutable(&'a CStr),
     NotAJob,
     InvalidJob,
 }
 
-fn emit_system_diag(diag: SystemDiag) {
-    let (code, arg) = match diag {
-        SystemDiag::ExpectedStringOrList => (0, c"expected String or List".as_ptr().cast()),
-        SystemDiag::EmptyList => (1, ptr::null()),
-        SystemDiag::NotExecutable(cmd) => (2, cmd),
-        SystemDiag::NotAJob => (3, ptr::null()),
-        SystemDiag::InvalidJob => (4, ptr::null()),
+fn emit_system_diag(diag: SystemDiag<'_>) {
+    match diag {
+        SystemDiag::ExpectedStringOrList => {
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"expected String or List");
+        }
+        SystemDiag::EmptyList => {
+            safe_tv::emit_error(c"E474: Invalid argument");
+        }
+        SystemDiag::NotExecutable(cmd) => {
+            safe_tv::emit_string_error(
+                c"E475: Invalid value for argument cmd: '%s' is not executable",
+                cmd,
+            );
+        }
+        SystemDiag::NotAJob => {
+            safe_tv::emit_error(c"E900: Invalid channel id: not a job");
+        }
+        SystemDiag::InvalidJob => {
+            safe_tv::emit_error(c"E900: Invalid channel id");
+        }
+    }
+}
+
+fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {
+    let lookup = if buf_nr == 0 {
+        crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM))
+    } else {
+        buf_nr
     };
-    // SAFETY: `code` is a valid diagnostic selector and `arg` is null or a NUL-terminated command name.
-    unsafe { hosts::reovim_system_diagnostic(code, arg) };
+    (lookup > 0)
+        .then(|| crate::value::window::host::buffers_live_iter().find(|b| b.number() == lookup))
+        .flatten()
 }
 
 /// Pure Safe Rust line serializer for `save_tv_as_string`: maps embedded `\n` to NUL
@@ -92,24 +115,20 @@ pub(crate) fn reovim_system_save_string(
         let Some(buf_nr) = TypvalRef::from_ref(tv).as_number() else {
             return ptr::null_mut();
         };
+        let Some(live_buf) = find_buf_live(buf_nr as i32) else {
+            hosts::reovim_system_missing_buffer(buf_nr);
+            *length = -1;
+            return ptr::null_mut();
+        };
+        let total_lines = live_buf.read(buf::LINES);
+        if total_lines <= 0 {
+            return ptr::null_mut();
+        }
         let mut out = Vec::new();
-        // SAFETY: `buf_nr` identifies a buffer lookup on the editor main thread; `ml_get_buf` returns a NUL-terminated line.
-        unsafe {
-            let b = hosts::buflist_findnr(buf_nr as i32);
-            if b.is_null() {
-                hosts::reovim_system_missing_buffer(buf_nr);
-                *length = -1;
-                return ptr::null_mut();
-            }
-            let total_lines = hosts::reovim_system_lines(b);
-            if total_lines <= 0 {
-                return ptr::null_mut();
-            }
-            for line in 1..=total_lines {
-                let text = crate::storage::memline::native::ml_get_buf(b, line);
-                let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        for line in 1..=total_lines {
+            crate::storage::memline::native::with_buf_line(live_buf, line, |bytes| {
                 append_serialized_line(&mut out, bytes, true, false);
-            }
+            });
         }
         if out.is_empty() {
             return ptr::null_mut();
@@ -161,15 +180,23 @@ pub(crate) fn reovim_system_argv(
         return ptr::null_mut();
     };
     let count = lref.len();
-    let Some(first_ptr) = lref.iter().next().and_then(|v| v.to_cstr_ptr(&mut buf)) else {
+    let Some(first_cstr) = lref
+        .iter()
+        .next()
+        .and_then(|v| safe_tv::get_string_buf(v.as_raw(), &mut buf))
+    else {
         return ptr::null_mut();
     };
     let mut resolved = ptr::null_mut();
-    // SAFETY: `first_ptr` is NUL-terminated; `argv` owns `count + 1` elements allocated via `xcalloc`.
+    // SAFETY: `first_cstr` is NUL-terminated; `argv` owns `count + 1` elements allocated via `xcalloc`.
     unsafe {
-        if !crate::filesystem::executable::reovim_os_can_exe(first_ptr, &mut resolved, true) {
+        if !crate::filesystem::executable::reovim_os_can_exe(
+            first_cstr.as_ptr().cast(),
+            &mut resolved,
+            true,
+        ) {
             if let Some(exe_out) = executable {
-                emit_system_diag(SystemDiag::NotExecutable(first_ptr));
+                emit_system_diag(SystemDiag::NotExecutable(first_cstr));
                 *exe_out = false;
             }
             return ptr::null_mut();
@@ -179,16 +206,17 @@ pub(crate) fn reovim_system_argv(
         }
         let argv = crate::allocation::xcalloc(count as usize + 1, core::mem::size_of::<*mut u8>())
             .cast::<*mut u8>();
-        for (i, item_tv) in lref.iter().enumerate() {
+        let slots = core::slice::from_raw_parts_mut(argv, count as usize + 1);
+        for (slot, item_tv) in slots.iter_mut().zip(lref.iter()) {
             let Some(bytes) = ValueRef::from_value(item_tv.as_raw()).str_bytes(&mut buf) else {
                 hosts::shell_free_argv(argv);
                 crate::allocation::xfree(resolved.cast());
                 return ptr::null_mut();
             };
-            *argv.add(i) = duplicate_bytes(bytes);
+            *slot = duplicate_bytes(bytes);
         }
-        crate::allocation::xfree((*argv).cast());
-        *argv = resolved;
+        crate::allocation::xfree(slots[0].cast());
+        slots[0] = resolved;
         argv
     }
 }
@@ -252,7 +280,7 @@ pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist:
                     let buf = core::slice::from_raw_parts_mut(result, read + 1);
                     strip_crnl_in_place(buf);
                 }
-                ret.data.string = result;
+                ValueMut::from_value(ret).set_owned_string(result);
             }
             return;
         }
