@@ -115,20 +115,6 @@ pub unsafe extern "C" fn reovim_ex_range(p: *const u8, ctx: *mut i32, nothing: i
 }
 
 /// Returns a typed pointer to field `i` of `p` using an ABI offset table.
-/// Returns a typed pointer to field `i` of `p` using an ABI offset table.
-#[inline]
-pub(super) fn slot_at<T>(p: *mut core::ffi::c_void, offsets: *const usize, i: usize) -> *mut T {
-    // SAFETY: Caller guarantees `p` is a live host object matching `offsets[i]`.
-    unsafe { p.cast::<u8>().add(*offsets.add(i)).cast() }
-}
-
-/// Reads a `Copy` field `i` of `p` using an ABI offset table.
-#[inline]
-pub(super) fn read_at<T: Copy>(p: *mut core::ffi::c_void, offsets: *const usize, i: usize) -> T {
-    // SAFETY: Caller guarantees `p` is a live host object matching `offsets[i]`.
-    unsafe { *slot_at::<T>(p, offsets, i) }
-}
-
 pub mod arguments;
 
 pub mod lookup;

@@ -189,8 +189,10 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
 ) -> i32 {
     // SAFETY: `xp` is a live `expand_T` with valid `pattern >= line` pointers into the command line.
     unsafe {
-        let pattern = *super::slot_at::<*mut u8>(xp, native::offsets(), 0);
-        let line = *super::slot_at::<*mut u8>(xp, native::offsets(), 1);
+        const XP_LINE_OFFSET: usize = 112;
+        const XP_PATTERN_LEN_OFFSET: usize = 16;
+        let pattern = *xp.cast::<*mut u8>();
+        let line = *xp.cast::<u8>().add(XP_LINE_OFFSET).cast::<*mut u8>();
         if pattern > line && *pattern.sub(1) == b'=' {
             let end = pattern.sub(1);
             let len = end.offset_from(line) as usize;
@@ -205,7 +207,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
             super::ex_docmd_retired::ExpandGeneric(pat, xp, regex, matches, count, getter, false);
             return 1;
         }
-        if *super::slot_at::<usize>(xp, native::offsets(), 2) == 2
+        if *xp.cast::<u8>().add(XP_PATTERN_LEN_OFFSET).cast::<usize>() == 2
             && slice::from_raw_parts(pattern, string_len(pattern)).starts_with(b"ff")
         {
             *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
@@ -359,8 +361,14 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
         if (grep || (*e).cmdidx == id(4) || (*e).cmdidx == id(5))
             && native::grep_internal((*e).cmdidx) == 0
         {
-            let local =
-                *super::slot_at::<*mut u8>(buf(), native::offsets(), if grep { 3 } else { 4 });
+            let local = *buf()
+                .cast::<u8>()
+                .add(if grep {
+                    crate::value::window::CLEANUP_B_P_GP
+                } else {
+                    crate::value::window::CLEANUP_B_P_MP
+                })
+                .cast::<*mut u8>();
             let program = if *local == 0 {
                 if grep {
                     *native::grep_program()
@@ -439,7 +447,8 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         } else {
             match spec {
                 0 => {
-                    result = *super::slot_at::<*mut u8>(buf(), native::offsets(), 5);
+                    result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
+                        .read(reovim_state::typed_refs::buf::FNAME);
                     if result.is_null() {
                         result = c"".as_ptr().cast_mut().cast();
                         valid = 0;
@@ -492,7 +501,8 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                             if !line.is_null() {
                                 *line = id(10);
                             }
-                            result = *super::slot_at::<*mut u8>(b, native::offsets(), 5);
+                            result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                .read(reovim_state::typed_refs::buf::FNAME);
                             if result.is_null() {
                                 result = c"".as_ptr().cast_mut().cast();
                                 valid = 0;
@@ -873,8 +883,14 @@ fn list_len(list: Option<&List>) -> i32 {
 pub fn reovim_find_callback() -> *mut Callback {
     // SAFETY: Main-thread `curbuf` findfunc option slots are initialized.
     unsafe {
-        if **super::slot_at::<*mut u8>(buf(), native::offsets(), 6) != 0 {
-            super::slot_at::<Callback>(buf(), native::offsets(), 7)
+        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
+            .read(reovim_state::typed_refs::buf::FIND_FUNCTION)
+            != 0
+        {
+            buf()
+                .cast::<u8>()
+                .add(crate::value::window::CLEANUP_B_FFU_CB)
+                .cast::<Callback>()
         } else {
             native::find_callback()
         }
@@ -991,24 +1007,34 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
 pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
     // SAFETY: `args` is a live option-set argument pointer on the editor main thread.
     unsafe {
-        let b = *super::slot_at::<*mut c_void>(args, native::offsets(), 8);
-        let flags = *super::slot_at::<i32>(args, native::offsets(), 9);
+        const OPTSET_BUF_OFFSET: usize = 80;
+        const OPTSET_FLAGS_OFFSET: usize = 12;
+        let b = *args
+            .cast::<u8>()
+            .add(OPTSET_BUF_OFFSET)
+            .cast::<*mut c_void>();
+        let flags = *args.cast::<u8>().add(OPTSET_FLAGS_OFFSET).cast::<i32>();
+        let cb_slot = b
+            .cast::<u8>()
+            .add(crate::value::window::CLEANUP_B_FFU_CB)
+            .cast::<Callback>();
         let status = if flags & id(36) != 0 {
             native::set_callback(
-                *super::slot_at::<*mut u8>(b, native::offsets(), 6),
-                super::slot_at::<Callback>(b, native::offsets(), 7),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::FIND_FUNCTION),
+                cb_slot,
             )
         } else {
             let status = native::set_callback(*native::find_option(), native::find_callback());
             if flags & id(37) == 0 {
-                native::free_callback(super::slot_at::<Callback>(b, native::offsets(), 7));
+                native::free_callback(cb_slot);
             }
             status
         };
         if status == 0 {
             return filename_error_text(13);
         }
-        let var = (*super::slot_at::<*mut c_void>(args, native::offsets(), 10)).cast::<*mut u8>();
+        let var = (*args.cast::<*mut c_void>()).cast::<*mut u8>();
         let name = super::ex_docmd_retired::get_scriptlocal_funcname(*var);
         if !name.is_null() {
             free_string_option(*var);

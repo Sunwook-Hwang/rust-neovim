@@ -9,10 +9,6 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 #[inline(always)]
-fn offsets() -> *const usize {
-    (&raw const self::retired::reovim_help_offsets).cast()
-}
-#[inline(always)]
 fn ids() -> *const i32 {
     (&raw const self::retired::reovim_help_ids).cast()
 }
@@ -489,25 +485,34 @@ pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
 pub fn reovim_help_prepare_buffer() {
     // SAFETY: Main-thread `curbuf` and option APIs are initialized.
     unsafe {
-        *super::slot_at::<bool>(buffer(), offsets(), 8) = true;
+        use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
+        let cur_buf = BufferRef::from_raw_unchecked(buffer());
+        cur_buf.write(buf::HELP, true);
         retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);
         let keyword = c"!-~,^*,^|,^\",192-255".as_ptr().cast();
         let current_isk =
-            core::ffi::CStr::from_ptr(super::read_at::<*const u8>(buffer(), offsets(), 9).cast())
-                .to_bytes();
+            core::ffi::CStr::from_ptr(cur_buf.read(buf::KEYWORD_OPTION).cast()).to_bytes();
         if current_isk != b"!-~,^*,^|,^\",192-255" {
             retired::reovim_help_native_set_option(id(4), keyword, id(6), 0);
             crate::options::reovim_check_buf_options(buffer());
             crate::value::expression::text::reovim_buf_init_chartab(buffer(), false);
         }
         retired::reovim_help_native_set_option(id(5), c"manual".as_ptr().cast(), id(6), 0);
-        *super::slot_at::<i64>(buffer(), offsets(), 10) = 8;
-        *super::slot_at::<i32>(window(), offsets(), 11) = 0;
-        *super::slot_at::<i32>(buffer(), offsets(), 12) = 0;
-        *super::slot_at::<i32>(buffer(), offsets(), 13) = 0;
-        for index in 14..=22 {
-            *super::slot_at::<i32>(window(), offsets(), index) = 0;
-        }
+        let cur_buf = BufferRef::from_raw_unchecked(buffer());
+        let cur_win = WindowRef::from_raw_unchecked(window());
+        cur_buf.write(buf::TABSTOP_VALUE, 8);
+        cur_win.write(win::LIST, 0);
+        cur_buf.write(buf::MODIFIABLE, 0);
+        cur_buf.write(buf::BINARY, 0);
+        cur_win.write(win::NUMBER, 0);
+        cur_win.write(win::RELATIVENUMBER, 0);
+        cur_win.write(win::SCROLLBIND, 0);
+        cur_win.write(win::CURSORBIND, 0);
+        cur_win.write(win::ARABIC, 0);
+        cur_win.write(win::RIGHTLEFT, 0);
+        cur_win.write(win::FOLDENABLE, 0);
+        cur_win.write(win::DIFF, 0);
+        cur_win.write(win::SPELL, 0);
         crate::value::window::frame::direct::set_buflisted(0);
     }
 }
@@ -653,8 +658,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                         win_ref.read(reovim_state::typed_refs::win::BUFFER),
                     )
                     .is_some_and(is_help_buffer)
-                        && !super::read_at::<bool>(w, offsets(), 1)
-                        && super::read_at::<bool>(w, offsets(), 2)
+                        && !win_ref.read(reovim_state::typed_refs::win::HIDE)
+                        && win_ref.read(reovim_state::typed_refs::win::FOCUSABLE)
                     {
                         target = w;
                         break;
@@ -663,7 +668,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                 }
             }
             if !target.is_null()
-                && super::read_at::<i32>(super::read_at(target, offsets(), 0), offsets(), 3) > 0
+                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                        .read(reovim_state::typed_refs::win::BUFFER),
+                )
+                .read(reovim_state::typed_refs::buf::WINDOWS)
+                    > 0
             {
                 crate::command::ex_docmd_retired::win_enter(target, true);
             } else {
@@ -686,16 +696,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                     proceed = false;
                 } else {
                     n = id(7);
-                    if *modifier_split() == 0
-                        && super::read_at::<i32>(window(), offsets(), 4) != *columns()
-                        && super::read_at::<i32>(window(), offsets(), 4) < 80
-                    {
+                    let cur_w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                        .read(reovim_state::typed_refs::win::WIDTH);
+                    if *modifier_split() == 0 && cur_w != *columns() && cur_w < 80 {
                         n |= if *split_below() != 0 { id(8) } else { id(9) };
                     }
                     if retired::win_split(0, n) == 0 {
                         proceed = false;
                     } else {
-                        if i64::from(super::read_at::<i32>(window(), offsets(), 5)) < *height() {
+                        if i64::from(
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                                .read(reovim_state::typed_refs::win::HEIGHT),
+                        ) < *height()
+                        {
                             crate::value::window::control::reovim_win_setheight(*height() as i32);
                         }
                         alt = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
@@ -710,7 +723,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                             ptr::null_mut(),
                         );
                         if *modifier_flags() & id(12) == 0 {
-                            *super::slot_at::<i32>(window(), offsets(), 6) = alt;
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                                .write(reovim_state::typed_refs::win::ALT_FNUM, alt);
                         }
                         empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
                             .read(reovim_state::typed_refs::buf::NUMBER);
@@ -728,15 +742,22 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                     != empty
             {
                 let b = crate::value::window::frame::direct::buflist_findnr(empty);
-                if !b.is_null() && super::read_at::<i32>(b, offsets(), 3) == 0 {
+                if !b.is_null()
+                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                        .read(reovim_state::typed_refs::buf::WINDOWS)
+                        == 0
+                {
                     crate::value::window::reovim_wipe_buffer(b, true);
                 }
             }
             if alt != 0
-                && super::read_at::<i32>(window(), offsets(), 6) == empty
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                    .read(reovim_state::typed_refs::win::ALT_FNUM)
+                    == empty
                 && *modifier_flags() & id(12) == 0
             {
-                *super::slot_at::<i32>(window(), offsets(), 6) = alt;
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                    .write(reovim_state::typed_refs::win::ALT_FNUM, alt);
             }
         }
         reovim_xfree(tag.cast());

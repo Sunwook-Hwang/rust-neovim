@@ -1361,8 +1361,6 @@ static reovim_ex_feature_ids: [i32; 3] = [17, 166, 165];
 pub(super) static reovim_ex_file_ids: [i32; 8] = [381, 375, 148, 23, 24, 133, 1, 10];
 static reovim_directory_ids: [i32; 5] = [448, 449, 225, 226, 0];
 pub(super) static reovim_lifecycle_ids: [i32; 7] = [128, 105, 91, 47, -14845, -15101, 128];
-static reovim_filename_offsets: [usize; 11] =
-    [0, 112, 16, 10808, 10816, 176, 10352, 10360, 80, 12, 0];
 static reovim_filename_ids: [i32; 38] = [
     172, 239, 173, 240, 274, 248, 3, 3, 7, 2, -1, 5, 1, 2, 3, 510, 267, 511, 268, 8192, 8, 2048,
     554, 363, 0, 43, 184, 98, 548, 471, 16, 2065, 256, 2, 2, 99, 2, 1,
@@ -1635,9 +1633,6 @@ pub(crate) mod directory_native {
 pub mod filename_native {
     use super::*;
     use crate::value::Callback as ValueCallback;
-    pub(crate) fn offsets() -> *const usize {
-        reovim_filename_offsets.as_ptr()
-    }
     pub(crate) fn ids() -> *const i32 {
         reovim_filename_ids.as_ptr()
     }

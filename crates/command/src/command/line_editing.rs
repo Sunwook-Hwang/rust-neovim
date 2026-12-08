@@ -14,9 +14,9 @@ use crate::{
     value::mbyte::Position,
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 
 const IOSIZE: usize = 1025;
-const OFFSETS: [usize; 8] = [40, 8, 640, 7704, 7728, 40, 10108, 7840];
 const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
 
 use super::ex_cmds_retired::{
@@ -32,25 +32,22 @@ fn move_folds(first: i32, last: i32, dest: i32) {
             let mut win = if tab == *super::ranges::tab() {
                 *super::ranges::first_window()
             } else {
-                *super::slot_at::<*mut c_void>(tab, OFFSETS.as_ptr(), 0)
+                TabpageRef::from_raw_unchecked(tab).read(tab::FIRST)
             };
             while !win.is_null() {
-                if *super::slot_at::<*mut c_void>(win, OFFSETS.as_ptr(), 1)
-                    == *super::ranges::buffer()
-                {
+                let win_ref = WindowRef::from_raw_unchecked(win);
+                if win_ref.read(win::BUFFER) == *super::ranges::buffer() {
                     foldMoveRange(
                         win,
-                        super::slot_at::<crate::garray::GArray>(win, OFFSETS.as_ptr(), 2),
+                        win_ref.field(win::FOLDS).cast::<crate::garray::GArray>(),
                         first,
                         last,
                         dest,
                     );
                 }
-                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::NEXT);
+                win = win_ref.read(win::NEXT);
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT);
+            tab = TabpageRef::from_raw_unchecked(tab).read(tab::NEXT);
         }
     }
 }
@@ -128,10 +125,9 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
             mark_adjust_nofold(last + 1, dest, -count, 0, IDS[0]);
             move_folds(first, last, dest);
             if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3)).line =
-                    dest - count + 1;
-                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4)).line =
-                    dest;
+                let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+                (*cur_buf.field(buf::OP_START)).line = dest - count + 1;
+                (*cur_buf.field(buf::OP_END)).line = dest;
             }
             line_offset = -count;
             byte_offset = -extent;
@@ -139,15 +135,15 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
             mark_adjust_nofold(dest + 1, first - 1, count, 0, IDS[0]);
             move_folds(dest + 1, first - 1, last);
             if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3)).line =
-                    dest + 1;
-                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4)).line =
-                    dest + count;
+                let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+                (*cur_buf.field(buf::OP_START)).line = dest + 1;
+                (*cur_buf.field(buf::OP_END)).line = dest + count;
             }
         }
         if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-            (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3)).col = 0;
-            (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4)).col = 0;
+            let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            (*cur_buf.field(buf::OP_START)).col = 0;
+            (*cur_buf.field(buf::OP_END)).col = 0;
         }
         mark_adjust_nofold(
             last_line - count + 1,
@@ -251,14 +247,18 @@ pub(crate) fn reovim_ex_append(e: *mut Exarg) {
         let mut undo = false;
         let mut line = (*e).line2;
         let mut indent = 0;
-        let mut empty =
-            *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 5) & IDS[4] != 0;
+        let mut empty = BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::MLFLAGS)
+            & IDS[4]
+            != 0;
         if (*e).forceit != 0 {
-            let ai = super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6);
-            *ai = i32::from(*ai == 0);
+            let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            cur_buf.write(
+                buf::AUTOINDENT,
+                i32::from(cur_buf.read(buf::AUTOINDENT) == 0),
+            );
         }
         if (*e).cmdidx != IDS[5]
-            && *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6) != 0
+            && BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::AUTOINDENT) != 0
             && line > 0
         {
             *append_indent_ptr() = get_indent_lnum(line);
@@ -270,7 +270,7 @@ pub(crate) fn reovim_ex_append(e: *mut Exarg) {
             line = 0;
         }
         *normal_native::state() = IDS[7];
-        if *super::slot_at::<i64>(*super::ranges::buffer(), OFFSETS.as_ptr(), 7)
+        if BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::INSERT_MODE)
             == i64::from(IDS[8])
         {
             *normal_native::state() |= IDS[9];
@@ -280,7 +280,7 @@ pub(crate) fn reovim_ex_append(e: *mut Exarg) {
             (*crate::startup::globals_retired::need_wait_return
                 .get()
                 .cast::<bool>()) = false;
-            if *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6) != 0 {
+            if BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::AUTOINDENT) != 0 {
                 if *append_indent_ptr() >= 0 {
                     indent = *append_indent_ptr();
                     *append_indent_ptr() = -1;
@@ -377,12 +377,16 @@ pub(crate) fn reovim_ex_append(e: *mut Exarg) {
         *normal_native::state() = IDS[11];
         super::ex_docmd_retired::ui_cursor_shape();
         if (*e).forceit != 0 {
-            let ai = super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6);
-            *ai = i32::from(*ai == 0);
+            let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            cur_buf.write(
+                buf::AUTOINDENT,
+                i32::from(cur_buf.read(buf::AUTOINDENT) == 0),
+            );
         }
         if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-            let start = super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3);
-            let end = super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4);
+            let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            let start = cur_buf.field(buf::OP_START);
+            let end = cur_buf.field(buf::OP_END);
             (*start).line = if (*e).line2 < lines() {
                 (*e).line2 + 1
             } else {
