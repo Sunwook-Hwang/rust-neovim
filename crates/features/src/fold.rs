@@ -104,20 +104,42 @@ const OPEN: i8 = 0;
 const LEVEL: i8 = 2;
 const NONE: i32 = -1;
 use crate::options::field;
-unsafe fn init(array: *mut GArray, itemsize: i32, growsize: i32) {
-    unsafe {
-        array.write(GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize,
-            growsize,
-            data: ptr::null_mut(),
-        })
+/// Pure Safe Rust constructor for an empty `GArray` header.
+#[inline]
+const fn new_garray(itemsize: i32, growsize: i32) -> GArray {
+    GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize,
+        growsize,
+        data: ptr::null_mut(),
     }
 }
+
+/// Pure Safe Rust binary search in a sorted `Fold` slice.
+/// Returns `Ok(idx)` when `line` falls inside `folds[idx]`, or `Err(insert_idx)` otherwise.
+#[inline]
+fn find_fold_index(folds: &[Fold], line: i32) -> Result<usize, usize> {
+    let mut low = 0usize;
+    let mut high = folds.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let f = &folds[mid];
+        if f.top > line {
+            high = mid;
+        } else if f.top + f.len <= line {
+            low = mid + 1;
+        } else {
+            return Ok(mid);
+        }
+    }
+    Err(low)
+}
+
 unsafe fn clone_tree(from: *mut GArray, to: *mut GArray) {
+    // SAFETY: `from` and `to` are disjoint valid `GArray` pointers.
     unsafe {
-        init(to, (*from).itemsize, (*from).growsize);
+        to.write(new_garray((*from).itemsize, (*from).growsize));
         if (*from).len == 0 {
             return;
         }
@@ -131,11 +153,8 @@ unsafe fn clone_tree(from: *mut GArray, to: *mut GArray) {
             (*dst).small = (*src).small;
             if (*src).nested.len == 0 {
                 // Empty children only initialize their destination; no host service runs.
-                init(
-                    ptr::addr_of_mut!((*dst).nested),
-                    (*src).nested.itemsize,
-                    (*src).nested.growsize,
-                );
+                ptr::addr_of_mut!((*dst).nested)
+                    .write(new_garray((*src).nested.itemsize, (*src).nested.growsize));
             } else {
                 clone_tree(
                     ptr::addr_of_mut!((*src).nested),
@@ -147,27 +166,25 @@ unsafe fn clone_tree(from: *mut GArray, to: *mut GArray) {
     }
 }
 unsafe fn find(array: *const GArray, line: i32, result: *mut *mut Fold) -> bool {
+    // SAFETY: `array` is a valid `GArray` of `Fold`s and `result` is writable.
     unsafe {
-        if (*array).len == 0 {
+        let len = (*array).len as usize;
+        if len == 0 {
             result.write(ptr::null_mut());
             return false;
         }
         let base = (*array).data.cast::<Fold>();
-        let (mut low, mut high) = (0, (*array).len - 1);
-        while low <= high {
-            let middle = low + (high - low) / 2;
-            let fold = base.add(middle as usize);
-            if (*fold).top > line {
-                high = middle - 1;
-            } else if (*fold).top + (*fold).len <= line {
-                low = middle + 1;
-            } else {
-                result.write(fold);
-                return true;
+        let slice = core::slice::from_raw_parts(base, len);
+        match find_fold_index(slice, line) {
+            Ok(idx) => {
+                result.write(base.add(idx));
+                true
+            }
+            Err(idx) => {
+                result.write(base.add(idx));
+                false
             }
         }
-        result.write(base.add(low as usize));
-        false
     }
 }
 unsafe fn level(window: *mut c_void, mut line: i32) -> i32 {
@@ -277,11 +294,7 @@ unsafe fn insert(array: *mut GArray, index: i32) {
             ptr::copy(fold, fold.add(1), ((*array).len - index) as usize);
         }
         (*array).len += 1;
-        init(
-            ptr::addr_of_mut!((*fold).nested),
-            mem::size_of::<Fold>() as i32,
-            10,
-        );
+        ptr::addr_of_mut!((*fold).nested).write(new_garray(mem::size_of::<Fold>() as i32, 10));
     }
 }
 unsafe fn split(array: *mut GArray, index: i32, top: i32, bottom: i32) {
@@ -520,7 +533,7 @@ export!(reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,af
 export!(reovim_fold_close_tree,(array:*mut GArray,line:i32,level:i32)->bool,{close_recursive(array,line,level)});
 export!(reovim_fold_copy_state,(from:*mut c_void,to:*mut c_void)->(),{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLD_MANUAL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLD_MANUAL);*reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLDINVALID)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLDINVALID);clone_tree(reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLDS).cast(),reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLDS).cast());});
 export!(reovim_fold_clear,(window:*mut c_void)->(),{delete_tree(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast());*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDINVALID)=false;});
-export!(reovim_fold_init,(window:*mut c_void)->(),{init(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast(),mem::size_of::<Fold>() as i32,10)});
+export!(reovim_fold_init,(window:*mut c_void)->(),{reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>().write(new_garray(mem::size_of::<Fold>() as i32,10))});
 export!(reovim_fold_any,(window:*mut c_void)->i32,{let buffer= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::BUFFER);i32::from((*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).field(reovim_state::typed_refs::buf::TERMINAL)).is_null()&&(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDENABLE)!=0)&&(!method(window,3,b'u')||(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>()).len!=0))});
 export!(reovim_fold_method_manual,(window:*mut c_void)->bool,{method(window,3,b'u')});
 export!(reovim_fold_method_indent,(window:*mut c_void)->bool,{method(window,0,b'i')});
@@ -1004,9 +1017,7 @@ unsafe fn create_fold(window: *mut c_void, mut start: Position, mut end: Positio
         }
         garray::grow(array, 1);
         let fold = (*array).data.cast::<Fold>().add(index as usize);
-        let mut nested = mem::MaybeUninit::<GArray>::uninit();
-        init(nested.as_mut_ptr(), mem::size_of::<Fold>() as i32, 10);
-        let mut nested = nested.assume_init();
+        let mut nested = new_garray(mem::size_of::<Fold>() as i32, 10);
         let mut contained = 0;
         while index + contained < (*array).len && (*fold.add(contained as usize)).top <= last {
             contained += 1;
@@ -1165,18 +1176,6 @@ unsafe fn truncate(fold: *mut Fold, end: i32) {
         (*fold).len = end - (*fold).top;
     }
 }
-unsafe fn reverse(array: *mut GArray, mut first: usize, mut last: usize) {
-    unsafe {
-        while first < last {
-            ptr::swap(
-                (*array).data.cast::<Fold>().add(first),
-                (*array).data.cast::<Fold>().add(last),
-            );
-            first += 1;
-            last -= 1;
-        }
-    }
-}
 unsafe fn move_range(array: *mut GArray, line1: i32, line2: i32, destination: i32) {
     unsafe {
         let range = line2 - line1 + 1;
@@ -1263,9 +1262,8 @@ unsafe fn move_range(array: *mut GArray, line1: i32, line2: i32, destination: i3
         if middle == 0 {
             return;
         }
-        reverse(array, first, end - 1);
-        reverse(array, first, first + end - middle - 1);
-        reverse(array, first + end - middle, end - 1);
+        let folds = core::slice::from_raw_parts_mut(base, (*array).len as usize);
+        folds[first..end].rotate_left(middle - first);
     }
 }
 unsafe fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
@@ -1562,6 +1560,30 @@ unsafe fn parse_markers(window: *mut c_void) {
         *retired::foldendmarkerlen.get() = end_len;
     }
 }
+/// Pure Safe Rust builder for appending a fold marker (wrapped in `commentstring` when
+/// not already inside a comment) to a line slice. Returns `(new_line, added_bytes)`.
+fn build_line_with_marker(
+    line: &[u8],
+    marker: &[u8],
+    comment: &[u8],
+    is_comment: bool,
+) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(line.len() + marker.len() + comment.len());
+    out.extend_from_slice(line);
+    let added = if let Some(prefix) = find_subslice(comment, b"%s")
+        && !is_comment
+    {
+        out.extend_from_slice(&comment[..prefix]);
+        out.extend_from_slice(marker);
+        out.extend_from_slice(&comment[prefix + 2..]);
+        marker.len() + comment.len() - 2
+    } else {
+        out.extend_from_slice(marker);
+        marker.len()
+    };
+    (out, added)
+}
+
 unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8, length: usize) {
     // SAFETY: `buffer` is a live `buf_T`, `marker` points to `length` readable bytes, and
     // `commentstring` / line storage are NUL-terminated C strings.
@@ -1569,7 +1591,6 @@ unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8,
         let comment = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .field(reovim_state::typed_refs::buf::COMMENTSTRING);
         let comment_bytes = core::ffi::CStr::from_ptr(comment.cast()).to_bytes();
-        let placeholder_offset = find_subslice(comment_bytes, b"%s");
         let mut is_comment = false;
         let line = retired::ml_get_buf(buffer, position.line);
         let line_length = retired::ml_get_buf_len(buffer, position.line) as usize;
@@ -1577,27 +1598,13 @@ unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8,
             return;
         }
         retired::skip_comment(line, false, false, &mut is_comment);
-        let comment_length = comment_bytes.len();
-        let newline =
-            reovim_base::array_host::alloc(line_length + length + comment_length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(line, newline, garray::string_len(line) + 1);
-        let added = if let Some(prefix) = placeholder_offset
-            && !is_comment
-        {
-            ptr::copy_nonoverlapping(comment, newline.add(line_length), comment_length + 1);
-            ptr::copy_nonoverlapping(marker, newline.add(line_length + prefix), length);
-            ptr::copy_nonoverlapping(
-                comment.add(prefix + 2),
-                newline.add(line_length + prefix + length),
-                // The first %s is within the already measured comment string.
-                comment_length - prefix - 1,
-            );
-            length + comment_length - 2
-        } else {
-            ptr::copy_nonoverlapping(marker, newline.add(line_length), length);
-            *newline.add(line_length + length) = 0;
-            length
-        };
+        let line_bytes = core::slice::from_raw_parts(line, line_length);
+        let marker_bytes = core::slice::from_raw_parts(marker, length);
+        let (built, added) =
+            build_line_with_marker(line_bytes, marker_bytes, comment_bytes, is_comment);
+        let newline = reovim_base::array_host::alloc(built.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(built.as_ptr(), newline, built.len());
+        *newline.add(built.len()) = 0;
         retired::ml_replace_buf(buffer, position.line, newline, false, false);
         if added != 0 {
             retired::extmark_splice_cols(
@@ -1825,6 +1832,34 @@ mod tests {
                 next_level: 0,
                 start: 0
             }
+        );
+    }
+
+    #[test]
+    fn find_fold_index_and_build_line_with_marker_work_safely() {
+        use super::{Fold, build_line_with_marker, find_fold_index, new_garray};
+        let mk = |top, len| Fold {
+            top,
+            len,
+            nested: new_garray(0, 10),
+            flags: 0,
+            small: 0,
+        };
+        let folds = [mk(2, 3), mk(10, 5), mk(20, 1)];
+        assert_eq!(find_fold_index(&folds, 1), Err(0));
+        assert_eq!(find_fold_index(&folds, 2), Ok(0));
+        assert_eq!(find_fold_index(&folds, 4), Ok(0));
+        assert_eq!(find_fold_index(&folds, 5), Err(1));
+        assert_eq!(find_fold_index(&folds, 14), Ok(1));
+        assert_eq!(find_fold_index(&folds, 21), Err(3));
+
+        assert_eq!(
+            build_line_with_marker(b"int x;", b"{{{", b"/* %s */", false),
+            (b"int x;/* {{{ */".to_vec(), 9)
+        );
+        assert_eq!(
+            build_line_with_marker(b"// hi", b"{{{", b"/* %s */", true),
+            (b"// hi{{{".to_vec(), 3)
         );
     }
 }

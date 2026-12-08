@@ -4,7 +4,7 @@ pub use crate::value::abi_types::Replacement;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     garray::string_len,
-    text::{reovim_text_skiptowhite, reovim_text_strlcat, reovim_text_strlcpy},
+    text::reovim_text_skiptowhite,
 };
 use core::{ptr, slice};
 #[repr(C)]
@@ -185,12 +185,98 @@ pub(crate) fn parse_vimgrep_flags(
 }
 
 use native::id;
-unsafe fn prefix(p: *const u8, b: &[u8]) -> bool {
-    // SAFETY: `p` is a NUL-terminated C string; we check length before comparing bytes.
-    unsafe {
-        let len = string_len(p);
-        slice::from_raw_parts(p, len).starts_with(b)
+
+/// Pure Safe Rust scanner for an unquoted `|` pipe separator in a shell command (`reovim_filter_pipe`).
+pub(crate) fn find_filter_pipe_offset(cmd: &[u8], rem_bs: impl Fn(&[u8]) -> bool) -> Option<usize> {
+    let mut quoted = false;
+    let mut i = 0usize;
+    while i < cmd.len() {
+        let b = cmd[i];
+        if !quoted && b == b'|' {
+            return Some(i);
+        }
+        if b == b'"' {
+            quoted = !quoted;
+        } else if rem_bs(&cmd[i..]) {
+            i += 1;
+        }
+        i += 1;
     }
+    None
+}
+
+/// Pure Safe Rust shell filter command builder (`reovim_filter_command`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_filter_command_bytes(
+    cmd: &[u8],
+    input: Option<&[u8]>,
+    output: Option<&[u8]>,
+    shell_tail: &[u8],
+    shell_redir: &[u8],
+    pipe_offset: Option<usize>,
+    do_in: bool,
+    is_unix: bool,
+) -> Vec<u8> {
+    let fish = is_unix && shell_tail.starts_with(b"fish");
+    let pwsh = shell_tail.starts_with(b"pwsh") || shell_tail.starts_with(b"powershell");
+    let mut out = Vec::with_capacity(cmd.len() + 32);
+    if pwsh {
+        if let Some(inp) = input {
+            out.extend_from_slice(b"& { Get-Content ");
+            out.extend_from_slice(inp);
+            out.extend_from_slice(b" | & ");
+            out.extend_from_slice(cmd);
+            out.extend_from_slice(b" }");
+        } else if do_in {
+            out.extend_from_slice(b" $input | ");
+            out.extend_from_slice(cmd);
+        } else {
+            out.extend_from_slice(cmd);
+        }
+    } else if is_unix {
+        if input.is_some() || output.is_some() {
+            if fish {
+                out.extend_from_slice(b"begin; ");
+                out.extend_from_slice(cmd);
+                out.extend_from_slice(b"; end");
+            } else {
+                out.push(b'(');
+                out.extend_from_slice(cmd);
+                out.push(b')');
+            }
+        } else {
+            out.extend_from_slice(cmd);
+        }
+        if let Some(inp) = input {
+            out.extend_from_slice(b" < ");
+            out.extend_from_slice(inp);
+        }
+    } else if let Some(inp) = input {
+        let head = pipe_offset.map_or(cmd, |off| &cmd[..off]);
+        out.extend_from_slice(head);
+        out.extend_from_slice(b" < ");
+        out.extend_from_slice(inp);
+        if let Some(off) = pipe_offset {
+            out.push(b' ');
+            out.extend_from_slice(&cmd[off..]);
+        }
+    } else {
+        out.extend_from_slice(cmd);
+    }
+    if let Some(out_path) = output {
+        let mut redir_buf = vec![0u8; shell_redir.len() + out_path.len() + 8];
+        let redir_len = format_percent_s_slice(&mut redir_buf, shell_redir, out_path);
+        if has_percent_s(shell_redir) {
+            out.push(b' ');
+            out.extend_from_slice(&redir_buf[..redir_len]);
+        } else {
+            out.push(b' ');
+            out.extend_from_slice(shell_redir);
+            out.push(b' ');
+            out.extend_from_slice(out_path);
+        }
+    }
+    out
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
@@ -344,21 +430,13 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
 /// # Safety
 /// Shell command is terminated and rem_backslash observes current Native option state.
 pub(crate) unsafe extern "C" fn reovim_filter_pipe(cmd: *const u8) -> *mut u8 {
+    // SAFETY: `cmd` is a valid NUL-terminated C string.
     unsafe {
-        let mut quoted = false;
-        let mut p = cmd;
-        while *p != 0 {
-            if !quoted && *p == b'|' {
-                return p.cast_mut();
-            }
-            if *p == b'"' {
-                quoted = !quoted;
-            } else if super::ex_cmds_retired::rem_backslash(p) {
-                p = p.add(1);
-            }
-            p = p.add(1);
-        }
-        ptr::null_mut()
+        let bytes = slice::from_raw_parts(cmd, string_len(cmd));
+        find_filter_pipe_offset(bytes, |rest| {
+            super::ex_cmds_retired::rem_backslash(rest.as_ptr())
+        })
+        .map_or(ptr::null_mut(), |off| cmd.add(off).cast_mut())
     }
 }
 /// # Safety
@@ -399,97 +477,44 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
     output: *mut u8,
     do_in: bool,
 ) -> *mut u8 {
+    // SAFETY: `cmd` and shell globals are NUL-terminated; `input` and `output` are NULL or NUL-terminated.
     unsafe {
-        let fish = cfg!(unix)
-            && prefix(
-                super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut()),
-                b"fish",
-            );
-        let pwsh = prefix(
-            super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut()),
-            b"pwsh",
-        ) || prefix(
-            super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut()),
-            b"powershell",
-        );
-        let mut len = string_len(cmd) + 1;
-        len += if fish {
-            b"begin; ; end".len()
-        } else if !pwsh {
-            2
+        let tail_ptr =
+            super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut());
+        let shell_tail = slice::from_raw_parts(tail_ptr, string_len(tail_ptr));
+        let cmd_bytes = slice::from_raw_parts(cmd, string_len(cmd));
+        let input_bytes = if input.is_null() {
+            None
         } else {
-            0
+            Some(slice::from_raw_parts(input, string_len(input)))
         };
-        if !input.is_null() {
-            len += string_len(input)
-                + if pwsh {
-                    b"& { Get-Content  | &  }".len() + 6
-                } else {
-                    b" {  <  } ".len()
-                };
-        }
-        if do_in && pwsh {
-            len += b" $input | \0".len();
-        }
-        if !output.is_null() {
-            len += string_len(output) + string_len(*native::shell_redir()) + 2;
-        }
-        let buf = reovim_xmalloc(len).cast::<u8>();
-        if pwsh {
-            if !input.is_null() {
-                reovim_text_strlcpy(buf, c"& { Get-Content ".as_ptr().cast(), len - 1);
-                reovim_text_strlcat(buf, input, len - 1);
-                reovim_text_strlcat(buf, c" | & ".as_ptr().cast(), len - 1);
-                reovim_text_strlcat(buf, cmd, len - 1);
-                reovim_text_strlcat(buf, c" }".as_ptr().cast(), len - 1);
-            } else if do_in {
-                reovim_text_strlcpy(buf, c" $input | ".as_ptr().cast(), len - 1);
-                reovim_text_strlcat(buf, cmd, len);
-            } else {
-                reovim_text_strlcpy(buf, cmd, len);
-            }
-        } else if cfg!(unix) {
-            if !input.is_null() || !output.is_null() {
-                let fmt = if fish {
-                    b"begin; %s; end".as_slice()
-                } else {
-                    b"(%s)".as_slice()
-                };
-                format_percent_s_slice(
-                    slice::from_raw_parts_mut(buf, len),
-                    fmt,
-                    slice::from_raw_parts(cmd, string_len(cmd)),
-                );
-            } else {
-                reovim_text_strlcpy(buf, cmd, len);
-            }
-            if !input.is_null() {
-                reovim_text_strlcat(buf, c" < ".as_ptr().cast(), len - 1);
-                reovim_text_strlcat(buf, input, len - 1);
-            }
+        let output_bytes = if output.is_null() {
+            None
         } else {
-            reovim_text_strlcpy(buf, cmd, len);
-            if !input.is_null() {
-                if **native::shell_quote() == 0 {
-                    let pipe = reovim_filter_pipe(buf);
-                    if !pipe.is_null() {
-                        *pipe = 0;
-                    }
-                }
-                reovim_text_strlcat(buf, c" < ".as_ptr().cast(), len);
-                reovim_text_strlcat(buf, input, len);
-                if **native::shell_quote() == 0 {
-                    let pipe = reovim_filter_pipe(cmd);
-                    if !pipe.is_null() {
-                        reovim_text_strlcat(buf, c" ".as_ptr().cast(), len - 1);
-                        reovim_text_strlcat(buf, pipe, len - 1);
-                    }
-                }
-            }
-        }
-        if !output.is_null() {
-            reovim_filter_append_redir(buf, len, *native::shell_redir(), output);
-        }
+            Some(slice::from_raw_parts(output, string_len(output)))
+        };
+        let redir_ptr = *native::shell_redir();
+        let shell_redir = slice::from_raw_parts(redir_ptr, string_len(redir_ptr));
+        let pipe_offset = if !cfg!(unix) && **native::shell_quote() == 0 {
+            find_filter_pipe_offset(cmd_bytes, |rest| {
+                super::ex_cmds_retired::rem_backslash(rest.as_ptr())
+            })
+        } else {
+            None
+        };
+        let built = build_filter_command_bytes(
+            cmd_bytes,
+            input_bytes,
+            output_bytes,
+            shell_tail,
+            shell_redir,
+            pipe_offset,
+            do_in,
+            cfg!(unix),
+        );
+        let buf = reovim_xmalloc(built.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(built.as_ptr(), buf, built.len());
+        *buf.add(built.len()) = 0;
         buf
     }
 }
@@ -601,5 +626,55 @@ mod tests {
         assert!(is_valid_sub_delimiter(i32::from(b'#')));
         assert!(is_valid_sub_delimiter(i32::from(b'0')));
         assert!(is_valid_sub_delimiter(-1));
+    }
+
+    #[test]
+    fn find_filter_pipe_and_build_filter_command_handle_shells() {
+        let rem_bs = |s: &[u8]| s.len() >= 2 && s[0] == b'\\';
+        assert_eq!(
+            find_filter_pipe_offset(b"a \"|\" \\| b | c", rem_bs),
+            Some(11)
+        );
+        assert_eq!(find_filter_pipe_offset(b"sort", rem_bs), None);
+
+        assert_eq!(
+            build_filter_command_bytes(
+                b"sort",
+                Some(b"in.tmp"),
+                Some(b"out.tmp"),
+                b"sh",
+                b">%s 2>&1",
+                None,
+                false,
+                true,
+            ),
+            b"(sort) < in.tmp >out.tmp 2>&1"
+        );
+        assert_eq!(
+            build_filter_command_bytes(
+                b"sort",
+                Some(b"in.tmp"),
+                None,
+                b"fish",
+                b">",
+                None,
+                false,
+                true,
+            ),
+            b"begin; sort; end < in.tmp"
+        );
+        assert_eq!(
+            build_filter_command_bytes(
+                b"sort",
+                Some(b"in.tmp"),
+                None,
+                b"pwsh",
+                b">",
+                None,
+                false,
+                true,
+            ),
+            b"& { Get-Content in.tmp | & sort }"
+        );
     }
 }
