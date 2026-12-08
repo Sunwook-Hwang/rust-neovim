@@ -1297,14 +1297,96 @@ unsafe fn cin_isterminated(s: *const u8, incl_open: i32, incl_comma: i32) -> i8 
 /// When a line ends in a comma we continue looking in the next line.
 /// "sp" points to a string with the line.  When looking at other lines it must
 /// be restored to the line.  When it's NULL fetch lines here.
+/// Pure Safe Rust scanner for `cin_isfuncdecl`: checks whether the lines starting at
+/// `(start_lnum, initial_line)` form a C/C++ function declaration parameter list.
+/// Returns `(matched, final_lnum)` so the caller knows whether `ml_get` moved off `first_lnum`.
+fn scan_cin_funcdecl_bytes<'a>(
+    initial_line: &'a [u8],
+    start_lnum: i32,
+    first_lnum: i32,
+    total_lines: i32,
+    hash_comment: bool,
+    get_line: impl Fn(i32) -> &'a [u8],
+) -> (bool, i32) {
+    let mut lnum = start_lnum;
+    let mut line = initial_line;
+
+    // Ignore line starting with #.
+    if cin_ispreproc_bytes(line) {
+        return (false, lnum);
+    }
+
+    let mut idx = 0usize;
+    while idx < line.len() && !matches!(line[idx], b'(' | b';' | b'\'' | b'"') {
+        if is_c_comment_start(&line[idx..]) {
+            idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+        } else if line[idx] == b':' {
+            if line.get(idx + 1) == Some(&b':') {
+                idx += 2;
+            } else {
+                // Avoid mistaking C++ constructor initializer (`A::A()\n : a(0)`) for a funcdecl.
+                return (false, lnum);
+            }
+        } else {
+            idx += 1;
+        }
+    }
+    if line.get(idx) != Some(&b'(') {
+        return (false, lnum);
+    }
+
+    let mut retval = false;
+    let mut just_started = true;
+    while idx < line.len() && !matches!(line[idx], b';' | b'\'' | b'"') {
+        if line[idx] == b')' && cin_nocode_bytes(&line[idx + 1..], hash_comment) {
+            // ')' at the end: verify previous line does not end in a backslash continuation.
+            lnum = first_lnum - 1;
+            let prev = get_line(lnum);
+            if !ends_in_backslash_bytes(prev) {
+                retval = true;
+            }
+            break;
+        }
+        if (line[idx] == b',' && cin_nocode_bytes(&line[idx + 1..], hash_comment))
+            || idx + 1 >= line.len()
+            || cin_nocode_bytes(&line[idx..], hash_comment)
+        {
+            let comma = line[idx] == b',';
+            loop {
+                if lnum >= total_lines {
+                    break;
+                }
+                lnum += 1;
+                line = get_line(lnum);
+                if !cin_ispreproc_bytes(line) {
+                    break;
+                }
+            }
+            if lnum >= total_lines {
+                break;
+            }
+            idx = skipwhite_offset(line);
+            if !just_started && (!comma && !matches!(line.get(idx), Some(b',' | b')'))) {
+                break;
+            }
+            just_started = false;
+        } else if is_c_comment_start(&line[idx..]) {
+            idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+        } else {
+            idx += 1;
+            just_started = false;
+        }
+    }
+
+    (retval, lnum)
+}
+
 /// "first_lnum" is where we start looking.
 /// "min_lnum" is the line before which we will not be looking.
 unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> i32 {
     unsafe {
         let mut lnum = first_lnum;
         let save_lnum = (*cursor()).line;
-        let mut retval = 0;
-        let mut just_started = true;
 
         let mut s: *const u8 = if sp.is_null() {
             retired::ml_get(lnum)
@@ -1328,91 +1410,22 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
         }
         (*cursor()).line = save_lnum;
 
-        // Ignore line starting with #.
-        if cin_ispreproc(s) != 0 {
-            return 0;
-        }
+        let hash_comment = curbuf_hash_comment();
+        let total_lines = line_count();
+        let (matched, final_lnum) = scan_cin_funcdecl_bytes(
+            cstr_bytes(s),
+            lnum,
+            first_lnum,
+            total_lines,
+            hash_comment,
+            |n| cstr_bytes(retired::ml_get(n)),
+        );
 
-        while *s != 0 && *s != b'(' && *s != b';' && *s != b'\'' && *s != b'"' {
-            // ignore comments
-            if cin_iscomment(s) != 0 {
-                s = cin_skipcomment(s);
-            } else if *s == b':' {
-                if *s.add(1) == b':' {
-                    s = s.add(2);
-                } else {
-                    // To avoid a mistake in the following situation:
-                    // A::A(int a, int b)
-                    //     : a(0)  // <--not a function decl
-                    //     , b(0)
-                    // {...
-                    return 0;
-                }
-            } else {
-                s = s.add(1);
-            }
-        }
-        if *s != b'(' {
-            return 0; // ';', ' or "  before any () or no '('
-        }
-
-        'done: {
-            while *s != 0 && *s != b';' && *s != b'\'' && *s != b'"' {
-                if *s == b')' && cin_nocode(s.add(1)) != 0 {
-                    // ')' at the end: may have found a match
-                    // Check for the previous line not to end in a backslash:
-                    //       #if defined(x) && {backslash}
-                    //		 defined(y)
-                    lnum = first_lnum - 1;
-                    s = retired::ml_get(lnum);
-                    if *s == 0 || *s.add(strlen(s) - 1) != b'\\' {
-                        retval = 1;
-                    }
-                    break 'done;
-                }
-                if (*s == b',' && cin_nocode(s.add(1)) != 0) || *s.add(1) == 0 || cin_nocode(s) != 0
-                {
-                    let comma = *s == b',';
-
-                    // ',' at the end: continue looking in the next line.
-                    // At the end: check for ',' in the next line, for this style:
-                    // func(arg1
-                    //       , arg2)
-                    loop {
-                        if lnum >= line_count() {
-                            break;
-                        }
-                        lnum += 1;
-                        s = retired::ml_get(lnum);
-                        if cin_ispreproc(s) == 0 {
-                            break;
-                        }
-                    }
-                    if lnum >= line_count() {
-                        break;
-                    }
-                    // Require a comma at end of the line or a comma or ')' at the
-                    // start of next line.
-                    s = skipwhite(s);
-                    if !just_started && (!comma && *s != b',' && *s != b')') {
-                        break;
-                    }
-                    just_started = false;
-                } else if cin_iscomment(s) != 0 {
-                    // ignore comments
-                    s = cin_skipcomment(s);
-                } else {
-                    s = s.add(1);
-                    just_started = false;
-                }
-            }
-        }
-
-        if lnum != first_lnum && !sp.is_null() {
+        if final_lnum != first_lnum && !sp.is_null() {
             *sp = retired::ml_get(first_lnum);
         }
 
-        retval
+        i32::from(matched)
     }
 }
 
@@ -1622,148 +1635,146 @@ pub struct BaseclassCache {
     col: i32,
 }
 
+/// Pure Safe Rust scanner for `cin_is_cpp_baseclass`: determines whether `cursor_lnum` is a
+/// C++ base-class list or constructor initializer, updating `cached` in place.
+fn scan_cpp_baseclass_bytes<'a>(
+    cached: &mut BaseclassCache,
+    cursor_lnum: i32,
+    cursor_line: &'a [u8],
+    hash_comment: bool,
+    is_id: impl Fn(u8) -> bool,
+    get_line: impl Fn(i32) -> &'a [u8],
+) -> bool {
+    if cached.lnum <= cursor_lnum {
+        return cached.found != 0;
+    }
+
+    cached.col = 0;
+
+    let trimmed = skipwhite_bytes(cursor_line);
+    if trimmed.first() == Some(&b'#') {
+        // skip #define FOO x ? (x) : x
+        return false;
+    }
+    if cin_skipcomment_offset(trimmed, hash_comment) == trimmed.len() {
+        return false;
+    }
+
+    let mut lnum = cursor_lnum;
+    while lnum > 1 {
+        if cin_line_has_stmt_boundary(get_line(lnum - 1), hash_comment) {
+            break;
+        }
+        lnum -= 1;
+    }
+
+    cached.lnum = lnum;
+    let mut line = get_line(lnum);
+    let mut idx = 0usize;
+    let mut cpp_base_class = false;
+    let mut lookfor_ctor_init = false;
+    let mut class_or_struct = false;
+
+    loop {
+        if idx >= line.len() {
+            if lnum == cursor_lnum {
+                break;
+            }
+            lnum += 1;
+            line = get_line(lnum);
+            idx = 0;
+        }
+        if idx == 0 {
+            if cin_iscase_bytes(line, false, hash_comment, &is_id) {
+                break;
+            }
+            idx = cin_skipcomment_offset(line, hash_comment);
+            if idx >= line.len() {
+                continue;
+            }
+        }
+
+        let b = line[idx];
+        if b == b'"' || (b == b'R' && line.get(idx + 1) == Some(&b'"')) {
+            let skip = skip_string_offset(&line[idx..]);
+            idx = (idx as isize + skip + 1).clamp(0, line.len() as isize) as usize;
+        } else if b == b':' {
+            if line.get(idx + 1) == Some(&b':') {
+                lookfor_ctor_init = false;
+                idx += 2;
+                idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+            } else if lookfor_ctor_init || class_or_struct {
+                cpp_base_class = true;
+                lookfor_ctor_init = false;
+                class_or_struct = false;
+                cached.col = 0;
+                idx += 1;
+                idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+            } else {
+                idx += 1;
+                idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+            }
+        } else if cin_starts_with_bytes(&line[idx..], b"class", &is_id)
+            || cin_starts_with_bytes(&line[idx..], b"struct", &is_id)
+        {
+            class_or_struct = true;
+            lookfor_ctor_init = false;
+            idx += if b == b'c' { 5 } else { 6 };
+            idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+        } else {
+            if matches!(b, b'{' | b'}' | b';') {
+                cpp_base_class = false;
+                lookfor_ctor_init = false;
+                class_or_struct = false;
+            } else if b == b')' {
+                class_or_struct = false;
+                lookfor_ctor_init = true;
+            } else if b == b'?' {
+                // Avoid seeing '() :' after '?' as constructor init.
+                return false;
+            } else if !is_id(b) {
+                class_or_struct = false;
+                lookfor_ctor_init = false;
+            } else if cached.col == 0 {
+                lookfor_ctor_init = false;
+                if cpp_base_class {
+                    cached.col = idx as i32;
+                }
+            }
+
+            if lnum == cursor_lnum && b == b',' && cin_nocode_bytes(&line[idx + 1..], hash_comment)
+            {
+                cached.col = 0;
+            }
+
+            idx += 1;
+            idx += cin_skipcomment_offset(&line[idx..], hash_comment);
+        }
+    }
+
+    cached.found = i32::from(cpp_base_class);
+    if cpp_base_class {
+        cached.lnum = lnum;
+    }
+    cpp_base_class
+}
+
 /// Return true if the current line is a C++ base class declaration or
 /// constructor initialization; the position of the first item is cached.
 unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
     unsafe {
-        let mut lnum = (*cursor()).line;
-        let mut line: *const u8 = retired::get_cursor_line_ptr();
-
-        if (*cached).lnum <= lnum {
-            return (*cached).found;
-        }
-
-        (*cached).col = 0;
-
-        let mut s = skipwhite(line);
-        if *s == b'#' {
-            // skip #define FOO x ? (x) : x
-            return 0;
-        }
-        s = cin_skipcomment(s);
-        if *s == 0 {
-            return 0;
-        }
-
-        let mut cpp_base_class = false;
-        let mut lookfor_ctor_init = false;
-        let mut class_or_struct = false;
-
-        // Search for a line starting with '#', empty, ending in ';' or containing
-        // '{' or '}' and start below it.  This handles the following situations:
-        //	a = cond ?
-        //	      func() :
-        //	           asdf;
-        //	func::foo()
-        //	      : something
-        //	{}
-        //	Foo::Foo (int one, int two)
-        //		: something(4),
-        //		somethingelse(3)
-        //	{}
-        while lnum > 1 {
-            line = retired::ml_get(lnum - 1);
-            if cin_line_has_stmt_boundary(cstr_bytes(line), curbuf_hash_comment()) {
-                break;
-            }
-            lnum -= 1;
-        }
-
-        (*cached).lnum = lnum;
-        line = retired::ml_get(lnum);
-        s = line;
-        loop {
-            if *s == 0 {
-                if lnum == (*cursor()).line {
-                    break;
-                }
-                // Continue in the cursor line.
-                lnum += 1;
-                line = retired::ml_get(lnum);
-                s = line;
-            }
-            if s == line {
-                // don't recognize "case (foo):" as a baseclass
-                if cin_iscase(s, false) {
-                    break;
-                }
-                s = cin_skipcomment(line);
-                if *s == 0 {
-                    continue;
-                }
-            }
-
-            if *s == b'"' || (*s == b'R' && *s.add(1) == b'"') {
-                s = skip_string(s).add(1);
-            } else if *s == b':' {
-                if *s.add(1) == b':' {
-                    // skip double colon. It can't be a constructor
-                    // initialization any more
-                    lookfor_ctor_init = false;
-                    s = cin_skipcomment(s.add(2));
-                } else if lookfor_ctor_init || class_or_struct {
-                    // we have something found, that looks like the start of
-                    // cpp-base-class-declaration or constructor-initialization
-                    cpp_base_class = true;
-                    lookfor_ctor_init = false;
-                    class_or_struct = false;
-                    (*cached).col = 0;
-                    s = cin_skipcomment(s.add(1));
-                } else {
-                    s = cin_skipcomment(s.add(1));
-                }
-            } else if (starts(s, b"class") && !retired::vim_isIDc(i32::from(*s.add(5))))
-                || (starts(s, b"struct") && !retired::vim_isIDc(i32::from(*s.add(6))))
-            {
-                class_or_struct = true;
-                lookfor_ctor_init = false;
-
-                if *s == b'c' {
-                    s = cin_skipcomment(s.add(5));
-                } else {
-                    s = cin_skipcomment(s.add(6));
-                }
-            } else {
-                if *s == b'{' || *s == b'}' || *s == b';' {
-                    cpp_base_class = false;
-                    lookfor_ctor_init = false;
-                    class_or_struct = false;
-                } else if *s == b')' {
-                    // Constructor-initialization is assumed if we come across
-                    // something like "):"
-                    class_or_struct = false;
-                    lookfor_ctor_init = true;
-                } else if *s == b'?' {
-                    // Avoid seeing '() :' after '?' as constructor init.
-                    return 0;
-                } else if !retired::vim_isIDc(i32::from(*s)) {
-                    // if it is not an identifier, we are wrong
-                    class_or_struct = false;
-                    lookfor_ctor_init = false;
-                } else if (*cached).col == 0 {
-                    // it can't be a constructor-initialization any more
-                    lookfor_ctor_init = false;
-
-                    // the first statement starts here: lineup with this one...
-                    if cpp_base_class {
-                        (*cached).col = s.offset_from(line) as i32;
-                    }
-                }
-
-                // When the line ends in a comma don't align with it.
-                if lnum == (*cursor()).line && *s == b',' && cin_nocode(s.add(1)) != 0 {
-                    (*cached).col = 0;
-                }
-
-                s = cin_skipcomment(s.add(1));
-            }
-        }
-
-        (*cached).found = i32::from(cpp_base_class);
-        if cpp_base_class {
-            (*cached).lnum = lnum;
-        }
-        i32::from(cpp_base_class)
+        let cursor_lnum = (*cursor()).line;
+        let cursor_line = cstr_bytes(retired::get_cursor_line_ptr());
+        let hash_comment = curbuf_hash_comment();
+        let found = scan_cpp_baseclass_bytes(
+            &mut *cached,
+            cursor_lnum,
+            cursor_line,
+            hash_comment,
+            |b| retired::vim_isIDc(i32::from(b)),
+            |n| cstr_bytes(retired::ml_get(n)),
+        );
+        i32::from(found)
     }
 }
 
@@ -5338,5 +5349,98 @@ mod tests {
         assert!(super::is_position_before(p(2, 3), p(2, 4)));
         assert!(!super::is_position_before(p(2, 4), p(2, 4)));
         assert!(!super::is_position_before(p(3, 0), p(2, 9)));
+    }
+
+    #[test]
+    fn scan_cin_funcdecl_bytes_handles_multiline_ctor_and_macro_continuation() {
+        let get = |lines: &[&'static [u8]], n: i32| -> &'static [u8] {
+            if n >= 1 && (n as usize) <= lines.len() {
+                lines[(n - 1) as usize]
+            } else {
+                b""
+            }
+        };
+
+        // Multiline C++ method declaration with leading comma on continuation line.
+        let lines1: &[&[u8]] = &[
+            b"",
+            b"int Foo::bar(int a",
+            b"    , int b) // trailing comment",
+            b"{",
+        ];
+        assert_eq!(
+            super::scan_cin_funcdecl_bytes(lines1[1], 2, 2, 4, false, |n| get(lines1, n)),
+            (true, 1)
+        );
+
+        // Constructor initializer line `: a(0)` must NOT match as a function declaration.
+        let lines2: &[&[u8]] = &[b"Foo::Foo(int a)", b"    : a(0)"];
+        assert_eq!(
+            super::scan_cin_funcdecl_bytes(lines2[1], 2, 2, 2, false, |n| get(lines2, n)),
+            (false, 2)
+        );
+
+        // Previous line ending with backslash rejects macro continuation.
+        let lines3: &[&[u8]] = &[b"#if defined(x) && \\", b"    defined(y)"];
+        assert_eq!(
+            super::scan_cin_funcdecl_bytes(lines3[1], 2, 2, 2, false, |n| get(lines3, n)),
+            (false, 1)
+        );
+    }
+
+    #[test]
+    fn scan_cpp_baseclass_bytes_detects_inheritance_ctor_and_rejects_ternary_or_case() {
+        let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+        let get = |lines: &[&'static [u8]], n: i32| -> &'static [u8] { lines[(n - 1) as usize] };
+
+        // Class inheritance with base alignment column.
+        let lines1: &[&[u8]] = &[b"class Derived", b"    : public Base"];
+        let mut cache1 = super::BaseclassCache {
+            found: 0,
+            lnum: 99,
+            col: 0,
+        };
+        assert!(super::scan_cpp_baseclass_bytes(
+            &mut cache1,
+            2,
+            lines1[1],
+            false,
+            is_id,
+            |n| get(lines1, n)
+        ));
+        assert_eq!(cache1.found, 1);
+        assert_eq!(cache1.col, 6);
+
+        // Ternary expression `cond ? func() : asdf` is rejected.
+        let lines2: &[&[u8]] = &[b"a = cond ?", b"    func() :"];
+        let mut cache2 = super::BaseclassCache {
+            found: 0,
+            lnum: 99,
+            col: 0,
+        };
+        assert!(!super::scan_cpp_baseclass_bytes(
+            &mut cache2,
+            2,
+            lines2[1],
+            false,
+            is_id,
+            |n| get(lines2, n)
+        ));
+
+        // `case (foo):` is not a base class.
+        let lines3: &[&[u8]] = &[b"case (foo):"];
+        let mut cache3 = super::BaseclassCache {
+            found: 0,
+            lnum: 99,
+            col: 0,
+        };
+        assert!(!super::scan_cpp_baseclass_bytes(
+            &mut cache3,
+            1,
+            lines3[0],
+            false,
+            is_id,
+            |n| get(lines3, n)
+        ));
     }
 }
