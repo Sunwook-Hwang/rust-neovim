@@ -117,6 +117,32 @@ pub unsafe fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i32 {
     unsafe { decode(p, len) }
 }
 
+/// Pure Safe Rust UTF-8 sequence decoder using the supplied lead length (`2..=6`).
+/// Returns `-1` if `len` is out of range, `bytes.len() < len`, or any continuation byte is invalid.
+#[inline]
+pub fn decode_slice(bytes: &[u8], len: usize) -> i32 {
+    const CORRECTIONS: [u32; 7] = [
+        1 << 31,
+        1 << 31,
+        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
+    ];
+    if !(2..=6).contains(&len) || bytes.len() < len {
+        return -1;
+    }
+    let mut code = u32::from(bytes[0]);
+    for &byte in &bytes[1..len] {
+        if byte & 0xc0 != 0x80 {
+            return -1;
+        }
+        code = (code << 6).wrapping_add(u32::from(byte));
+    }
+    code.wrapping_add(CORRECTIONS[len]) as i32
+}
+
 #[inline(always)]
 pub unsafe fn decode(p: *const u8, len: usize) -> i32 {
     const CORRECTIONS: [u32; 7] = [

@@ -3,8 +3,8 @@ use crate::grapheme::{Break, cluster_len_slice, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
 use crate::utf8::{
-    byte_length, byte_length_slice, decode_bounded_slice, decode_with_length,
-    decode_with_length_slice, lead_length, reovim_utf_ptr2char,
+    byte_length_slice, decode_bounded_slice, decode_with_length, decode_with_length_slice,
+    lead_length,
 };
 use std::ptr;
 
@@ -82,8 +82,7 @@ fn read_adv(bytes: &mut &[u8]) -> i32 {
     if k == 1 || k > bytes.len() {
         return -1;
     }
-    // SAFETY: `k <= bytes.len()` and `k > 1`, so `bytes[..k]` is readable for UTF-8 decoding.
-    let c = unsafe { crate::utf8::decode(bytes.as_ptr(), k) };
+    let c = crate::utf8::decode_slice(bytes, k);
     if c < 0 {
         return -1;
     }
@@ -129,23 +128,6 @@ pub unsafe fn reovim_text_clusters(
             count = count.wrapping_add(1);
         }
         count
-    }
-}
-
-#[inline]
-unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
-    // SAFETY: retain the bounded-length/full-decoding contract on truncated inputs.
-    unsafe {
-        if *p < 128 {
-            return (1, 0);
-        }
-        if let Some((n, code)) = decode_bounded(p, remaining) {
-            return (n, usize::from(code > 0xffff));
-        }
-        // A truncated valid prefix keeps the declared lead length in pinned C.
-        let n = byte_length(p, remaining);
-        let code = reovim_utf_ptr2char(p);
-        (n, usize::from(code > 0xffff))
     }
 }
 
@@ -230,87 +212,33 @@ pub unsafe fn reovim_text_utflen(
     codepoints: *mut usize,
     codeunits: *mut usize,
 ) {
-    // SAFETY: decoding uses the explicit byte length, including embedded NULs.
+    // SAFETY: Caller guarantees `p` is readable for `len` bytes and `codepoints`/`codeunits` are writable.
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(p, len) }
+    };
+    let (cp, cu) = utflen_slice(bytes);
+    // SAFETY: Caller guarantees `codepoints` and `codeunits` are valid writable pointers.
     unsafe {
-        let (mut i, mut count, mut extra) = (0, 0usize, 0usize);
-        if len >= 8 && ptr::read_unaligned(p.cast::<u64>()) & 0x8080_8080_8080_8080 == 0 {
-            while i < len {
-                if *p.add(i) < 128 {
-                    let n = if len - i > 1 && *p.add(i + 1) < 128 {
-                        ascii_run(p.add(i), len - i)
-                    } else {
-                        1
-                    };
-                    i += n;
-                    count += n;
-                } else {
-                    let (n, e) = unit_info(p.add(i), len - i);
-                    i += n;
-                    count += 1;
-                    extra += e;
-                }
-            }
-        } else {
-            // Preserve the compact scalar loop for Unicode-heavy and short inputs.
-            while i < len {
-                let (n, e) = unit_info(p.add(i), len - i);
-                i += n;
-                count += 1;
-                extra += e;
-            }
-        }
-        *codepoints = (*codepoints).wrapping_add(count);
-        *codeunits = (*codeunits).wrapping_add(count + extra);
+        *codepoints = (*codepoints).wrapping_add(cp);
+        *codeunits = (*codeunits).wrapping_add(cu);
     }
 }
 
 /// # Safety
 /// Same readable region contract as reovim_text_utflen; index is a unit index.
 pub unsafe fn reovim_text_utf_index(p: *const u8, len: usize, index: usize, utf16: bool) -> isize {
-    // SAFETY: the host provides each C decoding boundary.
-    unsafe {
-        if index == 0 {
-            return 0;
-        }
-        let (mut i, mut count) = (0usize, 0usize);
-        if len >= 8 && ptr::read_unaligned(p.cast::<u64>()) & 0x8080_8080_8080_8080 == 0 {
-            while i < len {
-                if *p.add(i) < 128 {
-                    let wanted = index - count;
-                    if wanted == 1 {
-                        return (i + 1) as isize;
-                    }
-                    let n = if len - i > 1 && *p.add(i + 1) < 128 {
-                        ascii_run(p.add(i), (len - i).min(wanted))
-                    } else {
-                        1
-                    };
-                    if wanted <= n {
-                        return (i + wanted) as isize;
-                    }
-                    i += n;
-                    count += n;
-                    continue;
-                }
-                let (n, e) = unit_info(p.add(i), len - i);
-                i += n;
-                count += 1 + if utf16 { e } else { 0 };
-                if count >= index {
-                    return i as isize;
-                }
-            }
-        } else {
-            while i < len {
-                let (n, e) = unit_info(p.add(i), len - i);
-                i += n;
-                count += 1 + if utf16 { e } else { 0 };
-                if count >= index {
-                    return i as isize;
-                }
-            }
-        }
-        -1
+    if index == 0 {
+        return 0;
     }
+    // SAFETY: Caller guarantees `p` is readable for `len` bytes.
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(p, len) }
+    };
+    utf_index_slice(bytes, index, utf16).map_or(-1, |offset| offset as isize)
 }
 
 #[repr(C)]
