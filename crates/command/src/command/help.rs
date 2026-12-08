@@ -484,7 +484,8 @@ pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
 }
 /// # Safety
 /// Current option/buffer globals are refreshed after each option callback.
-pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer() {
+pub fn reovim_help_prepare_buffer() {
+    // SAFETY: Main-thread `curbuf` and option APIs are initialized.
     unsafe {
         *super::slot_at::<bool>(buffer(), offsets(), 8) = true;
         retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);

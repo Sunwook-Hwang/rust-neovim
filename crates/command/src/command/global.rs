@@ -16,7 +16,8 @@ const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 
 use super::ex_cmds_retired::{re_multiline, search_regcomp, tv_get_string, vim_regfree};
 use crate::storage::parallel_search::{self, ScanOutcome, parse_simple_pattern};
-unsafe fn global_error(kind: i32) {
+fn global_error(kind: i32) {
+    // SAFETY: Static NUL-terminated error string on the editor main thread.
     unsafe {
         let msg = match kind {
             0 => c"E147: Cannot do :global recursive with a range",

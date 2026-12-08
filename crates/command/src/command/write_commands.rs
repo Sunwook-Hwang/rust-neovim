@@ -83,7 +83,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(name: *const u8) ->
 }
 /// # Safety
 /// Host refers to live writing options and error services.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_disabled() -> bool {
+pub(crate) fn reovim_write_disabled() -> bool {
+    // SAFETY: Main-thread write-option global is initialized.
     unsafe {
         if *super::buffer_commands::write() != 0 {
             return false;

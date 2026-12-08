@@ -586,7 +586,8 @@ pub fn source_getter() -> *const c_void {
     commandline_native::source_getter()
 }
 
-pub(crate) unsafe fn source_getter_fn() -> Getter {
+pub(crate) fn source_getter_fn() -> Getter {
+    // SAFETY: `source_getter()` returns the `Getter` function pointer for sourced scripts.
     unsafe { mem::transmute::<*const c_void, Getter>(source_getter()) }
 }
 
@@ -656,7 +657,8 @@ impl CompiledBody {
     ///
     /// # Safety
     /// Main thread, between `begin` and `end`.
-    pub(crate) unsafe fn run_pre(&mut self) {
+    pub(crate) fn run_pre(&mut self) {
+        // SAFETY: Main-thread command recursion counter is initialized.
         unsafe {
             *commandline_native::recursive() += 1;
             reovim_base::editor_globals::add_ex_nesting_level(1);
@@ -700,7 +702,8 @@ impl CompiledBody {
     }
 
     /// `:try`: errors inside now convert to exceptions.
-    pub(crate) unsafe fn enter_try(&mut self) {
+    pub(crate) fn enter_try(&mut self) {
+        // SAFETY: Main-thread exception `try_level` global is initialized.
         unsafe {
             self.stack.try_level += 1;
             *ex_exc::try_level() = self.initial_try + self.stack.try_level;
@@ -708,7 +711,8 @@ impl CompiledBody {
     }
 
     /// Entering `:finally`: set the pending state aside so the clause runs clean.
-    pub(crate) unsafe fn enter_finally(&mut self) -> PendingTry {
+    pub(crate) fn enter_finally(&mut self) -> PendingTry {
+        // SAFETY: Main-thread exception globals are initialized.
         unsafe {
             PendingTry {
                 errors: mem::replace(&mut *ex_exc::errors(), 0),
@@ -726,7 +730,8 @@ impl CompiledBody {
     ///
     /// # Safety
     /// Main thread, between `begin` and `end`, once per `enter_try`.
-    pub(crate) unsafe fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
+    pub(crate) fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
+        // SAFETY: Main-thread exception globals and `self.stack` are initialized.
         unsafe {
             self.stack.try_level -= 1;
             *ex_exc::try_level() = self.initial_try + self.stack.try_level;
@@ -753,7 +758,8 @@ impl CompiledBody {
     }
 
     /// Epilogue, as at the end of `do_cmdline` for a function body.
-    pub(crate) unsafe fn end(mut self) {
+    pub(crate) fn end(mut self) {
+        // SAFETY: Main-thread exception globals and `self.stack` are initialized.
         unsafe {
             *ex_exc::try_level() = self.initial_try;
             reovim_do_errthrow((&raw mut self.stack).cast(), c"endfunction".as_ptr().cast());

@@ -78,7 +78,7 @@ pub unsafe extern "C" fn reovim_arglist_check_index_default(win: *mut c_void) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
+pub(super) fn reovim_arglist_check_indices(h: &Host) {
     // SAFETY: Tab and window lists remain valid on the editor main thread.
     unsafe {
         let mut tp = *crate::value::window::host::first_tab();
@@ -105,7 +105,7 @@ pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
     }
 }
 
-pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
+pub(super) fn delete_range(first: i32, end: i32, h: &Host) {
     // SAFETY: Caller guarantees `0 <= first <= end <= list.len()`.
     unsafe {
         let list = &mut *current_list(h);
@@ -123,7 +123,8 @@ pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
+pub(super) fn reovim_arglist_dedupe(h: &Host) {
+    // SAFETY: Editor main thread owns the current argument list and window.
     unsafe {
         let mut i = 0;
         while i < (*current_list(h)).entries.len {

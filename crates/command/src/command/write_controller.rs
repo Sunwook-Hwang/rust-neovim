@@ -80,7 +80,8 @@ unsafe fn confirm_dialog(text: *mut u8) -> i32 {
     unsafe { crate::message::reovim_vim_dialog_yesno(0, ptr::null_mut(), text, 2) }
 }
 use native::id;
-unsafe fn confirmed() -> bool {
+fn confirmed() -> bool {
+    // SAFETY: Main-thread confirm/cmdmod globals are initialized.
     unsafe {
         *super::buffer_commands::confirm() != 0
             || *super::buffer_commands::modifier_flags() & id(0) != 0

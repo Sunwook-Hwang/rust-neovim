@@ -32,7 +32,8 @@ pub struct StoredLine {
     pub line: *mut u8,
     pub number: i32,
 }
-unsafe fn source_line() -> *mut i32 {
+fn source_line() -> *mut i32 {
+    // SAFETY: Main-thread execution stack has an active entry.
     unsafe {
         let stack = native::stack();
         (*stack)

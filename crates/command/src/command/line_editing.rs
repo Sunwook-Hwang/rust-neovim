@@ -24,7 +24,8 @@ use super::ex_cmds_retired::{
     get_indent_lnum, mark_adjust_nofold, transchar_nonprint, utf_iscomposing_first, vim_isprintc,
 };
 
-unsafe fn move_folds(first: i32, last: i32, dest: i32) {
+fn move_folds(first: i32, last: i32, dest: i32) {
+    // SAFETY: Main-thread tab/window lists and fold state are initialized.
     unsafe {
         let mut tab = *super::ranges::first_tab();
         while !tab.is_null() {
@@ -54,7 +55,8 @@ unsafe fn move_folds(first: i32, last: i32, dest: i32) {
 
 /// # Safety
 /// Validated ranges and Native undo/line/mark callbacks preserve the buffer lifetime and event ordering.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
+pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
+    // SAFETY: Main-thread buffer/undo/mark/fold globals are initialized.
     unsafe {
         if dest >= first && dest < last {
             crate::message::emsg(
@@ -406,7 +408,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
 
 /// # Safety
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
+pub(crate) fn reovim_do_ascii() {
+    // SAFETY: Main-thread `IObuff` and cursor line pointer are initialized.
     unsafe {
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let data = get_cursor_pos_ptr();

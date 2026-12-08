@@ -90,7 +90,8 @@ pub(super) unsafe fn format_single_string(
 }
 /// # Safety
 /// Depth and maximum-depth globals retain Native command nesting contracts.
-pub unsafe extern "C" fn reovim_do_cmdline_start() -> i32 {
+pub fn reovim_do_cmdline_start() -> i32 {
+    // SAFETY: Main-thread command depth globals are initialized.
     unsafe {
         assert!(*self::depth() >= 0);
         if *self::depth() >= 200 && i64::from(*self::depth()) >= *self::maximum_depth() {
@@ -103,7 +104,8 @@ pub unsafe extern "C" fn reovim_do_cmdline_start() -> i32 {
 }
 /// # Safety
 /// Matching command start has incremented the depth counter.
-pub unsafe extern "C" fn reovim_do_cmdline_end() {
+pub fn reovim_do_cmdline_end() {
+    // SAFETY: Main-thread command depth global is initialized and matched with start.
     unsafe {
         *self::depth() -= 1;
         assert!(*self::depth() >= 0);

@@ -117,7 +117,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
 }
 /// # Safety
 /// Redirection stream/variable services retain Native close and callback ordering.
-pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
+pub fn reovim_cmd_close_redirection() {
+    // SAFETY: Main-thread redirection file global is initialized.
     unsafe {
         if !(*file()).is_null() {
             super::ex_docmd_retired::fclose(*file());

@@ -56,7 +56,8 @@ fn id(i: usize) -> i32 {
 }
 use super::ranges::cur_buffer as buffer;
 use super::ranges::cur_window as window;
-unsafe fn arguments() -> i32 {
+fn arguments() -> i32 {
+    // SAFETY: Main-thread `curwin` and its arglist are initialized.
     unsafe {
         super::read_at(
             super::read_at(window(), self::offsets(), 0),
@@ -67,7 +68,8 @@ unsafe fn arguments() -> i32 {
 }
 /// # Safety
 /// Current argument-list and confirmation state remain live across dialogs.
-pub unsafe extern "C-unwind" fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
+pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
+    // SAFETY: Main-thread `curwin` and arglist state are initialized.
     unsafe {
         let n = arguments() - super::read_at::<i32>(window(), self::offsets(), 2) - 1;
         if !force

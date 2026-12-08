@@ -222,7 +222,7 @@ use super::ranges::cur_window as window;
 use cursor as position;
 /// # Safety
 /// Native print services borrow the current line only for the duration of each callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(line: i32, number: bool, list: bool) {
+pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
     // SAFETY: Current window and memline pointers are valid for the synchronous print callbacks.
     unsafe {
         let mut text = [0u8; 30];
@@ -243,7 +243,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(line: i32, number:
 }
 /// # Safety
 /// Message globals are refreshed across Native callbacks and filtering retains early-return behavior.
-pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
+pub(crate) fn reovim_print_line(
     line: i32,
     number: bool,
     list: bool,
@@ -434,7 +434,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg) {
 }
 /// # Safety
 /// Undo/append callbacks preserve borrowed source line lifetimes and refresh current cursor.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_copy(
+pub(crate) fn reovim_ex_copy(
     mut first: i32,
     mut last: i32,
     destination: i32,
@@ -700,7 +700,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg) {
         reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }
-unsafe fn separator() {
+fn separator() {
+    // SAFETY: Main-thread message output is initialized.
     unsafe {
         crate::message::msg_putchar(i32::from(b'\n'));
         let mut j = 1;

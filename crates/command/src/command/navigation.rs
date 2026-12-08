@@ -147,7 +147,8 @@ unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_navigation_ids[i]
 }
-unsafe fn window_number(mut n: i32) -> *mut c_void {
+fn window_number(mut n: i32) -> *mut c_void {
+    // SAFETY: Main-thread window list is initialized.
     unsafe {
         let mut p = *super::ranges::first_window();
         loop {
@@ -177,10 +178,12 @@ unsafe fn selected(e: *mut Exarg) -> *mut c_void {
         *self::last_window()
     }
 }
-unsafe fn last_tab() -> i32 {
+fn last_tab() -> i32 {
+    // SAFETY: Null tab pointer counts all tabpages on the editor main thread.
     unsafe { reovim_cmd_current_tab(ptr::null()) }
 }
-unsafe fn current_tab() -> i32 {
+fn current_tab() -> i32 {
+    // SAFETY: Main-thread `curtab` global is initialized.
     unsafe { reovim_cmd_current_tab(*super::ranges::tab()) }
 }
 /// # Safety
@@ -276,7 +279,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
 }
 /// # Safety
 /// Preview state and Native service callback remain live.
-pub unsafe extern "C-unwind" fn reovim_ex_prepare_preview() {
+pub fn reovim_ex_prepare_preview() {
+    // SAFETY: Main-thread preview height global is initialized.
     unsafe {
         reovim_base::editor_globals::set_g_do_tagpreview(*self::preview_height() as i32);
         super::ex_docmd_retired::prepare_tagpreview(true);

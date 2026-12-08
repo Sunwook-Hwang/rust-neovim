@@ -211,7 +211,8 @@ pub unsafe extern "C" fn reovim_update_topline_cursor() {
 }
 /// # Safety
 /// Exiting state and Native Vim variable string callback follow original contracts.
-pub unsafe extern "C" fn reovim_not_exiting(saved: bool) {
+pub fn reovim_not_exiting(saved: bool) {
+    // SAFETY: Main-thread exiting flag and v:dying variable are initialized.
     unsafe {
         *self::exiting() = saved;
         crate::value::expression::evaluator::direct::set_vim_var_string(id(5), ptr::null(), -1);

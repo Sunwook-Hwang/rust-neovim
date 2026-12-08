@@ -287,7 +287,8 @@ pub unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
 }
 /// # Safety
 /// Transferred string is allocated; unchanged additional_data is retained without freeing.
-pub(crate) unsafe extern "C" fn reovim_sub_set(sub: Replacement) {
+pub(crate) fn reovim_sub_set(sub: Replacement) {
+    // SAFETY: Main-thread replacement global is initialized; transferred pointers are heap-allocated.
     unsafe {
         reovim_xfree((*native::replacement()).sub.cast());
         if sub.additional_data != (*native::replacement()).additional_data {
@@ -348,7 +349,7 @@ fn is_valid_sub_delimiter(c: i32) -> bool {
 
 /// # Safety
 /// Delimiter follows Native ctype input requirements (unsigned byte or EOF).
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(c: i32) -> i32 {
+pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
     if !is_valid_sub_delimiter(c) {
         // SAFETY: `emsg` takes a static NUL-terminated error string.
         unsafe {
@@ -459,7 +460,8 @@ pub(crate) unsafe extern "C" fn reovim_filter_append_redir(
 pub(crate) use reovim_filter_append_redir as append_redir;
 /// # Safety
 /// Previous command global and error service retain Native contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_filter_has_previous() -> i32 {
+pub(crate) fn reovim_filter_has_previous() -> i32 {
+    // SAFETY: Main-thread previous-filter global is initialized.
     unsafe {
         if (*native::previous()).is_null() {
             crate::message::emsg(c"E34: No previous command".as_ptr().cast());

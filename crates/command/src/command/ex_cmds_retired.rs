@@ -745,7 +745,7 @@ pub(crate) mod file_edit_native {
 /// Called from Neovim C command dispatch on the editor thread.
 #[unsafe(export_name = "do_ascii")]
 pub unsafe extern "C-unwind" fn retired_do_ascii(_eap: *mut Exarg) {
-    unsafe { reovim_do_ascii() }
+    reovim_do_ascii();
 }
 
 /// # Safety

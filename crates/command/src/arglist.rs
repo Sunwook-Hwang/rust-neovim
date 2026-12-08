@@ -97,7 +97,7 @@ impl ArgList {
 struct Host {
     global: *mut ArgList,
     interrupted: *const bool,
-    lock_error: unsafe extern "C" fn(),
+    lock_error: fn(),
     adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
     win_index_invalid: usize,
     no_match: unsafe extern "C" fn(*const u8),
@@ -113,7 +113,7 @@ unsafe fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
     }
 }
 
-unsafe fn current_list(h: &Host) -> *mut ArgList {
+fn current_list(h: &Host) -> *mut ArgList {
     // SAFETY: Editor main thread has a valid `curwin`.
     unsafe { list_of(*crate::value::window::host::current_win(), h) }
 }
@@ -123,16 +123,15 @@ unsafe fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
     unsafe { (*list).entries.data.cast::<Entry>().add(index as usize) }
 }
 
-unsafe extern "C" fn reovim_arglist_check_locked(h: &Host) -> i32 {
+fn reovim_arglist_check_locked(h: &Host) -> i32 {
     if arglist_locked() {
-        // SAFETY: `h.lock_error` is a valid error callback on the editor main thread.
-        unsafe { (h.lock_error)() };
+        (h.lock_error)();
         return 0;
     }
     1
 }
 
-unsafe extern "C" fn reovim_arglist_new(h: &Host) {
+fn reovim_arglist_new(h: &Host) {
     // SAFETY: Main-thread window and allocator are initialized.
     unsafe {
         let win = *crate::value::window::host::current_win();
@@ -234,7 +233,8 @@ pub mod retired {
         unsafe { crate::paths::native::adjust_slashes(p) }
     }
 
-    unsafe extern "C" fn lock_error() {
+    fn lock_error() {
+        // SAFETY: Static NUL-terminated error string on the editor main thread.
         unsafe {
             crate::message::emsg(
                 c"E1156: Cannot change the argument list recursively"
@@ -257,7 +257,7 @@ pub mod retired {
         }
     }
 
-    pub(super) unsafe extern "C" fn command_error(which: i32) {
+    pub(super) fn command_error(which: i32) {
         const ERRORS: [&core::ffi::CStr; 6] = [
             c"E163: There is only one file to edit",
             c"E164: Cannot go before first file",
@@ -267,22 +267,24 @@ pub mod retired {
             c"E16: Invalid range",
         ];
         let msg = ERRORS.get(which as usize).copied().unwrap_or(ERRORS[4]);
+        // SAFETY: Static NUL-terminated error string on the editor main thread.
         unsafe { crate::message::emsg(msg.as_ptr().cast()) };
     }
 
-    unsafe extern "C" fn all_error(command_window: bool) {
+    fn all_error(command_window: bool) {
         let msg = if command_window {
             c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
         } else {
             c"E1159: Cannot split a window when closing the buffer"
         };
+        // SAFETY: Static NUL-terminated error string on the editor main thread.
         unsafe { crate::message::emsg(msg.as_ptr().cast()) };
     }
 
     static STATE_HOST: OnceLock<Host> = OnceLock::new();
     static ALL_HOST: OnceLock<all::AllCfg> = OnceLock::new();
 
-    pub(super) unsafe fn state_host() -> &'static Host {
+    pub(super) fn state_host() -> &'static Host {
         STATE_HOST.get_or_init(|| Host {
             global: crate::startup::globals_retired::global_alist
                 .get()
@@ -303,7 +305,7 @@ pub mod retired {
         })
     }
 
-    unsafe fn all_host() -> &'static all::AllCfg {
+    fn all_host() -> &'static all::AllCfg {
         ALL_HOST.get_or_init(|| all::AllCfg {
             drop_command: CMD_DROP,
             command_error: all_error,
@@ -440,9 +442,8 @@ pub mod retired {
     pub use index::reovim_arglist_check_index_default as check_arg_idx;
     pub use index::reovim_arglist_editing_index_default as editing_arg_idx;
     #[unsafe(export_name = "ex_argdedupe")]
-    pub unsafe extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
-        // SAFETY: Main-thread Ex command execution.
-        unsafe { index::reovim_arglist_dedupe(state_host()) }
+    pub extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
+        index::reovim_arglist_dedupe(state_host());
     }
     pub use commands::reovim_arglist_argfile as do_argfile;
     #[unsafe(export_name = "ex_previous")]
@@ -521,7 +522,7 @@ pub mod retired {
         }
     }
     #[cfg(windows)]
-    pub unsafe extern "C" fn alist_slash_adjust() {
-        unsafe { platform::reovim_arglist_adjust_slashes(state_host()) }
+    pub extern "C" fn alist_slash_adjust() {
+        platform::reovim_arglist_adjust_slashes(state_host());
     }
 }

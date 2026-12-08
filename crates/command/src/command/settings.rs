@@ -81,7 +81,7 @@ pub(crate) fn parse_setfiletype_fallback(arg: &[u8]) -> (bool, usize) {
     }
 }
 
-unsafe fn did_filetype() -> *mut bool {
+fn did_filetype() -> *mut bool {
     // SAFETY: Current buffer is live and `DID_FILETYPE_OFFSET` matches `buf_T.b_did_filetype`.
     unsafe {
         (*super::ranges::buffer())
@@ -90,7 +90,7 @@ unsafe fn did_filetype() -> *mut bool {
             .cast()
     }
 }
-unsafe fn source(i: usize) {
+fn source(i: usize) {
     // SAFETY: Caller passes a valid index into the static filetype runtime script table.
     unsafe {
         super::ex_docmd_retired::source_runtime_vim_lua(*sn::files().add(i), sn::RUNTIME_FLAGS);

@@ -118,7 +118,7 @@ pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h
     }
 }
 
-pub unsafe extern "C" fn reovim_arglist_all_default() -> *mut u8 {
+pub fn reovim_arglist_all_default() -> *mut u8 {
     // SAFETY: Main-thread current argument list entries have NUL-terminated names when non-null.
     unsafe {
         let h = retired::state_host();

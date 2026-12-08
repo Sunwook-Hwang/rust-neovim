@@ -64,7 +64,8 @@ fn is_previous_dir_arg(arg: &[u8]) -> bool {
 fn should_expand_home(arg: &[u8], home_nonempty: bool) -> bool {
     arg.is_empty() && home_nonempty
 }
-unsafe fn slot(tab: bool, index: usize) -> *mut *mut u8 {
+fn slot(tab: bool, index: usize) -> *mut *mut u8 {
+    // SAFETY: Main-thread `curtab`/`curwin` globals are initialized.
     unsafe {
         let p = if tab {
             *super::ranges::tab()
@@ -77,7 +78,8 @@ unsafe fn slot(tab: bool, index: usize) -> *mut *mut u8 {
 use native::id;
 /// # Safety
 /// Returned directory is borrowed from current scope storage until the next callback.
-pub unsafe extern "C" fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {
+pub fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {
+    // SAFETY: Main-thread directory slots are initialized.
     unsafe {
         match scope {
             1 => *slot(true, 1),
@@ -129,7 +131,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
 }
 /// # Safety
 /// Scope directory allocations and callback mutation follow Native post-chdir contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
+pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
     // SAFETY: Directory scope slots, `cpoptions`, and OS dirname buffers are valid for the duration of post-chdir.
     unsafe {
         reovim_xfree((*slot(false, 2)).cast());

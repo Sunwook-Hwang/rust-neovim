@@ -119,7 +119,8 @@ use super::ex_cmds_retired::{
     getvcol, gotocmdline, hasAnyFolding, mark_adjust, prompt_for_input, re_multiline,
     scrolldown_clamp, scrollup_clamp, search_regcomp, set_option_direct, vim_regfree,
 };
-unsafe fn disable_preview() {
+fn disable_preview() {
+    // SAFETY: Main-thread option API is initialized.
     unsafe {
         set_option_direct(
             OPT_INCCOMMAND,

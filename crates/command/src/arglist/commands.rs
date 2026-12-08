@@ -19,7 +19,8 @@ const CMD_ARGLOCAL: i32 = 14;
 const CMD_SNEXT: i32 = 414;
 const MEMLINE_FLAGS: usize = 40;
 
-unsafe fn index(_h: &Host) -> *mut i32 {
+fn index(_h: &Host) -> *mut i32 {
+    // SAFETY: Editor main thread has a valid `curwin`.
     unsafe {
         reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
@@ -27,7 +28,8 @@ unsafe fn index(_h: &Host) -> *mut i32 {
         .field(reovim_state::typed_refs::win::ARG_INDEX)
     }
 }
-unsafe fn count(h: &Host) -> i32 {
+fn count(h: &Host) -> i32 {
+    // SAFETY: Editor main thread has a valid current argument list.
     unsafe { (*current_list(h)).entries.len }
 }
 

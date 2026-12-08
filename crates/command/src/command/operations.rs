@@ -152,7 +152,8 @@ fn format_i64(mut value: i64, buf: &mut [u8; 24]) -> &[u8] {
 unsafe fn state<T: Copy>(p: *mut c_void, i: usize) -> T {
     unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
 }
-pub(super) unsafe fn cursor() -> *mut Position {
+pub(super) fn cursor() -> *mut Position {
+    // SAFETY: Main-thread `curwin` and cursor offset are initialized.
     unsafe {
         (*super::ranges::window())
             .cast::<u8>()

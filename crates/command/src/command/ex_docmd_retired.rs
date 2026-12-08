@@ -468,7 +468,7 @@ pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_valid_idx 
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_size as qf_get_size;
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_qf_get_valid_size as qf_get_valid_size;
 #[inline]
-pub(super) unsafe extern "C" fn get_highest_fnum() -> i32 {
+pub(super) fn get_highest_fnum() -> i32 {
     crate::storage::buffer_retired::get_highest_fnum()
 }
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
@@ -496,7 +496,8 @@ pub(crate) use crate::value::window::retired::win_setheight_win;
 pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
 #[inline]
-unsafe fn get_vim_var_list(index: i32) -> *mut List {
+fn get_vim_var_list(index: i32) -> *mut List {
+    // SAFETY: Main-thread v: variable index is valid.
     unsafe { (crate::value::expression::evaluator::vars::get_vim_var_list(index)).cast() }
 }
 pub(super) use crate::arglist::retired::arg_all;
@@ -892,7 +893,8 @@ pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_do_
 // Static callbacks used by the 23 host tables
 // ---------------------------------------------------------------------------
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_lookup_fatal() {
+pub(crate) fn reovim_ex_lookup_fatal() {
+    // SAFETY: Fatal internal error message on editor main thread.
     unsafe {
         iemsg(reovim_text_gettext(s(
             c"E943: Command table needs to be updated, run 'make'",
@@ -946,7 +948,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
+pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
+    // SAFETY: Stack buffer `text` has `DIALOG_MSG_SIZE` bytes for formatting on the editor thread.
     unsafe {
         let mut text = [0u8; DIALOG_MSG_SIZE];
         let fmt = if n == 1 {
@@ -969,25 +972,28 @@ pub(super) unsafe extern "C-unwind" fn reovim_lifecycle_confirm_more(n: i32) -> 
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_filename_oldfiles() -> *mut List {
-    unsafe { get_vim_var_list(VV_OLDFILES) }
+pub(super) fn reovim_filename_oldfiles() -> *mut List {
+    get_vim_var_list(VV_OLDFILES)
 }
 
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as reovim_filename_stack;
 
 #[inline(always)]
-unsafe fn sourcing_entry() -> *mut u8 {
+fn sourcing_entry() -> *mut u8 {
+    // SAFETY: Main-thread exestack has at least one active sourcing entry when queried.
     unsafe {
         let len = (*exestack.get()).len as usize;
         (*exestack.get()).data.cast::<u8>().add((len - 1) * 32)
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_filename_source_name() -> *const u8 {
+pub(crate) fn reovim_filename_source_name() -> *const u8 {
+    // SAFETY: `sourcing_entry()` points to a valid 32-byte `estack_T` record.
     unsafe { *(sourcing_entry().add(8).cast::<*const u8>()) }
 }
 
-pub(super) unsafe extern "C" fn reovim_filename_source_line() -> i32 {
+pub(super) fn reovim_filename_source_line() -> i32 {
+    // SAFETY: `sourcing_entry()` points to a valid `estack_T` record starting with `i32` line.
     unsafe { *(sourcing_entry().cast::<i32>()) }
 }
 
@@ -1006,7 +1012,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_filename_expand_one(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_normal_command_stack_check(_expected: i32) {}
+pub(super) fn reovim_normal_command_stack_check(_expected: i32) {}
 
 pub(super) unsafe extern "C-unwind" fn reovim_normal_command_multiline(
     text: *const u8,
@@ -1017,14 +1023,16 @@ pub(super) unsafe extern "C-unwind" fn reovim_normal_command_multiline(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_ui_command_console() {
+pub(super) fn reovim_ui_command_console() {
     #[cfg(windows)]
+    // SAFETY: Windows console swap on the editor main thread.
     unsafe {
         os_swap_to_hidden_console();
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_ui_command_log(channel: u64) {
+pub(super) fn reovim_ui_command_log(channel: u64) {
+    // SAFETY: Static C string log target on the editor main thread.
     unsafe {
         crate::logging::log_fmt_raw(
             1, // INFO_LOG_LEVEL
@@ -1161,15 +1169,18 @@ pub(crate) unsafe extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void
     unsafe { *(buffer.cast::<u8>().add(10584)) != 0 }
 }
 
-pub(crate) unsafe extern "C" fn reovim_dispatch_locked_message() -> *const u8 {
+pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
+    // SAFETY: Static translated error string on the editor main thread.
     unsafe { reovim_text_gettext(get_text_locked_msg()) }
 }
 
 pub(super) unsafe extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
+    // SAFETY: Caller passes a valid `buf_T*`.
     unsafe { *(buf.cast::<u8>().add(224).cast::<i64>()) }
 }
 
-pub(super) unsafe extern "C" fn reovim_editing_cmdline_ui() -> bool {
+pub(super) fn reovim_editing_cmdline_ui() -> bool {
+    // SAFETY: Main-thread UI capability query.
     unsafe { ui_has(0) } // kUICmdline == 0
 }
 
@@ -1231,15 +1242,17 @@ pub(super) unsafe extern "C-unwind" fn reovim_command_restart_canonical(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_command_restart_executable() -> *const u8 {
+pub(super) fn reovim_command_restart_executable() -> *const u8 {
+    // SAFETY: Main-thread v:progpath query.
     unsafe { get_vim_var_str(VV_PROGPATH) }
 }
 
-pub(super) unsafe extern "C" fn reovim_command_restart_argv() -> *const List {
-    unsafe { get_vim_var_list(VV_ARGV) }
+pub(super) fn reovim_command_restart_argv() -> *const List {
+    get_vim_var_list(VV_ARGV)
 }
 
-pub(super) unsafe extern "C" fn reovim_command_restart_environment() -> *mut c_void {
+pub(super) fn reovim_command_restart_environment() -> *mut c_void {
+    // SAFETY: Main-thread environment creation with null optional args.
     unsafe { create_environment(ptr::null_mut(), false, false, false, ptr::null()) }
 }
 
@@ -1278,19 +1291,22 @@ pub(super) unsafe extern "C-unwind" fn reovim_command_restart_job(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_command_execution_ask() -> i32 {
+pub(super) fn reovim_command_execution_ask() -> i32 {
+    // SAFETY: Static translated prompt on the editor main thread.
     unsafe { ask_yesno(reovim_text_gettext(s(c"Backwards range given, OK to swap"))) }
 }
 
-pub(super) unsafe extern "C" fn reovim_commandline_source_name() -> *mut u8 {
+pub(super) fn reovim_commandline_source_name() -> *mut u8 {
+    // SAFETY: `sourcing_entry()` points to a valid `estack_T` record.
     unsafe { *(sourcing_entry().add(8).cast::<*mut u8>()) }
 }
 
-pub(super) unsafe extern "C" fn reovim_commandline_source_line() -> *mut i32 {
-    unsafe { sourcing_entry().cast::<i32>() }
+pub(super) fn reovim_commandline_source_line() -> *mut i32 {
+    sourcing_entry().cast::<i32>()
 }
 
-pub(super) unsafe extern "C" fn reovim_commandline_has_ui() -> bool {
+pub(super) fn reovim_commandline_has_ui() -> bool {
+    // SAFETY: Main-thread UI capability query.
     unsafe { ui_has(0) } // kUICmdline == 0
 }
 
@@ -1610,7 +1626,8 @@ pub(crate) mod directory_native {
             f(dir)
         }
     }
-    pub(crate) unsafe fn shorten(force: i32) {
+    pub(crate) fn shorten(force: i32) {
+        // SAFETY: Main-thread filename shortening via `shorten_fnames`.
         unsafe {
             let f: unsafe extern "C-unwind" fn(i32) =
                 core::mem::transmute(shorten_fnames as *const ());
@@ -1712,7 +1729,8 @@ pub mod filename_native {
     pub(crate) fn complete_getters() -> *const Option<CompleteGetter> {
         reovim_filename_getters.0.as_ptr()
     }
-    pub(crate) unsafe fn grep_internal(cmdidx: i32) -> i32 {
+    pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
+        // SAFETY: Main-thread quickfix grep command dispatch.
         unsafe {
             let f: unsafe extern "C" fn(i32) -> i32 =
                 core::mem::transmute(super::grep_internal as *const ());
@@ -2101,14 +2119,16 @@ pub(crate) mod editing_native {
     pub(crate) fn ex_getter() -> Option<Getter> {
         Some(getexline)
     }
-    pub(crate) unsafe fn can_set_buffer(forceit: i32) -> bool {
+    pub(crate) fn can_set_buffer(forceit: i32) -> bool {
+        // SAFETY: Main-thread buffer switchability check.
         unsafe {
             let f: unsafe extern "C-unwind" fn(i32) -> bool =
                 core::mem::transmute(check_can_set_curbuf_forceit as *const ());
             f(forceit)
         }
     }
-    pub(crate) unsafe fn leave_cmdline() {
+    pub(crate) fn leave_cmdline() {
+        // SAFETY: Main-thread UI cmdline block leave notification.
         unsafe {
             let f: unsafe extern "C-unwind" fn() =
                 core::mem::transmute(ui_ext_cmdline_block_leave as *const ());
@@ -2440,15 +2460,10 @@ pub unsafe extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
 // ---------------------------------------------------------------------------
 
 macro_rules! ex_cmd {
-    ($name:ident, $target:path, $host:ident : $hty:ty) => {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(eap: *mut Exarg) {
-            unsafe { $target(eap.cast(), &raw const $host) }
-        }
-    };
     ($name:ident, $target:path) => {
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name(eap: *mut Exarg) {
+            // SAFETY: Ex command table dispatch passes a live `Exarg*` on the editor main thread.
             unsafe { $target(eap) }
         }
     };

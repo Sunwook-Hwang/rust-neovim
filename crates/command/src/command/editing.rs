@@ -201,7 +201,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
 }
 /// # Safety
 /// Ex-mode command callbacks may replace buffers/windows; each cursor/tick query reads current Native state.
-pub unsafe extern "C-unwind" fn reovim_do_exmode() {
+pub fn reovim_do_exmode() {
+    // SAFETY: Main-thread Ex mode state globals are initialized.
     unsafe {
         reovim_base::editor_globals::set_exmode_active(true);
         *normal_native::state() = id(7);

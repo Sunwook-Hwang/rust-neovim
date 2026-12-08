@@ -30,8 +30,8 @@ pub(crate) fn buffer() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) unsafe fn cur_buffer() -> *mut c_void {
-    // SAFETY: Caller is on the editor main thread with initialized `curbuf`.
+pub(crate) fn cur_buffer() -> *mut c_void {
+    // SAFETY: Editor main thread has initialized `curbuf`.
     unsafe { *buffer() }
 }
 #[inline(always)]
@@ -41,8 +41,8 @@ pub(crate) fn window() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) unsafe fn cur_window() -> *mut c_void {
-    // SAFETY: Caller is on the editor main thread with initialized `curwin`.
+pub(crate) fn cur_window() -> *mut c_void {
+    // SAFETY: Editor main thread has initialized `curwin`.
     unsafe { *window() }
 }
 #[inline(always)]
@@ -82,10 +82,12 @@ const NONE: i32 = 11;
 pub(super) unsafe fn read<T: Copy>(p: *mut c_void, i: usize) -> T {
     unsafe { *p.cast::<u8>().add(*self::offsets().add(i)).cast::<T>() }
 }
-pub(super) unsafe fn lines() -> i32 {
+pub(super) fn lines() -> i32 {
+    // SAFETY: Main-thread `curbuf` has a valid line count field.
     unsafe { read(*self::buffer(), 4) }
 }
-unsafe fn arguments() -> i32 {
+fn arguments() -> i32 {
+    // SAFETY: Main-thread `curwin` has a valid arglist pointer and length.
     unsafe { read(read(*self::window(), 8), 9) }
 }
 unsafe fn loaded(p: *mut c_void) -> bool {
@@ -128,7 +130,8 @@ pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
 }
 /// # Safety
 /// Buffer chain is nonempty and Native loaded/unloaded links remain valid.
-pub unsafe extern "C" fn reovim_cmd_buffer_count(domain: i32, line: i32, offset: i32) -> i32 {
+pub fn reovim_cmd_buffer_count(domain: i32, line: i32, offset: i32) -> i32 {
+    // SAFETY: Main-thread buffer list is initialized.
     unsafe {
         let mut count = offset;
         let mut b = *self::first_buffer();

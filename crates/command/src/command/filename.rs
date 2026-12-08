@@ -870,7 +870,8 @@ unsafe fn list_len(list: *const List) -> i32 {
 }
 /// # Safety
 /// Callback selection borrows current buffer/global option storage.
-pub unsafe extern "C" fn reovim_find_callback() -> *mut Callback {
+pub fn reovim_find_callback() -> *mut Callback {
+    // SAFETY: Main-thread `curbuf` findfunc option slots are initialized.
     unsafe {
         if **super::slot_at::<*mut u8>(buf(), native::offsets(), 6) != 0 {
             super::slot_at::<Callback>(buf(), native::offsets(), 7)

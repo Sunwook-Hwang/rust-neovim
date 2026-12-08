@@ -52,7 +52,8 @@ unsafe fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*m
     }
 }
 
-pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
+pub(crate) fn reovim_arglist_adjust_slashes(h: &Host) {
+    // SAFETY: Main-thread tab/window lists and arglist entries are valid.
     unsafe {
         let Some(adjust) = h.adjust_slashes else {
             return;

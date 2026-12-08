@@ -182,7 +182,8 @@ unsafe fn reference(b: *mut c_void) -> BufferReference {
 unsafe fn next(b: *mut c_void) -> *mut c_void {
     unsafe { super::ranges::read(b, 0) }
 }
-unsafe fn confirmed() -> bool {
+fn confirmed() -> bool {
+    // SAFETY: Main-thread confirm/cmdmod globals are initialized.
     unsafe { *confirm() != 0 || *modifier_flags() & id(0) != 0 }
 }
 /// # Safety
@@ -426,7 +427,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, forc
 }
 /// # Safety
 /// The current buffer remains live during name lookup and diagnostic callback.
-pub unsafe extern "C-unwind" fn reovim_cmd_check_filename() -> i32 {
+pub fn reovim_cmd_check_filename() -> i32 {
+    // SAFETY: Main-thread `curbuf` is initialized.
     unsafe {
         if super::read_at::<*mut u8>(current(), offsets(), 1).is_null() {
             buffer_message(1, ptr::null());
@@ -453,7 +455,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_checktime(e: *mut Exarg) {
         reovim_base::editor_globals::set_no_check_timestamps(saved);
     }
 }
-unsafe fn argument_count() -> i32 {
+fn argument_count() -> i32 {
+    // SAFETY: Main-thread `curwin` and its arglist are initialized.
     unsafe { super::read_at(super::read_at(window(), offsets(), 16), offsets(), 17) }
 }
 unsafe fn tab_first(t: *mut c_void) -> *mut c_void {
@@ -467,7 +470,8 @@ unsafe fn tab_first(t: *mut c_void) -> *mut c_void {
 }
 /// # Safety
 /// Snapshot buffer numbers survive callback deletion; refs guard later dereferences.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
+pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
+    // SAFETY: Main-thread buffer list is initialized.
     unsafe {
         let mut count = 0;
         let mut b = *super::ranges::first_buffer();
