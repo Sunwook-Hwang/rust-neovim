@@ -3423,16 +3423,6 @@ fn slice_eq_ascii_upper(raw: &[u8], upper: &[u8]) -> bool {
             .all(|(&a, &b)| a.to_ascii_uppercase() == b)
 }
 
-/// Copy `source` into `buf` as ASCII-uppercase with a trailing NUL terminator,
-/// returning the uppercase byte slice (without the trailing NUL).
-fn uppercase_into<'a>(buf: &'a mut Vec<u8>, source: &[u8]) -> &'a [u8] {
-    buf.clear();
-    buf.reserve(source.len() + 1);
-    buf.extend(source.iter().map(u8::to_ascii_uppercase));
-    buf.push(0);
-    &buf[..source.len()]
-}
-
 unsafe fn find_cluster_id_slice(block: *mut SynBlock, name: &[u8]) -> i32 {
     // SAFETY: `block` is a live `SynBlock` whose `clusters` GArray holds `SynCluster` entries.
     unsafe {
@@ -5584,6 +5574,93 @@ fn match_syn_option(arg: &[u8], is_keyword: bool) -> Option<SynOptionMatch> {
     None
 }
 
+/// Finds the last region-start pattern (`kind == 2`) in `patterns` matching `group_id`
+/// for `:syntax sync ... grouphere`/`groupthere`.
+pub(crate) fn find_sync_region_pattern_idx(patterns: &[SynPattern], group_id: i32) -> Option<i32> {
+    patterns
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, pat)| i32::from(pat.syn.id) == group_id && pat.kind == 2)
+        .map(|(idx, _)| idx as i32)
+}
+
+/// Parses a `matchgroup=<name>` value token, returning `(byte_len, is_none)`.
+pub(crate) fn parse_matchgroup_token(input: &[u8]) -> (usize, bool) {
+    let len = skiptowhite_offset(input);
+    (len, &input[..len] == b"NONE")
+}
+
+/// Typed command argument for `:syntax sync`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SynSyncArg {
+    CComment,
+    MinLines(i32),
+    MaxLines(i32),
+    LineBreaks(i32),
+    FromStart,
+    LineCont,
+    Match,
+    Region,
+    Clear,
+}
+
+/// Parses leading ASCII decimal digits matching `getdigits_int(..., strict=false, default=0)`.
+/// Returns `None` if `bytes` does not start with an ASCII digit, and `Some(0)` on `i32` overflow.
+pub(crate) fn parse_syn_sync_digits(bytes: &[u8]) -> Option<i32> {
+    let first = *bytes.first()?;
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let mut acc = 0i32;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        let digit = i32::from(b - b'0');
+        match acc.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+            Some(next) => acc = next,
+            None => return Some(0),
+        }
+    }
+    Some(acc)
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(input: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    if input.len() >= prefix.len() && input[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&input[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// Zero-alloc Safe parser for a single `:syntax sync` keyword or `key=value` token.
+pub(crate) fn parse_syn_sync_arg(token: &[u8]) -> Option<SynSyncArg> {
+    if token.eq_ignore_ascii_case(b"CCOMMENT") {
+        Some(SynSyncArg::CComment)
+    } else if token.eq_ignore_ascii_case(b"FROMSTART") {
+        Some(SynSyncArg::FromStart)
+    } else if token.eq_ignore_ascii_case(b"LINECONT") {
+        Some(SynSyncArg::LineCont)
+    } else if token.eq_ignore_ascii_case(b"MATCH") {
+        Some(SynSyncArg::Match)
+    } else if token.eq_ignore_ascii_case(b"REGION") {
+        Some(SynSyncArg::Region)
+    } else if token.eq_ignore_ascii_case(b"CLEAR") {
+        Some(SynSyncArg::Clear)
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(token, b"LINES=")
+        .or_else(|| strip_ascii_prefix_ignore_case(token, b"MINLINES="))
+    {
+        Some(SynSyncArg::MinLines(parse_syn_sync_digits(rest)?))
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(token, b"MAXLINES=") {
+        Some(SynSyncArg::MaxLines(parse_syn_sync_digits(rest)?))
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(token, b"LINEBREAKS=") {
+        Some(SynSyncArg::LineBreaks(parse_syn_sync_digits(rest)?))
+    } else {
+        None
+    }
+}
+
 unsafe fn get_syn_options(
     mut arg: *mut u8,
     opt: *mut SynOptions,
@@ -5639,40 +5716,28 @@ unsafe fn get_syn_options(
                             return ptr::null_mut();
                         }
                         let start = arg;
-                        arg = arg.add(skiptowhite_offset(
-                            core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
-                        ));
-                        if start == arg {
+                        let name_len =
+                            skiptowhite_offset(core::ffi::CStr::from_ptr(arg.cast()).to_bytes());
+                        if name_len == 0 {
                             return ptr::null_mut();
                         }
-                        let name = syn_hf::strndup(start, arg.offset_from(start) as usize);
-                        if std::ffi::CStr::from_ptr(name.cast()).to_bytes() == b"NONE" {
+                        arg = arg.add(name_len);
+                        let name_bytes = core::slice::from_raw_parts(start, name_len);
+                        if name_bytes == b"NONE" {
                             *(*opt).sync_idx = NONE_IDX;
                         } else {
-                            let id = reovim_syntax_group_id(
-                                name,
-                                std::ffi::CStr::from_ptr(name.cast()).count_bytes(),
-                            );
-                            let mut found = false;
-                            for i in (0..(*window_block()).patterns.len).rev() {
-                                let pat = (*window_block())
-                                    .patterns
-                                    .data
-                                    .cast::<SynPattern>()
-                                    .add(i as usize);
-                                if i32::from((*pat).syn.id) == id && (*pat).kind == 2 {
-                                    *(*opt).sync_idx = i;
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if !found {
-                                syn_hf::error(11, name);
-                                reovim_base::array_host::free(name.cast());
+                            let id = reovim_syntax_group_id(start, name_len);
+                            let patterns = ga_slice::<SynPattern>(&(*window_block()).patterns);
+                            if let Some(idx) = find_sync_region_pattern_idx(patterns, id) {
+                                *(*opt).sync_idx = idx;
+                            } else {
+                                let mut err_name = Vec::with_capacity(name_len + 1);
+                                err_name.extend_from_slice(name_bytes);
+                                err_name.push(0);
+                                syn_hf::error(11, err_name.as_ptr());
                                 return ptr::null_mut();
                             }
                         }
-                        reovim_base::array_host::free(name.cast());
                         arg = skipwhite(arg);
                     } else if flags == HL_FOLD && syn_hf::fold_syntax(*syn_hf::curwin()) {
                         syn_hf::fold_update(*syn_hf::curwin());
@@ -5992,22 +6057,16 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
                 lists[list_idx].push((group, pattern));
                 count += 1;
             } else {
-                let p = rest.add(skiptowhite_offset(
-                    core::ffi::CStr::from_ptr(rest.cast()).to_bytes(),
-                ));
-                group = if (p.offset_from(rest) == 4
-                    && core::slice::from_raw_parts(rest, 4) == b"NONE")
-                    || command_skipped(args)
-                {
+                let (name_len, is_none) =
+                    parse_matchgroup_token(core::ffi::CStr::from_ptr(rest.cast()).to_bytes());
+                let p = rest.add(name_len);
+                let skipped = command_skipped(args);
+                group = if is_none || skipped {
                     0
                 } else {
-                    reovim_syntax_check_group(rest, p.offset_from(rest) as usize)
+                    reovim_syntax_check_group(rest, name_len)
                 };
-                if group == 0
-                    && !command_skipped(args)
-                    && !(p.offset_from(rest) == 4
-                        && core::slice::from_raw_parts(rest, 4) == b"NONE")
-                {
+                if group == 0 && !skipped && !is_none {
                     illegal = true;
                     break;
                 }
@@ -6094,7 +6153,6 @@ unsafe fn syn_cmd_sync(args: *mut c_void, _syncing: i32) {
     // SAFETY: Caller passes a valid `exarg_T` pointer and live `SyntaxHost`.
     unsafe {
         let mut start = command_argument(args);
-        let mut key_buf: Vec<u8> = Vec::new();
         let mut illegal = false;
         let mut finished = false;
         if ends_command(*start) {
@@ -6102,123 +6160,122 @@ unsafe fn syn_cmd_sync(args: *mut c_void, _syncing: i32) {
             return;
         }
         while !ends_command(*start) {
-            let end = start.add(skiptowhite_offset(
-                core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
-            ));
+            let start_bytes = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
+            let token_len = skiptowhite_offset(start_bytes);
+            let end = start.add(token_len);
             let mut next = skipwhite(end);
-            let raw = core::slice::from_raw_parts(start, end.offset_from(start) as usize);
-            uppercase_into(&mut key_buf, raw);
-            let bytes = &key_buf[..raw.len()];
-            if bytes == b"CCOMMENT" {
-                if !command_skipped(args) {
-                    (*window_block()).sync_flags |= 1;
-                }
-                if !ends_command(*next) {
-                    let end = next.add(skiptowhite_offset(
-                        core::ffi::CStr::from_ptr(next.cast()).to_bytes(),
-                    ));
+            let raw = &start_bytes[..token_len];
+            match parse_syn_sync_arg(raw) {
+                Some(SynSyncArg::CComment) => {
                     if !command_skipped(args) {
-                        (*window_block()).sync_id =
-                            reovim_syntax_check_group(next, end.offset_from(next) as usize) as i16;
+                        (*window_block()).sync_flags |= 1;
                     }
-                    next = skipwhite(end);
-                } else if !command_skipped(args) {
-                    (*window_block()).sync_id =
-                        reovim_syntax_group_id(c"Comment".as_ptr().cast(), 7) as i16;
+                    if !ends_command(*next) {
+                        let group_len =
+                            skiptowhite_offset(core::ffi::CStr::from_ptr(next.cast()).to_bytes());
+                        if !command_skipped(args) {
+                            (*window_block()).sync_id =
+                                reovim_syntax_check_group(next, group_len) as i16;
+                        }
+                        next = skipwhite(next.add(group_len));
+                    } else if !command_skipped(args) {
+                        (*window_block()).sync_id =
+                            reovim_syntax_group_id(c"Comment".as_ptr().cast(), 7) as i16;
+                    }
                 }
-            } else if bytes.starts_with(b"LINES")
-                || bytes.starts_with(b"MINLINES")
-                || bytes.starts_with(b"MAXLINES")
-                || bytes.starts_with(b"LINEBREAKS")
-            {
-                let offset = if bytes[4] == b'S' {
-                    6
-                } else if bytes[0] == b'L' {
-                    11
-                } else {
-                    9
-                };
-                // A truncated option cannot supply either '=' or its first digit.
-                if bytes.len() <= offset
-                    || bytes[offset - 1] != b'='
-                    || !bytes[offset].is_ascii_digit()
-                {
-                    illegal = true;
-                    break;
-                }
-                let is_linebreaks = bytes[4] == b'B';
-                let is_maxlines = bytes[1] == b'A';
-                let mut digits = key_buf.as_mut_ptr().add(offset);
-                let n = syn_hf::digits32(&mut digits, false, 0);
-                if !command_skipped(args) {
-                    if is_linebreaks {
-                        (*window_block()).sync_linebreaks = n;
-                    } else if is_maxlines {
-                        (*window_block()).sync_maxlines = n;
-                    } else {
+                Some(SynSyncArg::MinLines(n)) => {
+                    if !command_skipped(args) {
                         (*window_block()).sync_minlines = n;
                     }
                 }
-            } else if bytes == b"FROMSTART" {
-                if !command_skipped(args) {
-                    (*window_block()).sync_minlines = i32::MAX;
-                    (*window_block()).sync_maxlines = 0;
+                Some(SynSyncArg::MaxLines(n)) => {
+                    if !command_skipped(args) {
+                        (*window_block()).sync_maxlines = n;
+                    }
                 }
-            } else if bytes == b"LINECONT" {
-                if *next == 0 {
-                    illegal = true;
-                    break;
+                Some(SynSyncArg::LineBreaks(n)) => {
+                    if !command_skipped(args) {
+                        (*window_block()).sync_linebreaks = n;
+                    }
                 }
-                if !(*window_block()).linecont_pattern.is_null() {
-                    syn_hf::plain_error(
-                        c"E403: syntax sync: line continuations pattern specified twice"
-                            .as_ptr()
-                            .cast(),
-                    );
-                    finished = true;
-                    break;
+                Some(SynSyncArg::FromStart) => {
+                    if !command_skipped(args) {
+                        (*window_block()).sync_minlines = i32::MAX;
+                        (*window_block()).sync_maxlines = 0;
+                    }
                 }
-                let end = crate::regex::reovim_skip_regexp_ex(
-                    next.add(1),
-                    i32::from(*next as i8),
-                    1,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
-                if *end != *next {
-                    illegal = true;
-                    break;
-                }
-                if !command_skipped(args) {
-                    (*window_block()).linecont_pattern =
-                        syn_hf::strndup(next.add(1), end.offset_from(next) as usize - 1);
-                    (*window_block()).linecont_ic = (*window_block()).ic;
-                    let saved = *syn_hf::cpo();
-                    *syn_hf::cpo() = empty_option();
-                    (*window_block()).linecont_prog =
-                        crate::regex::reovim_vim_regcomp((*window_block()).linecont_pattern, 1)
-                            .cast();
-                    *syn_hf::cpo() = saved;
-                    (*window_block()).linecont_time.clear();
-                    if (*window_block()).linecont_prog.is_null() {
-                        reovim_base::array_host::free((*window_block()).linecont_pattern.cast());
-                        (*window_block()).linecont_pattern = ptr::null_mut();
+                Some(SynSyncArg::LineCont) => {
+                    if *next == 0 {
+                        illegal = true;
+                        break;
+                    }
+                    if !(*window_block()).linecont_pattern.is_null() {
+                        syn_hf::plain_error(
+                            c"E403: syntax sync: line continuations pattern specified twice"
+                                .as_ptr()
+                                .cast(),
+                        );
                         finished = true;
                         break;
                     }
+                    let end = crate::regex::reovim_skip_regexp_ex(
+                        next.add(1),
+                        i32::from(*next as i8),
+                        1,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                    );
+                    if *end != *next {
+                        illegal = true;
+                        break;
+                    }
+                    if !command_skipped(args) {
+                        (*window_block()).linecont_pattern =
+                            syn_hf::strndup(next.add(1), end.offset_from(next) as usize - 1);
+                        (*window_block()).linecont_ic = (*window_block()).ic;
+                        let saved = *syn_hf::cpo();
+                        *syn_hf::cpo() = empty_option();
+                        (*window_block()).linecont_prog =
+                            crate::regex::reovim_vim_regcomp((*window_block()).linecont_pattern, 1)
+                                .cast();
+                        *syn_hf::cpo() = saved;
+                        (*window_block()).linecont_time.clear();
+                        if (*window_block()).linecont_prog.is_null() {
+                            reovim_base::array_host::free(
+                                (*window_block()).linecont_pattern.cast(),
+                            );
+                            (*window_block()).linecont_pattern = ptr::null_mut();
+                            finished = true;
+                            break;
+                        }
+                    }
+                    next = skipwhite(end.add(1));
                 }
-                next = skipwhite(end.add(1));
-            } else {
-                *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
-                match bytes {
-                    b"MATCH" => syn_cmd_match(args, 1),
-                    b"REGION" => syn_cmd_region(args, 1),
-                    b"CLEAR" => syn_cmd_clear(args, 1),
-                    _ => illegal = true,
-                };
-                finished = true;
-                break;
+                Some(SynSyncArg::Match) => {
+                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    syn_cmd_match(args, 1);
+                    finished = true;
+                    break;
+                }
+                Some(SynSyncArg::Region) => {
+                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    syn_cmd_region(args, 1);
+                    finished = true;
+                    break;
+                }
+                Some(SynSyncArg::Clear) => {
+                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    syn_cmd_clear(args, 1);
+                    finished = true;
+                    break;
+                }
+                None => {
+                    *field::<*mut u8>(args, syn_hf::ex_arg()) = next;
+                    illegal = true;
+                    finished = true;
+                    break;
+                }
             }
             start = next;
         }
@@ -6810,15 +6867,6 @@ mod tests {
         assert!(slice_eq_ascii_upper(b"cComment", b"CCOMMENT"));
         assert!(!slice_eq_ascii_upper(b"cComment", b"COMMENT"));
         assert!(slice_eq_ascii_upper(b"Spell", b"SPELL"));
-    }
-
-    #[test]
-    fn uppercase_into_appends_nul_and_reuses_buffer() {
-        let mut buf = Vec::new();
-        assert_eq!(uppercase_into(&mut buf, b"MatchGroup"), b"MATCHGROUP");
-        assert_eq!(buf.last(), Some(&0));
-        assert_eq!(uppercase_into(&mut buf, b"start"), b"START");
-        assert_eq!(buf, b"START\0");
     }
 
     #[test]
@@ -7608,5 +7656,86 @@ mod tests {
         let mut tiny = [0xAAu8; 4];
         assert_eq!(format_cluster_completion_name(b"abcdef", &mut tiny), 3);
         assert_eq!(&tiny[..4], b"@ab\0");
+    }
+
+    #[test]
+    fn syn_sync_arg_matchgroup_and_region_lookup_parsers() {
+        assert_eq!(parse_syn_sync_arg(b"ccomment"), Some(SynSyncArg::CComment));
+        assert_eq!(
+            parse_syn_sync_arg(b"FROMSTART"),
+            Some(SynSyncArg::FromStart)
+        );
+        assert_eq!(parse_syn_sync_arg(b"LineCont"), Some(SynSyncArg::LineCont));
+        assert_eq!(parse_syn_sync_arg(b"match"), Some(SynSyncArg::Match));
+        assert_eq!(parse_syn_sync_arg(b"region"), Some(SynSyncArg::Region));
+        assert_eq!(parse_syn_sync_arg(b"clear"), Some(SynSyncArg::Clear));
+
+        assert_eq!(
+            parse_syn_sync_arg(b"lines=200"),
+            Some(SynSyncArg::MinLines(200))
+        );
+        assert_eq!(
+            parse_syn_sync_arg(b"minlines=50"),
+            Some(SynSyncArg::MinLines(50))
+        );
+        assert_eq!(
+            parse_syn_sync_arg(b"MAXLINES=100"),
+            Some(SynSyncArg::MaxLines(100))
+        );
+        assert_eq!(
+            parse_syn_sync_arg(b"linebreaks=3"),
+            Some(SynSyncArg::LineBreaks(3))
+        );
+        assert_eq!(
+            parse_syn_sync_arg(b"lines=42extra"),
+            Some(SynSyncArg::MinLines(42))
+        );
+        // Overflow returns default 0 matching getdigits_int(..., strict=false, default=0).
+        assert_eq!(
+            parse_syn_sync_arg(b"lines=999999999999999"),
+            Some(SynSyncArg::MinLines(0))
+        );
+
+        assert_eq!(parse_syn_sync_arg(b"lines"), None);
+        assert_eq!(parse_syn_sync_arg(b"lines="), None);
+        assert_eq!(parse_syn_sync_arg(b"lines=abc"), None);
+        assert_eq!(parse_syn_sync_arg(b"unknown"), None);
+
+        assert_eq!(parse_matchgroup_token(b"NONE start=/a/"), (4, true));
+        assert_eq!(parse_matchgroup_token(b"NoneGroup rest"), (9, false));
+        assert_eq!(parse_matchgroup_token(b"Comment"), (7, false));
+
+        let mk_pat = |id: i16, kind: u8| SynPattern {
+            kind,
+            syncing: false,
+            match_id: 0,
+            off_flags: 0,
+            offsets: [0; 7],
+            flags: 0,
+            cchar: 0,
+            ic: 0,
+            sync_idx: 0,
+            line_id: 0,
+            start_col: 0,
+            cont_list: core::ptr::null_mut(),
+            next_list: core::ptr::null_mut(),
+            syn: SpSyn {
+                inc_tag: 0,
+                id,
+                cont_in_list: core::ptr::null_mut(),
+            },
+            pattern: core::ptr::null_mut(),
+            prog: core::ptr::null_mut(),
+            time: SynTime {
+                total: 0,
+                slowest: 0,
+                count: 0,
+                matched: 0,
+            },
+        };
+        let patterns = [mk_pat(12, 2), mk_pat(12, 1), mk_pat(12, 2)];
+        assert_eq!(find_sync_region_pattern_idx(&patterns, 12), Some(2));
+        assert_eq!(find_sync_region_pattern_idx(&patterns[..2], 12), Some(0));
+        assert_eq!(find_sync_region_pattern_idx(&patterns, 99), None);
     }
 }
