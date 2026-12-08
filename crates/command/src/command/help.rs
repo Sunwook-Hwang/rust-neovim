@@ -7,7 +7,8 @@ use crate::{
     decoration::ApiError,
     garray::string_len,
 };
-use core::{ffi::c_void, ptr};
+use core::{ffi::{CStr, c_void}, mem, ptr};
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 #[inline(always)]
 fn ids() -> *const i32 {
     (&raw const self::retired::reovim_help_ids).cast()
@@ -55,7 +56,7 @@ fn modifier_tab() -> *const i32 {
         .get()
         .cast_const()
         .cast::<u8>())
-    .wrapping_byte_add(8)
+    .wrapping_byte_add(mem::offset_of!(super::dispatch::NativeModifiers, tab))
     .cast()
 }
 #[inline(always)]
@@ -64,7 +65,7 @@ fn modifier_split() -> *const i32 {
         .get()
         .cast_const()
         .cast::<u8>())
-    .wrapping_byte_add(4)
+    .wrapping_byte_add(mem::offset_of!(super::dispatch::NativeModifiers, split))
     .cast()
 }
 #[inline(always)]
@@ -73,21 +74,8 @@ fn modifier_flags() -> *const i32 {
         .get()
         .cast_const()
         .cast::<u8>())
+    .wrapping_byte_add(mem::offset_of!(super::dispatch::NativeModifiers, flags))
     .cast()
-}
-#[inline(always)]
-fn split_below() -> *const i32 {
-    crate::startup::globals_retired::p_sb
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}
-#[inline(always)]
-fn columns() -> *const i32 {
-    crate::startup::globals_retired::Columns
-        .get()
-        .cast_const()
-        .cast::<i32>()
 }
 #[inline(always)]
 fn height() -> *const i64 {
@@ -103,66 +91,61 @@ fn interrupted() -> *const bool {
         .cast_const()
         .cast::<bool>()
 }
-fn help_error(kind: i32, a: *const u8, b: *const u8) {
-    use crate::message::FormatArg;
-    // SAFETY: Static format strings are NUL-terminated; `a`/`b` are valid when required by `kind`.
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::reovim_emsg_multiline(a, c"lua_error".as_ptr().cast(), 6, true);
-            }
-            1 => {
-                crate::message::emsg(c"E349: No identifier under cursor".as_ptr().cast());
-            }
-            2 => {
-                crate::message::semsg_fmt(
-                    c"E661: No '%s' help for %s".as_ptr().cast(),
-                    &[FormatArg::Str(a), FormatArg::Str(b)],
-                );
-            }
-            3 => {
-                crate::message::semsg_fmt(
-                    c"E149: No help for %s".as_ptr().cast(),
-                    &[FormatArg::Str(b)],
-                );
-            }
-            4 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"Help file \"%s\" not found".as_ptr().cast(),
-                    &[FormatArg::Str(a)],
-                );
-            }
-            5 => {
-                crate::message::emsg(c"E856: Filename too long".as_ptr().cast());
-            }
-            6 => {
-                crate::message::semsg_fmt(
-                    c"E151: No match: %s".as_ptr().cast(),
-                    &[FormatArg::Str(a)],
-                );
-            }
-            7 => {
-                crate::message::semsg_fmt(
-                    c"E152: Cannot open %s for writing".as_ptr().cast(),
-                    &[FormatArg::Str(a)],
-                );
-            }
-            8 => {
-                crate::message::semsg_fmt(
-                    c"E153: Unable to open %s for reading".as_ptr().cast(),
-                    &[FormatArg::Str(a)],
-                );
-            }
-            9 => {
-                crate::message::emsg(a);
-            }
-            _ => {
-                crate::message::semsg_fmt(
-                    c"E150: Not a directory: %s".as_ptr().cast(),
-                    &[FormatArg::Str(a)],
-                );
-            }
+enum HelpError<'a> {
+    NoIdentifier,
+    NoLangHelp { lang: &'a [u8], subject: &'a [u8] },
+    NoHelp { subject: &'a [u8] },
+    HelpfileNotFound { path: &'a [u8] },
+    FilenameTooLong,
+    NoMatch { pattern: &'a [u8] },
+    CannotOpenWrite { path: &'a [u8] },
+    UnableToOpenRead { path: &'a [u8] },
+    RawMsg(&'a CStr),
+    NotADirectory { path: &'a [u8] },
+}
+
+fn emit_formatted_msg(parts: &[&[u8]], is_info: bool) {
+    let mut buf = [0u8; IO_SIZE];
+    super::shell_controller::bounded_write_slice(&mut buf, parts);
+    let cstr = CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    if is_info {
+        crate::message::msg_cstr(cstr, 0);
+    } else {
+        crate::message::emsg_cstr(cstr);
+    }
+}
+
+fn emit_help_error(err: HelpError<'_>) {
+    match err {
+        HelpError::NoIdentifier => {
+            crate::message::emsg_cstr(c"E349: No identifier under cursor");
+        }
+        HelpError::NoLangHelp { lang, subject } => {
+            emit_formatted_msg(&[b"E661: No '", lang, b"' help for ", subject], false);
+        }
+        HelpError::NoHelp { subject } => {
+            emit_formatted_msg(&[b"E149: No help for ", subject], false);
+        }
+        HelpError::HelpfileNotFound { path } => {
+            emit_formatted_msg(&[b"Help file \"", path, b"\" not found"], true);
+        }
+        HelpError::FilenameTooLong => {
+            crate::message::emsg_cstr(c"E856: Filename too long");
+        }
+        HelpError::NoMatch { pattern } => {
+            emit_formatted_msg(&[b"E151: No match: ", pattern], false);
+        }
+        HelpError::CannotOpenWrite { path } => {
+            emit_formatted_msg(&[b"E152: Cannot open ", path, b" for writing"], false);
+        }
+        HelpError::UnableToOpenRead { path } => {
+            emit_formatted_msg(&[b"E153: Unable to open ", path, b" for reading"], false);
+        }
+        HelpError::RawMsg(msg) => {
+            crate::message::emsg_cstr(msg);
+        }
+        HelpError::NotADirectory { path } => {
+            emit_formatted_msg(&[b"E150: Not a directory: ", path], false);
         }
     }
 }
@@ -227,15 +210,9 @@ pub(crate) fn format_help_tag_output_line(entry: &[u8]) -> Vec<u8> {
     out.extend_from_slice(b"*\n");
     out
 }
-fn is_help_buffer(b: reovim_state::typed_refs::LiveBuffer<'_>) -> bool {
-    // SAFETY: `LiveBuffer` guarantees `b` is a live `buf_T*` on the editor main thread.
-    unsafe { crate::storage::buffer::reovim_buffer_type(b.as_ptr(), 0) }
-}
 fn id(i: usize) -> i32 {
     self::retired::reovim_help_ids[i]
 }
-use super::ranges::cur_buffer as buffer;
-use super::ranges::cur_window as window;
 fn alpha(c: u8) -> bool {
     c.is_ascii_alphabetic()
 }
@@ -387,6 +364,38 @@ pub unsafe extern "C" fn reovim_help_compare(a: *const c_void, b: *const c_void)
         }
     }
 }
+/// Compute post-cleanup byte lengths for `:help` tag completions, stripping `@en` when no
+/// other `@<lang>` variant shares the base and stripping the active non-English `default_lang`.
+pub(crate) fn cleanup_help_tag_lengths(
+    entries: &[&[u8]],
+    default_lang: Option<[u8; 2]>,
+) -> Vec<usize> {
+    let mut lens: Vec<usize> = entries.iter().map(|s| s.len()).collect();
+    for i in 0..entries.len() {
+        let Some(len) = lens[i].checked_sub(3).filter(|&l| l > 0) else {
+            continue;
+        };
+        if &entries[i][len..lens[i]] == b"@en" {
+            let has_other_lang = (0..entries.len())
+                .any(|j| j != i && lens[j] == len + 3 && entries[j][..=len] == entries[i][..=len]);
+            if !has_other_lang {
+                lens[i] = len;
+            }
+        }
+    }
+    if let Some(lang) = default_lang {
+        let suffix = [b'@', lang[0], lang[1]];
+        for i in 0..entries.len() {
+            if let Some(len) = lens[i].checked_sub(3).filter(|&l| l > 0)
+                && entries[i][len..lens[i]] == suffix
+            {
+                lens[i] = len;
+            }
+        }
+    }
+    lens
+}
+
 /// # Safety
 /// Returned match array follows Native ownership; Lua errors retain original cleanup order.
 pub unsafe extern "C-unwind" fn reovim_help_find_tags(
@@ -397,8 +406,7 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
 ) -> i32 {
     // SAFETY: `arg` is a NUL-terminated query, and `count`/`matches` are valid writable out-slots.
     unsafe {
-        // SAFETY: `arg` is the NUL-terminated `:help` argument the C caller passes.
-        let word = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let word = CStr::from_ptr(arg.cast()).to_bytes();
         let mut pattern = Vec::new();
         crate::upcalls_l6_api::reovim_upcall_l6a_help_escape_subject(
             word.as_ptr(),
@@ -413,19 +421,25 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
         if retired::find_tags(io(), count, matches, flags, i32::MAX, ptr::null_mut()) == 1
             && *count > 0
         {
-            fn cmp_help_tag(a: &*mut u8, b: &*mut u8) -> core::cmp::Ordering {
-                // SAFETY: `a` and `b` point to valid NUL-terminated tag entries in `*matches`.
-                unsafe {
-                    reovim_help_compare((a as *const *mut u8).cast(), (b as *const *mut u8).cast())
-                        .cmp(&0)
-                }
-            }
             let slice = core::slice::from_raw_parts_mut(*matches, *count as usize);
-            let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering = cmp_help_tag;
-            slice.sort_unstable_by(cmp);
-            while *count > id(2) {
-                *count -= 1;
-                reovim_xfree((*(*matches).add(*count as usize)).cast());
+            let mut entries: Vec<(*mut u8, &[u8], &[u8])> = slice
+                .iter()
+                .map(|&p| {
+                    let tag = CStr::from_ptr(p.cast()).to_bytes();
+                    let key = CStr::from_ptr(p.add(tag.len() + 1).cast()).to_bytes();
+                    (p, tag, key)
+                })
+                .collect();
+            entries.sort_unstable_by(|a, b| help_tag_compare(a.1, a.2, b.1, b.2));
+            for (slot, (p, _, _)) in slice.iter_mut().zip(entries.iter()) {
+                *slot = *p;
+            }
+            let limit = usize::try_from(id(2)).unwrap_or(0);
+            if slice.len() > limit {
+                for &p in &slice[limit..] {
+                    reovim_xfree(p.cast());
+                }
+                *count = limit as i32;
             }
         }
         1
@@ -434,78 +448,55 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
 /// # Safety
 /// Match entries and helplang are terminated; Native sequential trimming order is retained.
 pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
+    if count <= 0 || files.is_null() {
+        return;
+    }
     // SAFETY: `files` holds `count` mutable NUL-terminated strings and `helplang` is initialized.
     unsafe {
-        let lang = *language();
-        let default = if *lang != 0 && (*lang != b'e' || *lang.add(1) != b'n') {
-            Some([b'@', *lang, *lang.add(1)])
-        } else {
-            None
-        };
-        for i in 0..count {
-            let p = *files.add(i as usize);
-            let len = string_len(p) as i32 - 3;
-            if len <= 0 {
-                continue;
-            }
-            let end = p.add(len as usize);
-            if *end == b'@' && *end.add(1) == b'e' && *end.add(2) == b'n' && *end.add(3) == 0 {
-                let mut found = false;
-                for j in 0..count {
-                    if j == i {
-                        continue;
-                    }
-                    let other = *files.add(j as usize);
-                    if string_len(other) == len as usize + 3
-                        && (0..=len as usize).all(|k| *p.add(k) == *other.add(k))
-                    {
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
-                    *end = 0;
-                }
-            }
-        }
-        if let Some(lang) = default {
-            for i in 0..count {
-                let p = *files.add(i as usize);
-                let len = string_len(p) as i32 - 3;
-                if len > 0
-                    && (0..3).all(|k| *p.add(len as usize + k) == lang[k])
-                    && *p.add(len as usize + 3) == 0
-                {
-                    *p.add(len as usize) = 0;
-                }
+        let lang = CStr::from_ptr((*language()).cast()).to_bytes_with_nul();
+        let default_lang =
+            (lang[0] != 0 && (lang[0] != b'e' || lang[1] != b'n')).then_some([lang[0], lang[1]]);
+        let raw_files = core::slice::from_raw_parts(files, count as usize);
+        let entries: Vec<&[u8]> = raw_files
+            .iter()
+            .map(|&p| CStr::from_ptr(p.cast()).to_bytes())
+            .collect();
+        let new_lens = cleanup_help_tag_lengths(&entries, default_lang);
+        for ((&p, orig), new_len) in raw_files.iter().zip(entries.iter()).zip(new_lens) {
+            if new_len < orig.len() {
+                *p.add(new_len) = 0;
             }
         }
     }
 }
-/// # Safety
-/// Current option/buffer globals are refreshed after each option callback.
+/// Prepare the current buffer and window for displaying Vim help.
 pub fn reovim_help_prepare_buffer() {
-    // SAFETY: Main-thread `curbuf` and option APIs are initialized.
-    unsafe {
-        use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
-        let cur_buf = BufferRef::from_raw_unchecked(buffer());
-        cur_buf.write(buf::HELP, true);
-        retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);
+    use crate::value::window::host;
+    let Some(mut cur_buf) = host::curbuf_live_mut() else {
+        return;
+    };
+    cur_buf.write(buf::HELP, true);
+    retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);
+    let keyword_bytes = b"!-~,^*,^|,^\",192-255";
+    let needs_isk = cur_buf.read_cstr_bytes(buf::KEYWORD_OPTION) != keyword_bytes;
+    if needs_isk {
         let keyword = c"!-~,^*,^|,^\",192-255".as_ptr().cast();
-        let current_isk =
-            core::ffi::CStr::from_ptr(cur_buf.read(buf::KEYWORD_OPTION).cast()).to_bytes();
-        if current_isk != b"!-~,^*,^|,^\",192-255" {
-            retired::reovim_help_native_set_option(id(4), keyword, id(6), 0);
-            crate::options::reovim_check_buf_options(buffer());
-            crate::value::expression::text::reovim_buf_init_chartab(buffer(), false);
+        retired::reovim_help_native_set_option(id(4), keyword, id(6), 0);
+        let buf_ptr = cur_buf.as_ptr();
+        // SAFETY: `buf_ptr` is the live `curbuf` on the editor main thread after setting `'iskeyword'`.
+        unsafe {
+            crate::options::reovim_check_buf_options(buf_ptr);
+            crate::value::expression::text::reovim_buf_init_chartab(buf_ptr, false);
         }
-        retired::reovim_help_native_set_option(id(5), c"manual".as_ptr().cast(), id(6), 0);
-        let cur_buf = BufferRef::from_raw_unchecked(buffer());
-        let cur_win = WindowRef::from_raw_unchecked(window());
+    }
+    retired::reovim_help_native_set_option(id(5), c"manual".as_ptr().cast(), id(6), 0);
+    if let Some(mut cur_buf) = host::curbuf_live_mut() {
         cur_buf.write(buf::TABSTOP_VALUE, 8);
-        cur_win.write(win::LIST, 0);
         cur_buf.write(buf::MODIFIABLE, 0);
         cur_buf.write(buf::BINARY, 0);
+    }
+    if let Some(mut cur_win) = host::curwin_live_mut() {
+        cur_win.write(win::LIST, 0);
         cur_win.write(win::NUMBER, 0);
         cur_win.write(win::RELATIVENUMBER, 0);
         cur_win.write(win::SCROLLBIND, 0);
@@ -515,13 +506,21 @@ pub fn reovim_help_prepare_buffer() {
         cur_win.write(win::FOLDENABLE, 0);
         cur_win.write(win::DIFF, 0);
         cur_win.write(win::SPELL, 0);
-        crate::value::window::frame::direct::set_buflisted(0);
     }
+    crate::value::window::frame::direct::set_buflisted(0);
 }
 /// Show a native port's error the way a Lua error from `vim._core.help` is shown.
 fn native_error(message: &str) {
     let message = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
-    help_error(0, message.as_ptr().cast(), ptr::null());
+    // SAFETY: `message` is a valid NUL-terminated CString and `"lua_error"` is static.
+    unsafe {
+        crate::message::reovim_emsg_multiline(
+            message.as_ptr().cast(),
+            c"lua_error".as_ptr().cast(),
+            6,
+            true,
+        );
+    }
 }
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
@@ -534,61 +533,92 @@ pub extern "C-unwind" fn reovim_help_local_additions() {
         };
         let result = retired::help_lua(2, &mut error);
         if error.kind != -1 {
-            help_error(0, error.message, ptr::null());
+            crate::message::reovim_emsg_multiline(
+                error.message,
+                c"lua_error".as_ptr().cast(),
+                6,
+                true,
+            );
         }
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(result);
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_clear_error(&mut error);
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` and window list on the editor main thread.
+    let Some(help_win) = crate::value::window::host::windows_live_iter()
+        .find(|w| w.buffer().is_some_and(LiveBuffer::is_help))
+    else {
+        return;
+    };
+    // SAFETY: `help_win` is a live `win_T` and `e` is a live `Exarg*` on the editor main thread.
     unsafe {
-        let mut w = *super::ranges::first_window();
-        while !w.is_null() {
-            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-            if reovim_state::typed_refs::LiveBuffer::from_raw(
-                win_ref.read(reovim_state::typed_refs::win::BUFFER),
-            )
-            .is_some_and(is_help_buffer)
-            {
-                crate::value::window::frame::direct::win_close(w, false, (*e).forceit != 0);
-                return;
-            }
-            w = win_ref.read(reovim_state::typed_refs::win::NEXT);
-        }
+        crate::value::window::frame::direct::win_close(
+            help_win.as_ptr(),
+            false,
+            (*e).forceit != 0,
+        );
     }
 }
+/// Split a `:help` command argument at `\n`, `\r`, or an unescaped `|` (returning the byte
+/// offset of the trailing command if split, and NUL-terminating at the split point).
+fn split_help_nextcmd(bytes: &mut [u8]) -> Option<usize> {
+    let idx = bytes.iter().enumerate().position(|(i, &b)| {
+        b == b'\n' || b == b'\r' || (b == b'|' && bytes.get(i + 1).is_some_and(|&n| n != b'|'))
+    })?;
+    bytes[idx] = 0;
+    Some(idx + 1)
+}
+
+/// Trim trailing unescaped whitespace from a `:help` argument slice (preserving at least 1 byte
+/// if non-empty, matching upstream `p > arg`).
+fn trim_help_arg_trailing_whitespace(bytes: &mut [u8]) -> usize {
+    let mut end = bytes.len();
+    while end > 1 && white(bytes[end - 1]) && bytes[end - 2] != b'\\' {
+        end -= 1;
+        bytes[end] = 0;
+    }
+    end
+}
+
+fn helpfile_exists_bytes(bytes: &[u8]) -> bool {
+    // Upstream opens 'helpfile' (`os_fopen(p_hf, READBIN)`) and closes it again: a
+    // directory passes, an unreadable or missing file does not.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::fs::File::open(std::ffi::OsStr::from_bytes(bytes)).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        core::str::from_utf8(bytes).is_ok_and(|s| std::fs::File::open(s).is_ok())
+    }
+}
+
 /// # Safety
 /// Borrowed arguments and tag allocations retain Native ownership across window callbacks.
 pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
+    use crate::value::window::host;
     // SAFETY: `e` is null or a live `Exarg*` on the editor main thread.
     unsafe {
         let old_key = *key_typed();
         let mut arg = if e.is_null() {
             c"".as_ptr().cast_mut().cast()
         } else {
-            let mut p = (*e).arg;
-            while *p != 0 {
-                if *p == b'\n' || *p == b'\r' || (*p == b'|' && *p.add(1) != 0 && *p.add(1) != b'|')
-                {
-                    *p = 0;
-                    (*e).nextcmd = p.add(1);
-                    break;
-                }
-                p = p.add(1);
+            let arg_ptr = (*e).arg;
+            let len = string_len(arg_ptr);
+            let arg_slice = core::slice::from_raw_parts_mut(arg_ptr, len);
+            if let Some(next_off) = split_help_nextcmd(arg_slice) {
+                (*e).nextcmd = arg_ptr.add(next_off);
             }
             if (*e).skip != 0 {
                 return;
             }
-            (*e).arg
+            arg_ptr
         };
         let len = string_len(arg);
         if len > 0 {
-            let mut p = arg.add(len - 1);
-            while p > arg && white(*p) && *p.sub(1) != b'\\' {
-                *p = 0;
-                p = p.sub(1);
-            }
+            let arg_slice = core::slice::from_raw_parts_mut(arg, len);
+            trim_help_arg_trailing_whitespace(arg_slice);
         }
         let lang = reovim_help_language(arg);
         let bang = !e.is_null() && (*e).forceit != 0 && *arg == 0;
@@ -609,7 +639,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(result);
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_clear_error(&mut error);
             if owned.is_null() {
-                help_error(1, ptr::null(), ptr::null());
+                emit_help_error(HelpError::NoIdentifier);
                 return;
             }
         }
@@ -621,102 +651,88 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             &mut matches,
             !e.is_null() && (*e).forceit != 0,
         );
-        let mut i = 0;
-        if n != 0 && !lang.is_null() {
-            let lang_bytes = core::ffi::CStr::from_ptr(lang.cast()).to_bytes();
-            while i < count {
-                let p = *matches.add(i as usize);
-                let tag_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                if help_tag_matches_lang(tag_bytes, lang_bytes) {
-                    break;
-                }
-                i += 1;
+        let match_slice: &[*mut u8] = if n != 0 && count > 0 && !matches.is_null() {
+            core::slice::from_raw_parts(matches, count as usize)
+        } else {
+            &[]
+        };
+        let match_idx = if n != 0 && !lang.is_null() {
+            let lang_bytes = CStr::from_ptr(lang.cast()).to_bytes();
+            match_slice.iter().position(|&p| {
+                help_tag_matches_lang(CStr::from_ptr(p.cast()).to_bytes(), lang_bytes)
+            })
+        } else {
+            (!match_slice.is_empty()).then_some(0)
+        };
+        let Some(idx) = match_idx else {
+            let subject = CStr::from_ptr(arg.cast()).to_bytes();
+            if lang.is_null() {
+                emit_help_error(HelpError::NoHelp { subject });
+            } else {
+                emit_help_error(HelpError::NoLangHelp {
+                    lang: CStr::from_ptr(lang.cast()).to_bytes(),
+                    subject,
+                });
             }
-        }
-        if i >= count || n == 0 {
-            help_error(if lang.is_null() { 3 } else { 2 }, lang, arg);
             if n != 0 {
                 retired::FreeWild(count, matches);
             }
             reovim_xfree(owned.cast());
             return;
-        }
-        let tag = reovim_xstrdup(*matches.add(i as usize));
+        };
+        let tag = reovim_xstrdup(match_slice[idx]);
         retired::FreeWild(count, matches);
         let mut empty = 0;
         let mut alt = 0;
         let mut proceed = true;
-        if !reovim_state::typed_refs::LiveBuffer::from_raw(
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                .read(reovim_state::typed_refs::win::BUFFER),
-        )
-        .is_some_and(is_help_buffer)
-            || *modifier_tab() != 0
-        {
-            let mut target = ptr::null_mut();
-            if *modifier_tab() == 0 {
-                let mut w = *super::ranges::first_window();
-                while !w.is_null() {
-                    let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-                    if reovim_state::typed_refs::LiveBuffer::from_raw(
-                        win_ref.read(reovim_state::typed_refs::win::BUFFER),
-                    )
-                    .is_some_and(is_help_buffer)
-                        && !win_ref.read(reovim_state::typed_refs::win::HIDE)
-                        && win_ref.read(reovim_state::typed_refs::win::FOCUSABLE)
-                    {
-                        target = w;
-                        break;
-                    }
-                    w = win_ref.read(reovim_state::typed_refs::win::NEXT);
-                }
-            }
-            if !target.is_null()
-                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                        .read(reovim_state::typed_refs::win::BUFFER),
-                )
-                .read(reovim_state::typed_refs::buf::WINDOWS)
-                    > 0
+        let in_help_win = host::curwin_live()
+            .and_then(LiveWindow::buffer)
+            .is_some_and(LiveBuffer::is_help);
+        let tab_mod = *modifier_tab();
+        if !in_help_win || tab_mod != 0 {
+            let target = (tab_mod == 0)
+                .then(|| {
+                    host::windows_live_iter().find(|w| {
+                        w.buffer().is_some_and(LiveBuffer::is_help)
+                            && !w.is_hidden()
+                            && w.is_focusable()
+                    })
+                })
+                .flatten();
+            if let Some(target_win) = target
+                && target_win.buffer().is_some_and(|b| b.read(buf::WINDOWS) > 0)
             {
-                crate::command::ex_docmd_retired::win_enter(target, true);
+                crate::command::ex_docmd_retired::win_enter(target_win.as_ptr(), true);
             } else {
-                // Upstream opens 'helpfile' (`os_fopen(p_hf, READBIN)`) and closes it again: a
-                // directory passes, an unreadable or missing file does not.
-                let helpfile_exists = !(*helpfile()).is_null() && {
-                    let bytes = core::ffi::CStr::from_ptr((*helpfile()).cast()).to_bytes();
-                    #[cfg(unix)]
-                    let opened = {
-                        use std::os::unix::ffi::OsStrExt as _;
-                        std::fs::File::open(std::ffi::OsStr::from_bytes(bytes)).is_ok()
-                    };
-                    #[cfg(not(unix))]
-                    let opened =
-                        core::str::from_utf8(bytes).is_ok_and(|s| std::fs::File::open(s).is_ok());
-                    opened
-                };
+                let hf_ptr = *helpfile();
+                let helpfile_exists = !hf_ptr.is_null()
+                    && helpfile_exists_bytes(CStr::from_ptr(hf_ptr.cast()).to_bytes());
                 if !helpfile_exists {
-                    help_error(4, *helpfile(), ptr::null());
+                    let path = if hf_ptr.is_null() {
+                        b"[NULL]".as_slice()
+                    } else {
+                        CStr::from_ptr(hf_ptr.cast()).to_bytes()
+                    };
+                    emit_help_error(HelpError::HelpfileNotFound { path });
                     proceed = false;
                 } else {
                     n = id(7);
-                    let cur_w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                        .read(reovim_state::typed_refs::win::WIDTH);
-                    if *modifier_split() == 0 && cur_w != *columns() && cur_w < 80 {
-                        n |= if *split_below() != 0 { id(8) } else { id(9) };
+                    let cur_w = host::curwin_live().map_or(0, LiveWindow::width);
+                    if *modifier_split() == 0 && cur_w != host::columns_val() && cur_w < 80 {
+                        n |= if host::split_below_val() {
+                            id(8)
+                        } else {
+                            id(9)
+                        };
                     }
                     if retired::win_split(0, n) == 0 {
                         proceed = false;
                     } else {
-                        if i64::from(
-                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                                .read(reovim_state::typed_refs::win::HEIGHT),
-                        ) < *height()
-                        {
+                        let cur_h = host::curwin_live().map_or(0, LiveWindow::height);
+                        if i64::from(cur_h) < *height() {
                             crate::value::window::control::reovim_win_setheight(*height() as i32);
                         }
-                        alt = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
-                            .read(reovim_state::typed_refs::buf::NUMBER);
+                        alt = host::curbuf_live().map_or(0, LiveBuffer::number);
                         crate::command::file_edit::reovim_do_ecmd(
                             0,
                             ptr::null_mut(),
@@ -726,12 +742,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                             id(11),
                             ptr::null_mut(),
                         );
-                        if *modifier_flags() & id(12) == 0 {
-                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                                .write(reovim_state::typed_refs::win::ALT_FNUM, alt);
+                        if *modifier_flags() & id(12) == 0
+                            && let Some(mut cur_win) = host::curwin_live_mut()
+                        {
+                            cur_win.write(win::ALT_FNUM, alt);
                         }
-                        empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
-                            .read(reovim_state::typed_refs::buf::NUMBER);
+                        empty = host::curbuf_live().map_or(0, LiveBuffer::number);
                     }
                 }
             }
@@ -740,28 +756,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             reovim_base::editor_globals::set_restart_edit(0);
             *key_typed() = old_key;
             retired::do_tag(tag, id(13), 1, 0, true);
-            if empty != 0
-                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
-                    .read(reovim_state::typed_refs::buf::NUMBER)
-                    != empty
-            {
+            if empty != 0 && host::curbuf_live().is_some_and(|b| b.number() != empty) {
                 let b = crate::value::window::frame::direct::buflist_findnr(empty);
-                if !b.is_null()
-                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                        .read(reovim_state::typed_refs::buf::WINDOWS)
-                        == 0
-                {
+                if LiveBuffer::from_raw(b).is_some_and(|lb| lb.read(buf::WINDOWS) == 0) {
                     crate::value::window::reovim_wipe_buffer(b, true);
                 }
             }
             if alt != 0
-                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                    .read(reovim_state::typed_refs::win::ALT_FNUM)
-                    == empty
+                && host::curwin_live().is_some_and(|w| w.read(win::ALT_FNUM) == empty)
                 && *modifier_flags() & id(12) == 0
+                && let Some(mut cur_win) = host::curwin_live_mut()
             {
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-                    .write(reovim_state::typed_refs::win::ALT_FNUM, alt);
+                cur_win.write(win::ALT_FNUM, alt);
             }
         }
         reovim_xfree(tag.cast());
@@ -803,7 +809,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                 >= PATH_SIZE
             || crate::text::reovim_text_strlcat(name(), extension, PATH_SIZE) >= PATH_SIZE
         {
-            help_error(5, ptr::null(), ptr::null());
+            emit_help_error(HelpError::FilenameTooLong);
             return;
         }
         let mut patterns = [name()];
@@ -813,7 +819,9 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
             retired::gen_expand_wildcards(1, patterns.as_mut_ptr(), &mut count, &mut files, id(14));
         if result == 0 || count == 0 {
             if !*interrupted() {
-                help_error(6, name(), ptr::null());
+                emit_help_error(HelpError::NoMatch {
+                    pattern: CStr::from_ptr(name().cast()).to_bytes(),
+                });
             }
             if result != 0 {
                 retired::FreeWild(count, files);
@@ -824,13 +832,15 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         if !retired::add_pathsep(name())
             || crate::text::reovim_text_strlcat(name(), tagfile, PATH_SIZE) >= PATH_SIZE
         {
-            help_error(5, ptr::null(), ptr::null());
+            emit_help_error(HelpError::FilenameTooLong);
             return;
         }
         let tags = retired::os_fopen(name(), c"w".as_ptr().cast());
         if tags.is_null() {
             if !ignore {
-                help_error(7, name(), ptr::null());
+                emit_help_error(HelpError::CannotOpenWrite {
+                    path: CStr::from_ptr(name().cast()).to_bytes(),
+                });
             }
             retired::FreeWild(count, files);
             return;
@@ -844,20 +854,21 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                 true,
             ) == id(15)
         {
-            let tagfile_bytes = core::ffi::CStr::from_ptr(tagfile.cast()).to_bytes();
+            let tagfile_bytes = CStr::from_ptr(tagfile.cast()).to_bytes();
             tag_entries.push(format_help_tags_header(tagfile_bytes));
         }
-        for index in 0..count {
+        for &file in core::slice::from_raw_parts(files, count as usize) {
             if *interrupted() {
                 break;
             }
-            let file = *files.add(index as usize);
             let input = retired::os_fopen(file, c"r".as_ptr().cast());
             if input.is_null() {
-                help_error(8, file, ptr::null());
+                emit_help_error(HelpError::UnableToOpenRead {
+                    path: CStr::from_ptr(file.cast()).to_bytes(),
+                });
                 continue;
             }
-            let filename = file.add(dirlen + 1);
+            let filename_bytes = CStr::from_ptr(file.add(dirlen + 1).cast()).to_bytes();
             let mut example = false;
             while !retired::vim_fgets(io(), IO_SIZE as i32, input) && !*interrupted() {
                 if example {
@@ -866,8 +877,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                     }
                     example = false;
                 }
-                let line_bytes = core::slice::from_raw_parts(io(), string_len(io()));
-                let filename_bytes = core::ffi::CStr::from_ptr(filename.cast()).to_bytes();
+                let line_bytes = CStr::from_ptr(io().cast()).to_bytes();
                 let (tags_found, effective_len) = extract_help_tags(line_bytes);
                 for tag in tags_found {
                     let mut entry = Vec::with_capacity(tag.len() + 1 + filename_bytes.len());
@@ -886,17 +896,19 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         retired::FreeWild(count, files);
         if !*interrupted() && !tag_entries.is_empty() {
             tag_entries.sort();
-            let dir_bytes = core::ffi::CStr::from_ptr(dir.cast()).to_bytes();
+            let dir_bytes = CStr::from_ptr(dir.cast()).to_bytes();
+            let mut msg_buf = [0u8; PATH_SIZE];
             for pair in tag_entries.windows(2) {
                 if let Some(tab) = duplicate_help_tag_tab_offset(&pair[0], &pair[1]) {
-                    let dst = core::slice::from_raw_parts_mut(name(), PATH_SIZE);
                     format_duplicate_tag_slice(
-                        dst,
+                        &mut msg_buf,
                         &pair[1][..tab],
                         dir_bytes,
                         &pair[1][tab + 1..],
                     );
-                    help_error(9, name(), ptr::null());
+                    if let Ok(cstr) = CStr::from_bytes_until_nul(&msg_buf) {
+                        emit_help_error(HelpError::RawMsg(cstr));
+                    }
                 }
             }
             for entry in &tag_entries {
@@ -945,6 +957,19 @@ fn duplicate_help_tag_tab_offset(prev: &[u8], curr: &[u8]) -> Option<usize> {
     (prev.get(..=tab) == Some(&curr[..=tab])).then_some(tab)
 }
 
+/// Collect unique two-letter language codes from a list of help file paths.
+fn collect_help_langs<'a>(paths: impl IntoIterator<Item = &'a [u8]>) -> Vec<[u8; 2]> {
+    let mut langs = Vec::new();
+    for path in paths {
+        if let Some(lang) = help_file_lang(path)
+            && !langs.contains(&lang)
+        {
+            langs.push(lang);
+        }
+    }
+    langs
+}
+
 /// # Safety
 /// Wildcard expansion and language array allocations remain owned until all tags are generated.
 pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: bool, ignore: bool) {
@@ -955,7 +980,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: boo
             || crate::text::reovim_text_strlcat(name(), c"**".as_ptr().cast(), PATH_SIZE)
                 >= PATH_SIZE
         {
-            help_error(5, ptr::null(), ptr::null());
+            emit_help_error(HelpError::FilenameTooLong);
             return;
         }
         let mut patterns = [name()];
@@ -965,20 +990,16 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: boo
             == 0
             || count == 0
         {
-            help_error(6, name(), ptr::null());
+            emit_help_error(HelpError::NoMatch {
+                pattern: CStr::from_ptr(name().cast()).to_bytes(),
+            });
             return;
         }
-        let mut langs: Vec<[u8; 2]> = Vec::new();
-        for i in 0..count {
-            let p = *files.add(i as usize);
-            let path_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-            let Some(lang) = help_file_lang(path_bytes) else {
-                continue;
-            };
-            if !langs.contains(&lang) {
-                langs.push(lang);
-            }
-        }
+        let langs = collect_help_langs(
+            core::slice::from_raw_parts(files, count as usize)
+                .iter()
+                .map(|&p| CStr::from_ptr(p.cast()).to_bytes()),
+        );
         for lang in langs {
             let (tag_name, extension) = help_lang_tag_and_ext(lang);
             reovim_helptags_one(dir, extension.as_ptr(), tag_name.as_ptr(), add, ignore);
@@ -996,8 +1017,9 @@ pub unsafe extern "C-unwind" fn reovim_helptags_callback(
 ) -> bool {
     // SAFETY: `files` holds `count` NUL-terminated paths and `cookie` points to a `bool`.
     unsafe {
-        for i in 0..count {
-            reovim_helptags_directory(*files.add(i as usize), *cookie.cast::<bool>(), true);
+        let add = *cookie.cast::<bool>();
+        for &file in core::slice::from_raw_parts(files, usize::try_from(count).unwrap_or(0)) {
+            reovim_helptags_directory(file, add, true);
             if !all {
                 return true;
             }
@@ -1010,12 +1032,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
     unsafe {
         let mut add = false;
         let arg = (*e).arg;
-        let initial_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let initial_bytes = CStr::from_ptr(arg.cast()).to_bytes();
         if has_add_tags_flag(initial_bytes) {
             add = true;
             (*e).arg = crate::text::reovim_text_skipwhite(arg.add(3));
         }
-        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
         if is_helptags_all(arg_bytes) {
             retired::do_in_path(
                 *runtime(),
@@ -1028,7 +1050,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
         } else {
             let dir = retired::help_expand_directory((*e).arg, id(17), id(18), id(19));
             if dir.is_null() || !crate::filesystem::os_isdir(dir) {
-                help_error(10, (*e).arg, ptr::null());
+                emit_help_error(HelpError::NotADirectory { path: arg_bytes });
             } else {
                 reovim_helptags_directory(dir, add, false);
             }
@@ -1186,5 +1208,42 @@ mod tests {
         assert!(!has_add_tags_flag(b"++t"));
         assert!(!has_add_tags_flag(b"++tx"));
         assert!(!has_add_tags_flag(b"doc"));
+    }
+
+    #[test]
+    fn cleanup_help_tag_lengths_strips_redundant_en_and_active_lang() {
+        let en_only: &[&[u8]] = &[b"foo@en", b"bar@en", b"baz"];
+        assert_eq!(cleanup_help_tag_lengths(en_only, None), vec![3, 3, 3]);
+
+        // Keep `@en` when another language variant shares the same base.
+        let mixed: &[&[u8]] = &[b"foo@en", b"foo@ja", b"bar@en"];
+        assert_eq!(
+            cleanup_help_tag_lengths(mixed, Some(*b"ja")),
+            vec![6, 3, 3]
+        );
+    }
+
+    #[test]
+    fn split_and_trim_help_arg_handles_separators_and_escaped_whitespace() {
+        let mut buf = *b"topic  |next";
+        assert_eq!(split_help_nextcmd(&mut buf), Some(8));
+        assert_eq!(&buf[..7], b"topic  ");
+        assert_eq!(trim_help_arg_trailing_whitespace(&mut buf[..7]), 5);
+
+        let mut escaped = *b"topic\\ ";
+        assert_eq!(split_help_nextcmd(&mut escaped), None);
+        assert_eq!(trim_help_arg_trailing_whitespace(&mut escaped), 7);
+
+        let mut bar_bar = *b"a||b";
+        assert_eq!(split_help_nextcmd(&mut bar_bar), None);
+    }
+
+    #[test]
+    fn collect_help_langs_preserves_first_seen_order_and_dedups() {
+        let paths: &[&[u8]] = &[b"a.txt", b"b.jax", b"c.txt", b"d.frx", b"e.md", b"f.jaX"];
+        assert_eq!(
+            collect_help_langs(paths.iter().copied()),
+            vec![*b"en", *b"ja", *b"fr"]
+        );
     }
 }
