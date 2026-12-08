@@ -841,7 +841,8 @@ fn set_highlight(
     unsafe {
         let hl = highlight_group::reovim_syn_check_group(name.data, name.size);
         if hl == 0 {
-            helpers::invalid(err, c"highlight name".as_ptr().cast(), name.data, 0, true);
+            let name_bytes = (!name.data.is_null()).then(|| helpers::bytes(name.data));
+            helpers::invalid_cstr(err, c"highlight name", name_bytes, 0, true);
             return;
         }
         let mut link = -1;
@@ -1029,6 +1030,22 @@ fn input(id: u64, keys: String) -> i64 {
         os::reovim_input_enqueue(id, keys) as i64
     }
 }
+fn parse_mouse_modifiers(mod_bytes: &[u8]) -> Result<u8, u8> {
+    let mut modmask = 0;
+    for &b in mod_bytes {
+        if b == b'-' {
+            continue;
+        }
+        // Native char is signed on the supported platforms.
+        let m = keycodes::reovim_name_to_mod_mask(i32::from(b as i8));
+        if m == 0 {
+            return Err(b);
+        }
+        modmask |= m;
+    }
+    Ok(modmask as u8)
+}
+
 fn input_mouse(
     button: String,
     action: String,
@@ -1038,43 +1055,36 @@ fn input_mouse(
     col: i64,
     err: &mut Error,
 ) {
-    // SAFETY: `button`, `action`, `modifier` are valid `ApiString`s and `err` is writable.
-    unsafe {
+    // SAFETY: Main-thread editor runtime is live; `button`, `action`, and `modifier` are valid `ApiString`s.
+    let (button_bytes, action_bytes, mod_bytes) = unsafe {
         crate::api::ui::may_trigger_vim_suspend_resume(false);
-        if button.data.is_null() || action.data.is_null() {
-            validation(err, b"invalid button or action");
-            return;
-        }
-        let Some(code) = parse_mouse_code(
-            helpers::bytes(button.data),
-            helpers::bytes(action.data),
-            &vim_hf::mouse_codes(),
-        ) else {
-            validation(err, b"invalid button or action");
-            return;
-        };
-        let mut modmask = 0;
-        let mod_bytes = if modifier.size == 0 {
+        let button_bytes = (!button.data.is_null()).then(|| helpers::bytes(button.data));
+        let action_bytes = (!action.data.is_null()).then(|| helpers::bytes(action.data));
+        let mod_bytes = if modifier.size == 0 || modifier.data.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(modifier.data, modifier.size)
         };
-        for &b in mod_bytes {
-            if b == b'-' {
-                continue;
-            }
-            // Native char is signed on the supported platforms.
-            let m = keycodes::reovim_name_to_mod_mask(b as i8 as i32);
-            if m == 0 {
-                let message = format_invalid_modifier_error(b);
-                // A NUL formatted by %c terminates the resulting C error string.
-                validation(err, &message);
-                return;
-            }
-            modmask |= m;
+        (button_bytes, action_bytes, mod_bytes)
+    };
+    let (Some(button_bytes), Some(action_bytes)) = (button_bytes, action_bytes) else {
+        validation(err, b"invalid button or action");
+        return;
+    };
+    let Some(code) = parse_mouse_code(button_bytes, action_bytes, &vim_hf::mouse_codes()) else {
+        validation(err, b"invalid button or action");
+        return;
+    };
+    let modmask = match parse_mouse_modifiers(mod_bytes) {
+        Ok(mask) => mask,
+        Err(bad) => {
+            let message = format_invalid_modifier_error(bad);
+            // A NUL formatted by %c terminates the resulting C error string.
+            validation(err, &message);
+            return;
         }
-        os::reovim_input_enqueue_mouse(code, modmask as u8, grid as i32, row as i32, col as i32);
-    }
+    };
+    os::reovim_input_enqueue_mouse(code, modmask, grid as i32, row as i32, col as i32);
 }
 fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) -> String {
     if text.size == 0 {
@@ -1134,25 +1144,17 @@ fn del_keymap(id: u64, mode: String, lhs: String, err: &mut Error) {
     }
 }
 
-fn strwidth(text: String, err: &mut Error) -> i64 {
-    if text.size > i32::MAX as usize {
+fn strwidth(text: Option<&[u8]>, err: &mut Error) -> i64 {
+    let Some(bytes) = text else {
         helpers::set_invalid_bytes(err, b"text length", Some(b"(too long)"), 0, true);
         return 0;
-    }
-    // SAFETY: `text.data` is NUL-terminated; grid/width globals are live on main thread.
-    unsafe {
-        let g = crate::grid::controller::GridCtl;
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_string_cells(
-            text.data,
-            0,
-            false,
-            &widths,
-            crate::options::host::unicode_property(),
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            *g.arabic() != 0 && *g.bidi() == 0,
-        ) as i64
-    }
+    };
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::grid::controller::with_width_table(|table| {
+        i64::from(crate::grid::controller::string_cells_slice(
+            bytes, table, arabic,
+        ))
+    })
 }
 fn set_current_buffer(id: i32, err: &mut Error) {
     let Some(b) = helpers::find_buffer_live(id, err) else {
@@ -1348,13 +1350,7 @@ fn copy_cstr_into_bounded(dst: &mut [u8], src: &[u8]) -> bool {
     true
 }
 
-fn current_dir(dir: String, scratch: &mut [u8], err: &mut Error) {
-    let dir_bytes = if dir.size != 0 && !dir.data.is_null() {
-        // SAFETY: `dir.data` is valid for `dir.size` bytes when non-null and non-empty.
-        unsafe { core::slice::from_raw_parts(dir.data, dir.size) }
-    } else {
-        &[]
-    };
+fn current_dir(dir_bytes: &[u8], scratch: &mut [u8], err: &mut Error) {
     if !copy_cstr_into_bounded(scratch, dir_bytes) {
         helpers::set_invalid_bytes(err, b"directory name", Some(b"(too long)"), 0, true);
         return;
@@ -1451,36 +1447,33 @@ fn validate_mark_name(bytes: &[u8]) -> Result<(), &'static CStr> {
     }
     Ok(())
 }
-fn valid_mark(name: String, err: &mut Error) -> bool {
-    let bytes = if name.data.is_null() || name.size == 0 {
-        &[]
-    } else {
-        // SAFETY: `name.data` is valid for `name.size` bytes per `ApiString` contract.
-        unsafe { core::slice::from_raw_parts(name.data, name.size) }
-    };
+fn valid_mark_bytes(name: Option<&[u8]>, err: &mut Error) -> bool {
+    let bytes = name.unwrap_or(&[]);
     if let Err(reason) = validate_mark_name(bytes) {
-        helpers::invalid_cstr(
-            err,
-            reason,
-            (!name.data.is_null()).then_some(bytes),
-            0,
-            true,
-        );
+        helpers::invalid_cstr(err, reason, name, 0, true);
         false
     } else {
         true
     }
 }
-fn del_mark(name: String, err: &mut Error) -> bool {
-    valid_mark(name, err) && helpers::mark(None, name, 0, 0, err)
+fn del_mark(name: String, name_bytes: Option<&[u8]>, err: &mut Error) -> bool {
+    valid_mark_bytes(name_bytes, err) && helpers::mark(None, name, 0, 0, err)
 }
-fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: &mut Error) -> Array {
-    if !valid_mark(name, err) {
+fn get_mark(
+    name_bytes: Option<&[u8]>,
+    _opts: *mut c_void,
+    arena: *mut Arena,
+    err: &mut Error,
+) -> Array {
+    if !valid_mark_bytes(name_bytes, err) {
         return helpers::empty_array();
     }
-    // SAFETY: `valid_mark` confirmed `name` has length 1; mark/buffer globals are live on main thread.
+    let Some(&[mark_byte]) = name_bytes else {
+        return helpers::empty_array();
+    };
+    // SAFETY: `valid_mark_bytes` confirmed `mark_byte` is a single valid mark byte; mark/buffer globals are live on main thread.
     unsafe {
-        let m = value::marks::reovim_mark_get_global(false, *name.data as i32);
+        let m = value::marks::reovim_mark_get_global(false, i32::from(mark_byte));
         let pos = (*m).mark.position;
         let mut allocated = (*m).mark.number != 0;
         let mut number = (*m).mark.number;
@@ -1598,7 +1591,8 @@ fn put_text(
             additional: ptr::null_mut(),
         };
         if !register::reovim_prepare_yankreg_from_object(&mut reg, type_, lines.size) {
-            helpers::invalid(err, c"type".as_ptr().cast(), type_.data, 0, true);
+            let type_bytes = (!type_.data.is_null()).then(|| helpers::bytes(type_.data));
+            helpers::invalid_cstr(err, c"type", type_bytes, 0, true);
             return;
         }
         if lines.size == 0 || lines.items.is_null() {
@@ -2300,6 +2294,35 @@ unsafe fn statusline_highlight(
         dictionary(info)
     }
 }
+fn resolve_statuscol_hl_ids(
+    use_cursorline_hl: bool,
+    number_id: i32,
+    relativenumber: i32,
+    line: i32,
+    cursor_line: i32,
+    groups: &[i32; 6],
+) -> (i32, i32) {
+    let scl_id = if use_cursorline_hl {
+        groups[0]
+    } else {
+        groups[1]
+    };
+    let stc_id = if number_id != 0 {
+        number_id
+    } else if use_cursorline_hl {
+        groups[2]
+    } else if relativenumber != 0 {
+        if line < cursor_line {
+            groups[3]
+        } else {
+            groups[4]
+        }
+    } else {
+        groups[5]
+    };
+    (scl_id, stc_id)
+}
+
 fn eval_statusline(
     text: String,
     opts: &StatuslineOptions,
@@ -2329,12 +2352,7 @@ fn eval_statusline(
                 ) as usize
                     != opts.fillchar.size
             {
-                helpers::expected(
-                    err,
-                    c"fillchar".as_ptr().cast(),
-                    c"single character".as_ptr().cast(),
-                    ptr::null(),
-                );
+                helpers::set_expected_bytes(err, b"fillchar", b"single character", None);
                 return helpers::empty_dict();
             }
             let mut c = 0;
@@ -2403,24 +2421,14 @@ fn eval_statusline(
                 crate::statusline::status_hf::lines(),
             );
             column.sign_cursorline = if use_cursorline_hl { cursor_id } else { 0 };
-            scl_id = if use_cursorline_hl {
-                vim_hf::statusline_groups()[0]
-            } else {
-                vim_hf::statusline_groups()[1]
-            };
-            stc_id = if number_id != 0 {
-                number_id
-            } else if use_cursorline_hl {
-                vim_hf::statusline_groups()[2]
-            } else if win_live.read(win::RELATIVENUMBER) != 0 {
-                if line < win_live.read(win::CURSOR).line {
-                    vim_hf::statusline_groups()[3]
-                } else {
-                    vim_hf::statusline_groups()[4]
-                }
-            } else {
-                vim_hf::statusline_groups()[5]
-            };
+            (scl_id, stc_id) = resolve_statuscol_hl_ids(
+                use_cursorline_hl,
+                number_id,
+                win_live.read(win::RELATIVENUMBER),
+                line,
+                win_live.read(win::CURSOR).line,
+                &vim_hf::statusline_groups(),
+            );
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 crate::statusline::status_hf::line_variable(),
                 line as i64,
@@ -2719,7 +2727,16 @@ api_entry!("nvim_input_mouse",nvim_input_mouse,(button:String,action:String,modi
 api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,safe,(text:String,from_part:bool,do_lt:bool,special:bool)->String,replace_termcodes(text,from_part,do_lt,special));
 api_entry_export!("nvim_exec_lua",nvim_exec_lua,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object,lua_exec(code,args,arena,&mut *err));
 api_entry!("nvim__exec_lua_fast",nvim__exec_lua_fast,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object,lua_exec(code,args,arena,&mut *err));
-api_entry!("nvim_strwidth",nvim_strwidth,(text:String,err:*mut Error)->i64,strwidth(text,&mut *err));
+api_entry!("nvim_strwidth",nvim_strwidth,(text:String,err:*mut Error)->i64,{
+    let bytes = if text.size > i32::MAX as usize {
+        None
+    } else if text.data.is_null() || text.size == 0 {
+        Some(&[][..])
+    } else {
+        Some(core::slice::from_raw_parts(text.data, text.size))
+    };
+    strwidth(bytes, &mut *err)
+});
 api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,(arena:*mut Arena,err:*mut Error)->Array,runtime_paths(arena,&mut *err));
 api_entry!("nvim__runtime_inspect",nvim__runtime_inspect,(arena:*mut Arena)->Array,runtime_inspect(arena));
 api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array,runtime_file(name,all,arena,&mut *err));
@@ -2774,16 +2791,42 @@ api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,are
 api_entry!("nvim__screenshot",nvim__screenshot,safe,(path:String)->(),screenshot(path));
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,safe,()->(),invalidate_glyphs());
 api_entry!("nvim__unpack",nvim__unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object,unpack(text,arena,&mut *err));
-api_entry!("nvim_del_mark",nvim_del_mark,(name:String,err:*mut Error)->bool,del_mark(name,&mut *err));
-api_entry!("nvim_get_mark",nvim_get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array,get_mark(name,opts,arena,&mut *err));
+api_entry!("nvim_del_mark",nvim_del_mark,(name:String,err:*mut Error)->bool,{
+    let name_bytes = (!name.data.is_null()).then(|| {
+        if name.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(name.data, name.size)
+        }
+    });
+    del_mark(name, name_bytes, &mut *err)
+});
+api_entry!("nvim_get_mark",nvim_get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array,{
+    let name_bytes = (!name.data.is_null()).then(|| {
+        if name.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(name.data, name.size)
+        }
+    });
+    get_mark(name_bytes, opts, arena, &mut *err)
+});
 api_entry!("nvim_eval_statusline",nvim_eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict,eval_statusline(text,&*opts,arena,&mut *err));
 api_entry!("nvim__redraw",nvim__redraw,(opts:*mut RedrawOptions,err:*mut Error)->(),redraw(&mut *opts,&mut *err));
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
 pub unsafe extern "C" fn nvim_set_current_dir(dir: String, err: *mut Error) {
     let mut scratch = [0u8; MAX_PATH_SCRATCH];
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    current_dir(dir, &mut scratch, unsafe { &mut *err });
+    // SAFETY: Caller supplies a valid `ApiString` (`dir`) and writable `Error` pointer.
+    let (dir_bytes, err_ref) = unsafe {
+        let bytes = if dir.size != 0 && !dir.data.is_null() {
+            core::slice::from_raw_parts(dir.data, dir.size)
+        } else {
+            &[]
+        };
+        (bytes, &mut *err)
+    };
+    current_dir(dir_bytes, &mut scratch, err_ref);
 }
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
@@ -3035,5 +3078,52 @@ mod vim_api_safe_tests {
         let non_empty = super::cstr_literal(c"return vim.paste(...)");
         assert!(!non_empty.data.is_null());
         assert_eq!(non_empty.size, b"return vim.paste(...)".len());
+    }
+
+    #[test]
+    fn parse_mouse_modifiers_and_statuscol_hl_ids_are_safe_rust() {
+        assert_eq!(super::parse_mouse_modifiers(b""), Ok(0));
+        assert_eq!(super::parse_mouse_modifiers(b"-"), Ok(0));
+        assert_eq!(super::parse_mouse_modifiers(b"Z"), Err(b'Z'));
+
+        let groups = [10, 20, 30, 40, 50, 60];
+        assert_eq!(
+            super::resolve_statuscol_hl_ids(true, 99, 1, 5, 10, &groups),
+            (10, 99)
+        );
+        assert_eq!(
+            super::resolve_statuscol_hl_ids(true, 0, 1, 5, 10, &groups),
+            (10, 30)
+        );
+        assert_eq!(
+            super::resolve_statuscol_hl_ids(false, 0, 1, 5, 10, &groups),
+            (20, 40)
+        );
+        assert_eq!(
+            super::resolve_statuscol_hl_ids(false, 0, 1, 10, 10, &groups),
+            (20, 50)
+        );
+        assert_eq!(
+            super::resolve_statuscol_hl_ids(false, 0, 0, 5, 10, &groups),
+            (20, 60)
+        );
+    }
+
+    #[test]
+    fn strwidth_rejects_oversized_and_valid_mark_bytes_validates() {
+        let mut err = super::Error {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        assert_eq!(super::strwidth(None, &mut err), 0);
+        assert_eq!(err.kind, 1);
+        super::helpers::clear_error_ref(&mut err);
+
+        assert!(super::valid_mark_bytes(Some(b"A"), &mut err));
+        assert_eq!(err.kind, -1);
+
+        assert!(!super::valid_mark_bytes(None, &mut err));
+        assert_eq!(err.kind, 1);
+        super::helpers::clear_error_ref(&mut err);
     }
 }
