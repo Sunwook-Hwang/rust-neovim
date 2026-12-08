@@ -17,8 +17,11 @@ use crate::{
         reovim_upcall_l6u_syn_present as syntax_present,
     },
 };
-use core::{ffi::c_void, mem, ptr};
-use reovim_base::SyncCell;
+use core::{
+    ffi::c_void,
+    mem, ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use reovim_base::{
     allocation::{self, xmalloc},
     garray::GArray,
@@ -36,7 +39,7 @@ const OFF_B_ML_LINE_COUNT: usize = 8;
 const OFF_B_P_SPO_FLAGS: usize = 1120;
 
 #[allow(non_upper_case_globals)]
-static spell_expand_need_cap: SyncCell<bool> = SyncCell::new(false);
+static spell_expand_need_cap: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -347,7 +350,7 @@ unsafe fn expand_cap(col: i32) {
     unsafe {
         let w =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
-        *spell_expand_need_cap.get() = needs_cap(w, (*cursor(w)).line, col);
+        spell_expand_need_cap.store(needs_cap(w, (*cursor(w)).line, col), Ordering::Relaxed);
     }
 }
 unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
@@ -358,7 +361,7 @@ unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
             &mut array,
             pattern,
             100,
-            *spell_expand_need_cap.get(),
+            spell_expand_need_cap.load(Ordering::Relaxed),
             true,
         );
         *matches = array.data.cast();

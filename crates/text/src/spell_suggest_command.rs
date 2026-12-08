@@ -119,7 +119,7 @@ use crate::spell_suggest_drive::bytes;
 unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
     // SAFETY: `sug` holds valid suggestion entries and `badptr`.
     unsafe {
-        let flags = *sps_flags.get();
+        let flags = sps_flags.load(core::sync::atomic::Ordering::Relaxed);
         let rl = sugcmd_choose_begin(sug.badlen, sug.badptr);
         let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
@@ -284,10 +284,12 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             let line = allocation::xmalloc(len + 1).cast::<u8>();
             ptr::copy_nonoverlapping(curline, line, len);
             *line.add(len) = 0;
-            *spell_suggest_timeout.get() = 5000;
+            spell_suggest_timeout.store(5000, core::sync::atomic::Ordering::Relaxed);
 
             let mut sug = mem::zeroed::<SugInfo>();
-            let limit = (*sps_limit.get()).min(rows - 2);
+            let limit = sps_limit
+                .load(core::sync::atomic::Ordering::Relaxed)
+                .min(rows - 2);
             suggest_drive::find_suggest(
                 line.add((*cursor()).col as usize),
                 badlen,

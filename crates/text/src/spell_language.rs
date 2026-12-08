@@ -22,8 +22,8 @@ use crate::{
 use core::{
     ffi::{CStr, c_void},
     mem, ptr,
+    sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::SyncCell;
 use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::upcalls::path_fnamecmp as fnamecmp;
@@ -36,7 +36,25 @@ use reovim_base::{
 const UPD_NOT_VALID: i32 = 40;
 
 #[allow(non_upper_case_globals)]
-static reovim_spell_language_recursive: SyncCell<bool> = SyncCell::new(false);
+static reovim_spell_language_recursive: AtomicBool = AtomicBool::new(false);
+
+struct LanguageRecursionGuard<'a>(&'a AtomicBool);
+
+impl<'a> LanguageRecursionGuard<'a> {
+    fn try_enter(flag: &'a AtomicBool) -> Option<Self> {
+        if flag.swap(true, Ordering::Relaxed) {
+            None
+        } else {
+            Some(Self(flag))
+        }
+    }
+}
+
+impl Drop for LanguageRecursionGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
 
 pub const OFF_W_BUFFER: usize = 8;
 const OFF_B_LOCKED: usize = 144;
@@ -264,10 +282,11 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
     unsafe {
         let mut reference: BufRefRaw = mem::zeroed();
         bufref_init((&raw mut reference).cast(), *field(w, OFF_W_BUFFER));
-        if *reovim_spell_language_recursive.get() {
+        let Some(_recursion_guard) =
+            LanguageRecursionGuard::try_enter(&reovim_spell_language_recursive)
+        else {
             return ptr::null_mut();
-        }
-        *reovim_spell_language_recursive.get() = true;
+        };
         let mut array: GArray = mem::zeroed();
         garray::reovim_ga_init(&mut array, mem::size_of::<Language>() as i32, 2);
         dictionary::reovim_spell_dictionary_midword_clear(w);
@@ -528,7 +547,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
             ptr::null_mut()
         };
         xfree(copy.cast());
-        *reovim_spell_language_recursive.get() = false;
+        drop(_recursion_guard);
         result
     }
 }
@@ -608,6 +627,19 @@ pub use parse as reovim_spell_language_parse_direct;
 
 #[cfg(test)]
 mod spell_language_safe_tests {
+    use super::*;
+
+    #[test]
+    fn language_recursion_guard_blocks_reentry_and_clears_on_drop() {
+        let flag = AtomicBool::new(false);
+        {
+            let _g = LanguageRecursionGuard::try_enter(&flag).expect("first entry");
+            assert!(flag.load(Ordering::Relaxed));
+            assert!(LanguageRecursionGuard::try_enter(&flag).is_none());
+        }
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(LanguageRecursionGuard::try_enter(&flag).is_some());
+    }
     use super::{find_spl_filename_region, stem_before_dot_len};
 
     #[test]

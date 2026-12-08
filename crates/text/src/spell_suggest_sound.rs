@@ -9,7 +9,7 @@ use crate::spell_suggest_walk as suggest_walk;
 use crate::upcalls::{
     reovim_upcall_l0_siemsg_bytes as siemsg_bytes, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
 };
-use reovim_base::SyncCell;
+use core::sync::atomic::{AtomicI32, Ordering};
 use reovim_base::{
     hash::reovim_hash_hash,
     hashtab::{self, HashItem},
@@ -17,7 +17,7 @@ use reovim_base::{
 };
 
 #[allow(non_upper_case_globals)]
-pub static sps_flags: SyncCell<i32> = SyncCell::new(1); // SPS_BEST
+pub static sps_flags: AtomicI32 = AtomicI32::new(1); // SPS_BEST
 use core::{ffi::CStr, ptr};
 use reovim_base::allocation;
 
@@ -390,7 +390,7 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
                 };
 
                 // Add the suggestion.
-                if *sps_flags.get() & SPS_DOUBLE != 0 {
+                if sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0 {
                     // Add the suggestion if the score isn't too bad.
                     if score <= (*su).maxscore {
                         suggest_list::add(

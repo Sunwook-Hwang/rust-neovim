@@ -28,7 +28,8 @@ pub static spelltab: SyncCell<Table> = SyncCell::new(Table {
 });
 
 #[allow(non_upper_case_globals)]
-pub static did_set_spelltab: SyncCell<bool> = SyncCell::new(false);
+pub static did_set_spelltab: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 pub const OFF_W_S: usize = 16;
 pub const OFF_W_P_SPELL: usize = 1036;
@@ -673,7 +674,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_table_clear(t: *mut Table) {
 pub unsafe extern "C-unwind" fn reovim_spell_table_init() {
     // SAFETY: Global `spelltab` and `did_set_spelltab` are initialized on the main thread.
     unsafe {
-        *did_set_spelltab.get() = false;
+        did_set_spelltab.store(false, core::sync::atomic::Ordering::Relaxed);
         let tab = &mut *spelltab.get();
         tab.clear();
         for i in 128..256 {

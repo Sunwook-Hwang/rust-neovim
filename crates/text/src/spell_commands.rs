@@ -167,9 +167,9 @@ pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
         let Some(limits) = parse_mkspellmem(input) else {
             return FAIL;
         };
-        *compress_start.get() = limits.start;
-        *compress_inc.get() = limits.incr;
-        *compress_added.get() = limits.added;
+        compress_start.store(limits.start, core::sync::atomic::Ordering::Relaxed);
+        compress_inc.store(limits.incr, core::sync::atomic::Ordering::Relaxed);
+        compress_added.store(limits.added, core::sync::atomic::Ordering::Relaxed);
         OK
     }
 }

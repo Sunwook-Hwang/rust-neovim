@@ -214,7 +214,7 @@ unsafe fn region(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
 }
 unsafe fn finish(t: *mut Table) -> i32 {
     unsafe {
-        if *did_set_spelltab.get() {
+        if did_set_spelltab.load(core::sync::atomic::Ordering::Relaxed) {
             for i in 0..256 {
                 if (*spelltab.get()).word[i] != (*t).word[i]
                     || (*spelltab.get()).upper[i] != (*t).upper[i]
@@ -231,7 +231,7 @@ unsafe fn finish(t: *mut Table) -> i32 {
             }
         } else {
             ptr::copy_nonoverlapping(t, spelltab.get(), 1);
-            *did_set_spelltab.get() = true;
+            did_set_spelltab.store(true, core::sync::atomic::Ordering::Relaxed);
         }
         1
     }
