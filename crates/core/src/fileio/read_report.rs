@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
-    options::{load, reovim_shortmess},
+    options::reovim_shortmess,
     text::{length, reovim_text_strlcat},
 };
 use core::ptr;
@@ -36,7 +36,9 @@ pub(super) unsafe fn report(
         if (1..=3).contains(&kind) {
             append(kind + 9);
         }
-        if load::<i32>(current, crate::value::window::BUFFER_READONLY) != 0 {
+        if reovim_base::typed_refs::LiveBuffer::from_raw(current)
+            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0)
+        {
             append(if reovim_shortmess(i32::from(b'r')) {
                 13
             } else {

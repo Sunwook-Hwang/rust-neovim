@@ -2,7 +2,6 @@
 use super::retired;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
-    options::field,
     paths::reovim_path_with_url,
     storage::memfile::{MemFile, reovim_mf_fullname},
     text::length,
@@ -61,44 +60,47 @@ pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool
 }
 
 pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
+    use reovim_base::typed_refs::{LiveBufferMut, buf as bf};
     // SAFETY: Caller passes a valid `buf_T` pointer and NUL-terminated directory path `dir`.
     unsafe {
-        let name = field::<*mut u8>(buf, crate::value::window::BUF_FNAME);
-        let short = field::<*mut u8>(buf, crate::value::window::BUF_SFNAME);
-        if (*name).is_null()
+        let Some(mut live_buf) = LiveBufferMut::from_raw(buf) else {
+            return;
+        };
+        let name = live_buf.read(bf::FNAME);
+        let short = live_buf.read(bf::SFNAME);
+        if name.is_null()
             || bt_nofilename(buf)
-            || reovim_path_with_url(*name) != 0
-            || (force == 0 && !(*short).is_null() && !crate::paths::native::is_absolute(*short))
+            || reovim_path_with_url(name) != 0
+            || (force == 0 && !short.is_null() && !crate::paths::native::is_absolute(short))
         {
             return;
         }
-        let full = *field::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME);
-        if *short != full {
-            reovim_xfree((*short).cast());
-            *short = ptr::null_mut();
+        let full = live_buf.read(bf::FULL_NAME);
+        if short != full {
+            reovim_xfree(short.cast());
+            live_buf.write(bf::SFNAME, ptr::null_mut());
         }
         let suffix = crate::paths::native::shorten(full, dir);
         if suffix.is_null() {
-            *name = full;
+            live_buf.write(bf::FNAME, full);
         } else {
-            *short = reovim_xstrdup(suffix);
-            *name = *short;
+            let dup = reovim_xstrdup(suffix);
+            live_buf.write(bf::SFNAME, dup);
+            live_buf.write(bf::FNAME, dup);
         }
     }
 }
 
 pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
+    use reovim_base::typed_refs::{LiveBuffer, buf as bf};
     // SAFETY: Caller provides a `MAXPATHL`-byte scratch buffer `dir` on the main thread.
     unsafe {
         crate::paths::native::cwd(dir, retired::MAXPATHL);
         let mut buf = *crate::value::window::host::first_buffer();
-        while !buf.is_null() {
+        while let Some(live_buf) = LiveBuffer::from_raw(buf) {
             shorten(buf, dir, force);
-            reovim_mf_fullname(*field::<*mut MemFile>(
-                buf,
-                crate::value::window::BUFFER_MEMFILE,
-            ));
-            buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
+            reovim_mf_fullname(live_buf.read(bf::MEMFILE).cast::<MemFile>());
+            buf = live_buf.read(bf::NEXT);
         }
         reovim_upcall_l6s_status_redraw_all();
         reovim_base::editor_globals::set_redraw_tabline(true);

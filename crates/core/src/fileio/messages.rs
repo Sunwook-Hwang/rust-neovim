@@ -7,7 +7,7 @@ use crate::{
         reovim_msg_check_for_delay, reovim_msg_clr_eos, reovim_msg_may_trunc, reovim_msg_outtrans,
         reovim_msg_progress, reovim_msg_putchar, reovim_msg_start,
     },
-    options::{field, reovim_shortmess},
+    options::reovim_shortmess,
     text::{length, reovim_text_strlcat},
 };
 use core::ffi::c_void;
@@ -22,7 +22,8 @@ pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name:
         if cap == 0 {
             return;
         }
-        let help = !buffer.is_null() && *field::<bool>(buffer, crate::value::window::BUFFER_HELP);
+        let help = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::HELP));
         *dst = b'"';
         reovim_home_replace(
             help,

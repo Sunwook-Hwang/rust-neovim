@@ -12,7 +12,6 @@ use crate::{
     },
     filesystem::{operations::reovim_os_remove, reovim_os_open},
     message::reovim_msg,
-    options::field,
     storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, reovim_setfname},
@@ -30,8 +29,13 @@ pub(super) const fn events() -> [i32; 4] {
 }
 
 pub(super) unsafe fn autocmd_did_filetype(buffer: *mut c_void) -> *mut bool {
+    use reovim_base::typed_refs::{LiveBufferMut, buf};
     // The autocommand engine records FileType execution separately from b_did_filetype.
-    unsafe { field(buffer, crate::autocmd::engine::BUFFER[3]) }
+    // SAFETY: Caller passes a live `buf_T*` on the main thread.
+    unsafe {
+        LiveBufferMut::from_raw(buffer)
+            .map_or(ptr::null_mut(), |b| b.field_ptr(buf::AU_DID_FILETYPE))
+    }
 }
 pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8 {
     unsafe {
@@ -69,6 +73,8 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
     }
 }
 pub(super) unsafe fn set_name(name: *mut u8, short: *mut u8) -> i32 {
+    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+    // SAFETY: Caller runs on the editor main thread with valid filename pointers.
     unsafe {
         let orig = *crate::value::window::host::current_buf();
         let apply = |event| {
@@ -80,7 +86,7 @@ pub(super) unsafe fn set_name(name: *mut u8, short: *mut u8) -> i32 {
                 *crate::value::window::host::current_buf(),
             );
         };
-        if *field::<i32>(orig, crate::value::window::BUF_LISTED) != 0 {
+        if LiveBuffer::from_raw(orig).is_some_and(|b| b.read(buf::LISTED) != 0) {
             apply(events()[0]);
         }
         apply(events()[1]);
@@ -97,27 +103,23 @@ pub(super) unsafe fn set_name(name: *mut u8, short: *mut u8) -> i32 {
             short,
             false,
         ) != 0
+            && let Some(mut cur) =
+                LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
         {
-            *field::<i32>(
-                *crate::value::window::host::current_buf(),
-                crate::value::window::BUFFER_FLAGS,
-            ) |= super::retired::BF_NOTEDITED;
+            let flags = cur.read(buf::FLAGS);
+            cur.write(buf::FLAGS, flags | super::retired::BF_NOTEDITED);
         }
         apply(events()[2]);
-        if *field::<i32>(
-            *crate::value::window::host::current_buf(),
-            crate::value::window::BUF_LISTED,
-        ) != 0
+        if LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+            .is_some_and(|b| b.read(buf::LISTED) != 0)
         {
             apply(events()[3]);
         }
         if reovim_upcall_feat_ex_aborting() {
             return 0;
         }
-        if **field::<*mut u8>(
-            *crate::value::window::host::current_buf(),
-            crate::value::window::BUFFER_FILETYPE,
-        ) == 0
+        if LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+            .is_some_and(|b| *b.read(buf::FILETYPE) == 0)
         {
             if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
                 // Group parsing can temporarily terminate the input.
@@ -130,12 +132,17 @@ pub(super) unsafe fn set_name(name: *mut u8, short: *mut u8) -> i32 {
     }
 }
 pub(crate) unsafe fn move_lines(from: *mut c_void, to: *mut c_void) -> i32 {
+    use reovim_base::typed_refs::{LiveBuffer, buf};
+    // SAFETY: Caller passes live `from` and `to` `buf_T*` on the main thread.
     unsafe {
+        let Some(live_from) = LiveBuffer::from_raw(from) else {
+            return 0;
+        };
         let saved = *crate::value::window::host::current_buf();
         *crate::value::window::host::current_buf() = to;
         let mut n = 1;
         let mut ok = 1;
-        while n <= *field::<i32>(from, crate::value::window::BUF_LINES) {
+        while n <= live_from.read(buf::LINES) {
             let copy = reovim_xmemdupz(
                 reovim_ml_get_buf(from, n).cast(),
                 reovim_ml_get_length(from, n) as usize,
@@ -149,7 +156,7 @@ pub(crate) unsafe fn move_lines(from: *mut c_void, to: *mut c_void) -> i32 {
         }
         if ok != 0 {
             *crate::value::window::host::current_buf() = from;
-            let mut n = *field::<i32>(from, crate::value::window::BUF_LINES);
+            let mut n = live_from.read(buf::LINES);
             while n > 0 {
                 if reovim_ml_delete_current(n, 0) == 0 {
                     ok = 0;

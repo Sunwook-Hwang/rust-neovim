@@ -7,7 +7,6 @@ use crate::{
     environment::reovim_home_replace_save,
     filesystem::{Stat, reovim_os_fileinfo, reovim_os_isdir, reovim_os_path_exists},
     message,
-    options::field,
     storage::{
         buffer,
         undo::{self, file::reovim_undo_write_file, metadata::reovim_undo_hash},
@@ -48,6 +47,8 @@ impl Reason {
     }
 }
 pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
+    use reovim_base::typed_refs::{LiveBuffer, buf};
+    // SAFETY: Called on the editor main thread while buffer list globals are initialized.
     unsafe {
         if reovim_base::editor_globals::no_check_timestamps() > 0 {
             return 0;
@@ -60,10 +61,8 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             || reovim_base::editor_globals::global_busy() != 0
             || crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed() == 0
             || (reovim_base::editor_globals::autocmd_busy() != 0)
-            || *field::<i32>(
-                *crate::value::window::host::current_buf(),
-                retired::ro_locked_offset(),
-            ) > 0
+            || LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+                .is_some_and(|lb| lb.read(buf::READ_LOCK) > 0)
             || reovim_base::editor_globals::allbuf_lock() > 0
         {
             reovim_base::editor_globals::set_need_check_timestamps(true);
@@ -74,8 +73,8 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         *retired::already_warned_ptr() = false;
         let mut did = 0;
         let mut b = *crate::value::window::host::first_buffer();
-        while !b.is_null() {
-            if *field::<i32>(b, crate::value::window::BUF_WINDOWS) > 0 {
+        while let Some(live_b) = LiveBuffer::from_raw(b) {
+            if live_b.read(buf::WINDOWS) > 0 {
                 let mut saved = MaybeUninit::<BufferRef>::uninit();
                 buffer::reovim_buffer_reference(saved.as_mut_ptr().cast(), b);
                 let result = buffer(b);
@@ -84,7 +83,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
                     b = *crate::value::window::host::first_buffer();
                 }
             }
-            b = *field::<*mut c_void>(b, crate::value::window::BUFFER_NEXT);
+            b = LiveBuffer::from_raw(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT));
         }
         *crate::value::window::host::no_wait_return() -= 1;
         reovim_base::editor_globals::set_need_check_timestamps(false);
@@ -97,11 +96,13 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
 }
 // Return the selected reload and whether an error was displayed.
 unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) -> (Reload, bool) {
+    use reovim_base::typed_refs::{LiveBuffer, buf};
+    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
-        let name = reovim_home_replace_save(
-            *field::<bool>(b, crate::value::window::BUFFER_HELP),
-            *field::<*mut u8>(b, crate::value::window::BUF_FNAME),
-        );
+        let (is_help, fname) = LiveBuffer::from_raw(b).map_or((false, ptr::null_mut()), |lb| {
+            (lb.read(buf::HELP), lb.read(buf::FNAME))
+        });
+        let name = reovim_home_replace_save(is_help, fname);
         let msg = retired::file_timestamp_translation(id);
         let details = help.map_or(c"".as_ptr().cast(), |id| {
             retired::file_timestamp_translation(id)
@@ -177,28 +178,31 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
     }
 }
 pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
+    use reovim_base::typed_refs::{LiveBufferMut, buf};
+    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
-        let orig_size_off = crate::value::window::READ_MTIME_NS + 8;
-        let orig_mode_off = retired::orig_mode_offset();
-        let old_size = *field::<u64>(b, orig_size_off);
-        let old_mode = *field::<i32>(b, orig_mode_off);
+        let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
+            return 0;
+        };
+        let old_size = live_b.read(buf::ORIG_SIZE);
+        let old_mode = live_b.read(buf::ORIG_MODE);
         let mut saved = MaybeUninit::<BufferRef>::uninit();
         buffer::reovim_buffer_reference(saved.as_mut_ptr().cast(), b);
-        let full = *field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME);
-        if !(*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
+        let full = live_b.read(buf::FULL_NAME);
+        if !live_b.read(buf::TERMINAL).is_null()
             || full.is_null()
-            || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null()
+            || live_b.read(buf::MEMFILE).is_null()
             || !buffer::reovim_buffer_type(b, 1)
-            || *field::<bool>(b, crate::value::window::BUFFER_SAVING)
+            || live_b.read(buf::SAVING)
             || *BUSY.get()
         {
             return 0;
         }
-        let sec = field::<i64>(b, crate::value::window::BUFFER_MODIFIED_SECONDS);
-        let ns = field::<i64>(b, crate::value::window::BUFFER_MODIFIED_NANOSECONDS);
-        let mode = field::<i32>(b, orig_mode_off);
-        let size = field::<u64>(b, orig_size_off);
-        let flags = field::<i32>(b, crate::value::window::BUFFER_FLAGS);
+        let sec = live_b.field_ptr(buf::MTIME);
+        let ns = live_b.field_ptr(buf::MTIME_NS);
+        let mode = live_b.field_ptr(buf::ORIG_MODE);
+        let size = live_b.field_ptr(buf::ORIG_SIZE);
+        let flags = live_b.field_ptr(buf::FLAGS);
         let prev = *sec;
         let mut stat = Stat::default();
         let mut exists = false;
@@ -223,8 +227,8 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 *size = 0;
                 *mode = 0;
             }
-            let name = *field::<*mut u8>(b, crate::value::window::BUF_FNAME);
-            let auto = *field::<i32>(b, crate::value::window::CLEANUP_B_P_AR);
+            let name = live_b.read(buf::FNAME);
+            let auto = live_b.read(buf::AUTOREAD);
             let changed = || undo::reovim_undo_buffer_changed(b);
             if !reovim_os_isdir(name) {
                 if (if auto >= 0 {
@@ -263,7 +267,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     reovim_base::editor_globals::set_allbuf_lock(
                         reovim_base::editor_globals::allbuf_lock() + 1,
                     );
-                    let event_name = *field::<*mut u8>(b, crate::value::window::BUF_FNAME);
+                    let event_name = live_b.read(buf::FNAME);
                     let mut handled = reovim_autocmd_apply(
                         retired::EVENT_FILECHANGEDSHELL,
                         event_name,
@@ -302,8 +306,8 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                             Reason::Changed => warn = Some((2, Some(5), true)),
                             Reason::Mode => warn = Some((3, Some(6), true)),
                             Reason::Time => {
-                                *field::<i64>(b, crate::value::window::READ_MTIME) = *sec;
-                                *field::<i64>(b, crate::value::window::READ_MTIME_NS) = *ns;
+                                live_b.write(buf::MTIME_READ, *sec);
+                                live_b.write(buf::MTIME_READ_NS, *ns);
                             }
                             Reason::Deleted => {}
                         }
@@ -325,8 +329,8 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         if reload_kind != Reload::None {
             reload::reload(b, old_mode, reload_kind == Reload::Detect);
             if window::reovim_bufref_valid(saved.as_mut_ptr())
-                && *field::<i32>(b, crate::value::window::BUFFER_UNDOFILE) != 0
-                && !(*field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME)).is_null()
+                && live_b.read(buf::UNDOFILE) != 0
+                && !live_b.read(buf::FULL_NAME).is_null()
             {
                 let mut hash = [0; 32];
                 reovim_undo_hash(b, hash.as_mut_ptr());
@@ -334,7 +338,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             }
         }
         if window::reovim_bufref_valid(saved.as_mut_ptr()) && result != 0 {
-            let name = *field::<*mut u8>(b, crate::value::window::BUF_FNAME);
+            let name = live_b.read(buf::FNAME);
             reovim_autocmd_apply(retired::EVENT_FILECHANGEDSHELLPOST, name, name, false, b);
         }
         result

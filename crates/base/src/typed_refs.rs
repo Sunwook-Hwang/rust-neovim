@@ -1885,6 +1885,11 @@ pub mod buf {
     pub const FIRST_ABBR: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7672);
     /// `offsetof(buf_T, b_keep_filetype)` (`bool`)
     pub const KEEP_FILETYPE: FieldOffset<BufferTag, bool> = FieldOffset::new(7743);
+    /// Autocommand engine `b_au_did_filetype` flag (separate from `b_did_filetype` at 7742).
+    pub const AU_DID_FILETYPE: FieldOffset<BufferTag, bool> = FieldOffset::new(7744);
+    pub const AUTOREAD: FieldOffset<BufferTag, i32> = FieldOffset::new(window::CLEANUP_B_P_AR);
+    pub const BAD_CHAR: FieldOffset<BufferTag, i32> =
+        FieldOffset::new(window::BUFFER_START_ENCODING + core::mem::size_of::<*mut c_void>());
     /// `offsetof(buf_T, b_u_oldhead)` (`u_header_T *`)
     pub const U_OLDHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7752);
     /// `offsetof(buf_T, b_u_newhead)` (`u_header_T *`)
@@ -1968,6 +1973,7 @@ pub mod buf {
     /// `offsetof(buf_T, update_need_codepoints)` (`bool`)
     pub const UPDATE_NEED_CODEPOINTS: FieldOffset<BufferTag, bool> = FieldOffset::new(12704);
     /// `offsetof(buf_T, deleted_bytes2)` (`size_t`)
+    pub const DELETED_BYTES: FieldOffset<BufferTag, usize> = FieldOffset::new(12712);
     pub const DELETED_BYTES2: FieldOffset<BufferTag, usize> = FieldOffset::new(12720);
     /// `offsetof(buf_T, deleted_codepoints)` (`size_t`)
     pub const DELETED_CODEPOINTS: FieldOffset<BufferTag, usize> = FieldOffset::new(12728);
@@ -3346,6 +3352,10 @@ mod tests {
         assert_aligned(buf::CHARTAB);
         assert_aligned(buf::FIRST_ABBR);
         assert_aligned(buf::KEEP_FILETYPE);
+        assert_aligned(buf::AU_DID_FILETYPE);
+        assert_aligned(buf::AUTOREAD);
+        assert_aligned(buf::BAD_CHAR);
+        assert_aligned(buf::DELETED_BYTES);
         assert_aligned(buf::U_OLDHEAD);
         assert_aligned(buf::U_NEWHEAD);
         assert_aligned(buf::U_CURHEAD);

@@ -16,7 +16,6 @@ use crate::{
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     startup::globals_retired,
     value::abi_types::Exarg,
-    value::mbyte::Position,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -444,18 +443,6 @@ pub(super) fn bad_char_offset() -> usize {
     crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>()
 }
 
-pub(super) fn keep_filetype_offset() -> usize {
-    crate::value::window::BUFFER_OPERATION_END + size_of::<Position>() + 3
-}
-
-pub(super) fn orig_mode_offset() -> usize {
-    crate::value::window::READ_MTIME_NS + 16
-}
-
-pub(super) fn ro_locked_offset() -> usize {
-    crate::options::BUFFER_READ_LOCK
-}
-
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
     globals_retired::did_check_timestamps.get().cast()
 }
@@ -481,17 +468,6 @@ pub(super) const INPUT_EVENTS: [i32; 11] = [
     EVENT_FILEREADPOST,
     EVENT_FILETYPE,
 ];
-
-pub(super) fn deleted_offsets() -> [usize; 4] {
-    let del0 = crate::storage::memline::DELETED_BYTES;
-    let del1 = crate::storage::memline::DELETED_BYTES2;
-    [
-        del0,
-        del1,
-        del1 + size_of::<usize>(),
-        del1 + 2 * size_of::<usize>(),
-    ]
-}
 
 fn is_mode_dir(mode: u64) -> bool {
     mode & S_IFMT == S_IFDIR

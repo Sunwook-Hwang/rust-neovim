@@ -3,7 +3,7 @@ use super::retired;
 use crate::{
     allocation::reovim_xfree,
     autocmd::context,
-    options::{field, reovim_shortmess},
+    options::reovim_shortmess,
     storage::{
         buffer,
         change::{self},
@@ -14,33 +14,49 @@ use crate::{
     value::abi_types::Exarg,
     value::{
         abi_types::AutoCommandSave,
-        mbyte::Position,
         window::{self, BufferRef},
     },
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
+    use reovim_base::typed_refs::{
+        LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, tab as tb,
+        win as wf,
+    };
+    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
+        let Some(live_buf) = LiveBuffer::from_raw(buf) else {
+            return;
+        };
         let current = crate::value::window::host::current_buf();
         let win = crate::value::window::host::current_win();
-        let old_ro = *field::<i32>(buf, crate::value::window::BUFFER_READONLY);
+        let old_ro = live_buf.read(bf::READONLY);
         let mut context = MaybeUninit::<AutoCommandSave>::uninit();
         context::reovim_autocmd_prepare(context.as_mut_ptr(), buf);
         let mut ea: Exarg = core::mem::zeroed();
         if !options {
             super::encoding::reovim_fileio_prep_exarg(
                 &mut ea,
-                *field::<*mut u8>(buf, crate::options::BUFFER_ENCODING),
-                **field::<*mut u8>(buf, crate::options::BUFFER_FORMAT),
-                *field::<i32>(buf, retired::bad_char_offset()),
-                *field::<i32>(buf, crate::options::BUFFER_BINARY) != 0,
+                live_buf.read(bf::ENCODING).cast_const(),
+                *live_buf.read(bf::FORMAT),
+                live_buf.read(bf::BAD_CHAR),
+                live_buf.read(bf::BINARY) != 0,
             );
         }
-        let old_cursor = *field::<Position>(*win, crate::value::window::host::win_cursor());
-        let old_top = *field::<i32>(*win, crate::value::window::WIN_TOPLINE);
+        let (old_cursor, old_top) = LiveWindow::from_raw(*win).map_or(
+            (
+                reovim_base::Position {
+                    line: 1,
+                    col: 0,
+                    extra: 0,
+                },
+                1,
+            ),
+            |w| (w.read(wf::CURSOR), w.read(wf::TOPLINE)),
+        );
         let mut saved = 1;
         let mut flags = 1; // READ_NEW
-        let lines = |buffer| *field::<i32>(buffer, crate::value::window::BUF_LINES);
+        let lines = |buffer| LiveBuffer::from_raw(buffer).map_or(0, |b| b.read(bf::LINES));
         let undo_limit = retired::undo_limit();
         if undo_limit < 0 || i64::from(lines(*current)) <= undo_limit {
             undo::reovim_undo_sync(false);
@@ -55,28 +71,35 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             buffer::reovim_buffer_reference(saved_ref.as_mut_ptr().cast(), backup);
             if !backup.is_null() && buf == *current {
                 *current = backup;
-                *field::<*mut c_void>(*win, crate::value::window::WIN_BUFFER) = backup;
+                if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
+                    cur_w.write(wf::BUFFER, backup);
+                }
                 saved = lifecycle::reovim_storage_open(*current);
                 *current = buf;
-                *field::<*mut c_void>(*win, crate::value::window::WIN_BUFFER) = buf;
+                if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
+                    cur_w.write(wf::BUFFER, buf);
+                }
             }
             if backup.is_null()
                 || saved == 0
                 || buf != *current
                 || super::read_support::move_lines(buf, backup) == 0
             {
-                retired::reload_error(0, *field::<*mut u8>(buf, crate::value::window::BUF_FNAME));
+                retired::reload_error(0, live_buf.read(bf::FNAME).cast_const());
                 saved = 0;
             }
         }
         let mut backup_valid =
             || !backup.is_null() && window::reovim_bufref_valid(saved_ref.as_mut_ptr());
         if saved != 0 {
-            *field::<i32>(*current, crate::value::window::BUFFER_FLAGS) |= 2; // BF_CHECK_RO
-            *field::<bool>(*current, retired::keep_filetype_offset()) = true;
+            if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
+                let bf_flags = cur_b.read(bf::FLAGS);
+                cur_b.write(bf::FLAGS, bf_flags | 2); // BF_CHECK_RO
+                cur_b.write(bf::KEEP_FILETYPE, true);
+            }
             if super::read::reovim_fileio_read(
-                *field::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME),
-                *field::<*mut u8>(buf, crate::value::window::BUF_FNAME),
+                live_buf.read(bf::FULL_NAME),
+                live_buf.read(bf::FNAME),
                 0,
                 0,
                 i32::MAX,
@@ -86,18 +109,11 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             ) != 1
             {
                 if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
-                    retired::reload_error(
-                        1,
-                        *field::<*mut u8>(buf, crate::value::window::BUF_FNAME),
-                    );
+                    retired::reload_error(1, live_buf.read(bf::FNAME).cast_const());
                 }
                 if backup_valid() && buf == *current {
                     while !empty(*current) {
-                        if memline::reovim_ml_delete_current(
-                            *field::<i32>(buf, crate::value::window::BUF_LINES),
-                            0,
-                        ) == 0
-                        {
+                        if memline::reovim_ml_delete_current(live_buf.read(bf::LINES), 0) == 0 {
                             break;
                         }
                     }
@@ -111,7 +127,9 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                     undo::reovim_undo_unchanged(*current);
                 }
                 updates::reovim_update_unload(*current, true);
-                *field::<bool>(*current, crate::value::window::BUFFER_MODIFIED_SET) = true;
+                if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
+                    cur_b.write(bf::MODIFIED_WAS_SET, true);
+                }
             }
         }
         reovim_xfree(ea.cmd.cast());
@@ -119,31 +137,39 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             window::reovim_wipe_buffer(backup, false);
         }
         crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate(*current);
-        *field::<i32>(*win, crate::value::window::WIN_TOPLINE) = old_top.min(lines(*current));
-        *field::<Position>(*win, crate::value::window::host::win_cursor()) = old_cursor;
+        if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
+            cur_w.write(wf::TOPLINE, old_top.min(lines(*current)));
+            cur_w.write(wf::CURSOR, old_cursor);
+        }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*win);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*win);
-        *field::<bool>(*current, retired::keep_filetype_offset()) = false;
+        if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
+            cur_b.write(bf::KEEP_FILETYPE, false);
+        }
+        let cur_win_buf =
+            LiveWindow::from_raw(*win).map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
         let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
+        while let Some(live_tab) = LiveTabpage::from_raw(tab) {
             let mut window = if tab == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
+                live_tab.read(tb::FIRST)
             };
-            while !window.is_null() {
-                if *field::<*mut c_void>(window, crate::value::window::WIN_BUFFER)
-                    == *field::<*mut c_void>(*win, crate::value::window::WIN_BUFFER)
+            while let Some(live_w) = LiveWindow::from_raw(window) {
+                if live_w.read(wf::BUFFER) == cur_win_buf
                     && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window)
                 {
                     crate::upcalls_features::reovim_upcall_feat_fold_update_all(window);
                 }
-                window = *field::<*mut c_void>(window, crate::value::window::WIN_NEXT);
+                window = live_w.read(wf::NEXT);
             }
-            tab = *field::<*mut c_void>(tab, crate::value::window::TAB_NEXT);
+            tab = live_tab.read(tb::NEXT);
         }
-        if mode == *field::<i32>(*current, retired::orig_mode_offset()) {
-            *field::<i32>(*current, crate::value::window::BUFFER_READONLY) |= old_ro;
+        if let Some(mut cur_b) = LiveBufferMut::from_raw(*current)
+            && mode == cur_b.read(bf::ORIG_MODE)
+        {
+            let ro = cur_b.read(bf::READONLY);
+            cur_b.write(bf::READONLY, ro | old_ro);
         }
         window::reovim_do_modelines(0);
         context::reovim_autocmd_restore(context.as_mut_ptr());
