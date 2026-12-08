@@ -13,6 +13,145 @@ pub struct Layers {
     pub capacity: usize,
     pub items: *mut *mut Grid,
 }
+/// Safe Rust runtime state for UI compositor, replacing 11 raw `SyncCell` globals in `compositor/retired.rs`.
+struct CompositorState {
+    composed_uis: i32,
+    curgrid: *mut Grid,
+    valid_screen: bool,
+    msg_current_row: i32,
+    msg_was_scrolled: bool,
+    msg_sep_row: i32,
+    msg_sep_char: u32,
+    dbghl_normal: i32,
+    dbghl_clear: i32,
+    dbghl_composed: i32,
+    dbghl_recompose: i32,
+}
+
+impl CompositorState {
+    const fn new() -> Self {
+        Self {
+            composed_uis: 0,
+            curgrid: ptr::null_mut(),
+            valid_screen: true,
+            msg_current_row: i32::MAX,
+            msg_was_scrolled: false,
+            msg_sep_row: -1,
+            msg_sep_char: retired::SPACE,
+            dbghl_normal: 0,
+            dbghl_clear: 0,
+            dbghl_composed: 0,
+            dbghl_recompose: 0,
+        }
+    }
+
+    fn should_draw(&self) -> bool {
+        self.composed_uis != 0 && self.valid_screen
+    }
+
+    fn attach(&mut self) {
+        self.composed_uis += 1;
+    }
+
+    /// Decrements attached UI count; returns `true` when the last composed UI detaches.
+    fn detach(&mut self) -> bool {
+        self.composed_uis -= 1;
+        self.composed_uis == 0
+    }
+
+    fn set_screen_valid(&mut self, valid: bool) -> bool {
+        let previous = self.valid_screen;
+        self.valid_screen = valid;
+        if !valid {
+            self.msg_sep_row = -1;
+        }
+        previous
+    }
+
+    fn update_msg_separator(&mut self, row: i64, scrolled: bool, sep_schar: Option<u32>) {
+        if scrolled && row > 0 {
+            self.msg_sep_row = row as i32 - 1;
+            if let Some(sc) = sep_schar {
+                self.msg_sep_char = sc;
+            }
+        } else {
+            self.msg_sep_row = -1;
+        }
+    }
+}
+
+/// Pure Safe Rust action plan for `reovim_ui_comp_msg_set_pos`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MsgPosAction {
+    None,
+    ComposeArea {
+        start_row: i64,
+        end_row: i64,
+        end_col: i64,
+    },
+    ScrollThenOptionalSep {
+        first_row: i64,
+        total_rows: i64,
+        columns: i64,
+        delta: i64,
+        sep_row: Option<i64>,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_msg_set_pos(
+    row: i64,
+    scrolled: bool,
+    prev_row: i32,
+    prev_scrolled: bool,
+    should_draw: bool,
+    msg_blending: bool,
+    default_cols: i32,
+    total_rows: i32,
+    columns: i32,
+) -> MsgPosAction {
+    if !should_draw {
+        return MsgPosAction::None;
+    }
+    if row > prev_row as i64 {
+        MsgPosAction::ComposeArea {
+            start_row: (prev_row - 1).max(0) as i64,
+            end_row: row,
+            end_col: default_cols as i64,
+        }
+    } else if row < prev_row as i64 && (prev_row < total_rows || (scrolled && !prev_scrolled)) {
+        let delta = prev_row - row as i32;
+        if msg_blending {
+            MsgPosAction::ComposeArea {
+                start_row: (row as i32 - i32::from(scrolled)).max(0) as i64,
+                end_row: (total_rows - delta) as i64,
+                end_col: columns as i64,
+            }
+        } else {
+            let first_row = (row as i32 - i32::from(prev_scrolled)).max(0) as i64;
+            let sep_row = (scrolled && !prev_scrolled && row > 0).then_some(row - 1);
+            MsgPosAction::ScrollThenOptionalSep {
+                first_row,
+                total_rows: total_rows as i64,
+                columns: columns as i64,
+                delta: delta as i64,
+                sep_row,
+            }
+        }
+    } else {
+        MsgPosAction::None
+    }
+}
+
+std::thread_local! {
+    static COMP_STATE: RefCell<CompositorState> = const { RefCell::new(CompositorState::new()) };
+}
+
+#[inline]
+fn with_comp_state<R>(f: impl FnOnce(&mut CompositorState) -> R) -> R {
+    COMP_STATE.with(|s| f(&mut s.borrow_mut()))
+}
+
 pub struct Compositor;
 
 impl Compositor {
@@ -21,40 +160,12 @@ impl Compositor {
         retired::layers.get()
     }
     #[inline(always)]
-    pub(crate) fn current(&self) -> *mut *mut Grid {
-        retired::curgrid.get()
-    }
-    #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut Grid {
         crate::startup::globals_retired::default_grid.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut Grid {
         crate::startup::globals_retired::msg_grid.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn composed_uis(&self) -> *mut i32 {
-        retired::composed_uis.get()
-    }
-    #[inline(always)]
-    pub(crate) fn screen_valid(&self) -> *mut bool {
-        retired::valid_screen.get()
-    }
-    #[inline(always)]
-    pub(crate) fn message_row(&self) -> *mut i32 {
-        retired::msg_current_row.get()
-    }
-    #[inline(always)]
-    pub(crate) fn message_scrolled(&self) -> *mut bool {
-        retired::msg_was_scrolled.get()
-    }
-    #[inline(always)]
-    pub(crate) fn separator_row(&self) -> *mut i32 {
-        retired::msg_sep_row.get()
-    }
-    #[inline(always)]
-    pub(crate) fn separator_char(&self) -> *mut u32 {
-        retired::msg_sep_char.get()
     }
     #[inline(always)]
     pub(crate) fn rows(&self) -> *const i32 {
@@ -83,22 +194,6 @@ impl Compositor {
             .get()
             .cast_const()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn debug_normal(&self) -> *const i32 {
-        retired::dbghl_normal.get().cast_const()
-    }
-    #[inline(always)]
-    pub(crate) fn debug_clear(&self) -> *const i32 {
-        retired::dbghl_clear.get().cast_const()
-    }
-    #[inline(always)]
-    pub(crate) fn debug_composed(&self) -> *const i32 {
-        retired::dbghl_composed.get().cast_const()
-    }
-    #[inline(always)]
-    pub(crate) fn debug_recompose(&self) -> *const i32 {
-        retired::dbghl_recompose.get().cast_const()
     }
 }
 /// Owned scratch line buffers for UI layer composition, replacing the raw
@@ -444,19 +539,20 @@ unsafe fn layer(h: &Compositor, i: usize) -> *mut Grid {
     // SAFETY: Caller ensures `i < (*h.layers()).size` and `items` is live.
     unsafe { *(*h.layers()).items.add(i) }
 }
-unsafe fn should_draw(h: &Compositor) -> bool {
-    // SAFETY: Native compositor globals are initialized.
-    unsafe { *h.composed_uis() != 0 && *h.screen_valid() }
+fn should_draw() -> bool {
+    with_comp_state(|s| s.should_draw())
 }
 unsafe fn set_grid(h: &Compositor, handle: i32) -> bool {
+    // SAFETY: Caller guarantees `curgrid` and `layers` contain live `Grid` pointers.
     unsafe {
-        if (**h.current()).handle == handle {
+        let cur = with_comp_state(|s| s.curgrid);
+        if (*cur).handle == handle {
             return true;
         }
         for i in 0..(*h.layers()).size {
             let grid = layer(h, i);
             if (*grid).handle == handle {
-                *h.current() = grid;
+                with_comp_state(|s| s.curgrid = grid);
                 return true;
             }
         }
@@ -555,12 +651,11 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
             debug_assert!(!grid.is_null() && until > col && until <= (*h.default_grid()).cols);
             let n = (until - col) as usize;
             let output = (col as i64 - start) as usize;
-            if row == *h.separator_row() as i64
-                && (*grid).comp_index <= (*h.message_grid()).comp_index
-            {
+            let (sep_row, sep_char) = with_comp_state(|s| (s.msg_sep_row, s.msg_sep_char));
+            if row == sep_row as i64 && (*grid).comp_index <= (*h.message_grid()).comp_index {
                 grid = h.message_grid();
                 let attr = retired::reovim_compositor_separator_highlight();
-                buf.fill_separator(output, n, *h.separator_char(), attr);
+                buf.fill_separator(output, n, sep_char, attr);
             } else {
                 let offset = (*(*grid)
                     .line_offset
@@ -629,16 +724,10 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
     }
 }
 unsafe fn compose_area(h: &Compositor, start_row: i64, end_row: i64, start: i64, end: i64) {
+    // SAFETY: Caller guarantees compositor grids and debug highlight state are initialized.
     unsafe {
-        compose_debug(
-            h,
-            start_row,
-            end_row,
-            start,
-            end,
-            *h.debug_recompose(),
-            true,
-        );
+        let dbghl_recompose = with_comp_state(|s| s.dbghl_recompose);
+        compose_debug(h, start_row, end_row, start, end, dbghl_recompose, true);
         let end_row = end_row.min((*h.default_grid()).rows as i64);
         let end = end.min((*h.default_grid()).cols as i64);
         if end <= start {
@@ -652,8 +741,9 @@ unsafe fn compose_area(h: &Compositor, start_row: i64, end_row: i64, start: i64,
     }
 }
 unsafe fn compose_grid(h: &Compositor, grid: *mut Grid) {
-    unsafe {
-        if should_draw(h) {
+    if should_draw() {
+        // SAFETY: Caller guarantees `grid` is live.
+        unsafe {
             compose_area(
                 h,
                 (*grid).comp_row as i64,
@@ -668,13 +758,15 @@ unsafe fn covered_above(h: &Compositor, row: i32) -> bool {
     // SAFETY: Compositor layers, current grid, and message grid state are initialized.
     unsafe {
         let count = (*h.layers()).size;
+        let (cur, msg_row, msg_scrolled) =
+            with_comp_state(|s| (s.curgrid, s.msg_current_row, s.msg_was_scrolled));
         is_covered_above(
             count,
-            (**h.current()).comp_index,
+            (*cur).comp_index,
             layer(h, count - 1) == h.message_grid(),
             row,
-            *h.message_row(),
-            *h.message_scrolled(),
+            msg_row,
+            msg_scrolled,
         )
     }
 }
@@ -730,9 +822,8 @@ macro_rules! internal {
         }
     };
 }
-internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
-    *h.composed_uis() -= 1;
-    if *h.composed_uis() == 0 {
+internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), _h, {
+    if with_comp_state(CompositorState::detach) {
         compose_line_buf_release();
     }
     (*ui).composed = false;
@@ -759,7 +850,7 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
     let moved;
     if (*grid).comp_index != 0 {
         moved = row != (*grid).comp_row || col != (*grid).comp_col;
-        if should_draw(h) {
+        if should_draw() {
             (*grid).comp_disabled = true;
             let old = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).comp_height, (*grid).comp_width);
             let new = GridRect::new(row, col, height, width);
@@ -786,13 +877,18 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         (*grid).comp_row = row; (*grid).comp_col = col; (*grid).comp_index = index; (*grid).pending_comp_index_update = true;
     }
     (*grid).comp_height = height; (*grid).comp_width = width;
-    if moved && valid && should_draw(h) { compose_area(h, (*grid).comp_row as i64, ((*grid).comp_row + (*grid).rows) as i64, (*grid).comp_col as i64, ((*grid).comp_col + (*grid).cols) as i64); }
+    if moved && valid && should_draw() { compose_area(h, (*grid).comp_row as i64, ((*grid).comp_row + (*grid).rows) as i64, (*grid).comp_col as i64, ((*grid).comp_col + (*grid).cols) as i64); }
     moved
 });
 internal!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
     debug_assert!(grid != h.default_grid());
     if (*grid).comp_index == 0 { return; }
-    if *h.current() == grid { *h.current() = h.default_grid(); }
+    let default_grid = h.default_grid();
+    with_comp_state(|s| {
+        if s.curgrid == grid {
+            s.curgrid = default_grid;
+        }
+    });
     for i in (*grid).comp_index..(*h.layers()).size - 1 {
         let moved = layer(h, i + 1); *(*h.layers()).items.add(i) = moved;
         (*moved).comp_index = i; (*moved).pending_comp_index_update = true;
@@ -804,7 +900,7 @@ internal!(reovim_ui_comp_set_grid, (handle: i32) -> bool, h, { set_grid(h, handl
 internal!(reovim_ui_comp_raise_grid, (grid: *mut Grid, index: usize) -> (), h, { raise_grid(h, grid, index); });
 internal!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> (), h, {
     if !set_grid(h, handle as i32) { return; }
-    let grid = *h.current();
+    let grid = with_comp_state(|s| s.curgrid);
     let row = (*grid).comp_row + row as i32;
     let col = (*grid).comp_col + col as i32;
     if grid != h.default_grid() {
@@ -853,11 +949,12 @@ export!(reovim_compose_line, (row: i64, start: i64, end: i64, flags: i32) -> (),
 export!(reovim_compose_debug, (start_row: i64, end_row: i64, start: i64, end: i64, syntax: i32, delay: bool) -> (), h, { compose_debug(h, start_row, end_row, start, end, syntax, delay); });
 internal!(reovim_compose_area, (start_row: i64, end_row: i64, start: i64, end: i64) -> (), h, { compose_area(h, start_row, end_row, start, end); });
 internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64, clear: i64, attr: i64, flags: i32, chars: *const u32, attrs: *const i32) -> (), h, {
-    if !should_draw(h) || !set_grid(h, handle as i32) { return; }
+    if !should_draw() || !set_grid(h, handle as i32) { return; }
+    let cur = with_comp_state(|s| s.curgrid);
     let (mut row, mut start, mut end, mut clear, mut flags) = (row, start, end, clear, flags);
-    row += (**h.current()).comp_row as i64; start += (**h.current()).comp_col as i64;
-    end += (**h.current()).comp_col as i64; clear += (**h.current()).comp_col as i64;
-    if *h.current() != h.default_grid() { flags &= !1; }
+    row += (*cur).comp_row as i64; start += (*cur).comp_col as i64;
+    end += (*cur).comp_col as i64; clear += (*cur).comp_col as i64;
+    if cur != h.default_grid() { flags &= !1; }
     debug_assert!(end <= clear);
     if row >= (*h.default_grid()).rows as i64 { retired::reovim_compositor_invalid_position(true, row, handle); return; }
     if clear > (*h.default_grid()).cols as i64 {
@@ -870,49 +967,80 @@ internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64,
         end = clamped_end;
         clear = clamped_clear;
     }
-    if (flags & 2) != 0 || covered_above(h, row as i32) || (**h.current()).blending {
-        compose_debug(h, row, row + 1, start, clear, *h.debug_composed(), true);
+    if (flags & 2) != 0 || covered_above(h, row as i32) || (*cur).blending {
+        let dbghl_composed = with_comp_state(|s| s.dbghl_composed);
+        compose_debug(h, row, row + 1, start, clear, dbghl_composed, true);
         compose_line(h, row, start, clear, flags);
     } else {
-        compose_debug(h, row, row + 1, start, end, *h.debug_normal(), end >= clear);
-        compose_debug(h, row, row + 1, end, clear, *h.debug_clear(), true);
+        let (dbghl_normal, dbghl_clear) = with_comp_state(|s| (s.dbghl_normal, s.dbghl_clear));
+        compose_debug(h, row, row + 1, start, end, dbghl_normal, end >= clear);
+        compose_debug(h, row, row + 1, end, clear, dbghl_clear, true);
         debug_assert!((0..(end - start) as usize).all(|i| *attrs.add(i) >= 0));
         retired::ui_composed_call_raw_line(1, row, start, end, clear, attr, flags, chars, attrs);
     }
 });
-internal!(reovim_ui_comp_set_screen_valid, (valid: bool) -> bool, h, {
-    let previous = *h.screen_valid(); *h.screen_valid() = valid;
-    if !valid { *h.separator_row() = -1; }
-    previous
-});
+/// # Safety
+/// Native compositor state is live; arguments obey the native UI contract.
+pub unsafe fn reovim_ui_comp_set_screen_valid(valid: bool) -> bool {
+    with_comp_state(|s| s.set_screen_valid(valid))
+}
 internal!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, separator: ApiString, _zindex: i64, _compindex: i64) -> (), h, {
-    (*h.message_grid()).pending_comp_index_update = true; (*h.message_grid()).comp_row = row as i32;
-    if scrolled && row > 0 {
-        *h.separator_row() = row as i32 - 1;
-        if !separator.data.is_null() { *h.separator_char() = crate::grid::controller::schar_from_buf(separator.data, separator.size); }
-    } else { *h.separator_row() = -1; }
-    if row > *h.message_row() as i64 && should_draw(h) {
-        compose_area(h, (*h.message_row() - 1).max(0) as i64, row, 0, (*h.default_grid()).cols as i64);
-    } else if row < *h.message_row() as i64 && should_draw(h) && (*h.message_row() < *h.rows() || (scrolled && !*h.message_scrolled())) {
-        let delta = *h.message_row() - row as i32;
-        if (*h.message_grid()).blending { compose_area(h, (row as i32 - i32::from(scrolled)).max(0) as i64, (*h.rows() - delta) as i64, 0, *h.columns() as i64); }
-        else {
-            let first = (row as i32 - i32::from(*h.message_scrolled())).max(0);
-            retired::ui_composed_call_grid_scroll(1, first as i64, *h.rows() as i64, 0, *h.columns() as i64, delta as i64, 0);
-            if scrolled && !*h.message_scrolled() && row > 0 { compose_area(h, row - 1, row, 0, *h.columns() as i64); }
+    (*h.message_grid()).pending_comp_index_update = true;
+    (*h.message_grid()).comp_row = row as i32;
+    let sep_schar = (scrolled && row > 0 && !separator.data.is_null())
+        .then(|| crate::grid::controller::schar_from_buf(separator.data, separator.size));
+    let (prev_row, prev_scrolled, draw) = with_comp_state(|s| {
+        s.update_msg_separator(row, scrolled, sep_schar);
+        (s.msg_current_row, s.msg_was_scrolled, s.should_draw())
+    });
+    match plan_msg_set_pos(
+        row,
+        scrolled,
+        prev_row,
+        prev_scrolled,
+        draw,
+        (*h.message_grid()).blending,
+        (*h.default_grid()).cols,
+        *h.rows(),
+        *h.columns(),
+    ) {
+        MsgPosAction::None => {}
+        MsgPosAction::ComposeArea {
+            start_row,
+            end_row,
+            end_col,
+        } => {
+            compose_area(h, start_row, end_row, 0, end_col);
+        }
+        MsgPosAction::ScrollThenOptionalSep {
+            first_row,
+            total_rows,
+            columns,
+            delta,
+            sep_row,
+        } => {
+            retired::ui_composed_call_grid_scroll(1, first_row, total_rows, 0, columns, delta, 0);
+            if let Some(sr) = sep_row {
+                compose_area(h, sr, sr + 1, 0, columns);
+            }
         }
     }
-    *h.message_row() = row as i32; *h.message_scrolled() = scrolled;
+    with_comp_state(|s| {
+        s.msg_current_row = row as i32;
+        s.msg_was_scrolled = scrolled;
+    });
 });
 internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left: i64, right: i64, rows: i64, cols: i64) -> (), h, {
-    if !should_draw(h) || !set_grid(h, handle as i32) { return; }
+    if !should_draw() || !set_grid(h, handle as i32) { return; }
+    let cur = with_comp_state(|s| s.curgrid);
     let (mut top, mut bottom, mut left, mut right) = (top, bottom, left, right);
-    top += (**h.current()).comp_row as i64; bottom += (**h.current()).comp_row as i64;
-    left += (**h.current()).comp_col as i64; right += (**h.current()).comp_col as i64;
-    if covered_above(h, (bottom - rows.max(0)) as i32) || (**h.current()).blending {
-        compose_debug(h, top, bottom, left, right, *h.debug_recompose(), true);
+    top += (*cur).comp_row as i64; bottom += (*cur).comp_row as i64;
+    left += (*cur).comp_col as i64; right += (*cur).comp_col as i64;
+    if covered_above(h, (bottom - rows.max(0)) as i32) || (*cur).blending {
+        let dbghl_recompose = with_comp_state(|s| s.dbghl_recompose);
+        compose_debug(h, top, bottom, left, right, dbghl_recompose, true);
         for row in scroll_recompose_rows(top, bottom, rows) {
-            let grid = *h.current();
+            let grid = with_comp_state(|s| s.curgrid);
             let offset = (*(*grid).line_offset.add((row - (*grid).comp_row) as usize)).wrapping_add(left as usize).wrapping_sub((*grid).comp_col as usize);
             if *(*grid).attrs.add(offset) >= 0 { compose_line(h, row as i64, left, right, 0); }
         }
@@ -933,28 +1061,41 @@ internal!(reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h
 internal!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); });
 
 export!(reovim_ui_comp_init, () -> (), h, {
- let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;*h.current()=h.default_grid();
+ let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;
+ let default_grid = h.default_grid();
+ with_comp_state(|s| s.curgrid = default_grid);
 });
 export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast()); compose_line_buf_release(); });
-export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis()+=1;(*ui).composed=true; });
-export!(reovim_ui_comp_should_draw, () -> bool, h, { should_draw(h) });
+export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), _h, { with_comp_state(CompositorState::attach); (*ui).composed=true; });
+/// # Safety
+/// Native compositor state is live; arguments obey the native UI contract.
+pub unsafe fn reovim_ui_comp_should_draw() -> bool {
+    should_draw()
+}
 /// # Safety
 /// Hosts reference live compositor and group storage.
 pub unsafe extern "C" fn reovim_ui_comp_syn_init() {
-    unsafe {
-        let h = &Compositor;
-        for (name, dest) in [
-            (c"RedrawDebugNormal", h.debug_normal()),
-            (c"RedrawDebugClear", h.debug_clear()),
-            (c"RedrawDebugComposed", h.debug_composed()),
-            (c"RedrawDebugRecompose", h.debug_recompose()),
-        ] {
-            *dest.cast_mut() = crate::highlight_group::reovim_syn_check_group(
+    // SAFETY: Highlight group storage is initialized on the main thread.
+    let ids = unsafe {
+        [
+            c"RedrawDebugNormal",
+            c"RedrawDebugClear",
+            c"RedrawDebugComposed",
+            c"RedrawDebugRecompose",
+        ]
+        .map(|name| {
+            crate::highlight_group::reovim_syn_check_group(
                 name.as_ptr().cast(),
                 name.to_bytes().len(),
-            );
-        }
-    }
+            )
+        })
+    };
+    with_comp_state(|s| {
+        s.dbghl_normal = ids[0];
+        s.dbghl_clear = ids[1];
+        s.dbghl_composed = ids[2];
+        s.dbghl_recompose = ids[3];
+    });
 }
 
 pub(crate) use reovim_ui_comp_syn_init as ui_comp_syn_init;
@@ -1140,5 +1281,65 @@ mod tests {
         drop(g2);
         drop(g1);
         compose_line_buf_release();
+    }
+
+    #[test]
+    fn compositor_state_attach_detach_valid_and_separator() {
+        let mut s = CompositorState::new();
+        assert!(!s.should_draw());
+        s.attach();
+        assert!(s.should_draw());
+        s.attach();
+        assert!(!s.detach());
+        assert!(s.should_draw());
+
+        s.update_msg_separator(10, true, Some(0x2d));
+        assert_eq!((s.msg_sep_row, s.msg_sep_char), (9, 0x2d));
+        assert!(s.set_screen_valid(false));
+        assert!(!s.should_draw());
+        assert_eq!(s.msg_sep_row, -1);
+
+        assert!(!s.set_screen_valid(true));
+        assert!(s.should_draw());
+        assert!(s.detach());
+        assert!(!s.should_draw());
+    }
+
+    #[test]
+    fn plan_msg_set_pos_covers_grow_shrink_blend_and_scroll() {
+        // Not drawing -> None.
+        assert_eq!(
+            plan_msg_set_pos(20, true, 15, false, false, false, 80, 24, 80),
+            MsgPosAction::None
+        );
+        // Moving down (row > prev_row) -> ComposeArea exposed rows.
+        assert_eq!(
+            plan_msg_set_pos(20, false, 15, false, true, false, 80, 24, 80),
+            MsgPosAction::ComposeArea {
+                start_row: 14,
+                end_row: 20,
+                end_col: 80,
+            }
+        );
+        // Moving up without blending -> ScrollThenOptionalSep with separator compose.
+        assert_eq!(
+            plan_msg_set_pos(10, true, 18, false, true, false, 80, 24, 80),
+            MsgPosAction::ScrollThenOptionalSep {
+                first_row: 10,
+                total_rows: 24,
+                columns: 80,
+                delta: 8,
+                sep_row: Some(9),
+            }
+        );
+        // Moving up with blending -> ComposeArea.
+        assert_eq!(
+            plan_msg_set_pos(10, true, 18, false, true, true, 80, 24, 80),
+            MsgPosAction::ComposeArea {
+                start_row: 9,
+                end_row: 16,
+                end_col: 80,
+            }
+        );
     }
 }

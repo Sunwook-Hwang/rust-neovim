@@ -40,7 +40,6 @@ pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
 };
 
 // File-scope state of the retired file.
-pub(super) static composed_uis: SyncCell<i32> = SyncCell::new(0);
 /// `kvec_t(ScreenGrid *) layers` (non-static in C).
 pub static layers: SyncCell<Layers> = SyncCell::new(Layers {
     size: 0,
@@ -49,16 +48,6 @@ pub static layers: SyncCell<Layers> = SyncCell::new(Layers {
 });
 static CHK_WIDTH: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 static CHK_HEIGHT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
-pub(super) static curgrid: SyncCell<*mut Grid> = SyncCell::new(ptr::null_mut());
-pub(super) static valid_screen: SyncCell<bool> = SyncCell::new(true);
-pub(super) static msg_current_row: SyncCell<i32> = SyncCell::new(i32::MAX);
-pub(super) static msg_was_scrolled: SyncCell<bool> = SyncCell::new(false);
-pub(super) static msg_sep_row: SyncCell<i32> = SyncCell::new(-1);
-pub(super) static msg_sep_char: SyncCell<u32> = SyncCell::new(SPACE);
-pub(super) static dbghl_normal: SyncCell<i32> = SyncCell::new(0);
-pub(super) static dbghl_clear: SyncCell<i32> = SyncCell::new(0);
-pub(super) static dbghl_composed: SyncCell<i32> = SyncCell::new(0);
-pub(super) static dbghl_recompose: SyncCell<i32> = SyncCell::new(0);
 
 // `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
