@@ -1395,10 +1395,10 @@ pub mod direct {
 mod tests {
     use super::{
         BuiltinConversion, CellWidthError, classify_conversion, convert_single_byte_to_utf8,
-        encoding_prefix_len, fallback_encoding_props, format_utf8_hex_bytes,
-        latin9_byte_to_unicode, normalize_encoding_name, normalize_locale_encoding,
-        should_always_break_cluster, sort_and_verify_cellwidths, unicode_to_latin9_codepoint,
-        validate_cellwidth_row,
+        encoding_prefix_len, fallback_encoding_props, find_illegal_utf8_offset,
+        format_utf8_hex_bytes, latin9_byte_to_unicode, normalize_encoding_name,
+        normalize_locale_encoding, should_always_break_cluster, skip_encoding_bytes,
+        sort_and_verify_cellwidths, unicode_to_latin9_codepoint, validate_cellwidth_row,
     };
 
     #[test]
