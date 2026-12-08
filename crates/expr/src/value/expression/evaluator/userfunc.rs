@@ -1165,11 +1165,29 @@ pub struct ConditionalStack {
     silent_list: *mut core::ffi::c_void,
     loop_flags: i32,
 }
+impl ConditionalStack {
+    #[inline]
+    pub(crate) const fn empty(try_level: i32) -> Self {
+        Self {
+            flags: [0; 50],
+            pending: [0; 50],
+            values: [ptr::null_mut(); 50],
+            for_info: [ptr::null_mut(); 50],
+            line: [0; 50],
+            index: -1,
+            loop_level: 0,
+            try_level,
+            silent_list: ptr::null_mut(),
+            loop_flags: 0,
+        }
+    }
+}
 function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanimate:bool,is_cmd:bool,value:*mut core::ffi::c_void)->bool,{
+    // SAFETY: `command` is a valid `ExCommand`; `stack` may be NULL for synthetic commands.
     unsafe {
         let stack=(*command.cast::<ExCommand>()).stack.cast::<ConditionalStack>();let mut value=value.cast::<Value>();
         if reanimate{(**fn_host::current()).returned=0;}
-        let index=crate::upcalls_features::reovim_upcall_feat_ex_cleanup_conditionals(stack.cast(), 0, 1);
+        let index=if stack.is_null(){-1}else{crate::upcalls_features::reovim_upcall_feat_ex_cleanup_conditionals(stack.cast(), 0, 1)};
         if index>=0{
             let i=index as usize;(*stack).pending[i]=24;
             if !is_cmd && !reanimate{(*stack).values[i]=value.cast();}
@@ -1397,7 +1415,9 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
                 execution.firstline=(*command).firstline;execution.lastline=(*command).lastline;execution.found_var=found;
                 ex_call_inner(command,key,&mut cursor,start,&execution,&mut context)!=0
             };
-            if (!crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() || *fn_host::thrown()) && (!failed || (*(*command).stack.cast::<ConditionalStack>()).try_level>0){
+            let in_try = !(*command).stack.is_null()
+                && (*(*command).stack.cast::<ConditionalStack>()).try_level > 0;
+            if (!crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() || *fn_host::thrown()) && (!failed || in_try){
                 if !super::eval_host::ends_command(i32::from(*cursor)){
                     if !failed && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){reovim_base::editor_globals::set_emsg_severe(1);(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);}
                 }else{(*command).next=super::eval_host::next_command(cursor);}

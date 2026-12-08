@@ -625,8 +625,10 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                     pc += 1;
                     body.run(if *is_const { c"const" } else { c"let" }, || {
                         with_mut_cstr(arg, |p| {
+                            let mut cstack = ConditionalStack::empty(tries.len() as i32);
                             let mut cmd: ExCommand = core::mem::zeroed();
                             cmd.arg = p;
+                            cmd.stack = (&raw mut cstack).cast();
                             cmd.index = if *is_const {
                                 vars::retired::CMD_CONST
                             } else {
@@ -647,8 +649,10 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                     body.run(c"call", || match expr {
                         // Source text: ex_call (E129/E107/E488, range = cursor line).
                         expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
+                            let mut cstack = ConditionalStack::empty(tries.len() as i32);
                             let mut cmd: ExCommand = core::mem::zeroed();
                             cmd.arg = p;
+                            cmd.stack = (&raw mut cstack).cast();
                             cmd.firstline = super::eval_host::cursor_line();
                             cmd.lastline = cmd.firstline;
                             ex_call(&mut cmd);
