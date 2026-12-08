@@ -243,19 +243,16 @@ pub(crate) fn script_host_eval(key: &core::ffi::CStr, arg0: &Value, ret: &mut Va
     }
 }
 
-pub(crate) unsafe fn reovim_f_py3eval(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { script_host_eval(c"python3", &*args, &mut *ret) }
+pub(crate) fn reovim_f_py3eval(args: &mut [Value], ret: &mut Value) {
+    script_host_eval(c"python3", &args[0], ret);
 }
 
-pub(crate) unsafe fn reovim_f_perleval(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { script_host_eval(c"perl", &*args, &mut *ret) }
+pub(crate) fn reovim_f_perleval(args: &mut [Value], ret: &mut Value) {
+    script_host_eval(c"perl", &args[0], ret);
 }
 
-pub(crate) unsafe fn reovim_f_rubyeval(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { script_host_eval(c"ruby", &*args, &mut *ret) }
+pub(crate) fn reovim_f_rubyeval(args: &mut [Value], ret: &mut Value) {
+    script_host_eval(c"ruby", &args[0], ret);
 }
 
 pub mod direct {

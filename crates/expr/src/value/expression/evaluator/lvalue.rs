@@ -746,12 +746,12 @@ pub(super) unsafe fn set_var_lval(
     }
 }
 
-pub(crate) unsafe fn reovim_f_islocked(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller guarantees `args` and `ret` are valid Vimscript builtin `Value` pointers.
+pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
+    ret.data.number = -1;
+    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
     unsafe {
-        (*ret).data.number = -1;
         let mut buffer = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(args, buffer.as_mut_ptr());
+        let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buffer.as_mut_ptr());
         let name = if p.is_null() {
             crate::value::host::empty().cast_mut()
         } else {
@@ -779,7 +779,7 @@ pub(crate) unsafe fn reovim_f_islocked(args: *mut Value, ret: *mut Value) {
             } else if state.tv.is_null() {
                 let di = reovim_find_var(state.name, state.len, ptr::null_mut(), 1);
                 if !di.is_null() {
-                    (*ret).data.number = i64::from(
+                    ret.data.number = i64::from(
                         (*di).flags & 8 != 0
                             || crate::value::reovim_tv_islocked(ptr::addr_of!((*di).value)),
                     );
@@ -796,11 +796,11 @@ pub(crate) unsafe fn reovim_f_islocked(args: *mut Value, ret: *mut Value) {
                     state.key,
                 );
             } else if !state.list.is_null() {
-                (*ret).data.number = i64::from(crate::value::reovim_tv_islocked(ptr::addr_of!(
+                ret.data.number = i64::from(crate::value::reovim_tv_islocked(ptr::addr_of!(
                     (*state.item).value
                 )));
             } else {
-                (*ret).data.number = i64::from(crate::value::reovim_tv_islocked(ptr::addr_of!(
+                ret.data.number = i64::from(crate::value::reovim_tv_islocked(ptr::addr_of!(
                     (*state.dict_item).value
                 )));
             }

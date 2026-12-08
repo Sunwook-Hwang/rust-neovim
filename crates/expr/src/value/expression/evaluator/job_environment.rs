@@ -37,7 +37,7 @@ pub unsafe fn reovim_job_environment(
                 lock: 0,
                 data: Payload { number: 0 },
             };
-            environment::reovim_f_environ(ptr::null_mut(), &mut temporary);
+            environment::reovim_f_environ(&mut temporary);
             crate::value::reovim_tv_dict_extend(env, temporary.data.dict, c"force".as_ptr().cast());
             crate::value::reovim_tv_dict_free(temporary.data.dict);
             if pty {

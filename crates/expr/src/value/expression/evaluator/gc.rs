@@ -514,11 +514,13 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
     }
 }
 
-pub(crate) unsafe fn reovim_f_garbagecollect(args: *mut Value, _ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` on the editor main thread.
-    unsafe {
-        reovim_base::editor_globals::set_want_garbage_collect(true);
-        if (*args).kind != UNKNOWN && TypvalRef::from_ref(&*args).get_number_or_minus_one() == 1 {
+pub(crate) fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
+    reovim_base::editor_globals::set_want_garbage_collect(true);
+    if let Some(arg0) = args.first()
+        && TypvalRef::from_ref(arg0).get_number_or_minus_one() == 1
+    {
+        // SAFETY: Global `garbage_collect_at_exit` flag is live on the editor main thread.
+        unsafe {
             *hosts::garbage_collect_at_exit_ptr() = true;
         }
     }

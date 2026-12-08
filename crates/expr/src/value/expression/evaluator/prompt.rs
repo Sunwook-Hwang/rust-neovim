@@ -130,12 +130,12 @@ pub extern "C" fn reovim_prompt_interrupt(_host: *const PromptHost) -> bool {
     invoke_prompt_interrupt()
 }
 
-pub(crate) unsafe fn reovim_f_prompt_getprompt(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args`/`ret` pointers; L5 input upcall runs on main thread.
+pub(crate) fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
+    ret.kind = STRING;
+    ret.data.string = ptr::null_mut();
+    let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut args[0]);
+    // SAFETY: L5 input upcall and `bt_prompt` run on the editor main thread.
     unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut *args);
         if b.is_null() || !hosts::bt_prompt(b) {
             return;
         }
@@ -143,19 +143,19 @@ pub(crate) unsafe fn reovim_f_prompt_getprompt(args: *mut Value, ret: *mut Value
         let size = garray::string_len(text) + 1;
         let copy = crate::allocation::xmalloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(text, copy, size);
-        (*ret).data.string = copy;
+        ret.data.string = copy;
     }
 }
 
-pub(crate) unsafe fn reovim_f_prompt_getinput(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args`/`ret` pointers on the main thread.
+pub(crate) fn reovim_f_prompt_getinput(args: &mut [Value], ret: &mut Value) {
+    ret.kind = STRING;
+    ret.data.string = ptr::null_mut();
+    let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut args[0]);
+    // SAFETY: `bt_prompt` and `prompt_get_input` run on the editor main thread.
     unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut *args);
         if b.is_null() || !hosts::bt_prompt(b) {
             return;
         }
-        (*ret).data.string = prompt_get_input(b.cast());
+        ret.data.string = prompt_get_input(b.cast());
     }
 }

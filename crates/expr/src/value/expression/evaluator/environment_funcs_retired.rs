@@ -20,12 +20,15 @@ pub(super) fn environment_time() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@ret;
     f_environ => super::reovim_f_environ,
-    f_getenv => super::reovim_f_getenv,
     f_getpid => super::reovim_f_getpid,
     f_hostname => super::reovim_f_hostname,
     f_localtime => super::reovim_f_localtime,
+);
+
+funcs_retired::builtin_wrappers!(@typed;
+    f_getenv => super::reovim_f_getenv,
     f_reltime => super::reovim_f_reltime,
     f_reltimefloat => super::reovim_f_reltimefloat,
     f_reltimestr => super::reovim_f_reltimestr,

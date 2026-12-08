@@ -428,28 +428,38 @@ macro_rules! builtin_wrappers {
             unsafe { $target(args, ret) }
         }
     )*};
-    ($host:expr; $($c:ident => $target:path),* $(,)?) => {$(
+    (@typed; $($c:ident => $target:path),* $(,)?) => {$(
         /// # Safety
-        /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
+        /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin (`UNKNOWN`-terminated).
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $c(
             args: *mut $crate::value::Value,
             ret: *mut $crate::value::Value,
             _: $crate::value::expression::evaluator::funcs_retired::Data,
         ) {
-            unsafe { $target($host, args, ret) }
+            // SAFETY: Builtin dispatcher guarantees `args` is `UNKNOWN`-terminated (<= 20 args) and `ret` is writable.
+            let (args_slice, ret_ref) = unsafe {
+                let mut argc = 0usize;
+                while argc < 20 && (*args.add(argc)).kind != $crate::value::UNKNOWN {
+                    argc += 1;
+                }
+                (core::slice::from_raw_parts_mut(args, argc), &mut *ret)
+            };
+            $target(args_slice, ret_ref)
         }
     )*};
-    (@last $host:expr; $($c:ident => $target:path),* $(,)?) => {$(
+    (@ret; $($c:ident => $target:path),* $(,)?) => {$(
         /// # Safety
-        /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
+        /// The retired `eval/funcs.c` table wrapper for 0-arg builtins; `ret` is writable.
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $c(
-            args: *mut $crate::value::Value,
+            _args: *mut $crate::value::Value,
             ret: *mut $crate::value::Value,
             _: $crate::value::expression::evaluator::funcs_retired::Data,
         ) {
-            unsafe { $target(args, ret, $host) }
+            // SAFETY: Builtin dispatcher guarantees `ret` is a valid writable `Value`.
+            let ret_ref = unsafe { &mut *ret };
+            $target(ret_ref)
         }
     )*};
 }
@@ -597,14 +607,14 @@ builtin_wrappers_no_host!(
     f_xor => crate::value::expression::reovim_f_xor,
 );
 
-builtin_wrappers!(@nohost; f_garbagecollect => gc::reovim_f_garbagecollect);
-builtin_wrappers!(@nohost; f_islocked => lvalue::reovim_f_islocked);
-builtin_wrappers!(@nohost;
+builtin_wrappers!(@typed; f_garbagecollect => gc::reovim_f_garbagecollect);
+builtin_wrappers!(@typed; f_islocked => lvalue::reovim_f_islocked);
+builtin_wrappers!(@typed;
     f_py3eval => provider::reovim_f_py3eval,
     f_perleval => provider::reovim_f_perleval,
     f_rubyeval => provider::reovim_f_rubyeval,
 );
-builtin_wrappers!(@nohost;
+builtin_wrappers!(@typed;
     f_timer_info => timer::reovim_f_timer_info,
     f_timer_pause => timer::reovim_f_timer_pause,
     f_timer_start => timer::reovim_f_timer_start,
@@ -613,7 +623,7 @@ builtin_wrappers!(@nohost;
 builtin_wrappers!(@safe;
     f_timer_stopall => timer::reovim_f_timer_stopall,
 );
-builtin_wrappers!(@nohost;
+builtin_wrappers!(@typed;
     f_prompt_getprompt => prompt::reovim_f_prompt_getprompt,
     f_prompt_getinput => prompt::reovim_f_prompt_getinput,
 );

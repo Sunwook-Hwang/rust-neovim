@@ -20,8 +20,8 @@ pub(crate) const fn parse_dialog_kind(first_byte: u8, fallback: i32) -> i32 {
     }
 }
 
-pub(crate) unsafe fn reovim_f_confirm(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut msgbuf = [0u8; 65];
         let mut buttonbuf = [0u8; 65];
@@ -30,23 +30,20 @@ pub(crate) unsafe fn reovim_f_confirm(args: *mut Value, ret: *mut Value) {
         let mut default = 1;
         let mut kind = DIALOG_GENERIC;
         let mut error = false;
-        let message = crate::value::reovim_tv_get_string_buf_chk(args, msgbuf.as_mut_ptr());
+        let message = crate::value::reovim_tv_get_string_buf_chk(&args[0], msgbuf.as_mut_ptr());
         if message.is_null() {
             error = true;
         }
-        if (*args.add(1)).kind != UNKNOWN {
-            buttons =
-                crate::value::reovim_tv_get_string_buf_chk(args.add(1), buttonbuf.as_mut_ptr());
+        if args.len() > 1 {
+            buttons = crate::value::reovim_tv_get_string_buf_chk(&args[1], buttonbuf.as_mut_ptr());
             if buttons.is_null() {
                 error = true;
             }
-            if (*args.add(2)).kind != UNKNOWN {
-                default = crate::value::reovim_tv_get_number_chk(args.add(2), &mut error) as i32;
-                if (*args.add(3)).kind != UNKNOWN {
-                    let type_string = crate::value::reovim_tv_get_string_buf_chk(
-                        args.add(3),
-                        typebuf.as_mut_ptr(),
-                    );
+            if args.len() > 2 {
+                default = crate::value::reovim_tv_get_number_chk(&args[2], &mut error) as i32;
+                if args.len() > 3 {
+                    let type_string =
+                        crate::value::reovim_tv_get_string_buf_chk(&args[3], typebuf.as_mut_ptr());
                     if type_string.is_null() {
                         error = true;
                     } else {
@@ -61,19 +58,19 @@ pub(crate) unsafe fn reovim_f_confirm(args: *mut Value, ret: *mut Value) {
         if !error {
             let msg_cstr = (!message.is_null()).then(|| core::ffi::CStr::from_ptr(message.cast()));
             let btn_cstr = (!buttons.is_null()).then(|| core::ffi::CStr::from_ptr(buttons.cast()));
-            (*ret).data.number = i64::from(services_funcs_retired::service_dialog(
+            ret.data.number = i64::from(services_funcs_retired::service_dialog(
                 kind, msg_cstr, btn_cstr, default,
             ));
         }
     }
 }
 
-fn libcall_common(args: &[Value; 3], ret: &mut Value, output_kind: i32) {
+fn libcall_common(args: &[Value], ret: &mut Value, output_kind: i32) {
     ret.kind = output_kind;
     if output_kind != NUMBER {
         ret.data.string = ptr::null_mut();
     }
-    // SAFETY: `args` and `ret` are valid Values on the editor main thread.
+    // SAFETY: `args` (3 slots per builtin arity) and `ret` are valid Values on the editor main thread.
     unsafe {
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
@@ -109,14 +106,12 @@ fn libcall_common(args: &[Value; 3], ret: &mut Value, output_kind: i32) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_libcall(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid 3-slot `args` array and mutable `ret` Value.
-    unsafe { libcall_common(&*args.cast::<[Value; 3]>(), &mut *ret, STRING) }
+pub(crate) fn reovim_f_libcall(args: &mut [Value], ret: &mut Value) {
+    libcall_common(args, ret, STRING);
 }
 
-pub(crate) unsafe fn reovim_f_libcallnr(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid 3-slot `args` array and mutable `ret` Value.
-    unsafe { libcall_common(&*args.cast::<[Value; 3]>(), &mut *ret, NUMBER) }
+pub(crate) fn reovim_f_libcallnr(args: &mut [Value], ret: &mut Value) {
+    libcall_common(args, ret, NUMBER);
 }
 
 #[path = "services_funcs_retired.rs"]

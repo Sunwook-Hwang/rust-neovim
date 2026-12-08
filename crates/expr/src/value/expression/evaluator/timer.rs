@@ -311,39 +311,39 @@ pub(crate) fn reovim_timer_teardown() {
     reovim_timer_stop_all();
 }
 
-pub(crate) unsafe fn reovim_f_timer_info(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
+    if args.is_empty() {
+        reovim_timer_info_all(ret);
+        return;
+    }
+    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
     unsafe {
-        if (*args).kind == UNKNOWN {
-            reovim_timer_info_all(&mut *ret);
-            return;
-        }
         crate::value::reovim_tv_list_alloc_ret(ret, -1);
-        if crate::value::expression::reovim_tv_check_for_number_arg(args, 0) == 0 {
+        if crate::value::expression::reovim_tv_check_for_number_arg(args.as_mut_ptr(), 0) == 0 {
             return;
         }
-        let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
+        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
         let raw = reovim_timer_find(id).cast::<TimerRecord>();
         if !raw.is_null() {
             let timer = &mut *raw;
             if timer.is_visible() {
-                reovim_timer_info(&mut *ret, timer);
+                reovim_timer_info(ret, timer);
             }
         }
     }
 }
 
-pub(crate) unsafe fn reovim_f_timer_pause(args: *mut Value, _ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) on the editor thread.
+pub(crate) fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
+    // SAFETY: `args` has at least 2 slots per builtin arity; main-thread watcher control.
     unsafe {
-        if (*args).kind != NUMBER {
+        if args[0].kind != NUMBER {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E39: Number expected".as_ptr().cast(),
             );
             return;
         }
-        let paused = TypvalRef::from_ref(&*args.add(1)).get_number_or_minus_one() != 0;
-        let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
+        let paused = TypvalRef::from_ref(&args[1]).get_number_or_minus_one() != 0;
+        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
         let raw = reovim_timer_find(id).cast::<TimerRecord>();
         if !raw.is_null() {
             let timer = &mut *raw;
@@ -364,40 +364,42 @@ pub(crate) unsafe fn reovim_f_timer_pause(args: *mut Value, _ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_timer_start(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` (3 slots) and `ret` on the editor thread.
+pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
+    let mut repeat = 1;
+    ret.data.number = -1;
+    // SAFETY: `args` has at least 2 slots per builtin arity; main-thread editor state.
     unsafe {
-        let mut repeat = 1;
-        (*ret).data.number = -1;
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
-        if (*args.add(2)).kind != UNKNOWN {
-            if crate::value::expression::reovim_tv_check_for_nonnull_dict_arg(args, 2) == 0 {
+        if args.len() > 2 {
+            if crate::value::expression::reovim_tv_check_for_nonnull_dict_arg(args.as_mut_ptr(), 2)
+                == 0
+            {
                 return;
             }
-            if let Some(dref) = DictRef::from_ptr((*args.add(2)).data.dict)
+            if let Some(dref) = DictRef::from_ptr(args[2].data.dict)
                 && let Some(val) = dref.find("repeat")
             {
                 repeat = normalize_repeat(val.get_number_or_minus_one() as i32);
             }
         }
         let mut cb = empty_callback();
-        if !reovim_callback_from_typval(&mut cb, args.add(1)) {
+        if !reovim_callback_from_typval(&mut cb, &args[1]) {
             return;
         }
-        let timeout = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        (*ret).data.number = reovim_timer_start(timeout, repeat, &cb) as i64;
+        let timeout = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+        ret.data.number = reovim_timer_start(timeout, repeat, &cb) as i64;
     }
 }
 
-pub(crate) unsafe fn reovim_f_timer_stop(args: *mut Value, _ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` on the editor thread.
+pub(crate) fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
+    // SAFETY: `args` has at least 1 slot per builtin arity on the editor main thread.
     unsafe {
-        if crate::value::expression::reovim_tv_check_for_number_arg(args, 0) == 0 {
+        if crate::value::expression::reovim_tv_check_for_number_arg(args.as_mut_ptr(), 0) == 0 {
             return;
         }
-        let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
+        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
         let t = reovim_timer_find(id).cast::<TimerRecord>();
         if !t.is_null() {
             reovim_timer_stop(&mut *t);
