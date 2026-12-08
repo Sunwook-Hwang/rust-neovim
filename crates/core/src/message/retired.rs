@@ -1,7 +1,6 @@
-//! Retired `src/nvim/message.c` symbols, host table (`reovim_message_core_host`),
-//! and `msg_hist_last` global.
+//! Retired `src/nvim/message.c` symbols and host table (`reovim_message_core_host`).
 
-use super::{Highlighted, History, MessageData};
+use super::{Highlighted, MessageData};
 use crate::garray::GArray;
 use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
@@ -78,16 +77,7 @@ const AUGROUP_ALL: i32 = -3;
 const K_OBJECT_TYPE_INTEGER: i32 = 2;
 const PROGRESS_TARGET_CMD: i32 = 0x01;
 
-// Exported global previously defined in `message.c`.
-#[allow(non_upper_case_globals)]
-pub static msg_hist_last: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
-
 // File-static state previously defined in `message.c`.
-static MSG_HIST_FIRST: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
-static MSG_HIST_TEMP: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
-static MSG_HIST_LEN: SyncCell<i32> = SyncCell::new(0);
-static MSG_HIST_MAX: SyncCell<i32> = SyncCell::new(500);
-static DO_CLEAR_HIST_TEMP: SyncCell<bool> = SyncCell::new(true);
 static MSG_FLAGS: SyncCell<i32> =
     SyncCell::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
 static MSG_WAIT: SyncCell<i32> = SyncCell::new(0);
@@ -302,30 +292,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
 
 pub mod host_fns {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn first() -> *mut *mut History {
-        super::MSG_HIST_FIRST.get()
-    }
-    #[inline(always)]
-    pub(crate) fn last() -> *mut *mut History {
-        super::msg_hist_last.get()
-    }
-    #[inline(always)]
-    pub(crate) fn temporary() -> *mut *mut History {
-        super::MSG_HIST_TEMP.get()
-    }
-    #[inline(always)]
-    pub(crate) fn length() -> *mut i32 {
-        super::MSG_HIST_LEN.get()
-    }
-    #[inline(always)]
-    pub(crate) fn maximum() -> *mut i32 {
-        super::MSG_HIST_MAX.get()
-    }
-    #[inline(always)]
-    pub(crate) fn clear_temporary() -> *mut bool {
-        super::DO_CLEAR_HIST_TEMP.get()
-    }
     #[inline(always)]
     pub(crate) fn kind() -> *mut *const u8 {
         super::MSG_EXT_KIND.get()

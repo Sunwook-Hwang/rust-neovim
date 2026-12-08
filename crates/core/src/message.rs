@@ -15,14 +15,179 @@ pub struct Highlighted {
     pub capacity: usize,
     pub items: *mut Chunk,
 }
-#[repr(C)]
-pub struct History {
-    pub next: *mut History,
-    pub previous: *mut History,
-    pub message: Highlighted,
-    pub kind: *mut u8,
-    pub temporary: bool,
-    pub append: bool,
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HistoryChunk {
+    /// NUL-terminated byte payload for display/API handoff.
+    text: Vec<u8>,
+    highlight: i32,
+}
+
+impl HistoryChunk {
+    fn from_bytes(bytes: &[u8], highlight: i32) -> Self {
+        let mut text = Vec::with_capacity(bytes.len() + 1);
+        text.extend_from_slice(bytes);
+        text.push(0);
+        Self { text, highlight }
+    }
+
+    #[inline]
+    fn bytes(&self) -> &[u8] {
+        &self.text[..self.text.len().saturating_sub(1)]
+    }
+
+    #[inline]
+    fn cstr_bytes(&self) -> &[u8] {
+        self.text.split(|&b| b == 0).next().unwrap_or(&[])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HistoryEntry {
+    chunks: Vec<HistoryChunk>,
+    /// Optional NUL-terminated message kind (e.g. `b"echomsg\0"`).
+    kind: Option<Vec<u8>>,
+    temporary: bool,
+    append: bool,
+}
+
+impl HistoryEntry {
+    #[inline]
+    fn kind_ptr(&self) -> *const u8 {
+        self.kind.as_deref().map_or(ptr::null(), <[u8]>::as_ptr)
+    }
+}
+
+/// Safe Rust message history replacing the C-ported intrusive doubly-linked
+/// `MessageHistoryEntry` list, `Highlighted` kvec allocations, and 6 `MSG_HIST_*` globals.
+#[derive(Debug)]
+struct MessageHistory {
+    entries: std::collections::VecDeque<HistoryEntry>,
+    /// Index of the first entry added since the last `clear_temporary()`, or `entries.len()`.
+    temp_start: usize,
+    /// Number of non-temporary entries currently stored.
+    non_temp_len: i32,
+    /// Maximum number of non-temporary entries retained (`messagesopt` `history:N`, default 500).
+    maximum: i32,
+    /// Whether the next push should flush temporary entries first.
+    do_clear_temp: bool,
+}
+
+impl Default for MessageHistory {
+    fn default() -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            temp_start: 0,
+            non_temp_len: 0,
+            maximum: 500,
+            do_clear_temp: true,
+        }
+    }
+}
+
+impl MessageHistory {
+    fn mark_clear_temporary(&mut self) {
+        self.do_clear_temp = true;
+    }
+
+    fn clear_temporary(&mut self) {
+        if self.temp_start < self.entries.len() {
+            let start = self.temp_start;
+            let mut idx = 0usize;
+            self.entries.retain(|entry| {
+                let keep = idx < start || !entry.temporary;
+                idx += 1;
+                keep
+            });
+        }
+        self.temp_start = self.entries.len();
+    }
+
+    fn clear(&mut self, keep: i32) {
+        while self.non_temp_len > keep || (keep == 0 && !self.entries.is_empty()) {
+            let Some(front) = self.entries.pop_front() else {
+                break;
+            };
+            if !front.temporary {
+                self.non_temp_len -= 1;
+            }
+            self.temp_start = self.temp_start.saturating_sub(1);
+        }
+    }
+
+    fn set_maximum(&mut self, maximum: i32) {
+        self.maximum = maximum;
+        self.clear(maximum);
+    }
+
+    fn take_pending_clear_temp(&mut self) {
+        if self.do_clear_temp {
+            self.clear_temporary();
+            self.do_clear_temp = false;
+        }
+    }
+
+    fn push(
+        &mut self,
+        chunks: Vec<HistoryChunk>,
+        kind: Option<&[u8]>,
+        append: bool,
+        temporary: bool,
+    ) {
+        let kind_owned = kind.map(|k| {
+            let mut v = Vec::with_capacity(k.len() + 1);
+            v.extend_from_slice(k);
+            v.push(0);
+            v
+        });
+        self.entries.push_back(HistoryEntry {
+            chunks,
+            kind: kind_owned,
+            temporary,
+            append,
+        });
+        if !temporary {
+            self.non_temp_len += 1;
+        }
+        self.clear(self.maximum);
+    }
+
+    fn last_first_chunk_equals(&self, text: &[u8]) -> Option<bool> {
+        let last = self.entries.back()?;
+        let first = last.chunks.first()?;
+        Some(first.cstr_bytes() == text)
+    }
+
+    fn snapshot_for_command(
+        &self,
+        only_recent: bool,
+        address_count: i32,
+        lastline: i32,
+    ) -> Vec<HistoryEntry> {
+        let start = if only_recent { self.temp_start } else { 0 };
+        let mut skip = if address_count != 0 {
+            self.non_temp_len - lastline
+        } else {
+            0
+        };
+        let mut out = Vec::new();
+        for entry in self.entries.iter().skip(start) {
+            if entry.temporary && !only_recent {
+                continue;
+            }
+            let before = skip;
+            skip -= 1;
+            if before > 0 {
+                continue;
+            }
+            out.push(entry.clone());
+        }
+        out
+    }
+}
+
+thread_local! {
+    static HISTORY: core::cell::RefCell<MessageHistory> =
+        core::cell::RefCell::new(MessageHistory::default());
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScrollChunk {
@@ -164,87 +329,43 @@ unsafe fn free_highlighted(message: Highlighted) {
         reovim_base::allocation::ops::free(message.items.cast());
     }
 }
-unsafe fn free_history(entry: *mut History) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if (*entry).next.is_null() {
-            *host::last() = (*entry).previous;
-        } else {
-            (*(*entry).next).previous = (*entry).previous;
-        }
-        if (*entry).previous.is_null() {
-            *host::first() = (*entry).next;
-        } else {
-            (*(*entry).previous).next = (*entry).next;
-        }
-        if entry == *host::temporary() {
-            *host::temporary() = (*entry).next;
-        }
-        free_highlighted((*entry).message);
-        reovim_base::allocation::ops::free((*entry).kind.cast());
-        reovim_base::allocation::ops::free(entry.cast());
-    }
+fn clear_history(keep: i32) {
+    HISTORY.with(|h| h.borrow_mut().clear(keep));
 }
-unsafe fn clear_history(keep: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        while *host::length() > keep || (keep == 0 && !(*host::first()).is_null()) {
-            *host::length() -= i32::from(!(**host::first()).temporary);
-            free_history(*host::first());
-        }
-    }
+fn clear_temporary() {
+    HISTORY.with(|h| h.borrow_mut().clear_temporary());
 }
-unsafe fn clear_temporary() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        while !(*host::temporary()).is_null() {
-            let next = (**host::temporary()).next;
-            if (**host::temporary()).temporary {
-                free_history(*host::temporary());
-            }
-            *host::temporary() = next;
-        }
+fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
+    HISTORY.with(|h| h.borrow_mut().take_pending_clear_temp());
+    if reovim_base::editor_globals::msg_hist_off() || reovim_base::editor_globals::msg_silent() != 0
+    {
+        return;
     }
-}
-unsafe fn add_highlighted(message: Highlighted, temporary: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    // SAFETY: Main-thread message globals hold a null or valid NUL-terminated `kind` pointer and `append`/`history_added` flags.
     unsafe {
-        if *host::clear_temporary() {
-            clear_temporary();
-            *host::clear_temporary() = false;
-        }
-        if reovim_base::editor_globals::msg_hist_off()
-            || reovim_base::editor_globals::msg_silent() != 0
-        {
-            free_highlighted(message);
-            return;
-        }
-        let entry =
-            reovim_base::allocation::ops::malloc(core::mem::size_of::<History>()).cast::<History>();
-        (*entry).message = message;
-        (*entry).temporary = temporary;
-        (*entry).kind = if (*host::kind()).is_null() {
-            ptr::null_mut()
-        } else {
-            crate::allocation::reovim_xstrdup(*host::kind())
-        };
-        (*entry).previous = *host::last();
-        (*entry).next = ptr::null_mut();
-        (*entry).append = *host::append();
-        if (*host::first()).is_null() {
-            *host::first() = entry;
-        }
-        if !(*host::last()).is_null() {
-            (**host::last()).next = entry;
-        }
-        if (*host::temporary()).is_null() {
-            *host::temporary() = entry;
-        }
-        *host::length() += i32::from(!temporary);
-        *host::last() = entry;
+        let kind_ptr = *host::kind();
+        let kind =
+            (!kind_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(kind_ptr.cast()).to_bytes());
+        let append = *host::append();
+        HISTORY.with(|h| h.borrow_mut().push(chunks, kind, append, temporary));
         *host::history_added() = true;
-        clear_history(*host::maximum());
     }
+}
+unsafe fn copy_highlighted_chunks(message: Highlighted) -> Vec<HistoryChunk> {
+    let mut chunks = Vec::with_capacity(message.size);
+    // SAFETY: Caller passes a valid `Highlighted` with `message.size` initialized `Chunk`s.
+    unsafe {
+        for i in 0..message.size {
+            let chunk = *message.items.add(i);
+            let bytes = if chunk.text.data.is_null() || chunk.text.size == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(chunk.text.data, chunk.text.size)
+            };
+            chunks.push(HistoryChunk::from_bytes(bytes, chunk.highlight));
+        }
+    }
+    chunks
 }
 #[inline]
 fn trim_history_newlines(mut bytes: &[u8]) -> &[u8] {
@@ -264,39 +385,18 @@ fn scroll_advance_leading_newline(scroll_clear: i32, bytes: &[u8]) -> usize {
 
 unsafe fn add_history(text: *const u8, len: i32, highlight: i32) {
     // SAFETY: Caller passes a valid byte buffer of length `len` (or NUL-terminated when `len < 0`).
-    unsafe {
+    let trimmed = unsafe {
         let size = if len < 0 {
             crate::garray::string_len(text)
         } else {
             len as usize
         };
-        let trimmed = trim_history_newlines(core::slice::from_raw_parts(text, size));
-        if trimmed.is_empty() {
-            return;
-        }
-        let data =
-            crate::allocation::reovim_xmemdupz(trimmed.as_ptr().cast(), trimmed.len()).cast();
-        let items = reovim_base::allocation::ops::realloc(
-            ptr::null_mut(),
-            8 * core::mem::size_of::<Chunk>(),
-        )
-        .cast::<Chunk>();
-        items.write(Chunk {
-            text: ApiString {
-                data,
-                size: trimmed.len(),
-            },
-            highlight,
-        });
-        add_highlighted(
-            Highlighted {
-                size: 1,
-                capacity: 8,
-                items,
-            },
-            false,
-        );
+        trim_history_newlines(core::slice::from_raw_parts(text, size))
+    };
+    if trimmed.is_empty() {
+        return;
     }
+    push_history_chunks(vec![HistoryChunk::from_bytes(trimmed, highlight)], false);
 }
 fn end_line() {
     SCROLLBACK.with(|sb| sb.borrow_mut().end_line());
@@ -342,12 +442,18 @@ macro_rules! export {
 }
 export!(reovim_hl_msg_free,(message:Highlighted)->(), {free_highlighted(message)});
 export!(reovim_msg_hist_add,(text:*const u8,len:i32,highlight:i32)->(), {add_history(text,len,highlight)});
-export!(reovim_msg_hist_add_multihl,(message:Highlighted,temporary:bool,data:*mut c_void)->(), {let _=data;add_highlighted(message,temporary)});
-export!(reovim_msg_hist_free_msg,(entry:*mut History)->(), {free_history(entry)});
-export!(reovim_msg_hist_clear,(keep:i32)->(), {clear_history(keep)});
-export!(reovim_msg_hist_clear_temp,()->(), {clear_temporary()});
+/// # Safety
+/// Editor main-thread ABI entry point for trimming message history to `keep` entries.
+pub unsafe extern "C-unwind" fn reovim_msg_hist_clear(keep: i32) {
+    clear_history(keep);
+}
+/// # Safety
+/// Editor main-thread ABI entry point for clearing temporary message history entries.
+pub unsafe extern "C-unwind" fn reovim_msg_hist_clear_temp() {
+    clear_temporary();
+}
 export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,column:*mut i32,finish:i32)->(), {store_scroll(start,end,highlight,column,finish)});
-export!(reovim_may_clear_sb_text,()->(), {flush_external();SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));*host::clear_temporary()=true;});
+export!(reovim_may_clear_sb_text,()->(), {flush_external();SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));HISTORY.with(|h| h.borrow_mut().mark_clear_temporary());});
 /// # Safety
 /// Editor main-thread ABI entry point for starting command-line scrollback capture.
 pub unsafe extern "C-unwind" fn reovim_sb_text_start_cmdline() {
@@ -1059,34 +1165,22 @@ unsafe fn flush_external() {
             if *host::history_added() {
                 retired::reovim_api_direct_api_free_array(*previous);
             } else {
-                let mut message = Highlighted {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+                let mut chunks = Vec::with_capacity((*previous).size);
                 for i in 0..(*previous).size {
                     let chunk = (*(*previous).items.add(i)).data.array.items;
-                    if message.size == message.capacity {
-                        message.capacity = if message.capacity == 0 {
-                            8
-                        } else {
-                            message.capacity * 2
-                        };
-                        message.items = reovim_base::allocation::ops::realloc(
-                            message.items.cast(),
-                            message.capacity * core::mem::size_of::<Chunk>(),
-                        )
-                        .cast();
-                    }
-                    message.items.add(message.size).write(Chunk {
-                        text: (*chunk.add(1)).data.string,
-                        highlight: (*chunk.add(2)).data.integer as i32,
-                    });
-                    message.size += 1;
+                    let text = (*chunk.add(1)).data.string;
+                    let highlight = (*chunk.add(2)).data.integer as i32;
+                    let bytes = if text.data.is_null() || text.size == 0 {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(text.data, text.size)
+                    };
+                    chunks.push(HistoryChunk::from_bytes(bytes, highlight));
+                    reovim_base::allocation::ops::free(text.data.cast());
                     reovim_base::allocation::ops::free(chunk.cast());
                 }
                 reovim_base::allocation::ops::free((*previous).items.cast());
-                add_highlighted(message, true);
+                push_history_chunks(chunks, true);
             }
             reovim_base::allocation::ops::free(previous.cast());
             reovim_base::editor_globals::set_msg_ext_overwrite(false);
@@ -2698,11 +2792,12 @@ unsafe fn message(mut text: *const u8, highlight: i32, keep: bool, multiple: boo
         if *host::multihl() == 0 {
             let changed = text != (*host::kept()).cast_const()
                 || (*text != b'<'
-                    && !(*host::last()).is_null()
-                    && core::ffi::CStr::from_ptr(text.cast())
-                        != core::ffi::CStr::from_ptr(
-                            (*(*(*host::last())).message.items).text.data.cast(),
-                        ));
+                    && HISTORY.with(|h| {
+                        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                        h.borrow()
+                            .last_first_chunk_equals(bytes)
+                            .is_some_and(|eq| !eq)
+                    }));
             if changed {
                 add_history(text, -1, highlight);
             }
@@ -3479,7 +3574,15 @@ unsafe fn multihl(
             debug_assert!(!*host::ui_ext().add(4) || kind.is_null() || *host::kind() == kind);
         }
         if history && chunks.size != 0 {
-            add_highlighted(chunks, false);
+            let owned = copy_highlighted_chunks(chunks);
+            push_history_chunks(owned, false);
+            if !updated {
+                if progress {
+                    *clear = true;
+                } else {
+                    free_highlighted(chunks);
+                }
+            }
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);
         *host::multihl() = 0;
@@ -3487,7 +3590,7 @@ unsafe fn multihl(
             .get()
             .cast::<i32>() -= 1;
         end();
-        if updated && !(history && chunks.size != 0) {
+        if updated {
             free_highlighted(chunks);
         }
         id
@@ -3582,8 +3685,7 @@ unsafe fn policy() -> i32 {
         *host::message_flags() = parsed.flags;
         *host::message_wait() = parsed.wait;
         *host::progress_target() = parsed.target;
-        *host::maximum() = parsed.history;
-        clear_history(parsed.history);
+        HISTORY.with(|h| h.borrow_mut().set_maximum(parsed.history));
         1
     }
 }
@@ -3622,44 +3724,34 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
             return;
         }
         let mut entries = empty_array();
-        let mut item = if (*command).skip != 0 {
-            *host::temporary()
-        } else {
-            *host::first()
-        };
-        let mut skip = if (*command).address_count != 0 {
-            *host::length() - (*command).lastline
-        } else {
-            0
-        };
-        while !item.is_null() {
-            if (*item).temporary && (*command).skip == 0 {
-                item = (*item).next;
-                continue;
-            }
-            let before = skip;
-            skip -= 1;
-            if before > 0 {
-                item = (*item).next;
-                continue;
-            }
+        let snapshot = HISTORY.with(|h| {
+            h.borrow().snapshot_for_command(
+                (*command).skip != 0,
+                (*command).address_count,
+                (*command).lastline,
+            )
+        });
+        for item in &snapshot {
             if *host::ui_ext().add(4) && reovim_base::editor_globals::msg_silent() == 0 {
                 let mut entry = empty_array();
                 array_push(
                     &mut entry,
-                    string_object(copied_string(api_string((*item).kind))),
+                    string_object(copied_string(api_string(item.kind_ptr()))),
                 );
                 let mut content = empty_array();
-                for i in 0..(*item).message.size {
-                    let chunk = *(*item).message.items.add(i);
+                for chunk in &item.chunks {
                     let mut part = empty_array();
                     let attr = if chunk.highlight != 0 {
                         crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight)
                     } else {
                         0
                     };
+                    let text = ApiString {
+                        data: chunk.text.as_ptr().cast_mut(),
+                        size: chunk.bytes().len(),
+                    };
                     array_push(&mut part, integer(i64::from(attr)));
-                    array_push(&mut part, string_object(copied_string(chunk.text)));
+                    array_push(&mut part, string_object(copied_string(text)));
                     array_push(&mut part, integer(i64::from(chunk.highlight)));
                     array_push(&mut content, array_object(part));
                 }
@@ -3669,7 +3761,7 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
                     crate::script::api_object::ApiObject {
                         kind: 1,
                         data: crate::script::api_object::ApiData {
-                            boolean: (*item).append,
+                            boolean: item.append,
                         },
                     },
                 );
@@ -3678,13 +3770,29 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
             if redirecting() || !*host::ui_ext().add(4) {
                 reovim_base::editor_globals::add_msg_silent(i32::from(*host::ui_ext().add(4)));
                 let mut clear = false;
+                let mut raw_chunks: Vec<Chunk> = item
+                    .chunks
+                    .iter()
+                    .map(|chunk| Chunk {
+                        text: ApiString {
+                            data: chunk.text.as_ptr().cast_mut(),
+                            size: chunk.bytes().len(),
+                        },
+                        highlight: chunk.highlight,
+                    })
+                    .collect();
+                let hl = Highlighted {
+                    size: raw_chunks.len(),
+                    capacity: raw_chunks.capacity(),
+                    items: raw_chunks.as_mut_ptr(),
+                };
                 multihl(
                     crate::script::api_object::ApiObject {
                         kind: 0,
                         data: crate::script::api_object::ApiData { integer: 0 },
                     },
-                    (*item).message,
-                    (*item).kind,
+                    hl,
+                    item.kind_ptr(),
                     false,
                     false,
                     ptr::null_mut(),
@@ -3692,7 +3800,6 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
                 );
                 reovim_base::editor_globals::add_msg_silent(-(i32::from(*host::ui_ext().add(4))));
             }
-            item = (*item).next;
         }
         if entries.size > 0 {
             retired::ui_call_msg_history_show(entries, (*command).skip != 0);
@@ -5626,5 +5733,90 @@ mod tests {
         sb.clear(true);
         assert!(sb.chunks.is_empty());
         assert_eq!(sb.last_line_start(), None);
+    }
+
+    #[test]
+    fn message_history_temporary_clear_max_and_snapshot_work() {
+        let mut hist = super::MessageHistory::default();
+        assert_eq!(hist.last_first_chunk_equals(b"hi"), None);
+
+        // Push permanent and temporary entries.
+        hist.take_pending_clear_temp();
+        hist.push(
+            vec![super::HistoryChunk::from_bytes(b"first", 1)],
+            Some(b"echomsg"),
+            false,
+            false,
+        );
+        hist.push(
+            vec![super::HistoryChunk::from_bytes(b"temp1", 2)],
+            None,
+            true,
+            true,
+        );
+        hist.push(
+            vec![super::HistoryChunk::from_bytes(b"second", 3)],
+            Some(b"echoerr"),
+            false,
+            false,
+        );
+        assert_eq!(hist.non_temp_len, 2);
+        assert_eq!(hist.last_first_chunk_equals(b"second"), Some(true));
+        assert_eq!(hist.last_first_chunk_equals(b"other"), Some(false));
+
+        // Normal snapshot skips temporary entries; recent snapshot includes all since last clear_temporary.
+        let normal = hist.snapshot_for_command(false, 0, 0);
+        assert_eq!(normal.len(), 2);
+        assert_eq!(normal[0].chunks[0].bytes(), b"first");
+        assert_eq!(normal[1].chunks[0].bytes(), b"second");
+
+        let recent = hist.snapshot_for_command(true, 0, 0);
+        assert_eq!(recent.len(), 3);
+        assert!(recent[1].temporary);
+        assert_eq!(recent[1].chunks[0].bytes(), b"temp1");
+
+        // Address count restricts to the last N non-temporary entries.
+        let tail = hist.snapshot_for_command(false, 1, 1);
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].chunks[0].bytes(), b"second");
+
+        // mark_clear_temporary + take_pending_clear_temp removes temp entries and advances temp_start.
+        hist.mark_clear_temporary();
+        hist.take_pending_clear_temp();
+        assert_eq!(hist.entries.len(), 2);
+        assert_eq!(hist.non_temp_len, 2);
+        assert!(hist.snapshot_for_command(true, 0, 0).is_empty());
+
+        // New entry after clear_temporary becomes the new temp_start.
+        hist.push(
+            vec![super::HistoryChunk::from_bytes(b"third", 4)],
+            None,
+            false,
+            false,
+        );
+        let recent_after = hist.snapshot_for_command(true, 0, 0);
+        assert_eq!(recent_after.len(), 1);
+        assert_eq!(recent_after[0].chunks[0].bytes(), b"third");
+
+        // set_maximum trims oldest entries while preserving temp_start index invariant.
+        hist.set_maximum(2);
+        assert_eq!(hist.non_temp_len, 2);
+        assert_eq!(hist.entries[0].chunks[0].bytes(), b"second");
+        assert_eq!(hist.entries[1].chunks[0].bytes(), b"third");
+        let recent_trimmed = hist.snapshot_for_command(true, 0, 0);
+        assert_eq!(recent_trimmed.len(), 1);
+        assert_eq!(recent_trimmed[0].chunks[0].bytes(), b"third");
+
+        // clear(0) empties both permanent and temporary entries.
+        hist.push(
+            vec![super::HistoryChunk::from_bytes(b"temp2", 5)],
+            None,
+            false,
+            true,
+        );
+        hist.clear(0);
+        assert!(hist.entries.is_empty());
+        assert_eq!(hist.non_temp_len, 0);
+        assert_eq!(hist.temp_start, 0);
     }
 }
