@@ -67,7 +67,7 @@ pub(crate) unsafe fn reovim_script_autoload(name: *const u8, len: usize, reload:
     }
 }
 
-pub unsafe fn reovim_free_autoload_scriptnames() {
+pub fn reovim_free_autoload_scriptnames() {
     LOADED.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 

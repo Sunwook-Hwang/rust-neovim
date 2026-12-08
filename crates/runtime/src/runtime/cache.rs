@@ -127,7 +127,7 @@ impl RuntimePathCache {
 static CACHE: LazyLock<Mutex<RuntimePathCache>> =
     LazyLock::new(|| Mutex::new(RuntimePathCache::new()));
 
-pub(crate) unsafe fn reovim_runtime_init() {
+pub(crate) fn reovim_runtime_init() {
     // `CACHE` is lazily initialized via `LazyLock<Mutex<_>>`; no C mutex init is needed.
 }
 
@@ -171,17 +171,17 @@ pub(super) fn splice_pack_dir(
         .splice_pack_dir(file, after_dir, first, after_pos, addlen, afterlen);
 }
 
-pub unsafe fn reovim_runtime_search_path_validate() {
+pub fn reovim_runtime_search_path_validate() {
     if !crate::script::is_deferred_safe() || is_valid() {
         return;
     }
-    // SAFETY: Main-thread UI flush and rebuild of runtime search path from global options.
-    let rebuilt = unsafe {
-        if Arc::strong_count(&CACHE.lock().unwrap_or_else(|e| e.into_inner()).main) <= 2 {
+    if Arc::strong_count(&CACHE.lock().unwrap_or_else(|e| e.into_inner()).main) <= 2 {
+        // SAFETY: Main-thread UI flush before replacing the cached runtime search path.
+        unsafe {
             message::reovim_msg_ext_ui_flush();
         }
-        super::build::reovim_runtime_search_path_build()
-    };
+    }
+    let rebuilt = super::build::reovim_runtime_search_path_build();
     {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         cache.main = rebuilt;
@@ -191,13 +191,12 @@ pub unsafe fn reovim_runtime_search_path_validate() {
     RTP_GENERATION.fetch_add(1, Ordering::Release);
 }
 
-pub(super) unsafe fn reovim_runtime_search_path_get_cached() -> SearchPath {
-    // SAFETY: Main-thread validation before taking an `Arc` snapshot of `cache.main`.
-    unsafe { reovim_runtime_search_path_validate() };
+pub(super) fn reovim_runtime_search_path_get_cached() -> SearchPath {
+    reovim_runtime_search_path_validate();
     main_snapshot()
 }
 
-pub(super) unsafe fn reovim_did_set_runtimepackpath() -> *const u8 {
+pub(super) fn reovim_did_set_runtimepackpath() -> *const u8 {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).valid = false;
     ptr::null()
 }

@@ -154,7 +154,8 @@ unsafe fn verbose(kind: i32, name: *const u8) {
         }
     }
 }
-unsafe fn script(id: i32) -> *mut c_void {
+fn script(id: i32) -> *mut c_void {
+    // SAFETY: Caller passes an in-bounds 1-based script ID into `script_items` on the main thread.
     unsafe {
         *(*script_items.get())
             .data
@@ -203,7 +204,8 @@ unsafe fn finish_profile(item: *mut c_void, wait: u64) {
     }
 }
 
-unsafe fn buffer_is_lua() -> bool {
+fn buffer_is_lua() -> bool {
+    // SAFETY: Reads `curbuf` filetype/filename on the main editor thread.
     unsafe {
         let h = super::retired::engine_host();
         let ft = load::<*const u8>(
@@ -545,7 +547,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
 }
 
 /// `source_getter` as the `Getter` callback it is.
-unsafe fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
+fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
     // SAFETY: reovim-command hands out the address of its `Getter`-typed source line reader.
     unsafe {
         core::mem::transmute::<*const core::ffi::c_void, crate::upcalls_l4_eval::Getter>(

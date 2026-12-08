@@ -43,7 +43,8 @@ fn after_component(buf: &[u8]) -> bool {
             Some(&b) => crate::paths::native::is_separator(b),
         }
 }
-unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
+fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
+    // SAFETY: Walks global `p_rtp` on the main editor thread using `reovim_copy_option_part`.
     unsafe {
         let mut scratch = vec![0; path_limit()];
         let start = *crate::startup::globals_retired::p_rtp

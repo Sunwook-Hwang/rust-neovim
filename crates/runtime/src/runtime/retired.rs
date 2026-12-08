@@ -555,8 +555,7 @@ pub(super) fn reader_host() -> &'static Reader {
 
 #[unsafe(export_name = "did_set_runtimepackpath")]
 pub unsafe extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
-    // SAFETY: Main-thread option callback invalidating the runtime search path cache.
-    unsafe { cache::reovim_did_set_runtimepackpath() }
+    cache::reovim_did_set_runtimepackpath()
 }
 
 pub(crate) unsafe fn expand_runtime_cmd(

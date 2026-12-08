@@ -26,14 +26,15 @@ impl Builder {
             .push(Item::new(dir.to_bytes(), after, false, position));
     }
 
-    unsafe fn expand_rtp_entry(&mut self, dir: &CStr, after: bool, position: usize) {
+    fn expand_rtp_entry(&mut self, dir: &CStr, after: bool, position: usize) {
+        if self.seen.contains(dir.to_bytes()) {
+            return;
+        }
+        if dir.to_bytes().is_empty() {
+            self.push_path(dir, after, position);
+        }
+        // SAFETY: `dir` is a valid `CStr`; wildcard expansion runs on the main editor thread.
         unsafe {
-            if self.seen.contains(dir.to_bytes()) {
-                return;
-            }
-            if dir.to_bytes().is_empty() {
-                self.push_path(dir, after, position);
-            }
             let mut num = 0;
             let mut files = ptr::null_mut();
             let mut pattern = dir.as_ptr().cast_mut().cast();
@@ -55,15 +56,15 @@ impl Builder {
         }
     }
 
-    unsafe fn expand_pack_entry(&mut self, base: &[u8], position: usize) {
+    fn expand_pack_entry(&mut self, base: &[u8], position: usize) {
         for suffix in [b"/pack/*/start/*".as_slice(), b"/start/*"] {
             if base.len() + suffix.len() + 1 > path_limit() {
                 continue;
             }
             let mut name = [base, suffix].concat();
             name.push(0);
-            unsafe {
-                self.expand_rtp_entry(CStr::from_bytes_with_nul_unchecked(&name), false, position);
+            if let Ok(cstr) = CStr::from_bytes_until_nul(&name) {
+                self.expand_rtp_entry(cstr, false, position);
             }
             name.pop();
             name.extend_from_slice(b"/after\0");
@@ -87,7 +88,7 @@ unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
     }
 }
 
-pub(super) unsafe fn reovim_runtime_search_path_build() -> SearchPath {
+pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
     // SAFETY: Main-thread rebuild of runtime search path from global `p_pp` and `p_rtp`.
     unsafe {
         let mut work = Builder {

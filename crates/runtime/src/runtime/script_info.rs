@@ -83,7 +83,7 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
     }
 }
 
-unsafe fn reovim_get_script_local_funcs(id: i32) -> *mut List {
+fn reovim_get_script_local_funcs(id: i32) -> *mut List {
     // SAFETY: Main-thread read of the global function hash table.
     unsafe {
         let table = crate::upcalls_l4_eval::reovim_upcall_l4e_x_func_tbl_get();

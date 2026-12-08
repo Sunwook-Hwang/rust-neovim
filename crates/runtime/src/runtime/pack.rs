@@ -31,10 +31,11 @@ fn joined(base: &[u8], suffix: &[u8]) -> Vec<u8> {
     out.push(0);
     out
 }
-unsafe fn source_files(dir: &CStr, suffix: &[u8]) {
+fn source_files(dir: &CStr, suffix: &[u8]) {
+    let mut pattern = joined(dir.to_bytes(), suffix);
+    let mut arg = pattern.as_mut_ptr();
+    // SAFETY: `pattern` is NUL-terminated and wildcard expansion runs on the main editor thread.
     unsafe {
-        let mut pattern = joined(dir.to_bytes(), suffix);
-        let mut arg = pattern.as_mut_ptr();
         reovim_gen_expand_wildcards_and_cb(
             1,
             &mut arg,
@@ -183,7 +184,7 @@ unsafe fn in_packages(name: *mut u8, flags: i32, callback: Callback, cookie: *mu
         )
     }
 }
-pub(super) unsafe fn reovim_add_pack_start_dirs() {
+pub(super) fn reovim_add_pack_start_dirs() {
     // SAFETY: Main-thread packpath traversal.
     unsafe {
         in_packages(
@@ -194,7 +195,7 @@ pub(super) unsafe fn reovim_add_pack_start_dirs() {
         );
     }
 }
-pub(super) unsafe fn reovim_load_start_packages() {
+pub(super) fn reovim_load_start_packages() {
     // SAFETY: Main-thread loading of start packages.
     unsafe {
         reovim_base::editor_globals::set_did_source_packages(true);
@@ -218,7 +219,7 @@ pub(crate) unsafe fn reovim_ex_packloadall(e: *mut Exarg) {
         }
     }
 }
-pub(crate) unsafe fn reovim_load_plugins() {
+pub(crate) fn reovim_load_plugins() {
     // SAFETY: Main-thread startup plugin loading.
     unsafe {
         if *crate::startup::globals_retired::p_lpl

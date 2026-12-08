@@ -164,7 +164,7 @@ pub(crate) unsafe fn reovim_ex_source(e: *mut Exarg) {
     }
 }
 
-pub(crate) unsafe fn reovim_ex_options() {
+pub(crate) fn reovim_ex_options() {
     // SAFETY: Main-thread `:options` command reading global `cmdmod` and sourcing `optwin.lua`.
     unsafe {
         let h = super::retired::commands_host();

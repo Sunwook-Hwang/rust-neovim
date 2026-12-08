@@ -27,7 +27,8 @@ use crate::ffi::libc_ext::snprintf;
 #[cfg(windows)]
 use crate::value::window::direct::slash_adjust;
 
-pub(super) unsafe fn script(id: i32) -> *mut c_void {
+pub(super) fn script(id: i32) -> *mut c_void {
+    // SAFETY: Caller passes an in-bounds 1-based script ID into `script_items` on the main thread.
     unsafe {
         *(*script_items.get())
             .data
@@ -36,7 +37,8 @@ pub(super) unsafe fn script(id: i32) -> *mut c_void {
     }
 }
 
-pub(super) unsafe fn name(id: i32) -> *mut u8 {
+pub(super) fn name(id: i32) -> *mut u8 {
+    // SAFETY: `script(id)` points to a live script item with a valid `script_name` field.
     unsafe { load(script(id), super::retired::stack_fields().script_name) }
 }
 
@@ -69,7 +71,7 @@ pub(crate) unsafe fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32
     }
 }
 
-pub(crate) unsafe fn reovim_script_is_lua(id: i32) -> bool {
+pub(crate) fn reovim_script_is_lua(id: i32) -> bool {
     // SAFETY: Main-thread read of `script_items`.
     unsafe {
         id == -8
@@ -140,7 +142,7 @@ pub(crate) unsafe fn reovim_get_scriptname(
     }
 }
 
-pub unsafe fn reovim_free_scriptnames() {
+pub fn reovim_free_scriptnames() {
     // SAFETY: Main-thread shutdown freeing `script_items` and all owned script metadata.
     unsafe {
         crate::upcalls_features::reovim_upcall_feat_prof_reset();
