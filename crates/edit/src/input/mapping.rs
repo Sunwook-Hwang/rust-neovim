@@ -390,39 +390,63 @@ export!(reovim_map_to_exists,(text:*const u8,modes:*const u8,abbreviation:bool)-
     crate::input::free(allocation.cast());
     result
 });
-export!(reovim_translate_mapping,(text:*const u8,compatibility:*const u8)->*mut u8,h,{
-    let mut array=GArray {len:0,maxlen:0,itemsize:1,growsize:40,data:ptr::null_mut()};
-    let backslash=CStr::from_ptr(compatibility.cast()).to_bytes().contains(&b'B');
-    let mut cursor=text;
-    while *cursor!=0 {
-        let mut character= *cursor as i32;
-        if character==128 && *cursor.add(1)!=0 && *cursor.add(2)!=0 {
-            let mut modifiers=0;
-            if *cursor.add(1)==252 {
-                modifiers= *cursor.add(2) as i32;
-                cursor=cursor.add(3);character= *cursor as i32;
+/// Pure Safe Rust core of `reovim_translate_mapping`: expands K_SPECIAL / modifier sequences
+/// via `append_special` and escapes whitespace/special characters according to `cpo` `'B'`.
+fn translate_mapping_bytes(
+    text: &[u8],
+    backslash: bool,
+    mut append_special: impl FnMut(i32, i32, &mut Vec<u8>),
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < text.len() {
+        let mut character = i32::from(text[i]);
+        if character == 128 && i + 2 < text.len() {
+            let mut modifiers = 0;
+            if text[i + 1] == 252 {
+                modifiers = i32::from(text[i + 2]);
+                i += 3;
+                character = i32::from(text.get(i).copied().unwrap_or(0));
             }
-            if character==128 && *cursor.add(1)!=0 && *cursor.add(2)!=0 {
-                character=match *cursor.add(1) {
-                    254=>128,255=>0,
-                    second=>-(second as i32+((*cursor.add(2) as i32)<<8)),
+            if character == 128 && i + 2 < text.len() {
+                character = match text[i + 1] {
+                    254 => 128,
+                    255 => 0,
+                    second => -(i32::from(second) + (i32::from(text[i + 2]) << 8)),
                 };
-                cursor=cursor.add(2);
+                i += 2;
             }
-            if character<0 || modifiers!=0 {
-                let name=crate::keycodes::reovim_get_special_key_name(character,modifiers);
-                crate::garray::reovim_ga_concat(&mut array,name);
-                cursor=cursor.add(1);continue;
+            if character < 0 || modifiers != 0 {
+                append_special(character, modifiers, &mut out);
+                i = (i + 1).min(text.len());
+                continue;
             }
         }
-        if matches!(character,32|9|10|22|60) || (character==92 && !backslash) {
-            crate::garray::reovim_ga_append(&mut array,if backslash {22} else {92});
+        if matches!(character, 32 | 9 | 10 | 22 | 60) || (character == 92 && !backslash) {
+            out.push(if backslash { 22 } else { 92 });
         }
-        if character!=0 { crate::garray::reovim_ga_append(&mut array,character as u8); }
-        cursor=cursor.add(1);
+        if character != 0 {
+            out.push(character as u8);
+        }
+        i += 1;
     }
-    crate::garray::reovim_ga_append(&mut array,0);
-    array.data
+    out
+}
+
+export!(reovim_translate_mapping,(text:*const u8,compatibility:*const u8)->*mut u8,h,{
+    let backslash=CStr::from_ptr(compatibility.cast()).to_bytes().contains(&b'B');
+    let out=translate_mapping_bytes(
+        CStr::from_ptr(text.cast()).to_bytes(),
+        backslash,
+        |character,modifiers,buf| {
+            let name=crate::keycodes::reovim_get_special_key_name(character,modifiers);
+            buf.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
+        },
+    );
+    let result=crate::input::allocate(out.len()+1).cast::<u8>();
+    if !out.is_empty() { ptr::copy_nonoverlapping(out.as_ptr(),result,out.len()); }
+    *result.add(out.len())=0;
+    result
 });
 
 fn hash(mode: i32, first: i32) -> usize {
@@ -769,38 +793,91 @@ export!(reovim_set_maparg_lhs_rhs,(lhs:*const u8,lhs_length:usize,rhs:*const u8,
     reovim_set_maparg_rhs(rhs,rhs_length,lua_reference,0,compatibility,args);
     true
 });
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ParsedMapArgs<'a> {
+    buffer: bool,
+    expression: bool,
+    nowait: bool,
+    script: bool,
+    silent: bool,
+    unique: bool,
+    lhs: &'a [u8],
+    rhs: &'a [u8],
+}
+
+/// Pure Safe Rust parser for `:map` / `:unmap` argument strings: extracts `<buffer>`, `<nowait>`,
+/// `<silent>`, `<special>`, `<script>`, `<expr>`, `<unique>` flags and splits escaped LHS/RHS.
+fn parse_str_to_mapargs(text: &[u8], unmap: bool, backslash: bool) -> Option<ParsedMapArgs<'_>> {
+    let mut parsed = ParsedMapArgs::default();
+    let mut i = text
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(text.len());
+    loop {
+        let rest = &text[i..];
+        let len = if rest.starts_with(b"<buffer>") {
+            parsed.buffer = true;
+            8
+        } else if rest.starts_with(b"<nowait>") {
+            parsed.nowait = true;
+            8
+        } else if rest.starts_with(b"<silent>") {
+            parsed.silent = true;
+            8
+        } else if rest.starts_with(b"<special>") {
+            9
+        } else if rest.starts_with(b"<script>") {
+            parsed.script = true;
+            8
+        } else if rest.starts_with(b"<expr>") {
+            parsed.expression = true;
+            6
+        } else if rest.starts_with(b"<unique>") {
+            parsed.unique = true;
+            8
+        } else {
+            break;
+        };
+        i += len;
+        while i < text.len() && matches!(text[i], b' ' | b'\t') {
+            i += 1;
+        }
+    }
+    let lhs_start = i;
+    let mut end = lhs_start;
+    while end < text.len() && (unmap || !matches!(text[end], b' ' | b'\t')) {
+        if (text[end] == 22 || (backslash && text[end] == b'\\')) && end + 1 < text.len() {
+            end += 1;
+        }
+        end += 1;
+    }
+    let lhs = &text[lhs_start..end];
+    if lhs.len() >= 256 {
+        return None;
+    }
+    while end < text.len() && matches!(text[end], b' ' | b'\t') {
+        end += 1;
+    }
+    parsed.lhs = lhs;
+    parsed.rhs = &text[end..];
+    Some(parsed)
+}
+
 export!(reovim_str_to_mapargs,(text:*const u8,unmap:bool,args:*mut MapArguments)->i32,h,{
     ptr::write_bytes(args,0,1);
-    let mut cursor=text;
-    while matches!(*cursor,b' '|b'\t') {cursor=cursor.add(1);}
-    loop {
-        let rest=CStr::from_ptr(cursor.cast()).to_bytes();
-        let (length,flag)=if rest.starts_with(b"<buffer>") {(8,0)}
-            else if rest.starts_with(b"<nowait>") {(8,3)}
-            else if rest.starts_with(b"<silent>") {(8,5)}
-            else if rest.starts_with(b"<special>") {(9,8)}
-            else if rest.starts_with(b"<script>") {(8,4)}
-            else if rest.starts_with(b"<expr>") {(6,1)}
-            else if rest.starts_with(b"<unique>") {(8,6)}
-            else {break;};
-        match flag {
-            0=>(*args).buffer=true,1=>(*args).expression=true,3=>(*args).nowait=true,
-            4=>(*args).script=true,5=>(*args).silent=true,6=>(*args).unique=true,_=>{}
-        }
-        cursor=cursor.add(length);
-        while matches!(*cursor,b' '|b'\t') {cursor=cursor.add(1);}
-    }
     let backslash= !CStr::from_ptr((*host::compatibility()).cast()).to_bytes().contains(&b'B');
-    let mut end=cursor;
-    while *end!=0 && (unmap || !matches!(*end,b' '|b'\t')) {
-        if (*end==22 || (backslash && *end==b'\\')) && *end.add(1)!=0 {end=end.add(1);}
-        end=end.add(1);
-    }
-    let length=end.offset_from(cursor) as usize;
-    while matches!(*end,b' '|b'\t') {end=end.add(1);}
-    if length>=256 {return 1;}
-    let mut lhs=[0u8;256];ptr::copy_nonoverlapping(cursor,lhs.as_mut_ptr(),length);
-    if !reovim_set_maparg_lhs_rhs(lhs.as_ptr(),length,end,CStr::from_ptr(end.cast()).count_bytes(),-2,*host::compatibility(),args) {return 1;}
+    let Some(parsed)=parse_str_to_mapargs(CStr::from_ptr(text.cast()).to_bytes(),unmap,backslash) else {
+        return 1;
+    };
+    (*args).buffer=parsed.buffer;
+    (*args).expression=parsed.expression;
+    (*args).nowait=parsed.nowait;
+    (*args).script=parsed.script;
+    (*args).silent=parsed.silent;
+    (*args).unique=parsed.unique;
+    let mut lhs=[0u8;256];
+    lhs[..parsed.lhs.len()].copy_from_slice(parsed.lhs);
+    if !reovim_set_maparg_lhs_rhs(lhs.as_ptr(),parsed.lhs.len(),parsed.rhs.as_ptr(),parsed.rhs.len(),-2,*host::compatibility(),args) {return 1;}
     i32::from((*args).lhs_length>50)
 });
 unsafe fn head(
@@ -1752,5 +1829,46 @@ mod tests {
         assert!(!super::abbrev_key_matches(0b100, 0b001, b"teh", b"teh"));
         assert!(!super::abbrev_key_matches(0b101, 0b001, b"teh", b"the"));
         assert!(!super::abbrev_key_matches(0b101, 0b001, b"teh", b"te"));
+    }
+
+    #[test]
+    fn parse_str_to_mapargs_extracts_flags_escapes_and_rejects_long_lhs() {
+        let parsed = super::parse_str_to_mapargs(
+            b"  <buffer> <silent> <expr> <special> a\\ b  :echo 1<CR>",
+            false,
+            true,
+        )
+        .expect("valid mapargs");
+        assert!(parsed.buffer && parsed.silent && parsed.expression);
+        assert!(!parsed.nowait && !parsed.script && !parsed.unique);
+        assert_eq!(parsed.lhs, b"a\\ b");
+        assert_eq!(parsed.rhs, b":echo 1<CR>");
+
+        // When unmap=true, spaces are part of lhs.
+        let unmapped =
+            super::parse_str_to_mapargs(b"<nowait> foo bar", true, true).expect("valid unmap");
+        assert!(unmapped.nowait);
+        assert_eq!(unmapped.lhs, b"foo bar");
+        assert_eq!(unmapped.rhs, b"");
+
+        // LHS >= 256 bytes is rejected.
+        let too_long = vec![b'x'; 256];
+        assert!(super::parse_str_to_mapargs(&too_long, false, true).is_none());
+    }
+
+    #[test]
+    fn translate_mapping_bytes_escapes_specials_and_respects_cpo_b() {
+        let normal = super::translate_mapping_bytes(b"a b\\<c>", false, |_, _, _| {});
+        assert_eq!(normal, b"a\\ b\\\\\\<c>");
+
+        let cpo_b = super::translate_mapping_bytes(b"a b\\<c>", true, |_, _, _| {});
+        assert_eq!(cpo_b, b"a\x16 b\\\x16<c>");
+
+        let with_special =
+            super::translate_mapping_bytes(&[128, 252, 4, b'a', b'x'], false, |ch, mods, buf| {
+                assert_eq!((ch, mods), (i32::from(b'a'), 4));
+                buf.extend_from_slice(b"<C-a>");
+            });
+        assert_eq!(with_special, b"<C-a>x");
     }
 }
