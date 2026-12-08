@@ -70,29 +70,23 @@ struct Options {
     history: [bool; 5],
 }
 pub(super) fn walk_windows(mut f: impl FnMut(Native)) {
+    use crate::value::window::host as win_host;
+    use reovim_base::typed_refs::{LiveTabpage, LiveWindow, tab, win};
     // SAFETY: Main-thread traversal of global `first_tabpage`/`curtab`/`firstwin` lists.
     unsafe {
-        let h = retired::write_layout();
-        let mut tab = *crate::startup::globals_retired::first_tabpage
-            .get()
-            .cast::<Native>();
-        while !tab.is_null() {
-            let mut win = if tab
-                == *crate::startup::globals_retired::curtab
-                    .get()
-                    .cast::<Native>()
-            {
-                *crate::startup::globals_retired::firstwin
-                    .get()
-                    .cast::<Native>()
+        let curtab = win_host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+        let mut tab_ptr = win_host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+        while let Some(tp) = LiveTabpage::from_raw(tab_ptr) {
+            let mut win_ptr = if tab_ptr == curtab {
+                win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
             } else {
-                read(tab, h.tab_first)
+                tp.read(tab::FIRST)
             };
-            while !win.is_null() {
-                f(win);
-                win = read(win, h.win_next);
+            while let Some(wp) = LiveWindow::from_raw(win_ptr) {
+                f(win_ptr);
+                win_ptr = wp.read(win::NEXT);
             }
-            tab = read(tab, h.tab_next);
+            tab_ptr = tp.read(tab::NEXT);
         }
     }
 }
@@ -390,14 +384,13 @@ fn write_records(
             reovim_shada_initialize_registers(&mut w.registers, o.reg_lines);
         }
         if o.files > 0 {
-            let mut b = *crate::startup::globals_retired::firstbuf
-                .get()
-                .cast::<Native>();
-            while !b.is_null() {
+            let mut b = crate::value::window::host::firstbuf_live()
+                .map_or(ptr::null_mut(), |buf| buf.as_ptr());
+            while let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(b) {
                 if !reovim_shada_ignore_buf(b, removable) {
                     capture_file(w, b);
                 }
-                b = read(b, retired::snapshots().next);
+                b = live_b.read(reovim_base::typed_refs::buf::NEXT);
             }
         }
         let mut result = 0;
@@ -405,12 +398,9 @@ fn write_records(
             let flags = compute_read_when_writing_flags(o);
             result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
         }
-        let pos = read::<[i32; 3]>(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Native>(),
-            retired::write_layout().win_pos,
-        );
+        let curwin =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |win| win.as_ptr());
+        let pos = read::<[i32; 3]>(curwin, retired::write_layout().win_pos);
         if o.global_marks && !reovim_shada_ignore_buf(*CURBUF, removable) && pos[0] != 0 {
             let e = Entry {
                 owned: false,

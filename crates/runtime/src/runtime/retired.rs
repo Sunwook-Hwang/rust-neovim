@@ -264,10 +264,9 @@ fn runtime_path_message(
 fn source_range_is_lua(e: &Exarg) -> bool {
     // SAFETY: `curbuf` is valid on the main thread and `nlua_exec` / `api_clear_error` run on the main thread.
     unsafe {
-        let curbuf = *crate::value::window::host::current_buf();
-        let handle = *curbuf
-            .byte_add(crate::value::window::BUF_NUMBER)
-            .cast::<i32>();
+        let handle = crate::value::window::host::curbuf_live()
+            .expect("live curbuf")
+            .read(reovim_base::typed_refs::buf::NUMBER);
         let mut items = [
             ApiObject {
                 kind: 2,

@@ -137,9 +137,7 @@ fn autocmd(event: i32, name: &CStr) -> bool {
             name.as_ptr().cast_mut().cast(),
             name.as_ptr().cast_mut().cast(),
             false,
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
+            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr()),
         )
     }
 }
@@ -213,19 +211,14 @@ fn finish_profile(item: *mut c_void, wait: u64) {
 fn buffer_is_lua() -> bool {
     // SAFETY: Reads `curbuf` filetype/filename on the main editor thread.
     unsafe {
+        let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+            return false;
+        };
         let h = super::retired::engine_host();
-        let ft = load::<*const u8>(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            h.ft,
-        );
-        let name = load::<*const u8>(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            h.fname,
-        );
+        let ft = load::<*const u8>(curbuf.as_ptr(), h.ft);
+        let name = curbuf
+            .read(reovim_base::typed_refs::buf::FNAME)
+            .cast_const();
         (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")
             || (!name.is_null()
                 && crate::paths::native::path_with_extension(name, c"lua".as_ptr().cast()))

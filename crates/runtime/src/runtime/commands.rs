@@ -197,30 +197,13 @@ pub(super) fn reovim_do_source_buffer_init(
     };
     // SAFETY: `curbuf`, `h.io`, and `reovim_ml_get` are valid on the main editor thread.
     unsafe {
-        if (*crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>())
-        .is_null()
-        {
+        let Some(curbuf) = crate::value::window::host::curbuf_live() else {
             return ptr::null_mut();
-        }
+        };
         let h = super::retired::commands_host();
-        let mut name = load::<*mut u8>(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>(),
-            h.full_name,
-        );
+        let mut name = curbuf.read(reovim_base::typed_refs::buf::FULL_NAME);
         if name.is_null() {
-            let buf_id = load::<i32>(
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>(),
-                h.buffer_id,
-            );
+            let buf_id = curbuf.read(reovim_base::typed_refs::buf::NUMBER);
             let io_buf = core::slice::from_raw_parts_mut(h.io, h.io_size);
             format_source_buffer_name(io_buf, lua, buf_id);
             name = h.io;

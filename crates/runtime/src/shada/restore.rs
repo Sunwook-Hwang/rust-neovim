@@ -190,17 +190,10 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
             }
             return;
         }
-        let list = (*crate::startup::globals_retired::curwin
-            .get()
-            .cast::<Native>())
-        .byte_add(layout.jumps)
-        .cast::<ExtendedMark>();
-        let count = read::<i32>(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Native>(),
-            layout.jump_count,
-        );
+        let curwin =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+        let list = curwin.byte_add(layout.jumps).cast::<ExtendedMark>();
+        let count = read::<i32>(curwin, layout.jump_count);
         let mut i = count;
         while i > 0 {
             let old = *list.add(i as usize - 1);
@@ -229,27 +222,10 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
         slice[pos] = fm;
         e.disarm();
         let count = (count + 1).min(100);
-        write(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Native>(),
-            layout.jump_count,
-            count,
-        );
-        let idx = read::<i32>(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Native>(),
-            layout.jump_index,
-        );
+        write(curwin, layout.jump_count, count);
+        let idx = read::<i32>(curwin, layout.jump_index);
         if idx >= i && idx < count {
-            write(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<Native>(),
-                layout.jump_index,
-                idx + 1,
-            );
+            write(curwin, layout.jump_index, idx + 1);
         }
     }
 }
@@ -274,15 +250,9 @@ fn buffers(mut e: Entry) {
                     view: empty_view(),
                     additional: ptr::null_mut(),
                 });
-                buflist_setfpos(
-                    buf,
-                    *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<Native>(),
-                    pos.line,
-                    pos.col,
-                    false,
-                );
+                let curwin = crate::value::window::host::curwin_live()
+                    .map_or(ptr::null_mut(), |w| w.as_ptr());
+                buflist_setfpos(buf, curwin, pos.line, pos.col, false);
                 let offset = retired::snapshots().additional;
                 xfree(read::<Native>(buf, offset));
                 write(buf, offset, b.extra);
@@ -450,16 +420,10 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
             if !reovim_find_shada_parameter(i32::from(b'!')).is_null() {
                 wanted |= 1 << 6
             }
+            let curwin =
+                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
             if !reovim_find_shada_parameter(i32::from(b'%')).is_null()
-                && read::<i32>(
-                    read::<Native>(
-                        *crate::startup::globals_retired::curwin
-                            .get()
-                            .cast::<Native>(),
-                        h.args,
-                    ),
-                    h.argc,
-                ) == 0
+                && read::<i32>(read::<Native>(curwin, h.args), h.argc) == 0
             {
                 wanted |= 1 << 9
             }

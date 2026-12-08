@@ -115,22 +115,15 @@ fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
                 return;
             }
         } else {
-            let mut buf = *crate::startup::globals_retired::firstbuf
-                .get()
-                .cast::<Native>();
+            let curwin =
+                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+            let mut buf =
+                crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
                     let mut fm = empty_editor_mark();
-                    let found = mark_get(
-                        buf,
-                        *crate::startup::globals_retired::curwin
-                            .get()
-                            .cast::<Native>(),
-                        &raw mut fm,
-                        0,
-                        i32::from(m.name),
-                    );
+                    let found = mark_get(buf, curwin, &raw mut fm, 0, i32::from(m.name));
                     if !found.is_null() && (*found).timestamp >= entry.timestamp {
                         return;
                     }

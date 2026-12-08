@@ -115,9 +115,8 @@ pub(super) fn reovim_shada_find_buffer(
     }
     // SAFETY: Main-thread traversal of the global `firstbuf` list comparing against NUL-terminated `filename`.
     let buf = unsafe {
-        let mut buf = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast::<Native>();
+        let mut buf =
+            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
         while !buf.is_null() {
             let path = read::<*mut u8>(buf, retired::io().fullname);
             if !path.is_null() && path_fnamecmp(filename.as_ptr().cast(), path) == 0 {
@@ -179,9 +178,8 @@ pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer
         let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
         let stamp = os_time();
         let mut items = Vec::new();
-        let mut buf = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast::<Native>();
+        let mut buf =
+            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
         while !buf.is_null() {
             if eligible(buf) {
                 if limit >= 0 && items.len() >= limit as usize {
@@ -297,9 +295,8 @@ pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut ent
 pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &mut [u8]) {
     // SAFETY: Main-thread traversal over the global buffer list.
     unsafe {
-        let mut buf = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast::<Native>();
+        let mut buf =
+            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
         while !buf.is_null() {
             let name = read::<*mut u8>(buf, retired::io().fullname);
             if !name.is_null() && reovim_shada_removable(CStr::from_ptr(name.cast()), part) {
@@ -312,24 +309,15 @@ pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &
 pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usize>) -> usize {
     // SAFETY: Main-thread traversal of current window's jumplist.
     unsafe {
+        let curwin =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         setpcmark();
-        cleanup_jumplist(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Native>(),
-            false,
-        );
+        cleanup_jumplist(curwin, false);
         let mut count = 0;
         let mut iter = ptr::null();
         loop {
             let mut fm = empty_extended_mark();
-            iter = mark_jumplist_iter(
-                iter,
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<Native>(),
-                &raw mut fm,
-            );
+            iter = mark_jumplist_iter(iter, curwin, &raw mut fm);
             let pos = fm.mark.position;
             if pos.line == 0 {
                 let h = retired::snapshots();
@@ -339,17 +327,8 @@ pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usiz
                     format_args!(
                         "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
                         iter,
-                        (*crate::startup::globals_retired::curwin
-                            .get()
-                            .cast::<Native>())
-                        .cast::<u8>()
-                        .add(h.jumplist),
-                        read::<i32>(
-                            *crate::startup::globals_retired::curwin
-                                .get()
-                                .cast::<Native>(),
-                            h.jump_count
-                        ),
+                        curwin.cast::<u8>().add(h.jumplist),
+                        read::<i32>(curwin, h.jump_count),
                     ),
                 );
                 crate::message::siemsg_bytes(&buf[..len]);
