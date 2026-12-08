@@ -1,8 +1,7 @@
 //! Lua diff option selection and hunk emission retain the external diff engine.
 use super::*;
 use crate::ffi::luajit::{
-    lua_concat, lua_error, lua_isnumber, lua_objlen, lua_pcall, luaL_argerror, luaL_error,
-    luaL_where,
+    lua_concat, lua_error, lua_isnumber, lua_pcall, luaL_argerror, luaL_error, luaL_where,
 };
 use crate::linematch::File;
 use crate::lua::converter::executor::retired::api_free_luaref;
@@ -44,30 +43,32 @@ struct Write {
     buffer: *mut Buffer,
     chunk: usize,
 }
-/// # Safety
-/// Lua stack contains the output array; coordinates follow the Native diff contract.
-pub unsafe extern "C-unwind" fn reovim_xdiff_push_hunk(
-    state: *mut State,
+/// Normalizes 0-based xdiff hunk coordinates to 1-based Neovim diff hunk coordinates.
+#[inline]
+const fn normalize_hunk_coords(
     mut a: c_long,
     ca: c_long,
     mut b: c_long,
     cb: c_long,
-) {
-    unsafe {
-        if ca > 0 {
-            a = a.wrapping_add(1);
-        }
-        if cb > 0 {
-            b = b.wrapping_add(1);
-        }
-        lua_createtable(state, 4, 0);
-        for (i, value) in [a, ca, b, cb].into_iter().enumerate() {
-            lua_pushinteger(state, value as isize);
-            lua_rawseti(state, -2, i as i32 + 1);
-        }
-        let index = (lua_objlen(state, -2) as i32).wrapping_add(1);
-        lua_rawseti(state, -2, index);
+) -> [c_long; 4] {
+    if ca > 0 {
+        a = a.wrapping_add(1);
     }
+    if cb > 0 {
+        b = b.wrapping_add(1);
+    }
+    [a, ca, b, cb]
+}
+
+fn push_hunk(lua: LuaStack, a: c_long, ca: c_long, b: c_long, cb: c_long) {
+    let coords = normalize_hunk_coords(a, ca, b, cb);
+    lua.create_table(4, 0);
+    for (i, value) in coords.into_iter().enumerate() {
+        lua.push_integer(value as isize);
+        lua.raw_seti(-2, i as i32 + 1);
+    }
+    let index = (lua.obj_len(-2) as i32).wrapping_add(1);
+    lua.raw_seti(-2, index);
 }
 /// Classified `vim.diff` `result_type` option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,9 +198,10 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
         let a0 = (*a).fastforward_buf_to_lnum(start_a.wrapping_add(1));
         let b0 = (*b).fastforward_buf_to_lnum(start_b.wrapping_add(1));
         let decisions = crate::linematch::linematch_nbuffers(&[a0, b0], &[count_a, count_b], white);
+        let lua = LuaStack::from_raw(state);
         for hunk in group_linematch_decisions(start_a, count_a, start_b, count_b, &decisions) {
-            reovim_xdiff_push_hunk(
-                state,
+            push_hunk(
+                lua,
                 hunk.start_a as c_long,
                 hunk.count_a as c_long,
                 hunk.start_b as c_long,
@@ -208,16 +210,16 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
         }
     }
 }
-/// # Safety
-/// Buffer is a Native luaL_Buffer and chunk equals its actual inline buffer capacity.
-pub unsafe extern "C-unwind" fn reovim_xdiff_write(
-    buffer: *mut c_void,
+unsafe extern "C-unwind" fn write_callback(
+    private: *mut c_void,
     segments: *mut File,
     count: i32,
-    chunk: usize,
 ) -> i32 {
+    // SAFETY: `private` points to stack-owned `Write` with a live `luaL_Buffer`, and `segments` has `count` entries.
     unsafe {
-        let buffer = buffer.cast::<Buffer>();
+        let w = &*private.cast::<Write>();
+        let buffer = w.buffer;
+        let chunk = w.chunk;
         for i in 0..count {
             let segment = &*segments.add(i as usize);
             let mut total = 0i32;
@@ -235,16 +237,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_write(
         0
     }
 }
-unsafe extern "C-unwind" fn write_callback(
-    private: *mut c_void,
-    segments: *mut File,
-    count: i32,
-) -> i32 {
-    unsafe {
-        let w = &*private.cast::<Write>();
-        reovim_xdiff_write(w.buffer.cast(), segments, count, w.chunk)
-    }
-}
 /// # Safety
 /// Callback private storage retains the Lua state and input strings during xdl_diff.
 pub unsafe extern "C-unwind" fn reovim_xdiff_locations(
@@ -259,8 +251,8 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_locations(
         if p.linematch > 0 && ca >= 0 && cb >= 0 && i64::from(ca) + i64::from(cb) <= p.linematch {
             reovim_xdiff_linematch(p.state, p.a, p.b, a, ca, b, cb, p.ignore_white);
         } else {
-            reovim_xdiff_push_hunk(
-                p.state,
+            push_hunk(
+                LuaStack::from_raw(p.state),
                 a as c_long,
                 ca as c_long,
                 b as c_long,
@@ -310,22 +302,17 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
         result
     }
 }
-/// # Safety
-/// String pointer remains borrowed from the Lua argument stack and fits Native int size.
-pub unsafe extern "C-unwind" fn reovim_xdiff_string(state: *mut State, index: i32) -> File {
-    unsafe {
-        if lua_type(state, index) != STRING {
-            luaL_argerror(state, index, c"expected string".as_ptr().cast());
-        }
-        let mut length = 0;
-        let data = lua_tolstring(state, index, &mut length);
-        if length > i32::MAX as usize {
-            luaL_argerror(state, index, c"string too long".as_ptr().cast());
-        }
-        File {
-            data: data.cast_mut(),
-            size: length as i32,
-        }
+fn read_diff_string(lua: LuaStack, index: i32) -> File {
+    if lua.type_at(index) != STRING {
+        lua.arg_error(index, c"expected string");
+    }
+    let bytes = lua.bytes_at(index);
+    if bytes.len() > i32::MAX as usize {
+        lua.arg_error(index, c"string too long");
+    }
+    File {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len() as i32,
     }
 }
 /// # Safety
@@ -452,8 +439,9 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mu
         if lua_gettop(state) < 2 {
             return luaL_error(state, c"Expected at least 2 arguments".as_ptr().cast());
         }
-        let mut a = reovim_xdiff_string(state, 1);
-        let mut b = reovim_xdiff_string(state, 2);
+        let lua = LuaStack::from_raw(state);
+        let mut a = read_diff_string(lua, 1);
+        let mut b = read_diff_string(lua, 2);
         let mut error = ApiError {
             kind: -1,
             message: ptr::null_mut(),
@@ -672,5 +660,19 @@ unsafe extern "C-unwind" fn KeyDict_xdl_diff_get_field(
 /// Retains Neovim's `nlua_xdl_diff` C entry point contract.
 pub unsafe extern "C-unwind" fn entry_nlua_xdl_diff(state: *mut State) -> i32 {
     let mut buffer = core::mem::MaybeUninit::<LuaLBufferStorage>::uninit();
+    // SAFETY: Caller supplies a live `lua_State*` and stack-owned `LuaLBufferStorage`.
     unsafe { reovim_xdiff_diff(state, buffer.as_mut_ptr().cast()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_hunk_coords_adjusts_nonempty_ranges_to_1_based() {
+        assert_eq!(normalize_hunk_coords(0, 0, 0, 0), [0, 0, 0, 0]);
+        assert_eq!(normalize_hunk_coords(0, 2, 0, 0), [1, 2, 0, 0]);
+        assert_eq!(normalize_hunk_coords(3, 0, 5, 4), [3, 0, 6, 4]);
+        assert_eq!(normalize_hunk_coords(10, 1, 20, 3), [11, 1, 21, 3]);
+    }
 }

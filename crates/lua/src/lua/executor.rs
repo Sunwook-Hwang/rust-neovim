@@ -11,9 +11,9 @@ use crate::ffi::luajit::{
     lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
     lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata, lua_pcall,
     lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfield,
-    lua_setmetatable, lua_tocfunction, lua_tointeger, lua_touserdata, luaL_checkinteger,
-    luaL_checklstring, luaL_checknumber, luaL_checktype, luaL_error, luaL_getmetafield,
-    luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
+    lua_setmetatable, lua_tocfunction, lua_tointeger, luaL_checkinteger, luaL_checklstring,
+    luaL_checknumber, luaL_checktype, luaL_error, luaL_getmetafield, luaL_loadbuffer,
+    luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, SafeLuaFn};
@@ -506,25 +506,23 @@ runtime!(reovim_lua_new_ref_state,(_h,state:*mut State,thread:bool)->*mut RefSta
     }
     refs
 });
-unsafe fn ref_state(state: *mut State) -> *mut RefState {
-    unsafe {
-        lua_getfield(state, REGISTRY, c"nlua.ref_state".as_ptr().cast());
-        let refs = lua_touserdata(state, -1).cast();
-        pop(state, 1);
-        refs
-    }
+fn ref_state(lua: LuaStack) -> *mut RefState {
+    lua.get_field(REGISTRY, c"nlua.ref_state");
+    let refs = lua.to_userdata(-1).cast();
+    lua.pop(1);
+    refs
 }
 runtime!(reovim_lua_get_ref_state,(h,state:*mut State)->*mut RefState,{
     let _ = h;
-    ref_state(state)
+    ref_state(LuaStack::from_raw(state))
 });
 runtime!(reovim_lua_get_nil_ref,(h,state:*mut State)->i32,{
     let _ = h;
-    (*ref_state(state)).nil
+    (*ref_state(LuaStack::from_raw(state))).nil
 });
 runtime!(reovim_lua_get_empty_dict_ref,(h,state:*mut State)->i32,{
     let _ = h;
-    (*ref_state(state)).empty_dict
+    (*ref_state(LuaStack::from_raw(state))).empty_dict
 });
 runtime!(reovim_lua_ref_count,(_h)->i32,{
     (**crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>()).count
@@ -1143,16 +1141,10 @@ fn try_load_embedded_stdlib(lua: LuaStack, path_bytes: &[u8]) -> bool {
     let Ok(path_str) = core::str::from_utf8(path_bytes) else {
         return false;
     };
-    // SAFETY: `os_getenv_noalloc` returns either null or a valid NUL-terminated env string.
-    let rt_ptr = unsafe { retired::os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast()) };
-    if rt_ptr.is_null() {
-        return false;
-    }
-    // SAFETY: `rt_ptr` is non-null and NUL-terminated for the duration of this call.
-    let Ok(rt_raw) = (unsafe { std::ffi::CStr::from_ptr(rt_ptr.cast()) }).to_str() else {
+    let Ok(rt_raw) = std::env::var("VIMRUNTIME") else {
         return false;
     };
-    let Some(rel) = embedded_stdlib_rel_path(rt_raw, path_str) else {
+    let Some(rel) = embedded_stdlib_rel_path(&rt_raw, path_str) else {
         return false;
     };
     let Ok(idx) = embedded_stdlib::EMBEDDED_STDLIB.binary_search_by_key(&rel, |e| e.rel_path)

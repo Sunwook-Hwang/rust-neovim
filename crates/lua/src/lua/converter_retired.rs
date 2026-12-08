@@ -1,10 +1,8 @@
 //! Retired `lua/converter.c` (REOVIM_RUST_CORE): its C entry points (`nlua_push_*`,
-//! `nlua_pop_*`, `nlua_init_types`, the keydict converters), its file-scope
-//! `typval_conv_special`, and its `static` callbacks live here.
+//! `nlua_pop_*`, `nlua_init_types`, the keydict converters) and its `static` callbacks live here.
 #![allow(non_upper_case_globals)]
 use super::encode::reovim_lua_push_value;
 use super::*;
-use reovim_base::SyncCell;
 
 pub(super) use crate::message::reovim_internal_error as internal_error;
 pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group as syn_check_group;
@@ -17,9 +15,6 @@ pub struct RefState {
     nil_ref: i32,
     empty_dict_ref: i32,
 }
-
-/// `static bool typval_conv_special = false;`
-pub(super) static typval_conv_special: SyncCell<bool> = SyncCell::new(false);
 
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {

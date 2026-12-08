@@ -15,30 +15,20 @@ struct Frame {
     hash: *mut HashItem,
     remaining: usize,
 }
-unsafe fn nil(state: *mut State) {
-    unsafe {
-        if *super::converter_retired::typval_conv_special.get() {
-            lua_pushnil(state);
-        } else {
-            super::executor::retired::nlua_pushref(
-                state,
-                super::converter_retired::reovim_lua_nil_reference(),
-            );
-        }
+fn nil(lua: LuaStack, special: bool) {
+    if special {
+        lua.push_nil();
+    } else {
+        lua.push_nil_ref();
     }
 }
-unsafe fn empty_dict(state: *mut State) {
-    unsafe {
-        if *super::converter_retired::typval_conv_special.get() {
-            super::push_typed_table(LuaStack::from_raw(state), 0, 0, DICT_OBJECT);
-        } else {
-            lua_createtable(state, 0, 0);
-            super::executor::retired::nlua_pushref(
-                state,
-                super::converter_retired::reovim_lua_empty_dictionary(),
-            );
-            lua_setmetatable(state, -2);
-        }
+fn empty_dict(lua: LuaStack, special: bool) {
+    if special {
+        super::push_typed_table(lua, 0, 0, DICT_OBJECT);
+    } else {
+        lua.create_table(0, 0);
+        lua.push_empty_dict_ref();
+        lua.set_metatable(-2);
     }
 }
 unsafe fn start(
@@ -88,11 +78,12 @@ unsafe fn list(
     input: *mut List,
     copy_id: i32,
     pairs: bool,
+    special: bool,
 ) -> bool {
     unsafe {
         if input.is_null() || (*input).len == 0 {
             if pairs {
-                empty_dict(state);
+                empty_dict(LuaStack::from_raw(state), special);
             } else {
                 lua_createtable(state, 0, 0);
             }
@@ -146,8 +137,10 @@ unsafe fn special_dict(
     frames: &mut Stack<Frame>,
     input: *mut Dict,
     copy_id: i32,
+    special: bool,
 ) -> Option<bool> {
     unsafe {
+        let lua = LuaStack::from_raw(state);
         let type_item = value::reovim_tv_dict_find(input, c"_TYPE".as_ptr().cast(), 5);
         if type_item.is_null() || (*type_item).value.kind != 4 {
             return None;
@@ -164,7 +157,7 @@ unsafe fn special_dict(
         }
         let tv = (*value_item).value;
         match kind {
-            0 => nil(state),
+            0 => nil(lua, special),
             1 if tv.kind == 1 => lua_pushboolean(state, i32::from(tv.data.number != 0)),
             2 if tv.kind == 4 && length(tv.data.list) == 4 => {
                 let mut item = (*tv.data.list).first;
@@ -200,7 +193,9 @@ unsafe fn special_dict(
                 lua_pushlstring(state, buffer, length);
                 reovim_base::allocation::ops::free(buffer.cast());
             }
-            5 if tv.kind == 4 => return Some(list(state, frames, tv.data.list, copy_id, false)),
+            5 if tv.kind == 4 => {
+                return Some(list(state, frames, tv.data.list, copy_id, false, special));
+            }
             6 if tv.kind == 4 => {
                 let input = tv.data.list;
                 if !input.is_null() {
@@ -212,7 +207,7 @@ unsafe fn special_dict(
                         item = (*item).next;
                     }
                 }
-                return Some(list(state, frames, input, copy_id, true));
+                return Some(list(state, frames, input, copy_id, true, special));
             }
             7 if tv.kind == 4 && length(tv.data.list) == 2 => {
                 let first = (*tv.data.list).first;
@@ -232,7 +227,7 @@ unsafe fn special_dict(
                 ) {
                     return None;
                 }
-                nil(state);
+                nil(lua, special);
                 reovim_base::allocation::ops::free(buffer.cast());
             }
             _ => return None,
@@ -240,8 +235,15 @@ unsafe fn special_dict(
         Some(true)
     }
 }
-unsafe fn one(state: *mut State, frames: &mut Stack<Frame>, tv: Value, copy_id: i32) -> bool {
+unsafe fn one(
+    state: *mut State,
+    frames: &mut Stack<Frame>,
+    tv: Value,
+    copy_id: i32,
+    special: bool,
+) -> bool {
     unsafe {
+        let lua = LuaStack::from_raw(state);
         match tv.kind {
             1 => lua_pushnumber(state, tv.data.number as f64),
             2 => {
@@ -270,17 +272,17 @@ unsafe fn one(state: *mut State, frames: &mut Stack<Frame>, tv: Value, copy_id: 
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
                     super::executor::retired::nlua_pushref(state, (*function).lua_ref);
                 } else {
-                    nil(state);
+                    nil(lua, special);
                 }
             }
-            4 => return list(state, frames, tv.data.list, copy_id, false),
+            4 => return list(state, frames, tv.data.list, copy_id, false, special),
             5 => {
                 let input = tv.data.dict;
                 if input.is_null() || (*input).table.used == 0 {
-                    empty_dict(state);
+                    empty_dict(lua, special);
                 } else {
                     if (*input).table.used == 2
-                        && let Some(result) = special_dict(state, frames, input, copy_id)
+                        && let Some(result) = special_dict(state, frames, input, copy_id, special)
                     {
                         return result;
                     }
@@ -295,7 +297,7 @@ unsafe fn one(state: *mut State, frames: &mut Stack<Frame>, tv: Value, copy_id: 
             }
             8 => {
                 if tv.data.small == super::SPECIAL_NULL {
-                    nil(state);
+                    nil(lua, special);
                 }
             }
             10 => {
@@ -317,11 +319,11 @@ unsafe fn one(state: *mut State, frames: &mut Stack<Frame>, tv: Value, copy_id: 
         true
     }
 }
-unsafe fn encode(state: *mut State, input: Value) -> bool {
+unsafe fn encode(state: *mut State, input: Value, special: bool) -> bool {
     unsafe {
         let copy_id = evaluator::reovim_get_copyID();
         let mut frames = Stack::<Frame>::new();
-        let mut okay = one(state, &mut frames, input, copy_id);
+        let mut okay = one(state, &mut frames, input, copy_id, special);
         while okay && frames.len() != 0 {
             let index = frames.len() - 1;
             let mut frame = frames.item(index);
@@ -373,14 +375,14 @@ unsafe fn encode(state: *mut State, input: Value) -> bool {
                     child = (*item).value;
                 } else {
                     let pair = (*item).value.data.list;
-                    okay = one(state, &mut frames, (*(*pair).first).value, copy_id);
+                    okay = one(state, &mut frames, (*(*pair).first).value, copy_id, special);
                     if !okay {
                         break;
                     }
                     child = (*(*pair).last).value;
                 }
             }
-            okay = one(state, &mut frames, child, copy_id);
+            okay = one(state, &mut frames, child, copy_id, special);
         }
         // As in Native, failed conversion retains the active containers' copy IDs.
         frames.destroy();
@@ -395,13 +397,13 @@ pub unsafe extern "C-unwind" fn reovim_lua_push_value(
     flags: i32,
 ) -> bool {
     unsafe {
-        *super::converter_retired::typval_conv_special.get() = flags & 1 != 0;
+        let special = flags & 1 != 0;
         let initial = lua_gettop(state);
         if lua_checkstack(state, initial + 2) == 0 {
             super::converter_retired::reovim_lua_stack_error(initial + 4);
             return false;
         }
-        if !encode(state, *value) {
+        if !encode(state, *value, special) {
             return false;
         }
         debug_assert_eq!(lua_gettop(state), initial + 1);
