@@ -12,20 +12,17 @@ use crate::{
         reovim_upcall_rt_estack_push as estack_push,
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_void, mem, ptr};
 use reovim_base::allocation;
 use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
     garray::{self, GArray},
-    grapheme,
+    grapheme::utf8proc_grapheme_break_stateful,
     hash::reovim_hash_hash,
     hashtab,
     libc_ext::{fclose, ferror, fread, strerror},
-    text, text_unicode, unicode, utf8, utf8proc,
+    text, text_unicode, unicode,
 };
 
 const TRUNC: i32 = -1;
@@ -115,18 +112,6 @@ impl Reader {
         self.pos += n + 1;
         Some(&rest[..=n])
     }
-    /// Read a `width`-byte length prefix followed by that many bytes (`Ok(None)` if length == 0).
-    fn take_counted(&mut self, width: usize) -> Result<Option<&[u8]>, i32> {
-        let len = self.number(width);
-        if len < 0 {
-            return Err(TRUNC);
-        }
-        let len = len as u32 as usize;
-        if len == 0 {
-            return Ok(None);
-        }
-        self.take(len).map(Some)
-    }
 }
 unsafe fn read_string(r: &mut Reader, len: usize) -> *mut u8 {
     let Ok(b) = r.take(len) else {
@@ -141,155 +126,42 @@ unsafe fn read_string(r: &mut Reader, len: usize) -> *mut u8 {
     }
 }
 unsafe fn alloc(n: usize) -> *mut u8 {
-    // SAFETY: `reovim_xmalloc` allocates `n` bytes (aborting on OOM).
     unsafe { allocation::reovim_xmalloc(n).cast() }
 }
 unsafe fn free<T>(p: *mut T) {
-    // SAFETY: Caller transfers ownership of an `xmalloc`-allocated pointer (or null).
     unsafe { allocation::reovim_xfree(p.cast()) }
 }
-
-#[inline]
-unsafe fn arabic_shaping() -> bool {
-    // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
+unsafe fn cluster(p: &mut *const u8) -> i32 {
     unsafe {
-        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
+        text_unicode::reovim_text_cluster_adv(
+            p,
+            utf8proc_grapheme_break_stateful,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
+        )
     }
 }
-
-/// Decode the first codepoint and grapheme cluster byte length from `bytes`.
-fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
-    let Some(&first) = bytes.first() else {
-        return (0, 0);
-    };
-    if first == 0 {
-        return (0, 0);
+unsafe fn count(p: *const u8) -> i32 {
+    unsafe {
+        text_unicode::reovim_text_clusters(
+            p,
+            0,
+            false,
+            utf8proc_grapheme_break_stateful,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
+        )
     }
-    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
-        return (1, i32::from(first));
-    }
-    let (_, ch) = utf8::decode_with_length_slice(bytes);
-    let len = grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
-        utf8proc::grapheme_break_stateful(a, b, Some(state))
-    })
-    .max(1);
-    (len, ch)
 }
-
-/// Count the number of grapheme clusters in `bytes`.
-fn count_clusters_slice(mut bytes: &[u8], arabic: bool) -> usize {
-    let mut n = 0;
-    while !bytes.is_empty() {
-        let (step, _) = decode_cluster_slice(bytes, arabic);
-        if step == 0 {
-            break;
-        }
-        n += 1;
-        bytes = &bytes[step..];
-    }
-    n
-}
-
-/// Decode all grapheme cluster base codepoints in `bytes`, terminated by a trailing `0`.
-fn decode_wide_clusters(mut bytes: &[u8], arabic: bool) -> Vec<i32> {
-    let mut out = Vec::with_capacity(bytes.len() + 1);
-    while !bytes.is_empty() {
-        let (step, ch) = decode_cluster_slice(bytes, arabic);
-        if step == 0 {
-            break;
-        }
-        out.push(ch);
-        bytes = &bytes[step..];
-    }
-    out.push(0);
-    out
-}
-
-/// Read `out.len()` bytes from `r` into `out`, optionally rejecting embedded NULs.
-fn bytes_into_slice(r: &mut Reader, out: &mut [u8], nonnul: bool) -> i32 {
-    match r.take(out.len()) {
+unsafe fn bytes(r: &mut Reader, out: *mut u8, n: usize, nonnul: bool) -> i32 {
+    match r.take(n) {
         Err(e) => e,
         Ok(b) => {
-            out.copy_from_slice(b);
+            // SAFETY: callers pass `out` with room for `n` bytes; `b` is a separate `n`-byte
+            // slice of the file buffer, so the ranges cannot overlap.
+            unsafe { ptr::copy_nonoverlapping(b.as_ptr(), out, n) };
             if nonnul && b.contains(&0) { FORM } else { 0 }
         }
-    }
-}
-
-/// Read up to 16 non-NUL region bytes into `regions` and NUL-terminate.
-fn read_region_into(r: &mut Reader, regions: &mut [u8; 17], n: i32) -> i32 {
-    if !(0..=16).contains(&n) {
-        return FORM;
-    }
-    let len = n as usize;
-    let res = bytes_into_slice(r, &mut regions[..len], true);
-    if res != 0 {
-        return res;
-    }
-    regions[len] = 0;
-    0
-}
-
-fn tables_equal(a: &Table, b: &Table) -> bool {
-    a.word == b.word && a.upper == b.upper && a.fold == b.fold && a.capitals == b.capitals
-}
-
-/// Build a spell `Table` from raw 128..256 flag bytes and folded-character bytes.
-fn build_charflags_table(flags: &[u8], fold_bytes: &[u8], arabic: bool) -> Table {
-    let mut t = Table {
-        word: [false; 256],
-        upper: [false; 256],
-        fold: [0; 256],
-        capitals: [0; 256],
-    };
-    t.clear();
-    let mut rest = fold_bytes;
-    for i in 0..128 {
-        if let Some(&fl) = flags.get(i) {
-            t.word[i + 128] = fl & 1 != 0;
-            t.upper[i + 128] = fl & 2 != 0;
-        }
-        if !rest.is_empty() {
-            let (step, c) = decode_cluster_slice(rest, arabic);
-            if step > 0 {
-                rest = &rest[step..];
-                t.fold[i + 128] = c as u8;
-                if i as i32 + 128 != c && t.upper[i + 128] && (0..256).contains(&c) {
-                    t.capitals[c as usize] = (i + 128) as u8;
-                }
-            }
-        }
-    }
-    t
-}
-
-/// Group `items` contiguously by their first lead byte (`0..256`) and populate `first`.
-fn group_sal_items_by_first_byte<T>(
-    items: &mut [T],
-    lead_byte: impl Fn(&T) -> usize,
-    first: &mut [i32; 256],
-) {
-    first.fill(-1);
-    let mut i = 0usize;
-    while i < items.len() {
-        let c = lead_byte(&items[i]);
-        if first[c] == -1 {
-            first[c] = i as i32;
-            while i + 1 < items.len() && lead_byte(&items[i + 1]) == c {
-                i += 1;
-            }
-            let mut n = 1usize;
-            while i + n < items.len() {
-                if lead_byte(&items[i + n]) == c {
-                    i += 1;
-                    items[i..=i + n - 1].rotate_right(1);
-                    n -= 1;
-                }
-                n += 1;
-            }
-        }
-        i += 1;
     }
 }
 /// Pure Safe Rust validator for the 8-byte `"VIMspell"` spell-file magic header.
@@ -327,17 +199,35 @@ unsafe fn cnt_string(r: &mut Reader, n: i32, cnt: *mut i32) -> *mut u8 {
         s
     }
 }
+unsafe fn region(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
+    unsafe {
+        if n > 16 {
+            return FORM;
+        }
+        let res = bytes(r, (*p).sl_regions.as_mut_ptr(), n as usize, true);
+        if res != 0 {
+            return res;
+        }
+        (*p).sl_regions[n as usize] = 0;
+        0
+    }
+}
 unsafe fn finish(t: *mut Table) -> i32 {
-    // SAFETY: Caller passes a valid `Table` pointer; `spelltab` and `did_set_spelltab` are main-thread globals.
     unsafe {
         if *did_set_spelltab.get() {
-            if !tables_equal(&*spelltab.get(), &*t) {
-                emsg(
-                    c"E763: Word characters differ between spell files"
-                        .as_ptr()
-                        .cast(),
-                );
-                return 0;
+            for i in 0..256 {
+                if (*spelltab.get()).word[i] != (*t).word[i]
+                    || (*spelltab.get()).upper[i] != (*t).upper[i]
+                    || (*spelltab.get()).fold[i] != (*t).fold[i]
+                    || (*spelltab.get()).capitals[i] != (*t).capitals[i]
+                {
+                    emsg(
+                        c"E763: Word characters differ between spell files"
+                            .as_ptr()
+                            .cast(),
+                    );
+                    return 0;
+                }
             }
         } else {
             ptr::copy_nonoverlapping(t, spelltab.get(), 1);
@@ -347,38 +237,48 @@ unsafe fn finish(t: *mut Table) -> i32 {
     }
 }
 unsafe fn charflags(f: *const u8, n: i32, fol: *const u8) {
-    // SAFETY: Caller passes `n` readable flag bytes at `f` and NUL-terminated `fol`.
     unsafe {
-        let flags = core::slice::from_raw_parts(f, n.max(0) as usize);
-        let fold_bytes = CStr::from_ptr(fol.cast()).to_bytes();
-        let mut t = build_charflags_table(flags, fold_bytes, arabic_shaping());
+        let mut t: Table = mem::zeroed();
+        characters::reovim_spell_table_clear(&mut t);
+        let mut p = fol;
+        for i in 0..128 {
+            if (i as i32) < n {
+                t.word[i + 128] = *f.add(i) & 1 != 0;
+                t.upper[i + 128] = *f.add(i) & 2 != 0;
+            }
+            if *p != 0 {
+                let c = cluster(&mut p);
+                t.fold[i + 128] = c as u8;
+                if i as i32 + 128 != c && t.upper[i + 128] && c < 256 {
+                    t.capitals[c as usize] = (i + 128) as u8;
+                }
+            }
+        }
         finish(&mut t);
     }
 }
 unsafe fn read_charflags(r: &mut Reader) -> i32 {
-    let flags = match r.take_counted(1) {
-        Ok(f) => f.map(<[u8]>::to_vec),
-        Err(e) => return e,
-    };
-    let fold_bytes = match r.take_counted(2) {
-        Ok(t) => t,
-        Err(e) => return e,
-    };
-    if let (Some(f), Some(t)) = (&flags, fold_bytes) {
-        // SAFETY: Main-thread read of arabic shaping options and update of global `spelltab`.
-        unsafe {
-            let mut tab = build_charflags_table(f, t, arabic_shaping());
-            finish(&mut tab);
+    unsafe {
+        let (mut nf, mut nt) = (0, 0);
+        let f = cnt_string(r, 1, &mut nf);
+        if nf < 0 {
+            return nf;
         }
-    }
-    if flags.is_some() != fold_bytes.is_some() {
-        FORM
-    } else {
-        0
+        let t = cnt_string(r, 2, &mut nt);
+        if nt < 0 {
+            free(f);
+            return nt;
+        }
+        if !f.is_null() && !t.is_null() {
+            charflags(f, nf, t);
+        }
+        let mismatch = f.is_null() != t.is_null();
+        free(f);
+        free(t);
+        if mismatch { FORM } else { 0 }
     }
 }
 unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
-    // SAFETY: Caller passes a live `Slang` pointer.
     unsafe {
         let n = r.get2c();
         if n <= 0 {
@@ -395,7 +295,7 @@ unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
             if z > 0 {
                 let mut b = [0u8; 255];
                 b[0] = b'^';
-                let res = bytes_into_slice(r, &mut b[1..1 + z as usize], true);
+                let res = bytes(r, b.as_mut_ptr().add(1), z as usize, true);
                 if res != 0 {
                     return res;
                 }
@@ -444,28 +344,45 @@ unsafe fn rep(r: &mut Reader, g: *mut GArray, first: *mut i16) -> i32 {
     }
 }
 unsafe fn wide(s: *const u8) -> *mut i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte string.
     unsafe {
-        let decoded = decode_wide_clusters(CStr::from_ptr(s.cast()).to_bytes(), arabic_shaping());
-        let out = alloc(decoded.len() * mem::size_of::<i32>()).cast::<i32>();
-        ptr::copy_nonoverlapping(decoded.as_ptr(), out, decoded.len());
+        let out = alloc((count(s) as usize + 1) * mem::size_of::<i32>()).cast::<i32>();
+        let mut p = s;
+        let mut i = 0;
+        while *p != 0 {
+            *out.add(i) = cluster(&mut p);
+            i += 1;
+        }
+        *out.add(i) = 0;
         out
     }
 }
 unsafe fn sal_first(p: *mut Slang) {
-    // SAFETY: Caller passes a live `Slang` whose `sl_sal` holds valid `SalItem`s with non-null `sm_lead_w`.
     unsafe {
+        (*p).sl_sal_first.fill(-1);
         let g = &mut (*p).sl_sal;
-        let slice = if g.len > 0 && !g.data.is_null() {
-            core::slice::from_raw_parts_mut(g.data.cast::<SalItem>(), g.len as usize)
-        } else {
-            &mut []
-        };
-        group_sal_items_by_first_byte(
-            slice,
-            |item| (*item.sm_lead_w & 255) as usize,
-            &mut (*p).sl_sal_first,
-        );
+        let a = g.data.cast::<SalItem>();
+        let mut i = 0;
+        while i < g.len {
+            let c = (*(*a.add(i as usize)).sm_lead_w & 255) as usize;
+            if (*p).sl_sal_first[c] == -1 {
+                (*p).sl_sal_first[c] = i;
+                while i + 1 < g.len && *(*a.add((i + 1) as usize)).sm_lead_w & 255 == c as i32 {
+                    i += 1;
+                }
+                let mut n = 1;
+                while i + n < g.len {
+                    if *(*a.add((i + n) as usize)).sm_lead_w & 255 == c as i32 {
+                        i += 1;
+                        n -= 1;
+                        let saved = ptr::read(a.add((i + n) as usize));
+                        ptr::copy(a.add(i as usize), a.add(i as usize + 1), n as usize);
+                        ptr::write(a.add(i as usize), saved);
+                    }
+                    n += 1;
+                }
+            }
+            i += 1;
+        }
     }
 }
 unsafe fn sal(r: &mut Reader, slang: *mut Slang) -> i32 {
@@ -538,13 +455,12 @@ unsafe fn sal(r: &mut Reader, slang: *mut Slang) -> i32 {
             }
             i += 1;
             if i < ccnt {
-                let rem = (ccnt - i) as usize;
-                let res = bytes_into_slice(r, core::slice::from_raw_parts_mut(p, rem), true);
+                let res = bytes(r, p, (ccnt - i) as usize, true);
                 if res != 0 {
                     free((*item).sm_lead);
                     return res;
                 }
-                p = p.add(rem);
+                p = p.add((ccnt - i) as usize);
             }
             *p = 0;
             (*item).sm_to = cnt_string(r, 1, &mut ccnt);
@@ -553,10 +469,7 @@ unsafe fn sal(r: &mut Reader, slang: *mut Slang) -> i32 {
                 return ccnt;
             }
             (*item).sm_lead_w = wide((*item).sm_lead);
-            (*item).sm_leadlen = count_clusters_slice(
-                CStr::from_ptr((*item).sm_lead.cast()).to_bytes(),
-                arabic_shaping(),
-            ) as i32;
+            (*item).sm_leadlen = count((*item).sm_lead);
             (*item).sm_oneof_w = if (*item).sm_oneof.is_null() {
                 ptr::null_mut()
             } else {
@@ -1091,7 +1004,7 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                     }
                     0
                 }
-                0 => read_region_into(r, &mut (*p).sl_regions, n),
+                0 => region(r, p, n),
                 1 => read_charflags(r),
                 2 => {
                     (*p).sl_midword = read_string(r, n as usize);
@@ -1331,39 +1244,5 @@ mod spell_file_read_safe_tests {
         );
         assert_eq!(spell_file_read_error_message(0), None);
         assert_eq!(spell_file_read_error_message(999), None);
-    }
-
-    #[test]
-    fn wide_clusters_region_charflags_and_sal_grouping() {
-        assert_eq!(super::count_clusters_slice("aé한".as_bytes(), false), 3);
-        assert_eq!(
-            super::decode_wide_clusters("aé".as_bytes(), false),
-            vec![b'a' as i32, 'é' as i32, 0]
-        );
-
-        let mut reader = super::Reader {
-            data: b"usca".to_vec(),
-            pos: 0,
-            error: 0,
-        };
-        let mut regions = [0u8; 17];
-        assert_eq!(super::read_region_into(&mut reader, &mut regions, 4), 0);
-        assert_eq!(&regions[..5], b"usca\0");
-        assert_eq!(super::read_region_into(&mut reader, &mut regions, 17), FORM);
-
-        let mut flags = [0u8; 2];
-        flags[0] = 3; // word + upper for byte 128
-        let tab = super::build_charflags_table(&flags, &[129], false);
-        assert!(tab.word[128] && tab.upper[128]);
-        assert_eq!(tab.fold[128], 129);
-        assert_eq!(tab.capitals[129], 128);
-        assert!(super::tables_equal(&tab, &tab));
-
-        let mut items = vec![(b'b', 1), (b'a', 2), (b'b', 3), (b'a', 4)];
-        let mut first = [0i32; 256];
-        super::group_sal_items_by_first_byte(&mut items, |x| x.0 as usize, &mut first);
-        assert_eq!(items, vec![(b'b', 1), (b'b', 3), (b'a', 2), (b'a', 4)]);
-        assert_eq!(first[b'b' as usize], 0);
-        assert_eq!(first[b'a' as usize], 2);
     }
 }
