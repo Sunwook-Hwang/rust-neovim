@@ -3,15 +3,53 @@ use crate::allocation::{xfree, xmalloc};
 use crate::os_shell::argv::escape_text;
 use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use core::{ffi::CStr, ptr};
-use reovim_base::SyncCell;
+use core::{cell::RefCell, ffi::CStr, ptr};
 
 const CT_ID_CHAR: u32 = 0x20;
 #[cfg(unix)]
 const CT_FNAME_CHAR: u32 = 0x40;
 
-#[allow(non_upper_case_globals)]
-pub(super) static reovim_env_homedir: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+/// Safe Rust cached home directory replacing raw `reovim_env_homedir: SyncCell<*mut u8>`.
+/// Stored as a NUL-terminated boxed slice so its pointer address remains stable while cached.
+#[derive(Debug, Default)]
+struct HomeDirCache {
+    path: Option<Box<[u8]>>,
+}
+
+impl HomeDirCache {
+    fn set(&mut self, bytes: &[u8]) {
+        let mut buf = Vec::with_capacity(bytes.len() + 1);
+        buf.extend_from_slice(bytes);
+        buf.push(0);
+        self.path = Some(buf.into_boxed_slice());
+    }
+
+    fn clear(&mut self) {
+        self.path = None;
+    }
+
+    fn as_ptr(&self) -> *mut u8 {
+        self.path
+            .as_deref()
+            .map_or(ptr::null_mut(), |b| b.as_ptr().cast_mut())
+    }
+}
+
+thread_local! {
+    static HOMEDIR_CACHE: RefCell<HomeDirCache> = RefCell::new(HomeDirCache::default());
+}
+
+pub(super) fn set_homedir(bytes: &[u8]) {
+    HOMEDIR_CACHE.with(|cell| cell.borrow_mut().set(bytes));
+}
+
+pub(super) fn clear_homedir() {
+    HOMEDIR_CACHE.with(|cell| cell.borrow_mut().clear());
+}
+
+pub(super) fn homedir_ptr() -> *mut u8 {
+    HOMEDIR_CACHE.with(|cell| cell.borrow().as_ptr())
+}
 
 unsafe fn vim_is_id_c(c: i32) -> bool {
     unsafe {
@@ -85,7 +123,7 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
         if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
             return Some((
                 Value {
-                    text: *reovim_env_homedir.get(),
+                    text: homedir_ptr(),
                     owned: false,
                 },
                 1,
@@ -243,4 +281,25 @@ pub use self::reovim_expand_env as expand_env;
 
 pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
     unsafe { reovim_expand_env_save(src, MAXPATHL) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HomeDirCache;
+
+    #[test]
+    fn home_dir_cache_stores_nul_terminated_path_and_clears() {
+        let mut cache = HomeDirCache::default();
+        assert!(cache.as_ptr().is_null());
+
+        cache.set(b"/Users/example");
+        assert!(!cache.as_ptr().is_null());
+        assert_eq!(cache.path.as_deref(), Some(b"/Users/example\0".as_slice()));
+
+        cache.set(b"/home/other");
+        assert_eq!(cache.path.as_deref(), Some(b"/home/other\0".as_slice()));
+
+        cache.clear();
+        assert!(cache.as_ptr().is_null());
+    }
 }

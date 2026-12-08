@@ -1,5 +1,5 @@
 //! libuv environment access and Vim's environment-change side effects.
-use crate::allocation::{reovim_xmemcpyz, xfree, xmalloc, xmemdupz};
+use crate::allocation::{reovim_xmemcpyz, xmemdupz};
 pub use crate::text::striequal;
 use core::{ffi::CStr, ptr};
 
@@ -74,13 +74,11 @@ unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u
 
 // After UV_ENOBUFS libuv reports the required allocation including the NUL.
 // The second call updates size again and can fail if the environment changed.
-unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
-    // SAFETY: Caller passes a valid NUL-terminated `name` and `*size` holds the required byte length.
-    unsafe {
-        let value = xmalloc(*size).cast();
-        let status = os::getenv_into(name, value, size);
-        (value, status)
-    }
+unsafe fn retry_read(name: *const u8, size: &mut usize) -> (Vec<u8>, i32) {
+    let mut value = vec![0u8; *size];
+    // SAFETY: Caller passes a valid NUL-terminated `name` and `value` has `*size` writable bytes.
+    let status = unsafe { os::getenv_into(name, value.as_mut_ptr(), size) };
+    (value, status)
 }
 
 pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
@@ -94,10 +92,9 @@ pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
         let status = os::getenv_into(name, buf.as_mut_ptr(), &mut size);
         if status == UV_ENOBUFS {
             let (value, status) = retry_read(name, &mut size);
-            if status == 0 && size > 0 && *value != 0 {
-                return value;
+            if status == 0 && size > 0 && value[0] != 0 {
+                return xmemdupz(value.as_ptr().cast(), size).cast();
             }
-            xfree(value.cast());
             check_read_status(c"os_getenv", name, status, line!());
         } else if status == 0 && size > 0 && buf[0] != 0 {
             return xmemdupz(buf.as_ptr().cast(), size).cast();
@@ -123,10 +120,13 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
         if status == UV_ENOBUFS {
             let (value, retry_status) = retry_read(name, &mut size);
             status = retry_status;
-            if status == 0 && size > 0 && *value != 0 && bufsize != 0 {
-                reovim_xmemcpyz(buf.cast(), value.cast(), clamped_copy_len(bufsize, size));
+            if status == 0 && size > 0 && value[0] != 0 && bufsize != 0 {
+                reovim_xmemcpyz(
+                    buf.cast(),
+                    value.as_ptr().cast(),
+                    clamped_copy_len(bufsize, size),
+                );
             }
-            xfree(value.cast());
         }
         if status != 0 || size == 0 || bufsize == 0 || *buf == 0 {
             check_read_status(c"os_getenv_buf", name, status, line!());
@@ -274,7 +274,7 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
         } else {
             reovim_os_setenv(name, old_value, 1);
             if must_free {
-                xfree(old_value.cast());
+                crate::allocation::xfree(old_value.cast());
             }
         }
     }

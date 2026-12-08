@@ -161,7 +161,7 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         let key = CStr::from_ptr(name.cast());
         #[cfg(windows)]
         if key == c"HOME" {
-            return xstrdup(*super::expand::reovim_env_homedir.get());
+            return xstrdup(super::expand::homedir_ptr());
         }
         let env = reovim_os_getenv(name);
         if !env.is_null() {

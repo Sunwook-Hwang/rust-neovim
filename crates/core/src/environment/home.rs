@@ -1,6 +1,9 @@
 //! Cached home directory discovery and abbreviation.
-use super::{access::reovim_os_getenv, expand::reovim_env_homedir};
-use crate::allocation::{xfree, xmalloc, xstrdup};
+use super::{
+    access::reovim_os_getenv,
+    expand::{clear_homedir, homedir_ptr, set_homedir},
+};
+use crate::allocation::{xfree, xmalloc};
 #[cfg(unix)]
 use crate::filesystem::operations::{
     reovim_os_dirname as os_dirname, reovim_os_realpath as os_realpath,
@@ -98,9 +101,8 @@ unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
 }
 
 pub(crate) unsafe extern "C" fn reovim_init_homedir() {
+    clear_homedir();
     unsafe {
-        xfree((*reovim_env_homedir.get()).cast());
-        *reovim_env_homedir.get() = ptr::null_mut();
         let env = reovim_os_getenv(c"HOME".as_ptr().cast());
         #[cfg(windows)]
         let home = windows_home(env);
@@ -118,7 +120,7 @@ pub(crate) unsafe extern "C" fn reovim_init_homedir() {
             home
         };
         if !home.is_null() {
-            *reovim_env_homedir.get() = xstrdup(home);
+            set_homedir(core::ffi::CStr::from_ptr(home.cast()).to_bytes());
         }
         xfree(env.cast());
     }
@@ -167,8 +169,7 @@ pub unsafe extern "C" fn reovim_home_replace(
                 }
             }
         }
-        let homes = [*reovim_env_homedir.get(), modified]
-            .map(|p| (p, if p.is_null() { 0 } else { length(p) }));
+        let homes = [homedir_ptr(), modified].map(|p| (p, if p.is_null() { 0 } else { length(p) }));
         if !one {
             src = reovim_text_skipwhite(src);
         }
@@ -246,5 +247,5 @@ pub(crate) use reovim_init_homedir as init_homedir;
 
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_homedir() {
-    unsafe { xfree((*reovim_env_homedir.get()).cast()) }
+    clear_homedir();
 }
