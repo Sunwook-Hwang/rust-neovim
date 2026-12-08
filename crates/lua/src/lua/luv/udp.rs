@@ -6,9 +6,8 @@ use core::mem::{MaybeUninit, size_of};
 use core::ptr;
 
 use crate::ffi::{libuv, luajit};
-use crate::lua::converter::State;
 
-use super::tcp::{check_address, push_sockaddr};
+use super::tcp::{check_address, push_sockaddr, query_sockname};
 use super::{
     CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, req, stream,
 };
@@ -163,7 +162,7 @@ unsafe extern "C" fn udp_recv_cb(
             let sa = &*addr.cast::<libc::sockaddr>();
             let copy_len = sockaddr_copy_len(i32::from(sa.sa_family));
             ptr::copy_nonoverlapping(addr.cast::<u8>(), storage.as_mut_ptr().cast(), copy_len);
-            push_sockaddr(l, storage.assume_init_ref());
+            push_sockaddr(LuvStack::from_raw(l), storage.assume_init_ref());
         }
 
         luajit::lua_createtable(l, 0, 2);
@@ -175,11 +174,6 @@ unsafe extern "C" fn udp_recv_cb(
         }
         handle::call_callback(data, CallbackSlot::Event, 4);
     }
-}
-
-unsafe extern "C" fn udp_send_cb(raw_req: *mut c_void, status: i32) {
-    // SAFETY: The send submission owns its request through this callback.
-    unsafe { stream::complete(raw_req, status) };
 }
 
 fn parse_udp_init_options(s: LuvStack) -> (u32, i32) {
@@ -284,54 +278,29 @@ fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 fn luv_udp_bind(s: LuvStack) -> i32 {
     let port = s.check_integer(3) as i32;
     let flags = parse_udp_bind_flags(s, 4);
-    let mut addr = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-    // SAFETY: `s.raw()` is a live Lua state; `check_address` initializes `addr`.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let host = s.check_cstr_ptr(2);
-        check_address(s.raw(), host, port, addr.as_mut_ptr());
-        libuv::uv_udp_bind(raw, addr.as_ptr().cast(), flags)
-    };
+    let raw = handle::check_kind(s, 1, HandleKind::Udp);
+    let addr = check_address(s, 2, port);
+    // SAFETY: `check_kind` validated `raw` and `check_address` initialized `addr`.
+    let status = unsafe { libuv::uv_udp_bind(raw, (&raw const addr).cast(), flags) };
     s.push_result(status)
 }
 
 fn luv_udp_connect(s: LuvStack) -> i32 {
     let mut addr = MaybeUninit::zeroed();
     let top = s.get_top();
-    // SAFETY: `s.raw()` is a live Lua state; `destination` initializes `addr` when non-null.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_connect(raw, destination(s, &mut addr, 2, 3, top))
-    };
+    let raw = handle::check_kind(s, 1, HandleKind::Udp);
+    let dest = destination(s, &mut addr, 2, 3, top);
+    // SAFETY: `check_kind` validated `raw`; `destination` initialized `addr` when non-null.
+    let status = unsafe { libuv::uv_udp_connect(raw, dest) };
     s.push_result(status)
 }
 
 fn luv_udp_getsockname(s: LuvStack) -> i32 {
-    let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-    let mut len = size_of::<libc::sockaddr_storage>() as i32;
-    // SAFETY: `s.raw()` is a live Lua state and `storage` is writable for `uv_udp_getsockname`.
-    unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let ret = libuv::uv_udp_getsockname(raw, storage.as_mut_ptr().cast(), &mut len);
-        if ret < 0 {
-            return s.push_error(ret);
-        }
-        push_sockaddr(s.raw(), storage.assume_init_ref())
-    }
+    query_sockname(s, HandleKind::Udp, libuv::uv_udp_getsockname)
 }
 
 fn luv_udp_getpeername(s: LuvStack) -> i32 {
-    let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-    let mut len = size_of::<libc::sockaddr_storage>() as i32;
-    // SAFETY: `s.raw()` is a live Lua state and `storage` is writable for `uv_udp_getpeername`.
-    unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let ret = libuv::uv_udp_getpeername(raw, storage.as_mut_ptr().cast(), &mut len);
-        if ret < 0 {
-            return s.push_error(ret);
-        }
-        push_sockaddr(s.raw(), storage.assume_init_ref())
-    }
+    query_sockname(s, HandleKind::Udp, libuv::uv_udp_getpeername)
 }
 
 fn membership(s: LuvStack, index: i32) -> i32 {
@@ -383,22 +352,12 @@ fn luv_udp_set_source_membership(s: LuvStack) -> i32 {
 fn luv_udp_set_multicast_loop(s: LuvStack) -> i32 {
     s.check_type(2, 1);
     let on = i32::from(s.to_bool(2));
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_set_multicast_loop(raw, on)
-    };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, HandleKind::Udp, on, libuv::uv_udp_set_multicast_loop)
 }
 
 fn luv_udp_set_multicast_ttl(s: LuvStack) -> i32 {
     let ttl = s.check_integer(2) as i32;
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_set_multicast_ttl(raw, ttl)
-    };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, HandleKind::Udp, ttl, libuv::uv_udp_set_multicast_ttl)
 }
 
 fn luv_udp_set_multicast_interface(s: LuvStack) -> i32 {
@@ -414,22 +373,12 @@ fn luv_udp_set_multicast_interface(s: LuvStack) -> i32 {
 fn luv_udp_set_broadcast(s: LuvStack) -> i32 {
     s.check_type(2, 1);
     let on = i32::from(s.to_bool(2));
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_set_broadcast(raw, on)
-    };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, HandleKind::Udp, on, libuv::uv_udp_set_broadcast)
 }
 
 fn luv_udp_set_ttl(s: LuvStack) -> i32 {
     let ttl = s.check_number(2) as i32;
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_set_ttl(raw, ttl)
-    };
-    s.push_result(status)
+    handle::run_handle_op_i32(s, HandleKind::Udp, ttl, libuv::uv_udp_set_ttl)
 }
 
 fn destination(
@@ -453,11 +402,7 @@ fn destination(
     }
     if host_type == 4 && port_type == 3 {
         let port = s.to_integer(port_index) as i32;
-        // SAFETY: Host is a Lua string and `out` is writable address storage.
-        unsafe {
-            let host = s.check_cstr_ptr(host_index);
-            check_address(s.raw(), host, port, out.as_mut_ptr());
-        }
+        out.write(check_address(s, host_index, port));
         return out.as_ptr().cast();
     }
     if host_type == 0 || port_type == 0 {
@@ -503,7 +448,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
             buffers.descriptors.cast(),
             buffers.count,
             addr_ptr,
-            Some(udp_send_cb),
+            Some(stream::complete_cb),
         );
         if status < 0 {
             req::cleanup(s.raw(), req::detach(native));
@@ -529,9 +474,8 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
     s.push_result(status)
 }
 
-unsafe fn batch_storage<T>(l: *mut State, count: usize) -> *mut T {
-    // SAFETY: The caller bounds the element count and Lua supplies aligned userdata.
-    unsafe { luajit::lua_newuserdata(l, count * size_of::<T>()).cast() }
+fn batch_storage<T>(s: LuvStack, count: usize) -> *mut T {
+    s.inner().new_userdata(count * size_of::<T>()).cast()
 }
 
 fn batch_message(
@@ -587,10 +531,10 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
     // the synchronous libuv call returns. Each row initializes one slot.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let addresses = batch_storage::<MaybeUninit<libc::sockaddr_storage>>(s.raw(), count);
-        let address_ptrs = batch_storage::<*mut c_void>(s.raw(), count);
-        let buffer_counts = batch_storage::<u32>(s.raw(), count);
-        let buffers = batch_storage::<*mut c_void>(s.raw(), count);
+        let addresses = batch_storage::<MaybeUninit<libc::sockaddr_storage>>(s, count);
+        let address_ptrs = batch_storage::<*mut c_void>(s, count);
+        let buffer_counts = batch_storage::<u32>(s, count);
+        let buffers = batch_storage::<*mut c_void>(s, count);
         s.create_table(count as i32, 0);
         let roots = s.get_top();
 
@@ -624,32 +568,15 @@ fn luv_udp_recv_start(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_recv_stop(s: LuvStack) -> i32 {
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_recv_stop(raw)
-    };
-    s.push_result(status)
+    handle::run_handle_op(s, HandleKind::Udp, libuv::uv_udp_recv_stop)
 }
 
 fn luv_udp_get_send_queue_size(s: LuvStack) -> i32 {
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let size = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_get_send_queue_size(raw)
-    };
-    s.push_integer(size as isize);
-    1
+    handle::run_handle_usize_query(s, HandleKind::Udp, libuv::uv_udp_get_send_queue_size)
 }
 
 fn luv_udp_get_send_queue_count(s: LuvStack) -> i32 {
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let count = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_get_send_queue_count(raw)
-    };
-    s.push_integer(count as isize);
-    1
+    handle::run_handle_usize_query(s, HandleKind::Udp, libuv::uv_udp_get_send_queue_count)
 }
 
 #[cfg(test)]

@@ -528,6 +528,30 @@ pub(super) fn run_handle_op(
     s.push_result(status)
 }
 
+/// Invoke a libuv handle operation taking an `i32` parameter (`open`, `nodelay`, `set_ttl`, etc.).
+pub(super) fn run_handle_op_i32(
+    s: LuvStack,
+    kind: HandleKind,
+    arg: i32,
+    op: unsafe extern "C" fn(*mut c_void, i32) -> i32,
+) -> i32 {
+    // SAFETY: `check_kind` validates the live handle before invoking `op`.
+    let status = unsafe { op(check_kind(s, 1, kind), arg) };
+    s.push_result(status)
+}
+
+/// Query a `usize` metric from a validated libuv handle and push it as a Lua integer.
+pub(super) fn run_handle_usize_query(
+    s: LuvStack,
+    kind: HandleKind,
+    op: unsafe extern "C" fn(*const c_void) -> usize,
+) -> i32 {
+    // SAFETY: `check_kind` validates the live handle before invoking `op`.
+    let value = unsafe { op(check_kind(s, 1, kind)) };
+    s.push_integer(value as isize);
+    1
+}
+
 #[cfg(test)]
 mod handle_safe_tests {
     use super::{HandleKind, is_buffer_size_query, resolve_stack_index};

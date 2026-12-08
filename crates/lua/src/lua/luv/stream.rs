@@ -51,6 +51,12 @@ pub(super) unsafe extern "C-unwind" fn complete(r: RawReq, status: i32) {
     }
 }
 
+/// Shared `extern "C"` request completion callback for libuv `uv_connect_cb` / `uv_udp_send_cb`.
+pub(super) unsafe extern "C" fn complete_cb(raw_req: *mut c_void, status: i32) {
+    // SAFETY: The submission owns its request through this completion callback.
+    unsafe { complete(raw_req, status) };
+}
+
 fn submitted(s: LuvStack, r: RawReq, status: i32) -> i32 {
     if status < 0 {
         // SAFETY: r is the top userdata; a synchronous rejection schedules no callback.

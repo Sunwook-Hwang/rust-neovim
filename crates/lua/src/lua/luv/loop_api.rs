@@ -144,10 +144,14 @@ fn luv_loop_alive(s: LuvStack) -> i32 {
     1
 }
 
-fn luv_stop(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    unsafe { libuv::uv_stop((*context(s.raw())).loop_) };
+fn loop_void_op(s: LuvStack, op: unsafe extern "C" fn(*mut c_void)) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
+    unsafe { op((*context(s.raw())).loop_) };
     0
+}
+
+fn luv_stop(s: LuvStack) -> i32 {
+    loop_void_op(s, libuv::uv_stop)
 }
 
 fn luv_backend_fd(s: LuvStack) -> i32 {
@@ -176,9 +180,7 @@ fn luv_now(s: LuvStack) -> i32 {
 }
 
 fn luv_update_time(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    unsafe { libuv::uv_update_time((*context(s.raw())).loop_) };
-    0
+    loop_void_op(s, libuv::uv_update_time)
 }
 
 unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
