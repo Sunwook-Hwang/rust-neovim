@@ -88,12 +88,13 @@ use crate::ffi::luajit::{
     lua_call, lua_checkstack, lua_concat, lua_createtable, lua_error, lua_getfield,
     lua_getmetatable, lua_gettable, lua_gettop, lua_insert, lua_isnumber, lua_isstring,
     lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean, lua_pushcclosure,
-    lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue,
-    lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti, lua_remove, lua_replace,
-    lua_setfield, lua_setmetatable, lua_settable, lua_settop, lua_toboolean, lua_tointeger,
-    lua_tolstring, lua_tonumber, lua_type, luaL_argerror, luaL_checklstring, luaL_checknumber,
-    luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_newmetatable, luaL_ref, luaL_register,
-    luaL_unref, luaL_where,
+    lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil, lua_pushnumber,
+    lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
+    lua_remove, lua_replace, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
+    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_touserdata, lua_type,
+    luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
+    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_ref,
+    luaL_register, luaL_unref, luaL_where,
 };
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
@@ -445,6 +446,24 @@ impl LuaStack {
     }
 
     #[inline]
+    pub(crate) fn check_integer(self, idx: i32) -> isize {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { luaL_checkinteger(self.0, idx) }
+    }
+
+    #[inline]
+    pub(crate) fn push_lightuserdata(self, ptr: *mut core::ffi::c_void) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pushlightuserdata(self.0, ptr) };
+    }
+
+    #[inline]
+    pub(crate) fn rethrow_error(self) -> i32 {
+        // SAFETY: `self.0` is a live `lua_State*` with an error object on top of stack.
+        unsafe { lua_error(self.0) }
+    }
+
+    #[inline]
     pub(crate) fn arg_error(self, narg: i32, msg: &core::ffi::CStr) -> i32 {
         // SAFETY: `self.0` is a live `lua_State*` and `msg` is NUL-terminated.
         unsafe { luaL_argerror(self.0, narg, msg.as_ptr().cast()) }
@@ -466,6 +485,18 @@ impl LuaStack {
     pub(crate) fn check_udata(self, idx: i32, name: &core::ffi::CStr) -> *mut core::ffi::c_void {
         // SAFETY: `self.0` is a live `lua_State*` and `name` is NUL-terminated.
         unsafe { luaL_checkudata(self.0, idx, name.as_ptr().cast()) }
+    }
+
+    #[inline]
+    pub(crate) fn to_userdata(self, idx: i32) -> *mut core::ffi::c_void {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_touserdata(self.0, idx) }
+    }
+
+    #[inline]
+    pub(crate) fn load_buffer(self, buf: &[u8], name: &core::ffi::CStr) -> i32 {
+        // SAFETY: `self.0` is a live `lua_State*`, `buf` is valid for `buf.len()`, and `name` is NUL-terminated.
+        unsafe { luaL_loadbuffer(self.0, buf.as_ptr().cast(), buf.len(), name.as_ptr().cast()) }
     }
 
     /// Registers a sentinel-terminated `SafeLuaLReg` table onto the table at top of stack.

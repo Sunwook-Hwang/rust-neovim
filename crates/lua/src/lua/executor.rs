@@ -16,6 +16,7 @@ use crate::ffi::luajit::{
     luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
+use crate::lua::stack::{LuaStack, SafeLuaFn};
 use core::sync::atomic::Ordering;
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
@@ -121,55 +122,56 @@ static ON_KEY_LOOKUP_STATE: std::sync::atomic::AtomicPtr<State> =
 static ON_KEY_LOOKUP_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 #[inline]
-unsafe fn push_cached_cfunc(
-    state: *mut State,
+fn push_cached_cfunc(
+    lua: LuaStack,
     cached_state: &std::sync::atomic::AtomicPtr<State>,
     cached_ref: &std::sync::atomic::AtomicI32,
-    func: unsafe extern "C-unwind" fn(*mut State) -> i32,
+    func: SafeLuaFn,
 ) {
-    // SAFETY: `state` is a live Lua state; registry refs belong only to `cached_state`.
-    unsafe {
-        let owner = cached_state.load(Ordering::Acquire);
-        if owner == state {
-            let ref_id = cached_ref.load(Ordering::Relaxed);
-            if ref_id > 0 {
-                lua_rawgeti(state, REGISTRY, ref_id);
-                return;
-            }
+    let state = lua.as_ptr();
+    let owner = cached_state.load(Ordering::Acquire);
+    if owner == state {
+        let ref_id = cached_ref.load(Ordering::Relaxed);
+        if ref_id > 0 {
+            lua.raw_geti(REGISTRY, ref_id);
+            return;
         }
-        lua_pushcclosure(state, func, 0);
-        if owner.is_null() {
-            lua_pushvalue(state, -1);
-            let ref_id = luaL_ref(state, REGISTRY);
-            if ref_id > 0 {
-                cached_ref.store(ref_id, Ordering::Relaxed);
-                cached_state.store(state, Ordering::Release);
-            }
+    }
+    lua.push_cclosure(func, 0);
+    if owner.is_null() {
+        lua.push_value(-1);
+        let ref_id = lua.ref_registry(REGISTRY);
+        if ref_id > 0 {
+            cached_ref.store(ref_id, Ordering::Relaxed);
+            cached_state.store(state, Ordering::Release);
         }
     }
 }
 
-unsafe fn pcall(state: *mut State, nargs: i32, mut nresults: i32) -> i32 {
-    // SAFETY: caller guarantees `state` is live with `1 + nargs` values on top of stack.
-    unsafe {
-        // Match upstream `nlua_pcall`: look up `debug.traceback` at entry directly so
-        // non-table `_G.debug` or a throwing `__index` metamethod raises the exact Lua error.
-        lua_getfield(state, GLOBALS, c"debug".as_ptr().cast());
-        lua_getfield(state, -1, c"traceback".as_ptr().cast());
-        lua_remove(state, -2);
-        lua_insert(state, -2 - nargs);
-        let before = lua_gettop(state);
-        let status = lua_pcall(state, nargs, nresults, -2 - nargs);
-        if status != 0 {
-            lua_remove(state, -2);
-        } else {
-            if nresults == -1 {
-                nresults = lua_gettop(state) - (before - nargs - 1);
-            }
-            lua_remove(state, -1 - nresults);
+fn pcall_lua(lua: LuaStack, nargs: i32, mut nresults: i32) -> i32 {
+    // Match upstream `nlua_pcall`: look up `debug.traceback` at entry directly so
+    // non-table `_G.debug` or a throwing `__index` metamethod raises the exact Lua error.
+    lua.get_field(GLOBALS, c"debug");
+    lua.get_field(-1, c"traceback");
+    lua.remove(-2);
+    lua.insert(-2 - nargs);
+    let before = lua.get_top();
+    let status = lua.pcall(nargs, nresults, -2 - nargs);
+    if status != 0 {
+        lua.remove(-2);
+    } else {
+        if nresults == -1 {
+            nresults = lua.get_top() - (before - nargs - 1);
         }
-        status
+        lua.remove(-1 - nresults);
     }
+    status
+}
+
+#[inline]
+unsafe fn pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
+    // SAFETY: caller guarantees `state` is live with `1 + nargs` values on top of stack.
+    pcall_lua(unsafe { LuaStack::from_raw(state) }, nargs, nresults)
 }
 unsafe fn reference(state: *mut State, refs: *mut RefState, index: i32) -> i32 {
     unsafe {
@@ -1115,84 +1117,76 @@ pub fn embedded_stdlib_rel_path<'a>(vimruntime: &str, path: &'a str) -> Option<&
     Some(rest.trim_start_matches('/'))
 }
 
-unsafe fn try_load_embedded_stdlib(state: *mut State, path_bytes: &[u8]) -> bool {
-    // SAFETY: Caller supplies a live Lua state and valid path bytes.
-    unsafe {
-        if embedded_stdlib::EMBEDDED_STDLIB.is_empty()
-            || *crate::startup::globals_retired::nlua_disable_preload
-                .get()
-                .cast_const()
-                .cast::<bool>()
-        {
-            return false;
-        }
-        let Ok(path_str) = core::str::from_utf8(path_bytes) else {
-            return false;
-        };
-        let rt_ptr = retired::os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
-        if rt_ptr.is_null() {
-            return false;
-        }
-        let Ok(rt_raw) = std::ffi::CStr::from_ptr(rt_ptr.cast()).to_str() else {
-            return false;
-        };
-        let Some(rel) = embedded_stdlib_rel_path(rt_raw, path_str) else {
-            return false;
-        };
-        let Ok(idx) = embedded_stdlib::EMBEDDED_STDLIB.binary_search_by_key(&rel, |e| e.rel_path)
-        else {
-            return false;
-        };
-        let entry = &embedded_stdlib::EMBEDDED_STDLIB[idx];
-        // v0.4.1 #21: Read disk file and verify exact length + FNV-1a 64-bit hash so both
-        // same-length local edits and unreadable (chmod 0000) files fall back to standard loadfile.
-        let Ok(disk_bytes) = std::fs::read(path_str) else {
-            return false;
-        };
-        if disk_bytes.len() != entry.src_len {
-            return false;
-        }
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        for &b in &disk_bytes {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        if h != entry.src_hash {
-            return false;
-        }
-        let mut chunk_name = Vec::with_capacity(path_bytes.len() + 2);
-        chunk_name.push(b'@');
-        chunk_name.extend_from_slice(path_bytes);
-        chunk_name.push(0);
-        if luaL_loadbuffer(
-            state,
-            entry.bytecode.as_ptr().cast(),
-            entry.bytecode.len(),
-            chunk_name.as_ptr().cast(),
-        ) != 0
-        {
-            pop(state, 1);
-            return false;
-        }
-        true
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
     }
+    h
 }
 
-unsafe extern "C-unwind" fn rvim_load_embedded_stdlib(state: *mut State) -> i32 {
-    // SAFETY: Caller passes `(path: string)` from Lua.
-    unsafe {
-        let mut len = 0usize;
-        let ptr = lua_tolstring(state, 1, &mut len);
-        if ptr.is_null() || len == 0 {
-            return 0;
-        }
-        let path_bytes = core::slice::from_raw_parts(ptr.cast::<u8>(), len);
-        if try_load_embedded_stdlib(state, path_bytes) {
-            1
-        } else {
-            0
-        }
+fn try_load_embedded_stdlib(lua: LuaStack, path_bytes: &[u8]) -> bool {
+    if embedded_stdlib::EMBEDDED_STDLIB.is_empty() {
+        return false;
     }
+    // SAFETY: `nlua_disable_preload` is a live process-wide bool global.
+    let preload_disabled = unsafe {
+        *crate::startup::globals_retired::nlua_disable_preload
+            .get()
+            .cast_const()
+            .cast::<bool>()
+    };
+    if preload_disabled {
+        return false;
+    }
+    let Ok(path_str) = core::str::from_utf8(path_bytes) else {
+        return false;
+    };
+    // SAFETY: `os_getenv_noalloc` returns either null or a valid NUL-terminated env string.
+    let rt_ptr = unsafe { retired::os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast()) };
+    if rt_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: `rt_ptr` is non-null and NUL-terminated for the duration of this call.
+    let Ok(rt_raw) = (unsafe { std::ffi::CStr::from_ptr(rt_ptr.cast()) }).to_str() else {
+        return false;
+    };
+    let Some(rel) = embedded_stdlib_rel_path(rt_raw, path_str) else {
+        return false;
+    };
+    let Ok(idx) = embedded_stdlib::EMBEDDED_STDLIB.binary_search_by_key(&rel, |e| e.rel_path)
+    else {
+        return false;
+    };
+    let entry = &embedded_stdlib::EMBEDDED_STDLIB[idx];
+    // v0.4.1 #21: Read disk file and verify exact length + FNV-1a 64-bit hash so both
+    // same-length local edits and unreadable (chmod 0000) files fall back to standard loadfile.
+    let Ok(disk_bytes) = std::fs::read(path_str) else {
+        return false;
+    };
+    if disk_bytes.len() != entry.src_len || fnv1a_64(&disk_bytes) != entry.src_hash {
+        return false;
+    }
+    let mut chunk_name = Vec::with_capacity(path_bytes.len() + 2);
+    chunk_name.push(b'@');
+    chunk_name.extend_from_slice(path_bytes);
+    let Ok(chunk_cstr) = std::ffi::CString::new(chunk_name) else {
+        return false;
+    };
+    if lua.load_buffer(entry.bytecode, &chunk_cstr) != 0 {
+        lua.pop(1);
+        return false;
+    }
+    true
+}
+
+extern "C-unwind" fn rvim_load_embedded_stdlib(lua: LuaStack) -> i32 {
+    let path_bytes = lua.bytes_at(1).to_vec();
+    if path_bytes.is_empty() {
+        return 0;
+    }
+    i32::from(try_load_embedded_stdlib(lua, &path_bytes))
 }
 
 #[repr(C, align(16))]
@@ -1201,7 +1195,7 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
     entry_trace::record_cstr("nlua_exec_file", path);
     let state = ensure_global_lstate();
     let path_bytes = std::ffi::CStr::from_ptr(path.cast()).to_bytes();
-    if path_bytes != b"-" && try_load_embedded_stdlib(state, path_bytes) {
+    if path_bytes != b"-" && try_load_embedded_stdlib(LuaStack::from_raw(state), path_bytes) {
         if pcall(state, 0, 0) != 0 {
             reovim_lua_error(
                 state,
@@ -1502,17 +1496,12 @@ runtime!(reovim_lua_rpcrequest,(h,state:*mut State)->i32,{
 /// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
 ///
 /// # Safety
-/// Only called by `lua_pcall`, which passes a valid `State`.
-unsafe extern "C-unwind" fn on_key_lookup(state: *mut State) -> i32 {
-    // SAFETY: `state` is the live Lua state from `lua_pcall` and `GLOBALS` is a valid
-    // pseudo-index. A `lua_getfield`/`luaL_checktype` error unwinds through this
-    // `C-unwind` frame to that `lua_pcall`, never into Rust code that cannot unwind.
-    unsafe {
-        lua_getfield(state, GLOBALS, c"vim".as_ptr().cast());
-        lua_getfield(state, -1, c"_on_key".as_ptr().cast());
-        luaL_checktype(state, -1, 6);
-        1
-    }
+/// Only called by `lua_pcall`, which passes a valid `LuaStack`.
+extern "C-unwind" fn on_key_lookup(lua: LuaStack) -> i32 {
+    lua.get_field(GLOBALS, c"vim");
+    lua.get_field(-1, c"_on_key");
+    lua.check_type(-1, 6);
+    1
 }
 runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if *crate::lua::converter::executor::retired::reovim_lua_key_recursive.get().cast::<bool>() {
@@ -1528,7 +1517,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     // Look `_G.vim` up on every key, as upstream: a plugin may replace `_G.vim`.
     // Cache the static lookup closure in the registry to avoid a GC closure alloc per key.
     push_cached_cfunc(
-        state,
+        LuaStack::from_raw(state),
         &ON_KEY_LOOKUP_STATE,
         &ON_KEY_LOOKUP_REF,
         on_key_lookup,
@@ -1945,16 +1934,13 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     crate::lua::rvim_explorer::register_on_vim(state);
     crate::lua::rvim_whichkey::register_on_vim(state);
     super::treesitter::highlight::register_on_vim(state);
-    lua_getfield(state, -1, c"rvim".as_ptr().cast());
-    if lua_type(state, -1) == TABLE {
-        register_function(
-            state,
-            -2,
-            c"load_embedded_stdlib".as_ptr().cast(),
-            rvim_load_embedded_stdlib,
-        );
+    let lua = LuaStack::from_raw(state);
+    lua.get_field(-1, c"rvim");
+    if lua.type_at(-1) == TABLE {
+        lua.push_cclosure(rvim_load_embedded_stdlib, 0);
+        lua.set_field(-2, c"load_embedded_stdlib");
     }
-    pop(state, 1);
+    lua.pop(1);
     lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
     reovim_lua_init_packages(state, false)
 });
@@ -2624,3 +2610,37 @@ pub(crate) unsafe fn check_cursor() {
 pub(crate) mod entry_trace;
 #[path = "executor_retired.rs"]
 pub(crate) mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fnv1a_64_matches_standard_vectors() {
+        assert_eq!(fnv1a_64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a_64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a_64(b"foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn embedded_stdlib_rel_path_extracts_lua_relative_path() {
+        assert_eq!(
+            embedded_stdlib_rel_path(
+                "/usr/share/nvim/runtime",
+                "/usr/share/nvim/runtime/lua/vim/fs.lua"
+            ),
+            Some("vim/fs.lua")
+        );
+        assert_eq!(
+            embedded_stdlib_rel_path(
+                "/usr/share/nvim/runtime/",
+                "/usr/share/nvim/runtime/lua/vim/fs.lua"
+            ),
+            Some("vim/fs.lua")
+        );
+        assert_eq!(
+            embedded_stdlib_rel_path("/usr/share/nvim/runtime", "/other/lua/vim/fs.lua"),
+            None
+        );
+    }
+}

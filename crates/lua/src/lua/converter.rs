@@ -4,11 +4,10 @@ use super::stack::{LuaStack, Stack};
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::ffi::luajit::{
-    lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_newuserdata, lua_next,
-    lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil,
-    lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_rawset,
-    lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tolstring, lua_tonumber,
-    lua_touserdata, lua_type,
+    lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_next, lua_pushboolean,
+    lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue,
+    lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_setmetatable, lua_settop,
+    lua_toboolean, lua_tolstring, lua_tonumber, lua_type,
 };
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
@@ -87,6 +86,16 @@ pub fn lua_array_index_key(number: f64) -> Option<usize> {
         None
     } else {
         Some(number as usize)
+    }
+}
+
+/// Pure Safe Rust validator converting a Lua `f64` number to an exact `i64`.
+/// Rejects fractional, NaN, infinite, and out-of-range values.
+pub fn lua_number_to_i64(number: f64) -> Option<i64> {
+    if number > i64::MAX as f64 || number < (i64::MIN as f64) || (number as i64) as f64 != number {
+        None
+    } else {
+        Some(number as i64)
     }
 }
 
@@ -213,14 +222,17 @@ macro_rules! convert {
         }
     };
 }
+fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind: i32) {
+    lua.create_table(array as i32, record.wrapping_add(1) as i32);
+    lua.push_bool(true);
+    lua.push_number(f64::from(kind));
+    lua.raw_set(-3);
+}
+
 pub unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32) {
     // SAFETY: `state` is a valid LuaJIT state.
-    unsafe {
-        lua_createtable(state, array as i32, record.wrapping_add(1) as i32);
-        lua_pushboolean(state, 1);
-        lua_pushnumber(state, f64::from(kind));
-        lua_rawset(state, -3);
-    }
+    let lua = unsafe { LuaStack::from_raw(state) };
+    push_typed_table(lua, array, record, kind);
 }
 pub use typed_table as reovim_lua_create_typed_table;
 convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32)->(),{
@@ -319,18 +331,16 @@ unsafe fn integer_with_type(state: *mut State, kind: i32, error: *mut ApiError) 
         }
         let number = lua_tonumber(state, -1);
         pop(state, 1);
-        if number > i64::MAX as f64
-            || number < (i64::MIN as f64)
-            || (number as i64) as f64 != number
-        {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                error,
-                ERROR_EXCEPTION,
-                c"Number is not integral".as_ptr().cast(),
-            );
-            0
-        } else {
-            number as i64
+        match lua_number_to_i64(number) {
+            Some(integer) => integer,
+            None => {
+                crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
+                    error,
+                    ERROR_EXCEPTION,
+                    c"Number is not integral".as_ptr().cast(),
+                );
+                0
+            }
         }
     }
 }
@@ -475,7 +485,7 @@ pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32)
                     } else {
                         crate::script::copy_ref(engine, id)
                     };
-                    push_script_ref_closure(state, engine, owned_id);
+                    push_script_ref_closure(LuaStack::from_raw(state), engine, owned_id);
                 } else {
                     lua_pushnil(state);
                 }
@@ -500,51 +510,59 @@ fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
     }
 }
 
-unsafe extern "C-unwind" fn lua_gc_script_ref(state: *mut State) -> i32 {
-    unsafe {
-        let ud = lua_touserdata(state, 1).cast::<LuaScriptRef>();
-        if !ud.is_null() && (*ud).id >= 0 {
-            if let Some(engine) = script_engine_from_u8((*ud).engine) {
-                crate::script::free_ref(engine, (*ud).id);
+extern "C-unwind" fn lua_gc_script_ref(lua: LuaStack) -> i32 {
+    let ud = lua.to_userdata(1).cast::<LuaScriptRef>();
+    if !ud.is_null() {
+        // SAFETY: `ud` is a live `LuaScriptRef` userdata allocated by `push_script_ref_closure`.
+        let slot = unsafe { &mut *ud };
+        if slot.id >= 0 {
+            if let Some(engine) = script_engine_from_u8(slot.engine) {
+                crate::script::free_ref(engine, slot.id);
             }
-            (*ud).id = -1;
+            slot.id = -1;
         }
-        0
     }
+    0
 }
 
-unsafe extern "C-unwind" fn lua_call_script_ref(state: *mut State) -> i32 {
-    unsafe {
-        let ud = lua_touserdata(state, LUA_UPVALUEINDEX_1).cast::<LuaScriptRef>();
-        if ud.is_null() || (*ud).id < 0 {
-            lua_pushnil(state);
-            return 1;
-        }
-        let Some(engine) = script_engine_from_u8((*ud).engine) else {
-            lua_pushnil(state);
-            return 1;
-        };
-        let _ = crate::script::call_scalar_reported(engine, (*ud).id, &[]);
-        lua_pushnil(state);
-        1
+extern "C-unwind" fn lua_call_script_ref(lua: LuaStack) -> i32 {
+    let ud = lua.to_userdata(LUA_UPVALUEINDEX_1).cast::<LuaScriptRef>();
+    if ud.is_null() {
+        lua.push_nil();
+        return 1;
     }
+    // SAFETY: `ud` is a live `LuaScriptRef` upvalue allocated by `push_script_ref_closure`.
+    let (engine_raw, id) = unsafe { ((*ud).engine, (*ud).id) };
+    if id < 0 {
+        lua.push_nil();
+        return 1;
+    }
+    let Some(engine) = script_engine_from_u8(engine_raw) else {
+        lua.push_nil();
+        return 1;
+    };
+    let _ = crate::script::call_scalar_reported(engine, id, &[]);
+    lua.push_nil();
+    1
 }
 
-unsafe fn push_script_ref_closure(state: *mut State, engine: crate::script::ScriptEngine, id: i32) {
+fn push_script_ref_closure(lua: LuaStack, engine: crate::script::ScriptEngine, id: i32) {
+    let ud = lua
+        .new_userdata(core::mem::size_of::<LuaScriptRef>())
+        .cast::<LuaScriptRef>();
+    // SAFETY: `lua.new_userdata` returned an aligned, writable allocation of `size_of::<LuaScriptRef>()`.
     unsafe {
-        let ud =
-            lua_newuserdata(state, core::mem::size_of::<LuaScriptRef>()).cast::<LuaScriptRef>();
         ud.write(LuaScriptRef {
             engine: engine as u8,
             id,
         });
-        lua_createtable(state, 0, 1);
-        lua_pushstring(state, c"__gc".as_ptr().cast());
-        lua_pushcclosure(state, lua_gc_script_ref, 0);
-        lua_rawset(state, -3);
-        lua_setmetatable(state, -2);
-        lua_pushcclosure(state, lua_call_script_ref, 1);
     }
+    lua.create_table(0, 1);
+    lua.push_cstr(c"__gc");
+    lua.push_cclosure(lua_gc_script_ref, 0);
+    lua.raw_set(-3);
+    lua.set_metatable(-2);
+    lua.push_cclosure(lua_call_script_ref, 1);
 }
 
 pub use push_array as reovim_lua_push_array;
@@ -1399,5 +1417,31 @@ mod tests {
         assert_eq!(classify_untyped_table_kind(2, 0, 0, 2), DICT_OBJECT);
         assert_eq!(classify_untyped_table_kind(2, 1, 0, 1), NIL);
         assert_eq!(classify_untyped_table_kind(1, 0, 1, 0), NIL);
+    }
+
+    #[test]
+    fn lua_number_to_i64_validates_integral_bounds() {
+        assert_eq!(lua_number_to_i64(0.0), Some(0));
+        assert_eq!(lua_number_to_i64(-42.0), Some(-42));
+        assert_eq!(lua_number_to_i64(1_000_000.0), Some(1_000_000));
+        assert_eq!(lua_number_to_i64(1.5), None);
+        assert_eq!(lua_number_to_i64(-0.25), None);
+        assert_eq!(lua_number_to_i64(f64::NAN), None);
+        assert_eq!(lua_number_to_i64(f64::INFINITY), None);
+        assert_eq!(lua_number_to_i64(f64::NEG_INFINITY), None);
+    }
+
+    #[test]
+    fn script_engine_from_u8_maps_known_discriminants() {
+        assert!(matches!(
+            script_engine_from_u8(0),
+            Some(crate::script::ScriptEngine::Lua)
+        ));
+        assert!(matches!(
+            script_engine_from_u8(2),
+            Some(crate::script::ScriptEngine::Native)
+        ));
+        assert!(script_engine_from_u8(1).is_none());
+        assert!(script_engine_from_u8(255).is_none());
     }
 }
