@@ -311,8 +311,7 @@ fn win_set_buf_live(win: LiveWindow<'_>, buf: LiveBuffer<'_>, e: &mut Error) {
 }
 
 fn redraw_window_later(win: &mut LiveWindowMut<'_>, kind: i32) {
-    // SAFETY: `win` is a live writable window on the main thread.
-    unsafe { screen::reovim_redraw_later(win.as_ptr(), kind) };
+    screen::redraw_live_later(win, kind);
 }
 
 fn is_cmdwin_restricted(

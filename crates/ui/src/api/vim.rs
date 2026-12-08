@@ -1923,7 +1923,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             if let Some(w) = win {
                 screen::reovim_redraw_later(w.as_ptr(), kind);
             } else if let Some(b) = buf {
-                screen::reovim_redraw_buf_later(b.as_ptr(), kind);
+                screen::reovim_redraw_buf_later(b.raw(), kind);
             } else {
                 screen::reovim_redraw_all_later(kind);
             }

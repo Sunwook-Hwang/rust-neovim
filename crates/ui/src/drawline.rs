@@ -1483,9 +1483,9 @@ pub(crate) fn reovim_draw_virt_text(
             }
             if range.kind == 4 {
                 let watched = range.data.watched;
-                retired::reovim_line_push_watched(
-                    watched.namespace,
-                    watched.mark,
+                crate::screen::push_window_extmark(
+                    watched.namespace as i32,
+                    u64::from(watched.mark),
                     row,
                     range.draw_col,
                 );

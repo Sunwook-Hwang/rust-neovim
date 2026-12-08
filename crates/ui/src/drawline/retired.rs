@@ -1,6 +1,5 @@
 //! Retired `drawline.c` (REOVIM_RUST_CORE): its C entry points and native helper callbacks.
 #![allow(non_upper_case_globals)]
-use crate::allocation::xrealloc;
 use crate::screen::{FoldInfo, SpellVars};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
@@ -22,15 +21,6 @@ pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as termi
 pub(super) use reovim_display::diff::retired::{
     diff_change_parse, diff_check_with_linestatus, diff_find_change,
 };
-
-/// `typedef struct { NS ns_id; uint64_t mark_id; int win_row; int win_col; } WinExtmark;`
-#[repr(C)]
-pub struct WinExtmark {
-    ns_id: i32,
-    mark_id: u64,
-    win_row: i32,
-    win_col: i32,
-}
 
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
 pub static reovim_line_host: super::LineDeps = super::LineDeps {};
@@ -91,32 +81,6 @@ pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: 
         push_spaces(1, out, &mut idx);
     }
     out[idx] = 0;
-}
-
-/// `WinExtmark item = { (NS)ns, mark, row, col }; kv_push(win_extmark_arr, item);`
-pub(super) fn reovim_line_push_watched(ns: u32, mark: u32, row: i32, col: i32) {
-    // SAFETY: `win_extmark_arr` is a live main-thread `NativeVec<WinExtmark>` global.
-    unsafe {
-        let v = globals::win_extmark_arr
-            .get()
-            .cast::<crate::decoration::NativeVec<WinExtmark>>();
-        if (*v).size == (*v).capacity {
-            (*v).capacity = if (*v).capacity != 0 {
-                (*v).capacity << 1
-            } else {
-                8
-            };
-            (*v).items =
-                xrealloc((*v).items.cast(), size_of::<WinExtmark>() * (*v).capacity).cast();
-        }
-        (*v).items.add((*v).size).write(WinExtmark {
-            ns_id: ns as i32,
-            mark_id: u64::from(mark),
-            win_row: row,
-            win_col: col,
-        });
-        (*v).size += 1;
-    }
 }
 
 /// `int win_line(win_T *wp, linenr_T lnum, int startrow, int endrow, int col_rows,

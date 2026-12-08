@@ -41,7 +41,13 @@ upcall_export!(
     (),
     super::reovim_screen_invalidate_highlights()
 );
-upcall_export!(reovim_upcall_l6s_redraw_buf_later, (buffer: *mut c_void, kind: i32), super::reovim_redraw_buf_later(buffer, kind));
+upcall_export!(
+    safe reovim_upcall_l6s_redraw_buf_later,
+    (buffer: *mut c_void, kind: i32),
+    if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buffer) {
+        super::reovim_redraw_buf_later(b, kind);
+    }
+);
 upcall_export!(safe reovim_upcall_l6s_redraw_curbuf_later, (kind: i32), super::reovim_redraw_curbuf_later(kind));
 upcall_export!(reovim_upcall_l6s_redraw_win_range_later, (window: *mut c_void, start: i32, end: i32), super::reovim_redraw_win_range_later(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), start, end));
 upcall_export!(reovim_upcall_l6s_redraw_winline, (window: *mut c_void, line: i32), super::reovim_redraw_winline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line));

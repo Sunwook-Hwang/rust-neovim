@@ -192,7 +192,11 @@ entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
 entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
 entry!(safe screen_invalidate_highlights => super::reovim_screen_invalidate_highlights, ());
 entry!(safe redraw_curbuf_later => reovim_redraw_curbuf_later, (kind: i32));
-entry!(redraw_buf_later => reovim_redraw_buf_later, (buf: *mut c_void, kind: i32));
+entry!(@emit redraw_buf_later, (buf: *mut c_void, kind: i32), {
+    if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buf) {
+        reovim_redraw_buf_later(b, kind);
+    }
+});
 entry!(redraw_buf_line_later => reovim_redraw_buf_line_later,
     (buf: *mut c_void, line: i32, force: bool));
 entry!(@emit redraw_win_range_later, (wp: *mut c_void, first: i32, last: i32), {

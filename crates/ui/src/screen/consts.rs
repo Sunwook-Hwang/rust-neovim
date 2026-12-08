@@ -3,14 +3,7 @@
 //! doc comment is the C initializer expression of the removed field.
 #![allow(unused_imports)]
 use super::*;
-use crate::decoration::NativeVec;
 use core::ffi::c_void;
-
-/// `&win_extmark_arr`
-pub(crate) const WINDOW_EXTMARKS: *mut crate::decoration::NativeVec<WindowExtmark> =
-    crate::startup::globals_retired::win_extmark_arr
-        .get()
-        .cast::<NativeVec<WindowExtmark>>();
 /// `&reovim_screen_suspended_text`
 pub(crate) fn suspended_text() -> *mut crate::decoration::VirtText {
     crate::screen::retired::suspended_text_ptr()
@@ -54,11 +47,6 @@ pub(crate) const FORBIDDEN: *const bool = crate::startup::globals_retired::redra
 pub(crate) const FRAME_LEAF: i32 = 0;
 /// `FR_ROW`
 pub(crate) const FRAME_ROW: i32 = 1;
-/// `&p_wmw`
-pub(crate) const MIN_WIDTH: *const i64 = crate::startup::globals_retired::p_wmw
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_icon`
 pub(crate) const ICON: *const i32 = crate::startup::globals_retired::p_icon
     .get()
