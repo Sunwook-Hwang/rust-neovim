@@ -33,7 +33,7 @@ pub(super) fn reovim_region_diagnostic(kind: i32, number: i32, text: Option<&cor
     }
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_getregion => super::reovim_region_strings,
     f_getregionpos => super::reovim_region_ranges,
 );

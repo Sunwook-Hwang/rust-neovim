@@ -120,14 +120,16 @@ pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
         crate::allocation::xfree(filename.cast());
     }
 }
-pub(crate) unsafe fn reovim_remaining_menu(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
         crate::value::reovim_tv_list_alloc_ret(result, -3);
         let mut modes = MENU_ALL_MODES;
         let mut mode_buffer = [0u8; 65];
-        if (*args.add(1)).kind == STRING {
-            let text = string(args.add(1), mode_buffer.as_mut_ptr());
+        if let Some(arg1) = args.get(1)
+            && arg1.kind == STRING
+        {
+            let text = string(arg1, mode_buffer.as_mut_ptr());
             modes = funcs_retired::native::get_menu_cmd_modes(
                 text,
                 false,
@@ -136,22 +138,24 @@ pub(crate) unsafe fn reovim_remaining_menu(args: *mut Value, result: *mut Value)
             );
         }
         let mut path_buffer = [0u8; 65];
-        let path = string(args, path_buffer.as_mut_ptr());
-        funcs_retired::native::menu_get(path.cast_mut(), modes, (*result).data.list);
+        let path = string(&args[0], path_buffer.as_mut_ptr());
+        funcs_retired::native::menu_get(path.cast_mut(), modes, result.data.list);
     }
 }
-pub(crate) unsafe fn reovim_remaining_expandcmd(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        let silent = (*args.add(1)).kind != DICT
-            || crate::value::reovim_tv_dict_get_bool(
-                (*args.add(1)).data.dict,
-                c"errmsg".as_ptr().cast(),
-                0,
-            ) == 0;
-        (*result).kind = STRING;
+        let silent = !args.get(1).is_some_and(|arg1| {
+            arg1.kind == DICT
+                && crate::value::reovim_tv_dict_get_bool(
+                    arg1.data.dict,
+                    c"errmsg".as_ptr().cast(),
+                    0,
+                ) != 0
+        });
+        result.kind = STRING;
         let mut buffer = [0u8; 65];
-        let text = string(args, buffer.as_mut_ptr());
+        let text = string(&args[0], buffer.as_mut_ptr());
         let mut command = duplicate(text, garray::string_len(text));
         let mut ex = userfunc::empty_ex_command();
         ex.command = command;
@@ -173,7 +177,7 @@ pub(crate) unsafe fn reovim_remaining_expandcmd(args: *mut Value, result: *mut V
         if silent {
             reovim_base::editor_globals::add_emsg_off(-1);
         }
-        (*result).data.string = command;
+        result.data.string = command;
     }
 }
 pub(crate) fn reovim_remaining_expand(

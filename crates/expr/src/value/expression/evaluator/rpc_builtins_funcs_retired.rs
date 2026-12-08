@@ -142,10 +142,8 @@ pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: Dat
     super::reovim_rpc_windowsversion(ret, version);
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_rpcnotify => super::reovim_rpc_notify,
     f_rpcrequest => super::reovim_rpc_request,
-);
-funcs_retired::builtin_wrappers!(@nohost;
     f_serverlist => super::reovim_rpc_serverlist,
 );

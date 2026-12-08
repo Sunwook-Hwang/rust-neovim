@@ -59,7 +59,7 @@ pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: Data) {
     super::reovim_remaining_tagfiles(ret);
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_expandcmd => super::reovim_remaining_expandcmd,
     f_menu_get => super::reovim_remaining_menu,
 );

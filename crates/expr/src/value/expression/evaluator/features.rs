@@ -140,13 +140,11 @@ pub fn provider_feature_alias(name: &[u8], is_unix: bool) -> Option<&'static cor
     }
 }
 
-/// # Safety
-/// Native feature data, values and provider services follow the has() builtin contract.
-pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+pub(crate) fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut buf = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
+        let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
         let name = if p.is_null() {
             crate::value::host::empty()
         } else {
@@ -192,7 +190,7 @@ pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
                 }
             }
         };
-        (*ret).data.number = i64::from(found);
+        ret.data.number = i64::from(found);
     }
 }
 

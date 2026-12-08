@@ -165,4 +165,4 @@ pub(super) fn has_wsl_cached() -> bool {
     })
 }
 
-funcs_retired::builtin_wrappers!(@nohost; f_has => super::reovim_f_has);
+funcs_retired::builtin_wrappers!(@typed; f_has => super::reovim_f_has);

@@ -97,19 +97,19 @@ pub(crate) fn reovim_rpc_api_info(result: &mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_rpc_notify(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        (*result).kind = NUMBER;
-        (*result).data.number = 0;
+        result.kind = NUMBER;
+        result.data.number = 0;
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
-        if (*args).kind != NUMBER || (*args).data.number < 0 {
+        if args[0].kind != NUMBER || args[0].data.number < 0 {
             rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
             return;
         }
-        if (*args.add(1)).kind != STRING {
+        if args.len() < 2 || args[1].kind != STRING {
             rpc_builtins_funcs_retired::rpc_invalid(c"Event type must be a string");
             return;
         }
@@ -120,37 +120,37 @@ pub(crate) unsafe fn reovim_rpc_notify(args: *mut Value, result: *mut Value) {
             size: 0,
         };
         let array = convert_arguments(
-            core::slice::from_raw_parts_mut(args.add(2), 19),
+            args.get_mut(2..).unwrap_or(&mut []),
             &mut arena,
             &mut storage,
             true,
         );
         let mut buffer = [0u8; 65];
-        let name = string(args.add(1), buffer.as_mut_ptr());
-        let ok = funcs_retired::native::rpc_send_event((*args).data.number as u64, name, array);
+        let name = string(&args[1], buffer.as_mut_ptr());
+        let ok = funcs_retired::native::rpc_send_event(args[0].data.number as u64, name, array);
         finish(&mut arena);
         if !ok {
             rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist");
             return;
         }
-        (*result).data.number = 1;
+        result.data.number = 1;
     }
 }
 
-pub(crate) unsafe fn reovim_rpc_request(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        (*result).kind = NUMBER;
-        (*result).data.number = 0;
+        result.kind = NUMBER;
+        result.data.number = 0;
         let nesting = reovim_base::editor_globals::provider_call_nesting();
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
-        if (*args).kind != NUMBER || (*args).data.number <= 0 {
+        if args[0].kind != NUMBER || args[0].data.number <= 0 {
             rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
             return;
         }
-        if (*args.add(1)).kind != STRING {
+        if args.len() < 2 || args[1].kind != STRING {
             rpc_builtins_funcs_retired::rpc_invalid(c"Method name must be a string");
             return;
         }
@@ -161,7 +161,7 @@ pub(crate) unsafe fn reovim_rpc_request(args: *mut Value, result: *mut Value) {
             size: 0,
         };
         let array = convert_arguments(
-            core::slice::from_raw_parts_mut(args.add(2), 19),
+            args.get_mut(2..).unwrap_or(&mut []),
             &mut arena,
             &mut storage,
             true,
@@ -203,9 +203,9 @@ pub(crate) unsafe fn reovim_rpc_request(args: *mut Value, result: *mut Value) {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let channel = (*args).data.number as u64;
+        let channel = args[0].data.number as u64;
         let mut buffer = [0u8; 65];
-        let method = string(args.add(1), buffer.as_mut_ptr());
+        let method = string(&args[1], buffer.as_mut_ptr());
         let mut memory = ptr::null_mut();
         let object =
             funcs_retired::native::rpc_send_call(channel, method, array, &mut memory, &mut error);
@@ -235,8 +235,8 @@ pub(crate) unsafe fn reovim_rpc_request(args: *mut Value, result: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_rpc_serverlist(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
         let mut count = 0;
         let addresses = funcs_retired::native::server_address_list(&mut count);
@@ -268,8 +268,9 @@ pub(crate) unsafe fn reovim_rpc_serverlist(args: *mut Value, result: *mut Value)
                 },
             );
         }
-        if (*args).kind == DICT
-            && crate::value::reovim_tv_dict_get_bool((*args).data.dict, c"peer".as_ptr().cast(), 0)
+        if let Some(arg0) = args.first()
+            && arg0.kind == DICT
+            && crate::value::reovim_tv_dict_get_bool(arg0.data.dict, c"peer".as_ptr().cast(), 0)
                 != 0
         {
             let mut arg = ApiObject {

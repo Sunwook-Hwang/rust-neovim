@@ -79,22 +79,22 @@ unsafe fn live_terminal(channel: *mut u8) -> bool {
     }
 }
 
-pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        (*result).kind = NUMBER;
-        (*result).data.number = 0;
+        result.kind = NUMBER;
+        result.data.number = 0;
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         let mut command = ptr::null();
         let mut executable = true;
-        let argv = system::reovim_system_argv(&*args, Some(&mut command), Some(&mut executable));
+        let argv = system::reovim_system_argv(&args[0], Some(&mut command), Some(&mut executable));
         if argv.is_null() {
-            (*result).data.number = if executable { 0 } else { -1 };
+            result.data.number = if executable { 0 } else { -1 };
             return;
         }
-        if (*args.add(1)).kind != DICT && (*args.add(1)).kind != UNKNOWN {
+        if args.get(1).is_some_and(|v| v.kind != DICT) {
             job_start_funcs_retired::reovim_job_diagnostic(0, Some(c"expected dictionary"), 0);
             funcs_retired::native::shell_free_argv(argv);
             return;
@@ -117,8 +117,10 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
         };
         let mut cwd: *const u8 = ptr::null();
         let mut environment = ptr::null_mut();
-        if (*args.add(1)).kind == DICT {
-            options = (*args.add(1)).data.dict;
+        if let Some(arg1) = args.get(1)
+            && arg1.kind == DICT
+        {
+            options = arg1.data.dict;
             let opts_ref = options.as_ref();
             detach = option(opts_ref, c"detach") != 0;
             rpc = option(opts_ref, c"rpc") != 0;
@@ -254,7 +256,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
             width,
             height,
             env,
-            ptr::addr_of_mut!((*result).data.number),
+            ptr::addr_of_mut!(result.data.number),
         );
         if channel.is_null() {
             return;
@@ -263,7 +265,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
             funcs_retired::native::reovim_channel_create_event_native(channel, ptr::null());
             return;
         }
-        if (*result).data.number <= 0 {
+        if result.data.number <= 0 {
             return;
         }
         let pid = *channel.add(OFFSETS[9]).cast::<i32>();

@@ -24,31 +24,38 @@ fn equal(a: Pos, b: Pos) -> bool {
     (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
 }
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn reovim_region_positions(
-    args: *mut Value,
-    result: *mut Value,
-    first: *mut Pos,
-    last: *mut Pos,
-    inclusive: *mut bool,
-    kind: *mut i32,
-    operator: *mut OperatorArguments,
+pub(crate) fn reovim_region_positions(
+    args: &mut [Value],
+    result: &mut Value,
+    first: &mut Pos,
+    last: &mut Pos,
+    inclusive: &mut bool,
+    kind: &mut i32,
+    operator: &mut OperatorArguments,
 ) -> i32 {
-    // SAFETY: Caller supplies valid Vimscript `args`, `result`, and writable region out-params.
+    // SAFETY: `args`, `result`, and out-params are valid references on the editor main thread.
     unsafe {
         crate::value::reovim_tv_list_alloc_ret(result, -3);
-        if super::super::reovim_tv_check_for_list_arg(args, 0) == 0
-            || super::super::reovim_tv_check_for_list_arg(args, 1) == 0
-            || ((*args.add(2)).kind != UNKNOWN
-                && super::super::reovim_tv_check_for_dict_arg(args, 2) == 0)
+        if args.len() < 2
+            || super::super::reovim_tv_check_for_list_arg(args.as_mut_ptr(), 0) == 0
+            || super::super::reovim_tv_check_for_list_arg(args.as_mut_ptr(), 1) == 0
+            || (args.len() >= 3
+                && super::super::reovim_tv_check_for_dict_arg(args.as_mut_ptr(), 2) == 0)
         {
             return 0;
         }
         let mut number1 = -1;
         let mut number2 = -1;
-        if reovim_list2fpos(args, first.cast(), &mut number1, ptr::null_mut(), false) != 1
+        if reovim_list2fpos(
+            &mut args[0],
+            ptr::from_mut(first).cast(),
+            &mut number1,
+            ptr::null_mut(),
+            false,
+        ) != 1
             || reovim_list2fpos(
-                args.add(1),
-                last.cast(),
+                &mut args[1],
+                ptr::from_mut(last).cast(),
                 &mut number2,
                 ptr::null_mut(),
                 false,
@@ -59,8 +66,10 @@ pub(crate) unsafe fn reovim_region_positions(
         }
         let exclusive;
         let mut selection_type = c"v".as_ptr().cast::<u8>();
-        if (*args.add(2)).kind == DICT {
-            let dict = (*args.add(2)).data.dict;
+        if let Some(arg2) = args.get(2)
+            && arg2.kind == DICT
+        {
+            let dict = arg2.data.dict;
             exclusive = crate::value::reovim_tv_dict_get_bool(
                 dict,
                 c"exclusive".as_ptr().cast(),
@@ -110,35 +119,35 @@ pub(crate) unsafe fn reovim_region_positions(
             region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, None);
             return 0;
         }
-        for position in [first, last] {
-            if (*position).line < 1 || (*position).line > *buffer.add(OFFSETS[1]).cast::<i32>() {
-                region_builtins_funcs_retired::reovim_region_diagnostic(1, (*position).line, None);
+        for position in [&mut *first, &mut *last] {
+            if position.line < 1 || position.line > *buffer.add(OFFSETS[1]).cast::<i32>() {
+                region_builtins_funcs_retired::reovim_region_diagnostic(1, position.line, None);
                 return 0;
             }
-            if (*position).col == i32::MAX {
-                (*position).col =
-                    funcs_retired::native::ml_get_buf_len(buffer.cast(), (*position).line)
-                        .wrapping_add(1);
-            } else if (*position).col < 1
-                || (*position).col
-                    > funcs_retired::native::ml_get_buf_len(buffer.cast(), (*position).line)
+            if position.col == i32::MAX {
+                position.col = funcs_retired::native::ml_get_buf_len(buffer.cast(), position.line)
+                    .wrapping_add(1);
+            } else if position.col < 1
+                || position.col
+                    > funcs_retired::native::ml_get_buf_len(buffer.cast(), position.line)
                         .wrapping_add(1)
             {
-                region_builtins_funcs_retired::reovim_region_diagnostic(2, (*position).col, None);
+                region_builtins_funcs_retired::reovim_region_diagnostic(2, position.col, None);
                 return 0;
             }
         }
         *BUFFER = buffer;
         *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>() = *BUFFER;
         *VIRTUAL_MODE = i32::from(funcs_retired::native::virtual_active((*WINDOW).cast()));
-        (*first).col = (*first).col.wrapping_sub(1);
-        (*last).col = (*last).col.wrapping_sub(1);
+        first.col = first.col.wrapping_sub(1);
+        last.col = last.col.wrapping_sub(1);
         if !less(*first, *last) {
-            ptr::swap(first, last);
+            core::mem::swap(first, last);
         }
         if *kind == 0 {
             if exclusive && !equal(*first, *last) {
-                *inclusive = !funcs_retired::native::unadjust_for_sel_inner(last.cast());
+                *inclusive =
+                    !funcs_retired::native::unadjust_for_sel_inner(ptr::from_mut(last).cast());
             }
             if *inclusive && *VIRTUAL_MODE == 0 && *funcs_retired::native::ml_get_pos(last) == 0 {
                 *inclusive = false;
@@ -148,27 +157,27 @@ pub(crate) unsafe fn reovim_region_positions(
             let saved = funcs_retired::native::reset_lbr();
             funcs_retired::native::getvvcol(
                 *WINDOW.cast(),
-                first,
+                ptr::from_mut(first).cast(),
                 &mut start1,
                 ptr::null_mut(),
                 &mut end1,
             );
             funcs_retired::native::getvvcol(
                 *WINDOW.cast(),
-                last,
+                ptr::from_mut(last).cast(),
                 &mut start2,
                 ptr::null_mut(),
                 &mut end2,
             );
             funcs_retired::native::restore_lbr(saved);
-            (*operator).motion = 2;
-            (*operator).inclusive = true;
-            (*operator).operation = 0;
-            (*operator).start = *first;
-            (*operator).end = *last;
-            (*operator).start_column = start1.min(start2);
-            (*operator).end_column = if width > 0 {
-                (*operator).start_column.wrapping_add(width).wrapping_sub(1)
+            operator.motion = 2;
+            operator.inclusive = true;
+            operator.operation = 0;
+            operator.start = *first;
+            operator.end = *last;
+            operator.start_column = start1.min(start2);
+            operator.end_column = if width > 0 {
+                operator.start_column.wrapping_add(width).wrapping_sub(1)
             } else if exclusive && end1 < start2 && start2 > 0 && end2 > end1 {
                 start2 - 1
             } else {
@@ -180,13 +189,13 @@ pub(crate) unsafe fn reovim_region_positions(
             crate::value::mbyte::retired::utf_composinglike,
         );
         if length > 1 {
-            (*last).col = (*last).col.wrapping_add(length - 1);
+            last.col = last.col.wrapping_add(length - 1);
         }
         1
     }
 }
-pub(crate) unsafe fn reovim_region_strings(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = *VIRTUAL_MODE;
@@ -234,7 +243,7 @@ pub(crate) unsafe fn reovim_region_strings(args: *mut Value, result: *mut Value)
                 crate::value::builtin::reovim_builtin_block_string((&raw const block).cast()).data
             };
             debug_assert!(!data.is_null());
-            crate::value::reovim_tv_list_append_allocated_string((*result).data.list, data);
+            crate::value::reovim_tv_list_append_allocated_string(result.data.list, data);
             line = line.wrapping_add(1);
         }
         *BUFFER = saved;
@@ -278,8 +287,8 @@ const fn empty_block_def() -> BlockDefinition {
     }
 }
 
-pub(crate) unsafe fn reovim_region_ranges(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = *VIRTUAL_MODE;
@@ -300,12 +309,11 @@ pub(crate) unsafe fn reovim_region_ranges(args: *mut Value, result: *mut Value) 
         {
             return;
         }
-        let allow_eol = (*args.add(2)).kind == DICT
-            && crate::value::reovim_tv_dict_get_bool(
-                (*args.add(2)).data.dict,
-                c"eol".as_ptr().cast(),
-                0,
-            ) != 0;
+        let allow_eol = args.get(2).is_some_and(|arg2| {
+            arg2.kind == DICT
+                && crate::value::reovim_tv_dict_get_bool(arg2.data.dict, c"eol".as_ptr().cast(), 0)
+                    != 0
+        });
         let mut line_number = first.line;
         while line_number <= last.line {
             let mut left = zero();
@@ -393,7 +401,7 @@ pub(crate) unsafe fn reovim_region_ranges(args: *mut Value, result: *mut Value) 
             }
             left.line = line_number;
             right.line = line_number;
-            crate::value::builtin::reovim_builtin_region_range(&mut *result, left, right);
+            crate::value::builtin::reovim_builtin_region_range(result, left, right);
             line_number = line_number.wrapping_add(1);
         }
         *BUFFER = saved;

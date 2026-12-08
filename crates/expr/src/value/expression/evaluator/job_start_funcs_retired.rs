@@ -63,4 +63,4 @@ pub(super) fn reovim_job_diagnostic(kind: i32, text: Option<&core::ffi::CStr>, n
     }
 }
 
-funcs_retired::builtin_wrappers!(@nohost; f_jobstart => super::reovim_job_start);
+funcs_retired::builtin_wrappers!(@typed; f_jobstart => super::reovim_job_start);

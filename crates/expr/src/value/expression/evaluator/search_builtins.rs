@@ -325,18 +325,24 @@ fn fast_search_pair_ascii(
     }
 }
 fn reovim_search_common(
-    args: &mut [Value; 5],
+    args: &mut [Value],
     matched: Option<&mut Position>,
     output_flags: &mut i32,
 ) -> i32 {
+    let unknown = Value {
+        kind: UNKNOWN,
+        lock: 0,
+        data: Payload { number: 0 },
+    };
     // SAFETY: `args`, `matched`, and `output_flags` are valid references on the main editor thread.
     unsafe {
         let saved_wrap = *WRAPSCAN != 0;
         let mut returned = 0;
         'search: {
             let pattern = funcs_retired::native::tv_get_string(&args[0]);
+            let arg1 = args.get(1).unwrap_or(&unknown);
             let direction =
-                remaining_builtins::reovim_remaining_search_flags(&args[1], Some(output_flags));
+                remaining_builtins::reovim_remaining_search_flags(arg1, Some(output_flags));
             if direction == 0 {
                 break 'search;
             }
@@ -345,23 +351,25 @@ fn reovim_search_common(
             let mut stop = 0;
             let mut limit = 0;
             let mut use_skip = false;
-            if args[1].kind != UNKNOWN && args[2].kind != UNKNOWN {
-                stop = crate::value::reovim_tv_get_number_chk(&args[2], ptr::null_mut()) as i32;
+            if let Some(arg2) = args.get(2) {
+                stop = crate::value::reovim_tv_get_number_chk(arg2, ptr::null_mut()) as i32;
                 if stop < 0 {
                     break 'search;
                 }
-                if args[3].kind != UNKNOWN {
-                    limit = crate::value::reovim_tv_get_number_chk(&args[3], ptr::null_mut());
+                if let Some(arg3) = args.get(3) {
+                    limit = crate::value::reovim_tv_get_number_chk(arg3, ptr::null_mut());
                     if limit < 0 {
                         break 'search;
                     }
-                    use_skip = reovim_eval_expr_valid_arg(&args[4]);
+                    use_skip = args
+                        .get(4)
+                        .is_some_and(|arg4| reovim_eval_expr_valid_arg(arg4));
                 }
             }
             let mut time =
                 crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
             if invalid_search_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[1]).cast()));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(arg1).cast()));
                 break 'search;
             }
             let saved_cursor = *cursor();
@@ -616,7 +624,12 @@ pub(crate) fn reovim_search_pair(
         returned
     }
 }
-fn reovim_search_pair_common(args: &mut [Value; 7], matched: Option<&mut Position>) -> i32 {
+fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>) -> i32 {
+    let unknown = Value {
+        kind: UNKNOWN,
+        lock: 0,
+        data: Payload { number: 0 },
+    };
     // SAFETY: `args` and optional `matched` are valid references on the main editor thread.
     unsafe {
         let saved = *WRAPSCAN != 0;
@@ -632,13 +645,14 @@ fn reovim_search_pair_common(args: &mut [Value; 7], matched: Option<&mut Positio
                 break 'pair;
             }
             let mut flags = 0;
+            let arg3 = args.get(3).unwrap_or(&unknown);
             let direction =
-                remaining_builtins::reovim_remaining_search_flags(&args[3], Some(&mut flags));
+                remaining_builtins::reovim_remaining_search_flags(arg3, Some(&mut flags));
             if direction == 0 {
                 break 'pair;
             }
             if invalid_pair_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[3]).cast()));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(arg3).cast()));
                 break 'pair;
             }
             if flags & REPEAT != 0 {
@@ -647,18 +661,18 @@ fn reovim_search_pair_common(args: &mut [Value; 7], matched: Option<&mut Positio
             let mut stop = 0;
             let mut limit = 0;
             let mut skip: Option<&Value> = None;
-            if args[3].kind != UNKNOWN && args[4].kind != UNKNOWN {
-                skip = Some(&args[4]);
-                if args[5].kind != UNKNOWN {
-                    stop = crate::value::reovim_tv_get_number_chk(&args[5], ptr::null_mut()) as i32;
+            if let Some(arg4) = args.get(4) {
+                skip = Some(arg4);
+                if let Some(arg5) = args.get(5) {
+                    stop = crate::value::reovim_tv_get_number_chk(arg5, ptr::null_mut()) as i32;
                     if stop < 0 {
-                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[5]).cast()));
+                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(arg5).cast()));
                         break 'pair;
                     }
-                    if args[6].kind != UNKNOWN {
-                        limit = crate::value::reovim_tv_get_number_chk(&args[6], ptr::null_mut());
+                    if let Some(arg6) = args.get(6) {
+                        limit = crate::value::reovim_tv_get_number_chk(arg6, ptr::null_mut());
                         if limit < 0 {
-                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[6]).cast()));
+                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(arg6).cast()));
                             break 'pair;
                         }
                     }
@@ -680,65 +694,43 @@ fn reovim_search_pair_common(args: &mut [Value; 7], matched: Option<&mut Positio
         returned
     }
 }
-/// # Safety
-/// Builtin arguments and return value follow the Native search contract.
-pub unsafe extern "C" fn reovim_f_search(args: *mut Value, result: *mut Value) {
-    // SAFETY: Builtin caller supplies valid 5-slot `args` array and writable `result` Value.
-    unsafe {
-        let mut flags = 0;
-        (*result).data.number = i64::from(reovim_search_common(
-            &mut *args.cast::<[Value; 5]>(),
-            None,
-            &mut flags,
-        ));
-    }
+
+pub(crate) fn reovim_f_search(args: &mut [Value], result: &mut Value) {
+    let mut flags = 0;
+    result.data.number = i64::from(reovim_search_common(args, None, &mut flags));
 }
-/// # Safety
-/// Builtin arguments and return list follow the Native searchpos contract.
-pub(crate) unsafe fn reovim_f_searchpos(args: *mut Value, result: *mut Value) {
-    // SAFETY: Builtin caller supplies valid 5-slot `args` array and writable `result` Value.
+
+pub(crate) fn reovim_f_searchpos(args: &mut [Value], result: &mut Value) {
+    let mut matched = zero();
+    let mut flags = 0;
+    let n = reovim_search_common(args, Some(&mut matched), &mut flags);
+    // SAFETY: `result` is a valid writable `Value` on the editor main thread.
     unsafe {
-        let mut matched = zero();
-        let mut flags = 0;
-        let n = reovim_search_common(
-            &mut *args.cast::<[Value; 5]>(),
-            Some(&mut matched),
-            &mut flags,
-        );
         crate::value::reovim_tv_list_alloc_ret(result, 2 + isize::from(flags & SUBPAT != 0));
         let line = if n > 0 { matched.line } else { 0 };
         let col = if n > 0 { matched.column } else { 0 };
-        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(line));
-        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(col));
+        crate::value::reovim_tv_list_append_number(result.data.list, i64::from(line));
+        crate::value::reovim_tv_list_append_number(result.data.list, i64::from(col));
         if flags & SUBPAT != 0 {
-            crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(n));
+            crate::value::reovim_tv_list_append_number(result.data.list, i64::from(n));
         }
     }
 }
-/// # Safety
-/// Builtin arguments follow the Native searchpair contract.
-pub(crate) unsafe fn reovim_f_searchpair(args: *mut Value, result: *mut Value) {
-    // SAFETY: Builtin caller supplies valid 7-slot `args` array and writable `result` Value.
-    unsafe {
-        (*result).data.number = i64::from(reovim_search_pair_common(
-            &mut *args.cast::<[Value; 7]>(),
-            None,
-        ));
-    }
+
+pub(crate) fn reovim_f_searchpair(args: &mut [Value], result: &mut Value) {
+    result.data.number = i64::from(reovim_search_pair_common(args, None));
 }
-/// # Safety
-/// Return list is allocated before the paired search, preserving callback-visible order.
-pub(crate) unsafe fn reovim_f_searchpairpos(args: *mut Value, result: *mut Value) {
-    // SAFETY: Builtin caller supplies valid 7-slot `args` array and writable `result` Value.
+
+pub(crate) fn reovim_f_searchpairpos(args: &mut [Value], result: &mut Value) {
+    let mut matched = zero();
+    // SAFETY: `result` is a valid writable `Value` on the editor main thread.
     unsafe {
-        let mut matched = zero();
         crate::value::reovim_tv_list_alloc_ret(result, 2);
-        let success =
-            reovim_search_pair_common(&mut *args.cast::<[Value; 7]>(), Some(&mut matched)) > 0;
+        let success = reovim_search_pair_common(args, Some(&mut matched)) > 0;
         let line = if success { matched.line } else { 0 };
         let col = if success { matched.column } else { 0 };
-        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(line));
-        crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(col));
+        crate::value::reovim_tv_list_append_number(result.data.list, i64::from(line));
+        crate::value::reovim_tv_list_append_number(result.data.list, i64::from(col));
     }
 }
 
