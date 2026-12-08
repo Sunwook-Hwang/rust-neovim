@@ -48,21 +48,21 @@ fn strip_crnl_in_place(buf: &mut [u8]) -> usize {
     write
 }
 
-pub(crate) unsafe fn reovim_system_save_string(
-    tv: *mut Value,
-    length: *mut isize,
+pub(crate) fn reovim_system_save_string(
+    tv: &Value,
+    length: &mut isize,
     endnl: bool,
     crlf: bool,
 ) -> *mut u8 {
-    // SAFETY: Caller supplies valid `tv` and writable `length` on the editor main thread.
+    *length = 0;
+    if tv.kind == UNKNOWN {
+        return ptr::null_mut();
+    }
+    // SAFETY: `tv` is a live `Value` reference on the editor main thread.
     unsafe {
-        *length = 0;
-        if (*tv).kind == UNKNOWN {
-            return ptr::null_mut();
-        }
         let mut buf = [0u8; 65];
-        if !matches!((*tv).kind, LIST | NUMBER) {
-            let Some(text) = TypvalRef::from_ref(&*tv).to_cstr_ptr(&mut buf) else {
+        if !matches!(tv.kind, LIST | NUMBER) {
+            let Some(text) = TypvalRef::from_ref(tv).to_cstr_ptr(&mut buf) else {
                 *length = -1;
                 return ptr::null_mut();
             };
@@ -70,10 +70,10 @@ pub(crate) unsafe fn reovim_system_save_string(
             *length = len as isize;
             return xmemdupz(text.cast(), len);
         }
-        if (*tv).kind == NUMBER {
-            let b = hosts::buflist_findnr((*tv).data.number as i32);
+        if tv.kind == NUMBER {
+            let b = hosts::buflist_findnr(tv.data.number as i32);
             if b.is_null() {
-                hosts::reovim_system_missing_buffer((*tv).data.number);
+                hosts::reovim_system_missing_buffer(tv.data.number);
                 *length = -1;
                 return ptr::null_mut();
             }
@@ -93,7 +93,7 @@ pub(crate) unsafe fn reovim_system_save_string(
             *length = out.len() as isize;
             return xmemdupz(out.as_ptr().cast(), out.len());
         }
-        let Some(lref) = ListRef::from_ptr((*tv).data.list) else {
+        let Some(lref) = ListRef::from_ptr(tv.data.list) else {
             return ptr::null_mut();
         };
         if lref.is_empty() {
@@ -111,26 +111,26 @@ pub(crate) unsafe fn reovim_system_save_string(
     }
 }
 
-pub(crate) unsafe fn reovim_system_argv(
-    tv: *mut Value,
-    command: *mut *const u8,
-    executable: *mut bool,
+pub(crate) fn reovim_system_argv(
+    tv: &Value,
+    command: Option<&mut *const u8>,
+    executable: Option<&mut bool>,
 ) -> *mut *mut u8 {
-    // SAFETY: Caller supplies valid `tv` and optional output pointers on the editor main thread.
+    // SAFETY: `tv` is a live `Value` reference on the editor main thread.
     unsafe {
         let mut buf = [0u8; 65];
-        if (*tv).kind == STRING {
-            let text = TypvalRef::from_ref(&*tv).to_cstr_or_empty(&mut buf);
-            if !command.is_null() {
-                *command = text;
+        if tv.kind == STRING {
+            let text = TypvalRef::from_ref(tv).to_cstr_or_empty(&mut buf);
+            if let Some(cmd_out) = command {
+                *cmd_out = text;
             }
             return hosts::shell_build_argv(text, ptr::null());
         }
-        if (*tv).kind != LIST {
+        if tv.kind != LIST {
             hosts::reovim_system_diagnostic(0, c"expected String or List".as_ptr().cast());
             return ptr::null_mut();
         }
-        let list = (*tv).data.list;
+        let list = tv.data.list;
         let count = ListRef::from_ptr(list).map_or(0, |l| l.len());
         if count == 0 {
             hosts::reovim_system_diagnostic(1, ptr::null());
@@ -142,14 +142,14 @@ pub(crate) unsafe fn reovim_system_argv(
             return ptr::null_mut();
         };
         if !crate::filesystem::executable::reovim_os_can_exe(first_ptr, &mut resolved, true) {
-            if !executable.is_null() {
+            if let Some(exe_out) = executable {
                 hosts::reovim_system_diagnostic(2, first_ptr);
-                *executable = false;
+                *exe_out = false;
             }
             return ptr::null_mut();
         }
-        if !command.is_null() {
-            *command = resolved;
+        if let Some(cmd_out) = command {
+            *cmd_out = resolved;
         }
         let argv = crate::allocation::xcalloc(count as usize + 1, core::mem::size_of::<*mut u8>())
             .cast::<*mut u8>();
@@ -177,13 +177,13 @@ pub(crate) unsafe fn reovim_system_output(args: *mut Value, ret: *mut Value, ret
             return;
         }
         let mut len = 0;
-        let input = reovim_system_save_string(args.add(1), &mut len, false, false);
+        let input = reovim_system_save_string(&*args.add(1), &mut len, false, false);
         if len < 0 {
             assert!(input.is_null());
             return;
         }
         let mut executable = true;
-        let argv = reovim_system_argv(args, ptr::null_mut(), &mut executable);
+        let argv = reovim_system_argv(&*args, None, Some(&mut executable));
         if argv.is_null() {
             if !executable {
                 hosts::reovim_system_shell_error(-1);
@@ -240,40 +240,40 @@ pub(crate) unsafe fn reovim_system_output(args: *mut Value, ret: *mut Value, ret
     }
 }
 
-pub(crate) unsafe fn reovim_system_job_callbacks(
-    options: *mut Dict,
-    stdout: *mut CallbackReader,
-    stderr: *mut CallbackReader,
-    exit: *mut Callback,
+pub(crate) fn reovim_system_job_callbacks(
+    options: &mut Dict,
+    stdout: &mut CallbackReader,
+    stderr: &mut CallbackReader,
+    exit: &mut Callback,
 ) -> bool {
-    // SAFETY: Caller supplies valid `options`, `stdout`, `stderr`, and `exit` pointers.
+    // SAFETY: `options`, `stdout`, `stderr`, and `exit` are valid references on the editor main thread.
     unsafe {
         if crate::value::reovim_tv_dict_get_callback(
             options,
             c"on_stdout".as_ptr().cast(),
             9,
-            ptr::addr_of_mut!((*stdout).callback),
+            &raw mut stdout.callback,
         ) && crate::value::reovim_tv_dict_get_callback(
             options,
             c"on_stderr".as_ptr().cast(),
             9,
-            ptr::addr_of_mut!((*stderr).callback),
+            &raw mut stderr.callback,
         ) && crate::value::reovim_tv_dict_get_callback(
             options,
             c"on_exit".as_ptr().cast(),
             7,
             exit,
         ) {
-            let dref = DictRef::from_ref(&*options);
-            (*stdout).buffered = dref.get_number_def(c"stdout_buffered", 0) != 0;
-            (*stderr).buffered = dref.get_number_def(c"stderr_buffered", 0) != 0;
-            if (*stdout).buffered && (*stdout).callback.kind == 0 {
-                (*stdout).dict = options;
+            let dref = DictRef::from_ref(options);
+            stdout.buffered = dref.get_number_def(c"stdout_buffered", 0) != 0;
+            stderr.buffered = dref.get_number_def(c"stderr_buffered", 0) != 0;
+            if stdout.buffered && stdout.callback.kind == 0 {
+                stdout.dict = options;
             }
-            if (*stderr).buffered && (*stderr).callback.kind == 0 {
-                (*stderr).dict = options;
+            if stderr.buffered && stderr.callback.kind == 0 {
+                stderr.dict = options;
             }
-            (*options).refs += 1;
+            options.refs += 1;
             true
         } else {
             hosts::reovim_channel_reader_free_native(stdout);

@@ -7,10 +7,10 @@ pub(crate) use reovim_state::*;
 /// L4 evaluator host-table accessors on top of the lower-layer ones in `reovim-state`.
 pub mod host_tables {
     pub use reovim_state::host_tables::*;
-    pub unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
+    pub fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
         crate::value::expression::evaluator::eval_host::gc()
     }
-    pub unsafe fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost {
+    pub fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost {
         &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host
     }
 }

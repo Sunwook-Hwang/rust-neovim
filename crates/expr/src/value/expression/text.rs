@@ -996,6 +996,7 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
             (*ret).data.number = utf16_index_bytes::<true>(bytes, idx, charidx);
             return;
         }
+        let total_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
         let mut p = s;
         let mut len = 0i32;
         let mut previous = 0;
@@ -1018,7 +1019,7 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
             let (n, c) = if countcc {
                 crate::render::decode_bounded(p, usize::MAX).unwrap()
             } else {
-                e.translation_step(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
+                e.translation_step(&total_bytes[p.offset_from(s) as usize..])
             };
             if c > 0xffff {
                 len += 1;
@@ -1563,10 +1564,11 @@ text!(trans_characters, (e, buffer: *mut u8, size: i32) -> (), {
 });
 text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
     unsafe {
+        let total_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
         let mut p = source;
         let mut len = 0;
         while *p != 0 {
-            let (n, first) = e.translation_step(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
+            let (n, first) = e.translation_step(&total_bytes[p.offset_from(source) as usize..]);
             if n > 1 {
                 if retired::entry_vim_isprintc(first) {
                     len += n;
@@ -1594,11 +1596,12 @@ text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
 });
 text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize, {
     unsafe {
+        let total_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
         let mut p = source;
         let mut used = 0;
         let end = capacity - 1;
         while (limit < 0 || p.offset_from(source) < limit) && *p != 0 && used < end {
-            let (n, first) = e.translation_step(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
+            let (n, first) = e.translation_step(&total_bytes[p.offset_from(source) as usize..]);
             if n > 1 {
                 if used + n > end {
                     break;

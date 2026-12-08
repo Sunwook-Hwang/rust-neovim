@@ -26,14 +26,25 @@ pub(crate) fn eval_clear() {
     }
 }
 
-pub(crate) unsafe fn eval_to_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
-    // SAFETY: Caller supplies a valid NUL-terminated expression string on the main thread.
-    unsafe { reovim_eval_to_string_eap(source, join, ptr::null_mut(), simple) }
+pub(crate) fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
+    // SAFETY: `source` is a valid NUL-terminated expression C string on the main thread.
+    unsafe {
+        reovim_eval_to_string_eap(
+            source.as_ptr().cast_mut().cast(),
+            join,
+            ptr::null_mut(),
+            simple,
+        )
+    }
 }
 
-pub(crate) unsafe fn eval_expr(source: *mut u8, command: *mut c_void) -> *mut Value {
-    // SAFETY: Caller supplies a valid expression string and optional `exarg_T*`.
-    unsafe { parser::reovim_eval_expr_ext(source, command, false) }
+pub(crate) fn eval_expr(
+    source: &core::ffi::CStr,
+    command: Option<&mut crate::value::abi_types::ExCommand>,
+) -> *mut Value {
+    let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
+    // SAFETY: `source` is a valid expression C string and `cmd_ptr` is null or a live `ExCommand`.
+    unsafe { parser::reovim_eval_expr_ext(source.as_ptr().cast_mut().cast(), cmd_ptr, false) }
 }
 
 pub(crate) unsafe fn set_argv_var(argv: *mut *mut u8, count: i32) {
@@ -103,8 +114,11 @@ pub fn format_source_name_line_bytes(source: Option<&[u8]>, line: i32, out: &mut
     offset
 }
 
-pub(crate) unsafe fn eval_fmt_source_name_line(buffer: *mut u8, capacity: usize) {
-    // SAFETY: `exestack` is non-empty during execution and `buffer` is writable for `capacity` bytes.
+pub(crate) fn eval_fmt_source_name_line(out: &mut [u8]) {
+    if out.is_empty() {
+        return;
+    }
+    // SAFETY: `exestack` is non-empty during execution on the main thread.
     unsafe {
         let stack = super::retired::hosts::exestack
             .get()
@@ -115,10 +129,6 @@ pub(crate) unsafe fn eval_fmt_source_name_line(buffer: *mut u8, capacity: usize)
             .cast::<provider::StackEntry>()
             .add(((*stack).len - 1) as usize);
         let source = (*entry).name;
-        if capacity == 0 {
-            return;
-        }
-        let out = core::slice::from_raw_parts_mut(buffer, capacity);
         let text = if source.is_null() {
             None
         } else {

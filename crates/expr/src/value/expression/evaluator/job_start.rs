@@ -89,7 +89,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
         }
         let mut command = ptr::null();
         let mut executable = true;
-        let argv = system::reovim_system_argv(args, &mut command, &mut executable);
+        let argv = system::reovim_system_argv(&*args, Some(&mut command), Some(&mut executable));
         if argv.is_null() {
             (*result).data.number = if executable { 0 } else { -1 };
             return;
@@ -172,7 +172,12 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            if !system::reovim_system_job_callbacks(options, &mut stdout, &mut stderr, &mut exit) {
+            if !system::reovim_system_job_callbacks(
+                &mut *options,
+                &mut stdout,
+                &mut stderr,
+                &mut exit,
+            ) {
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }

@@ -180,7 +180,7 @@ pub(crate) unsafe fn reovim_f_chansend(args: *mut Value, ret: *mut Value) {
                 ptr::null_mut()
             }
         } else {
-            system::reovim_system_save_string(args.add(1), &mut len, false, crlf)
+            system::reovim_system_save_string(&*args.add(1), &mut len, false, crlf)
         };
         if input.is_null() {
             return;
