@@ -468,39 +468,38 @@ pub unsafe fn reovim_ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
     // SAFETY: Caller guarantees `pat` is a valid NUL-terminated C string.
     ignorecase_opt(unsafe { core::ffi::CStr::from_ptr(pat.cast()) }, ic_in, scs)
 }
-unsafe fn check_prevcol(line: *mut u8, col: i32, ch: i32, prev: *mut i32) -> bool {
-    // SAFETY: `line` is NUL-terminated, `col` is within `line`, and `prev` is null or writable.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        let (prev_col, matched) = prev_col_matches(bytes, col, ch, |idx| {
-            crate::value::mbyte::reovim_utf_head_off(line, line.add(idx))
-        });
-        if !prev.is_null() {
-            *prev = prev_col;
-        }
-        matched
+fn check_prevcol(line: &core::ffi::CStr, col: i32, ch: i32, prev: Option<&mut i32>) -> bool {
+    let line_ptr = line.as_ptr().cast::<u8>();
+    let bytes = line.to_bytes();
+    // SAFETY: `line_ptr` is a valid NUL-terminated CStr and `idx` is within `bytes`.
+    let (prev_col, matched) = unsafe {
+        prev_col_matches(bytes, col, ch, |idx| {
+            crate::value::mbyte::reovim_utf_head_off(line_ptr, line_ptr.add(idx))
+        })
+    };
+    if let Some(prev_out) = prev {
+        *prev_out = prev_col;
     }
+    matched
 }
-export!(reovim_check_prevcol,check_prevcol,(line:*mut u8,col:i32,ch:i32,prev:*mut i32) -> bool);
-unsafe fn find_rawstring_end(
-    line: *mut u8,
-    start: *mut crate::value::mbyte::Position,
-    end: *mut crate::value::mbyte::Position,
+fn find_rawstring_end(
+    line: &core::ffi::CStr,
+    start: &crate::value::mbyte::Position,
+    end: &crate::value::mbyte::Position,
 ) -> bool {
-    // SAFETY: `line` is NUL-terminated and `start`/`end` are valid `Position` pointers.
+    let delim = rawstring_delim(line.to_bytes(), start.col.max(0) as usize).to_vec();
+    // SAFETY: Called on the main thread with a live current buffer and valid line range `start..=end`.
     unsafe {
-        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        let delim = rawstring_delim(line_bytes, (*start).col.max(0) as usize).to_vec();
-        for n in (*start).line..=(*end).line {
+        for n in start.line..=end.line {
             let s = crate::storage::memline::native::ml_get_buf(*retired::current_buf(), n);
             let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-            let start_col = if n == (*start).line {
-                (*start).col.max(0) as usize + 1
+            let start_col = if n == start.line {
+                start.col.max(0) as usize + 1
             } else {
                 0
             };
-            let end_col = if n == (*end).line {
-                Some((*end).col.max(0) as usize)
+            let end_col = if n == end.line {
+                Some(end.col.max(0) as usize)
             } else {
                 None
             };
@@ -511,7 +510,6 @@ unsafe fn find_rawstring_end(
         false
     }
 }
-export!(reovim_find_rawstring_end,find_rawstring_end,(line:*mut u8,start:*mut crate::value::mbyte::Position,end:*mut crate::value::mbyte::Position) -> bool);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct MpsMatch {
     init: i32,
@@ -575,8 +573,8 @@ fn find_mps_in_slice(
     None
 }
 
-unsafe fn find_mps_values(init: *mut i32, find: *mut i32, backwards: *mut bool, switchit: bool) {
-    // SAFETY: Caller passes valid writable out-pointers on the main thread, and `pairs()` is NUL-terminated.
+fn find_mps_values(init: &mut i32, find: &mut i32, backwards: &mut bool, switchit: bool) {
+    // SAFETY: Called on the main thread where `pairs()` returns a valid NUL-terminated `'matchpairs'` string.
     unsafe {
         let pairs_bytes = core::ffi::CStr::from_ptr(pairs().cast()).to_bytes();
         if let Some(m) = find_mps_in_slice(
@@ -597,7 +595,6 @@ unsafe fn find_mps_values(init: *mut i32, find: *mut i32, backwards: *mut bool, 
         }
     }
 }
-export!(reovim_find_mps_values,find_mps_values,(init:*mut i32,find:*mut i32,backwards:*mut bool,switchit:bool) -> ());
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn search_regcomp(
@@ -905,23 +902,25 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
     }
 }
 export!(reovim_searchc,searchc,(cap:*mut c_void,until:bool) -> i32);
-unsafe fn is_zero_width(
-    mut pattern: *mut u8,
-    mut len: usize,
+fn is_zero_width(
+    pattern_opt: Option<&[u8]>,
     move_to: bool,
-    cur: *mut crate::value::mbyte::Position,
+    cur: &crate::value::mbyte::Position,
     direction: i32,
 ) -> i32 {
-    // SAFETY: Caller passes readable `pattern[..len]` and a valid `Position` on the main thread.
+    // SAFETY: Called on the main thread with valid buffer, window, and optional pattern slice.
     unsafe {
         let mut result = -1;
         let errors = reovim_base::editor_globals::called_emsg();
-        if pattern.is_null() {
-            let p = retired::patterns()
-                .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
-            pattern = (*p).pattern;
-            len = (*p).len;
-        }
+        let (pattern, len) = match pattern_opt {
+            Some(pat) => (pat.as_ptr().cast_mut(), pat.len()),
+            None => {
+                let p = retired::patterns().add(
+                    retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize,
+                );
+                ((*p).pattern, (*p).len)
+            }
+        };
         let mut matched = empty_multi_match();
         if search_regcomp(pattern, len, ptr::null_mut(), 0, 0, 0x400, &mut matched) == 0 {
             return -1;
@@ -986,7 +985,6 @@ unsafe fn is_zero_width(
         result
     }
 }
-export!(reovim_is_zero_width,is_zero_width,(pattern:*mut u8,len:usize,move_to:bool,cur:*mut crate::value::mbyte::Position,direction:i32) -> i32);
 fn showmatch(c: i32) {
     // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe {
@@ -1149,7 +1147,9 @@ fn current_search(count: i32, forward: bool) -> i32 {
         }
         let p = retired::patterns()
             .add(retired::last_index().load(core::sync::atomic::Ordering::Relaxed) as usize);
-        let zero = is_zero_width((*p).pattern, (*p).len, true, cursor(), 1);
+        let pat_opt =
+            (!(*p).pattern.is_null()).then(|| core::slice::from_raw_parts((*p).pattern, (*p).len));
+        let zero = is_zero_width(pat_opt, true, &*cursor(), 1);
         if zero == -1 {
             return 0;
         }
@@ -1407,7 +1407,9 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
             if !(*slot).pattern.is_null() && *(*slot).pattern != 0 {
                 let mut stat = SearchStat::default();
                 let pos_ptr = &mut pos as *mut Position;
-                update_search_stat(0, pos_ptr, pos_ptr, &mut stat, recompute, maxcount, timeout);
+                update_search_stat(
+                    0, &*pos_ptr, &*pos_ptr, &mut stat, recompute, maxcount, timeout,
+                );
                 for (key, number) in [
                     (c"current", stat.current),
                     (c"total", stat.count),
@@ -1612,23 +1614,23 @@ pub unsafe fn lookup_hl_match(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn update_search_stat(
+fn update_search_stat(
     dir: i32,
-    pos: *mut crate::value::mbyte::Position,
-    cursor: *mut crate::value::mbyte::Position,
-    stat: *mut SearchStat,
+    pos: &crate::value::mbyte::Position,
+    cursor: &crate::value::mbyte::Position,
+    stat: &mut SearchStat,
     recompute: bool,
     maxcount: i32,
     timeout: i32,
 ) {
     use crate::value::mbyte::Position;
     let order = |p: Position| (p.line, p.col, p.extra);
-    // SAFETY: Called on the main thread with valid buffer, window, pattern, and `stat` pointers.
+    // SAFETY: Called on the main thread with valid buffer, window, and search pattern state.
     unsafe {
         let saved_wrap = *retired::wrapscan();
         let p = *pos;
         let cache = retired::stat_cache();
-        ptr::write_bytes(stat, 0, 1);
+        *stat = SearchStat::default();
         if dir == 0 && !recompute && order((*cache).last) != (0, 0, 0) {
             *stat = (*cache).stat;
             return;
@@ -1836,7 +1838,6 @@ unsafe fn update_search_stat(
         *retired::wrapscan().cast_mut() = saved_wrap;
     }
 }
-export!(reovim_update_search_stat,update_search_stat,(dir:i32,pos:*mut crate::value::mbyte::Position,cursor:*mut crate::value::mbyte::Position,stat:*mut SearchStat,recompute:bool,maxcount:i32,timeout:i32)->());
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn show_pat_in_path(
@@ -1895,7 +1896,6 @@ unsafe fn show_pat_in_path(
         }
     }
 }
-export!(reovim_show_pat_in_path,show_pat_in_path,(text:*mut u8,kind:i32,shown:bool,action:i32,file:*mut c_void,line_number:*mut i32,count:i32)->());
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn searchit(
@@ -3257,7 +3257,8 @@ unsafe fn findmatchlimit(
                         } else if !ignore_backslash {
                             let mut col = pos.col;
                             let mut n = 0;
-                            while check_prevcol(text, col, 92, &mut col) {
+                            let text_cstr = core::ffi::CStr::from_ptr(text.cast());
+                            while check_prevcol(text_cstr, col, 92, Some(&mut col)) {
                                 n += 1;
                             }
                             escaped = n & 1;
@@ -3433,7 +3434,11 @@ unsafe fn findmatchlimit(
                                 } else {
                                     cursor()
                                 };
-                                if !find_rawstring_end(text, &mut pos, end) {
+                                if !find_rawstring_end(
+                                    core::ffi::CStr::from_ptr(text.cast()),
+                                    &pos,
+                                    &*end,
+                                ) {
                                     count += 1;
                                     match_pos = pos;
                                     match_pos.col -= 1;
@@ -3557,13 +3562,14 @@ unsafe fn findmatchlimit(
                         }
                     }
                 }
+                let text_cstr = core::ffi::CStr::from_ptr(text.cast());
                 if reovim_base::typed_refs::LiveBuffer::from_raw(*retired::current_buf())
                     .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0)
                     && (0..128).contains(&c)
                     && b"(){}[]".contains(&(c as u8))
                     && pos.col > 1
-                    && check_prevcol(text, pos.col, 92, ptr::null_mut())
-                    && check_prevcol(text, pos.col - 1, 35, ptr::null_mut())
+                    && check_prevcol(text_cstr, pos.col, 92, None)
+                    && check_prevcol(text_cstr, pos.col - 1, 35, None)
                 {
                     continue;
                 }
@@ -3571,7 +3577,7 @@ unsafe fn findmatchlimit(
                     let mut n = 0;
                     if !ignore_backslash {
                         let mut col = pos.col;
-                        while check_prevcol(text, col, 92, &mut col) {
+                        while check_prevcol(text_cstr, col, 92, Some(&mut col)) {
                             n += 1;
                         }
                     }
