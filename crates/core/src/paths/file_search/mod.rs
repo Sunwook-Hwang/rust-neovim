@@ -1,7 +1,5 @@
 //! File search contexts and the stacks and visited sets shared with Neovim.
 use super::identity::FileId;
-use crate::decoration::ApiString;
-use reovim_base::SyncCell;
 
 mod cd;
 pub use reovim_storage::paths::file_search::{
@@ -23,22 +21,8 @@ const PLATFORM_FLAGS: u32 = 1;
 #[cfg(windows)]
 const PLATFORM_FLAGS: u32 = 2 | 4;
 
-static FF_EXPAND_BUFFER: SyncCell<ApiString> = SyncCell::new(ApiString {
-    data: core::ptr::null_mut(),
-    size: 0,
-});
-
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe fn free_findfile() {
-    // SAFETY: Called once at editor shutdown on the main thread to release `FF_EXPAND_BUFFER`.
-    unsafe {
-        crate::allocation::xfree((*FF_EXPAND_BUFFER.get()).data.cast());
-        *FF_EXPAND_BUFFER.get() = ApiString {
-            data: core::ptr::null_mut(),
-            size: 0,
-        };
-    }
-}
+pub(crate) unsafe fn free_findfile() {}
 
 use crate::autocmd::apply_autocmds;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
@@ -187,7 +171,6 @@ unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
 
 static STATE_HOST: StateCfg = StateCfg {
     mbyte: core::ptr::null(),
-    scratch: FF_EXPAND_BUFFER.get(),
     maxpath: MAXPATHL,
     ignore_case: crate::startup::globals_retired::p_fic
         .get()

@@ -1,29 +1,13 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
 use super::{
-    ApiString, CBytes, Context, FullName_save, PATHSEPSTR, StackFrame, cstr_into_cbytes,
-    fs_full_name, isalpha, state::*, state_host,
+    CBytes, Context, FullName_save, PATHSEPSTR, StackFrame, cstr_into_cbytes, fs_full_name,
+    isalpha, state::*, state_host,
 };
 use crate::paths::{BACKSLASH, reovim_path_abs_name, reovim_path_tail, separator};
 use core::ptr;
-use reovim_base::allocation::reovim_xmalloc;
 use reovim_base::text::length;
 use reovim_base::text_unicode::{reovim_text_strchr, starts};
 
-unsafe fn reset_scratch(s: *mut ApiString, p: *const u8, size: usize) {
-    unsafe {
-        ptr::copy(p, (*s).data, size);
-        *(*s).data.add(size) = 0;
-        (*s).size = size;
-    }
-}
-pub unsafe fn append(s: *mut ApiString, p: *const u8, size: usize) {
-    unsafe {
-        let end = (*s).data.add((*s).size);
-        ptr::copy(p, end, size);
-        *end.add(size) = 0;
-        (*s).size += size;
-    }
-}
 pub fn needs_separator(bytes: &[u8], flags: u32) -> bool {
     bytes
         .last()
@@ -34,7 +18,6 @@ unsafe fn set_stops(ctx: &mut Context, mut walker: *mut u8, flags: u32) {
     // SAFETY: Caller supplies a valid NUL-terminated stopdir list.
     unsafe {
         let state = state_host();
-        let scratch = state.scratch;
         while *walker == b';' {
             walker = walker.add(1);
         }
@@ -50,7 +33,6 @@ unsafe fn set_stops(ctx: &mut Context, mut walker: *mut u8, flags: u32) {
                 && !reovim_path_abs_name(walker, flags)
                 && len + 1 < state.maxpath
             {
-                reset_scratch(scratch, walker, len);
                 // The native filename resolver receives the remaining stop list.
                 cstr_into_cbytes(FullName_save(walker, len != 0)).unwrap_or_default()
             } else {
@@ -188,13 +170,8 @@ unsafe fn prepare(
     // SAFETY: Caller supplies valid NUL-terminated path/stops/related pointers.
     unsafe {
         let state = state_host();
-        let scratch = state.scratch;
         let cap = state.maxpath;
-        let sep = PATHSEPSTR.as_ptr();
-        if (*scratch).data.is_null() {
-            (*scratch).size = 0;
-            (*scratch).data = reovim_xmalloc(cap).cast();
-        }
+        let sep = PATHSEPSTR[0];
         if *path == b'.'
             && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
             && (ctx.tag == 0
@@ -206,31 +183,31 @@ unsafe fn prepare(
             && !related.is_null()
         {
             let n = reovim_path_tail(related, flags, isalpha).offset_from(related) as usize;
+            let related_prefix = CBytes::from_bytes(core::slice::from_raw_parts(related, n));
             ctx.start = if !reovim_path_abs_name(related, flags) && n + 1 < cap {
-                reset_scratch(scratch, related, n);
-                cstr_into_cbytes(FullName_save((*scratch).data, false))
+                cstr_into_cbytes(FullName_save(related_prefix.as_ptr(), false))
             } else {
-                Some(CBytes::from_bytes(core::slice::from_raw_parts(related, n)))
+                Some(related_prefix)
             };
             path = path.add(1);
             if *path != 0 {
                 path = path.add(1);
             }
         } else if *path == 0 || !reovim_path_abs_name(path, flags) {
+            let mut dir_buf = vec![0u8; cap];
             if flags & BACKSLASH != 0 && *path != 0 && *path.add(1) == b':' {
                 let drive = [*path, b':', 0];
-                if fs_full_name(drive.as_ptr(), (*scratch).data, cap, true) == 0 {
+                if fs_full_name(drive.as_ptr(), dir_buf.as_mut_ptr(), cap, true) == 0 {
                     return false;
                 }
                 path = path.add(2);
-            } else if crate::upcalls::reovim_upcall_l2_path_os_dirname((*scratch).data, cap) == 0 {
+            } else if crate::upcalls::reovim_upcall_l2_path_os_dirname(dir_buf.as_mut_ptr(), cap)
+                == 0
+            {
                 return false;
             }
-            (*scratch).size = length((*scratch).data);
-            ctx.start = Some(CBytes::from_bytes(core::slice::from_raw_parts(
-                (*scratch).data,
-                (*scratch).size,
-            )));
+            let dir_len = length(dir_buf.as_ptr());
+            ctx.start = Some(CBytes::from_bytes(&dir_buf[..dir_len]));
         }
         if !stops.is_null() {
             set_stops(ctx, stops, flags);
@@ -249,22 +226,20 @@ unsafe fn prepare(
             crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
             return false;
         }
-        reset_scratch(scratch, start.as_ptr(), start.len());
+        let mut fixed_buf = Vec::with_capacity(start.len() + ctx.fixed.len() + 2);
+        fixed_buf.extend_from_slice(start.as_bytes());
         if needs_separator(start.as_bytes(), flags) {
-            append(scratch, sep, 1);
+            fixed_buf.push(sep);
         }
-        let mut candidate = Vec::with_capacity((*scratch).size + ctx.fixed.len() + 1);
-        candidate.extend_from_slice(core::slice::from_raw_parts(
-            (*scratch).data,
-            (*scratch).size,
-        ));
+        let mut candidate = Vec::with_capacity(fixed_buf.len() + ctx.fixed.len() + 1);
+        candidate.extend_from_slice(&fixed_buf);
         candidate.extend_from_slice(ctx.fixed.as_bytes());
         candidate.push(0);
         if crate::upcalls::reovim_upcall_l3_os_isdir(candidate.as_ptr()) {
             if !ctx.fixed.is_empty() {
-                append(scratch, ctx.fixed.as_ptr(), ctx.fixed.len());
+                fixed_buf.extend_from_slice(ctx.fixed.as_bytes());
                 if needs_separator(ctx.fixed.as_bytes(), flags) {
-                    append(scratch, sep, 1);
+                    fixed_buf.push(sep);
                 }
             }
         } else {
@@ -274,23 +249,22 @@ unsafe fn prepare(
                 n = tail.offset_from(ctx.fixed.as_ptr()) as usize - 1;
                 if n >= 2
                     && starts(ctx.fixed.as_ptr(), b"..")
-                    && (n == 2 || ctx.fixed.as_bytes()[2] == *sep)
+                    && (n == 2 || ctx.fixed.as_bytes()[2] == sep)
                 {
                     return false;
                 }
-                append(scratch, ctx.fixed.as_ptr(), n);
+                fixed_buf.extend_from_slice(&ctx.fixed.as_bytes()[..n]);
                 if needs_separator(ctx.fixed.as_bytes(), flags) {
-                    append(scratch, sep, 1);
+                    fixed_buf.push(sep);
                 }
             }
             if let Some(wild) = ctx.wild.as_mut() {
                 wild.prepend_bytes(&ctx.fixed.as_bytes()[n..]);
             }
         }
-        let fixed_slice = core::slice::from_raw_parts((*scratch).data, (*scratch).size);
         let wild_slice = ctx.wild.as_ref().map_or(&[][..], CBytes::as_bytes);
         ctx.stack
-            .push(StackFrame::new(fixed_slice, wild_slice, level, 0));
+            .push(StackFrame::new(&fixed_buf, wild_slice, level, 0));
         true
     }
 }

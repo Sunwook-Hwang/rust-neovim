@@ -273,16 +273,15 @@ unsafe fn check_names(
                             let new_len = (h.simplify)(file.as_mut_ptr());
                             file.set_len(new_len);
                         }
-                        let scratch = state.scratch;
+                        let mut dir_buf = vec![0u8; state.maxpath];
                         if crate::upcalls::reovim_upcall_l2_path_os_dirname(
-                            (*scratch).data,
+                            dir_buf.as_mut_ptr(),
                             state.maxpath,
                         ) != 0
                         {
-                            (*scratch).size = length((*scratch).data);
                             let short = reovim_path_shorten(
                                 file.as_mut_ptr(),
-                                (*scratch).data,
+                                dir_buf.as_mut_ptr(),
                                 flags,
                                 isalpha,
                                 state.compare_n,

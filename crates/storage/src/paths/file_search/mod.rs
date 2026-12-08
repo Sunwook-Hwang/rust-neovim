@@ -185,7 +185,6 @@ impl Context {
 #[repr(C)]
 pub struct StateCfg {
     pub mbyte: *const core::ffi::c_void,
-    pub scratch: *mut ApiString,
     pub maxpath: usize,
     pub ignore_case: *const i32,
     pub breaks: Break,
