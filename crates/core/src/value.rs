@@ -710,6 +710,12 @@ impl<'a> DictMut<'a> {
         self.0.add_number(key, n)
     }
 
+    /// Adds a string entry (`key -> value`) to the dictionary, copying `value` into an owned buffer.
+    #[inline]
+    pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> i32 {
+        self.0.add_allocated_string(key, duplicate_bytes(value))
+    }
+
     /// Adds a list entry (`key -> list`) to the dictionary.
     #[inline]
     pub fn add_list(&mut self, key: &[u8], list: ListMut<'_>) -> i32 {

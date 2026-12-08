@@ -237,23 +237,12 @@ fn get_buffer_info_windows_live(
     let mut d = DictMut::alloc()?;
     let b = live_buf.as_ptr();
     d.add_number(b"bufnr", i64::from(live_buf.number()));
-    let name: *const u8 = live_buf.read(buf::FULL_NAME).cast_const();
+    d.add_string(b"name", live_buf.read_cstr_bytes(buf::FULL_NAME));
     let is_curbuf = crate::value::window::host::curbuf_live() == Some(live_buf);
     let curwin_lnum =
         crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
-    // SAFETY: `live_buf` and `d` are live editor structs on the main thread.
+    // SAFETY: `live_buf` is a live editor buffer on the main thread.
     let (lnum, changed, is_command) = unsafe {
-        dict_add_str_len(
-            d.as_ptr(),
-            b"name".as_ptr(),
-            4,
-            if name.is_null() {
-                crate::value::host::empty()
-            } else {
-                name
-            },
-            -1,
-        );
         let lnum = if is_curbuf {
             curwin_lnum
         } else {
