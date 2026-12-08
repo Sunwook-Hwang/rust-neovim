@@ -1,6 +1,5 @@
 //! Mapping lookup, mode clearing and language maps operate on native tables.
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString};
-use crate::garray::GArray;
 use crate::script::{self, Object, ScriptEngine};
 use crate::value::{Payload, Value};
 use core::cell::RefCell;
@@ -1528,22 +1527,44 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
     1
 });
 
+fn order_and_dedup_mapping_candidates<T>(
+    candidates: &mut Vec<(i32, T)>,
+    fuzzy: bool,
+    bytes_of: impl Fn(&T) -> &[u8],
+    mut on_dup: impl FnMut(T),
+) {
+    if candidates.len() <= 1 {
+        return;
+    }
+    if fuzzy {
+        // Stable sort preserves insertion index for equal scores, matching `reovim_fuzzy_match_str_sort`.
+        candidates.sort_by_key(|a| core::cmp::Reverse(a.0));
+    } else {
+        candidates.sort_by(|a, b| bytes_of(&a.1).cmp(bytes_of(&b.1)));
+    }
+    let mut write = 1usize;
+    let total = candidates.len();
+    for read in 1..total {
+        if bytes_of(&candidates[write - 1].1) != bytes_of(&candidates[read].1) {
+            if write != read {
+                candidates.swap(write, read);
+            }
+            write += 1;
+        }
+    }
+    for (_, dup) in candidates.drain(write..) {
+        on_dup(dup);
+    }
+}
+
 export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Match,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{
-    use crate::completion::FuzzyString;
     let fuzzy=crate::completion::reovim_cmdline_fuzzy_complete(pattern);
     *count=0;*matches=ptr::null_mut();
-    let mut array=GArray {len:0,maxlen:0,itemsize:if fuzzy {core::mem::size_of::<FuzzyString>()} else {core::mem::size_of::<*mut u8>()} as i32,growsize:3,data:ptr::null_mut()};
+    let mut candidates: Vec<(i32, *mut u8)> = Vec::new();
     let score=|text:*mut u8| {
         if fuzzy {crate::options::host::fuzzy_string_match(text,pattern)}
         else if crate::regex::reovim_vim_regexec_string(expression,text,0,false) {0}
         else {i32::MIN}
-    };
-    let mut append=|text:*mut u8,score:i32| {
-        crate::garray::grow(&mut array,1);
-        if fuzzy {
-            array.data.cast::<FuzzyString>().add(array.len as usize).write(FuzzyString {index:array.len,text,score});
-        } else {*array.data.cast::<*mut u8>().add(array.len as usize)=text;}
-        array.len+=1;
     };
     let expand_ctx=MAP_EXPAND.with(|ctx|*ctx.borrow());
     for (index,text) in [c"<silent>",c"<unique>",c"<script>",c"<expr>",c"<buffer>",c"<nowait>",c"<special>"].iter().enumerate() {
@@ -1551,7 +1572,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
         let value=text.as_ptr().cast::<u8>().cast_mut();
         let value_score=score(value);
         if value_score!=i32::MIN {
-            append(crate::input::save_string(value,text.count_bytes()),value_score);
+            candidates.push((value_score, crate::input::save_string(value,text.count_bytes())));
         }
     }
     for index in 0..if expand_ctx.is_abbrev {1} else {256} {
@@ -1563,29 +1584,29 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
                 let text=reovim_translate_mapping((*entry).keys,*host::compatibility());
                 if !text.is_null() {
                     let value_score=score(text);
-                    if value_score!=i32::MIN {append(text,value_score);}
+                    if value_score!=i32::MIN {candidates.push((value_score, text));}
                     else {crate::input::free(text.cast());}
                 }
             }
             entry=(*entry).next;
         }
     }
-    if array.len==0 {return 0;}
-    if fuzzy {crate::options::host::fuzzy_string_convert(array.data.cast(),matches,array.len,false);}
-    else {*matches=array.data.cast();}
-    let mut result=array.len;
-    if result>1 {
-        if !fuzzy {reovim_base::array_host::sort(*matches,result);}
-        let mut kept=0usize;
-        for index in 1..array.len as usize {
-            let text= *(*matches).add(index);
-            if CStr::from_ptr((*(*matches).add(kept)).cast()) != CStr::from_ptr(text.cast()) {
-                kept+=1;*(*matches).add(kept)=text;
-            } else {crate::input::free(text.cast());result-=1;}
-        }
+    if candidates.is_empty() {return 0;}
+    order_and_dedup_mapping_candidates(
+        &mut candidates,
+        fuzzy,
+        |&p| CStr::from_ptr(p.cast()).to_bytes(),
+        |dup| crate::input::free(dup.cast()),
+    );
+    let out = crate::allocation::reovim_xmalloc(candidates.len() * core::mem::size_of::<*mut u8>())
+        .cast::<*mut u8>();
+    for (i, (_, text)) in candidates.iter().enumerate() {
+        *out.add(i) = *text;
     }
-    *count=result;
-    i32::from(result!=0)
+    *matches = out;
+    let result = candidates.len() as i32;
+    *count = result;
+    i32::from(result != 0)
 });
 
 unsafe fn api_text(text: *mut u8) -> ApiObject {
@@ -2412,5 +2433,31 @@ mod tests {
         let n = super::copy_bounded_cstr(&mut dst, b"abcdefghij", 5);
         assert_eq!(n, 5);
         assert_eq!(&dst[..6], b"abcde\0");
+    }
+
+    #[test]
+    fn order_and_dedup_mapping_candidates_handles_lex_and_fuzzy_modes() {
+        let mut lex = vec![(0, "zz"), (0, "aa"), (0, "mm"), (0, "aa")];
+        let mut dups = Vec::new();
+        super::order_and_dedup_mapping_candidates(
+            &mut lex,
+            false,
+            |s| s.as_bytes(),
+            |d| dups.push(d),
+        );
+        assert_eq!(lex, vec![(0, "aa"), (0, "mm"), (0, "zz")]);
+        assert_eq!(dups, vec!["aa"]);
+
+        // Fuzzy mode sorts by descending score while preserving insertion order on ties.
+        let mut fuz = vec![(10, "first"), (30, "best"), (10, "second"), (30, "best")];
+        let mut fdups = Vec::new();
+        super::order_and_dedup_mapping_candidates(
+            &mut fuz,
+            true,
+            |s| s.as_bytes(),
+            |d| fdups.push(d),
+        );
+        assert_eq!(fuz, vec![(30, "best"), (10, "first"), (10, "second")]);
+        assert_eq!(fdups, vec!["best"]);
     }
 }

@@ -1634,6 +1634,15 @@ export!(reovim_find_word_end,(text:*mut u8)->*mut u8,{
     );
     text.add(offset)
 });
+fn strip_caret_numbers_nul(bytes: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(bytes.len() + 1);
+    buf.extend_from_slice(bytes);
+    let new_len = strip_caret_numbers_slice(&mut buf);
+    buf.truncate(new_len);
+    buf.push(0);
+    buf
+}
+
 export!(reovim_strip_caret_numbers_in_place,(text:*mut u8)->(),{
     if text.is_null() {
         return;
@@ -2560,8 +2569,8 @@ export!(reovim_get_callback_if_cpt_func,(text:*mut u8,index:i32)->*mut Callback,
 });
 export!(reovim_prepare_cpt_compl_funcs,()->(),{
     let original= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
-    let text=alloc_cstr(core::slice::from_raw_parts(original,crate::garray::string_len(original)));reovim_strip_caret_numbers_in_place(text);
-    let mut source=text;let mut index=0;
+    let mut text_buf = strip_caret_numbers_nul(core::ffi::CStr::from_ptr(original.cast()).to_bytes());
+    let mut source=text_buf.as_mut_ptr();let mut index=0;
     while *source!=0 {
         while matches!(*source,44|32) {source=source.add(1);}
         if *source==0 {break;}
@@ -2581,7 +2590,6 @@ export!(reovim_prepare_cpt_compl_funcs,()->(),{
         } else {compl_state(|s| s.with_source_mut(index as usize, |src| src.start_column = -3));}
         crate::options::reovim_copy_option_part(&mut source,host::io_buffer(),host::io_capacity() as usize,c",".as_ptr().cast_mut().cast());index+=1;
     }
-    crate::allocation::xfree(text.cast());
 });
 export!(reovim_ins_compl_use_match,(key:i32)->bool,{
     if host::navigation_keys().contains(&key) {return false;}
@@ -3591,8 +3599,11 @@ export!(reovim_get_cpt_func_completion_matches,(callback:*mut Callback)->(),{
     compl_state(|s| s.with_source_mut(index, |s| s.refresh_always = refresh));
 });
 export!(reovim_cpt_compl_refresh,()->(),{
-    reovim_ins_compl_make_linear();let original=field::<*mut u8>(*host::current_buffer(),host::complete_option_offset());let size=core::ffi::CStr::from_ptr(original.cast()).to_bytes().len();let source=crate::input::save_string(original,size);
-    reovim_strip_caret_numbers_in_place(source);compl_state(|s| s.source_index.set(0));let mut p=source;
+    reovim_ins_compl_make_linear();
+    let original=field::<*mut u8>(*host::current_buffer(),host::complete_option_offset());
+    let mut source_buf = strip_caret_numbers_nul(core::ffi::CStr::from_ptr(original.cast()).to_bytes());
+    compl_state(|s| s.source_index.set(0));
+    let mut p = source_buf.as_mut_ptr();
     while *p!=0 {
         while matches!(*p,32|44) {p=p.add(1);}
     if *p==0 {break;}
@@ -3615,7 +3626,7 @@ export!(reovim_cpt_compl_refresh,()->(),{
         crate::options::reovim_copy_option_part(&mut p,host::io_buffer(),host::io_capacity() as usize,c",".as_ptr().cast_mut().cast());
         if reovim_may_advance_cpt_index(p) {reovim_advance_cpt_sources_index_safe();}
     }
-    compl_state(|s| s.source_index.set(-1));crate::allocation::xfree(source.cast());compl_state(|s| s.matches.set(reovim_ins_compl_make_cyclic()));
+    compl_state(|s| s.source_index.set(-1));compl_state(|s| s.matches.set(reovim_ins_compl_make_cyclic()));
 });
 export!(reovim_find_next_match_in_menu,()->*mut Match,{
     let forward= compl_state(|s| s.shown_direction.get())==1;let mut entry= *host::shown();
