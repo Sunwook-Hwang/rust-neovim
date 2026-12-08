@@ -54,14 +54,85 @@ pub struct LineVars {
     pub skipped_cells: i32,
     pub color_columns: *mut i32,
 }
-#[repr(C)]
-pub struct MarginCache {
-    pub virtual_column: i32,
-    pub window: *mut c_void,
-    pub width1: i32,
-    pub width2: i32,
-    pub left: i32,
-    pub right: i32,
+/// Owned scratch buffer for `win_line` extra/tab expansion, replacing the raw
+/// `xmalloc`/`xfree` `extra_buf` + `extra_buf_size` globals.
+struct ExtraLineBuffer {
+    buf: Vec<u8>,
+}
+
+impl ExtraLineBuffer {
+    const MIN_CAPACITY: usize = 64;
+
+    const fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    fn ensure_size(&mut self, size: usize) -> &mut [u8] {
+        let target = size.max(Self::MIN_CAPACITY);
+        if self.buf.len() < target {
+            self.buf.resize(target, 0);
+        }
+        self.buf.as_mut_slice()
+    }
+
+    fn release(&mut self) {
+        self.buf.clear();
+        self.buf.shrink_to_fit();
+    }
+}
+
+/// Safe Rust cache for `margin_columns_win`, replacing the raw `SyncCell<MarginCache>` global.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MarginCache {
+    virtual_column: i32,
+    window: usize,
+    width1: i32,
+    width2: i32,
+    left: i32,
+    right: i32,
+}
+
+impl MarginCache {
+    const fn empty() -> Self {
+        Self {
+            virtual_column: 0,
+            window: 0,
+            width1: 0,
+            width2: 0,
+            left: 0,
+            right: 0,
+        }
+    }
+
+    fn resolve(&mut self, window: usize, column: i32, width1: i32, width2: i32) -> (i32, i32) {
+        if self.virtual_column == column
+            && self.window == window
+            && self.width1 == width1
+            && self.width2 == width2
+        {
+            return (self.left, self.right);
+        }
+        let (left, right) = if column >= width1 && width2 > 0 {
+            let wraps = (column - width1) / width2;
+            (wraps * width2 + width1, width1 + (wraps + 1) * width2)
+        } else {
+            (0, width1)
+        };
+        self.left = left;
+        self.right = right;
+        self.window = window;
+        self.width1 = width1;
+        self.width2 = width2;
+        self.virtual_column = column;
+        (left, right)
+    }
+}
+
+std::thread_local! {
+    static EXTRA_LINE_BUF: core::cell::RefCell<ExtraLineBuffer> =
+        const { core::cell::RefCell::new(ExtraLineBuffer::new()) };
+    static MARGIN_CACHE: core::cell::RefCell<MarginCache> =
+        const { core::cell::RefCell::new(MarginCache::empty()) };
 }
 
 // Verified offsets and constants from the retired `drawline.c` host table.
@@ -369,52 +440,22 @@ unsafe fn fill_fold(
     }
 }
 
-/// # Safety
-/// Line/window/buffer pointers obey the native line-rendering contract.
-pub(crate) unsafe fn reovim_get_extra_buf(size: usize) -> *mut u8 {
-    unsafe {
-        let size = size.max(64);
-        if *retired::extra_buf_size.get() < size {
-            crate::allocation::reovim_xfree((*retired::extra_buf.get()).cast());
-            *retired::extra_buf.get() = crate::allocation::reovim_xmalloc(size).cast();
-            *retired::extra_buf_size.get() = size;
-        }
-        *retired::extra_buf.get()
-    }
+pub(crate) fn reovim_get_extra_buf(size: usize) -> *mut u8 {
+    EXTRA_LINE_BUF.with_borrow_mut(|b| b.ensure_size(size).as_mut_ptr())
 }
 pub(crate) use advance_color as reovim_advance_color_col;
 pub(crate) unsafe fn reovim_margin_columns_win(win: *mut c_void, left: *mut i32, right: *mut i32) {
+    // SAFETY: Caller passes a valid window pointer and writable `left`/`right` out-pointers.
     unsafe {
         let offset = column_offset(win);
-        let width1 = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-            - offset;
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
+        let width1 = win_ref.read(reovim_state::typed_refs::win::VIEW_WIDTH) - offset;
         let width2 = width1 + column_offset2(win);
-        let cache = retired::MARGIN_CACHE.get();
-        let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
-        if (*cache).virtual_column == column
-            && (*cache).window == win
-            && (*cache).width1 == width1
-            && (*cache).width2 == width2
-        {
-            *right = (*cache).right;
-            *left = (*cache).left;
-            return;
-        }
-        *left = 0;
-        *right = width1;
-        if column >= width1 && width2 > 0 {
-            *right = width1 + ((column - width1) / width2 + 1) * width2;
-            *left = (column - width1) / width2 * width2 + width1;
-        }
-        (*cache).left = *left;
-        (*cache).right = *right;
-        (*cache).window = win;
-        (*cache).width1 = width1;
-        (*cache).width2 = width2;
-        (*cache).virtual_column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
+        let column = win_ref.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
+        let (l, r) =
+            MARGIN_CACHE.with_borrow_mut(|cache| cache.resolve(win.addr(), column, width1, width2));
+        *left = l;
+        *right = r;
     }
 }
 pub(crate) unsafe fn reovim_draw_col_buf(
@@ -1684,9 +1725,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
 }
 
 pub unsafe fn reovim_drawline_free_all_mem() {
-    unsafe {
-        crate::allocation::reovim_xfree((*retired::extra_buf.get()).cast());
-    }
+    EXTRA_LINE_BUF.with_borrow_mut(ExtraLineBuffer::release);
 }
 
 pub(crate) unsafe fn reovim_get_lcs_ext(
@@ -1832,5 +1871,34 @@ mod tests {
         assert_eq!(super::max_non_negative_column(0, &[80, 120, 40]), 120);
         assert_eq!(super::max_non_negative_column(100, &[80, 40]), 100);
         assert_eq!(super::max_non_negative_column(0, &[]), 0);
+    }
+
+    #[test]
+    fn extra_line_buffer_grows_and_releases() {
+        let mut buf = super::ExtraLineBuffer::new();
+        assert_eq!(buf.ensure_size(10).len(), 64);
+        assert_eq!(buf.ensure_size(64).len(), 64);
+        assert_eq!(buf.ensure_size(120).len(), 120);
+        // Shrinking request preserves existing length.
+        assert_eq!(buf.ensure_size(32).len(), 120);
+        buf.release();
+        assert_eq!(buf.buf.len(), 0);
+        assert_eq!(buf.buf.capacity(), 0);
+    }
+
+    #[test]
+    fn margin_cache_resolves_first_and_wrapped_lines_and_caches_hits() {
+        let mut cache = super::MarginCache::empty();
+        // First screen line (column < width1).
+        assert_eq!(cache.resolve(1, 5, 40, 38), (0, 40));
+        // Cache hit returns identical pair.
+        assert_eq!(cache.resolve(1, 5, 40, 38), (0, 40));
+        // Wrapped line 1 (40 <= column < 78).
+        assert_eq!(cache.resolve(1, 40, 40, 38), (40, 78));
+        assert_eq!(cache.resolve(1, 77, 40, 38), (40, 78));
+        // Wrapped line 2 (78 <= column < 116).
+        assert_eq!(cache.resolve(1, 78, 40, 38), (78, 116));
+        // Zero width2 falls back to (0, width1) without division by zero.
+        assert_eq!(cache.resolve(2, 50, 40, 0), (0, 40));
     }
 }

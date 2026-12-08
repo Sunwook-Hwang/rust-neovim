@@ -1,12 +1,9 @@
-//! Retired `drawline.c` (REOVIM_RUST_CORE): its C entry points, its file-scope state
-//! (`extra_buf`, `extra_buf_size`, the margin cache), and its native helper callbacks.
+//! Retired `drawline.c` (REOVIM_RUST_CORE): its C entry points and native helper callbacks.
 #![allow(non_upper_case_globals)]
-use super::MarginCache;
 use crate::allocation::xrealloc;
 use crate::screen::{FoldInfo, SpellVars};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-use reovim_base::SyncCell;
 
 /// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
 pub(super) unsafe fn linebuf_char() -> *mut u32 {
@@ -34,21 +31,6 @@ pub struct WinExtmark {
 
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
 pub static reovim_line_host: super::LineDeps = super::LineDeps {};
-
-// File-scope state of the retired file.
-/// `static char *extra_buf = NULL;`
-pub(super) static extra_buf: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-/// `static size_t extra_buf_size = 0;`
-pub(super) static extra_buf_size: SyncCell<usize> = SyncCell::new(0);
-/// `static ReovimMarginCache reovim_line_margin_cache;`
-pub(super) static MARGIN_CACHE: SyncCell<MarginCache> = SyncCell::new(MarginCache {
-    virtual_column: 0,
-    window: ptr::null_mut(),
-    width1: 0,
-    width2: 0,
-    left: 0,
-    right: 0,
-});
 
 /// `CharsizeArg` scratch `win_line()` kept on its stack (`sizeof` 256, `_Alignof` 8).
 #[repr(C, align(8))]
