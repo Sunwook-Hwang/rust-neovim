@@ -78,18 +78,33 @@ unsafe fn paste_bracket(term: Terminal, start: bool) {
         });
     }
 }
+fn next_builder_capacity(required: usize) -> usize {
+    required.next_power_of_two()
+}
+
+fn filter_char_flag(c: i32) -> u32 {
+    match c {
+        8 => 1,
+        9 => 2,
+        10 | 13 => 0,
+        12 => 4,
+        27 => 8,
+        127 => 16,
+        ..=31 => 32,
+        128..=159 => 64,
+        _ => 0,
+    }
+}
+
 unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
     if len == 0 {
         return;
     }
+    // SAFETY: `builder` is a valid `Builder` and `data` is readable for `len` bytes.
     unsafe {
         let end = (*builder).size + len;
         if end > (*builder).capacity {
-            let mut capacity = end - 1;
-            for shift in [1, 2, 4, 8, 16] {
-                capacity |= capacity >> shift;
-            }
-            (*builder).capacity = capacity + 1;
+            (*builder).capacity = next_builder_capacity(end);
             (*builder).items = xrealloc((*builder).items.cast(), (*builder).capacity).cast();
         }
         ptr::copy_nonoverlapping(data, (*builder).items.add((*builder).size), len);
@@ -111,17 +126,7 @@ unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: 
     }
 }
 unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
-    let flag = match c {
-        8 => 1,
-        9 => 2,
-        10 | 13 => 0,
-        12 => 4,
-        27 => 8,
-        127 => 16,
-        ..=31 => 32,
-        128..=159 => 64,
-        _ => 0,
-    };
+    let flag = filter_char_flag(c);
     // SAFETY: `tpf_flags` is a main-thread-owned `SyncCell<u32>` global; reading through
     // `.get()` produces a valid aligned pointer to its `u32` value.
     unsafe {
@@ -285,4 +290,30 @@ unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
             == b'd';
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builder_capacity_and_filter_char_flags() {
+        assert_eq!(next_builder_capacity(1), 1);
+        assert_eq!(next_builder_capacity(2), 2);
+        assert_eq!(next_builder_capacity(3), 4);
+        assert_eq!(next_builder_capacity(9), 16);
+
+        assert_eq!(filter_char_flag(8), 1);
+        assert_eq!(filter_char_flag(9), 2);
+        assert_eq!(filter_char_flag(10), 0);
+        assert_eq!(filter_char_flag(13), 0);
+        assert_eq!(filter_char_flag(12), 4);
+        assert_eq!(filter_char_flag(27), 8);
+        assert_eq!(filter_char_flag(127), 16);
+        assert_eq!(filter_char_flag(0), 32);
+        assert_eq!(filter_char_flag(31), 32);
+        assert_eq!(filter_char_flag(128), 64);
+        assert_eq!(filter_char_flag(159), 64);
+        assert_eq!(filter_char_flag(b'a' as i32), 0);
+    }
 }

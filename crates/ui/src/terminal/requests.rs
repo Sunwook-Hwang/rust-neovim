@@ -209,26 +209,49 @@ unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
         );
     }
 }
-unsafe extern "C" fn reovim_terminal_parse_osc8(data: *const u8, attr: *mut i32) -> i32 {
-    unsafe {
-        let text = CStr::from_ptr(data.cast()).to_bytes();
-        let Some(i) = text.iter().position(|&v| v == b';') else {
-            return 0;
-        };
-        *attr = if i + 1 == text.len() {
-            0
-        } else {
-            hl_add_url(0, data.add(i + 1))
-        };
-        1
-    }
+/// Parses an OSC 8 payload (`params;uri`), returning `Some(uri)` (empty slice clears the URL)
+/// or `None` when the `;` separator is missing.
+fn parse_osc8_uri(text: &[u8]) -> Option<&[u8]> {
+    let sep = text.iter().position(|&v| v == b';')?;
+    Some(&text[sep + 1..])
 }
+
 #[derive(Clone, Copy)]
 enum Request<'a> {
     Osc(i32),
     Dcs(&'a [u8]),
     Apc,
 }
+
+/// Formats an OSC prefix (`\x1b]{n};`) into a stack buffer without heap allocation.
+fn format_osc_prefix(n: i32, buf: &mut [u8; 24]) -> &[u8] {
+    use core::fmt::Write;
+    struct BufWriter<'a> {
+        buf: &'a mut [u8],
+        pos: usize,
+    }
+    impl Write for BufWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let bytes = s.as_bytes();
+            let avail = self.buf.len().saturating_sub(self.pos);
+            let n = bytes.len().min(avail);
+            self.buf[self.pos..self.pos + n].copy_from_slice(&bytes[..n]);
+            self.pos += n;
+            Ok(())
+        }
+    }
+    let mut w = BufWriter { buf, pos: 0 };
+    let _ = write!(w, "\x1b]{n};");
+    let len = w.pos;
+    &buf[..len]
+}
+
+/// Returns the DCS command slice truncated at its first NUL byte.
+fn dcs_command_prefix(cmd: &[u8]) -> &[u8] {
+    let len = cmd.iter().position(|&x| x == 0).unwrap_or(cmd.len());
+    &cmd[..len]
+}
+
 /// Collects one string fragment. An OSC 8 hyperlink stores its URI attribute
 /// in `uri`, for the emulator to set on the pen.
 unsafe fn collect(
@@ -240,6 +263,7 @@ unsafe fn collect(
     end: i32,
     uri: &mut Option<i32>,
 ) -> i32 {
+    // SAFETY: `term` is a valid terminal handle with live `Builder` and request state.
     unsafe {
         let h = retired::requests();
         let (data, len) = (data.as_ptr(), data.len());
@@ -254,16 +278,14 @@ unsafe fn collect(
             (*buf).size = 0;
             match kind {
                 Request::Osc(n) => {
-                    let start = format!("\x1b]{n};");
+                    let mut prefix_buf = [0u8; 24];
+                    let start = format_osc_prefix(n, &mut prefix_buf);
                     append(buf, start.as_ptr(), start.len());
                 }
                 Request::Dcs(cmd) => {
                     append(buf, b"\x1bP".as_ptr(), 2);
-                    append(
-                        buf,
-                        cmd.as_ptr(),
-                        cmd.iter().position(|x| *x == 0).unwrap_or(cmd.len()),
-                    );
+                    let cmd_bytes = dcs_command_prefix(cmd);
+                    append(buf, cmd_bytes.as_ptr(), cmd_bytes.len());
                 }
                 Request::Apc => append(buf, b"\x1b_".as_ptr(), 2),
             }
@@ -276,9 +298,15 @@ unsafe fn collect(
             }
             if matches!(kind, Request::Osc(8)) {
                 append(buf, c"".as_ptr().cast(), 1);
-                let mut attr = 0;
-                if reovim_terminal_parse_osc8((*buf).items.add(4), &raw mut attr) != 0 {
-                    *uri = Some(attr);
+                if (*buf).size > 4 {
+                    let payload = CStr::from_ptr((*buf).items.add(4).cast()).to_bytes();
+                    if let Some(url) = parse_osc8_uri(payload) {
+                        *uri = Some(if url.is_empty() {
+                            0
+                        } else {
+                            hl_add_url(0, url.as_ptr())
+                        });
+                    }
                 }
             }
         }
@@ -497,5 +525,35 @@ pub(super) unsafe extern "C" fn reovim_term_settermprop(
             _ => return 0,
         }
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_osc8_uri_extracts_url_or_clear() {
+        assert_eq!(
+            parse_osc8_uri(b"id=1;https://example.com"),
+            Some(&b"https://example.com"[..])
+        );
+        assert_eq!(parse_osc8_uri(b";https://a.b"), Some(&b"https://a.b"[..]));
+        assert_eq!(parse_osc8_uri(b";"), Some(&b""[..]));
+        assert_eq!(parse_osc8_uri(b"id=1;"), Some(&b""[..]));
+        assert_eq!(parse_osc8_uri(b"no-semicolon"), None);
+        assert_eq!(parse_osc8_uri(b""), None);
+    }
+
+    #[test]
+    fn format_osc_prefix_and_dcs_command_prefix() {
+        let mut buf = [0u8; 24];
+        assert_eq!(format_osc_prefix(8, &mut buf), b"\x1b]8;");
+        assert_eq!(format_osc_prefix(52, &mut buf), b"\x1b]52;");
+        assert_eq!(format_osc_prefix(-1, &mut buf), b"\x1b]-1;");
+
+        assert_eq!(dcs_command_prefix(b"$q\0ignored"), b"$q");
+        assert_eq!(dcs_command_prefix(b"+q"), b"+q");
+        assert_eq!(dcs_command_prefix(b"\0"), b"");
     }
 }
