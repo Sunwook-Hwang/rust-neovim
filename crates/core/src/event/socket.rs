@@ -153,12 +153,11 @@ fn remove_stale_pipe_socket(addr: &CStr) -> bool {
 
 fn parent_dir_missing(buf: &mut [u8; socket_host::ADDRESS_SIZE]) -> bool {
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    let tail_len = reovim_base::paths::tail_bytes(
-        &buf[..len],
-        reovim_base::paths::HOST_PATH_FLAGS,
-        |b| b.is_ascii_alphabetic(),
-    )
-    .len();
+    let tail_len =
+        reovim_base::paths::tail_bytes(&buf[..len], reovim_base::paths::HOST_PATH_FLAGS, |b| {
+            b.is_ascii_alphabetic()
+        })
+        .len();
     let dir_end = len - tail_len;
     buf[dir_end] = 0;
     let dir = CStr::from_bytes_until_nul(&buf[..=dir_end]).unwrap_or(c"");
@@ -222,13 +221,8 @@ fn init_live(loop_: *mut c_void, mut sw: LiveSocketWatcher<'_>, endpoint: &CStr)
     let status = unsafe {
         if tcp_colon.is_some() {
             let mut ai = ptr::null_mut();
-            let status = legacy::resolve_socket(
-                legacy::raw_loop(loop_),
-                host_ptr,
-                port_ptr,
-                false,
-                &mut ai,
-            );
+            let status =
+                legacy::resolve_socket(legacy::raw_loop(loop_), host_ptr, port_ptr, false, &mut ai);
             if status != 0 {
                 status
             } else {
@@ -517,7 +511,10 @@ fn connect_live(
                 stream::init_live(ptr::null_mut(), st, -1, uv);
                 let is_closed = Cell::new(false);
                 st.write_field(stream_host::INTERNAL_CLOSE_CB, Some(closed_native as Close));
-                st.write_field(stream_host::INTERNAL_DATA, is_closed.as_ptr().cast::<c_void>());
+                st.write_field(
+                    stream_host::INTERNAL_DATA,
+                    is_closed.as_ptr().cast::<c_void>(),
+                );
                 status.set(1);
                 until(timeout as i64, || status.get() != 1);
                 if status.get() == 0 {
@@ -557,7 +554,10 @@ fn alive_live(
     }
     let is_closed = Cell::new(false);
     st.write_field(stream_host::INTERNAL_CLOSE_CB, Some(closed_native as Close));
-    st.write_field(stream_host::INTERNAL_DATA, is_closed.as_ptr().cast::<c_void>());
+    st.write_field(
+        stream_host::INTERNAL_DATA,
+        is_closed.as_ptr().cast::<c_void>(),
+    );
     stream::may_close_live(st);
     until(-1, || is_closed.get());
     true

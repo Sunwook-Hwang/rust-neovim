@@ -709,13 +709,18 @@ pub unsafe fn reovim_mh_put(
         } else {
             core::slice::from_raw_parts(key, size)
         };
-        let index =
-            match find_bucket_with(buckets_mut, keys, key_bytes, size, key_kind, true, |s, i| {
-                indirect_key_bytes(s, i)
-            }) {
-                Ok(Some(idx)) => idx,
-                Ok(None) | Err(TableFull) => abort(),
-            };
+        let index = match find_bucket_with(
+            buckets_mut,
+            keys,
+            key_bytes,
+            size,
+            key_kind,
+            true,
+            |s, i| indirect_key_bytes(s, i),
+        ) {
+            Ok(Some(idx)) => idx,
+            Ok(None) | Err(TableFull) => abort(),
+        };
         let slot = buckets_mut[index as usize];
         if slot == 0 || slot == TOMBSTONE {
             set_ref.hash.size += 1;
@@ -736,8 +741,10 @@ pub unsafe fn reovim_mh_put(
                 *status = 1;
             }
             if size > 0 {
-                let keys_mut =
-                    core::slice::from_raw_parts_mut(set_ref.keys, set_ref.hash.keys as usize * size);
+                let keys_mut = core::slice::from_raw_parts_mut(
+                    set_ref.keys,
+                    set_ref.hash.keys as usize * size,
+                );
                 copy_slot_bytes(key_bytes, slot_slice_mut(keys_mut, position, size));
             }
             buckets_mut[index as usize] = position + 1;

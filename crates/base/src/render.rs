@@ -347,11 +347,7 @@ pub fn char_info_slice(bytes: &[u8]) -> (usize, i32) {
     }
     let len = lead_length(first);
     let value = crate::utf8::decode_slice(bytes, len);
-    if value < 0 {
-        (1, value)
-    } else {
-        (len, value)
-    }
+    if value < 0 { (1, value) } else { (len, value) }
 }
 
 pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
@@ -702,11 +698,8 @@ pub fn linesize_slice(
             } else if c < 0x80 {
                 i32::from(config.chartab[c as usize] & 7)
             } else {
-                let (base_cells, prop) = crate::unicode::cells_info_with::<true>(
-                    c,
-                    &config.width_table,
-                    &mut property,
-                );
+                let (base_cells, prop) =
+                    crate::unicode::cells_info_with::<true>(c, &config.width_table, &mut property);
                 if base_cells == 1
                     && config.width_table.emoji
                     && prop & 8 != 0
@@ -838,10 +831,15 @@ mod tests {
             (0, 0x80)
         );
         assert_eq!(
-            ptr2schar_slice("é".as_bytes(), |_| true, |_, _, _| false, |s| {
-                stored.extend_from_slice(s);
-                77
-            }),
+            ptr2schar_slice(
+                "é".as_bytes(),
+                |_| true,
+                |_, _, _| false,
+                |s| {
+                    stored.extend_from_slice(s);
+                    77
+                }
+            ),
             (u32::from_ne_bytes([b' ', 0xc3, 0xa9, 0]), 'é' as i32)
         );
         assert!(stored.is_empty());
@@ -855,7 +853,10 @@ mod tests {
                 55
             },
         );
-        assert_eq!((sc, len, code), (u32::from_ne_bytes([b'e', 0xcc, 0x81, 0]), 3, b'e' as i32));
+        assert_eq!(
+            (sc, len, code),
+            (u32::from_ne_bytes([b'e', 0xcc, 0x81, 0]), 3, b'e' as i32)
+        );
 
         assert_eq!(
             ptrlen2schar_slice(b"\x80", |_| false, |_, _, _| false, |_| 99),
@@ -896,7 +897,15 @@ mod tests {
                 emoji: true,
             },
         };
-        let prop = |c: i32| if c == 0x2600 { 8 } else if c == 0x4e00 { 2 } else { 1 };
+        let prop = |c: i32| {
+            if c == 0x2600 {
+                8
+            } else if c == 0x4e00 {
+                2
+            } else {
+                1
+            }
+        };
         let compose = |_: i32, next: i32, _: &mut i32| matches!(next, 0x0301 | 0xfe0f);
 
         assert_eq!(linesize_slice(b"a\tb", 0, 0, &config, prop, compose), 0);

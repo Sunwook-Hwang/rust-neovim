@@ -379,12 +379,7 @@ pub(crate) fn reovim_qf_open(e: *mut Exarg) {
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         let mut status = 0;
         if host::tab_modifier_val() == 0 {
-            status = goto_quickfix(
-                &*s,
-                has_addr,
-                height,
-                *host::split_modifiers() & 2 != 0,
-            );
+            status = goto_quickfix(&*s, has_addr, height, *host::split_modifiers() & 2 != 0);
         }
         if status == 0 && open_new(s, height) == 0 {
             super::reovim_qf_decrement_busy();

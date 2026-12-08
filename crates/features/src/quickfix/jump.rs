@@ -4,10 +4,7 @@ use super::{
     window_state,
 };
 use crate::{
-    fold,
-    search::patterns,
-    storage::buffer::reovim_buffer_current_no_write,
-    value::window,
+    fold, search::patterns, storage::buffer::reovim_buffer_current_no_write, value::window,
 };
 use core::{ffi::CStr, ptr};
 use open::BufType;
@@ -69,11 +66,7 @@ enum JumpStepStatus {
 
 impl JumpStepStatus {
     const fn from_raw(rc: i32) -> Self {
-        if rc == 1 {
-            Self::Ok
-        } else {
-            Self::Failed
-        }
+        if rc == 1 { Self::Ok } else { Self::Failed }
     }
 }
 
@@ -287,8 +280,7 @@ fn usable_window(number: i32, new: bool, opened: &mut bool) -> bool {
     if !usable {
         usable = !open::reovim_qf_open_find_normal().is_null();
     }
-    if !usable
-        && window::host::switchbuf_flags_val() & crate::value::window::SWITCHBUF_USETAB != 0
+    if !usable && window::host::switchbuf_flags_val() & crate::value::window::SWITCHBUF_USETAB != 0
     {
         usable = open::reovim_qf_open_tab_file(number);
     }
@@ -421,16 +413,18 @@ fn edit_buffer(
                         .is_none_or(|b| !open::is_type(b, BufType::Quickfix))
             })
             .map(LiveWindow::as_ptr);
-        (ptr::null_mut(), ptr::null_mut(), need_switch, prev_switchable)
+        (
+            ptr::null_mut(),
+            ptr::null_mut(),
+            need_switch,
+            prev_switchable,
+        )
     };
 
     // SAFETY: Buffer/window handles and FFI editing callbacks operate on live main-thread state.
     let (early_abort, winfixbuf_err, result) = unsafe {
         if is_help {
-            if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(
-                curbuf_ptr,
-                force != 0,
-            ) {
+            if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(curbuf_ptr, force != 0) {
                 reovim_buffer_current_no_write();
                 (true, false, 0)
             } else {
@@ -451,8 +445,7 @@ fn edit_buffer(
             }
             let mut step_ok = 1;
             let mut winfixbuf_err = false;
-            if need_switch
-                && window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0)
+            if need_switch && window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0)
             {
                 if window::reovim_win_split(0, 0) == 1 {
                     *opened = true;
@@ -479,8 +472,8 @@ fn edit_buffer(
 
     if snapshot.kind == LIST_KIND_LOCATION {
         let prev_win = window::reovim_win_id2wp(previous_handle);
-        let cur_ll = window::host::curwin_live()
-            .map_or(ptr::null_mut(), |w| retired::win_ll(w.as_ptr()));
+        let cur_ll =
+            window::host::curwin_live().map_or(ptr::null_mut(), |w| retired::win_ll(w.as_ptr()));
         if prev_win.is_null() && cur_ll != ptr::from_mut(stack) {
             jump_error(JumpError::WinClosed);
             *opened = false;
@@ -552,8 +545,7 @@ fn open_window(
     if !snapshot.ensure_unchanged(stack, entry.ptr) {
         return OpenWindowStatus::ListChanged;
     }
-    if window::host::curbuf_live().is_some_and(|b| open::is_type(b, BufType::Quickfix))
-        && !*opened
+    if window::host::curbuf_live().is_some_and(|b| open::is_type(b, BufType::Quickfix)) && !*opened
     {
         if entry.buffer == 0 {
             return OpenWindowStatus::SkipBuffer;
@@ -568,13 +560,7 @@ fn open_window(
     OpenWindowStatus::Ready
 }
 
-fn jump_new_with_stack(
-    stack: &mut Stack,
-    direction: i32,
-    number: i32,
-    force: i32,
-    new: bool,
-) {
+fn jump_new_with_stack(stack: &mut Stack, direction: i32, number: i32, force: i32, new: bool) {
     if stack.is_empty() || stack.current_list().is_none_or(List::is_empty) {
         jump_error(JumpError::NoErrors);
         return;

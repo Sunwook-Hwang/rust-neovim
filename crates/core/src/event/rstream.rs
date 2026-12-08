@@ -560,7 +560,11 @@ mod tests {
         rs.advance_write(4096);
         rs.write_field(rstream_host::PAUSED_FULL, true);
         consume_live(rs, 96);
-        assert_eq!(rs.capacity(), 65_536, "RS-114: a full buffer grows to 64 KiB");
+        assert_eq!(
+            rs.capacity(),
+            65_536,
+            "RS-114: a full buffer grows to 64 KiB"
+        );
         assert_eq!(rs.read_offset(), 0);
         assert_eq!(rs.write_offset(), 4000);
         let readable = rs.readable_slice();

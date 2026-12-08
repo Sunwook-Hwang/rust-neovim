@@ -1170,7 +1170,9 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
             }
         }
         UiCommandError::InvalidChannel => {
-            if let Ok(text) = CStr::from_bytes_until_nul(&crate::startup::globals_retired::e_invchan.0) {
+            if let Ok(text) =
+                CStr::from_bytes_until_nul(&crate::startup::globals_retired::e_invchan.0)
+            {
                 crate::message::emsg_cstr(text);
             }
         }
@@ -1261,11 +1263,9 @@ impl EditingErrorKind {
 
     fn as_ptr(self) -> *const u8 {
         match self {
-            Self::EnteringExMode => {
-                c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
-                    .as_ptr()
-                    .cast()
-            }
+            Self::EnteringExMode => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
+                .as_ptr()
+                .cast(),
             Self::EmptyBuffer => crate::startup::globals_retired::e_empty_buffer.0.as_ptr(),
             Self::EndOfFile => c"E501: At end-of-file".as_ptr().cast(),
             Self::AutocmdClose => crate::startup::globals_retired::e_autocmd_close.0.as_ptr(),
