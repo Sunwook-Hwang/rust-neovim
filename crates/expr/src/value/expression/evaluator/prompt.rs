@@ -1,45 +1,64 @@
 //! Prompt submission prepares buffer state before entering reentrant callbacks.
-use super::retired::hosts;
 use super::*;
+use crate::storage::buffer::{BufferTypeKind, buffer_type_live};
+use crate::storage::memline::native::with_buf_line;
 use crate::value::ValueMut;
 use crate::value::expression::safe_tv;
-use core::ffi::CStr;
-use reovim_state::typed_refs::{BufferRef, buf, win};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf, win};
 
 pub type PromptHost = u8;
 
-pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid `buf_T*` on the main thread.
-    unsafe {
-        if !hosts::bt_prompt(b.cast()) {
-            return ptr::null_mut();
-        }
-        let buf_ref = BufferRef::from_raw_unchecked(b.cast());
-        let first = buf_ref.read(buf::PROMPT_START_LINE);
-        let last = buf_ref.read(buf::LINES);
-        let text = crate::storage::memline::native::ml_get_buf(b.cast(), first);
-        let column = buf_ref.read(buf::PROMPT_START_COL);
-        let mut bytes = CStr::from_ptr(text.cast()).to_bytes();
-        if bytes.len() as i32 >= column {
-            bytes = if column >= 0 {
-                &bytes[column as usize..]
-            } else {
-                // Valid native columns use the already known suffix length. Retain the
-                // original scan for a negative offset rather than assuming byte ownership.
-                CStr::from_ptr(text.offset(column as isize).cast()).to_bytes()
-            };
-        }
-        let mut full = Vec::with_capacity(bytes.len() + 1);
-        full.extend_from_slice(bytes);
-        // ml_get_buf storage is consumed within each iteration. Native allocation
-        // services retain ownership; no line pointer survives the next line lookup.
-        for line in first + 1..=last {
-            let line_ptr = crate::storage::memline::native::ml_get_buf(b.cast(), line);
-            full.push(b'\n');
-            full.extend_from_slice(CStr::from_ptr(line_ptr.cast()).to_bytes());
-        }
-        crate::value::duplicate_bytes(&full)
+const PROMPT_CALLBACK_FIELD: FieldOffset<BufferTag, Callback> =
+    FieldOffset::new(buf::PROMPT_CALLBACK.offset());
+const PROMPT_INTERRUPT_FIELD: FieldOffset<BufferTag, Callback> =
+    FieldOffset::new(buf::PROMPT_INTERRUPT.offset());
+
+fn prompt_line_tail(line: &[u8], start_col: i32) -> &[u8] {
+    usize::try_from(start_col)
+        .ok()
+        .and_then(|col| line.get(col..))
+        .unwrap_or(line)
+}
+
+fn prompt_input_bytes(live_buf: LiveBuffer<'_>) -> Option<Vec<u8>> {
+    if !buffer_type_live(live_buf, BufferTypeKind::Prompt) {
+        return None;
     }
+    let first = live_buf.read(buf::PROMPT_START_LINE);
+    let last = live_buf.line_count();
+    let column = live_buf.read(buf::PROMPT_START_COL);
+    let mut full = with_buf_line(live_buf, first, |bytes| {
+        let tail = prompt_line_tail(bytes, column);
+        let mut out = Vec::with_capacity(tail.len() + 1);
+        out.extend_from_slice(tail);
+        out
+    });
+    for line in first.saturating_add(1)..=last {
+        with_buf_line(live_buf, line, |line_bytes| {
+            full.push(b'\n');
+            full.extend_from_slice(line_bytes);
+        });
+    }
+    Some(full)
+}
+
+fn prompt_buffer_from_arg<'a>(args: &mut [Value]) -> Option<LiveBuffer<'a>> {
+    let arg = args.first_mut()?;
+    let b = buffer_builtins::reovim_tv_get_buf_from_arg(arg);
+    if b.is_null() {
+        return None;
+    }
+    let live_buf = crate::value::window::host::buffers_live_iter().find(|buf| buf.as_ptr() == b)?;
+    buffer_type_live(live_buf, BufferTypeKind::Prompt).then_some(live_buf)
+}
+
+pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes NULL or a live `buf_T*` on the main thread.
+    let Some(live_buf) = (unsafe { LiveBuffer::from_raw(b.cast()) }) else {
+        return ptr::null_mut();
+    };
+    prompt_input_bytes(live_buf)
+        .map_or(ptr::null_mut(), |bytes| crate::value::duplicate_bytes(&bytes))
 }
 
 pub(crate) fn prompt_invoke_callback() {
@@ -50,41 +69,36 @@ pub(crate) fn prompt_invoke_callback() {
         return;
     };
     let line = cb_buf.as_ref().line_count();
+    let Some(input) = prompt_input_bytes(cb_buf.as_ref()) else {
+        return;
+    };
     // SAFETY: `cb_buf` is live on the main thread; `ml_append` and `appended_lines_mark` insert a blank line after `line`.
-    let input = unsafe {
-        let input = prompt_get_input(cb_buf.as_ptr().cast());
-        if input.is_null() {
-            return;
-        }
+    unsafe {
         crate::storage::memline::native::ml_append(line, c"".as_ptr().cast_mut().cast(), 0, false);
         crate::storage::change::retired::appended_lines_mark(line, 1);
-        input
-    };
+    }
     let mut cursor = cw.read(win::CURSOR);
     cursor.line = line + 1;
     cursor.col = 0;
     cw.write(win::CURSOR, cursor);
     cb_buf.write(buf::PROMPT_START_LINE, line + 1);
-    let mut argv = [
-        Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload { string: input },
-        },
-        userfunc::empty_value(),
-    ];
+    let mut cb = cb_buf.as_ref().read(PROMPT_CALLBACK_FIELD);
+    let has_callback = cb.kind != 0;
+    let mut argv = [userfunc::empty_value(), userfunc::empty_value()];
     let mut ret = userfunc::empty_value();
-    // SAFETY: `cb_buf` is live; callback field and `entry_u_clearallandblockfree` operate on main-thread `curbuf`.
+    if has_callback {
+        safe_tv::set_string_bytes(&mut argv[0], &input);
+    }
+    // SAFETY: `cb` is a valid `Callback`, `argv`/`ret` are live `Value`s, and `cb_buf` is live on the main thread.
     unsafe {
-        let cb = cb_buf.field_ptr(buf::PROMPT_CALLBACK).cast::<Callback>();
-        if (*cb).kind == 0 {
-            crate::allocation::xfree(input.cast());
-        } else {
-            reovim_callback_call(cb, 1, argv.as_mut_ptr(), &mut ret);
-            safe_tv::clear_val(&mut argv[0]);
-            safe_tv::clear_val(&mut ret);
+        if has_callback {
+            reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret);
         }
         crate::storage::undo::retired::entry_u_clearallandblockfree(cb_buf.as_ptr());
+    }
+    if has_callback {
+        safe_tv::clear_val(&mut argv[0]);
+        safe_tv::clear_val(&mut ret);
     }
     let lines = cb_buf.as_ref().line_count();
     cb_buf.write(buf::PROMPT_START_LINE, lines);
@@ -99,16 +113,16 @@ pub(crate) fn invoke_prompt_interrupt() -> bool {
     let Some(cb_buf) = crate::value::window::host::curbuf_live() else {
         return false;
     };
+    let mut cb = cb_buf.read(PROMPT_INTERRUPT_FIELD);
+    if cb.kind == 0 {
+        return false;
+    }
     let mut argv = userfunc::empty_value();
     let mut ret = userfunc::empty_value();
-    // SAFETY: `cb_buf` is live on the main thread; `PROMPT_INTERRUPT` holds an initialized `Callback`.
+    // SAFETY: `cb` is a valid initialized `Callback` and `got_int`/`argv`/`ret` are live on the main thread.
     let result = unsafe {
-        let cb = cb_buf.field_ptr(buf::PROMPT_INTERRUPT).cast::<Callback>();
-        if (*cb).kind == 0 {
-            return false;
-        }
         *crate::value::host::got_int().cast_mut() = false;
-        reovim_callback_call(cb, 0, &mut argv, &mut ret)
+        reovim_callback_call(&mut cb, 0, &mut argv, &mut ret)
     };
     safe_tv::clear_val(&mut ret);
     result
@@ -120,34 +134,36 @@ pub extern "C" fn reovim_prompt_interrupt(_host: *const PromptHost) -> bool {
 
 pub(crate) fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
-    let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut args[0]);
-    if b.is_null() {
+    let Some(live_buf) = prompt_buffer_from_arg(args) else {
         return;
-    }
-    // SAFETY: `b` is a live `buf_T*`; `reovim_upcall_l5i_edit_buf_prompt_text` returns a valid NUL-terminated prompt string when `bt_prompt` holds.
-    let prompt_bytes = unsafe {
-        if !hosts::bt_prompt(b) {
-            return;
-        }
-        let text = crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(b.cast());
-        CStr::from_ptr(text.cast()).to_bytes().to_vec()
     };
-    safe_tv::set_string_bytes(ret, &prompt_bytes);
+    let prompt_bytes = if live_buf.read(buf::PROMPT_TEXT).is_null() {
+        b"% "
+    } else {
+        live_buf.read_cstr_bytes(buf::PROMPT_TEXT)
+    };
+    safe_tv::set_string_bytes(ret, prompt_bytes);
 }
 
 pub(crate) fn reovim_f_prompt_getinput(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();
-    let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut args[0]);
-    if b.is_null() {
+    let Some(live_buf) = prompt_buffer_from_arg(args) else {
         return;
-    }
-    // SAFETY: `b` is a live `buf_T*`; `prompt_get_input` returns an owned C string when `bt_prompt` holds.
-    let input = unsafe {
-        if hosts::bt_prompt(b) {
-            prompt_get_input(b.cast())
-        } else {
-            ptr::null_mut()
-        }
     };
-    ValueMut::from_value(ret).set_owned_string(input);
+    if let Some(input) = prompt_input_bytes(live_buf) {
+        safe_tv::set_string_bytes(ret, &input);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_line_tail;
+
+    #[test]
+    fn prompt_line_tail_slices_in_bounds_and_preserves_out_of_bounds() {
+        assert_eq!(prompt_line_tail(b"% hello", 2), b"hello");
+        assert_eq!(prompt_line_tail(b"% ", 2), b"");
+        assert_eq!(prompt_line_tail(b"%", 2), b"%");
+        assert_eq!(prompt_line_tail(b"% hello", -1), b"% hello");
+    }
 }

@@ -12,10 +12,11 @@ pub struct Arguments {
 const WRAPSCAN: *mut i32 = p_ws.get().cast();
 const CPOPTIONS: *mut *mut u8 = p_cpo.get().cast();
 const EMPTY_OPTION: *mut u8 = empty_string_option.get().cast();
-const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
-const BUFFER: *const *mut c_void = curbuf.get().cast_const().cast();
-const CURSOR: usize = 136;
-const WANTED: usize = 152;
+const UNKNOWN_VALUE: Value = Value {
+    kind: UNKNOWN,
+    lock: 0,
+    data: Payload { number: 0 },
+};
 const NOMOVE: i32 = 1;
 const REPEAT: i32 = 2;
 const COUNT: i32 = 4;
@@ -28,10 +29,93 @@ const KEEP: i32 = 0x400;
 const SEARCH_START: i32 = 0x100;
 const SEARCH_END: i32 = 0x40;
 const SEARCH_COLUMN: i32 = 0x1000;
-fn cursor() -> *mut Position {
-    // SAFETY: `curwin` is live on the editor main thread and `CURSOR` is `offsetof(win_T, w_cursor)`.
-    unsafe { (*WINDOW).add(CURSOR).cast() }
+
+#[inline]
+fn curwin_ptr() -> *mut u8 {
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr().cast())
 }
+
+#[inline]
+fn curbuf_ptr() -> *mut c_void {
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
+}
+
+#[inline]
+fn read_cursor() -> Position {
+    let pos = crate::value::window::host::curwin_live()
+        .expect("live curwin")
+        .read(reovim_state::typed_refs::win::CURSOR);
+    Position {
+        line: pos.line,
+        column: pos.col,
+        added: pos.extra,
+    }
+}
+
+#[inline]
+fn write_cursor(pos: Position) {
+    crate::value::window::host::curwin_live_mut()
+        .expect("live curwin")
+        .write(
+            reovim_state::typed_refs::win::CURSOR,
+            reovim_base::Position {
+                line: pos.line,
+                col: pos.column,
+                extra: pos.added,
+            },
+        );
+}
+
+#[inline]
+fn set_curswant_flag() {
+    crate::value::window::host::curwin_live_mut()
+        .expect("live curwin")
+        .write(reovim_state::typed_refs::win::SET_CURSWANT, 1);
+}
+
+#[inline]
+fn wrapscan_state(next: Option<bool>) -> bool {
+    // SAFETY: `WRAPSCAN` points to the initialized main-thread `'wrapscan'` option cell.
+    unsafe {
+        let prev = *WRAPSCAN != 0;
+        if let Some(enabled) = next {
+            *WRAPSCAN = i32::from(enabled);
+        }
+        prev
+    }
+}
+
+struct WrapscanGuard {
+    saved: bool,
+}
+
+impl WrapscanGuard {
+    #[inline]
+    fn enter() -> Self {
+        Self {
+            saved: wrapscan_state(None),
+        }
+    }
+}
+
+impl Drop for WrapscanGuard {
+    #[inline]
+    fn drop(&mut self) {
+        wrapscan_state(Some(self.saved));
+    }
+}
+
+#[inline]
+fn eval_skip_at(skip: &Value, pos: Position) -> Result<bool, ()> {
+    let saved = read_cursor();
+    write_cursor(pos);
+    let mut error = false;
+    // SAFETY: `skip` is a live `Value` reference and `error` is a valid mutable `bool`.
+    let skipped = unsafe { reovim_eval_expr_to_bool(skip, &mut error) };
+    write_cursor(saved);
+    if error { Err(()) } else { Ok(skipped) }
+}
+
 fn equal(a: Position, b: Position) -> bool {
     a.line == b.line && a.column == b.column && a.added == b.added
 }
@@ -70,6 +154,20 @@ fn skip_is_trivially_false(skip: Option<TypvalRef<'_>>) -> bool {
         TypvalKind::String => matches!(tv.as_str_bytes(), Some(b"" | b"0")),
         _ => false,
     }
+}
+
+#[inline]
+fn skip_is_valid_expr(tv: &Value) -> bool {
+    let r = TypvalRef::from_ref(tv);
+    !r.is_unknown() && r.as_str_bytes() != Some(b"")
+}
+
+#[inline]
+fn is_multibyte_cluster_at(tail: &[u8], arabic: bool) -> bool {
+    tail.get(1).is_some_and(|&next| next >= 0x80)
+        && reovim_base::grapheme::cluster_len_slice::<false>(tail, arabic, |a, b, state| {
+            reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
+        }) > 1
 }
 
 /// Pure Safe Rust mapping from Vim `search()` flag bits to `searchit()` option bits.
@@ -139,313 +237,316 @@ pub(crate) fn build_pair_patterns(
     let outer_len = outer.len() - 1;
     (pair, outer, outer_len)
 }
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+enum FastPairOutcome {
+    Found(Position),
+    NotFound,
+    SkipError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineScanOutcome {
+    EndOfLine,
+    TimedOut,
+    Matched(i32),
+    CheckSkip { col: usize, byte: u8 },
+}
+
+#[derive(Clone, Copy)]
+struct AsciiPairScanConfig {
+    s_byte: u8,
+    e_byte: u8,
+    forward: bool,
+    eval_skip: bool,
+    time: u64,
+    arabic: bool,
+}
+
+#[derive(Clone, Copy)]
+struct AsciiPairScanState {
+    col: usize,
+    nesting: i32,
+    scanned_bytes: usize,
+}
+
+fn scan_line_ascii_pair(
+    line_bytes: &[u8],
+    cfg: AsciiPairScanConfig,
+    state: &mut AsciiPairScanState,
+) -> LineScanOutcome {
+    let incr_byte = if cfg.forward { cfg.s_byte } else { cfg.e_byte };
+    if !cfg.forward {
+        state.col = state.col.min(line_bytes.len());
+    }
+    loop {
+        let cur_col = if cfg.forward {
+            if state.col >= line_bytes.len() {
+                return LineScanOutcome::EndOfLine;
+            }
+            let cur = state.col;
+            state.col += 1;
+            cur
+        } else {
+            if state.col == 0 {
+                return LineScanOutcome::EndOfLine;
+            }
+            state.col -= 1;
+            state.col
+        };
+        let b = line_bytes[cur_col];
+        if b == cfg.s_byte || b == cfg.e_byte {
+            if is_multibyte_cluster_at(&line_bytes[cur_col..], cfg.arabic) {
+                continue;
+            }
+            if cfg.eval_skip {
+                return LineScanOutcome::CheckSkip {
+                    col: cur_col,
+                    byte: b,
+                };
+            }
+            if b == incr_byte {
+                state.nesting = state.nesting.wrapping_add(1);
+            } else {
+                state.nesting = state.nesting.wrapping_sub(1);
+                if state.nesting == 0 {
+                    return LineScanOutcome::Matched(cur_col as i32);
+                }
+            }
+        }
+        state.scanned_bytes += 1;
+        if state.scanned_bytes & 0xFFFF == 0
+            && cfg.time != 0
+            && crate::runtime_rs::uv::os::hrtime_ns() >= cfg.time
+        {
+            return LineScanOutcome::TimedOut;
+        }
+    }
+}
+
 fn fast_search_pair_ascii(
     s_byte: u8,
     e_byte: u8,
     direction: i32,
     skip: Option<&Value>,
-    flags: i32,
-    matched: Option<&mut Position>,
     stop: i32,
     time: u64,
-) -> Option<i32> {
-    let skip_ptr = skip.map_or(ptr::null(), ptr::from_ref);
-    // SAFETY: Live `curwin`/`curbuf` on the main editor thread; memline pointers are refreshed after any skip eval.
-    unsafe {
-        let mut returned = 0i32;
-        let mut nesting = 1i32;
-        let eval_skip = !skip_is_trivially_false(skip.map(TypvalRef::from_ref))
-            && reovim_eval_expr_valid_arg(skip_ptr);
-        let saved_cursor = *cursor();
-        let total_lines = retired::hosts::reovim_system_lines(*BUFFER);
-        let mut scanned_bytes = 0usize;
+) -> FastPairOutcome {
+    let Some(total_lines) = crate::value::window::host::curbuf_live().map(|b| b.line_count())
+    else {
+        return FastPairOutcome::NotFound;
+    };
+    let forward = direction == 1;
+    let incr_byte = if forward { s_byte } else { e_byte };
+    let eval_skip = skip.is_some_and(skip_is_valid_expr)
+        && !skip_is_trivially_false(skip.map(TypvalRef::from_ref));
+    let saved_cursor = read_cursor();
+    let mut lnum = saved_cursor.line;
+    let (limit_line, init_col) = if forward {
+        let max_line = if stop > 0 && stop < total_lines {
+            stop
+        } else {
+            total_lines
+        };
+        (
+            max_line,
+            (saved_cursor.column.max(0) as usize).saturating_add(1),
+        )
+    } else {
+        let min_line = if stop > 0 { stop.max(1) } else { 1 };
+        (min_line, saved_cursor.column.max(0) as usize)
+    };
+    let mut state = AsciiPairScanState {
+        col: init_col,
+        nesting: 1,
+        scanned_bytes: 0,
+    };
 
-        'scan: {
-            if direction == 1 {
-                let max_line = if stop > 0 && stop < total_lines {
-                    stop
-                } else {
-                    total_lines
-                };
-                let mut lnum = saved_cursor.line;
-                let mut col = (saved_cursor.column.max(0) as usize).saturating_add(1);
-                while lnum <= max_line {
-                    let mut text = funcs_retired::native::ml_get(lnum);
-                    let mut len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
-                    let mut line_bytes = core::slice::from_raw_parts(text, len);
-                    while col < line_bytes.len() {
-                        let b = line_bytes[col];
-                        if b == s_byte || b == e_byte {
-                            if line_bytes.get(col + 1).is_some_and(|&next| next >= 0x80)
-                                && funcs_retired::native::utfc_ptr2len(text.add(col)) > 1
-                            {
-                                col += 1;
-                                continue;
-                            }
-                            let pos = Position {
-                                line: lnum,
-                                column: col as i32,
-                                added: 0,
-                            };
-                            if eval_skip {
-                                if time != 0 && funcs_retired::native::os_hrtime() >= time {
-                                    break 'scan;
-                                }
-                                let old = *cursor();
-                                *cursor() = pos;
-                                let mut error = false;
-                                let skipped = reovim_eval_expr_to_bool(skip_ptr, &mut error);
-                                *cursor() = old;
-                                if error {
-                                    *cursor() = saved_cursor;
-                                    returned = -1;
-                                    break 'scan;
-                                }
-                                text = funcs_retired::native::ml_get(lnum);
-                                len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
-                                line_bytes = core::slice::from_raw_parts(text, len);
-                                if skipped {
-                                    col += 1;
-                                    continue;
-                                }
-                            }
-                            if b == s_byte {
-                                nesting = nesting.wrapping_add(1);
-                            } else {
-                                nesting = nesting.wrapping_sub(1);
-                                if nesting == 0 {
-                                    returned = lnum;
-                                    if flags & MARK != 0 {
-                                        funcs_retired::native::setpcmark();
-                                    }
-                                    *cursor() = pos;
-                                    break 'scan;
-                                }
-                            }
-                        }
-                        col += 1;
-                        scanned_bytes += 1;
-                        if scanned_bytes & 0xFFFF == 0
-                            && time != 0
-                            && funcs_retired::native::os_hrtime() >= time
-                        {
-                            break 'scan;
-                        }
-                    }
+    while if forward {
+        lnum <= limit_line
+    } else {
+        lnum >= limit_line
+    } {
+        let Some(buf) = crate::value::window::host::curbuf_live() else {
+            return FastPairOutcome::NotFound;
+        };
+        let cfg = AsciiPairScanConfig {
+            s_byte,
+            e_byte,
+            forward,
+            eval_skip,
+            time,
+            arabic: crate::value::mbyte::arabic_shaping(),
+        };
+        let outcome = crate::storage::memline::native::with_buf_line(buf, lnum, |line_bytes| {
+            scan_line_ascii_pair(line_bytes, cfg, &mut state)
+        });
+        match outcome {
+            LineScanOutcome::EndOfLine => {
+                if forward {
                     lnum += 1;
-                    col = 0;
-                }
-            } else {
-                let min_line = if stop > 0 { stop.max(1) } else { 1 };
-                let mut lnum = saved_cursor.line;
-                let mut first_line = true;
-                while lnum >= min_line {
-                    let mut text = funcs_retired::native::ml_get(lnum);
-                    let mut len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
-                    let mut line_bytes = core::slice::from_raw_parts(text, len);
-                    let mut col = if first_line {
-                        first_line = false;
-                        (saved_cursor.column.max(0) as usize).min(line_bytes.len())
-                    } else {
-                        line_bytes.len()
-                    };
-                    while col > 0 {
-                        col -= 1;
-                        let b = line_bytes[col];
-                        if b == s_byte || b == e_byte {
-                            if line_bytes.get(col + 1).is_some_and(|&next| next >= 0x80)
-                                && funcs_retired::native::utfc_ptr2len(text.add(col)) > 1
-                            {
-                                continue;
-                            }
-                            let pos = Position {
-                                line: lnum,
-                                column: col as i32,
-                                added: 0,
-                            };
-                            if eval_skip {
-                                if time != 0 && funcs_retired::native::os_hrtime() >= time {
-                                    break 'scan;
-                                }
-                                let old = *cursor();
-                                *cursor() = pos;
-                                let mut error = false;
-                                let skipped = reovim_eval_expr_to_bool(skip_ptr, &mut error);
-                                *cursor() = old;
-                                if error {
-                                    *cursor() = saved_cursor;
-                                    returned = -1;
-                                    break 'scan;
-                                }
-                                text = funcs_retired::native::ml_get(lnum);
-                                len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
-                                line_bytes = core::slice::from_raw_parts(text, len);
-                                if col > line_bytes.len() {
-                                    col = line_bytes.len();
-                                }
-                                if skipped {
-                                    continue;
-                                }
-                            }
-                            if b == e_byte {
-                                nesting = nesting.wrapping_add(1);
-                            } else {
-                                nesting = nesting.wrapping_sub(1);
-                                if nesting == 0 {
-                                    returned = lnum;
-                                    if flags & MARK != 0 {
-                                        funcs_retired::native::setpcmark();
-                                    }
-                                    *cursor() = pos;
-                                    break 'scan;
-                                }
-                            }
-                        }
-                        scanned_bytes += 1;
-                        if scanned_bytes & 0xFFFF == 0
-                            && time != 0
-                            && funcs_retired::native::os_hrtime() >= time
-                        {
-                            break 'scan;
-                        }
-                    }
+                    state.col = 0;
+                } else {
                     lnum -= 1;
+                    state.col = usize::MAX;
+                }
+            }
+            LineScanOutcome::TimedOut => return FastPairOutcome::NotFound,
+            LineScanOutcome::Matched(hit_col) => {
+                return FastPairOutcome::Found(Position {
+                    line: lnum,
+                    column: hit_col,
+                    added: 0,
+                });
+            }
+            LineScanOutcome::CheckSkip { col: hit_col, byte } => {
+                if time != 0 && crate::runtime_rs::uv::os::hrtime_ns() >= time {
+                    return FastPairOutcome::NotFound;
+                }
+                let pos = Position {
+                    line: lnum,
+                    column: hit_col as i32,
+                    added: 0,
+                };
+                if let Some(skip_val) = skip {
+                    match eval_skip_at(skip_val, pos) {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(()) => return FastPairOutcome::SkipError,
+                    }
+                }
+                if byte == incr_byte {
+                    state.nesting = state.nesting.wrapping_add(1);
+                } else {
+                    state.nesting = state.nesting.wrapping_sub(1);
+                    if state.nesting == 0 {
+                        return FastPairOutcome::Found(pos);
+                    }
+                }
+                state.scanned_bytes += 1;
+                if state.scanned_bytes & 0xFFFF == 0
+                    && time != 0
+                    && crate::runtime_rs::uv::os::hrtime_ns() >= time
+                {
+                    return FastPairOutcome::NotFound;
                 }
             }
         }
-        if let Some(m) = matched {
-            m.line = (*cursor()).line;
-            m.column = (*cursor()).column.wrapping_add(1);
-        }
-        if flags & NOMOVE != 0 || returned == 0 {
-            *cursor() = saved_cursor;
-        }
-        Some(returned)
     }
+    FastPairOutcome::NotFound
 }
+
 fn reovim_search_common(
     args: &mut [Value],
     matched: Option<&mut Position>,
     output_flags: &mut i32,
 ) -> i32 {
-    let unknown = Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
-    // SAFETY: `args`, `matched`, and `output_flags` are valid references on the main editor thread.
-    unsafe {
-        let saved_wrap = *WRAPSCAN != 0;
-        let mut returned = 0;
-        'search: {
-            let pattern = funcs_retired::native::tv_get_string(&args[0]);
-            let arg1 = args.get(1).unwrap_or(&unknown);
-            let direction =
-                remaining_builtins::reovim_remaining_search_flags(arg1, Some(output_flags));
-            if direction == 0 {
-                break 'search;
-            }
-            let flags = *output_flags;
-            let mut options = search_options_from_flags(flags);
-            let mut stop = 0;
-            let mut limit = 0;
-            let mut use_skip = false;
-            if let Some(arg2) = args.get(2) {
-                stop = safe_tv::get_number(arg2) as i32;
-                if stop < 0 {
-                    break 'search;
-                }
-                if let Some(arg3) = args.get(3) {
-                    limit = safe_tv::get_number(arg3);
-                    if limit < 0 {
-                        break 'search;
-                    }
-                    use_skip = args
-                        .get(4)
-                        .is_some_and(|arg4| reovim_eval_expr_valid_arg(arg4));
-                }
-            }
-            let mut time =
-                crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
-            if invalid_search_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(safe_tv::get_string(arg1));
-                break 'search;
-            }
-            let saved_cursor = *cursor();
-            let mut position = saved_cursor;
-            let mut first = zero();
-            let mut extra = Arguments {
-                stop,
-                time: &mut time,
-                timed_out: 0,
-                wrapped: 0,
-            };
-            let length = garray::string_len(pattern);
-            let mut subpattern;
-            loop {
-                subpattern = funcs_retired::native::searchit(
-                    *WINDOW,
-                    *BUFFER,
-                    &mut position,
-                    ptr::null_mut(),
-                    direction,
-                    pattern.cast_mut(),
-                    length,
-                    1,
-                    options,
-                    0,
-                    &mut extra,
-                );
-                if first.line != 0 && equal(position, first) {
-                    subpattern = 0;
-                }
-                if subpattern == 0 || !use_skip {
-                    break;
-                }
-                if first.line == 0 {
-                    first = position;
-                }
-                let old = *cursor();
-                *cursor() = position;
-                let mut error = false;
-                let skip = reovim_eval_expr_to_bool(&args[4], &mut error);
-                *cursor() = old;
-                if error {
-                    subpattern = 0;
-                    break;
-                }
-                if !skip {
-                    break;
-                }
-                options &= !SEARCH_START;
-            }
-            if subpattern != 0 {
-                returned = if flags & SUBPAT != 0 {
-                    subpattern
-                } else {
-                    position.line
-                };
-                if flags & MARK != 0 {
-                    funcs_retired::native::setpcmark();
-                }
-                *cursor() = position;
-                if let Some(m) = matched {
-                    m.line = position.line;
-                    m.column = position.column.wrapping_add(1);
-                }
-                funcs_retired::native::check_cursor((*WINDOW).cast());
-            }
-            if flags & NOMOVE != 0 {
-                *cursor() = saved_cursor;
-            } else {
-                *(*WINDOW).add(WANTED).cast::<bool>() = true;
-            }
-        }
-        *WRAPSCAN = i32::from(saved_wrap);
-        returned
+    let _wrapscan = WrapscanGuard::enter();
+    let pattern = safe_tv::get_string(&args[0]);
+    let arg1 = args.get(1).unwrap_or(&UNKNOWN_VALUE);
+    let direction = remaining_builtins::reovim_remaining_search_flags(arg1, Some(output_flags));
+    if direction == 0 {
+        return 0;
     }
+    let flags = *output_flags;
+    let mut options = search_options_from_flags(flags);
+    let mut stop = 0;
+    let mut limit = 0;
+    let mut use_skip = false;
+    if let Some(arg2) = args.get(2) {
+        stop = safe_tv::get_number(arg2) as i32;
+        if stop < 0 {
+            return 0;
+        }
+        if let Some(arg3) = args.get(3) {
+            limit = safe_tv::get_number(arg3);
+            if limit < 0 {
+                return 0;
+            }
+            use_skip = args.get(4).is_some_and(skip_is_valid_expr);
+        }
+    }
+    let mut time = crate::profile_retired::profile_setlimit(limit);
+    if invalid_search_flags(flags) {
+        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+            safe_tv::get_string(arg1),
+        );
+        return 0;
+    }
+    let saved_cursor = read_cursor();
+    let mut position = saved_cursor;
+    let mut first = zero();
+    let mut extra = Arguments {
+        stop,
+        time: &mut time,
+        timed_out: 0,
+        wrapped: 0,
+    };
+    let length = pattern.count_bytes();
+    let mut subpattern;
+    // SAFETY: `curwin`/`curbuf`, `pattern`, `position`, `extra`, and `setpcmark`/`check_cursor`
+    // operate on live main-thread editor state.
+    unsafe {
+        loop {
+            subpattern = funcs_retired::native::searchit(
+                curwin_ptr(),
+                curbuf_ptr(),
+                &mut position,
+                ptr::null_mut(),
+                direction,
+                pattern.as_ptr().cast_mut().cast(),
+                length,
+                1,
+                options,
+                0,
+                &mut extra,
+            );
+            if first.line != 0 && equal(position, first) {
+                subpattern = 0;
+            }
+            if subpattern == 0 || !use_skip {
+                break;
+            }
+            if first.line == 0 {
+                first = position;
+            }
+            match eval_skip_at(&args[4], position) {
+                Ok(false) => break,
+                Ok(true) => {}
+                Err(()) => {
+                    subpattern = 0;
+                    break;
+                }
+            }
+            options &= !SEARCH_START;
+        }
+        if subpattern != 0 {
+            if flags & MARK != 0 {
+                funcs_retired::native::setpcmark();
+            }
+            write_cursor(position);
+            funcs_retired::native::check_cursor(curwin_ptr().cast());
+        }
+    }
+    let mut returned = 0;
+    if subpattern != 0 {
+        returned = if flags & SUBPAT != 0 {
+            subpattern
+        } else {
+            position.line
+        };
+        if let Some(m) = matched {
+            m.line = position.line;
+            m.column = position.column.wrapping_add(1);
+        }
+    }
+    if flags & NOMOVE != 0 {
+        write_cursor(saved_cursor);
+    } else {
+        set_curswant_flag();
+    }
+    returned
 }
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reovim_search_pair(
     start: &core::ffi::CStr,
@@ -454,7 +555,7 @@ pub(crate) fn reovim_search_pair(
     direction: i32,
     skip: Option<&Value>,
     flags: i32,
-    mut matched: Option<&mut Position>,
+    matched: Option<&mut Position>,
     stop: i32,
     limit: i64,
 ) -> i32 {
@@ -462,148 +563,138 @@ pub(crate) fn reovim_search_pair(
     let middle_bytes = middle.to_bytes();
     let end_bytes = end.to_bytes();
     let middle_empty = middle_bytes.is_empty();
-    let skip_ptr = skip.map_or(ptr::null(), ptr::from_ref);
-    // SAFETY: Patterns and optional `skip`/`matched` are valid references on the main editor thread.
+    let mut time = crate::profile_retired::profile_setlimit(limit);
+    let fast_pair = if middle_empty
+        && (direction == 1 || direction == -1)
+        && flags & (START | REPEAT | COUNT) == 0
+        && !wrapscan_state(None)
+        && let (Some(s_byte), Some(e_byte)) = (
+            single_literal_nonalpha_ascii_bytes(start_bytes),
+            single_literal_nonalpha_ascii_bytes(end_bytes),
+        )
+        && s_byte != e_byte
+    {
+        Some((s_byte, e_byte))
+    } else {
+        None
+    };
+    let saved_cursor = read_cursor();
+    // SAFETY: `CPOPTIONS`, `saved_option`, `searchit` patterns/positions, `decl`/`incl`, and `setpcmark`
+    // operate on live main-thread editor state.
     unsafe {
         let mut returned = 0i32;
-        let mut nesting = 1i32;
-        let mut options = KEEP;
         let saved_option = *CPOPTIONS;
         *CPOPTIONS = EMPTY_OPTION;
-        let mut time =
-            crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
-        if middle_empty
-            && (direction == 1 || direction == -1)
-            && flags & (START | REPEAT | COUNT) == 0
-            && *WRAPSCAN == 0
-            && let (Some(s_byte), Some(e_byte)) = (
-                single_literal_nonalpha_ascii_bytes(start_bytes),
-                single_literal_nonalpha_ascii_bytes(end_bytes),
-            )
-            && s_byte != e_byte
-            && let Some(fast_res) = fast_search_pair_ascii(
-                s_byte,
-                e_byte,
-                direction,
-                skip,
-                flags,
-                matched.as_deref_mut(),
-                stop,
-                time,
-            )
-        {
-            returned = fast_res;
-            if *CPOPTIONS == EMPTY_OPTION {
-                *CPOPTIONS = saved_option;
-            } else {
-                if **CPOPTIONS == 0 {
-                    search_builtins_funcs_retired::reovim_search_restore_option(
-                        (!saved_option.is_null())
-                            .then(|| core::ffi::CStr::from_ptr(saved_option.cast())),
-                    );
+        if let Some((s_byte, e_byte)) = fast_pair {
+            match fast_search_pair_ascii(s_byte, e_byte, direction, skip, stop, time) {
+                FastPairOutcome::Found(pos) => {
+                    if flags & MARK != 0 {
+                        funcs_retired::native::setpcmark();
+                    }
+                    write_cursor(pos);
+                    returned = pos.line;
                 }
-                funcs_retired::native::free_string_option(saved_option);
+                FastPairOutcome::NotFound => {}
+                FastPairOutcome::SkipError => returned = -1,
             }
-            return returned;
-        }
-        let (mut pair_buf, mut outer_buf, length) =
-            build_pair_patterns(start_bytes, middle_bytes, end_bytes);
-        if flags & START != 0 {
-            options |= SEARCH_START;
-        }
-        let use_skip = !skip_ptr.is_null() && reovim_eval_expr_valid_arg(skip_ptr);
-        let saved_cursor = *cursor();
-        let mut position = saved_cursor;
-        let mut first = zero();
-        let mut found = zero();
-        let mut use_pair = false;
-        loop {
-            let mut extra = Arguments {
-                stop,
-                time: &mut time,
-                timed_out: 0,
-                wrapped: 0,
-            };
-            let pattern = if use_pair {
-                pair_buf.as_mut_ptr()
-            } else {
-                outer_buf.as_mut_ptr()
-            };
-            // Native intentionally keeps the original outer length after selecting pair.
-            let n = funcs_retired::native::searchit(
-                *WINDOW,
-                *BUFFER,
-                &mut position,
-                ptr::null_mut(),
-                direction,
-                pattern,
-                length,
-                1,
-                options,
-                0,
-                &mut extra,
-            );
-            if n == 0 || (first.line != 0 && equal(position, first)) {
-                break;
+        } else {
+            let (mut pair_buf, mut outer_buf, length) =
+                build_pair_patterns(start_bytes, middle_bytes, end_bytes);
+            let mut nesting = 1i32;
+            let mut options = KEEP;
+            if flags & START != 0 {
+                options |= SEARCH_START;
             }
-            if first.line == 0 {
-                first = position;
-            }
-            if equal(position, found) {
-                if direction == -1 {
-                    funcs_retired::native::decl((&raw mut position).cast());
+            let use_skip = skip.is_some_and(skip_is_valid_expr);
+            let mut position = saved_cursor;
+            let mut first = zero();
+            let mut found = zero();
+            let mut use_pair = false;
+            loop {
+                let mut extra = Arguments {
+                    stop,
+                    time: &mut time,
+                    timed_out: 0,
+                    wrapped: 0,
+                };
+                let pattern = if use_pair {
+                    pair_buf.as_mut_ptr()
                 } else {
-                    funcs_retired::native::incl((&raw mut position).cast());
-                }
-            }
-            found = position;
-            options &= !SEARCH_START;
-            if use_skip {
-                let old = *cursor();
-                *cursor() = position;
-                let mut error = false;
-                let skipped = reovim_eval_expr_to_bool(skip_ptr, &mut error);
-                *cursor() = old;
-                if error {
-                    *cursor() = saved_cursor;
-                    returned = -1;
+                    outer_buf.as_mut_ptr()
+                };
+                // Native intentionally keeps the original outer length after selecting pair.
+                let n = funcs_retired::native::searchit(
+                    curwin_ptr(),
+                    curbuf_ptr(),
+                    &mut position,
+                    ptr::null_mut(),
+                    direction,
+                    pattern,
+                    length,
+                    1,
+                    options,
+                    0,
+                    &mut extra,
+                );
+                if n == 0 || (first.line != 0 && equal(position, first)) {
                     break;
                 }
-                if skipped {
-                    continue;
+                if first.line == 0 {
+                    first = position;
                 }
-            }
-            if (direction == -1 && n == 3) || (direction == 1 && n == 2) {
-                nesting = nesting.wrapping_add(1);
-                use_pair = true;
-            } else {
-                nesting = nesting.wrapping_sub(1);
-                if nesting == 1 {
-                    use_pair = false;
+                if equal(position, found) {
+                    if direction == -1 {
+                        funcs_retired::native::decl((&raw mut position).cast());
+                    } else {
+                        funcs_retired::native::incl((&raw mut position).cast());
+                    }
                 }
-            }
-            if nesting == 0 {
-                if flags & COUNT != 0 {
-                    returned = returned.wrapping_add(1);
+                found = position;
+                options &= !SEARCH_START;
+                if use_skip && let Some(skip_val) = skip {
+                    match eval_skip_at(skip_val, position) {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(()) => {
+                            write_cursor(saved_cursor);
+                            returned = -1;
+                            break;
+                        }
+                    }
+                }
+                if (direction == -1 && n == 3) || (direction == 1 && n == 2) {
+                    nesting = nesting.wrapping_add(1);
+                    use_pair = true;
                 } else {
-                    returned = position.line;
+                    nesting = nesting.wrapping_sub(1);
+                    if nesting == 1 {
+                        use_pair = false;
+                    }
                 }
-                if flags & MARK != 0 {
-                    funcs_retired::native::setpcmark();
+                if nesting == 0 {
+                    if flags & COUNT != 0 {
+                        returned = returned.wrapping_add(1);
+                    } else {
+                        returned = position.line;
+                    }
+                    if flags & MARK != 0 {
+                        funcs_retired::native::setpcmark();
+                    }
+                    write_cursor(position);
+                    if flags & REPEAT == 0 {
+                        break;
+                    }
+                    nesting = 1;
                 }
-                *cursor() = position;
-                if flags & REPEAT == 0 {
-                    break;
-                }
-                nesting = 1;
             }
         }
         if let Some(m) = matched {
-            m.line = (*cursor()).line;
-            m.column = (*cursor()).column.wrapping_add(1);
+            let cur = read_cursor();
+            m.line = cur.line;
+            m.column = cur.column.wrapping_add(1);
         }
         if flags & NOMOVE != 0 || returned == 0 {
-            *cursor() = saved_cursor;
+            write_cursor(saved_cursor);
         }
         if *CPOPTIONS == EMPTY_OPTION {
             *CPOPTIONS = saved_option;
@@ -619,67 +710,60 @@ pub(crate) fn reovim_search_pair(
         returned
     }
 }
+
 fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>) -> i32 {
-    let unknown = Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
+    let _wrapscan = WrapscanGuard::enter();
+    let mut middle_buffer = [0u8; 65];
+    let mut end_buffer = [0u8; 65];
+    let (Some(start), Some(middle), Some(end)) = (
+        safe_tv::get_string_checked(&args[0]),
+        safe_tv::get_string_buf(&args[1], &mut middle_buffer),
+        safe_tv::get_string_buf(&args[2], &mut end_buffer),
+    ) else {
+        return 0;
     };
-    // SAFETY: `args` and optional `matched` are valid references on the main editor thread.
-    unsafe {
-        let saved = *WRAPSCAN != 0;
-        let mut returned = 0;
-        'pair: {
-            let mut middle_buffer = [0u8; 65];
-            let mut end_buffer = [0u8; 65];
-            let (Some(start), Some(middle), Some(end)) = (
-                safe_tv::get_string_checked(&args[0]),
-                safe_tv::get_string_buf(&args[1], &mut middle_buffer),
-                safe_tv::get_string_buf(&args[2], &mut end_buffer),
-            ) else {
-                break 'pair;
-            };
-            let mut flags = 0;
-            let arg3 = args.get(3).unwrap_or(&unknown);
-            let direction =
-                remaining_builtins::reovim_remaining_search_flags(arg3, Some(&mut flags));
-            if direction == 0 {
-                break 'pair;
+    let mut flags = 0;
+    let arg3 = args.get(3).unwrap_or(&UNKNOWN_VALUE);
+    let direction = remaining_builtins::reovim_remaining_search_flags(arg3, Some(&mut flags));
+    if direction == 0 {
+        return 0;
+    }
+    if invalid_pair_flags(flags) {
+        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+            safe_tv::get_string(arg3),
+        );
+        return 0;
+    }
+    if flags & REPEAT != 0 {
+        wrapscan_state(Some(false));
+    }
+    let mut stop = 0;
+    let mut limit = 0;
+    let mut skip: Option<&Value> = None;
+    if let Some(arg4) = args.get(4) {
+        skip = Some(arg4);
+        if let Some(arg5) = args.get(5) {
+            stop = safe_tv::get_number(arg5) as i32;
+            if stop < 0 {
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+                    safe_tv::get_string(arg5),
+                );
+                return 0;
             }
-            if invalid_pair_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(safe_tv::get_string(arg3));
-                break 'pair;
-            }
-            if flags & REPEAT != 0 {
-                *WRAPSCAN = 0;
-            }
-            let mut stop = 0;
-            let mut limit = 0;
-            let mut skip: Option<&Value> = None;
-            if let Some(arg4) = args.get(4) {
-                skip = Some(arg4);
-                if let Some(arg5) = args.get(5) {
-                    stop = safe_tv::get_number(arg5) as i32;
-                    if stop < 0 {
-                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(safe_tv::get_string(arg5));
-                        break 'pair;
-                    }
-                    if let Some(arg6) = args.get(6) {
-                        limit = safe_tv::get_number(arg6);
-                        if limit < 0 {
-                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(safe_tv::get_string(arg6));
-                            break 'pair;
-                        }
-                    }
+            if let Some(arg6) = args.get(6) {
+                limit = safe_tv::get_number(arg6);
+                if limit < 0 {
+                    crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+                        safe_tv::get_string(arg6),
+                    );
+                    return 0;
                 }
             }
-            returned = reovim_search_pair(
-                start, middle, end, direction, skip, flags, matched, stop, limit,
-            );
         }
-        *WRAPSCAN = i32::from(saved);
-        returned
     }
+    reovim_search_pair(
+        start, middle, end, direction, skip, flags, matched, stop, limit,
+    )
 }
 
 pub(crate) fn reovim_f_search(args: &mut [Value], result: &mut Value) {
@@ -729,10 +813,11 @@ pub mod search_builtins_funcs_retired;
 #[cfg(test)]
 mod tests {
     use super::{
-        COLUMN, COUNT, END, KEEP, MARK, NOMOVE, NUMBER, Payload, REPEAT, SEARCH_COLUMN, SEARCH_END,
-        SEARCH_START, START, STRING, SUBPAT, TypvalRef, Value, build_pair_patterns,
-        invalid_pair_flags, invalid_search_flags, search_options_from_flags,
-        skip_is_trivially_false,
+        AsciiPairScanConfig, AsciiPairScanState, COLUMN, COUNT, END, KEEP, LineScanOutcome, MARK,
+        NOMOVE, NUMBER, Payload, REPEAT, SEARCH_COLUMN, SEARCH_END, SEARCH_START, START, STRING,
+        SUBPAT, TypvalRef, UNKNOWN_VALUE, Value, build_pair_patterns, invalid_pair_flags,
+        invalid_search_flags, is_multibyte_cluster_at, scan_line_ascii_pair,
+        search_options_from_flags, skip_is_trivially_false, skip_is_valid_expr,
     };
     use core::ptr;
 
@@ -819,5 +904,112 @@ mod tests {
         assert!(!skip_is_trivially_false(Some(TypvalRef::from_ref(
             &str_one
         ))));
+    }
+
+    #[test]
+    fn skip_is_valid_expr_rejects_unknown_and_empty_strings() {
+        let zero_num = Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload { number: 0 },
+        };
+        let empty_str = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: ptr::null_mut(),
+            },
+        };
+        let empty_lit = b"\0";
+        let empty_nonnull = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: empty_lit.as_ptr().cast_mut(),
+            },
+        };
+        let expr_lit = b"1\0";
+        let valid_expr = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: expr_lit.as_ptr().cast_mut(),
+            },
+        };
+        assert!(!skip_is_valid_expr(&UNKNOWN_VALUE));
+        assert!(!skip_is_valid_expr(&empty_str));
+        assert!(!skip_is_valid_expr(&empty_nonnull));
+        assert!(skip_is_valid_expr(&zero_num));
+        assert!(skip_is_valid_expr(&valid_expr));
+    }
+
+    #[test]
+    fn is_multibyte_cluster_at_detects_combining_marks_only() {
+        assert!(!is_multibyte_cluster_at(b"(abc)", false));
+        // `(` followed by U+0301 COMBINING ACUTE ACCENT (0xCC 0x81)
+        assert!(is_multibyte_cluster_at(b"(\xCC\x81)", false));
+        // `(` followed by UTF-8 `é` (new grapheme cluster)
+        assert!(!is_multibyte_cluster_at(b"(\xC3\xA9)", false));
+    }
+
+    #[test]
+    fn scan_line_ascii_pair_handles_nesting_backward_and_skip_points() {
+        let line = b"a (b (c) d) e";
+        let cfg = AsciiPairScanConfig {
+            s_byte: b'(',
+            e_byte: b')',
+            forward: true,
+            eval_skip: false,
+            time: 0,
+            arabic: false,
+        };
+        let mut state = AsciiPairScanState {
+            col: 3,
+            nesting: 1,
+            scanned_bytes: 0,
+        };
+        assert_eq!(
+            scan_line_ascii_pair(line, cfg, &mut state),
+            LineScanOutcome::Matched(10)
+        );
+
+        let back_cfg = AsciiPairScanConfig {
+            forward: false,
+            ..cfg
+        };
+        let mut back_state = AsciiPairScanState {
+            col: 10,
+            nesting: 1,
+            scanned_bytes: 0,
+        };
+        assert_eq!(
+            scan_line_ascii_pair(line, back_cfg, &mut back_state),
+            LineScanOutcome::Matched(2)
+        );
+
+        let skip_cfg = AsciiPairScanConfig {
+            eval_skip: true,
+            ..cfg
+        };
+        let mut skip_state = AsciiPairScanState {
+            col: 3,
+            nesting: 1,
+            scanned_bytes: 0,
+        };
+        assert_eq!(
+            scan_line_ascii_pair(line, skip_cfg, &mut skip_state),
+            LineScanOutcome::CheckSkip { col: 5, byte: b'(' }
+        );
+        // Combining mark on `(` is skipped even when `eval_skip` is active.
+        let combined = b"(\xCC\x81)";
+        let mut comb_state = AsciiPairScanState {
+            col: 0,
+            nesting: 1,
+            scanned_bytes: 0,
+        };
+        assert_eq!(
+            scan_line_ascii_pair(combined, skip_cfg, &mut comb_state),
+            LineScanOutcome::CheckSkip { col: 3, byte: b')' }
+        );
     }
 }
