@@ -399,8 +399,13 @@ pub(super) fn reovim_arglist_argedit(e: *mut Exarg) {
         LiveExarg::from_raw(e.cast()).and_then(|ex| {
             let target = after(ex);
             let reusable = reovim_curbuf_reusable();
-            if reovim_arglist_edit(ex.read(exarg::ARGUMENT), ArglistAction::Add, target, true, h)
-                == 0
+            if reovim_arglist_edit(
+                ex.read(exarg::ARGUMENT),
+                ArglistAction::Add,
+                target,
+                true,
+                h,
+            ) == 0
             {
                 return None;
             }

@@ -638,8 +638,9 @@ impl Lines {
         };
         self.chunk_capacity = new_cap as i32;
         // SAFETY: `self.chunks` is null or `reovim_xrealloc`-managed for `new_cap` `Chunk` items.
-        self.chunks =
-            unsafe { reovim_xrealloc(self.chunks.cast(), mem::size_of::<Chunk>() * new_cap).cast() };
+        self.chunks = unsafe {
+            reovim_xrealloc(self.chunks.cast(), mem::size_of::<Chunk>() * new_cap).cast()
+        };
         if let Some(tail) = self.chunks_cap_mut().get_mut(old_cap..new_cap) {
             tail.fill(Chunk { lines: 0, bytes: 0 });
         }
@@ -1874,8 +1875,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         if copy
             && !noalloc
             && !is_large_file(&buf)
-            && let Some(mut handle) =
-                ml_prepare_in_place_replace(&mut buf, n, Some(text as usize))
+            && let Some(mut handle) = ml_prepare_in_place_replace(&mut buf, n, Some(text as usize))
         {
             let new_slice = core::slice::from_raw_parts(text, length);
             if ml_replace_in_place_commit(&mut buf, &mut handle, n, new_slice) {
@@ -3547,7 +3547,11 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(p: *mut Position) -> i32 {
             if col < line.len() {
                 let len = reovim_upcall_l3_utfc_ptr2len(text.add(col));
                 pos.col += len;
-                return if col + len as usize >= line.len() { 2 } else { 0 };
+                return if col + len as usize >= line.len() {
+                    2
+                } else {
+                    0
+                };
             }
         }
         if pos.line != lines_mut(&mut buf).count {

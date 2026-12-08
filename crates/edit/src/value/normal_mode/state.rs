@@ -111,10 +111,7 @@ fn replace_mode_state(new_state: i32) -> i32 {
     swap_global(&globals::State, new_state)
 }
 
-fn add_global_i32<const N: usize>(
-    slot: &reovim_base::SyncCell<globals::Align8<N>>,
-    delta: i32,
-) {
+fn add_global_i32<const N: usize>(slot: &reovim_base::SyncCell<globals::Align8<N>>, delta: i32) {
     let prev = read_global::<i32, _>(slot);
     write_global(slot, prev + delta);
 }

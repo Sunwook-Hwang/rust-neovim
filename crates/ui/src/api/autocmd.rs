@@ -357,12 +357,7 @@ fn arena_copy_bytes(a: Option<&mut Arena>, bytes: &[u8]) -> String {
     }
 }
 
-fn unpack<'a>(
-    v: Object,
-    k: &CStr,
-    required_value: bool,
-    e: &mut Error,
-) -> Vec<(String, &'a [u8])> {
+fn unpack<'a>(v: Object, k: &CStr, required_value: bool, e: &mut Error) -> Vec<(String, &'a [u8])> {
     match ApiValue::decode(v) {
         Some(ApiValue::String(s, bytes)) => vec![(s, bytes)],
         Some(ApiValue::Array(arr, items)) => {
@@ -398,13 +393,7 @@ fn resolve_group(v: Object, nil_group: i32, reject_negative: bool, e: &mut Error
                 id == AUGROUP_ERROR
             };
             if invalid_id {
-                helpers::invalid_cstr(
-                    e,
-                    c"group",
-                    Some(helpers::truncate_at_nul(bytes)),
-                    0,
-                    true,
-                );
+                helpers::invalid_cstr(e, c"group", Some(helpers::truncate_at_nul(bytes)), 0, true);
                 AUGROUP_ERROR
             } else {
                 id
@@ -444,13 +433,7 @@ fn lookup_event_id(s: String) -> i32 {
 fn event(s: String, bytes: &[u8], e: &mut Error) -> i32 {
     let id = lookup_event_id(s);
     if id >= NUM_EVENTS {
-        helpers::invalid_cstr(
-            e,
-            c"event",
-            Some(helpers::truncate_at_nul(bytes)),
-            0,
-            true,
-        );
+        helpers::invalid_cstr(e, c"event", Some(helpers::truncate_at_nul(bytes)), 0, true);
     }
     id
 }
@@ -999,7 +982,9 @@ fn get(o: &GetOptions, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
                 if id != -1 && ac.id != id as i64 {
                     continue;
                 }
-                let a_ptr: *mut Arena = a.as_deref_mut().map_or(ptr::null_mut(), core::ptr::from_mut);
+                let a_ptr: *mut Arena = a
+                    .as_deref_mut()
+                    .map_or(ptr::null_mut(), core::ptr::from_mut);
                 // SAFETY: `ac.pattern` is a valid non-null `Pattern`; `a_ptr` is an optional live `Arena`;
                 // all C string and callback pointers on `ac`/`ap` are valid for the main thread.
                 let info = unsafe {

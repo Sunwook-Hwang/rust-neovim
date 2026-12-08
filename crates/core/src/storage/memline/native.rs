@@ -213,7 +213,8 @@ fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
 use message::{
     reovim_msg_end as msg_end, reovim_msg_home_replace as msg_home_replace,
-    reovim_msg_multiline as msg_multiline, reovim_msg_start as msg_start, reovim_verb_msg as verb_msg,
+    reovim_msg_multiline as msg_multiline, reovim_msg_start as msg_start,
+    reovim_verb_msg as verb_msg,
 };
 
 // File-scope state of the retired memline.c.

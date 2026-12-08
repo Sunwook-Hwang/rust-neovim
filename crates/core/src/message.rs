@@ -531,8 +531,12 @@ fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
     let append = host::append().load(core::sync::atomic::Ordering::Relaxed);
     host::with_atomic_cstr(host::kind(), |kind| {
         HISTORY.with(|h| {
-            h.borrow_mut()
-                .push(chunks, kind.map(core::ffi::CStr::to_bytes), append, temporary)
+            h.borrow_mut().push(
+                chunks,
+                kind.map(core::ffi::CStr::to_bytes),
+                append,
+                temporary,
+            )
         });
     });
     host::history_added().store(true, core::sync::atomic::Ordering::Relaxed);

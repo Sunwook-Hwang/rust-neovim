@@ -276,7 +276,9 @@ fn changed_bytes(line: i32, col: i32) {
 #[inline]
 fn update_changes(line: i32, old: i64, new: i64) {
     // SAFETY: Single-threaded editor runtime; `curbuf` change listeners are live.
-    unsafe { crate::storage::updates::reovim_update_changes(curbuf_live().as_ptr(), line, old, new) }
+    unsafe {
+        crate::storage::updates::reovim_update_changes(curbuf_live().as_ptr(), line, old, new)
+    }
 }
 
 #[inline]
@@ -430,7 +432,10 @@ fn read_yank_register_entries<'a>(
     name: i32,
     reg: Option<ptr::NonNull<YankRegister>>,
 ) -> (i32, i32, &'a [ApiString]) {
-    let reg_ptr = reg.map_or_else(|| super::reovim_get_yank_register(name, 0), ptr::NonNull::as_ptr);
+    let reg_ptr = reg.map_or_else(
+        || super::reovim_get_yank_register(name, 0),
+        ptr::NonNull::as_ptr,
+    );
     // SAFETY: `reg_ptr` is a live `YankRegister` whose `lines` array is valid for `count` entries.
     unsafe {
         let motion = (*reg_ptr).motion;
@@ -847,21 +852,16 @@ fn put_blockwise(
         text_col = scan.byte_offset as i32;
         let short = scan.virtual_col < col || (scan.virtual_col == col && scan.at_end);
         let padding = if flags & 64 == 0 {
-            let entry_width = scan_block_columns(win, &mut context, BlockScanTarget::ApiEntry(bytes))
-                .virtual_col;
+            let entry_width =
+                scan_block_columns(win, &mut context, BlockScanTarget::ApiEntry(bytes)).virtual_col;
             (width + 1 - entry_width).max(0)
         } else {
             0
         };
         let yank_slice = api_entry_bytes(bytes);
         let built_line = crate::cursor::with_buf_line(curbuf_ref(), cur_line, |old_slice| {
-            let splice_plan = compute_block_line_splice(
-                old_slice,
-                text_col,
-                scan.virtual_col,
-                col,
-                increment,
-            );
+            let splice_plan =
+                compute_block_line_splice(old_slice, text_col, scan.virtual_col, col, increment);
             check_block_put_length(
                 count,
                 yank_slice.len() as i32,
@@ -1421,10 +1421,11 @@ fn do_put_inner(
             if motion == 0 {
                 if direction == 1 && character() != 0 {
                     let pos = cursor_pos();
-                    let bytes = crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
-                        let c = (pos.col.max(0) as usize).min(line_bytes.len());
-                        cluster_len(&line_bytes[c..]) as i32
-                    });
+                    let bytes =
+                        crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
+                            let c = (pos.col.max(0) as usize).min(line_bytes.len());
+                            cluster_len(&line_bytes[c..]) as i32
+                        });
                     col += bytes;
                     if yank_length != 0 {
                         with_cursor_mut(|c| c.col += bytes);

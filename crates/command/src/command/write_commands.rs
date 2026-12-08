@@ -5,9 +5,7 @@ use super::{
 };
 use crate::allocation::reovim_xfree;
 use core::{ffi::CStr, ptr};
-use reovim_state::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win,
-};
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 
 enum WriteError<'a> {
     SecureMode,
@@ -382,11 +380,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
     unsafe {
         let mut owned = ptr::null_mut();
         let other = if number == 0 {
-            super::ex_cmds_retired::fname_expand(
-                curbuf_live().as_ptr(),
-                &mut full,
-                &mut short,
-            );
+            super::ex_cmds_retired::fname_expand(curbuf_live().as_ptr(), &mut full, &mut short);
             owned = full;
             crate::storage::buffer_retired::otherfile(full)
         } else {
@@ -466,7 +460,10 @@ mod tests {
             b"\" is not a file or writable device",
         );
         let msg = core::ffi::CStr::from_bytes_until_nul(&buf).expect("NUL-terminated");
-        assert_eq!(msg.to_bytes(), b"E503: \"dir\" is not a file or writable device");
+        assert_eq!(
+            msg.to_bytes(),
+            b"E503: \"dir\" is not a file or writable device"
+        );
         assert_eq!(full, msg.to_bytes().len());
 
         let mut deleted_buf = [0u8; 64];
@@ -476,8 +473,7 @@ mod tests {
             b"",
             b"",
         );
-        let deleted =
-            core::ffi::CStr::from_bytes_until_nul(&deleted_buf).expect("NUL-terminated");
+        let deleted = core::ffi::CStr::from_bytes_until_nul(&deleted_buf).expect("NUL-terminated");
         assert_eq!(
             deleted.to_bytes(),
             b"E143: Autocommands unexpectedly deleted new buffer "
