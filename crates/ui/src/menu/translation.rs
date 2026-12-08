@@ -1,6 +1,6 @@
 //! Translation registration composes owned Safe Rust storage with menu string kernels.
 use super::{
-    ownership::{reovim_menu_text, reovim_menu_unescape_name},
+    ownership::{parse_menu_text_bytes, reovim_menu_unescape_name},
     registry::skipwhite,
     retired,
 };
@@ -99,10 +99,7 @@ pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: unsafe extern "C-un
                 from_buf.extend_from_slice(core::slice::from_raw_parts(from, from_length));
                 from_buf.push(0);
 
-                let without_ptr =
-                    reovim_menu_text(from_buf.as_ptr(), ptr::null_mut(), ptr::null_mut());
-                let without_ampersand = bytes(without_ptr).to_vec();
-                reovim_base::allocation::ops::free(without_ptr.cast());
+                let (without_ampersand, _, _) = parse_menu_text_bytes(&from_buf[..from_length]);
 
                 let mut to_buf = Vec::with_capacity(to_length + 1);
                 to_buf.extend_from_slice(core::slice::from_raw_parts(to, to_length));

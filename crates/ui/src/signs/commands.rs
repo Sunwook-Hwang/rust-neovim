@@ -586,12 +586,10 @@ pub(crate) unsafe fn parse_sign_cmd_args(
     }
 }
 
-/// # Safety
-/// `ex` must be a valid `Exarg` pointer on the main editor thread.
-pub(crate) unsafe fn ex_sign(ex: *mut Exarg) {
-    // SAFETY: Caller passes a live `Exarg` with a writable NUL-terminated `arg` string.
+pub(crate) fn ex_sign(ex: &mut Exarg) {
+    // SAFETY: `ex` is a live `Exarg` with a writable NUL-terminated `arg` string on the main thread.
     unsafe {
-        let mut arg = (*ex).arg;
+        let mut arg = ex.arg;
         let p = end_word(arg);
         let index = sign_cmd_idx(arg, p);
         if index == 6 {

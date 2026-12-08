@@ -2,8 +2,7 @@
 use super::ownership::{Menu, reovim_free_menu, reovim_free_menu_string, reovim_menu_name_skip};
 use super::registry::equal;
 use super::retired;
-use crate::allocation::reovim_xstrdup;
-use core::{cell::Cell, ptr};
+use core::{cell::Cell, ffi::CStr, ptr};
 
 std::thread_local! {
     static MENU_LOCK_DEPTH: Cell<i32> = const { Cell::new(0) };
@@ -124,10 +123,10 @@ pub(crate) unsafe fn reovim_remove_menu(
                 }
                 (*menu).modes &= !modes;
                 if modes & 128 != 0 {
-                    reovim_free_menu_string(menu, 7);
+                    reovim_free_menu_string(&mut *menu, 7);
                 }
                 if (*menu).modes & 127 == 0 {
-                    reovim_free_menu(link);
+                    reovim_free_menu(&mut *link);
                 } else {
                     link = ptr::addr_of_mut!((*menu).next);
                 }
@@ -150,27 +149,23 @@ pub(crate) unsafe fn reovim_remove_menu(
             }
             (*menu).modes = remaining_modes;
             if modes & 128 != 0 {
-                reovim_free_menu_string(menu, 7);
+                reovim_free_menu_string(&mut *menu, 7);
             }
             if (*menu).modes & 127 == 0 {
                 *link = menu;
-                reovim_free_menu(link);
+                reovim_free_menu(&mut *link);
             }
         }
         1
     }
 }
-/// # Safety
-/// Nonempty terminated path, starting menu and host obey original find_menu contract.
-pub(crate) unsafe fn reovim_find_menu(
-    mut menu: *mut Menu,
-    path: *const u8,
-    modes: i32,
-) -> *mut Menu {
+pub(crate) fn reovim_find_menu(menu: Option<&mut Menu>, path: &CStr, modes: i32) -> *mut Menu {
+    debug_assert!(!path.to_bytes().is_empty());
+    let mut menu: *mut Menu = menu.map_or(ptr::null_mut(), core::ptr::from_mut);
+    let mut saved = path.to_bytes_with_nul().to_vec();
+    // SAFETY: `saved` is a NUL-terminated mutable buffer; `menu` traverses live main-thread `Menu` nodes.
     unsafe {
-        debug_assert!(*path != 0);
-        let saved = reovim_xstrdup(path);
-        let mut name = saved;
+        let mut name = saved.as_mut_ptr();
         'path: while *name != 0 {
             let next = reovim_menu_name_skip(name);
             while !menu.is_null() {
@@ -198,20 +193,19 @@ pub(crate) unsafe fn reovim_find_menu(
             debug_assert!(*name != 0);
             menu = (*menu).children;
         }
-        reovim_base::allocation::ops::free(saved.cast());
         menu
     }
 }
-/// # Safety
-/// Path and Native tree follow menu_getbyname's leaf-only lookup contract.
-pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
+
+pub(crate) fn reovim_menu_getbyname(path: &CStr) -> *mut Menu {
+    let mut saved = path.to_bytes_with_nul().to_vec();
+    // SAFETY: `saved` is a NUL-terminated mutable buffer; `root_menu` is the main-thread menu tree.
     unsafe {
-        let saved = reovim_xstrdup(path);
         let mut menu = *crate::startup::globals_retired::root_menu
             .get()
             .cast_const()
             .cast::<*mut Menu>();
-        let mut name = saved;
+        let mut name = saved.as_mut_ptr();
         let mut gave_error = false;
         while *name != 0 {
             let next = reovim_menu_name_skip(name);
@@ -235,23 +229,22 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
             menu = (*menu).children;
             name = next;
         }
-        reovim_base::allocation::ops::free(saved.cast());
         if menu.is_null() && !gave_error {
-            retired::reovim_menu_native_tree_error(4, path);
+            retired::reovim_menu_native_tree_error(4, path.as_ptr().cast());
         }
         menu
     }
 }
-/// # Safety
-/// Path and Native tree follow menu_find's submenu-only lookup contract.
-pub unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
+
+pub fn reovim_menu_find(path: &CStr) -> *mut Menu {
+    let mut saved = path.to_bytes_with_nul().to_vec();
+    // SAFETY: `saved` is a NUL-terminated mutable buffer; `root_menu` is the main-thread menu tree.
     unsafe {
         let mut menu = *crate::startup::globals_retired::root_menu
             .get()
             .cast_const()
             .cast::<*mut Menu>();
-        let saved = reovim_xstrdup(path);
-        let mut name = saved;
+        let mut name = saved.as_mut_ptr();
         let mut path_error = false;
         'path: while *name != 0 {
             let next = reovim_menu_name_skip(name);
@@ -282,7 +275,6 @@ pub unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
         if menu.is_null() && !path_error {
             retired::reovim_menu_native_tree_error(6, ptr::null());
         }
-        reovim_base::allocation::ops::free(saved.cast());
         menu
     }
 }

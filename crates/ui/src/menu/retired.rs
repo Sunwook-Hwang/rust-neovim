@@ -86,6 +86,7 @@ pub(super) const fn s(text: &CStr) -> *const u8 {
 // File-scope state of the retired file.
 
 /// `static char *menu_mode_chars[] = { "n", "v", "s", "o", "i", "c", "tl", "t" };`
+pub(super) const MENU_MODE_NAMES: [&[u8]; 8] = [b"n", b"v", b"s", b"o", b"i", b"c", b"tl", b"t"];
 #[repr(transparent)]
 pub struct ModeChars([*const u8; 8]);
 // SAFETY: the array and the literals it points to are never written.
@@ -344,7 +345,9 @@ pub unsafe extern "C" fn ex_menutranslate(eap: *const c_void) {
 /// # Safety
 /// Arguments follow the C builtin-function contract.
 pub unsafe extern "C" fn f_menu_info(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { reovim_f_menu_info(argvars, rettv) }
+    // SAFETY: Neovim passes a `VAR_UNKNOWN`-terminated `argvars` with at least 2 slots and writable `rettv`.
+    let (args, ret) = unsafe { (core::slice::from_raw_parts(argvars, 2), &mut *rettv) };
+    reovim_f_menu_info(args, ret);
 }
 
 pub static reovim_menu_execution_host: u8 = 0;

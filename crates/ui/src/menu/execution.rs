@@ -249,7 +249,7 @@ pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void, saved: *mut c_void) {
                 arg = arg.add(1);
             }
         }
-        let menu = reovim_menu_getbyname(arg);
+        let menu = reovim_menu_getbyname(core::ffi::CStr::from_ptr(arg.cast()));
         if !menu.is_null() {
             reovim_execute_menu(eap, menu, index, saved);
         }

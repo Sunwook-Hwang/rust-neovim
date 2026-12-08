@@ -2060,7 +2060,7 @@ pub unsafe fn reovim_pum_make_popup(path: *const u8, mouse: i32) {
                 );
             }
         }
-        let menu = crate::menu::tree::reovim_menu_find(path);
+        let menu = crate::menu::tree::reovim_menu_find(core::ffi::CStr::from_ptr(path.cast()));
         if !menu.is_null() {
             reovim_pum_show_popupmenu(menu);
         }

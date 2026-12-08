@@ -18,8 +18,11 @@ fn unchecked_string(tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
     }
 }
 
-unsafe fn find(dict: *const Dict, key: &CStr) -> *mut Value {
-    // SAFETY: `dict` is null or a valid `Dict` on the main editor thread; `key` is a valid `&CStr`.
+fn find(dict: Option<&Dict>, key: &CStr) -> *mut Value {
+    let Some(dict) = dict else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `dict` is a valid `Dict` on the main editor thread; `key` is a valid `&CStr`.
     unsafe {
         let item = value::reovim_tv_dict_find(dict, key.as_ptr().cast(), -1);
         if item.is_null() {
@@ -32,11 +35,16 @@ unsafe fn find(dict: *const Dict, key: &CStr) -> *mut Value {
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as buffer;
 
-unsafe fn optional_dict(args: *const Value, index: usize) -> bool {
-    // SAFETY: Caller passes an `UNKNOWN`-terminated `argvars` array valid through `index`.
+fn optional_dict(args: &[Value], index: usize) -> bool {
+    let Some(arg) = args.get(index) else {
+        return true;
+    };
+    if arg.kind == UNKNOWN {
+        return true;
+    }
+    // SAFETY: `args` is an `UNKNOWN`-terminated `argvars` slice valid through `index`.
     unsafe {
-        (*args.add(index)).kind == UNKNOWN
-            || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, index as i32) != 0
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args.as_ptr(), index as i32) != 0
     }
 }
 
@@ -48,75 +56,82 @@ fn return_list(ret: &mut Value, len: i32) -> *mut List {
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
+    let Some(arg0) = args.first() else {
+        return;
+    };
+    let arg1 = args.get(1);
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
     unsafe {
-        let ret_ref = &mut *ret;
-        if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
-            let out = return_list(ret_ref, -3);
-            sign_define_multiple((*args).data.list, out);
+        if arg0.kind == LIST && arg1.is_none_or(|v| v.kind == UNKNOWN) {
+            let out = return_list(ret, -3);
+            sign_define_multiple(arg0.data.list, out);
             return;
         }
-        ret_ref.data.number = -1;
+        ret.data.number = -1;
         let mut name_buf = [0u8; 65];
-        let name = get_string(&*args, &mut name_buf);
+        let name = get_string(arg0, &mut name_buf);
         if name.is_null() || !optional_dict(args, 1) {
             return;
         }
-        let dict = if (*args.add(1)).kind == DICT {
-            (*args.add(1)).data.dict
-        } else {
-            ptr::null_mut()
+        let dict = match arg1 {
+            Some(v) if v.kind == DICT => v.data.dict,
+            _ => ptr::null_mut(),
         };
-        ret_ref.data.number = sign_define_from_dict(name.cast_mut(), dict) as i64;
+        ret.data.number = sign_define_from_dict(name.cast_mut(), dict) as i64;
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_getdefined(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_getdefined(args: &[Value], ret: &mut Value) {
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
     unsafe {
-        let out = return_list(&mut *ret, 0);
-        if (*args).kind == UNKNOWN {
-            for sp in all_sign_definitions() {
-                value::reovim_tv_list_append_dict(out, sign_get_info_dict(&*sp));
+        let out = return_list(ret, 0);
+        match args.first() {
+            None => {}
+            Some(arg0) if arg0.kind == UNKNOWN => {
+                for sp in all_sign_definitions() {
+                    value::reovim_tv_list_append_dict(out, sign_get_info_dict(&*sp));
+                }
             }
-        } else {
-            let mut name_buf = [0u8; 65];
-            let name = unchecked_string(&*args, &mut name_buf);
-            let sp = lookup_bytes(CStr::from_ptr(name.cast()).to_bytes());
-            if !sp.is_null() {
-                value::reovim_tv_list_append_dict(out, sign_get_info_dict(&*sp));
+            Some(arg0) => {
+                let mut name_buf = [0u8; 65];
+                let name = unchecked_string(arg0, &mut name_buf);
+                let sp = lookup_bytes(CStr::from_ptr(name.cast()).to_bytes());
+                if !sp.is_null() {
+                    value::reovim_tv_list_append_dict(out, sign_get_info_dict(&*sp));
+                }
             }
         }
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
     unsafe {
-        let out = return_list(&mut *ret, 0);
+        let out = return_list(ret, 0);
         let mut buf = None;
         let mut line = 0;
         let mut id = 0;
         let mut group_buf = [0u8; 65];
         let mut group: Option<&CStr> = None;
         let mut error = false;
-        if (*args).kind != UNKNOWN {
-            buf = BufferRef::from_raw(buffer(args));
+        let args_ptr = args.as_ptr();
+        if let Some(arg0) = args.first_mut()
+            && arg0.kind != UNKNOWN
+        {
+            buf = BufferRef::from_raw(buffer(arg0));
             if buf.is_none() {
                 return;
             }
-            if (*args.add(1)).kind != UNKNOWN {
-                if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 1) == 0 {
+            if let Some(arg1) = args.get(1)
+                && arg1.kind != UNKNOWN
+            {
+                if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args_ptr, 1)
+                    == 0
+                {
                     return;
                 }
-                let dict = (*args.add(1)).data.dict;
+                let dict = arg1.data.dict.as_ref();
                 let v = find(dict, c"lnum");
                 if !v.is_null() {
                     line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(v);
@@ -147,14 +162,15 @@ pub(crate) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_jump(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_jump(args: &mut [Value], ret: &mut Value) {
+    ret.data.number = -1;
+    let [arg0, arg1, arg2, ..] = args else {
+        return;
+    };
+    // SAFETY: `args` has at least 3 live `Value` elements on the main editor thread.
     unsafe {
-        (*ret).data.number = -1;
         let mut error = false;
-        let id = value::reovim_tv_get_number_chk(args, &mut error) as i32;
+        let id = value::reovim_tv_get_number_chk(arg0, &mut error) as i32;
         if error {
             return;
         }
@@ -163,36 +179,35 @@ pub(crate) unsafe fn f_sign_jump(args: *mut Value, ret: *mut Value) {
             return;
         }
         let mut group_buf = [0u8; 65];
-        let g = get_string(&*args.add(1), &mut group_buf);
+        let g = get_string(arg1, &mut group_buf);
         if g.is_null() {
             return;
         }
         let group = (*g != 0).then(|| CStr::from_ptr(g.cast()));
-        let Some(buf) = BufferRef::from_raw(buffer(args.add(2))) else {
+        let Some(buf) = BufferRef::from_raw(buffer(arg2)) else {
             return;
         };
-        (*ret).data.number = sign_jump(id, group, buf) as i64;
+        ret.data.number = sign_jump(id, group, buf) as i64;
     }
 }
 
-/// # Safety
-/// Arguments and host retain Native buffer/sign ownership and iterator validity.
-pub(crate) unsafe fn sign_place_from_dict(
-    mut id_tv: *mut Value,
-    mut group_tv: *mut Value,
-    mut name_tv: *mut Value,
-    mut buf_tv: *mut Value,
-    dict: *const Dict,
+pub(crate) fn sign_place_from_dict(
+    id_tv: Option<&Value>,
+    group_tv: Option<&Value>,
+    name_tv: Option<&Value>,
+    buf_tv: Option<&mut Value>,
+    dict: Option<&Dict>,
 ) -> i32 {
-    // SAFETY: Caller passes optional valid `Value` pointers and optional `Dict` on the main thread.
+    // SAFETY: Optional `Value` and `Dict` references are live on the main editor thread.
     unsafe {
         let mut id = 0;
         let mut error = false;
-        if id_tv.is_null() {
-            id_tv = find(dict, c"id");
-        }
-        if !id_tv.is_null() {
-            id = value::reovim_tv_get_number_chk(id_tv, &mut error) as i32;
+        let id_ptr: *const Value = match id_tv {
+            Some(v) => v,
+            None => find(dict, c"id"),
+        };
+        if !id_ptr.is_null() {
+            id = value::reovim_tv_get_number_chk(id_ptr, &mut error) as i32;
             if error {
                 return -1;
             }
@@ -203,11 +218,12 @@ pub(crate) unsafe fn sign_place_from_dict(
         }
         let mut group_buf = [0u8; 65];
         let mut group: Option<&CStr> = None;
-        if group_tv.is_null() {
-            group_tv = find(dict, c"group");
-        }
-        if !group_tv.is_null() {
-            let g = get_string(&*group_tv, &mut group_buf);
+        let group_ptr: *const Value = match group_tv {
+            Some(v) => v,
+            None => find(dict, c"group"),
+        };
+        if !group_ptr.is_null() {
+            let g = get_string(&*group_ptr, &mut group_buf);
             if g.is_null() {
                 return -1;
             }
@@ -215,24 +231,26 @@ pub(crate) unsafe fn sign_place_from_dict(
                 group = Some(CStr::from_ptr(g.cast()));
             }
         }
-        if name_tv.is_null() {
-            name_tv = find(dict, c"name");
-        }
-        if name_tv.is_null() {
+        let name_ptr: *const Value = match name_tv {
+            Some(v) => v,
+            None => find(dict, c"name"),
+        };
+        if name_ptr.is_null() {
             return -1;
         }
         let mut name_buf = [0u8; 65];
-        let name = get_string(&*name_tv, &mut name_buf);
+        let name = get_string(&*name_ptr, &mut name_buf);
         if name.is_null() {
             return -1;
         }
-        if buf_tv.is_null() {
-            buf_tv = find(dict, c"buffer");
-        }
-        if buf_tv.is_null() {
+        let buf_ptr: *mut Value = match buf_tv {
+            Some(v) => v,
+            None => find(dict, c"buffer"),
+        };
+        if buf_ptr.is_null() {
             return -1;
         }
-        let Some(buf) = BufferRef::from_raw(buffer(buf_tv)) else {
+        let Some(buf) = BufferRef::from_raw(buffer(buf_ptr)) else {
             return -1;
         };
         let mut line = 0;
@@ -269,35 +287,44 @@ pub(crate) unsafe fn sign_place_from_dict(
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_place(args: &mut [Value], ret: &mut Value) {
+    ret.data.number = -1;
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice on the main editor thread.
     unsafe {
-        (*ret).data.number = -1;
-        let mut dict = ptr::null_mut();
-        if (*args.add(4)).kind != UNKNOWN {
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 4) == 0 {
+        let mut dict = None;
+        if let Some(arg4) = args.get(4)
+            && arg4.kind != UNKNOWN
+        {
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args.as_ptr(), 4)
+                == 0
+            {
                 return;
             }
-            dict = (*args.add(4)).data.dict;
+            dict = arg4.data.dict.as_ref();
         }
-        (*ret).data.number =
-            sign_place_from_dict(args, args.add(1), args.add(2), args.add(3), dict) as i64;
+        let (head, tail) = if args.len() >= 4 {
+            let (h, t) = args.split_at_mut(3);
+            (h, Some(&mut t[0]))
+        } else {
+            (&mut args[..], None)
+        };
+        ret.data.number =
+            sign_place_from_dict(head.first(), head.get(1), head.get(2), tail, dict) as i64;
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_placelist(args: &[Value], ret: &mut Value) {
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
     unsafe {
-        let out = return_list(&mut *ret, -3);
-        if (*args).kind != LIST {
+        let out = return_list(ret, -3);
+        let Some(arg0) = args.first() else {
+            return;
+        };
+        if arg0.kind != LIST {
             report_plain_error(SignError::ListRequired);
             return;
         }
-        let list = (*args).data.list;
+        let list = arg0.data.list;
         let mut node = if list.is_null() {
             ptr::null_mut()
         } else {
@@ -306,13 +333,7 @@ pub(crate) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
         while !node.is_null() {
             let tv = ptr::addr_of!((*node).value);
             let result = if (*tv).kind == DICT {
-                sign_place_from_dict(
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    (*tv).data.dict,
-                )
+                sign_place_from_dict(None, None, None, None, (*tv).data.dict.as_ref())
             } else {
                 report_plain_error(SignError::DictRequired);
                 -1
@@ -323,61 +344,59 @@ pub(crate) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_undefine(args: &[Value], ret: &mut Value) {
+    let Some(arg0) = args.first() else {
+        return;
+    };
+    let arg1 = args.get(1);
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
     unsafe {
-        let ret_ref = &mut *ret;
-        if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
-            let out = return_list(ret_ref, -3);
-            sign_undefine_multiple((*args).data.list, out);
+        if arg0.kind == LIST && arg1.is_none_or(|v| v.kind == UNKNOWN) {
+            let out = return_list(ret, -3);
+            sign_undefine_multiple(arg0.data.list, out);
             return;
         }
-        ret_ref.data.number = -1;
-        if (*args).kind == UNKNOWN {
+        ret.data.number = -1;
+        if arg0.kind == UNKNOWN {
             free_signs();
-            ret_ref.data.number = 0;
+            ret.data.number = 0;
         } else {
             let mut name_buf = [0u8; 65];
-            let name = get_string(&*args, &mut name_buf);
+            let name = get_string(arg0, &mut name_buf);
             if !name.is_null() && sign_undefine_by_name(CStr::from_ptr(name.cast())) == 1 {
-                ret_ref.data.number = 0;
+                ret.data.number = 0;
             }
         }
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn sign_unplace_from_dict(group_tv: *const Value, dict: *const Dict) -> i32 {
-    // SAFETY: Caller passes optional valid `group_tv` and optional `Dict` on the main editor thread.
+pub(crate) fn sign_unplace_from_dict(group_tv: Option<&Value>, dict: Option<&Dict>) -> i32 {
+    // SAFETY: Optional `group_tv` and `dict` references are live on the main editor thread.
     unsafe {
         let mut group_buf = [0u8; 65];
-        let g = if group_tv.is_null() {
-            value::reovim_tv_dict_get_string(
-                dict,
+        let g = match group_tv {
+            None => value::reovim_tv_dict_get_string(
+                dict.map_or(ptr::null(), core::ptr::from_ref),
                 c"group".as_ptr().cast(),
                 false,
                 group_buf.as_mut_ptr(),
             )
-            .cast_const()
-        } else {
-            unchecked_string(&*group_tv, &mut group_buf)
+            .cast_const(),
+            Some(tv) => unchecked_string(tv, &mut group_buf),
         };
         let group = (!g.is_null() && *g != 0).then(|| CStr::from_ptr(g.cast()));
         let mut buf = None;
         let mut id = 0;
-        if !dict.is_null() {
-            let v = find(dict, c"buffer");
+        if let Some(d) = dict {
+            let v = find(Some(d), c"buffer");
             if !v.is_null() {
                 buf = BufferRef::from_raw(buffer(v));
                 if buf.is_none() {
                     return -1;
                 }
             }
-            if !find(dict, c"id").is_null() {
-                id = value::reovim_tv_dict_get_number_def(dict, c"id".as_ptr().cast(), 0) as i32;
+            if !find(Some(d), c"id").is_null() {
+                id = value::reovim_tv_dict_get_number_def(d, c"id".as_ptr().cast(), 0) as i32;
                 if id <= 0 {
                     report_plain_error(SignError::InvalidArgument);
                     return -1;
@@ -388,37 +407,35 @@ pub(crate) unsafe fn sign_unplace_from_dict(group_tv: *const Value, dict: *const
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_unplace(args: &[Value], ret: &mut Value) {
+    ret.data.number = -1;
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice on the main editor thread.
     unsafe {
-        (*ret).data.number = -1;
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args.as_ptr(), 0) == 0
             || !optional_dict(args, 1)
         {
             return;
         }
-        let dict = if (*args.add(1)).kind != UNKNOWN {
-            (*args.add(1)).data.dict
-        } else {
-            ptr::null_mut()
+        let dict = match args.get(1) {
+            Some(arg1) if arg1.kind != UNKNOWN => arg1.data.dict.as_ref(),
+            _ => None,
         };
-        (*ret).data.number = sign_unplace_from_dict(args, dict) as i64;
+        ret.data.number = sign_unplace_from_dict(args.first(), dict) as i64;
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `args` and writable `ret` on the main thread.
+pub(crate) fn f_sign_unplacelist(args: &[Value], ret: &mut Value) {
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
     unsafe {
-        let out = return_list(&mut *ret, -3);
-        if (*args).kind != LIST {
+        let out = return_list(ret, -3);
+        let Some(arg0) = args.first() else {
+            return;
+        };
+        if arg0.kind != LIST {
             report_plain_error(SignError::ListRequired);
             return;
         }
-        let list = (*args).data.list;
+        let list = arg0.data.list;
         let mut node = if list.is_null() {
             ptr::null_mut()
         } else {
@@ -427,7 +444,7 @@ pub(crate) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value) {
         while !node.is_null() {
             let tv = ptr::addr_of!((*node).value);
             let result = if (*tv).kind == DICT {
-                sign_unplace_from_dict(ptr::null(), (*tv).data.dict)
+                sign_unplace_from_dict(None, (*tv).data.dict.as_ref())
             } else {
                 report_plain_error(SignError::DictRequired);
                 -1

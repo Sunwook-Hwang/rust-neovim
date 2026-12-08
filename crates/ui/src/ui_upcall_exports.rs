@@ -324,8 +324,9 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get(
     modes: i32,
     list: *mut crate::value::List,
 ) -> bool {
-    // SAFETY: caller guarantees `path_name` and `list` are valid pointers.
-    unsafe { crate::menu::retired::menu_get(path_name, modes, list) }
+    // SAFETY: caller guarantees `path_name` is a valid NUL-terminated string and `list` is a live mutable `List`.
+    let (path, list_ref) = unsafe { (core::ffi::CStr::from_ptr(path_name.cast()), &mut *list) };
+    crate::menu::retired::menu_get(path, modes, list_ref)
 }
 
 /// # Safety
