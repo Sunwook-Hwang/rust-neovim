@@ -19,6 +19,18 @@ const SIGTERM: i32 = 15;
 use crate::ffi::libc_ext::sysctl;
 use crate::runtime_rs::uv::{error::UvError, os};
 
+/// Extracts the NUL-terminated prefix of a fixed-size C byte buffer.
+fn cstr_prefix(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+fn read_ne_i32(row: &[u8], offset: usize) -> Option<i32> {
+    let end = offset.checked_add(4)?;
+    let bytes: [u8; 4] = row.get(offset..end)?.try_into().ok()?;
+    Some(i32::from_ne_bytes(bytes))
+}
+
 /// Pure Safe Rust parser for BSD/Apple `kinfo_proc` byte buffers: extracts whether `pid`
 /// exists in the process table and collects all direct child PIDs whose `ppid == pid`.
 #[allow(dead_code)]
@@ -29,14 +41,20 @@ pub(crate) fn extract_children_from_kinfo(
     pid_offset: usize,
     ppid_offset: usize,
 ) -> (bool, Vec<i32>) {
-    if row_size == 0 || pid_offset + 4 > row_size || ppid_offset + 4 > row_size {
+    if row_size == 0
+        || pid_offset.checked_add(4).is_none_or(|end| end > row_size)
+        || ppid_offset.checked_add(4).is_none_or(|end| end > row_size)
+    {
         return (false, Vec::new());
     }
     let mut exists = false;
     let mut children = Vec::new();
     for row in buf.chunks_exact(row_size) {
-        let child = i32::from_ne_bytes(row[pid_offset..pid_offset + 4].try_into().unwrap());
-        let parent = i32::from_ne_bytes(row[ppid_offset..ppid_offset + 4].try_into().unwrap());
+        let (Some(child), Some(parent)) =
+            (read_ne_i32(row, pid_offset), read_ne_i32(row, ppid_offset))
+        else {
+            continue;
+        };
         exists |= child == pid;
         if parent == pid {
             children.push(child);
@@ -100,28 +118,33 @@ fn children(pid: i32) -> Result<Vec<i32>, i32> {
         mib_count: 3,
         mib: [1, 14, 0, 0, 0, 0],
     };
-    let mut len = 0usize;
-    let load = |out: *mut c_void, len: *mut usize| {
-        // SAFETY: `TABLE.mib` has at least `TABLE.mib_count` entries and `out` has `*len` writable bytes (or is null for size query).
-        unsafe {
+    fn sysctl_read(mib: &[i32], out: Option<&mut [u8]>) -> Option<usize> {
+        let mut len = out.as_deref().map_or(0, <[u8]>::len);
+        let out_ptr = out
+            .map_or(ptr::null_mut(), |buf| buf.as_mut_ptr().cast::<c_void>());
+        // SAFETY: `mib` has `mib.len()` valid elements (`<= u32::MAX`) and `out_ptr` is
+        // either null (size query) or points to `len` writable bytes in `out`.
+        let rc = unsafe {
             sysctl(
-                TABLE.mib.as_ptr(),
-                TABLE.mib_count,
-                out,
-                len,
+                mib.as_ptr(),
+                mib.len() as u32,
+                out_ptr,
+                &mut len,
                 ptr::null_mut(),
                 0,
             )
-        }
+        };
+        (rc == 0).then_some(len)
+    }
+    let mib = &TABLE.mib[..TABLE.mib_count as usize];
+    let Some(len) = sysctl_read(mib, None) else {
+        return Err(2);
     };
-    if load(ptr::null_mut(), &mut len) != 0 {
-        return Err(2);
-    }
     let mut procs = vec![0u8; len];
-    if load(procs.as_mut_ptr().cast(), &mut len) != 0 {
+    let Some(actual_len) = sysctl_read(mib, Some(&mut procs)) else {
         return Err(2);
-    }
-    procs.truncate(len);
+    };
+    procs.truncate(actual_len);
     let (exists, list) =
         extract_children_from_kinfo(&procs, pid, TABLE.size, TABLE.pid, TABLE.ppid);
     if exists { Ok(list) } else { Err(1) }
@@ -147,17 +170,18 @@ fn children(_: i32) -> Result<Vec<i32>, i32> {
 }
 
 pub(crate) fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
-    if pid < 0 {
+    if pid < 0 || out.is_null() || count.is_null() {
         return 2;
     }
     #[cfg(windows)]
     use win::children;
-    // SAFETY: Caller passes valid writable `out` and `count` pointers; `xmalloc` allocation
-    // transfers ownership to the C/Neovim caller when status == 0.
+    let result = children(pid);
+    // SAFETY: Caller passes valid non-null writable `out` and `count` pointers; `xmalloc`
+    // allocation transfers ownership to the C/Neovim caller when status == 0.
     unsafe {
         *out = ptr::null_mut();
         *count = 0;
-        match children(pid) {
+        match result {
             Ok(pids) => {
                 if !pids.is_empty() {
                     let buf =
@@ -171,15 +195,6 @@ pub(crate) fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) 
             Err(status) => status,
         }
     }
-}
-
-#[cfg(windows)]
-unsafe extern "C" fn reovim_os_proc_children(
-    pid: i32,
-    out: *mut *mut i32,
-    count: *mut usize,
-) -> i32 {
-    unsafe { os_proc_children(pid, out, count) }
 }
 
 /// Checks whether process `pid` is currently running via `uv_kill(pid, 0)`.
@@ -209,52 +224,43 @@ pub extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
         os::kill(pid.wrapping_neg(), sig).is_ok()
     }
     #[cfg(windows)]
-    // SAFETY: Windows process APIs get only a positive pid and a signal value; logging takes static C strings.
-    unsafe {
-        if pid > 0 {
-            crate::logging::log_fmt(
-                2,
-                ptr::null(),
-                c"os_proc_tree_kill",
-                line!(),
-                true,
-                format_args!("terminating process tree: {pid}"),
-            );
-            win::kill_tree(pid as u32, sig)
-        } else {
-            crate::logging::log_fmt(
-                4,
-                ptr::null(),
-                c"os_proc_tree_kill",
-                line!(),
-                true,
-                format_args!("invalid pid: {pid}"),
-            );
-            false
+    {
+        // SAFETY: `log_fmt` accepts a null filename and static C function name.
+        unsafe {
+            if pid > 0 {
+                crate::logging::log_fmt(
+                    2,
+                    ptr::null(),
+                    c"os_proc_tree_kill",
+                    line!(),
+                    true,
+                    format_args!("terminating process tree: {pid}"),
+                );
+            } else {
+                crate::logging::log_fmt(
+                    4,
+                    ptr::null(),
+                    c"os_proc_tree_kill",
+                    line!(),
+                    true,
+                    format_args!("invalid pid: {pid}"),
+                );
+            }
         }
+        pid > 0 && win::kill_tree(pid as u32, sig)
     }
 }
 
 #[cfg(windows)]
-unsafe extern "C" fn reovim_os_proc_tree_kill(
-    pid: i32,
-    sig: i32,
-    log: unsafe extern "C" fn(i32, i32),
-) -> bool {
-    unsafe {
-        log(pid, sig);
-        if pid <= 0 {
-            return false;
-        }
-        win::kill_tree(pid as u32, sig)
-    }
-}
+pub(crate) use win::os_proc_info;
+
 #[cfg(windows)]
 mod win {
     use super::*;
     use crate::{allocation::Arena, decoration::ApiDict, script::api_object as vim};
     type Handle = *mut c_void;
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Process {
         size: u32,
         uses: u32,
@@ -283,9 +289,13 @@ mod win {
             }
         }
     }
+    impl Process {
+        fn name_bytes(&self) -> &[u8] {
+            cstr_prefix(&self.name)
+        }
+    }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetProcessId(h: Handle) -> u32;
         fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
         fn Process32First(h: Handle, entry: *mut Process) -> i32;
         fn Process32Next(h: Handle, entry: *mut Process) -> i32;
@@ -294,123 +304,135 @@ mod win {
         fn CloseHandle(h: Handle) -> i32;
     }
     const PROCESS_ALL_ACCESS: u32 = 0x001F_0FFF;
-    pub(super) fn open(pid: u32) -> Handle {
-        // SAFETY: `OpenProcess` is a standard Win32 syscall taking a PID integer.
-        unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) }
+    struct OwnedHandle(Handle);
+    impl OwnedHandle {
+        fn open_process(pid: u32) -> Option<Self> {
+            // SAFETY: `OpenProcess` is a standard Win32 syscall taking a PID integer.
+            let h = unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) };
+            (!h.is_null()).then_some(Self(h))
+        }
+        fn as_raw(&self) -> Handle {
+            self.0
+        }
+        fn terminate(&self, exit_code: u32) -> bool {
+            // SAFETY: `self.0` is a valid open process handle owned by `Self`.
+            unsafe { TerminateProcess(self.0, exit_code) != 0 }
+        }
     }
-    struct Snapshot(Handle);
-    impl Drop for Snapshot {
+    impl Drop for OwnedHandle {
         fn drop(&mut self) {
-            // SAFETY: `self.0` is an open Toolhelp32 snapshot handle owned by `Self`.
+            // SAFETY: `self.0` is an open Win32 handle owned by `Self`.
             unsafe {
                 CloseHandle(self.0);
             }
         }
     }
+    struct Snapshot(OwnedHandle);
     impl Snapshot {
         fn new() -> Option<Self> {
             // SAFETY: `CreateToolhelp32Snapshot` takes constant flags and returns INVALID_HANDLE_VALUE on error.
             let h = unsafe { CreateToolhelp32Snapshot(2, 0) };
-            if h.addr() == usize::MAX {
+            if h.addr() == usize::MAX || h.is_null() {
                 None
             } else {
-                Some(Self(h))
+                Some(Self(OwnedHandle(h)))
             }
         }
-        fn visit(&self, mut f: impl FnMut(&Process) -> bool) -> bool {
-            // SAFETY: `self.0` is a valid Toolhelp32 snapshot handle and `entry` is initialized.
-            unsafe {
-                let mut entry = Process::default();
-                if Process32First(self.0, &mut entry) == 0 {
-                    return false;
-                }
-                loop {
-                    if !f(&entry) || Process32Next(self.0, &mut entry) == 0 {
-                        break;
-                    }
-                }
-                true
+        fn iter(&self) -> SnapshotIter<'_> {
+            SnapshotIter {
+                snap: self,
+                entry: Process::default(),
+                started: false,
             }
+        }
+    }
+    struct SnapshotIter<'a> {
+        snap: &'a Snapshot,
+        entry: Process,
+        started: bool,
+    }
+    impl Iterator for SnapshotIter<'_> {
+        type Item = Process;
+        fn next(&mut self) -> Option<Self::Item> {
+            let step: unsafe extern "system" fn(Handle, *mut Process) -> i32 = if !self.started {
+                self.started = true;
+                Process32First
+            } else {
+                Process32Next
+            };
+            // SAFETY: `self.snap.0` is a valid open Toolhelp32 snapshot handle and
+            // `self.entry` is initialized with `size == size_of::<Process>()`.
+            if unsafe { step(self.snap.0.as_raw(), &mut self.entry) == 0 } {
+                return None;
+            }
+            Some(self.entry)
         }
     }
     pub(super) fn kill_tree(pid: u32, sig: i32) -> bool {
-        // SAFETY: `open(pid)` returns null or a valid process handle closed before returning.
-        unsafe {
-            let h = open(pid);
-            if h.is_null() {
-                return false;
+        let Some(proc) = OwnedHandle::open_process(pid) else {
+            return false;
+        };
+        if pid != 0
+            && let Some(snapshot) = Snapshot::new()
+        {
+            for entry in snapshot.iter() {
+                if entry.ppid == pid {
+                    kill_tree(entry.pid, sig);
+                }
             }
-            let killed = reovim_os_proc_tree_kill_rec(h, sig);
-            CloseHandle(h);
-            killed
         }
+        proc.terminate(sig as u32)
     }
     pub(super) fn children(pid: i32) -> Result<Vec<i32>, i32> {
-        let mut list = Vec::new();
         let Some(snapshot) = Snapshot::new() else {
             return Err(2);
         };
-        let ok = snapshot.visit(|entry| {
-            if entry.ppid == pid as u32 {
-                list.push(entry.pid as i32);
-            }
-            true
-        });
-        if ok { Ok(list) } else { Err(2) }
-    }
-    pub(super) unsafe extern "C" fn reovim_os_proc_tree_kill_rec(proc: Handle, sig: i32) -> bool {
-        unsafe {
-            if proc.is_null() {
-                return false;
-            }
-            let pid = GetProcessId(proc);
-            if pid != 0
-                && let Some(snapshot) = Snapshot::new()
-            {
-                snapshot.visit(|entry| {
-                    if entry.ppid == pid {
-                        let h = open(entry.pid);
-                        if !h.is_null() {
-                            reovim_os_proc_tree_kill_rec(h, sig);
-                            CloseHandle(h);
-                        }
-                    }
-                    true
-                });
-            }
-            TerminateProcess(proc, sig as u32) != 0
-        }
+        let mut iter = snapshot.iter();
+        let Some(first) = iter.next() else {
+            return Err(2);
+        };
+        let target_ppid = pid as u32;
+        let list = core::iter::once(first)
+            .chain(iter)
+            .filter(|entry| entry.ppid == target_ppid)
+            .map(|entry| entry.pid as i32)
+            .collect();
+        Ok(list)
     }
     pub use reovim_os_proc_info as os_proc_info;
     pub(crate) fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
+        if arena.is_null() {
+            return vim::empty_dict();
+        }
+        let Some(snapshot) = Snapshot::new() else {
+            return vim::empty_dict();
+        };
+        let Some(entry) = snapshot.iter().find(|entry| entry.pid == pid as u32) else {
+            return vim::empty_dict();
+        };
+        let name = entry.name_bytes();
+        // SAFETY: `arena` is a valid non-null arena pointer from the caller, `out` has
+        // capacity 3 for the three `put` calls, and `name` points into `entry.name` which
+        // outlives `reovim_upcall_l6a_arena_string` (which copies the bytes into `arena`).
         unsafe {
-            let mut out = vim::empty_dict();
-            let Some(snapshot) = Snapshot::new() else {
-                return out;
+            let mut out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(arena, 3);
+            vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
+            vim::put(
+                &mut out,
+                c"ppid",
+                vim::integer(i64::from(entry.ppid as i32)),
+            );
+            let api_name = vim::ApiString {
+                data: name.as_ptr().cast_mut(),
+                size: name.len(),
             };
-            snapshot.visit(|entry| {
-                if entry.pid != pid as u32 {
-                    return true;
-                }
-                out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(arena, 3);
-                vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
-                vim::put(
-                    &mut out,
-                    c"ppid",
-                    vim::integer(i64::from(entry.ppid as i32)),
-                );
-                let name = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string(
-                    entry.name.as_ptr(),
-                );
-                vim::put(
-                    &mut out,
-                    c"name",
-                    vim::string(crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
-                        arena, name,
-                    )),
-                );
-                false
-            });
+            vim::put(
+                &mut out,
+                c"name",
+                vim::string(crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
+                    arena, api_name,
+                )),
+            );
             out
         }
     }
@@ -418,7 +440,7 @@ mod win {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_children_from_kinfo, parse_proc_children_text};
+    use super::{cstr_prefix, extract_children_from_kinfo, parse_proc_children_text};
 
     #[test]
     fn extract_children_from_kinfo_finds_parent_and_direct_children() {
@@ -446,6 +468,10 @@ mod tests {
             extract_children_from_kinfo(&buf, 100, 0, 4, 8),
             (false, vec![])
         );
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 100, row_size, usize::MAX, 8),
+            (false, vec![])
+        );
     }
 
     #[test]
@@ -453,5 +479,12 @@ mod tests {
         assert_eq!(parse_proc_children_text(""), Vec::<i32>::new());
         assert_eq!(parse_proc_children_text("12 34\t56\n"), vec![12, 34, 56]);
         assert_eq!(parse_proc_children_text("10 bad 20"), vec![10, 20]);
+    }
+
+    #[test]
+    fn cstr_prefix_stops_at_first_nul_or_slice_end() {
+        assert_eq!(cstr_prefix(b"nvim.exe\0garbage"), b"nvim.exe");
+        assert_eq!(cstr_prefix(b"\0ignored"), b"");
+        assert_eq!(cstr_prefix(b"unterminated"), b"unterminated");
     }
 }

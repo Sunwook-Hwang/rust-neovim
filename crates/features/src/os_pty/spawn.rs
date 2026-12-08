@@ -1,15 +1,21 @@
 //! Unix terminal attributes, process creation and child status dispatch.
+use super::retired::reovim_unix_pty_spawn;
 use super::{close, reovim_unix_pty};
+use crate::ffi::libc_ext::{_exit, dup, execvp, fcntl, kill, setsid, strerror, waitpid};
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{
     event::{
         libuv_proc_host,
         loop_state::{read, write},
-        proc_host, runtime,
+        proc_host, runtime, stream_host,
     },
     filesystem::reovim_os_set_cloexec,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    marker::PhantomData,
+    ptr::{self, NonNull},
+};
 use std::sync::OnceLock;
 
 #[repr(C)]
@@ -42,72 +48,267 @@ pub struct Config {
     pub(super) wsignaled: fn(i32) -> i32,
     pub(super) wtermsig: fn(i32) -> i32,
 }
-use super::retired::reovim_unix_pty_spawn;
-use crate::ffi::libc_ext::{_exit, dup, execvp, fcntl, kill, setsid, strerror, waitpid};
+
 macro_rules! error {
     ($func:expr, $($arg:tt)+) => {
         crate::logging::log_fmt(4, ptr::null(), $func, line!(), true, format_args!($($arg)+))
     };
 }
-fn flags(term: *mut c_void, index: usize) -> u64 {
-    // SAFETY: `term` is a valid `termios` pointer and `index` is within `flag_offsets`.
-    unsafe {
-        let h = &reovim_unix_pty_spawn;
-        let off = h.flag_offsets[index];
-        match h.flag_width {
-            2 => read::<u16>(term, off).into(),
-            4 => read::<u32>(term, off).into(),
-            8 => read(term, off),
+
+/// 72-byte, 8-byte-aligned buffer matching `struct termios` on Unix targets
+/// (`sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct TermiosBuf {
+    bytes: [u8; 72],
+}
+
+impl TermiosBuf {
+    const fn zeroed() -> Self {
+        Self { bytes: [0; 72] }
+    }
+
+    #[inline(always)]
+    fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.bytes.as_mut_ptr().cast()
+    }
+
+    fn flag(&self, cfg: &Config, index: usize) -> u64 {
+        let off = cfg.flag_offsets[index];
+        match cfg.flag_width {
+            2 => u16::from_ne_bytes([self.bytes[off], self.bytes[off + 1]]).into(),
+            4 => u32::from_ne_bytes([
+                self.bytes[off],
+                self.bytes[off + 1],
+                self.bytes[off + 2],
+                self.bytes[off + 3],
+            ])
+            .into(),
+            8 => u64::from_ne_bytes([
+                self.bytes[off],
+                self.bytes[off + 1],
+                self.bytes[off + 2],
+                self.bytes[off + 3],
+                self.bytes[off + 4],
+                self.bytes[off + 5],
+                self.bytes[off + 6],
+                self.bytes[off + 7],
+            ]),
             _ => unreachable!("unsupported tcflag_t"),
         }
     }
-}
-fn set_flags(term: *mut c_void, index: usize, flags: u64) {
-    // SAFETY: `term` is a valid `termios` pointer and `index` is within `flag_offsets`.
-    unsafe {
-        let h = &reovim_unix_pty_spawn;
-        let off = h.flag_offsets[index];
-        match h.flag_width {
-            2 => write(term, off, flags as u16),
-            4 => write(term, off, flags as u32),
-            8 => write(term, off, flags),
+
+    fn set_flag(&mut self, cfg: &Config, index: usize, value: u64) {
+        let off = cfg.flag_offsets[index];
+        match cfg.flag_width {
+            2 => self.bytes[off..off + 2].copy_from_slice(&(value as u16).to_ne_bytes()),
+            4 => self.bytes[off..off + 4].copy_from_slice(&(value as u32).to_ne_bytes()),
+            8 => self.bytes[off..off + 8].copy_from_slice(&value.to_ne_bytes()),
             _ => unreachable!("unsupported tcflag_t"),
         }
     }
-}
-unsafe extern "C" fn reovim_init_termios(term: *mut c_void) {
-    unsafe {
-        let h = &reovim_unix_pty_spawn;
-        for (i, &value) in h.initial.iter().enumerate() {
-            set_flags(term, i, value);
+
+    fn apply_initial_flags(&mut self, cfg: &Config) {
+        for (i, &value) in cfg.initial.iter().enumerate() {
+            self.set_flag(cfg, i, value);
         }
-        (h.speeds)(term, 38400);
-        for (i, &value) in h.extra.iter().enumerate() {
+    }
+
+    fn apply_extra_flags(&mut self, cfg: &Config) {
+        for (i, &value) in cfg.extra.iter().enumerate() {
             if value != 0 {
-                set_flags(term, i, flags(term, i) | value);
+                let merged = self.flag(cfg, i) | value;
+                self.set_flag(cfg, i, merged);
             }
         }
-        let disabled = h.disabled as u8;
+    }
+
+    fn apply_control_chars(&mut self, cfg: &Config) {
+        let disabled = cfg.disabled as u8;
         let values = [
             3, 28, 127, 21, 4, disabled, disabled, 17, 19, 26, 18, 23, 22, 1, 0,
         ];
-        for (&index, value) in h.cc_index.iter().zip(values) {
-            if index >= 0 {
-                write(term, h.cc + index as usize, value);
+        for (&index, value) in cfg.cc_index.iter().zip(values) {
+            if let Ok(idx) = usize::try_from(index) {
+                self.bytes[cfg.cc + idx] = value;
             }
         }
     }
 }
-unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
+
+/// Borrowed typed handle over a live native `PtyProc` (`os/pty_proc.h`).
+#[derive(Clone, Copy)]
+struct LivePtyProc<'a> {
+    ptr: NonNull<c_void>,
+    _life: PhantomData<&'a mut c_void>,
+}
+
+impl<'a> LivePtyProc<'a> {
+    /// Wraps a non-null raw `PtyProc*` at an FFI boundary.
+    ///
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `PtyProc` for lifetime `'a`.
+    #[inline(always)]
+    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        NonNull::new(ptr).map(|ptr| Self {
+            ptr,
+            _life: PhantomData,
+        })
+    }
+
+    #[inline(always)]
+    fn as_ptr(self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+
+    #[inline(always)]
+    fn field_ptr(self, offset: usize) -> *mut c_void {
+        self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
+    }
+
+    #[inline(always)]
+    fn read_field<T: Copy>(self, offset: usize) -> T {
+        // SAFETY: `LivePtyProc<'a>` guarantees `self.ptr` is a live `PtyProc` with readable `offset`.
+        unsafe { read(self.ptr.as_ptr(), offset) }
+    }
+
+    #[inline(always)]
+    fn write_field<T>(self, offset: usize, value: T) {
+        // SAFETY: `LivePtyProc<'a>` guarantees `self.ptr` is a live `PtyProc` with writable `offset`.
+        unsafe { write(self.ptr.as_ptr(), offset, value) }
+    }
+
+    #[inline(always)]
+    fn loop_ptr(self) -> *mut c_void {
+        self.read_field(proc_host::LOOP)
+    }
+
+    #[inline(always)]
+    fn cwd_ptr(self) -> *const u8 {
+        self.read_field(libuv_proc_host::PROC_CWD)
+    }
+
+    #[inline(always)]
+    fn argv_ptr(self) -> *mut *mut u8 {
+        self.read_field(proc_host::ARGV)
+    }
+
+    #[inline(always)]
+    fn exepath_ptr(self) -> *const u8 {
+        self.read_field(libuv_proc_host::PROC_EXEPATH)
+    }
+
+    #[inline(always)]
+    fn env_ptr(self) -> *mut c_void {
+        self.read_field(libuv_proc_host::PROC_ENV)
+    }
+
+    #[inline(always)]
+    fn data_ptr(self) -> *mut c_void {
+        self.read_field(proc_host::DATA)
+    }
+
+    #[inline(always)]
+    fn pid(self) -> i32 {
+        self.read_field(proc_host::PID)
+    }
+
+    #[inline(always)]
+    fn set_pid(self, pid: i32) {
+        self.write_field(proc_host::PID, pid);
+    }
+
+    #[inline(always)]
+    fn set_fd(self, fd: i32) {
+        self.write_field(reovim_unix_pty.fd, fd);
+    }
+
+    #[inline(always)]
+    fn set_status(self, status: i32) {
+        self.write_field(proc_host::STATUS, status);
+    }
+
+    #[inline(always)]
+    fn init_winsize(self) {
+        let c = &reovim_unix_pty;
+        let height = self.read_field::<u16>(c.height);
+        let width = self.read_field::<u16>(c.width);
+        self.write_field(c.winsize, [height, width, 0, 0]);
+    }
+
+    #[inline(always)]
+    fn winsize_ptr(self) -> *mut c_void {
+        self.field_ptr(reovim_unix_pty.winsize)
+    }
+
+    #[inline(always)]
+    fn open_stream_uv_ptr(self, stream_offset: usize) -> Option<*mut c_void> {
+        let closed = self.read_field::<bool>(stream_offset + stream_host::CLOSED);
+        (!closed).then(|| self.field_ptr(stream_offset + stream_host::UV))
+    }
+
+    #[inline(always)]
+    fn state_cb(self) -> unsafe extern "C" fn(*mut c_void, bool, *mut c_void) {
+        self.read_field(reovim_unix_pty_spawn.state_cb)
+    }
+
+    #[inline(always)]
+    fn internal_exit_cb(self) -> unsafe extern "C" fn(*mut c_void) {
+        self.read_field(proc_host::INTERNAL_EXIT_CB)
+    }
+}
+
+/// Decoded child wait status from `waitpid(2)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChildStatus {
+    Stopped,
+    Continued,
+    Exited(i32),
+    Signaled(i32),
+    Other,
+}
+
+impl ChildStatus {
+    fn decode(cfg: &Config, raw_status: i32) -> Self {
+        if (cfg.wstopped)(raw_status) != 0 {
+            Self::Stopped
+        } else if (cfg.wcontinued)(raw_status) != 0 {
+            Self::Continued
+        } else if (cfg.wexited)(raw_status) != 0 {
+            Self::Exited((cfg.wexitstatus)(raw_status))
+        } else if (cfg.wsignaled)(raw_status) != 0 {
+            Self::Signaled(128 + (cfg.wtermsig)(raw_status))
+        } else {
+            Self::Other
+        }
+    }
+}
+
+fn init_termios(buf: &mut TermiosBuf) {
+    let h = &reovim_unix_pty_spawn;
+    buf.apply_initial_flags(h);
+    // SAFETY: `buf` is a 72-byte, 8-byte-aligned `TermiosBuf` matching `struct termios`.
     unsafe {
-        let h = &reovim_unix_pty_spawn;
+        (h.speeds)(buf.as_mut_ptr(), 38400);
+    }
+    buf.apply_extra_flags(h);
+    buf.apply_control_chars(h);
+}
+
+fn init_child(proc: LivePtyProc<'_>) -> ! {
+    let h = &reovim_unix_pty_spawn;
+    let cwd = proc.cwd_ptr();
+    let argv = proc.argv_ptr();
+    let exepath = proc.exepath_ptr();
+    let env = proc.env_ptr();
+    // SAFETY: Running in the newly forked child of `forkpty`; `proc` fields hold valid C pointers.
+    unsafe {
         let _ph = proc_host::native_host();
         // Only touch process-local state in the child of forkpty.
         setsid();
         for signal in h.reset_signals {
             (h.reset_signal)(signal);
         }
-        let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
         if !cwd.is_null() {
             let err = os::chdir_legacy(cwd);
             if err != 0 {
@@ -120,11 +321,8 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
                 _exit(122);
             }
         }
-        let argv = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
-        let program = read::<*const u8>(p, libuv_proc_host::PROC_EXEPATH);
-        let program = if program.is_null() { *argv } else { program };
-        *(h.environment)() =
-            libuv_proc_host::reovim_libuv_to_env(read(p, libuv_proc_host::PROC_ENV));
+        let program = if exepath.is_null() { *argv } else { exepath };
+        *(h.environment)() = libuv_proc_host::reovim_libuv_to_env(env);
         execvp(program, argv);
         error!(
             c"init_child",
@@ -135,6 +333,7 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
         _exit(122)
     }
 }
+
 fn cloexec(fd: i32) -> i32 {
     // SAFETY: Setting FD_CLOEXEC on a file descriptor via libc fcntl.
     unsafe {
@@ -142,9 +341,11 @@ fn cloexec(fd: i32) -> i32 {
         reovim_os_set_cloexec(fd, h.getfd, h.setfd, h.cloexec, (h.error_number)())
     }
 }
-unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_void) -> i32 {
+
+fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
+    let h = &reovim_unix_pty_spawn;
+    // SAFETY: `fd` is a valid open descriptor and `pipe` points to an initialized `uv_pipe_t`.
     unsafe {
-        let h = &reovim_unix_pty_spawn;
         let copy = dup(fd);
         if copy < 0 {
             let err = *(h.error_number)();
@@ -153,7 +354,7 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
                 "Failed to dup descriptor {fd}: {}",
                 crate::logging::cstr_lossy(strerror(err))
             );
-            return -err;
+            return Err(-err);
         }
         let err = if cloexec(copy) == -1 {
             let err = *(h.error_number)();
@@ -165,7 +366,7 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
         } else {
             let code = legacy::open_pipe(pipe, copy);
             if code == 0 {
-                return 0;
+                return Ok(());
             }
             error!(
                 c"set_duplicating_descriptor",
@@ -175,13 +376,15 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
             code
         };
         close(copy);
-        err
+        Err(err)
     }
 }
-fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
-    // SAFETY: `p` is a live `PtyProcess*` and `fd` is an open PTY master descriptor.
+
+fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
+    let h = &reovim_unix_pty_spawn;
+    // SAFETY: `fd` is an open PTY master descriptor; `fcntl`, `error_number`, and `strerror`
+    // operate on valid fd and thread-local errno state.
     unsafe {
-        let h = &reovim_unix_pty_spawn;
         let flags = fcntl(fd, h.getfl);
         let operation = if flags < 0 {
             Some("Failed to get master descriptor status flags")
@@ -207,56 +410,47 @@ fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
             );
             return Err(-err);
         }
-        for offset in [crate::event::proc_host::INPUT, crate::event::proc_host::OUT] {
-            let s = p.byte_add(offset);
-            if !read::<bool>(s, crate::event::stream_host::CLOSED) {
-                let code = reovim_set_duplicating_descriptor(
-                    fd,
-                    s.byte_add(crate::event::stream_host::UV),
-                );
-                if code != 0 {
-                    return Err(code);
-                }
-            }
-        }
-        Ok(())
     }
+    for offset in [proc_host::INPUT, proc_host::OUT] {
+        if let Some(uv_ptr) = proc.open_stream_uv_ptr(offset) {
+            duplicate_descriptor_to_pipe(fd, uv_ptr)?;
+        }
+    }
+    Ok(())
 }
+
 /// Lazily initialized default `struct termios` buffer (72 bytes, 8-byte aligned;
 /// `sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
 pub(super) fn default_termios() -> *mut c_void {
-    static DEFAULT_TERMIOS: OnceLock<[u64; 9]> = OnceLock::new();
+    static DEFAULT_TERMIOS: OnceLock<TermiosBuf> = OnceLock::new();
     let slot = DEFAULT_TERMIOS.get_or_init(|| {
-        let mut buf = [0u64; 9];
-        // SAFETY: `buf` is 72 bytes, 8-byte aligned, matching `struct termios` on Unix targets.
-        unsafe {
-            reovim_init_termios(buf.as_mut_ptr().cast());
-        }
+        let mut buf = TermiosBuf::zeroed();
+        init_termios(&mut buf);
         buf
     });
-    slot.as_ptr().cast_mut().cast()
+    slot.bytes.as_ptr().cast_mut().cast()
 }
 
 pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
+    let h = &reovim_unix_pty_spawn;
+    let termios = default_termios();
+    // SAFETY: Caller guarantees `p` is a live `PtyProc*` with valid loop, winsize, stream,
+    // and process fields for the duration of the spawn sequence.
     unsafe {
-        let c = &reovim_unix_pty;
-        let h = &reovim_unix_pty_spawn;
+        let Some(proc) = LivePtyProc::from_raw(p) else {
+            return -1;
+        };
         let _ph = proc_host::native_host();
-        let termios = default_termios();
-        let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
+        let loop_ = proc.loop_ptr();
         legacy::start_signal(
             loop_.byte_add(runtime::CHILDREN_WATCHER),
             legacy::pty_child_signal,
             h.reset_signals[0],
         );
-        write(
-            p,
-            c.winsize,
-            [read::<u16>(p, c.height), read(p, c.width), 0, 0],
-        );
+        proc.init_winsize();
         legacy::disable_stdio_inheritance();
         #[cfg(target_os = "macos")]
-        let fast = try_posix_spawn_pty(p, p.byte_add(c.winsize));
+        let fast = try_posix_spawn_pty(proc, proc.winsize_ptr());
         #[cfg(not(target_os = "macos"))]
         let fast: Option<(i32, i32)> = None;
 
@@ -264,7 +458,7 @@ pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             pair
         } else {
             let mut fd = -1;
-            let pid = (h.fork_pty)(&mut fd, termios, p.byte_add(c.winsize));
+            let pid = (h.fork_pty)(&mut fd, termios, proc.winsize_ptr());
             if pid < 0 {
                 let err = *(h.error_number)();
                 error!(
@@ -275,27 +469,28 @@ pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
                 return -err;
             }
             if pid == 0 {
-                reovim_init_child(p);
+                init_child(proc);
             }
             (fd, pid)
         };
-        if let Err(err) = attach_master(p, fd) {
+        if let Err(err) = attach_master(proc, fd) {
             close(fd);
-            kill(pid, crate::event::proc_host::KILL_SIGNAL);
+            kill(pid, proc_host::KILL_SIGNAL);
             waitpid(pid, ptr::null_mut(), 0);
             return err;
         }
-        write(p, c.fd, fd);
-        write(p, crate::event::proc_host::PID, pid);
+        proc.set_fd(fd);
+        proc.set_pid(pid);
         0
     }
 }
 
 #[cfg(target_os = "macos")]
 mod macos_fast_spawn {
+    use super::LivePtyProc;
     use super::super::close;
     use super::super::retired::reovim_unix_pty_spawn;
-    use crate::event::{libuv_proc_host, loop_state::read, proc_host};
+    use crate::event::libuv_proc_host;
     use crate::ffi::libc_ext::{
         openpty, posix_spawn, posix_spawn_file_actions_addchdir_np,
         posix_spawn_file_actions_adddup2, posix_spawn_file_actions_addopen,
@@ -352,6 +547,17 @@ mod macos_fast_spawn {
             .as_deref()
     }
 
+    /// Computes the `POSIX_SPAWN_SETSIGDEF` signal bitmask from `reset_signals`.
+    fn sigdef_mask(reset_signals: &[i32]) -> u32 {
+        let mut sigdef = 0u32;
+        for &sig in reset_signals {
+            if (1..=32).contains(&sig) {
+                sigdef |= 1u32 << (sig - 1);
+            }
+        }
+        sigdef
+    }
+
     /// Builds `[helper, program, argv[0], argv[1], ...]` for `rvim-pty-helper` from safe slices.
     fn build_helper_argv_slices<'a>(
         helper: &'a CStr,
@@ -367,30 +573,15 @@ mod macos_fast_spawn {
         Some(out)
     }
 
-    /// Builds `[helper, program, argv[0], argv[1], ..., NULL]` for `rvim-pty-helper`.
-    /// Builds the `rvim-pty-helper` argv pointer vector from `helper`, `program`, and `argv`.
-    fn build_helper_argv(
-        helper: &CStr,
-        program: *const u8,
-        argv: *mut *mut u8,
-    ) -> Option<Vec<*mut u8>> {
-        // SAFETY: Caller guarantees `argv` is NULL-terminated and `program` is non-null.
-        unsafe {
-            let mut argv_slices = Vec::with_capacity(6);
-            let mut cur = argv;
-            while !(*cur).is_null() {
-                argv_slices.push(CStr::from_ptr((*cur).cast()));
-                cur = cur.add(1);
-            }
-            let program_cstr = CStr::from_ptr(program.cast());
-            let built = build_helper_argv_slices(helper, program_cstr, &argv_slices)?;
-            let mut out: Vec<*mut u8> = built
-                .into_iter()
-                .map(|s| s.as_ptr().cast_mut().cast())
-                .collect();
-            out.push(ptr::null_mut());
-            Some(out)
-        }
+    /// Builds the NUL-terminated `rvim-pty-helper` argv pointer vector from safe `CStr` slices.
+    fn build_helper_argv(helper: &CStr, program: &CStr, argv: &[&CStr]) -> Option<Vec<*mut u8>> {
+        let built = build_helper_argv_slices(helper, program, argv)?;
+        let mut out: Vec<*mut u8> = built
+            .into_iter()
+            .map(|s| s.as_ptr().cast_mut().cast())
+            .collect();
+        out.push(ptr::null_mut());
+        Some(out)
     }
 
     /// Fast macOS PTY spawn via `openpty` + `posix_spawn` + native `rvim-pty-helper` (avoiding
@@ -399,34 +590,44 @@ mod macos_fast_spawn {
     /// Returns `None` to fall back cleanly to `forkpty(3)` if `rvim-pty-helper` is absent or on
     /// any spawn error.
     pub(super) fn try_posix_spawn_pty(
-        p: *mut c_void,
+        proc: LivePtyProc<'_>,
         winsize: *const c_void,
     ) -> Option<(i32, i32)> {
-        // SAFETY: `p` is a live `PtyProcess` with initialized `ARGV`, `PROC_EXEPATH`, `PROC_ENV`,
-        // and `PROC_CWD` fields; `winsize` is a valid `struct winsize`.
+        let helper = find_pty_helper()?;
+        let h = &reovim_unix_pty_spawn;
+        let argv_ptr = proc.argv_ptr();
+        if argv_ptr.is_null() {
+            return None;
+        }
+        let exepath = proc.exepath_ptr();
+        let env_in = proc.env_ptr();
+        let cwd = proc.cwd_ptr();
+        let sigdef = sigdef_mask(&h.reset_signals);
+
+        // SAFETY: `proc` holds valid C string pointers (`argv_ptr`, `exepath`, `cwd`) and
+        // `PROC_ENV`, `winsize` is a valid `struct winsize`, and `helper` is `'static`.
         unsafe {
-            let helper = find_pty_helper()?;
-            let h = &reovim_unix_pty_spawn;
-            let argv = read::<*mut *mut u8>(p, proc_host::ARGV);
-            if argv.is_null() {
+            let program_ptr = if exepath.is_null() { *argv_ptr } else { exepath };
+            if program_ptr.is_null() {
                 return None;
             }
-            let program = read::<*const u8>(p, libuv_proc_host::PROC_EXEPATH);
-            let program = if program.is_null() { *argv } else { program };
-            if program.is_null() {
-                return None;
-            }
-            if CStr::from_ptr(program.cast()).to_bytes().is_empty() {
+            let program = CStr::from_ptr(program_ptr.cast());
+            if program.to_bytes().is_empty() {
                 return None;
             }
 
-            let helper_argv = build_helper_argv(helper, program, argv)?;
-            let env_raw = libuv_proc_host::reovim_libuv_to_env(read(p, libuv_proc_host::PROC_ENV));
+            let mut argv_slices = Vec::with_capacity(6);
+            let mut cur = argv_ptr;
+            while !(*cur).is_null() {
+                argv_slices.push(CStr::from_ptr((*cur).cast()));
+                cur = cur.add(1);
+            }
+            let helper_argv = build_helper_argv(helper, program, &argv_slices)?;
+            let env_raw = libuv_proc_host::reovim_libuv_to_env(env_in);
             if env_raw.is_null() {
                 return None;
             }
             let envp = env_raw.cast::<*mut u8>();
-            let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
 
             let mut master = -1;
             let mut slave = -1;
@@ -462,12 +663,6 @@ mod macos_fast_spawn {
                 ok = posix_spawn_file_actions_addchdir_np(&mut fa, cwd) == 0;
             }
             if ok {
-                let mut sigdef: u32 = 0;
-                for &sig in &h.reset_signals {
-                    if (1..=32).contains(&sig) {
-                        sigdef |= 1u32 << (sig - 1);
-                    }
-                }
                 let flags =
                     POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
                 ok = posix_spawnattr_setflags(&mut attr, flags) == 0
@@ -532,23 +727,42 @@ mod macos_fast_spawn {
                 build_helper_argv_slices(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &[])
                     .is_none()
             );
+
+            let ptrs = build_helper_argv(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &argv)
+                .unwrap();
+            assert_eq!(ptrs.len(), 6);
+            assert_eq!(ptrs.last().copied(), Some(ptr::null_mut()));
+        }
+
+        #[test]
+        fn sigdef_mask_sets_only_valid_signal_bits() {
+            assert_eq!(
+                sigdef_mask(&[1, 15, 32, 0, -1, 33]),
+                (1u32 << 0) | (1u32 << 14) | (1u32 << 31)
+            );
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 use macos_fast_spawn::try_posix_spawn_pty;
+
 pub(crate) fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
+    let h = &reovim_unix_pty_spawn;
+    // SAFETY: `handle` is a live `uv_signal_t` owned by an editor `Loop` whose `children` list
+    // holds live `PtyProc` pointers; `waitpid` and process callbacks obey the event-loop contract.
     unsafe {
-        let h = &reovim_unix_pty_spawn;
         let loop_ = legacy::handle_loop_owner(handle);
         let mut i = 0;
         let mut status = 0;
         while i < read::<usize>(loop_, runtime::CHILDREN_SIZE) {
             let children = read::<*mut *mut c_void>(loop_, runtime::CHILDREN_ITEMS);
-            let p = *children.add(i);
+            let raw_proc = *children.add(i);
             i += 1;
-            let child = read(p, crate::event::proc_host::PID);
+            let Some(proc) = LivePtyProc::from_raw(raw_proc) else {
+                continue;
+            };
+            let child = proc.pid();
             let pid = loop {
                 let result = waitpid(child, &mut status, h.wait_flags);
                 if result >= 0 || *(h.error_number)() != reovim_unix_pty.interrupted {
@@ -558,20 +772,73 @@ pub(crate) fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
             if pid <= 0 {
                 continue;
             }
-            let stopped = (h.wstopped)(status) != 0;
-            if stopped || (h.wcontinued)(status) != 0 {
-                let cb: unsafe extern "C" fn(*mut c_void, bool, *mut c_void) = read(p, h.state_cb);
-                cb(p, stopped, read(p, crate::event::proc_host::DATA));
-            } else {
-                if (h.wexited)(status) != 0 {
-                    write(p, proc_host::STATUS, (h.wexitstatus)(status));
-                } else if (h.wsignaled)(status) != 0 {
-                    write(p, proc_host::STATUS, 128 + (h.wtermsig)(status));
+            let decoded = ChildStatus::decode(h, status);
+            match decoded {
+                ChildStatus::Stopped | ChildStatus::Continued => {
+                    let cb = proc.state_cb();
+                    cb(
+                        proc.as_ptr(),
+                        decoded == ChildStatus::Stopped,
+                        proc.data_ptr(),
+                    );
                 }
-                let cb: unsafe extern "C" fn(*mut c_void) =
-                    read(p, crate::event::proc_host::INTERNAL_EXIT_CB);
-                cb(p);
+                ChildStatus::Exited(code) | ChildStatus::Signaled(code) => {
+                    proc.set_status(code);
+                    let cb = proc.internal_exit_cb();
+                    cb(proc.as_ptr());
+                }
+                ChildStatus::Other => {
+                    let cb = proc.internal_exit_cb();
+                    cb(proc.as_ptr());
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn termios_buf_applies_flags_and_control_chars() {
+        let cfg = &reovim_unix_pty_spawn;
+        let mut buf = TermiosBuf::zeroed();
+        buf.apply_initial_flags(cfg);
+        buf.apply_extra_flags(cfg);
+        buf.apply_control_chars(cfg);
+
+        for i in 0..4 {
+            assert_eq!(buf.flag(cfg, i), cfg.initial[i] | cfg.extra[i]);
+        }
+        let disabled = cfg.disabled as u8;
+        let expected = [
+            3, 28, 127, 21, 4, disabled, disabled, 17, 19, 26, 18, 23, 22, 1, 0,
+        ];
+        for (&cc_idx, expected_val) in cfg.cc_index.iter().zip(expected) {
+            if let Ok(idx) = usize::try_from(cc_idx) {
+                assert_eq!(buf.bytes[cfg.cc + idx], expected_val);
+            }
+        }
+    }
+
+    #[test]
+    fn child_status_decodes_exited_signaled_stopped_and_continued() {
+        let cfg = &reovim_unix_pty_spawn;
+        assert_eq!(ChildStatus::decode(cfg, 0), ChildStatus::Exited(0));
+        assert_eq!(ChildStatus::decode(cfg, 42 << 8), ChildStatus::Exited(42));
+        assert_eq!(ChildStatus::decode(cfg, 9), ChildStatus::Signaled(128 + 9));
+        assert_eq!(
+            ChildStatus::decode(cfg, (5 << 8) | 0x7f),
+            ChildStatus::Stopped
+        );
+        #[cfg(target_os = "macos")]
+        let continued_raw = (0x13 << 8) | 0x7f;
+        #[cfg(not(target_os = "macos"))]
+        let continued_raw = 0xffff;
+        assert_eq!(
+            ChildStatus::decode(cfg, continued_raw),
+            ChildStatus::Continued
+        );
     }
 }
