@@ -352,7 +352,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             if defined
                                 || crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
                             {
-                                start = skip_spaces(p);
+                                start = reovim_base::text::reovim_text_skipwhite(p);
                                 hit = super::compare_prefix(
                                     *retired::ignorecase() != 0,
                                     start,
@@ -379,7 +379,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     if (*line != b'#'
                                         || super::compare_prefix(
                                             false,
-                                            skip_spaces(line.add(1)),
+                                            reovim_base::text::reovim_text_skipwhite(line.add(1)),
                                             c"define".as_ptr().cast(),
                                             6,
                                         ) != 0)
@@ -392,7 +392,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     {
                                         hit = false;
                                     }
-                                    p = skip_spaces(line);
+                                    p = reovim_base::text::reovim_text_skipwhite(line);
                                     if hit || (*p == b'/' && *p.add(1) == b'*') || *p == b'*' {
                                         p = line;
                                         while *p != 0 && p < start {
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             break 'completion;
                                         }
                                     }
-                                    aux = skip_spaces(line);
+                                    aux = reovim_base::text::reovim_text_skipwhite(line);
                                     already = aux;
                                     p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(aux);
                                     p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(p);
