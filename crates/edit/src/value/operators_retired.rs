@@ -471,11 +471,7 @@ impl Drop for OpfuncCallGuard {
 
 // Static callbacks previously owned by `ops.c`.
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_shift_message(
-    line_count: i32,
-    right: bool,
-    amount: i32,
-) {
+pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32) {
     let op = if right { ">" } else { "<" };
     let lines_word = if line_count == 1 { "line" } else { "lines" };
     let times_word = if amount == 1 { "time" } else { "times" };
@@ -608,12 +604,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_splice_cols(
-    row: i32,
-    col: i32,
-    old_col: i32,
-    new_col: i32,
-) {
+pub(crate) fn reovim_ops_splice_cols(row: i32, col: i32, old_col: i32, new_col: i32) {
     unsafe {
         extmark_splice_cols(
             *crate::startup::globals_retired::curbuf
@@ -634,11 +625,7 @@ pub(crate) use ml_get_pos_len as reovim_ops_pos_len;
 
 pub(crate) use ml_get_pos as reovim_ops_pos_ptr;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_changed_lines_col(
-    lnum: i32,
-    col: i32,
-    lnume: i32,
-) {
+pub(crate) fn reovim_ops_changed_lines_col(lnum: i32, col: i32, lnume: i32) {
     unsafe {
         changed_lines(
             *crate::startup::globals_retired::curbuf
@@ -720,7 +707,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_save_visual_for_gv() {
+pub(crate) fn reovim_ops_save_visual_for_gv() {
     unsafe {
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::startup::globals_retired::curbuf
@@ -855,7 +842,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) ->
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_extmark_splice(
+pub(crate) fn reovim_ops_extmark_splice(
     start_row: i32,
     start_col: i32,
     old_row: i32,
@@ -1251,7 +1238,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_call(motion_type: i32) {
+pub(crate) fn reovim_ops_opfunc_call(motion_type: i32) {
     unsafe {
         let label = match motion_type {
             0 => s(c"char"),
@@ -1311,12 +1298,12 @@ pub(crate) fn reovim_ops_is_command_key(c: i32) -> bool {
     c == K_COMMAND
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_free() {
+pub(crate) fn reovim_ops_opfunc_free() {
     // SAFETY: Main-thread callback teardown for `'operatorfunc'`.
     unsafe { callback_free(opfunc_cb_ptr()) };
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {
+pub(crate) fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {
     // SAFETY: Main-thread GC mark pass for `'operatorfunc'`.
     unsafe {
         set_ref_in_callback(
@@ -1574,7 +1561,7 @@ pub(crate) mod ops_hf {
     }
     pub(crate) use super::utf_char2cells as char2cells;
     #[inline(always)]
-    pub(crate) unsafe fn char2len(a0: i32) -> i32 {
+    pub(crate) fn char2len(a0: i32) -> i32 {
         utf_char2len(a0)
     }
     pub(crate) use super::appended_lines_mark;
@@ -1609,7 +1596,7 @@ pub(crate) mod ops_hf {
     pub(crate) use super::has_format_option;
     pub(crate) use super::utf_ptr2char as ptr2char;
     #[inline(always)]
-    pub(crate) unsafe fn eat_space(a0: i32) -> bool {
+    pub(crate) fn eat_space(a0: i32) -> bool {
         utf_eat_space(a0)
     }
     pub(crate) use super::line_breakcheck;

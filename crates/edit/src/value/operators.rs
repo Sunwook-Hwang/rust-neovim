@@ -299,10 +299,16 @@ impl Drop for RedoVisualGuard {
 }
 
 macro_rules! export {
+    (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        pub fn $symbol($($arg:$ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    };
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller passes valid editor pointers per the operators contract.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -360,7 +366,7 @@ fn resolve_op_type(table: &[[u8; 3]], char1: i32, char2: i32) -> Option<i32> {
 
 /// Translate a command name into an operator type.
 /// Must only be called with a valid operator name!
-unsafe fn get_op_type(char1: i32, char2: i32) -> i32 {
+fn get_op_type(char1: i32, char2: i32) -> i32 {
     let table = ops_hf::opchars_table();
     if let Some(op) = resolve_op_type(table, char1, char2) {
         op
@@ -370,7 +376,7 @@ unsafe fn get_op_type(char1: i32, char2: i32) -> i32 {
         table.len() as i32 - 1
     }
 }
-export!(reovim_get_op_type,get_op_type,(char1:i32,char2:i32) -> i32);
+export!(safe reovim_get_op_type,get_op_type,(char1:i32,char2:i32) -> i32);
 
 /// @return  true if operator "op" always works on whole lines.
 fn op_on_lines(op: i32) -> i32 {
@@ -653,7 +659,8 @@ export!(reovim_get_new_vts_indent,get_new_vts_indent,(left:bool,round:bool,amoun
 /// The rules for choosing a shiftwidth are:  If 'shiftwidth' is non-zero, use
 /// 'shiftwidth'; else if 'vartabstop' is not empty, use 'vartabstop'; else use
 /// 'tabstop'.
-unsafe fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
+fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and indent state are live.
     unsafe {
         let b = *ops_hf::current_buf();
         let sw_val: i64 = load(b, ops_hf::buf_sw());
@@ -689,7 +696,7 @@ unsafe fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i
         }
     }
 }
-export!(reovim_shift_line,shift_line,(left:bool,round:bool,amount:i32,call_changed_bytes:i32) -> ());
+export!(safe reovim_shift_line,shift_line,(left:bool,round:bool,amount:i32,call_changed_bytes:i32) -> ());
 
 /// struct block_def
 #[repr(C)]
@@ -1050,7 +1057,8 @@ unsafe fn mb_adjust_opend(oap: *mut c_void) {
 export!(reovim_mb_adjust_opend,mb_adjust_opend,(oap:*mut c_void) -> ());
 
 /// put byte 'c' at position 'lp', but verify that the position is valid
-unsafe fn pbyte(mut lp: Position, c: i32) {
+fn pbyte(mut lp: Position, c: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line at `lp` is live.
     unsafe {
         let p = crate::storage::memline::native::ml_get_buf_mut(
             *crate::startup::globals_retired::curbuf
@@ -1070,11 +1078,12 @@ unsafe fn pbyte(mut lp: Position, c: i32) {
         }
     }
 }
-export!(reovim_pbyte,pbyte,(lp:Position,c:i32) -> ());
+export!(safe reovim_pbyte,pbyte,(lp:Position,c:i32) -> ());
 
 /// Replace the character under the cursor with "c".
 /// This takes care of multi-byte characters.
-unsafe fn replace_character(c: i32) {
+fn replace_character(c: i32) {
+    // SAFETY: Single-threaded editor runtime; cursor line and undo state are live.
     unsafe {
         let n = *ops_hf::state();
 
@@ -1085,7 +1094,7 @@ unsafe fn replace_character(c: i32) {
         ops_hf::dec_cursor();
     }
 }
-export!(reovim_replace_character,replace_character,(c:i32) -> ());
+export!(safe reovim_replace_character,replace_character,(c:i32) -> ());
 
 /// Handle the (non-standard vi) tilde operator.  Also for "gu", "gU" and "g?".
 unsafe fn op_tilde(oap: *mut c_void) {
@@ -1284,7 +1293,8 @@ export!(reovim_swapchar,swapchar,(op_type:i32,pos:*mut Position) -> bool);
 
 /// When the cursor is on the NUL past the end of the line and it should not be
 /// there move it left.
-unsafe fn adjust_cursor_eol() {
+fn adjust_cursor_eol() {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor` and `curbuf` are live.
     unsafe {
         let cur = cursor();
         // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
@@ -1331,11 +1341,12 @@ unsafe fn adjust_cursor_eol() {
         }
     }
 }
-export!(reovim_adjust_cursor_eol,adjust_cursor_eol,() -> ());
+export!(safe reovim_adjust_cursor_eol,adjust_cursor_eol,() -> ());
 
 /// Reset 'linebreak' and take care of side effects.
 /// @return  the previous value, to be passed to restore_lbr().
-unsafe fn reset_lbr() -> bool {
+fn reset_lbr() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curwin` is live.
     unsafe {
         let lbr = field::<i32>(*ops_hf::current_win(), ops_hf::win_lbr());
         if *lbr == 0 {
@@ -1352,10 +1363,11 @@ unsafe fn reset_lbr() -> bool {
         true
     }
 }
-export!(reovim_reset_lbr,reset_lbr,() -> bool);
+export!(safe reovim_reset_lbr,reset_lbr,() -> bool);
 
 /// Restore 'linebreak' and take care of side effects.
-unsafe fn restore_lbr(lbr_saved: bool) {
+fn restore_lbr(lbr_saved: bool) {
+    // SAFETY: Single-threaded editor runtime; `curwin` is live.
     unsafe {
         let lbr = field::<i32>(*ops_hf::current_win(), ops_hf::win_lbr());
         if *lbr != 0 || !lbr_saved {
@@ -1372,7 +1384,7 @@ unsafe fn restore_lbr(lbr_saved: bool) {
         .field(reovim_state::typed_refs::win::VALID) &= !(0x01 | 0x02 | 0x08);
     }
 }
-export!(reovim_restore_lbr,restore_lbr,(lbr_saved:bool) -> ());
+export!(safe reovim_restore_lbr,restore_lbr,(lbr_saved:bool) -> ());
 
 unsafe fn clear_oparg(oap: *mut c_void) {
     unsafe { ptr::write_bytes(oap.cast::<u8>(), 0, ops_hf::op_size()) }
@@ -1407,11 +1419,11 @@ unsafe fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
 export!(reovim_did_set_operatorfunc,did_set_operatorfunc,(args:*mut c_void) -> *const u8);
 
 use ops_hf::{opfunc_free as free_operatorfunc_option, opfunc_set_ref as set_ref_in_opfunc};
-export!(reovim_free_operatorfunc_option,free_operatorfunc_option,() -> ());
+export!(safe reovim_free_operatorfunc_option,free_operatorfunc_option,() -> ());
 
 // Mark the global 'operatorfunc' callback with "copyID" so that it is not
 // garbage collected.
-export!(reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
+export!(safe reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
 
 /// Compute the byte count of the region from (start_lnum, start_col) to
 /// (end_lnum, end_col).
@@ -2715,13 +2727,14 @@ unsafe fn skipwhite(p: *mut u8) -> *mut u8 {
 /// to set those marks.
 ///
 /// @return  FAIL for failure, OK otherwise
-unsafe fn do_join(
+fn do_join(
     count: usize,
     insert_space: bool,
     save_undo: bool,
     use_formatoptions: bool,
     setmark: bool,
 ) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin`, undo, and marks are live.
     unsafe {
         let mut endcurr1 = 0i32;
         let mut endcurr2 = 0i32;
@@ -2950,7 +2963,7 @@ unsafe fn do_join(
         1
     }
 }
-export!(reovim_do_join,do_join,(count:usize,insert_space:bool,save_undo:bool,use_formatoptions:bool,setmark:bool) -> i32);
+export!(safe reovim_do_join,do_join,(count:usize,insert_space:bool,save_undo:bool,use_formatoptions:bool,setmark:bool) -> i32);
 
 /// Give some info about the position of the cursor (for "g CTRL-G").
 /// In Visual mode, give some info about the selected region.  (In this case,

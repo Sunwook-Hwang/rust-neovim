@@ -132,8 +132,8 @@ pub(crate) fn curwin() -> *mut c_void {
     }
 }
 
-unsafe fn buffer_field<T>(offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `offset` is a valid `buf_T` field offset of type `T`.
+fn buffer_field<T>(offset: usize) -> *mut T {
+    // SAFETY: Single-threaded editor runtime; `offset` is a valid `buf_T` field offset of type `T`.
     unsafe { curbuf().cast::<u8>().add(offset).cast() }
 }
 
@@ -194,8 +194,7 @@ pub(crate) extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
     unsafe { findmatch(ptr::null_mut(), c) }
 }
 pub(super) extern "C" fn native_edit_shift(left: bool, round: bool, amount: i32, call: bool) {
-    // SAFETY: Single-threaded editor runtime; current buffer and cursor are live.
-    unsafe { shift_line(left, round, amount, i32::from(call)) }
+    shift_line(left, round, amount, i32::from(call))
 }
 pub(super) extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
     // SAFETY: Single-threaded editor runtime; `curbuf` is live.
@@ -387,26 +386,26 @@ entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
     options::get_indent_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::indent_size_no_ts(p));
 entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::indent_size_ts(p,ts,vts));
-entry!("set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
-entry!("get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
+entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
+entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
 entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::briopt_check(briopt,w));
 entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->i32,
     super::get_breakindent_win(w,line));
-entry!("inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
+entry!(safe "inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
 scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::op_reindent,(op,how));
 entry!(safe "preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
 entry!(safe "may_do_si",entry_may_do_si,()->bool,options::may_do_si());
-entry!("ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
+entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::change_indent,(kind,amount,round,changed));
 entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::copy_indent(size,src));
 scratch!("ex_retab",entry_ex_retab,(eap:*mut c_void)->(),super::ex_retab,(eap));
-entry!("get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
+entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent,());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::fixthisline(get));
 entry!(safe "use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
     options::use_indentexpr_for_lisp());
-entry!("fix_indent",entry_fix_indent,()->(),super::fix_indent());
+entry!(safe "fix_indent",entry_fix_indent,()->(),super::fix_indent());
 entry!("f_indent",entry_f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
     super::f_indent(args,ret,data));
 entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),

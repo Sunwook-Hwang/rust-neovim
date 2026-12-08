@@ -564,10 +564,7 @@ pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
     }
 }
 pub(in crate::value::normal_mode) fn join(count: usize, insert_space: bool) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe {
-        do_join(count, insert_space, true, true, true);
-    }
+    do_join(count, insert_space, true, true, true);
 }
 pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.

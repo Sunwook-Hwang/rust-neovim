@@ -90,26 +90,28 @@ mod host {
     pub(super) use crate::cursor::viewport::reovim_win_col_off as col_off;
     pub(super) use crate::cursor::viewport::reovim_win_col_off2 as col_off2;
     #[inline]
-    pub(super) unsafe fn vcol(a0: *mut Position) -> i32 {
-        unsafe {
-            let mut col = 0;
-            crate::cursor::plines::reovim_getvcol(
-                *current_win(),
-                a0,
-                &mut col,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-            );
-            col
-        }
+    pub(super) fn vcol(a0: &mut Position) -> i32 {
+        let mut col = 0;
+        let win = {
+            // SAFETY: Single-threaded editor runtime; `curwin` is a live `win_T`.
+            unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current_win()) }
+        };
+        crate::cursor::plines::vcol(win, a0, Some(&mut col), None, None);
+        col
     }
     pub(super) use crate::cursor::viewport::reovim_changed_cline_bef_curs as changed_cline;
 }
 macro_rules! export {
+    (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        pub fn $symbol($($arg:$ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    };
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller passes valid editor pointers per the indent contract.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -361,7 +363,8 @@ unsafe fn indent_size_ts(s: *const u8, ts: i64, vts: *mut i32) -> i32 {
     }
 }
 export!(reovim_indent_size_ts,indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32);
-unsafe fn get_number_indent(line: i32) -> i32 {
+fn get_number_indent(line: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line and options are live.
     unsafe {
         if line
             > reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
@@ -405,7 +408,7 @@ unsafe fn get_number_indent(line: i32) -> i32 {
         }
     }
 }
-export!(reovim_get_number_indent,get_number_indent,(line:i32) -> i32);
+export!(safe reovim_get_number_indent,get_number_indent,(line:i32) -> i32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BreakindentOptions {
     shift: i32,
@@ -792,7 +795,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
     }
 }
 export!(reovim_get_breakindent_win,get_breakindent_win,(w:*mut c_void,line:*mut u8) -> i32);
-unsafe fn inindent(extra: i32) -> bool {
+fn inindent(extra: i32) -> bool {
     // SAFETY: Caller upholds the enclosing unsafe fn and `curwin`/`curbuf` are initialized.
     unsafe {
         let p = cursor();
@@ -801,7 +804,7 @@ unsafe fn inindent(extra: i32) -> bool {
         inindent_bytes(bytes, (*p).col, extra)
     }
 }
-export!(reovim_inindent,inindent,(extra:i32) -> bool);
+export!(safe reovim_inindent,inindent,(extra:i32) -> bool);
 unsafe fn lisp_match(p: *mut u8) -> i32 {
     // SAFETY: `p` is a valid NUL-terminated line and `curbuf`/options are initialized.
     unsafe {
@@ -830,7 +833,8 @@ unsafe fn fixthisline(get: unsafe extern "C" fn() -> i32) {
     }
 }
 export!(reovim_fixthisline,fixthisline,(get:unsafe extern "C" fn() -> i32) -> ());
-unsafe fn fix_indent() {
+fn fix_indent() {
+    // SAFETY: Single-threaded editor runtime; `curbuf` indent options are live.
     unsafe {
         if *host::paste() != 0 {
             return;
@@ -852,7 +856,7 @@ unsafe fn fix_indent() {
         }
     }
 }
-export!(reovim_fix_indent,fix_indent,() -> ());
+export!(safe reovim_fix_indent,fix_indent,() -> ());
 unsafe fn f_indent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
     unsafe {
         let n = retired::native_edit_lnum(args);
@@ -885,7 +889,8 @@ unsafe fn f_lispindent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
 }
 export!(reovim_f_lispindent,f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void) -> ());
 
-unsafe fn get_expr_indent() -> i32 {
+fn get_expr_indent() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `indentexpr` eval state are live.
     unsafe {
         let sandbox = retired::native_edit_insecure();
         let saved = ptr::read(host::script_context());
@@ -940,7 +945,7 @@ unsafe fn get_expr_indent() -> i32 {
         indent
     }
 }
-export!(reovim_get_expr_indent,get_expr_indent,() -> i32);
+export!(safe reovim_get_expr_indent,get_expr_indent,() -> i32);
 /// Builds the leading indent bytes for `copy_indent` in a single Safe Rust pass.
 fn build_copied_indent(
     size: i32,
@@ -1200,7 +1205,8 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
     }
 }
 export!(reovim_copy_indent,copy_indent,(size:i32,src:*mut u8) -> bool);
-unsafe fn ins_try_si(c: i32) {
+fn ins_try_si(c: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` smartindent state is live.
     unsafe {
         if ((reovim_base::editor_globals::did_si() || reovim_base::editor_globals::can_si_back())
             && c == 123)
@@ -1265,8 +1271,8 @@ unsafe fn ins_try_si(c: i32) {
         );
     }
 }
-export!(reovim_ins_try_si,ins_try_si,(c:i32) -> ());
-unsafe fn set_indent(size: i32, flags: i32) -> bool {
+export!(safe reovim_ins_try_si,ins_try_si,(c:i32) -> ());
+fn set_indent(size: i32, flags: i32) -> bool {
     // SAFETY: Current buffer, cursor, and memline pointers obey the editor indent contract.
     unsafe {
         let b = *host::current_buf();
@@ -1317,7 +1323,7 @@ unsafe fn set_indent(size: i32, flags: i32) -> bool {
         result
     }
 }
-export!(reovim_set_indent,set_indent,(size:i32,flags:i32) -> bool);
+export!(safe reovim_set_indent,set_indent,(size:i32,flags:i32) -> bool);
 unsafe fn next_lisp_char(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     unsafe {
         let next = ci.ptr.add(ci.chr.len as usize);
