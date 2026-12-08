@@ -2,96 +2,62 @@
 use super::{history::*, *};
 use crate::{
     allocation::xmalloc,
-    event::unpacker::{
-        push_additional_data, unpack_array, unpack_integer, unpack_keydict, unpack_skip,
-        unpack_string,
+    mpack::{
+        MPACK_EOF, MPACK_ERROR, MPACK_MAX_OBJECT_DEPTH, MPACK_NOMEM, MPACK_OK, MPACK_TOKEN_ARRAY,
+        MPACK_TOKEN_BIN, MPACK_TOKEN_MAP, MPACK_TOKEN_SINT, MPACK_TOKEN_STR, MPACK_TOKEN_UINT,
+        Node, UnpackerReader, parser_pop_in_slice, parser_push_in_slice, read_slice, rtoken_slice,
+        unpack_sint, unpack_uint,
     },
-    filesystem::buffered::file_try_read_buffered,
     value::decode::{decode_string, msgpack::unpack_typval},
 };
 use core::mem::size_of;
-use reovim_ui::api::helpers::reovim_api_copy_string as copy_string;
-#[repr(C)]
-struct Vector<T> {
-    pub size: usize,
-    capacity: usize,
-    pub items: *mut T,
-}
-impl<T> Default for Vector<T> {
-    fn default() -> Self {
-        Self {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        }
-    }
-}
-impl<T> Vector<T> {
-    fn take_items(&mut self) -> *mut T {
-        let items = self.items;
-        self.items = ptr::null_mut();
-        self.size = 0;
-        self.capacity = 0;
-        items
-    }
-}
-impl<T> Drop for Vector<T> {
-    fn drop(&mut self) {
-        // SAFETY: `items` is either null, transferred via `take_items`, or xmalloc-allocated by `unpack_keydict`/`push_additional_data`.
-        unsafe { xfree(self.items.cast()) };
-    }
-}
-fn empty_api_string() -> ApiString {
-    ApiString {
-        data: ptr::null_mut(),
-        size: 0,
-    }
-}
-#[repr(C)]
-struct MarkDict {
-    fields: u64,
-    name: i64,
-    line: i64,
-    col: i64,
-    file: ApiString,
-}
-impl Default for MarkDict {
-    fn default() -> Self {
-        Self {
-            fields: 0,
-            name: 0,
-            line: 0,
-            col: 0,
-            file: empty_api_string(),
-        }
-    }
-}
-#[repr(C)]
+
 #[derive(Default)]
-struct RegDict {
-    fields: u64,
-    lines: Vector<ApiString>,
-    unnamed: bool,
-    kind: i64,
-    name: i64,
-    width: i64,
+struct AdditionalBuf {
+    count: u32,
+    bytes: Vec<u8>,
 }
-#[repr(C)]
-struct BufDict {
-    fields: u64,
-    line: i64,
-    col: i64,
-    file: ApiString,
-}
-impl Default for BufDict {
-    fn default() -> Self {
-        Self {
-            fields: 0,
-            line: 0,
-            col: 0,
-            file: empty_api_string(),
-        }
+
+impl AdditionalBuf {
+    fn push(&mut self, data: &[u8]) {
+        self.count = self.count.wrapping_add(1);
+        self.bytes.extend_from_slice(data);
     }
+
+    fn into_native(self) -> Native {
+        if self.count == 0 {
+            return ptr::null_mut();
+        }
+        let mut raw = Vec::with_capacity(8 + self.bytes.len());
+        raw.extend_from_slice(&self.count.to_ne_bytes());
+        raw.extend_from_slice(&(self.bytes.len() as u32).to_ne_bytes());
+        raw.extend_from_slice(&self.bytes);
+        dupz_bytes(&raw).cast()
+    }
+}
+
+#[derive(Default)]
+struct MarkDict<'a> {
+    name: Option<i64>,
+    line: Option<i64>,
+    col: Option<i64>,
+    file: Option<&'a [u8]>,
+}
+
+#[derive(Default)]
+struct RegDict<'a> {
+    lines: Vec<&'a [u8]>,
+    unnamed: Option<bool>,
+    kind: Option<i64>,
+    name: Option<i64>,
+    width: Option<i64>,
+}
+
+#[derive(Default)]
+struct BufDict<'a> {
+    line: Option<i64>,
+    col: Option<i64>,
+    file: Option<&'a [u8]>,
 }
 #[repr(i32)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -146,6 +112,22 @@ fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
 fn decode_str_value(bytes: &[u8], blob: bool) -> crate::value::Value {
     // SAFETY: `bytes` is a valid readable slice for `decode_string`.
     unsafe { decode_string(bytes.as_ptr(), bytes.len(), blob, false) }
+}
+fn dup_api_string(bytes: &[u8]) -> ApiString {
+    ApiString {
+        data: dupz_bytes(bytes),
+        size: bytes.len(),
+    }
+}
+fn alloc_api_strings(lines: &[&[u8]]) -> *mut ApiString {
+    // SAFETY: Allocates `lines.len()` `ApiString` slots via `xmalloc` (freed by `Entry::drop`).
+    unsafe {
+        let buf = xmalloc(lines.len() * size_of::<ApiString>()).cast::<ApiString>();
+        for (i, line) in lines.iter().enumerate() {
+            buf.add(i).write(dup_api_string(line));
+        }
+        buf
+    }
 }
 fn has(fields: u64, index: u32) -> bool {
     fields & (1u64 << index) != 0
@@ -251,168 +233,375 @@ fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status 
         }
     }
 }
-struct Reader<'a> {
-    pos: *const u8,
-    len: usize,
-    extra: Vector<u8>,
-    detail: *mut u8,
-    _lifetime: core::marker::PhantomData<&'a [u8]>,
+enum Detail {
+    Static(&'static CStr),
+    Owned(Vec<u8>),
 }
+
+enum ExtraSink<'b> {
+    SelfExtra,
+    Local(&'b mut AdditionalBuf),
+}
+
+enum DictError {
+    Ok,
+    Failed,
+    NeedMore(&'static [u8]),
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    extra: AdditionalBuf,
+    detail: Option<Detail>,
+}
+
 impl<'a> Reader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
-            pos: bytes.as_ptr(),
-            len: bytes.len(),
-            extra: Vector::default(),
-            detail: ptr::null_mut(),
-            _lifetime: core::marker::PhantomData,
+            bytes,
+            extra: AdditionalBuf::default(),
+            detail: None,
         }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len()
     }
 
     fn take_extra(&mut self) -> Native {
-        self.extra.take_items().cast()
-    }
-
-    fn dupz_api(&self, s: ApiString) -> *mut u8 {
-        dupz_bytes(if s.size == 0 || s.data.is_null() {
-            &[]
-        } else {
-            // SAFETY: `s` was decoded by `unpack_keydict` from `self`'s live `'a` slice.
-            unsafe { core::slice::from_raw_parts(s.data, s.size) }
-        })
+        core::mem::take(&mut self.extra).into_native()
     }
 
     fn detail_cstr(&self) -> Option<&CStr> {
-        if self.detail.is_null() {
-            None
-        } else {
-            // SAFETY: `self.detail` is set by `unpack_keydict` to a NUL-terminated xmalloc string.
-            Some(unsafe { CStr::from_ptr(self.detail.cast()) })
+        match &self.detail {
+            Some(Detail::Static(c)) => Some(c),
+            Some(Detail::Owned(v)) => CStr::from_bytes_until_nul(v).ok(),
+            None => None,
         }
     }
-}
-impl Drop for Reader<'_> {
-    fn drop(&mut self) {
-        // SAFETY: `detail` is null or xmalloc-allocated by `unpack_keydict`; `self.extra` drops via `Vector::drop`.
-        unsafe { xfree(self.detail.cast()) };
-    }
-}
-enum DictTarget<'b> {
-    Search(&'b mut Search),
-    Mark(&'b mut MarkDict),
-    Reg(&'b mut RegDict),
-    Buf(&'b mut BufDict, &'b mut Vector<u8>),
-}
 
-impl<'a> Reader<'a> {
-    fn unpack_dict(&mut self, target: DictTarget<'_>) -> bool {
-        let (value, kind, extra): (*mut c_void, usize, *mut Vector<u8>) = match target {
-            DictTarget::Search(v) => ((&raw mut *v).cast(), 0, &raw mut self.extra),
-            DictTarget::Mark(v) => ((&raw mut *v).cast(), 1, &raw mut self.extra),
-            DictTarget::Reg(v) => ((&raw mut *v).cast(), 2, &raw mut self.extra),
-            DictTarget::Buf(v, ext) => ((&raw mut *v).cast(), 3, &raw mut *ext),
-        };
-        // SAFETY: Each `DictTarget` variant pairs its typed struct pointer with its exact keydict hash index; `self.pos`/`self.len` are a valid `'a` slice.
-        unsafe {
-            unpack_keydict(
-                value,
-                retired::parser_hash(kind),
-                extra.cast(),
-                &raw mut self.pos,
-                &raw mut self.len,
-                &raw mut self.detail,
-            )
+    fn set_key_error(&mut self, key: &[u8], suffix: &[u8]) {
+        let mut msg = Vec::with_capacity(4 + key.len() + suffix.len() + 1);
+        msg.extend_from_slice(b"has ");
+        msg.extend_from_slice(key);
+        msg.extend_from_slice(suffix);
+        msg.push(0);
+        self.detail = Some(Detail::Owned(msg));
+    }
+
+    fn read_token(&mut self) -> Result<crate::mpack::Token, i32> {
+        let (status, consumed, tok) = rtoken_slice(self.bytes);
+        self.bytes = &self.bytes[consumed..];
+        if status == MPACK_OK {
+            Ok(tok)
+        } else {
+            Err(status)
         }
     }
+
+    fn boolean(&mut self) -> Option<bool> {
+        let (&byte, rest) = self.bytes.split_first()?;
+        if byte & 0xfe != 0xc2 {
+            return None;
+        }
+        self.bytes = rest;
+        Some(byte & 1 != 0)
+    }
+
     fn array(&mut self) -> isize {
-        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
-        unsafe { unpack_array(&raw mut self.pos, &raw mut self.len) }
-    }
-    fn string(&mut self) -> Option<&'a [u8]> {
-        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`; non-null `ApiString` borrows from it.
-        unsafe {
-            let s = unpack_string(&raw mut self.pos, &raw mut self.len);
-            (!s.data.is_null()).then(|| core::slice::from_raw_parts(s.data, s.size))
+        match self.read_token() {
+            Ok(t) if t.kind == MPACK_TOKEN_ARRAY => t.length as isize,
+            _ => -1,
         }
     }
+
+    fn string(&mut self) -> Option<&'a [u8]> {
+        let (status, consumed, tok) = rtoken_slice(self.bytes);
+        if status == MPACK_OK && matches!(tok.kind, MPACK_TOKEN_STR | MPACK_TOKEN_BIN) {
+            let rest = &self.bytes[consumed..];
+            let len = tok.length as usize;
+            if rest.len() >= len {
+                let (s, tail) = rest.split_at(len);
+                self.bytes = tail;
+                return Some(s);
+            }
+        }
+        None
+    }
+
     fn integer(&mut self) -> Option<i64> {
-        let mut n = 0;
-        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
-        unsafe { unpack_integer(&raw mut self.pos, &raw mut self.len, &raw mut n).then_some(n) }
+        let t = self.read_token().ok()?;
+        match t.kind {
+            MPACK_TOKEN_UINT => Some(unpack_uint(t) as i64),
+            MPACK_TOKEN_SINT => Some(unpack_sint(t)),
+            _ => None,
+        }
     }
+
     fn skip(&mut self) -> i32 {
-        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
-        unsafe { unpack_skip(&raw mut self.pos, &raw mut self.len) }
+        let mut tokbuf = UnpackerReader::default();
+        let mut items = [Node::default(); MPACK_MAX_OBJECT_DEPTH as usize + 1];
+        items[0].position = usize::MAX;
+        let mut size = 0u32;
+        while !self.bytes.is_empty() {
+            let saved = self.bytes;
+            let (st, n, tok) = read_slice(&mut tokbuf, self.bytes);
+            self.bytes = &self.bytes[n..];
+            if st == MPACK_EOF {
+                continue;
+            }
+            if st == MPACK_ERROR {
+                self.bytes = saved;
+                return MPACK_ERROR;
+            }
+            if size == MPACK_MAX_OBJECT_DEPTH {
+                self.bytes = saved;
+                return MPACK_NOMEM;
+            }
+            let idx = parser_push_in_slice(&mut items, &mut size);
+            items[idx].token = tok;
+            while parser_pop_in_slice(&mut items, &mut size).is_some() {
+                if size == 0 {
+                    return MPACK_OK;
+                }
+            }
+        }
+        MPACK_EOF
     }
+
+    fn read_str_array(&mut self, key: &[u8], out: &mut Vec<&'a [u8]>) -> DictError {
+        let count = self.array();
+        if count < 0 {
+            self.set_key_error(key, b" key with non-array value");
+            return DictError::Failed;
+        }
+        out.reserve(count as usize);
+        for _ in 0..count as usize {
+            let Some(item) = self.string() else {
+                self.set_key_error(key, b" array with non-binary value");
+                return DictError::Failed;
+            };
+            out.push(item);
+        }
+        DictError::Ok
+    }
+
+    fn unpack_map(
+        &mut self,
+        mut sink: ExtraSink<'_>,
+        mut on_key: impl FnMut(&mut Self, &[u8]) -> Option<(u32, DictError)>,
+    ) -> bool {
+        let count = match self.read_token() {
+            Ok(t) if t.kind == MPACK_TOKEN_MAP => t.length as usize,
+            _ => {
+                self.detail = Some(Detail::Static(c"is not a dict"));
+                return false;
+            }
+        };
+        let mut seen = 0u64;
+        for _ in 0..count {
+            let entry_start = self.bytes;
+            let Some(key) = self.string() else {
+                self.detail = Some(Detail::Static(c"has key value which is not a string"));
+                return false;
+            };
+            if key.is_empty() {
+                self.detail = Some(Detail::Static(c"has empty key"));
+                return false;
+            }
+            let Some((bit, res)) = on_key(self, key) else {
+                if self.skip() != 0 {
+                    return false;
+                }
+                let consumed = entry_start.len() - self.bytes.len();
+                let extra = match &mut sink {
+                    ExtraSink::SelfExtra => &mut self.extra,
+                    ExtraSink::Local(buf) => *buf,
+                };
+                extra.push(&entry_start[..consumed]);
+                continue;
+            };
+            let flag = 1u64 << bit;
+            if seen & flag != 0 {
+                self.detail = Some(Detail::Static(c"duplicate key"));
+                return false;
+            }
+            seen |= flag;
+            match res {
+                DictError::Ok => {}
+                DictError::Failed => return false,
+                DictError::NeedMore(suffix) => {
+                    self.set_key_error(key, suffix);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn read_bool_field(&mut self, slot: &mut bool) -> DictError {
+        match self.boolean() {
+            Some(v) => {
+                *slot = v;
+                DictError::Ok
+            }
+            None => DictError::NeedMore(b" key value which is not a boolean"),
+        }
+    }
+
+    fn read_opt_bool_field(&mut self, slot: &mut Option<bool>) -> DictError {
+        match self.boolean() {
+            Some(v) => {
+                *slot = Some(v);
+                DictError::Ok
+            }
+            None => DictError::NeedMore(b" key value which is not a boolean"),
+        }
+    }
+
+    fn read_i64_field(&mut self, slot: &mut i64) -> DictError {
+        match self.integer() {
+            Some(v) => {
+                *slot = v;
+                DictError::Ok
+            }
+            None => DictError::NeedMore(b" key value which is not an integer"),
+        }
+    }
+
+    fn read_opt_i64_field(&mut self, slot: &mut Option<i64>) -> DictError {
+        match self.integer() {
+            Some(v) => {
+                *slot = Some(v);
+                DictError::Ok
+            }
+            None => DictError::NeedMore(b" key value which is not an integer"),
+        }
+    }
+
+    fn read_opt_str_field(&mut self, slot: &mut Option<&'a [u8]>) -> DictError {
+        match self.string() {
+            Some(v) => {
+                *slot = Some(v);
+                DictError::Ok
+            }
+            None => DictError::NeedMore(b" key value which is not a binary"),
+        }
+    }
+
+    fn unpack_search(&mut self, s: &mut Search) -> Option<&'a [u8]> {
+        let mut pat = None;
+        let mut fields = 0u64;
+        let ok = self.unpack_map(ExtraSink::SelfExtra, |r, key| {
+            let (bit, res) = match key {
+                b"sb" => (1, r.read_bool_field(&mut s.backward)),
+                b"sc" => (2, r.read_bool_field(&mut s.smartcase)),
+                b"se" => (3, r.read_bool_field(&mut s.at_end)),
+                b"sh" => (4, r.read_bool_field(&mut s.highlight)),
+                b"sl" => (5, r.read_bool_field(&mut s.has_offset)),
+                b"sm" => (6, r.read_bool_field(&mut s.magic)),
+                b"so" => (7, r.read_i64_field(&mut s.offset)),
+                b"sp" => (8, r.read_opt_str_field(&mut pat)),
+                b"ss" => (9, r.read_bool_field(&mut s.substitute)),
+                b"su" => (10, r.read_bool_field(&mut s.last)),
+                _ => return None,
+            };
+            fields |= 1u64 << bit;
+            Some((bit, res))
+        });
+        s.fields = fields;
+        if ok { Some(pat.unwrap_or(&[])) } else { None }
+    }
+
+    fn unpack_mark(&mut self, m: &mut MarkDict<'a>) -> bool {
+        self.unpack_map(ExtraSink::SelfExtra, |r, key| match key {
+            b"c" => Some((1, r.read_opt_i64_field(&mut m.col))),
+            b"f" => Some((2, r.read_opt_str_field(&mut m.file))),
+            b"l" => Some((3, r.read_opt_i64_field(&mut m.line))),
+            b"n" => Some((4, r.read_opt_i64_field(&mut m.name))),
+            _ => None,
+        })
+    }
+
+    fn unpack_register(&mut self, reg: &mut RegDict<'a>) -> bool {
+        self.unpack_map(ExtraSink::SelfExtra, |r, key| match key {
+            b"n" => Some((1, r.read_opt_i64_field(&mut reg.name))),
+            b"rc" => Some((2, r.read_str_array(key, &mut reg.lines))),
+            b"rt" => Some((3, r.read_opt_i64_field(&mut reg.kind))),
+            b"ru" => Some((4, r.read_opt_bool_field(&mut reg.unnamed))),
+            b"rw" => Some((5, r.read_opt_i64_field(&mut reg.width))),
+            _ => None,
+        })
+    }
+
+    fn unpack_buf(&mut self, buf: &mut BufDict<'a>, ext: &mut AdditionalBuf) -> bool {
+        self.unpack_map(ExtraSink::Local(ext), |r, key| match key {
+            b"c" => Some((1, r.read_opt_i64_field(&mut buf.col))),
+            b"f" => Some((2, r.read_opt_str_field(&mut buf.file))),
+            b"l" => Some((3, r.read_opt_i64_field(&mut buf.line))),
+            _ => None,
+        })
+    }
+
     fn payload(&mut self, e: &mut Entry) -> Result<usize, Error> {
         let is_unnamed_mark = matches!(e.data, EntryData::Jump(_) | EntryData::Change(_));
         match &mut e.data {
             EntryData::Header(_) => {}
             EntryData::Search(s) => {
-                if !self.unpack_dict(DictTarget::Search(s)) {
-                    s.pattern = empty_api_string();
+                let Some(pat) = self.unpack_search(s) else {
                     return Err(Error::SearchDict);
-                }
+                };
                 if !has(s.fields, 8) {
                     return Err(Error::SearchPattern);
                 }
-                // SAFETY: `s.pattern` was decoded from `self`'s live MessagePack buffer.
-                s.pattern = unsafe { copy_string(s.pattern, ptr::null_mut()) };
+                s.pattern = dup_api_string(pat);
             }
             EntryData::GlobalMark(m)
             | EntryData::Jump(m)
             | EntryData::LocalMark(m)
             | EntryData::Change(m) => {
                 let mut dict = MarkDict::default();
-                if !self.unpack_dict(DictTarget::Mark(&mut dict)) {
+                if !self.unpack_mark(&mut dict) {
                     return Err(Error::MarkDict);
                 }
-                if has(dict.fields, 4) {
+                if let Some(name) = dict.name {
                     if is_unnamed_mark {
                         return Err(Error::MarkName);
                     }
-                    m.name = dict.name as u8;
+                    m.name = name as u8;
                 }
-                if has(dict.fields, 3) {
-                    m.position[0] = dict.line as i32;
+                if let Some(line) = dict.line {
+                    m.position[0] = line as i32;
                 }
-                if has(dict.fields, 1) {
-                    m.position[1] = dict.col as i32;
+                if let Some(col) = dict.col {
+                    m.position[1] = col as i32;
                 }
-                if has(dict.fields, 2) {
-                    m.filename = self.dupz_api(dict.file);
+                if let Some(file) = dict.file {
+                    m.filename = dupz_bytes(file);
                 }
                 validate_mark_fields(m.position[0], m.position[1], !m.filename.is_null())?;
             }
             EntryData::Register(r) => {
                 let mut d = RegDict::default();
-                if !self.unpack_dict(DictTarget::Reg(&mut d)) {
+                if !self.unpack_register(&mut d) {
                     return Err(Error::RegDict);
                 }
-                if d.lines.size == 0 {
+                if d.lines.is_empty() {
                     return Err(Error::RegLines);
                 }
-                r.count = d.lines.size;
-                // SAFETY: `d.lines.items` has `r.count` decoded `ApiString` entries; `d.lines` frees itself on drop.
-                unsafe {
-                    r.contents = xmalloc(r.count * size_of::<ApiString>()).cast();
-                    for i in 0..r.count {
-                        r.contents
-                            .add(i)
-                            .write(copy_string(*d.lines.items.add(i), ptr::null_mut()));
-                    }
+                r.count = d.lines.len();
+                r.contents = alloc_api_strings(&d.lines);
+                if let Some(unnamed) = d.unnamed {
+                    r.unnamed = unnamed;
                 }
-                if has(d.fields, 4) {
-                    r.unnamed = d.unnamed;
+                if let Some(kind) = d.kind {
+                    r.kind = i32::from(kind as u8);
                 }
-                if has(d.fields, 3) {
-                    r.kind = i32::from(d.kind as u8);
+                if let Some(name) = d.name {
+                    r.name = name as u8;
                 }
-                if has(d.fields, 1) {
-                    r.name = d.name as u8;
-                }
-                if has(d.fields, 5) {
-                    r.width = d.width as usize;
+                if let Some(width) = d.width {
+                    r.width = width as usize;
                 }
             }
             EntryData::History(h) => {
@@ -454,10 +643,13 @@ impl<'a> Reader<'a> {
                     v.value = decode_str_value(s, blob);
                     return Ok(n as usize - 2 - usize::from(blob));
                 }
-                // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
-                if unsafe { unpack_typval(&raw mut self.pos, &raw mut self.len, &raw mut v.value) }
-                    != 0
-                {
+                let mut pos = self.bytes.as_ptr();
+                let mut len = self.bytes.len();
+                // SAFETY: `pos` and `len` denote a valid readable slice within `'a`, and `v.value` is writable.
+                let status = unsafe { unpack_typval(&raw mut pos, &raw mut len, &raw mut v.value) };
+                let consumed = self.bytes.len().saturating_sub(len);
+                self.bytes = &self.bytes[consumed..];
+                if status != 0 {
                     return Err(Error::VariableValue);
                 }
                 return Ok(n as usize - 2);
@@ -482,24 +674,16 @@ impl<'a> Reader<'a> {
                 items.reserve(n as usize);
                 for _ in 0..n as usize {
                     let mut d = BufDict::default();
-                    let mut ext = Vector::<u8>::default();
-                    if !self.unpack_dict(DictTarget::Buf(&mut d, &mut ext)) {
+                    let mut ext = AdditionalBuf::default();
+                    if !self.unpack_buf(&mut d, &mut ext) {
                         return Err(Error::BufferDict);
                     }
-                    let filename = if has(d.fields, 2) {
-                        self.dupz_api(d.file)
-                    } else {
-                        ptr::null_mut()
-                    };
-                    let pos = [
-                        if has(d.fields, 3) { d.line as i32 } else { 1 },
-                        if has(d.fields, 1) { d.col as i32 } else { 0 },
-                        0,
-                    ];
+                    let filename = d.file.map_or(ptr::null_mut(), dupz_bytes);
+                    let pos = [d.line.unwrap_or(1) as i32, d.col.unwrap_or(0) as i32, 0];
                     items.push(Buffer {
                         pos,
                         filename,
-                        extra: ext.take_items().cast(),
+                        extra: ext.into_native(),
                     });
                     validate_buffer_fields(pos[0], pos[1], !filename.is_null())?;
                 }
@@ -517,20 +701,14 @@ impl<'a> Reader<'a> {
             }
         };
         for _ in 0..additional {
-            let start = self.pos;
+            let start = self.bytes;
             if self.skip() != 0 {
                 return false;
             }
-            // SAFETY: `start` and `self.pos` lie within the same `'a` slice; `self.pos >= start`.
-            unsafe {
-                push_additional_data(
-                    (&raw mut self.extra).cast(),
-                    start,
-                    self.pos.offset_from(start) as usize,
-                );
-            }
+            let consumed = start.len() - self.bytes.len();
+            self.extra.push(&start[..consumed]);
         }
-        if self.len != 0 {
+        if !self.bytes.is_empty() {
             error(Error::ExtraBytes, pos, None);
             return false;
         }
@@ -604,7 +782,7 @@ pub(super) fn reovim_shada_read_next_item(
         let mut reader = Reader::new(slice);
         if verify || unknown && pos == 0 {
             let state = reader.skip();
-            let status = reovim_shada_check_status(parse_pos, state, reader.len);
+            let status = reovim_shada_check_status(parse_pos, state, reader.remaining());
             if verify || status != Status::Success {
                 if status != Status::Success {
                     return status;
@@ -739,6 +917,70 @@ mod tests {
         assert_eq!(
             validate_history_text(b":write\0extra"),
             Err(Error::HistoryZero)
+        );
+    }
+
+    #[test]
+    fn reader_primitives_and_skip_are_safe() {
+        // [ -5, "hi", true ]
+        let bytes = [0x93, 0xfb, 0xa2, b'h', b'i', 0xc3];
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.array(), 3);
+        assert_eq!(r.integer(), Some(-5));
+        assert_eq!(r.string(), Some(&b"hi"[..]));
+        assert_eq!(r.boolean(), Some(true));
+        assert_eq!(r.remaining(), 0);
+
+        // Skip nested map and string, verify trailing bytes preserved.
+        let nested = [0x81, 0xa1, b'k', 0x92, 0x01, 0xa2, b'x', b'y', 0x7f];
+        let mut r2 = Reader::new(&nested);
+        assert_eq!(r2.skip(), MPACK_OK);
+        assert_eq!(r2.remaining(), 1);
+        assert_eq!(r2.integer(), Some(0x7f));
+
+        // Truncated string and invalid tag.
+        let mut trunc = Reader::new(&[0xa5, b'a', b'b']);
+        assert_eq!(trunc.skip(), MPACK_EOF);
+        let mut invalid = Reader::new(&[0xc1]);
+        assert_eq!(invalid.skip(), MPACK_ERROR);
+    }
+
+    #[test]
+    fn reader_unpack_dicts_and_errors_are_safe() {
+        // { "c": 4, "f": "/tmp/a", "l": 12, "x": 99 }
+        let buf_item = [
+            0x84, 0xa1, b'c', 0x04, 0xa1, b'f', 0xa6, b'/', b't', b'm', b'p', b'/', b'a', 0xa1,
+            b'l', 0x0c, 0xa1, b'x', 0x63,
+        ];
+        let mut r = Reader::new(&buf_item);
+        let mut dict = BufDict::default();
+        let mut ext = AdditionalBuf::default();
+        assert!(r.unpack_buf(&mut dict, &mut ext));
+        assert_eq!(r.remaining(), 0);
+        assert_eq!(dict.col, Some(4));
+        assert_eq!(dict.line, Some(12));
+        assert_eq!(dict.file, Some(&b"/tmp/a"[..]));
+        assert_eq!(ext.count, 1);
+        assert_eq!(ext.bytes, &[0xa1, b'x', 0x63]);
+
+        // Duplicate key error.
+        let dup = [0x82, 0xa1, b'c', 0x01, 0xa1, b'c', 0x02];
+        let mut r_dup = Reader::new(&dup);
+        assert!(!r_dup.unpack_mark(&mut MarkDict::default()));
+        assert_eq!(r_dup.detail_cstr(), Some(c"duplicate key"));
+
+        // Non-dict error.
+        let mut r_non = Reader::new(&[0x90]);
+        assert!(!r_non.unpack_register(&mut RegDict::default()));
+        assert_eq!(r_non.detail_cstr(), Some(c"is not a dict"));
+
+        // Type mismatch error formats dynamic CStr detail.
+        let bad_type = [0x81, 0xa2, b'r', b'c', 0x01];
+        let mut r_bad = Reader::new(&bad_type);
+        assert!(!r_bad.unpack_register(&mut RegDict::default()));
+        assert_eq!(
+            r_bad.detail_cstr(),
+            Some(c"has rc key with non-array value")
         );
     }
 }

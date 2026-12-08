@@ -417,13 +417,12 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
             if *crate::startup::globals_retired::p_hi.get().cast::<i64>() != 0 {
                 wanted |= 1 << 4
             }
-            if !reovim_find_shada_parameter(i32::from(b'!')).is_null() {
+            if has_shada_parameter(b'!') {
                 wanted |= 1 << 6
             }
             let curwin =
                 crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            if !reovim_find_shada_parameter(i32::from(b'%')).is_null()
-                && read::<i32>(read::<Native>(curwin, h.args), h.argc) == 0
+            if has_shada_parameter(b'%') && read::<i32>(read::<Native>(curwin, h.args), h.argc) == 0
             {
                 wanted |= 1 << 9
             }

@@ -19,19 +19,15 @@ use crate::value::mbyte::retired::mb_strnicmp;
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,
-    environment::{
-        expand::expand_env,
-        home::{home_replace, home_replace_save},
-        stdpaths::stdpaths_user_state_subpath,
-    },
+    environment::{expand::expand_env, home::home_replace, stdpaths::stdpaths_user_state_subpath},
     event::loop_state::{read, write},
-    filesystem::buffered::{file_open, file_open_buffer},
-    options::copy_option_part,
+    filesystem::buffered::file_open,
 };
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
 };
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 
 type Native = *mut c_void;
 #[repr(C)]
@@ -86,16 +82,17 @@ impl ShadaFile {
     }
 
     fn open_buffer(bytes: &[u8]) -> Self {
-        let mut file = File::default();
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes for the lifetime of this `ShadaFile`.
-        unsafe {
-            file_open_buffer(
-                (&raw mut file).cast(),
-                bytes.as_ptr().cast_mut(),
-                bytes.len(),
-            );
-        }
-        Self(file)
+        let range = bytes.as_ptr_range();
+        Self(File {
+            fd: -1,
+            buffer: ptr::null_mut(),
+            read_pos: range.start.cast_mut(),
+            write_pos: range.end.cast_mut(),
+            writing: false,
+            eof: true,
+            nonblocking: false,
+            bytes_read: 0,
+        })
     }
 
     fn as_ref(&self) -> &File {
@@ -119,6 +116,11 @@ struct OwnedCPath(*mut u8);
 impl OwnedCPath {
     fn new(ptr: *mut u8) -> Option<Self> {
         if ptr.is_null() { None } else { Some(Self(ptr)) }
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates a NUL-terminated copy.
+        Self::new(unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() })
     }
 
     fn as_cstr(&self) -> &CStr {
@@ -302,8 +304,7 @@ fn report_verbose(fmt: &CStr, args: &[MsgArg<'_>]) {
 }
 
 fn now_timestamp() -> u64 {
-    // SAFETY: Main-thread wall-clock timestamp query.
-    unsafe { crate::os_time::reovim_os_time() }
+    reovim_base::upcalls::os_time_secs()
 }
 
 fn p_hi_limit() -> i64 {
@@ -383,31 +384,70 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
     u64::from_be_bytes(buf)
 }
 
-fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
-    let Ok(kind) = u8::try_from(kind) else {
-        return ptr::null_mut();
-    };
+fn p_shada_cstr() -> &'static CStr {
     // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
     unsafe {
         let p = *crate::startup::globals_retired::p_shada
             .get()
             .cast::<*mut u8>();
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        find_shada_parameter_offset(bytes, kind).map_or(ptr::null_mut(), |offset| p.add(offset))
+        if p.is_null() {
+            c""
+        } else {
+            CStr::from_ptr(p.cast())
+        }
     }
 }
+
+fn p_shadafile_cstr() -> Option<&'static CStr> {
+    // SAFETY: Main-thread read of global NUL-terminated `p_shadafile`.
+    unsafe {
+        let p = *crate::startup::globals_retired::p_shadafile
+            .get()
+            .cast::<*mut u8>();
+        (!p.is_null() && *p != 0).then(|| CStr::from_ptr(p.cast()))
+    }
+}
+
+fn expand_env_into(src: &CStr, dst: &mut [u8]) -> usize {
+    // SAFETY: `src` is NUL-terminated and `dst` has `dst.len()` writable bytes.
+    unsafe { expand_env(src.as_ptr().cast(), dst.as_mut_ptr(), dst.len() as i32) }
+}
+
+fn home_replace_into(src: &CStr, dst: &mut [u8]) -> usize {
+    // SAFETY: `src` is NUL-terminated and `dst` has `dst.len()` writable bytes.
+    unsafe {
+        home_replace(
+            false,
+            src.as_ptr().cast(),
+            dst.as_mut_ptr(),
+            dst.len(),
+            true,
+        )
+    }
+}
+
+fn mb_strnicmp_prefix(left: &[u8], right: &CStr) -> bool {
+    if left.is_empty() {
+        return true;
+    }
+    // SAFETY: `left` is readable for `left.len()` bytes and `right` is a valid NUL-terminated C string.
+    unsafe { mb_strnicmp(left.as_ptr(), right.as_ptr().cast(), left.len()) == 0 }
+}
+
+fn find_shada_parameter_cstr(shada: &CStr, kind: u8) -> Option<&CStr> {
+    let offset = find_shada_parameter_offset(shada.to_bytes(), kind)?;
+    CStr::from_bytes_with_nul(&shada.to_bytes_with_nul()[offset..]).ok()
+}
+
+pub(crate) fn has_shada_parameter(kind: u8) -> bool {
+    find_shada_parameter_cstr(p_shada_cstr(), kind).is_some()
+}
+
 pub(crate) fn reovim_get_shada_parameter(kind: i32) -> i32 {
     let Ok(kind) = u8::try_from(kind) else {
         return -1;
     };
-    // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
-    unsafe {
-        let p = *crate::startup::globals_retired::p_shada
-            .get()
-            .cast::<*mut u8>();
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        parse_shada_parameter_int(bytes, kind)
-    }
+    parse_shada_parameter_int(p_shada_cstr().to_bytes(), kind)
 }
 static DEFAULT_FILE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 fn reovim_shada_get_default_file() -> &'static CStr {
@@ -425,64 +465,57 @@ fn reovim_shada_get_default_file() -> &'static CStr {
         .as_c_str()
 }
 fn reovim_shada_filename(name: Option<&CStr>) -> Option<OwnedCPath> {
-    let mut raw: *const u8 = match name {
-        Some(c) if !c.to_bytes().is_empty() => c.as_ptr().cast(),
-        _ => ptr::null(),
-    };
-    // SAFETY: Main-thread read of `'shadafile'`/`'shada'` globals and `NameBuff` expansion.
-    unsafe {
-        if raw.is_null() {
-            let shadafile = *crate::startup::globals_retired::p_shadafile
-                .get()
-                .cast::<*mut u8>();
-            if !shadafile.is_null() && *shadafile != 0 {
-                if CStr::from_ptr(shadafile.cast()) == c"NONE" {
-                    return None;
-                }
-                raw = shadafile;
-            } else {
-                raw = reovim_find_shada_parameter(i32::from(b'n'));
-                if raw.is_null() || *raw == 0 {
-                    raw = reovim_shada_get_default_file().as_ptr().cast();
-                }
-                let tmp = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-                let len = expand_env(raw, tmp, retired::io().maxpath as i32);
-                return OwnedCPath::new(xmemdupz(tmp.cast(), len).cast());
-            }
-        }
-        OwnedCPath::new(xstrdup(raw))
+    if let Some(explicit) = name.filter(|c| !c.to_bytes().is_empty()) {
+        return OwnedCPath::from_bytes(explicit.to_bytes());
     }
+    if let Some(shadafile) = p_shadafile_cstr() {
+        if shadafile == c"NONE" {
+            return None;
+        }
+        return OwnedCPath::from_bytes(shadafile.to_bytes());
+    }
+    let raw = find_shada_parameter_cstr(p_shada_cstr(), b'n')
+        .filter(|c| !c.to_bytes().is_empty())
+        .unwrap_or_else(reovim_shada_get_default_file);
+    let max = retired::io().maxpath;
+    let mut tmp = vec![0u8; max.max(1)];
+    let len = expand_env_into(raw, &mut tmp);
+    OwnedCPath::from_bytes(&tmp[..len])
 }
 fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
     let max = retired::io().maxpath;
     let part_len = part.len().min(max + 1);
-    let part_ptr = part.as_mut_ptr();
-    // SAFETY: `name` is NUL-terminated, `part_ptr` has `part_len` writable bytes, and globals are main-thread.
-    unsafe {
-        let expanded = home_replace_save(false, name.as_ptr().cast());
-        let mut p = *crate::startup::globals_retired::p_shada
-            .get()
-            .cast::<*mut u8>();
-        let mut found = false;
-        while *p != 0 {
-            copy_option_part(
-                &raw mut p,
-                part_ptr,
-                part_len,
-                c", ".as_ptr().cast_mut().cast(),
-            );
-            if *part_ptr == b'r' {
-                let tmp = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-                home_replace(false, part_ptr.add(1), tmp, max, true);
-                if mb_strnicmp(tmp, expanded, CStr::from_ptr(tmp.cast()).count_bytes()) == 0 {
-                    found = true;
-                    break;
-                }
+    if part_len <= 1 {
+        return false;
+    }
+    let mut rest = p_shada_cstr().to_bytes();
+    let mut expanded: Option<Vec<u8>> = None;
+    let mut tmp = Vec::new();
+    while !rest.is_empty() {
+        let (len, consumed) = copy_option_part_bytes(rest, b", ", &mut part[..part_len]);
+        let skip = skip_to_option_part_offset(&rest[consumed..]);
+        if consumed + skip == 0 {
+            break;
+        }
+        rest = &rest[consumed + skip..];
+        if len > 0 && part[0] == b'r' {
+            let exp = expanded.get_or_insert_with(|| {
+                let mut buf = vec![0u8; name.to_bytes().len() + 3];
+                home_replace_into(name, &mut buf);
+                buf
+            });
+            if tmp.is_empty() {
+                tmp.resize(max.max(1), 0);
+            }
+            let pattern = CStr::from_bytes_until_nul(&part[1..=len]).unwrap_or(c"");
+            let tmp_len = home_replace_into(pattern, &mut tmp);
+            let exp_cstr = CStr::from_bytes_until_nul(exp).unwrap_or(c"");
+            if mb_strnicmp_prefix(&tmp[..tmp_len], exp_cstr) {
+                return true;
             }
         }
-        xfree(expanded.cast());
-        found
     }
+    false
 }
 fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
     // SAFETY: `fp` is a live open `File` reader.
@@ -660,6 +693,21 @@ mod tests {
         assert_eq!(parse_shada_parameter_int(opt, b'h'), -1);
         assert_eq!(parse_shada_parameter_int(opt, b'%'), -1);
         assert_eq!(parse_shada_parameter_int(b"s12abc", b's'), 12);
+    }
+
+    #[test]
+    fn find_shada_parameter_cstr_returns_tail_or_none() {
+        let opt = c"!,'100,n/tmp/main.shada,b";
+        assert_eq!(
+            find_shada_parameter_cstr(opt, b'\''),
+            Some(c"100,n/tmp/main.shada,b")
+        );
+        assert_eq!(
+            find_shada_parameter_cstr(opt, b'n'),
+            Some(c"/tmp/main.shada,b")
+        );
+        assert_eq!(find_shada_parameter_cstr(opt, b'b'), None);
+        assert_eq!(find_shada_parameter_cstr(c"", b'n'), None);
     }
 
     #[test]

@@ -342,7 +342,7 @@ fn write_records(
         if !header(out, o.limit) {
             return 2;
         }
-        if !reovim_find_shada_parameter(i32::from(b'%')).is_null() {
+        if has_shada_parameter(b'%') {
             let (timestamp, items) = reovim_shada_get_buflist(removable);
             let mut e = Entry {
                 owned: false,
@@ -362,8 +362,8 @@ fn write_records(
             w.jumps_size = reovim_shada_init_jumps(&mut w.jumps, removable);
         }
         if o.history[1] {
-            let highlight = !reovim_base::editor_globals::no_hlsearch()
-                && reovim_find_shada_parameter(i32::from(b'h')).is_null();
+            let highlight =
+                !reovim_base::editor_globals::no_hlsearch() && !has_shada_parameter(b'h');
             let used = search_was_last_used();
             reovim_shada_add_search_pattern(&mut w.search, false, used, highlight);
             reovim_shada_add_search_pattern(&mut w.substitute, true, used, highlight);
@@ -475,7 +475,7 @@ pub(super) fn reovim_shada_write(
         limit: if limit < 0 { 10 } else { limit as usize },
         files: option(b'\'') as usize,
         global_marks: option(b'f') != 0,
-        vars: !reovim_find_shada_parameter(i32::from(b'!')).is_null(),
+        vars: has_shada_parameter(b'!'),
         reg_lines: resolve_reg_lines(option(b'<'), option(b'"')),
         history: [false; 5],
     };
