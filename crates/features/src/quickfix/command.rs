@@ -41,7 +41,7 @@ pub(crate) fn parse_qf_action(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-unsafe fn emit_error(err: QfCommandError) {
+fn emit_error(err: QfCommandError) {
     // SAFETY: `err.message()` is a static NUL-terminated error string.
     unsafe {
         crate::message::emsg(err.message().as_ptr().cast());

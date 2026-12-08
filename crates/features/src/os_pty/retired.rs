@@ -28,7 +28,7 @@ use crate::ffi::libc_ext::{cfsetispeed, cfsetospeed, forkpty, signal};
 use crate::ffi::libc_ext::_NSGetEnviron;
 use crate::filesystem::buffered::errno_ptr as reovim_pty_errno;
 
-unsafe extern "C" fn reovim_pty_reset_signal(sig: i32) {
+fn reovim_pty_reset_signal(sig: i32) {
     // SAFETY: Resetting a child signal handler to SIG_DFL (0) is safe after fork.
     unsafe {
         // SIG_DFL == 0 on macOS and Linux.
@@ -49,7 +49,7 @@ unsafe extern "C" fn reovim_pty_fork(master: *mut i32, t: *mut c_void, w: *mut c
     unsafe { forkpty(master, ptr::null_mut(), t, w) }
 }
 
-unsafe extern "C" fn reovim_pty_environ() -> *mut *mut c_void {
+fn reovim_pty_environ() -> *mut *mut c_void {
     #[cfg(target_os = "macos")]
     // SAFETY: `_NSGetEnviron()` returns a valid pointer to the process `environ` global.
     unsafe {
@@ -61,7 +61,7 @@ unsafe extern "C" fn reovim_pty_environ() -> *mut *mut c_void {
     }
 }
 
-unsafe extern "C" fn reovim_pty_wstopped(s: i32) -> i32 {
+fn reovim_pty_wstopped(s: i32) -> i32 {
     #[cfg(target_os = "macos")]
     {
         i32::from((s & 0x7f) == 0x7f && (s >> 8) != 0x13)
@@ -72,7 +72,7 @@ unsafe extern "C" fn reovim_pty_wstopped(s: i32) -> i32 {
     }
 }
 
-unsafe extern "C" fn reovim_pty_wcontinued(s: i32) -> i32 {
+fn reovim_pty_wcontinued(s: i32) -> i32 {
     #[cfg(target_os = "macos")]
     {
         i32::from((s & 0x7f) == 0x7f && (s >> 8) == 0x13)
@@ -83,19 +83,19 @@ unsafe extern "C" fn reovim_pty_wcontinued(s: i32) -> i32 {
     }
 }
 
-unsafe extern "C" fn reovim_pty_wexited(s: i32) -> i32 {
+fn reovim_pty_wexited(s: i32) -> i32 {
     i32::from((s & 0x7f) == 0)
 }
 
-unsafe extern "C" fn reovim_pty_wexitstatus(s: i32) -> i32 {
+fn reovim_pty_wexitstatus(s: i32) -> i32 {
     (s >> 8) & 0xff
 }
 
-unsafe extern "C" fn reovim_pty_wsignaled(s: i32) -> i32 {
+fn reovim_pty_wsignaled(s: i32) -> i32 {
     i32::from((s & 0x7f) != 0x7f && (s & 0x7f) != 0)
 }
 
-unsafe extern "C" fn reovim_pty_wtermsig(s: i32) -> i32 {
+fn reovim_pty_wtermsig(s: i32) -> i32 {
     s & 0x7f
 }
 

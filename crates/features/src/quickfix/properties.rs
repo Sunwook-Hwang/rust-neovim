@@ -420,7 +420,7 @@ fn write_entry_index(l: &List, selected: i32, out: &mut DictMut<'_>) -> i32 {
     i32::from(out.add_number("idx", idx as i64))
 }
 
-unsafe fn write_context(l: &List, out: &mut DictMut<'_>) -> i32 {
+fn write_context(l: &List, out: &mut DictMut<'_>) -> i32 {
     if l.context.is_null() {
         return i32::from(out.add_empty_str("context"));
     }
@@ -436,7 +436,7 @@ unsafe fn write_context(l: &List, out: &mut DictMut<'_>) -> i32 {
     }
 }
 
-unsafe fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
+fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
     if l.callback.kind == 0 {
         return i32::from(out.add_empty_str("quickfixtextfunc"));
     }

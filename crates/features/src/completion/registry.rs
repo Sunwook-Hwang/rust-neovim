@@ -78,7 +78,8 @@ unsafe fn entry(array: *mut GArray, index: i32) -> *mut Command {
     unsafe { (*array).data.cast::<Command>().offset(index as isize) }
 }
 #[inline]
-pub(crate) unsafe fn local_commands() -> *mut GArray {
+pub(crate) fn local_commands() -> *mut GArray {
+    // SAFETY: Main-thread previous/current window and buffer are initialized.
     unsafe {
         let window = crate::value::window::control::reovim_prevwin_curwin();
         let buffer = *window
@@ -88,7 +89,8 @@ pub(crate) unsafe fn local_commands() -> *mut GArray {
         buffer.add(retired::BUF_UCMDS).cast()
     }
 }
-unsafe fn current() -> *mut GArray {
+fn current() -> *mut GArray {
+    // SAFETY: Main-thread `curbuf` is initialized.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *globals_retired::curbuf.get().cast(),

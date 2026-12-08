@@ -53,7 +53,8 @@ use crate::upcalls_l4_eval::{
 };
 
 #[inline]
-pub(super) unsafe extern "C-unwind" fn stacktrace_create() -> *mut c_void {
+pub(super) extern "C-unwind" fn stacktrace_create() -> *mut c_void {
+    // SAFETY: Main-thread stacktrace list allocation.
     unsafe { crate::runtime::retired::c_stacktrace_create().cast() }
 }
 #[inline]
@@ -118,7 +119,7 @@ use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_x_get_return_cmd as reovim_pending_return_command,
 };
 
-unsafe extern "C" fn reovim_exception_end_error(kind: i32) -> *const u8 {
+extern "C" fn reovim_exception_end_error(kind: i32) -> *const u8 {
     match kind {
         0 => c"E170: Missing :endwhile",
         1 => c"E170: Missing :endfor",
@@ -128,11 +129,13 @@ unsafe extern "C" fn reovim_exception_end_error(kind: i32) -> *const u8 {
     .cast()
 }
 
-unsafe extern "C-unwind" fn reovim_exception_source() -> *mut u8 {
+extern "C-unwind" fn reovim_exception_source() -> *mut u8 {
+    // SAFETY: Main-thread exestack sourcing file query.
     unsafe { estack_sfile(ESTACK_NONE) }
 }
 
-unsafe extern "C" fn reovim_exception_source_line() -> i32 {
+extern "C" fn reovim_exception_source_line() -> i32 {
+    // SAFETY: Main-thread exestack has an active entry.
     unsafe {
         let len = (*exestack.get()).len as usize;
         (*exestack.get())
@@ -205,7 +208,7 @@ unsafe extern "C" fn reovim_exception_format_point(
     }
 }
 
-unsafe extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
+extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
     if kind == 3 {
         return LINE_FORMAT;
     }
@@ -253,15 +256,15 @@ unsafe extern "C-unwind" fn reovim_exception_do_throw(stack: *mut c_void) {
     unsafe { c_do_throw(stack.cast()) }
 }
 
-unsafe extern "C" fn reovim_exception_interrupt_throws() -> bool {
+extern "C" fn reovim_exception_interrupt_throws() -> bool {
     true
 }
 
-unsafe extern "C" fn reovim_pending_interrupt() -> *const u8 {
+extern "C" fn reovim_pending_interrupt() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_interr).cast::<u8>()
 }
 
-unsafe extern "C" fn reovim_pending_errors_throw() -> bool {
+extern "C" fn reovim_pending_errors_throw() -> bool {
     true
 }
 
@@ -285,7 +288,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_command_debug(eap: *mut c_void)
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(eap.cast()) }
 }
 
-pub(super) unsafe extern "C" fn reovim_ex_command_text(kind: i32) -> *const u8 {
+pub(super) fn reovim_ex_command_text(kind: i32) -> *const u8 {
     match kind {
         0 => c"E579: :if nesting too deep",
         1 => c"E580: :endif without :if",
@@ -323,7 +326,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_command_expression_error(arg: *
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_command_endfunction() {
+pub(super) fn reovim_ex_command_endfunction() {
+    // SAFETY: Static error message emitted on the editor main thread.
     unsafe {
         let _ = crate::message::semsg_bytes(b"E193: :endfunction not inside a function");
     }
@@ -457,7 +461,7 @@ pub mod exc {
         reovim_exception_free_for
     }
     #[inline(always)]
-    pub(crate) fn end_error() -> unsafe extern "C" fn(i32) -> *const u8 {
+    pub(crate) fn end_error() -> extern "C" fn(i32) -> *const u8 {
         reovim_exception_end_error
     }
 }
@@ -580,7 +584,7 @@ pub mod life {
         reovim_exception_do_throw
     }
     #[inline(always)]
-    pub(crate) fn interrupt_throws() -> unsafe extern "C" fn() -> bool {
+    pub(crate) fn interrupt_throws() -> extern "C" fn() -> bool {
         reovim_exception_interrupt_throws
     }
 }
@@ -588,11 +592,11 @@ pub mod life {
 pub mod pend {
     use super::*;
     #[inline(always)]
-    pub(crate) fn interrupt_message() -> unsafe extern "C" fn() -> *const u8 {
+    pub(crate) fn interrupt_message() -> extern "C" fn() -> *const u8 {
         reovim_pending_interrupt
     }
     #[inline(always)]
-    pub(crate) fn errors_throw() -> unsafe extern "C" fn() -> bool {
+    pub(crate) fn errors_throw() -> extern "C" fn() -> bool {
         reovim_pending_errors_throw
     }
     #[inline(always)]
@@ -746,11 +750,7 @@ pub unsafe extern "C-unwind" fn c_ex_endtry(eap: *mut c_void) {
 }
 
 /// `void ex_endfunction(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endfunction")]
-pub unsafe extern "C-unwind" fn c_ex_endfunction(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_endfunction(eap) }
+pub extern "C-unwind" fn c_ex_endfunction(eap: *mut c_void) {
+    reovim_ex_endfunction(eap);
 }

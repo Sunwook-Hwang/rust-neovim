@@ -435,7 +435,7 @@ pub(crate) fn is_tag_header_or_meta_line(line: &[u8]) -> bool {
     prefix <= b"!_TAG_".as_slice()
         || (line.first() == Some(&b'!') && line.get(1).is_some_and(u8::is_ascii_lowercase))
 }
-pub(crate) unsafe fn reovim_tag_help_init(s: &mut State) -> bool {
+pub(crate) fn reovim_tag_help_init(s: &mut State) -> bool {
     // SAFETY: `s.filename` holds a NUL-terminated path and global option pointers are initialized.
     unsafe {
         let name_bytes = if s.text {
@@ -470,7 +470,7 @@ pub(crate) unsafe fn reovim_tag_help_init(s: &mut State) -> bool {
         true
     }
 }
-pub(crate) unsafe fn reovim_tag_stream_start(
+pub(crate) fn reovim_tag_stream_start(
     s: &mut State,
     sort_case: &mut bool,
     info: &mut SearchInfo,
@@ -539,7 +539,7 @@ pub(crate) unsafe fn reovim_tag_stream_start(
         true
     }
 }
-pub(crate) unsafe fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
+pub(crate) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
     let Some(file) = s.file.as_mut() else {
         return 2;
     };
@@ -596,7 +596,7 @@ pub(crate) unsafe fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> 
     }
     1
 }
-pub(crate) unsafe fn reovim_tag_convert_line(s: &mut State) {
+pub(crate) fn reovim_tag_convert_line(s: &mut State) {
     // SAFETY: `s.conversion` and NUL-terminated `s.line` are valid on the editor main thread.
     unsafe {
         let result = crate::value::mbyte::reovim_string_convert_ext(

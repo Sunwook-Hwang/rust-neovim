@@ -360,7 +360,6 @@ command!(reovim_ex_try, e, {
         }
     }
 });
-command!(reovim_ex_endfunction, e, {
-    let _ = e;
+pub extern "C-unwind" fn reovim_ex_endfunction(_e: *mut c_void) {
     retired::reovim_ex_command_endfunction();
-});
+}

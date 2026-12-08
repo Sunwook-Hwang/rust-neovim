@@ -449,7 +449,7 @@ impl Script {
         self.line_executed = 0;
     }
 }
-unsafe fn script() -> *mut Script {
+fn script() -> *mut Script {
     // SAFETY: `current_sctx` and `script_items` are live editor-thread globals.
     unsafe {
         let id = (*crate::startup::globals_retired::current_sctx

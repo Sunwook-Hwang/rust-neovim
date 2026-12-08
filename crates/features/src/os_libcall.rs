@@ -61,7 +61,7 @@ pub unsafe extern "C" fn entry_os_libcall(
     }
 }
 
-unsafe fn report_error(error: &CStr) -> bool {
+fn report_error(error: &CStr) -> bool {
     // SAFETY: error is NUL-terminated and remains valid during message formatting.
     unsafe {
         crate::message::semsg_fmt(

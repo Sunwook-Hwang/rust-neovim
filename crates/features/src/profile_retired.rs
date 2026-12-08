@@ -203,7 +203,8 @@ static pexpand_cmds: Commands = Commands([
 // `static` C callbacks of the retired file, ported one to one. `reovim_profile_translate`
 // was `_(message)`, so the startup table names `reovim_text_gettext`.
 /// `SOURCING_LNUM`.
-pub(crate) unsafe extern "C" fn reovim_profile_source_line() -> i32 {
+pub(crate) fn reovim_profile_source_line() -> i32 {
+    // SAFETY: Main-thread exestack has at least one active sourcing entry.
     unsafe {
         (*exestack.get())
             .data
@@ -212,7 +213,8 @@ pub(crate) unsafe extern "C" fn reovim_profile_source_line() -> i32 {
             .read()
     }
 }
-pub(crate) unsafe extern "C" fn reovim_profile_stderr() -> *mut c_void {
+pub(crate) fn reovim_profile_stderr() -> *mut c_void {
+    // SAFETY: C `stderr` stream global is process-initialized.
     unsafe { stderr }
 }
 pub(crate) unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
@@ -225,7 +227,8 @@ pub(crate) unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
         );
     }
 }
-pub(crate) unsafe extern "C" fn reovim_profile_set_flag(value: i64) {
+pub(crate) fn reovim_profile_set_flag(value: i64) {
+    // SAFETY: Main-thread v:profiling variable update.
     unsafe { set_vim_var_nr(VV_PROFILING, value) }
 }
 pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {

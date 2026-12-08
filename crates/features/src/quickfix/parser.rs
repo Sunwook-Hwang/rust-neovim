@@ -153,7 +153,7 @@ fn format_parser_error(code: i32, c: u8) -> Option<Vec<u8>> {
     Some(out)
 }
 
-unsafe fn parser_error(code: i32, c: i32) {
+fn parser_error(code: i32, c: i32) {
     if let Some(msg) = format_parser_error(code, c as u8) {
         // SAFETY: `semsg_bytes` formats a valid byte slice on the editor main thread.
         unsafe { crate::message::semsg_bytes(&msg) };
@@ -504,13 +504,7 @@ pub(super) unsafe fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
     }
 }
 
-unsafe fn field(
-    m: &crate::regex::Match,
-    index: i32,
-    f: &mut Fields,
-    code: usize,
-    prefix: i32,
-) -> i32 {
+fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefix: i32) -> i32 {
     // SAFETY: `m` is a completed regex match over a live NUL-terminated input buffer.
     unsafe {
         let p = m.start[index as usize];
@@ -603,49 +597,46 @@ unsafe fn extract(
     multiscan: bool,
     out: &mut *mut u8,
 ) -> i32 {
-    // SAFETY: `m` is a completed regex match over `input`.
-    unsafe {
-        let prefix = fmt.prefix as u8;
-        if matches!(prefix, b'C' | b'Z') && !multiline {
-            return 0;
-        }
-        f.kind = if b"EWIN".contains(&prefix) {
-            prefix as i8
-        } else {
-            0
-        };
-        for i in 0..14 {
-            let n = i32::from(fmt.captures[i]);
-            let status = if i == 0 && n > 0 {
-                field(m, n, f, 0, i32::from(prefix))
-            } else if i == 8 {
-                if fmt.flags == b'+' as i8 && !multiscan {
-                    f.copy_message(input);
-                    1
-                } else if n > 0 {
-                    field(m, n, f, 8, 0)
-                } else {
-                    1
-                }
-            } else if i == 9 && n > 0 {
-                let p = m.start[n as usize];
-                if p.is_null() {
-                    0
-                } else {
-                    *out = p;
-                    1
-                }
+    let prefix = fmt.prefix as u8;
+    if matches!(prefix, b'C' | b'Z') && !multiline {
+        return 0;
+    }
+    f.kind = if b"EWIN".contains(&prefix) {
+        prefix as i8
+    } else {
+        0
+    };
+    for i in 0..14 {
+        let n = i32::from(fmt.captures[i]);
+        let status = if i == 0 && n > 0 {
+            field(m, n, f, 0, i32::from(prefix))
+        } else if i == 8 {
+            if fmt.flags == b'+' as i8 && !multiscan {
+                f.copy_message(input);
+                1
             } else if n > 0 {
-                field(m, n, f, i, 0)
+                field(m, n, f, 8, 0)
             } else {
                 1
-            };
-            if status != 1 {
-                return status;
             }
+        } else if i == 9 && n > 0 {
+            let p = m.start[n as usize];
+            if p.is_null() {
+                0
+            } else {
+                *out = p;
+                1
+            }
+        } else if n > 0 {
+            field(m, n, f, i, 0)
+        } else {
+            1
+        };
+        if status != 1 {
+            return status;
         }
-        1
     }
+    1
 }
 
 /// Matches `input` (mutable NUL-terminated buffer of `len` bytes) against `fmt`, populating `fields`.

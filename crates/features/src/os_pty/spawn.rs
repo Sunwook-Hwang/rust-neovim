@@ -31,16 +31,16 @@ pub struct Config {
     pub(super) setfd: i32,
     pub(super) cloexec: i32,
     pub(super) error_number: unsafe extern "C" fn() -> *mut i32,
-    pub(super) reset_signal: unsafe extern "C" fn(i32),
+    pub(super) reset_signal: fn(i32),
     pub(super) speeds: unsafe extern "C" fn(*mut c_void, u32),
     pub(super) fork_pty: unsafe extern "C" fn(*mut i32, *mut c_void, *mut c_void) -> i32,
-    pub(super) environment: unsafe extern "C" fn() -> *mut *mut c_void,
-    pub(super) wstopped: unsafe extern "C" fn(i32) -> i32,
-    pub(super) wcontinued: unsafe extern "C" fn(i32) -> i32,
-    pub(super) wexited: unsafe extern "C" fn(i32) -> i32,
-    pub(super) wexitstatus: unsafe extern "C" fn(i32) -> i32,
-    pub(super) wsignaled: unsafe extern "C" fn(i32) -> i32,
-    pub(super) wtermsig: unsafe extern "C" fn(i32) -> i32,
+    pub(super) environment: fn() -> *mut *mut c_void,
+    pub(super) wstopped: fn(i32) -> i32,
+    pub(super) wcontinued: fn(i32) -> i32,
+    pub(super) wexited: fn(i32) -> i32,
+    pub(super) wexitstatus: fn(i32) -> i32,
+    pub(super) wsignaled: fn(i32) -> i32,
+    pub(super) wtermsig: fn(i32) -> i32,
 }
 use super::retired::reovim_unix_pty_spawn;
 use crate::ffi::libc_ext::{_exit, dup, execvp, fcntl, kill, setsid, strerror, waitpid};
@@ -133,7 +133,8 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
         _exit(122)
     }
 }
-unsafe fn cloexec(fd: i32) -> i32 {
+fn cloexec(fd: i32) -> i32 {
+    // SAFETY: Setting FD_CLOEXEC on a file descriptor via libc fcntl.
     unsafe {
         let h = &reovim_unix_pty_spawn;
         reovim_os_set_cloexec(fd, h.getfd, h.setfd, h.cloexec, (h.error_number)())

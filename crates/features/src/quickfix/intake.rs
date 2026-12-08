@@ -68,7 +68,7 @@ fn is_valid_expr_value(kind: i32, has_string: bool) -> bool {
     (kind == 2 && has_string) || kind == 4
 }
 
-unsafe fn intake_error(code: i32) {
+fn intake_error(code: i32) {
     let Some(msg) = intake_error_message(code) else {
         return;
     };
@@ -112,7 +112,8 @@ fn name(cmd: i32, group: usize) -> *mut u8 {
             NAMES[group][i].as_ptr().cast_mut().cast()
         })
 }
-unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
+fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
+    // SAFETY: Main-thread autocmd dispatch for quickfix events.
     unsafe {
         let n = name(cmd, group);
         if n.is_null() {
@@ -132,7 +133,8 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
         )
     }
 }
-unsafe fn pre(cmd: i32, group: usize, file: bool) -> bool {
+fn pre(cmd: i32, group: usize, file: bool) -> bool {
+    // SAFETY: Main-thread aborting check after quickfix pre-autocmd.
     unsafe {
         !(apply(cmd, group, false, file)
             && crate::upcalls_features::reovim_upcall_feat_ex_aborting())

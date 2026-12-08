@@ -445,7 +445,8 @@ pub(super) const fn empty_multi_match() -> MultiMatch {
 // Static callback shims matching the retired `quickfix.c` helpers.
 pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
 
-pub(super) unsafe fn reovim_qf_buffer_filetype() {
+pub(super) fn reovim_qf_buffer_filetype() {
+    // SAFETY: Main-thread local filetype option set to `"qf"`.
     unsafe {
         crate::options::reovim_set_option_value_give_err(
             K_OPT_FILETYPE,

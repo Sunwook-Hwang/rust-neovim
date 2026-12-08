@@ -230,10 +230,7 @@ use core::ffi::CStr;
 // them so the retirement test can compare the host fields against them. `_()` and
 // `NGETTEXT()` do not translate in this build (`ENABLE_LIBINTL=OFF`).
 
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_plural(
-    builtin: bool,
-    count: i32,
-) -> *const u8 {
+pub(super) fn reovim_fold_native_text_plural(builtin: bool, count: i32) -> *const u8 {
     let text: &CStr = match (builtin, count == 1) {
         (true, true) => c"+-%s%3d line: ",
         (true, false) => c"+-%s%3d lines: ",
@@ -242,13 +239,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_plural(
     };
     text.as_ptr().cast()
 }
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_error() {
+pub(super) fn reovim_fold_native_marker_error() {
     // SAFETY: `e_modifiable` is a valid NUL-terminated global error string.
     unsafe {
         emsg((&raw const globals_retired::e_modifiable).cast());
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: bool) {
+pub(super) fn reovim_fold_native_manual_error(create: bool) {
     // SAFETY: Static NUL-terminated error strings passed to `emsg` on the editor thread.
     unsafe {
         emsg(
@@ -261,7 +258,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: b
         );
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
+pub(super) fn reovim_fold_native_nofold_error() {
     // SAFETY: Static NUL-terminated error string passed to `emsg` on the editor thread.
     unsafe {
         emsg(s(c"E490: No fold found").cast());
@@ -338,10 +335,10 @@ entry!("clearFolding",entry_clearFolding,(w:Window)->(),reovim_fold_clear(w));
 entry!("foldUpdate",entry_foldUpdate,(w:Window,top:i32,bottom:i32)->(),reovim_fold_update(w,top,bottom));
 entry!("foldUpdateAfterInsert",entry_foldUpdateAfterInsert,()->(),reovim_fold_update_after_insert());
 entry!("foldUpdateAll",entry_foldUpdateAll,(w:Window)->(),reovim_fold_update_all(w));
-entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count));
+safe_entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count));
 entry!("foldInitWin",entry_foldInitWin,(w:Window)->(),reovim_fold_init(w));
 entry!("find_wl_entry",entry_find_wl_entry,(w:Window,line:i32)->i32,reovim_fold_cache_entry(w,line));
-entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
+safe_entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
 entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold_adjust_cursor(w));
 entry!("cloneFoldGrowArray",entry_cloneFoldGrowArray,(from:*mut GArray,to:*mut GArray)->(),reovim_fold_clone(from,to));
 entry!("deleteFoldRecurse",entry_deleteFoldRecurse,(buffer:*mut c_void,array:*mut GArray)->(),reovim_fold_delete_tree(buffer,array));

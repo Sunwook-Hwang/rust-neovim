@@ -131,7 +131,7 @@ impl State {
         &mut self.growing[..=len]
     }
 
-    unsafe fn copy_source_bytes(&mut self, src: &[u8]) {
+    fn copy_source_bytes(&mut self, src: &[u8]) {
         if src.len() > retired::IOSIZE - 2 {
             let len = cap_line_len(src.len());
             let dst = self.prepare_growing(src.len());
@@ -304,7 +304,7 @@ impl State {
         }
     }
 
-    pub(super) unsafe fn next_line(&mut self) -> LineStatus {
+    pub(super) fn next_line(&mut self) -> LineStatus {
         // SAFETY: `self` was initialized by `setup` and remains live on the editor thread.
         unsafe {
             let status = match self.source {

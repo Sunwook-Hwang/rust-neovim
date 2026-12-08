@@ -38,7 +38,7 @@ fn cache_ptr() -> *mut Cache {
     TAG_CACHE.with(Cell::as_ptr)
 }
 
-pub(super) unsafe fn free_cache() {
+pub(super) fn free_cache() {
     // SAFETY: `cache_ptr()` points to the thread-local tag match cache.
     unsafe {
         let cache = cache_ptr();
@@ -60,7 +60,8 @@ const ERRORS: [&CStr; 8] = [
     c"E427: There is only one matching tag",
     c"E428: Cannot go beyond last matching tag",
 ];
-unsafe fn error(id: usize) {
+fn error(id: usize) {
+    // SAFETY: Static error string translated and emitted on the editor main thread.
     unsafe {
         crate::message::reovim_emsg(super::display::translate(ERRORS[id].as_ptr().cast()));
     }
@@ -158,7 +159,8 @@ fn format_tag_count_message(
     pos
 }
 
-unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
+fn count_message(current: i32, count: i32, more: bool, ic: bool) {
+    // SAFETY: Main-thread `IObuff` and message output are initialized.
     unsafe {
         let cap = crate::message::host::io_capacity();
         let io = super::retired::iobuff_ptr();

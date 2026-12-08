@@ -40,7 +40,7 @@ unsafe fn borrowed_object(value: *const u8) -> ApiObject {
     unsafe { string(borrowed(value)) }
 }
 /// A new reference to a stored `complete`/`preview` Lua function.
-unsafe fn function_reference(slot: i32) -> ApiObject {
+fn function_reference(slot: i32) -> ApiObject {
     ApiObject {
         kind: retired::OBJECT_KINDS[5],
         data: ApiData {

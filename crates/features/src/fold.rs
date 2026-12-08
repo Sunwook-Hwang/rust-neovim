@@ -1074,7 +1074,8 @@ unsafe fn manual(position: Position, opening: bool, recursive: bool, done: *mut 
         manual_window(*host::current(), position.line, opening, recursive, done)
     }
 }
-unsafe fn repeat(position: Position, count: i32, opening: bool) {
+fn repeat(position: Position, count: i32, opening: bool) {
+    // SAFETY: Main-thread fold state and current window are initialized.
     unsafe {
         for n in 0..count {
             let mut done = 0;
@@ -1118,9 +1119,19 @@ query_export!(reovim_fold_info,(window:*mut c_void,line:i32)->FoldInfo,{fold_inf
 query_export!(reovim_fold_line_folded,(window:*mut c_void,line:i32)->bool,{fold_info(window,line).lines!=0});
 query_export!(reovim_fold_adjust_cursor,(window:*mut c_void)->(),{let line=field::<i32>(window,retired::W_CURSOR);has_fold(window,*line,line,ptr::null_mut(),true,ptr::null_mut());});
 query_export!(reovim_fold_manual,(position:Position,opening:bool,recursive:bool,done:*mut i32)->i32,{manual(position,opening,recursive,done)});
-query_export!(reovim_fold_repeat,(position:Position,count:i32,opening:i32)->(),{repeat(position,count,opening!=0)});
-query_export!(reovim_fold_open,(position:Position,count:i32)->(),{repeat(position,count,true)});
-query_export!(reovim_fold_close,(position:Position,count:i32)->(),{repeat(position,count,false)});
+pub fn reovim_fold_repeat(position: Position, count: i32, opening: i32) {
+    repeat(position, count, opening != 0);
+}
+/// # Safety
+/// Editor-thread fold operation; retained as `unsafe fn` for existing `crates/edit` callers.
+pub unsafe fn reovim_fold_open(position: Position, count: i32) {
+    repeat(position, count, true);
+}
+/// # Safety
+/// Editor-thread fold operation; retained as `unsafe fn` for existing `crates/edit` callers.
+pub unsafe fn reovim_fold_close(position: Position, count: i32) {
+    repeat(position, count, false);
+}
 query_export!(reovim_fold_open_recursive,(position:Position)->(),{manual(position,true,true,ptr::null_mut());});
 query_export!(reovim_fold_close_recursive,(position:Position)->(),{manual(position,false,true,ptr::null_mut());});
 safe_query_export!(reovim_fold_open_cursor,()->(),{check_update(*host::current());if reovim_fold_any(*host::current())!=0{loop{let mut done=0;let pos=*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current()).field(reovim_state::typed_refs::win::CURSOR);manual(pos,true,false,&mut done);if done&1==0{break;}}}});
@@ -1465,7 +1476,8 @@ fn move_range_safe(
     }
     changed
 }
-unsafe fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
+fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
+    // SAFETY: Main-thread fold state and current window are initialized.
     unsafe {
         let mut result = 0;
         check_update(*host::current());
@@ -1635,7 +1647,9 @@ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 mutation_export!(reovim_fold_create,(window:*mut c_void,start:Position,end:Position)->(),{create_fold(window,start,end)});
 mutation_export!(reovim_fold_delete,(window:*mut c_void,start:i32,end:i32,recursive:i32,visual:bool)->(),{delete_fold(window,start,end,recursive!=0,visual)});
 mutation_export!(reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),{let _=window;if move_range_safe(&mut FoldListMut::from_mut(&mut *array),first,last,destination,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
-mutation_export!(reovim_fold_move_to,(updown:bool,direction:i32,count:i32)->i32,{move_to(updown,direction,count)});
+pub fn reovim_fold_move_to(updown: bool, direction: i32, count: i32) -> i32 {
+    move_to(updown, direction, count)
+}
 mutation_export!(reovim_fold_update,(window:*mut c_void,top:i32,bottom:i32)->(),{update_folds(window,top,bottom)});
 mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDINVALID)=true;retired::redraw_later(window,retired::UPD_NOT_VALID);});
 mutation_export!(reovim_fold_update_after_insert,()->(),{let window=*host::current();if method(window,3,b'u')||method(window,0,b's')||method(window,1,b'x'){return;}reovim_fold_update_all(*host::current());reovim_fold_open_cursor();});

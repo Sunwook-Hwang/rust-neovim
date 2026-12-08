@@ -90,7 +90,8 @@ unsafe fn format_error(kind: i32, filename: *const u8) {
         crate::message::reovim_semsg();
     }
 }
-unsafe fn position_error(offset: i64) {
+fn position_error(offset: i64) {
+    // SAFETY: Main-thread error message buffer and formatting are initialized.
     unsafe {
         if crate::message::reovim_emsg_not_now() != 0 {
             return;

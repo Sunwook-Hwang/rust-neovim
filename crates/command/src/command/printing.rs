@@ -243,12 +243,7 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
 }
 /// # Safety
 /// Message globals are refreshed across Native callbacks and filtering retains early-return behavior.
-pub(crate) fn reovim_print_line(
-    line: i32,
-    number: bool,
-    list: bool,
-    first: bool,
-) {
+pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool) {
     unsafe {
         let saved = reovim_base::editor_globals::silent_mode();
         if crate::message::reovim_message_filtered(crate::storage::memline::reovim_ml_get(line)) {
@@ -434,11 +429,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg) {
 }
 /// # Safety
 /// Undo/append callbacks preserve borrowed source line lifetimes and refresh current cursor.
-pub(crate) fn reovim_ex_copy(
-    mut first: i32,
-    mut last: i32,
-    destination: i32,
-) {
+pub(crate) fn reovim_ex_copy(mut first: i32, mut last: i32, destination: i32) {
     unsafe {
         let count = last - first + 1;
         if *super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {

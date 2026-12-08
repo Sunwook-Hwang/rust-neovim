@@ -418,7 +418,8 @@ pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_attribute_e
 }
 
 /// `static bool reovim_expansion_arabic(void) { return p_arshape && !p_tbidi; }`
-pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_expansion_arabic() -> bool {
+pub(in crate::completion) fn reovim_usercmd_native_expansion_arabic() -> bool {
+    // SAFETY: Main-thread arabic option globals are initialized.
     unsafe {
         *globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0
             && *globals_retired::p_tbidi.get().cast_const().cast::<i32>() == 0
@@ -426,7 +427,8 @@ pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_expansion_a
 }
 
 /// `static int reovim_registry_sourcing(void) { return SOURCING_LNUM; }`
-pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_registry_sourcing() -> i32 {
+pub(in crate::completion) fn reovim_usercmd_native_registry_sourcing() -> i32 {
+    // SAFETY: Main-thread exestack is initialized.
     unsafe {
         let entry = (*exestack.get())
             .data
@@ -483,7 +485,7 @@ pub(super) unsafe extern "C" fn reovim_usercmd_native_context_mapping(
 }
 
 /// `static void reovim_definition_error(int kind)`
-pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_definition_error(kind: i32) {
+pub(in crate::completion) fn reovim_usercmd_native_definition_error(kind: i32) {
     // SAFETY: All error literals are valid NUL-terminated static strings.
     unsafe {
         match kind {
@@ -526,7 +528,7 @@ pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_exec
     }
 }
 
-pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_title() {
+pub(in crate::completion) fn reovim_usercmd_native_listing_title() {
     // SAFETY: Static NUL-terminated title literal passed to message output on editor thread.
     unsafe {
         msg_puts_title(s(
@@ -535,7 +537,7 @@ pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_list
     }
 }
 
-pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_none() {
+pub(in crate::completion) fn reovim_usercmd_native_listing_none() {
     // SAFETY: Static NUL-terminated message literal passed to message output on editor thread.
     unsafe {
         msg(s(c"No user-defined commands found"), 0);

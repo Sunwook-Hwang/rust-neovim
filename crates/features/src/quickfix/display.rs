@@ -4,7 +4,7 @@ use crate::{message, text, value::abi_types::Exarg, value::window};
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
-unsafe fn separator() {
+fn separator() {
     // SAFETY: `qfSep_hl_id` is a main-thread highlight ID static and `":"` is NUL-terminated.
     unsafe {
         message::reovim_msg_puts_hl(c":".as_ptr().cast(), retired::hl_sep_id(), false);

@@ -161,11 +161,11 @@ fn strip_c_comment_continuation(line: &[u8]) -> &[u8] {
     }
 }
 
-unsafe fn window() -> *mut c_void {
+fn window() -> *mut c_void {
     // SAFETY: Caller guarantees the current window pointer is initialized.
     unsafe { *super::host::current() }
 }
-unsafe fn line(lnum: i32) -> *mut u8 {
+fn line(lnum: i32) -> *mut u8 {
     // SAFETY: Caller guarantees `curbuf` is valid and `lnum` is in range.
     unsafe {
         retired::ml_get_buf(

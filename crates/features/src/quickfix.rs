@@ -492,7 +492,7 @@ pub unsafe extern "C" fn reovim_qf_new_list(stack: *mut Stack, text: *const u8) 
 
 /// # Safety
 /// `n` is a positive `'chistory'` / `'lhistory'` capacity.
-pub unsafe extern "C" fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
+pub fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
     if kind == 0 {
         // SAFETY: `actual()` is the main-thread global `ql_info_actual` `Stack`.
         unsafe {

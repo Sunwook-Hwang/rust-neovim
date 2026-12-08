@@ -62,7 +62,7 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
         out
     }
 }
-unsafe fn errorfile() -> Option<Vec<u8>> {
+fn errorfile() -> Option<Vec<u8>> {
     // SAFETY: Option pointers and tempname allocation run on the editor main thread.
     unsafe {
         if **retired::p_mef_ptr() == 0 {

@@ -11,7 +11,7 @@ pub struct CommandModifiers {
 }
 
 #[inline]
-unsafe fn current_tab_index() -> i32 {
+fn current_tab_index() -> i32 {
     // SAFETY: Caller runs on the editor thread where `current_tab` is initialized.
     unsafe {
         crate::value::window::reovim_tabpage_index(*crate::value::window::host::current_tab())

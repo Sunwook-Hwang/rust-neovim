@@ -42,7 +42,7 @@ impl JumpError {
     }
 }
 
-unsafe fn jump_error(err: JumpError) {
+fn jump_error(err: JumpError) {
     // SAFETY: `err.message()` is a static NUL-terminated error string.
     unsafe {
         crate::message::emsg(err.message().as_ptr().cast());

@@ -298,7 +298,7 @@ pub(crate) unsafe fn reovim_tag_get_results(
         result
     }
 }
-pub(crate) unsafe fn reovim_tag_length_advance(length: i32) {
+pub(crate) fn reovim_tag_length_advance(length: i32) {
     // SAFETY: Caller guarantees the message output subsystem is initialized.
     unsafe {
         if length == i32::MAX {

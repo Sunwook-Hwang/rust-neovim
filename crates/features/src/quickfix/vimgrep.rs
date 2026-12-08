@@ -81,7 +81,7 @@ enum VimgrepError {
 }
 
 impl VimgrepError {
-    unsafe fn emit(self) {
+    fn emit(self) {
         // SAFETY: Message strings are static C literals or valid NUL-terminated Vim strings.
         unsafe {
             match self {

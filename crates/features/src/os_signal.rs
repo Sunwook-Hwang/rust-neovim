@@ -101,7 +101,7 @@ fn watcher_ptr(index: usize) -> *mut c_void {
     })
 }
 
-unsafe fn unblock_signals() -> i32 {
+fn unblock_signals() -> i32 {
     #[cfg(windows)]
     {
         0
@@ -217,7 +217,8 @@ fn signal_name(signum: i32) -> &'static CStr {
     kind(signum).map_or(c"Unknown", |i| NAMES[i])
 }
 
-unsafe fn deadly_signal(signum: i32) -> ! {
+fn deadly_signal(signum: i32) -> ! {
+    // SAFETY: Fatal signal handler sets v:dying and exits on the editor thread.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
         reovim_base::editor_globals::set_v_dying(1);

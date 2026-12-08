@@ -96,7 +96,7 @@ macro_rules! export {
         }
     };
 }
-unsafe fn context(index: usize) -> i32 {
+fn context(index: usize) -> i32 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { *crate::options::host::completion_contexts().add(index) }
 }
@@ -870,7 +870,7 @@ internal!(reovim_cmdline_paste_str, (text:*const u8,literally:bool) -> (), {
     }
 });
 
-unsafe fn option_hidden(index: i32) -> bool {
+fn option_hidden(index: i32) -> bool {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         if index == -1 {
@@ -1862,7 +1862,7 @@ export!(reovim_ExpandUserLua, (xp:*mut c_void,count:*mut i32,matches:*mut *mut *
     reovim_process_user_list(value.data.list,matches,count);
     1
 });
-unsafe fn cached_name(names: crate::decoration::ApiObject, index: i32) -> *mut u8 {
+fn cached_name(names: crate::decoration::ApiObject, index: i32) -> *mut u8 {
     // SAFETY: `names` is an owned `ApiObject` array; `index < size` keeps pointer in bounds.
     unsafe {
         if names.kind == 5 && index < names.data.array.size as i32 {
@@ -3348,7 +3348,7 @@ internal!(reovim_cmdline_paste, (register:i32,literally:bool,remove_carriage_ret
     true
 });
 
-unsafe fn command_history_entry(kind: i32, index: i32) -> *mut c_void {
+fn command_history_entry(kind: i32, index: i32) -> *mut c_void {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         crate::options::host::cmdline_history_entries(kind)
@@ -5131,7 +5131,7 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
 });
 
 // Shared reset is support code; it is not another original port.
-unsafe fn command_window_reset(clear_buffer: bool) {
+fn command_window_reset(clear_buffer: bool) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         reovim_base::editor_globals::set_cmdwin_type(0);

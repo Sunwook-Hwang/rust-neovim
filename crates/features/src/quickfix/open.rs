@@ -52,7 +52,7 @@ pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe { reovim_buffer_type(b, t) }
 }
-unsafe fn reset() {
+fn reset() {
     // SAFETY: `curwin` is live on the editor main thread.
     unsafe {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -67,7 +67,7 @@ unsafe fn reset() {
 }
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_open_find_help() -> *mut c_void {
+pub fn reovim_qf_open_find_help() -> *mut c_void {
     // SAFETY: `firstwin` list is live on the editor main thread.
     unsafe {
         let mut p = *crate::value::window::host::first_win();
@@ -93,7 +93,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_open_find_help() -> *mut c_void {
 }
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_open_find_normal() -> *mut c_void {
+pub fn reovim_qf_open_find_normal() -> *mut c_void {
     // SAFETY: `firstwin` list is live on the editor main thread.
     unsafe {
         let mut p = *crate::value::window::host::first_win();
@@ -151,7 +151,7 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
 }
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_open_tab_file(number: i32) -> bool {
+pub fn reovim_qf_open_tab_file(number: i32) -> bool {
     // SAFETY: Tabpage and window lists are live on the editor main thread.
     unsafe {
         let mut t = *crate::value::window::host::first_tab();
@@ -244,7 +244,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_open_location_file(
 }
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_open_quick_file(number: i32) {
+pub fn reovim_qf_open_quick_file(number: i32) {
     // SAFETY: Window lists and switchbuf flags are live on the editor main thread.
     unsafe {
         let mut p = *crate::value::window::host::current_win();
@@ -344,7 +344,8 @@ pub unsafe extern "C-unwind" fn reovim_qf_open_file(reference: *mut Stack) -> i3
         1
     }
 }
-unsafe fn option(slot: usize, text: Option<&'static [u8]>) {
+fn option(slot: usize, text: Option<&'static [u8]>) {
+    // SAFETY: Main-thread local option update for quickfix window.
     unsafe {
         let value = if let Some(s) = text {
             OptionValue {
@@ -365,18 +366,19 @@ unsafe fn option(slot: usize, text: Option<&'static [u8]>) {
         options::reovim_set_option_value_give_err(OPTION_IDS[slot], value, retired::OPT_LOCAL);
     }
 }
-unsafe fn set_options() {
+fn set_options() {
+    option(0, None);
+    option(1, Some(b"quickfix\0"));
+    option(2, Some(b"hide\0"));
+    reset();
+    // SAFETY: `curwin` is live on the editor main thread.
     unsafe {
-        option(0, None);
-        option(1, Some(b"quickfix\0"));
-        option(2, Some(b"hide\0"));
-        reset();
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
         )
         .field(reovim_state::typed_refs::win::DIFF) = 0;
-        option(3, Some(b"manual\0"));
     }
+    option(3, Some(b"manual\0"));
 }
 unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
     unsafe {

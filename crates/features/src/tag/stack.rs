@@ -117,7 +117,7 @@ impl<'a> TagStack<'a> {
     }
 }
 
-unsafe fn error(code: i32) {
+fn error(code: i32) {
     let msg = if code == 0 {
         c"E986: Cannot modify the tag stack within tagfunc"
     } else {
@@ -157,7 +157,7 @@ pub(crate) unsafe fn reovim_tag_stack_free(item: *mut Entry) {
     }
 }
 
-unsafe fn details(e: &Entry, out: &mut DictMut<'_>) {
+fn details(e: &Entry, out: &mut DictMut<'_>) {
     // SAFETY: `e.name` and optional `e.user` are NUL-terminated; `list` is owned by `out`.
     unsafe {
         out.add_cstr_ptr("tagname", e.name);

@@ -2,7 +2,8 @@
 use super::*;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_put_line as reovim_put_line;
 use std::fmt::Write as _;
-unsafe fn visual() {
+fn visual() {
+    // SAFETY: Main-thread visual/window globals are initialized.
     unsafe {
         let w = *super::host::current();
         if !*crate::startup::globals_retired::VIsual_active
@@ -68,7 +69,8 @@ unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
 /// `foldclosed(line)` and `foldclosedend(line)` in the current window.
 /// # Safety
 /// The fold hosts and the current window are live (editor main thread).
-pub unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
+pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
+    // SAFETY: Main-thread current window and fold tree are initialized.
     unsafe {
         let w = *super::host::current();
         if line < 1
@@ -214,7 +216,9 @@ unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
 macro_rules! finish_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
  pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
-finish_export!(reovim_fold_visual,()->(),h,{visual()});
+pub fn reovim_fold_visual() {
+    visual();
+}
 finish_export!(reovim_fold_script_closed,(args:*mut c_void,result:*mut c_void,end:bool)->(),h,{closed(args,result,end)});
 finish_export!(reovim_fold_script_level,(args:*mut c_void,result:*mut c_void)->(),h,{script_level(args,result)});
 finish_export!(reovim_fold_put,(file:*mut c_void,window:*mut c_void)->i32,h,{put(file,window)});
