@@ -123,7 +123,6 @@ static ctrl_x_mode_names: [SyncMutPtr; 20] = [
 static compl_first_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_curr_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_shown_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
-static compl_old_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
@@ -362,10 +361,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn shown() -> *mut *mut Match {
         compl_shown_match.get()
-    }
-    #[inline(always)]
-    pub fn old() -> *mut *mut Match {
-        compl_old_match.get()
     }
     #[inline(always)]
     pub fn pattern() -> *mut ApiString {

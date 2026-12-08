@@ -62,6 +62,7 @@ pub(super) struct CompleteRuntimeState {
     pub(super) curr_win: Cell<*mut c_void>,
     pub(super) curr_buf: Cell<*mut c_void>,
     pub(super) scan_window: Cell<*mut c_void>,
+    pub(super) old_match: Cell<*mut Match>,
 }
 
 impl CompleteRuntimeState {
@@ -113,6 +114,7 @@ impl CompleteRuntimeState {
             curr_win: Cell::new(ptr::null_mut()),
             curr_buf: Cell::new(ptr::null_mut()),
             scan_window: Cell::new(ptr::null_mut()),
+            old_match: Cell::new(ptr::null_mut()),
         }
     }
 
@@ -1782,7 +1784,7 @@ export!(reovim_ins_compl_free,()->(),{
         }
     }
     match_arena_clear();
-    *host::first()=ptr::null_mut();*host::current()=ptr::null_mut();*host::shown()=ptr::null_mut();*host::old()=ptr::null_mut();
+    *host::first()=ptr::null_mut();*host::current()=ptr::null_mut();*host::shown()=ptr::null_mut();compl_state(|s| s.old_match.set(ptr::null_mut()));
 });
 export_c!(reovim_ins_compl_has_preinsert,()->bool,{
     let flags=completion_flags();
@@ -4430,7 +4432,7 @@ export!(reovim_get_next_completion_match,(kind:i32,state:*mut NextState,start:*m
         14=>reovim_get_next_spell_completion((*state).first_position.line),18=>reovim_get_next_bufname_token(),19=>reovim_get_register_completion(),
         _=>{found=reovim_get_next_default_completion(state,start);if found==0 && (*state).buffer== *host::current_buffer() {(*state).found_all=true;}}
     }
-    if kind!=0 && *host::current()!= *host::old() {found=1;}found!=0
+    if kind!=0 && *host::current() != compl_state(|s| s.old_match.get()) {found=1;}found!=0
 });
 export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
     let state=host::next_state();let mut kind= compl_state(|s| s.mode.get());let mut advance=false;let mut start= initial;
@@ -4444,7 +4446,7 @@ export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
         if compl_state(|s| s.autocomplete.get()) && nearest {start.line=(start.line-1000).max(1);start.col=0;}
         (*state).last_position=start;(*state).first_position=start;
     } else if (*state).buffer!= *host::current_buffer() && !host::buffer_valid((*state).buffer) {(*state).buffer= *host::current_buffer();}
-    *host::old()= *host::current();(*state).current_position=if compl_state(|s| s.direction.get())==1 {ptr::addr_of_mut!((*state).last_position)} else {ptr::addr_of_mut!((*state).first_position)};
+    compl_state(|s| s.old_match.set(*host::current()));(*state).current_position=if compl_state(|s| s.direction.get())==1 {ptr::addr_of_mut!((*state).last_position)} else {ptr::addr_of_mut!((*state).first_position)};
     let normal= compl_state(|s| s.mode.get())==0 && compl_state(|s| s.continuation.get()) & 32==0 && compl_state(CompleteRuntimeState::has_sources);
     if normal {compl_state(|s| s.source_index.set(0));if compl_state(|s| s.autocomplete.get()) || *host::timeout_option()>0 {reovim_compl_source_start_timer(0);compl_state(|s| {s.time_expired.set(false);s.timeout_ms.set(if compl_state(|s| s.autocomplete.get()) {(*host::autocomplete_timeout()).max(host::collection_timeouts()[0] as i64) as u64} else {*host::timeout_option() as u64});});}}
     let mut found;
@@ -4476,7 +4478,8 @@ export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
     if matches!(compl_state(|s| s.mode.get()),0|3|16) && *(*state).source==0 {found=false;}
     let mut count= -1;if !found || (compl_state(|s| s.mode.get())!=0 && !matches!(compl_state(|s| s.mode.get()),3|16)) {count=reovim_ins_compl_make_cyclic();}
     if fuzzy() && compl_state(|s| s.get_longest.get()) && compl_state(|s| s.best_count.get())>0 {reovim_fuzzy_longest_match();}
-    if !(*host::old()).is_null() {*host::current()=if compl_state(|s| s.direction.get())==1 {(**host::old()).next} else {(**host::old()).previous};if (*host::current()).is_null() {*host::current()= *host::old();}}
+    let old = compl_state(|s| s.old_match.get());
+    if !old.is_null() {*host::current()=if compl_state(|s| s.direction.get())==1 {(*old).next} else {(*old).previous};if (*host::current()).is_null() {*host::current()= old;}}
     super::state::reovim_may_trigger_modechanged();
     if count>0 && compl_state(|s| s.mode.get())!=14 {
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest()!=0) && !fuzzy() && !reovim_ins_compl_has_preinsert() {reovim_sort_compl_match_list(compare_nearest);}

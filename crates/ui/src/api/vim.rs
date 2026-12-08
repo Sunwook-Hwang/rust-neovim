@@ -661,17 +661,25 @@ unsafe fn client_info(
             put(&mut v, c"major", integer(0));
             version = v;
         }
-        let mut items: [Pair; 5] = mem::zeroed();
-        let mut info = Dict {
-            size: 0,
-            capacity: 5,
+        let cstr_pair = |key: &'static CStr, value: Object| Pair {
+            key: String {
+                data: key.as_ptr().cast_mut().cast(),
+                size: key.to_bytes().len(),
+            },
+            value,
+        };
+        let mut items = [
+            cstr_pair(c"name", string(name)),
+            cstr_pair(c"version", dictionary(version)),
+            cstr_pair(c"type", string(type_)),
+            cstr_pair(c"methods", dictionary(methods)),
+            cstr_pair(c"attributes", dictionary(attributes)),
+        ];
+        let info = Dict {
+            size: items.len(),
+            capacity: items.len(),
             items: items.as_mut_ptr(),
         };
-        put(&mut info, c"name", string(name));
-        put(&mut info, c"version", dictionary(version));
-        put(&mut info, c"type", string(type_));
-        put(&mut info, c"methods", dictionary(methods));
-        put(&mut info, c"attributes", dictionary(attributes));
         rpc_channel::reovim_rpc_channel_rpc_set_client_info(
             id,
             helpers::reovim_api_copy_dict(info, ptr::null_mut()),
@@ -2336,7 +2344,11 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
             .read(reovim_state::typed_refs::win::VIEW_HEIGHT) as u16;
         options.force_crlf =
             (*opts).present & vim_hf::terminal_bits()[1] == 0 || (*opts).force_crlf;
-        let mut contents: crate::decoration::NativeVec<u8> = mem::zeroed();
+        let mut contents = crate::decoration::NativeVec::<u8> {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
         if may_read {
             window::reovim_read_buffer_into(
                 b,

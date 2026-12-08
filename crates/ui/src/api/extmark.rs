@@ -262,15 +262,36 @@ unsafe fn delete(set: *mut Set, mut key: u32) {
         maps::reovim_mh_delete(set, ptr::addr_of_mut!(key).cast(), 4, 0);
     }
 }
-unsafe fn push<T>(v: &mut NativeVec<T>, item: T) {
+fn empty_native_vec<T>() -> NativeVec<T> {
+    NativeVec {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
+
+/// Transfers ownership of a Safe Rust `Vec<T>` into a Neovim `xmalloc`-backed `NativeVec<T>`
+/// at the C-ABI boundary in a single allocation (no manual `reovim_xrealloc` growth loops).
+fn vec_into_native_vec<T>(mut items: Vec<T>) -> NativeVec<T> {
+    let len = items.len();
+    if len == 0 {
+        return empty_native_vec();
+    }
+    let byte_size = len
+        .checked_mul(mem::size_of::<T>())
+        .expect("NativeVec byte size overflow");
+    // SAFETY: `reovim_xmalloc` allocates `byte_size` writable bytes; `items` owns `len`
+    // initialized `T` values which are moved bitwise into `dst`, then `items.set_len(0)`
+    // relinquishes element ownership while still freeing `items`'s Rust Vec buffer on drop.
     unsafe {
-        if v.size == v.capacity {
-            v.capacity = if v.capacity == 0 { 2 } else { v.capacity * 2 };
-            v.items = allocation::reovim_xrealloc(v.items.cast(), v.capacity * mem::size_of::<T>())
-                .cast();
+        let dst = allocation::reovim_xmalloc(byte_size).cast::<T>();
+        ptr::copy_nonoverlapping(items.as_ptr(), dst, len);
+        items.set_len(0);
+        NativeVec {
+            size: len,
+            capacity: len,
+            items: dst,
         }
-        v.items.add(v.size).write(item);
-        v.size += 1;
     }
 }
 unsafe fn free_all() {
@@ -700,27 +721,9 @@ unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
 }
 unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeVec<VirtChunk> {
     unsafe {
-        let mut out: NativeVec<VirtChunk> = mem::zeroed();
+        let mut parsed: Vec<VirtChunk> = Vec::with_capacity(chunks.size);
         let mut w = 0i32;
         let result = (|| {
-            // Every valid input chunk emits at least one output chunk. Reserve the
-            // same geometric capacity at the first successful push, not on errors.
-            let mut push_chunk = |item: VirtChunk| {
-                if out.size == out.capacity {
-                    out.capacity = if out.capacity == 0 {
-                        chunks.size.next_power_of_two().max(2)
-                    } else {
-                        out.capacity * 2
-                    };
-                    out.items = allocation::reovim_xrealloc(
-                        out.items.cast(),
-                        out.capacity * mem::size_of::<VirtChunk>(),
-                    )
-                    .cast();
-                }
-                out.items.add(out.size).write(item);
-                out.size += 1;
-            };
             for i in 0..chunks.size {
                 let obj = *chunks.items.add(i);
                 if obj.kind != 5 {
@@ -757,7 +760,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                                 return false;
                             }
                             if j < a.size - 1 {
-                                push_chunk(VirtChunk {
+                                parsed.push(VirtChunk {
                                     text: ptr::null_mut(),
                                     highlight: id,
                                 });
@@ -783,7 +786,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                     false,
                 );
                 w = w.wrapping_add(text_width(text) as i32);
-                push_chunk(VirtChunk {
+                parsed.push(VirtChunk {
                     text,
                     highlight: id,
                 });
@@ -791,11 +794,15 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
             true
         })();
         if !result {
-            decoration::reovim_clear_virttext(&mut out);
-        } else if !width.is_null() {
+            for chunk in parsed {
+                allocation::reovim_xfree(chunk.text.cast());
+            }
+            return empty_native_vec();
+        }
+        if !width.is_null() {
             *width = w;
         }
-        out
+        vec_into_native_vec(parsed)
     }
 }
 unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
@@ -1207,9 +1214,13 @@ unsafe fn set_mark(
             }
             if has(SET_VIRT_LINES) {
                 let lines = o.virt_lines;
+                let mut virt_lines: Vec<decoration::VirtLine> = Vec::with_capacity(lines.size);
                 for i in 0..lines.size {
                     let obj = *lines.items.add(i);
                     if obj.kind != 5 {
+                        for line in &mut virt_lines {
+                            decoration::reovim_clear_virttext(&mut line.line);
+                        }
                         helpers::expected(
                             err,
                             c"virt_text_line".as_ptr().cast(),
@@ -1220,14 +1231,15 @@ unsafe fn set_mark(
                     }
                     let mut width = 0;
                     let text = parse_text(obj.data.array, err, &mut width);
-                    push(
-                        &mut vl.data.lines,
-                        decoration::VirtLine { line: text, flags },
-                    );
+                    virt_lines.push(decoration::VirtLine { line: text, flags });
                     if (*err).kind != -1 {
+                        for line in &mut virt_lines {
+                            decoration::reovim_clear_virttext(&mut line.line);
+                        }
                         return Err(());
                     }
                 }
+                vl.data.lines = vec_into_native_vec(virt_lines);
             }
             if o.virt_lines_above {
                 vl.flags |= 4;

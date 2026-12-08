@@ -283,7 +283,7 @@ unsafe fn patterns(
     e: *mut Error,
 ) -> Array {
     unsafe {
-        let mut inline_output: [Object; 4] = mem::zeroed();
+        let mut inline_output = [helpers::nil(); 4];
         let mut overflow_output = Vec::new();
         let mut output_count = 0;
         let mut push_output = |value| {
