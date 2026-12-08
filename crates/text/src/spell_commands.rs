@@ -79,7 +79,7 @@ pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
         let mut didit = false;
         let mut slang = dictionary::first_lang_get();
         while !slang.is_null() {
-            if same_file(fname, (*slang).sl_fname) {
+            if same_file(fname, (*slang).fname_ptr()) {
                 dictionary::reovim_spell_dictionary_clear(slang);
                 if file_read::reovim_spell_file_load(
                     fname.cast_mut(),
@@ -167,9 +167,9 @@ pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
         let Some(limits) = parse_mkspellmem(input) else {
             return FAIL;
         };
-        compress_start.store(limits.start, core::sync::atomic::Ordering::Relaxed);
-        compress_inc.store(limits.incr, core::sync::atomic::Ordering::Relaxed);
-        compress_added.store(limits.added, core::sync::atomic::Ordering::Relaxed);
+        *compress_start.get() = limits.start;
+        *compress_inc.get() = limits.incr;
+        *compress_added.get() = limits.added;
         OK
     }
 }

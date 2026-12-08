@@ -103,7 +103,7 @@ unsafe fn init_spellfile() {
         buf.push(b'/');
         buf.extend_from_slice(name);
         buf.truncate(MAXPATHL - 1);
-        let fname = (*(*langp.data.cast::<crate::spell_models::Language>()).lp_slang).sl_fname;
+        let fname = (*(*langp.data.cast::<crate::spell_models::Language>()).lp_slang).fname_ptr();
         let ascii = !fname.is_null()
             && CStr::from_ptr(path_tail(fname).cast())
                 .to_bytes()
@@ -142,14 +142,23 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         let mut fname: *mut u8;
         if idx == 0 {
             // use internal wordlist
-            if dictionary::int_wordlist_get().is_null() {
+            if !dictionary::has_int_wordlist() {
                 let tmp = tempname();
                 if tmp.is_null() {
                     return;
                 }
-                dictionary::int_wordlist_set(tmp);
+                dictionary::set_int_wordlist(CStr::from_ptr(tmp.cast()).to_bytes());
+                allocation::xfree(tmp.cast());
             }
-            fname = dictionary::int_wordlist_get();
+            let Some(wl) = dictionary::clone_int_wordlist() else {
+                return;
+            };
+            let copy_len = wl.len().min(fnamebuf.len());
+            fnamebuf[..copy_len].copy_from_slice(&wl[..copy_len]);
+            if let Some(last) = fnamebuf.last_mut() {
+                *last = 0;
+            }
+            fname = fnamebuf.as_mut_ptr();
         } else {
             // If 'spellfile' isn't set figure out a good default value.
             if *get_spellfile() == 0 {

@@ -4,7 +4,7 @@ use crate::spell_characters as characters;
 use crate::spell_dictionary::OFF_BUF_LANGP;
 use crate::spell_lookup as lookup;
 use crate::spell_phonetic as phonetic;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
@@ -18,11 +18,11 @@ use crate::upcalls::{
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::allocation;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::{
     garray::{self, GArray},
-    hashtab,
     libc_ext::fclose,
     text, utf8,
 };
@@ -30,7 +30,7 @@ use reovim_base::{
 const HLF_COUNT: i32 = 82;
 
 #[allow(non_upper_case_globals)]
-pub static sps_limit: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(9999);
+pub static sps_limit: SyncCell<i32> = SyncCell::new(9999);
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;
@@ -91,8 +91,8 @@ pub(crate) fn parse_sps_numeric_limit(item: &[u8]) -> Option<i32> {
 pub unsafe fn check_sps() -> i32 {
     unsafe {
         let mut buf = vec![0u8; MAXPATHL];
-        sps_flags.store(0, core::sync::atomic::Ordering::Relaxed);
-        sps_limit.store(9999, core::sync::atomic::Ordering::Relaxed);
+        *sps_flags.get() = 0;
+        *sps_limit.get() = 9999;
         let mut p = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(27).cast::<*mut u8>();
         while *p != 0 {
             copy_option_part(
@@ -105,7 +105,7 @@ pub unsafe fn check_sps() -> i32 {
             let mut f = 0;
             if item.first().is_some_and(u8::is_ascii_digit) {
                 match parse_sps_numeric_limit(item) {
-                    Some(limit) => sps_limit.store(limit, core::sync::atomic::Ordering::Relaxed),
+                    Some(limit) => *sps_limit.get() = limit,
                     None => f = -1,
                 }
             } else {
@@ -115,36 +115,39 @@ pub unsafe fn check_sps() -> i32 {
                     None => f = -1,
                 }
             }
-            if f == -1 || (sps_flags.load(core::sync::atomic::Ordering::Relaxed) != 0 && f != 0) {
-                sps_flags.store(SPS_BEST, core::sync::atomic::Ordering::Relaxed);
-                sps_limit.store(9999, core::sync::atomic::Ordering::Relaxed);
+            if f == -1 || (*sps_flags.get() != 0 && f != 0) {
+                *sps_flags.get() = SPS_BEST;
+                *sps_limit.get() = 9999;
                 return FAIL;
             }
             if f != 0 {
-                sps_flags.store(f, core::sync::atomic::Ordering::Relaxed);
+                *sps_flags.get() = f;
             }
         }
-        if sps_flags.load(core::sync::atomic::Ordering::Relaxed) == 0 {
-            sps_flags.store(SPS_BEST, core::sync::atomic::Ordering::Relaxed);
+        if *sps_flags.get() == 0 {
+            *sps_flags.get() = SPS_BEST;
         }
         OK
     }
 }
 unsafe fn finish_list(su: *mut SugInfo) {
+    // SAFETY: Caller passes a live `SugInfo` on the main thread.
     unsafe {
         // Remove bogus suggestions, sort and truncate at "maxcount".
-        let ga = ptr::addr_of_mut!((*su).ga);
-        suggest_list::check(su, ga);
-        suggest_list::cleanup(ga, (*su).maxscore, (*su).maxcount);
+        suggest_list::check(su, SugTarget::Main);
+        let maxscore = (*su).maxscore;
+        let maxcount = (*su).maxcount;
+        suggest_list::cleanup(&mut (*su).ga, maxscore, maxcount);
     }
 }
 unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32) {
+    // SAFETY: `ctx` is a live `SugInfo` pointer passed by `reovim_spell_sugdrive_expr_each`.
     unsafe {
         let su = ctx.cast::<SugInfo>();
         if score >= 0 && score <= (*su).maxscore {
             suggest_list::add(
                 su,
-                ptr::addr_of_mut!((*su).ga),
+                SugTarget::Main,
                 word,
                 (*su).badlen,
                 score,
@@ -199,7 +202,7 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
                 }
                 suggest_list::add(
                     su,
-                    ptr::addr_of_mut!((*su).ga),
+                    SugTarget::Main,
                     p,
                     (*su).badlen,
                     SCORE_FILE,
@@ -240,7 +243,7 @@ unsafe fn try_special(su: *mut SugInfo) {
             // Give a soundalike score of 0, compute the score as if deleting one character.
             suggest_list::add(
                 su,
-                ptr::addr_of_mut!((*su).ga),
+                SugTarget::Main,
                 word.as_ptr(),
                 (*su).badlen,
                 (3 * SCORE_REP) / 4,
@@ -277,7 +280,7 @@ unsafe fn try_change(su: *mut SugInfo) {
             let lp = (*langs).data.cast::<LangP>().add(lpi as usize);
             // If reloading a spell file fails it's still in the list but everything has been
             // cleared.
-            if (*(*lp).slang).sl_fbyts.is_null() {
+            if (*(*lp).slang).sl_ftrie.is_empty() {
                 continue;
             }
             // Try it for this language. Will add possible suggestions.
@@ -288,7 +291,7 @@ unsafe fn try_change(su: *mut SugInfo) {
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
 unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
     unsafe {
-        let flags = sps_flags.load(core::sync::atomic::Ordering::Relaxed);
+        let flags = *sps_flags.get();
         // Load the .sug file(s) that are available and not done yet.
         sugload::reovim_spell_sugload_files();
         // 1. Try special cases, such as repeating a word: "the the" -> "the".
@@ -310,7 +313,7 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
             suggest_sound::prep();
             (*su).sfmaxscore = SCORE_MAXINIT * 3;
             for (round, max) in SCORE_SFMAX.iter().enumerate() {
-                if round > 0 && (*su).ga.len >= suggest_list::clean_count(&*su) {
+                if round > 0 && (*su).ga.len() as i32 >= suggest_list::clean_count(&*su) {
                     break;
                 }
                 (*su).maxscore = *max;
@@ -328,7 +331,7 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() = false;
         }
 
-        if flags & SPS_DOUBLE == 0 && (*su).ga.len != 0 {
+        if flags & SPS_DOUBLE == 0 && !(*su).ga.is_empty() {
             if flags & SPS_BEST != 0 {
                 // Adjust the word score for how it sounds like.
                 suggest_list::rescore(su);
@@ -389,14 +392,10 @@ pub unsafe fn find_suggest(
         let mut did_intern = false;
 
         // Set the info in "*su".
-        ptr::write_bytes(su, 0, 1);
-        for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
-            garray::ga_init(gap, mem::size_of::<Suggest>() as i32, 10);
-        }
+        *su = SugInfo::default();
         if *badptr == 0 {
             return;
         }
-        hashtab::reovim_hash_init(ptr::addr_of_mut!((*su).banned));
 
         (*su).badptr = badptr;
         (*su).badlen = if badlen != 0 {
@@ -469,7 +468,7 @@ pub unsafe fn find_suggest(
             );
             suggest_list::add(
                 su,
-                ptr::addr_of_mut!((*su).ga),
+                SugTarget::Main,
                 buf.as_ptr(),
                 (*su).badlen,
                 SCORE_ICASE,
@@ -482,7 +481,7 @@ pub unsafe fn find_suggest(
 
         // Ban the bad word itself. It may appear in another region.
         if banbadword {
-            suggest_list::add_banned(su, (*su).badword.as_ptr());
+            (*su).add_banned_bytes(bytes((*su).badword.as_ptr()));
         }
 
         // Make a copy of 'spellsuggest', because the expression may change it.
@@ -514,12 +513,11 @@ pub unsafe fn find_suggest(
                 // Use list of suggestions in a file.
                 suggest_file(su, buf.as_ptr().add(5));
             } else if item.starts_with(b"timeout:") {
-                spell_suggest_timeout
-                    .store(atoi(&item[8..]), core::sync::atomic::Ordering::Relaxed);
+                *spell_suggest_timeout.get() = atoi(&item[8..]);
             } else if !did_intern {
                 // Use internal method once.
                 suggest_intern(su, interactive);
-                if sps_flags.load(core::sync::atomic::Ordering::Relaxed) & SPS_DOUBLE != 0 {
+                if *sps_flags.get() & SPS_DOUBLE != 0 {
                     do_combine = true;
                 }
                 did_intern = true;
@@ -541,21 +539,22 @@ unsafe fn suggest_list_of(
     interactive: bool,
 ) {
     unsafe {
-        let mut sug = mem::zeroed::<SugInfo>();
+        let mut sug = SugInfo::default();
         find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
 
         // Make room in "gap".
-        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, sug.ga.len + 1);
-        garray::ga_grow(gap, sug.ga.len);
-        for i in 0..sug.ga.len.max(0) as usize {
-            let stp = &*sug.ga.data.cast::<Suggest>().add(i);
+        let count = sug.ga.len() as i32;
+        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, count + 1);
+        garray::ga_grow(gap, count);
+        for stp in &sug.ga {
             // The suggested word may replace only part of "word", add the not replaced part.
-            let head = bytes(stp.word);
+            let head = stp.word_bytes();
             let tail = bytes(sug.badptr.add(stp.orglen as usize));
             let wlen = stp.wordlen as usize;
             let wcopy = allocation::xmalloc(wlen + tail.len() + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len() + 1);
-            ptr::copy_nonoverlapping(tail.as_ptr(), wcopy.add(wlen), tail.len() + 1);
+            ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len().min(wlen));
+            ptr::copy_nonoverlapping(tail.as_ptr(), wcopy.add(wlen), tail.len());
+            *wcopy.add(wlen + tail.len()) = 0;
             *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = wcopy;
             (*gap).len += 1;
         }

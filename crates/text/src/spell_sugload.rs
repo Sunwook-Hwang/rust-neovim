@@ -8,7 +8,6 @@ use crate::upcalls::{
     reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
-use core::ptr;
 use reovim_base::upcalls::path_fnamecmp as fnamecmp;
 use reovim_base::{garray::GArray, libc_ext::fclose};
 
@@ -42,15 +41,7 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
             return Some(M_MISMATCH);
         }
         // <SUGWORDTREE>: <wordtree>
-        if file_read::tree(
-            r,
-            &mut (*slang).sl_sbyts,
-            &mut (*slang).sl_sbyts_len,
-            &mut (*slang).sl_sidxs,
-            false,
-            0,
-        ) != 0
-        {
+        if file_read::read_tree(r, &mut (*slang).sl_strie, false, 0) != 0 {
             return Some(M_READ_ERROR);
         }
         // <SUGTABLE>: <sugwcount> <sugline> ...
@@ -78,8 +69,8 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
             }
         }
         // Count the words in the trees, needed to turn a word number into a word.
-        sugtable::count_words((*slang).sl_fbyts, (*slang).sl_fbyts_len, (*slang).sl_fidxs);
-        sugtable::count_words((*slang).sl_sbyts, (*slang).sl_sbyts_len, (*slang).sl_sidxs);
+        sugtable::count_words(&(*slang).sl_ftrie.byts, &mut (*slang).sl_ftrie.idxs);
+        sugtable::count_words(&(*slang).sl_strie.byts, &mut (*slang).sl_strie.idxs);
         None
     }
 }
@@ -98,16 +89,18 @@ pub unsafe fn load() {
             // Change ".spl" to ".sug" and open the file. When the file isn't found silently
             // skip it. Do set "sl_sugloaded" so that we don't try again and again.
             (*slang).sl_sugloaded = true;
-            let fname_bytes = core::ffi::CStr::from_ptr((*slang).sl_fname.cast()).to_bytes();
+            let fname_bytes = (*slang).fname_bytes();
             let Some(dot_idx) = fname_bytes.iter().rposition(|&b| b == b'.') else {
                 continue;
             };
-            let dotp = (*slang).sl_fname.add(dot_idx);
+            let dotp = (*slang).fname_ptr().add(dot_idx);
             if fnamecmp(dotp, c".spl".as_ptr().cast()) != 0 {
                 continue;
             }
-            ptr::copy_nonoverlapping(c".sug".as_ptr().cast(), dotp, 5);
-            let fd = os_fopen((*slang).sl_fname, c"r".as_ptr().cast());
+            let mut sug_fname = Vec::with_capacity(dot_idx + 5);
+            sug_fname.extend_from_slice(&fname_bytes[..dot_idx]);
+            sug_fname.extend_from_slice(b".sug\0");
+            let fd = os_fopen(sug_fname.as_ptr(), c"r".as_ptr().cast());
             if !fd.is_null() {
                 if let Some(kind) = read(slang, &mut Reader::read_all(fd)) {
                     let fmt = match kind {
@@ -119,7 +112,7 @@ pub unsafe fn load() {
                     };
                     crate::spell_affix::semsg_fmt(
                         fmt.as_ptr().cast(),
-                        &[crate::spell_affix::FormatArg::Str((*slang).sl_fname)],
+                        &[crate::spell_affix::FormatArg::Str(sug_fname.as_ptr())],
                     );
                     if kind == M_READ_ERROR {
                         dictionary::reovim_spell_dictionary_suggestion_clear(slang);
@@ -127,7 +120,6 @@ pub unsafe fn load() {
                 }
                 fclose(fd);
             }
-            ptr::copy_nonoverlapping(c".spl".as_ptr().cast(), dotp, 5);
         }
     }
 }

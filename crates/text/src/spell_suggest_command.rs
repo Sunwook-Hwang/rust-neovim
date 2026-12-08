@@ -5,7 +5,7 @@ use crate::spell_dictionary;
 use crate::spell_language as language;
 use crate::spell_navigation as navigation;
 use crate::spell_suggest_drive::{self as suggest_drive, sps_limit};
-use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::sps_flags;
 use crate::spell_suggest_walk::spell_suggest_timeout;
@@ -24,7 +24,7 @@ use crate::upcalls::{
     reovim_upcall_l3_utf_head_off as utf_head_off,
     reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush, reovim_upcall_l6u_has as ui_has,
 };
-use core::{mem, ptr};
+use core::ptr;
 use reovim_base::{allocation, text};
 
 unsafe fn reovim_spell_sugcommand_message(kind: i32, n: i32, text: *const u8) {
@@ -119,9 +119,9 @@ use crate::spell_suggest_drive::bytes;
 unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
     // SAFETY: `sug` holds valid suggestion entries and `badptr`.
     unsafe {
-        let flags = sps_flags.load(core::sync::atomic::Ordering::Relaxed);
+        let flags = *sps_flags.get();
         let rl = sugcmd_choose_begin(sug.badlen, sug.badptr);
-        let count = sug.ga.len;
+        let count = sug.ga.len();
         let mut text = Vec::with_capacity(IOSIZE);
         let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
             text.truncate(IOSIZE - 1);
@@ -132,9 +132,8 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
             sugcmd_msg_puts(text.as_ptr());
             text.clear();
         };
-        for i in 0..count {
-            let stp = &*sug.ga.data.cast::<Suggest>().add(i as usize);
-            let word = bytes(stp.word);
+        for (i, stp) in sug.ga.iter().enumerate() {
+            let word = stp.word_bytes();
             let mut wcopy = word[..word.len().min(MAXWLEN)].to_vec();
             let el = sug.badlen - stp.orglen;
             if el > 0 && stp.wordlen + el <= MAXWLEN as i32 {
@@ -175,7 +174,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
                 msg_putchar(i32::from(b'\n'));
             }
         }
-        sugcmd_choose_prompt(count, msg_scroll_save)
+        sugcmd_choose_prompt(count as i32, msg_scroll_save)
     }
 }
 
@@ -284,12 +283,10 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             let line = allocation::xmalloc(len + 1).cast::<u8>();
             ptr::copy_nonoverlapping(curline, line, len);
             *line.add(len) = 0;
-            spell_suggest_timeout.store(5000, core::sync::atomic::Ordering::Relaxed);
+            *spell_suggest_timeout.get() = 5000;
 
-            let mut sug = mem::zeroed::<SugInfo>();
-            let limit = sps_limit
-                .load(core::sync::atomic::Ordering::Relaxed)
-                .min(rows - 2);
+            let mut sug = SugInfo::default();
+            let limit = (*sps_limit.get()).min(rows - 2);
             suggest_drive::find_suggest(
                 line.add((*cursor()).col as usize),
                 badlen,
@@ -301,20 +298,21 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             );
 
             let mut selected = count;
+            let sug_count = sug.ga.len() as i32;
             msg_ext_set_kind(c"confirm".as_ptr().cast());
-            if sug.ga.len <= 0 {
+            if sug_count <= 0 {
                 reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
             } else if count > 0 {
-                if count > sug.ga.len {
-                    reovim_spell_sugcommand_message(M_ONLY, sug.ga.len, ptr::null());
+                if count > sug_count {
+                    reovim_spell_sugcommand_message(M_ONLY, sug_count, ptr::null());
                 }
             } else {
                 selected = choose(&sug, msg_scroll_save, verbose_level);
             }
 
-            if selected > 0 && selected <= sug.ga.len && sugcmd_undo_save_cursor() {
-                let stp = *sug.ga.data.cast::<Suggest>().add(selected as usize - 1);
-                let word = bytes(stp.word);
+            if selected > 0 && selected <= sug_count && sugcmd_undo_save_cursor() {
+                let stp = &sug.ga[selected as usize - 1];
+                let word = stp.word_bytes();
                 let after = sug.badptr.add(stp.orglen as usize);
                 spell_dictionary::clear_repl_pair();
                 if sug.badlen > stp.orglen {

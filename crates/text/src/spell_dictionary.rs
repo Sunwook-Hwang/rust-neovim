@@ -16,14 +16,9 @@ use crate::{
     },
 };
 use core::sync::atomic::{AtomicPtr, Ordering};
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, ptr};
 use reovim_base::allocation;
-use reovim_base::{
-    garray::{self, GArray},
-    grapheme::{self, utf8proc_grapheme_break_stateful},
-    hash::reovim_hash_hash,
-    hashtab, render, text,
-};
+use reovim_base::{garray, grapheme, render, utf8proc};
 use std::sync::Mutex;
 
 const BUF_SIZE: usize = 12752;
@@ -32,7 +27,7 @@ const BUF_SIZE: usize = 12752;
 pub static first_lang: AtomicPtr<Slang> = AtomicPtr::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
-pub static int_wordlist: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+pub static int_wordlist: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 #[allow(non_upper_case_globals)]
 pub static repl_from: Mutex<Option<Vec<u8>>> = Mutex::new(None);
@@ -51,18 +46,32 @@ pub(crate) fn first_lang_set(p: *mut Slang) {
 }
 
 #[inline]
-pub(crate) fn int_wordlist_get() -> *mut u8 {
-    int_wordlist.load(Ordering::Relaxed)
+pub(crate) fn has_int_wordlist() -> bool {
+    int_wordlist
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
 }
 
-#[inline]
-pub(crate) fn int_wordlist_set(p: *mut u8) {
-    int_wordlist.store(p, Ordering::Relaxed);
+pub(crate) fn set_int_wordlist(path: &[u8]) {
+    let mut buf = Vec::with_capacity(path.len() + 1);
+    buf.extend_from_slice(path);
+    buf.push(0);
+    *int_wordlist.lock().unwrap_or_else(|e| e.into_inner()) = Some(buf);
 }
 
-#[inline]
-pub(crate) fn int_wordlist_take() -> *mut u8 {
-    int_wordlist.swap(ptr::null_mut(), Ordering::Relaxed)
+pub(crate) fn clone_int_wordlist() -> Option<Vec<u8>> {
+    int_wordlist
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub(crate) fn take_int_wordlist() -> Option<Vec<u8>> {
+    int_wordlist
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
 }
 
 /// Store the last spell replacement pair (`from`, `to`) as NUL-terminated Safe Rust buffers.
@@ -99,75 +108,42 @@ pub const OFF_B_NEXT: usize = 120;
 pub const OFF_BUF_LANGP: usize = 12056;
 pub const OFF_W_NEXT: usize = 112;
 
-// Reuse the first scalar only within this live cluster; never cache option state.
-unsafe fn character_length(p: *const u8) -> (i32, usize) {
+#[inline]
+fn arabic_shaping() -> bool {
+    // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
     unsafe {
-        let decoded = render::decode_bounded(p, usize::MAX).unwrap();
-        let length = grapheme::decoded_cluster::<false>(
-            p,
-            usize::MAX,
-            decoded,
-            utf8proc_grapheme_break_stateful,
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
-        );
-        (decoded.1, length)
+        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
     }
+}
+
+/// Pure Safe Rust grapheme cluster decoder returning `(base_codepoint, cluster_byte_len)`.
+fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
+    let Some(&first) = bytes.first() else {
+        return (0, 0);
+    };
+    if first < 0x80 && (bytes.len() == 1 || bytes[1] < 0x80) {
+        return (i32::from(first), 1);
+    }
+    let decoded = render::decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)));
+    let len = grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
+        utf8proc::grapheme_break_stateful(a, b, Some(state))
+    })
+    .max(1);
+    (decoded.1, len)
 }
 pub unsafe fn field<T>(p: *const c_void, n: usize) -> *mut T {
     // SAFETY: caller supplies a valid struct pointer and known field byte offset.
     unsafe { p.cast::<u8>().add(n).cast_mut().cast() }
 }
-unsafe fn free_slot<T>(p: *mut *mut T) {
-    unsafe {
-        allocation::xfree((*p).cast());
-        *p = ptr::null_mut();
-    }
-}
 unsafe fn alloc(lang: *mut u8) -> *mut Slang {
-    unsafe {
-        let p = allocation::reovim_xcalloc(1, mem::size_of::<Slang>()).cast::<Slang>();
-        if !lang.is_null() {
-            (*p).sl_name = allocation::reovim_xstrdup(lang);
-        }
-        garray::ga_init(&mut (*p).sl_rep, mem::size_of::<FromTo>() as i32, 10);
-        garray::ga_init(&mut (*p).sl_repsal, mem::size_of::<FromTo>() as i32, 10);
-        (*p).sl_compmax = 254;
-        (*p).sl_compsylmax = 254;
-        hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
-        p
+    let mut slang = Box::new(Slang::new());
+    if !lang.is_null() {
+        // SAFETY: `lang` is a non-null NUL-terminated C string.
+        let bytes = unsafe { core::ffi::CStr::from_ptr(lang.cast()).to_bytes() };
+        slang.set_name_bytes(bytes);
     }
-}
-unsafe fn free_fromto(p: *mut FromTo) {
-    // SAFETY: caller guarantees `p` points to a valid `FromTo` entry.
-    unsafe {
-        allocation::xfree((*p).ft_from.cast());
-        allocation::xfree((*p).ft_to.cast());
-    }
-}
-unsafe fn free_sal(p: *mut SalItem) {
-    // SAFETY: caller guarantees `p` points to a valid `SalItem` entry.
-    unsafe {
-        let free = allocation::xfree;
-        free((*p).sm_lead.cast());
-        free((*p).sm_to.cast());
-        free((*p).sm_lead_w.cast());
-        free((*p).sm_oneof_w.cast());
-        free((*p).sm_to_w.cast());
-    }
-}
-unsafe fn clear_deep<T, F: FnMut(*mut T)>(g: *mut GArray, mut free: F) {
-    // SAFETY: caller guarantees `g` points to a valid growarray of `T`.
-    unsafe {
-        if !(*g).data.is_null() {
-            let mut i = 0;
-            while i < (*g).len {
-                free((*g).data.cast::<T>().add(i as usize));
-                i += 1;
-            }
-        }
-        garray::ga_clear(g);
-    }
+    Box::into_raw(slang)
 }
 unsafe fn close_buffer(b: *mut c_void) {
     // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
@@ -180,9 +156,9 @@ unsafe fn close_buffer(b: *mut c_void) {
     }
 }
 unsafe fn clear_suggestion(p: *mut Slang) {
+    // SAFETY: Caller passes a live `Slang`.
     unsafe {
-        free_slot(&mut (*p).sl_sbyts);
-        free_slot(&mut (*p).sl_sidxs);
+        (*p).sl_strie.clear();
         close_buffer((*p).sl_sugbuf);
         (*p).sl_sugbuf = ptr::null_mut();
         (*p).sl_sugloaded = false;
@@ -190,40 +166,30 @@ unsafe fn clear_suggestion(p: *mut Slang) {
     }
 }
 unsafe fn clear(p: *mut Slang) {
+    // SAFETY: Caller passes a live `Slang`.
     unsafe {
-        free_slot(&mut (*p).sl_fbyts);
-        free_slot(&mut (*p).sl_kbyts);
-        free_slot(&mut (*p).sl_pbyts);
-        free_slot(&mut (*p).sl_fidxs);
-        free_slot(&mut (*p).sl_kidxs);
-        free_slot(&mut (*p).sl_pidxs);
-        clear_deep(&mut (*p).sl_rep, |x| free_fromto(x));
-        clear_deep(&mut (*p).sl_repsal, |x| free_fromto(x));
-        if (*p).sl_sofo {
-            clear_deep::<*mut c_void, _>(&mut (*p).sl_sal, |x| allocation::xfree(*x));
-        } else {
-            clear_deep(&mut (*p).sl_sal, |x| free_sal(x));
+        (*p).sl_ftrie.clear();
+        (*p).sl_ktrie.clear();
+        (*p).sl_ptrie.clear();
+        (*p).sl_rep.clear();
+        (*p).sl_repsal.clear();
+        (*p).sl_sal = SalTable::Empty;
+        for prog in (*p).sl_prefprog.drain(..) {
+            regex_free_program(prog);
         }
-        let mut i = 0;
-        while i < (*p).sl_prefixcnt {
-            regex_free_program(*(*p).sl_prefprog.add(i as usize));
-            i += 1;
-        }
-        (*p).sl_prefixcnt = 0;
-        free_slot(&mut (*p).sl_prefprog);
-        free_slot(&mut (*p).sl_info);
-        free_slot(&mut (*p).sl_midword);
+        (*p).sl_info = None;
+        (*p).sl_midword = None;
         regex_free_program((*p).sl_compprog);
         (*p).sl_compprog = ptr::null_mut();
-        free_slot(&mut (*p).sl_comprules);
-        free_slot(&mut (*p).sl_compstartflags);
-        free_slot(&mut (*p).sl_compallflags);
-        free_slot(&mut (*p).sl_syllable);
-        garray::ga_clear(&mut (*p).sl_syl_items);
-        garray::ga_clear_strings(&mut (*p).sl_comppat);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2);
-        hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0);
+        (*p).sl_comprules = None;
+        (*p).sl_compstartflags.clear();
+        (*p).sl_compallflags.clear();
+        (*p).sl_syllable = None;
+        (*p).sl_syl_items.clear();
+        (*p).sl_comppat.clear();
+        (*p).sl_wordcount.clear();
+        (*p).sl_map_hash.clear();
+        (*p).sl_sounddone.clear();
         clear_suggestion(p);
         (*p).sl_compmax = 254;
         (*p).sl_compminlen = 0;
@@ -232,41 +198,27 @@ unsafe fn clear(p: *mut Slang) {
     }
 }
 unsafe fn free(p: *mut Slang) {
+    // SAFETY: `p` was allocated by `alloc` via `Box::into_raw` and is uniquely owned by the caller.
     unsafe {
-        allocation::xfree((*p).sl_name.cast());
-        allocation::xfree((*p).sl_fname.cast());
         clear(p);
-        allocation::xfree(p.cast());
+        drop(Box::from_raw(p));
     }
 }
 unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
+    // SAFETY: Caller passes a live `Slang` and valid `word` (NUL-terminated when `len == -1`, or `len` bytes).
     unsafe {
-        let mut bytes = [0; 254];
-        let key = if len == -1 {
-            word
-        } else if len >= 254 {
+        let raw = if len == -1 {
+            core::ffi::CStr::from_ptr(word.cast()).to_bytes()
+        } else if !(0..254).contains(&len) {
             return;
         } else {
-            ptr::copy_nonoverlapping(word, bytes.as_mut_ptr(), len as usize);
-            bytes[len as usize] = 0;
-            bytes.as_mut_ptr()
-        };
-        let hash = reovim_hash_hash(key);
-        let size = text::length(key);
-        let table = &mut (*p).sl_wordcount;
-        let item = hashtab::reovim_hash_lookup_host(table.array, table.mask, key, size, hash);
-        if (*item).key.is_null() || (*item).key == hashtab::removed() {
-            let record = allocation::reovim_xmalloc(2 + size + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(key, record.add(2), size + 1);
-            *record.cast::<u16>() = count.into();
-            hashtab::reovim_hash_add_item_full(table, item, record.add(2), hash);
-        } else {
-            let c = (*item).key.sub(2).cast_mut().cast::<u16>();
-            *c = (*c).wrapping_add(count.into());
-            if *c < u16::from(count) {
-                *c = u16::MAX;
+            let slice = core::slice::from_raw_parts(word, len as usize);
+            match slice.iter().position(|&b| b == 0) {
+                Some(z) => &slice[..z],
+                None => slice,
             }
-        }
+        };
+        (*p).record_wordcount(raw, count);
     }
 }
 /// Error returned when a `SYLLABLE` multi-character entry reaches or exceeds 30 bytes.
@@ -299,27 +251,32 @@ pub fn parse_syllable_items(raw: &[u8]) -> Result<(Option<usize>, Vec<&[u8]>), S
     }
     Ok((Some(first_slash), items))
 }
-unsafe fn init_syllables(p: *mut Slang) -> i32 {
-    unsafe {
-        garray::ga_init(&mut (*p).sl_syl_items, mem::size_of::<Syllable>() as i32, 4);
-        let raw = core::ffi::CStr::from_ptr((*p).sl_syllable.cast()).to_bytes();
-        let Ok((first_slash, items)) = parse_syllable_items(raw) else {
-            return -2;
+/// Pure Safe Rust initializer for `slang.sl_syl_items` from `slang.sl_syllable`.
+pub(crate) fn init_syllables_safe(slang: &mut Slang) -> i32 {
+    slang.sl_syl_items.clear();
+    let Some(raw) = slang.sl_syllable.as_deref() else {
+        return 1;
+    };
+    let Ok((first_slash, items)) = parse_syllable_items(raw) else {
+        return -2;
+    };
+    for item in items {
+        let mut syl = Syllable {
+            sy_chars: [0u8; 30],
+            sy_len: item.len() as i32,
         };
-        for item in items {
-            let a = &mut (*p).sl_syl_items;
-            garray::ga_grow(a, 1);
-            let syl = a.data.cast::<Syllable>().add(a.len as usize);
-            a.len += 1;
-            ptr::copy_nonoverlapping(item.as_ptr(), (*syl).sy_chars.as_mut_ptr(), item.len());
-            (*syl).sy_chars[item.len()] = 0;
-            (*syl).sy_len = item.len() as i32;
-        }
-        if let Some(slash) = first_slash {
-            *(*p).sl_syllable.add(slash) = 0;
-        }
-        1
+        syl.sy_chars[..item.len()].copy_from_slice(item);
+        slang.sl_syl_items.push(syl);
     }
+    if let (Some(slash), Some(buf)) = (first_slash, slang.sl_syllable.as_mut()) {
+        buf.truncate(slash);
+    }
+    1
+}
+
+unsafe fn init_syllables(p: *mut Slang) -> i32 {
+    // SAFETY: Caller passes a live `Slang`.
+    init_syllables_safe(unsafe { &mut *p })
 }
 /// Pure Safe Rust lookup of a 2-byte spell region code inside a packed region list.
 pub fn match_region_code(regions: &[u8], code: &[u8]) -> i32 {
@@ -357,84 +314,98 @@ pub(crate) fn longest_syllable_prefix_len(remaining: &[u8], items: &[Syllable]) 
     best
 }
 
-unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
-    unsafe {
-        if (*p).sl_syllable.is_null() {
-            return 0;
+/// Pure Safe Rust O(N) syllable counter for `word` using `slang`'s syllable items and chars.
+pub(crate) fn count_syllables_bytes(slang: &Slang, mut word: &[u8], arabic: bool) -> i32 {
+    let Some(syl_bytes) = slang.sl_syllable.as_deref() else {
+        return 0;
+    };
+    let mut count = 0;
+    let mut skip = false;
+    while !word.is_empty() {
+        if word[0] == b' ' {
+            word = &word[1..];
+            count = 0;
+            continue;
         }
-        let mut count = 0;
-        let mut skip = false;
-        let mut s = word;
-        while *s != 0 {
-            if *s == b' ' {
-                s = s.add(1);
-                count = 0;
-                continue;
-            }
-            let remaining = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-            let syl_items = if (*p).sl_syl_items.len > 0 && !(*p).sl_syl_items.data.is_null() {
-                core::slice::from_raw_parts(
-                    (*p).sl_syl_items.data.cast::<Syllable>(),
-                    (*p).sl_syl_items.len as usize,
-                )
-            } else {
-                &[]
-            };
-            let mut length = longest_syllable_prefix_len(remaining, syl_items) as i32;
-            if length != 0 {
-                count += 1;
+        let length = longest_syllable_prefix_len(word, &slang.sl_syl_items);
+        if length != 0 {
+            count += 1;
+            skip = false;
+            word = &word[length..];
+        } else {
+            let (c, len) = decode_cluster_slice(word, arabic);
+            if !characters::utf8_contains_codepoint(syl_bytes, c) {
                 skip = false;
-            } else {
-                let (c, len) = character_length(s);
-                length = len as i32;
-                if !characters::utf8_contains_codepoint(
-                    core::ffi::CStr::from_ptr((*p).sl_syllable.cast()).to_bytes(),
-                    c,
-                ) {
-                    skip = false;
-                } else if !skip {
-                    count += 1;
-                    skip = true;
-                }
+            } else if !skip {
+                count += 1;
+                skip = true;
             }
-            s = s.add(length as usize);
+            word = &word[len..];
         }
-        count
     }
+    count
+}
+
+unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
+    // SAFETY: Caller passes a live `Slang` and NUL-terminated `word`.
+    let (slang, bytes) = unsafe { (&*p, core::ffi::CStr::from_ptr(word.cast()).to_bytes()) };
+    count_syllables_bytes(slang, bytes, arabic_shaping())
 }
 unsafe fn clear_midword(w: *mut c_void) {
     unsafe {
         let s = characters::syntax(w);
         ptr::write_bytes(field::<bool>(s, OFF_B_SPELL_ISMW), false as u8, 256);
-        free_slot::<u8>(field(s, OFF_B_SPELL_ISMW_MB));
+        let mb_slot = field::<*mut u8>(s, OFF_B_SPELL_ISMW_MB);
+        allocation::xfree((*mb_slot).cast());
+        *mb_slot = ptr::null_mut();
     }
 }
-unsafe fn midword(p: *mut Slang, w: *mut c_void) {
-    unsafe {
-        if (*p).sl_midword.is_null() {
-            return;
+
+/// Partition `mid` into single-byte/Latin-1 flags (`code < 256 && len <= 2`) and multibyte bytes.
+pub(crate) fn partition_midword_bytes(
+    mut mid: &[u8],
+    arabic: bool,
+    ascii: &mut [bool; 256],
+    mb_out: &mut Vec<u8>,
+) {
+    while let Some(&first) = mid.first() {
+        if first == 0 {
+            break;
         }
-        let mut s = (*p).sl_midword;
-        while *s != 0 {
-            let (code, len) = character_length(s);
-            let end = s.add(len);
-            let syntax = characters::syntax(w);
-            if code < 256 && len <= 2 {
-                *field::<bool>(syntax, OFF_B_SPELL_ISMW).add(code as usize) = true;
+        let (code, len) = decode_cluster_slice(mid, arabic);
+        if code < 256 && len <= 2 {
+            ascii[code as usize] = true;
+        } else {
+            mb_out.extend_from_slice(&mid[..len]);
+        }
+        mid = &mid[len..];
+    }
+}
+
+unsafe fn midword(p: *mut Slang, w: *mut c_void) {
+    // SAFETY: Caller passes a live `Slang` and window pointer `w`.
+    unsafe {
+        let Some(mid) = (*p).sl_midword.as_deref() else {
+            return;
+        };
+        let syntax = characters::syntax(w);
+        let ascii = &mut *field::<[bool; 256]>(syntax, OFF_B_SPELL_ISMW);
+        let mut added_mb = Vec::new();
+        partition_midword_bytes(mid, arabic_shaping(), ascii, &mut added_mb);
+        if !added_mb.is_empty() {
+            let slot = field::<*mut u8>(syntax, OFF_B_SPELL_ISMW_MB);
+            if (*slot).is_null() {
+                *slot =
+                    allocation::reovim_xmemdupz(added_mb.as_ptr().cast(), added_mb.len()).cast();
             } else {
-                let slot = field::<*mut u8>(syntax, OFF_B_SPELL_ISMW_MB);
-                if (*slot).is_null() {
-                    *slot = allocation::reovim_xmemdupz(s.cast(), len).cast();
-                } else {
-                    let n = text::length(*slot);
-                    let new = allocation::reovim_xstrnsave(*slot, n + len);
-                    allocation::xfree((*slot).cast());
-                    *slot = new;
-                    ptr::copy_nonoverlapping(s, new.add(n), len);
-                    *new.add(n + len) = 0;
-                }
+                let existing = core::ffi::CStr::from_ptr((*slot).cast()).to_bytes();
+                let mut combined = Vec::with_capacity(existing.len() + added_mb.len());
+                combined.extend_from_slice(existing);
+                combined.extend_from_slice(&added_mb);
+                allocation::xfree((*slot).cast());
+                *slot =
+                    allocation::reovim_xmemdupz(combined.as_ptr().cast(), combined.len()).cast();
             }
-            s = end;
         }
     }
 }
@@ -445,23 +416,23 @@ unsafe fn region(r: *const u8, name: *const u8) -> i32 {
         match_region_code(regions, code)
     }
 }
-unsafe fn compound_pattern(p: *mut u8, length: i32, a: *mut GArray) -> bool {
-    unsafe {
-        let word = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let split = length as usize;
-        let mut i = 0;
-        while i + 1 < (*a).len {
-            let strings = (*a).data.cast::<*mut u8>();
-            let left_pat = core::ffi::CStr::from_ptr((*strings.add(i as usize)).cast()).to_bytes();
-            let right_pat =
-                core::ffi::CStr::from_ptr((*strings.add(i as usize + 1)).cast()).to_bytes();
-            if compound_pair_matches(word, split, left_pat, right_pat) {
-                return true;
-            }
-            i += 2;
-        }
-        false
-    }
+/// Pure Safe Rust check for whether `(word, split)` matches any adjacent pair of patterns in `patterns`.
+pub fn matches_compound_pattern(word: &[u8], split: usize, patterns: &[Vec<u8>]) -> bool {
+    patterns
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .any(|[left, right]| compound_pair_matches(word, split, left, right))
+}
+
+pub unsafe fn reovim_spell_dictionary_compound_pattern(
+    p: *mut u8,
+    length: i32,
+    patterns: &[Vec<u8>],
+) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `p`.
+    let word = unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() };
+    matches_compound_pattern(word, length.max(0) as usize, patterns)
 }
 /// Encode each Latin-1 spell compound flag byte (`0x01..=0xFF`) as UTF-8 into `out`,
 /// always writing a trailing NUL byte when `out` is non-empty. Returns the byte length
@@ -553,8 +524,11 @@ pub fn matches_compound_rule(comprules: &[u8], flags: &[u8]) -> bool {
     false
 }
 unsafe fn compound_rule(slang: *mut Slang, flags: *const u8) -> bool {
+    // SAFETY: Caller passes a live `Slang` and NUL-terminated `flags`.
     unsafe {
-        let comprules = core::ffi::CStr::from_ptr((*slang).sl_comprules.cast()).to_bytes();
+        let Some(comprules) = (*slang).sl_comprules.as_deref() else {
+            return false;
+        };
         let flag_bytes = core::ffi::CStr::from_ptr(flags.cast()).to_bytes();
         matches_compound_rule(comprules, flag_bytes)
     }
@@ -567,18 +541,18 @@ unsafe fn prefix(
     p: *mut Slang,
     required: bool,
 ) -> i32 {
+    // SAFETY: Caller passes a live `Slang`, valid `sl_pidxs` range, and NUL-terminated `word`.
     unsafe {
+        let slang = &mut *p;
         let id = ((flags as u32) >> 24) as i32;
         let mut count = total - 1;
         while count >= 0 {
-            let value = *(*p).sl_pidxs.add((index + count) as usize);
+            let value = slang.sl_ptrie.idxs[(index + count) as usize];
             count -= 1;
             if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
                 continue;
             }
-            let prog = (*p)
-                .sl_prefprog
-                .add((((value as u32) >> 8) & 0xffff) as usize);
+            let prog = &mut slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize];
             if !(*prog).is_null() {
                 if !regex_exec_program(prog, false, word, 0) {
                     continue;
@@ -620,14 +594,12 @@ pub(crate) fn format_wordlist_filename(base: &[u8], encoding: &[u8], out: &mut [
 }
 
 unsafe fn wordlist_filename(out: *mut u8) {
-    // SAFETY: Caller supplies a 4096-byte writable buffer and valid NUL-terminated wordlist/encoding pointers.
+    let wl = clone_int_wordlist();
+    let base = wl
+        .as_deref()
+        .map_or(&[][..], |b| b.strip_suffix(&[0]).unwrap_or(b));
+    // SAFETY: Caller supplies a 4096-byte writable buffer and valid NUL-terminated encoding pointer.
     unsafe {
-        let base_ptr = int_wordlist_get();
-        let base = if base_ptr.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(base_ptr.cast()).to_bytes()
-        };
         let enc_ptr = characters::encoding();
         let enc = if enc_ptr.is_null() {
             &[][..]
@@ -639,19 +611,17 @@ unsafe fn wordlist_filename(out: *mut u8) {
     }
 }
 unsafe fn delete_wordlist() {
-    // SAFETY: `int_wordlist` holds an `xmalloc`-allocated NUL-terminated path or null.
+    let Some(wl) = clone_int_wordlist() else {
+        return;
+    };
+    let mut file = [0u8; 4096];
+    // SAFETY: `wl` is NUL-terminated and `file` is a 4096-byte writable buffer.
     unsafe {
-        let wl = int_wordlist_get();
-        if wl.is_null() {
-            return;
-        }
-        let mut file = [0; 4096];
-        os_remove(wl);
+        os_remove(wl.as_ptr());
         wordlist_filename(file.as_mut_ptr());
         os_remove(file.as_ptr());
-        let old = int_wordlist_take();
-        allocation::xfree(old.cast());
     }
+    let _ = take_int_wordlist();
 }
 unsafe fn free_all() {
     // SAFETY: Traverses live buffer list and loaded `first_lang` chain during dictionary teardown.
@@ -694,8 +664,6 @@ pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_dictionary_alloc,alloc,(p:*mut u8)->*mut Slang);
 export!(reovim_spell_dictionary_free,free,(p:*mut Slang)->());
-export!(reovim_spell_dictionary_fromto_free,free_fromto,(p:*mut FromTo)->());
-export!(reovim_spell_dictionary_sal_free,free_sal,(p:*mut SalItem)->());
 export!(reovim_spell_dictionary_clear,clear,(p:*mut Slang)->());
 export!(reovim_spell_dictionary_suggestion_clear,clear_suggestion,(p:*mut Slang)->());
 export!(reovim_spell_dictionary_count_word,count_word,(p:*mut Slang,w:*mut u8,n:i32,c:u8)->());
@@ -704,7 +672,6 @@ export!(reovim_spell_dictionary_syllables,syllables,(p:*mut Slang,w:*const u8)->
 export!(reovim_spell_dictionary_midword_clear,clear_midword,(w:*mut c_void)->());
 export!(reovim_spell_dictionary_midword,midword,(p:*mut Slang,w:*mut c_void)->());
 export!(reovim_spell_dictionary_region,region,(r:*const u8,n:*const u8)->i32);
-export!(reovim_spell_dictionary_compound_pattern,compound_pattern,(p:*mut u8,n:i32,a:*mut GArray)->bool);
 export!(reovim_spell_dictionary_compound,can_compound,(p:*mut Slang,w:*const u8,f:*const u8)->bool);
 export!(reovim_spell_dictionary_compound_rule,compound_rule,(p:*mut Slang,f:*const u8)->bool);
 export!(reovim_spell_dictionary_prefix,prefix,(n:i32,i:i32,f:i32,w:*mut u8,p:*mut Slang,r:bool)->i32);
@@ -835,5 +802,27 @@ mod spell_safe_helper_tests {
         assert_eq!(to, b"the\0");
         super::clear_repl_pair();
         assert!(super::clone_repl_pair().is_none());
+    }
+
+    #[test]
+    fn syllables_and_midword_partition_work_safely() {
+        let mut slang = super::Slang::new();
+        slang.sl_syllable = Some(b"aeiou/ch/qu".to_vec());
+        assert_eq!(super::init_syllables_safe(&mut slang), 1);
+        assert_eq!(slang.sl_syllable.as_deref(), Some(&b"aeiou"[..]));
+        assert_eq!(slang.sl_syl_items.len(), 2);
+        assert_eq!(super::count_syllables_bytes(&slang, b"quick", false), 2);
+        assert_eq!(
+            super::count_syllables_bytes(&slang, b"hello world", false),
+            1
+        );
+
+        let mut ascii = [false; 256];
+        let mut mb = Vec::new();
+        super::partition_midword_bytes("'-é한\0".as_bytes(), false, &mut ascii, &mut mb);
+        assert!(ascii[b'\'' as usize]);
+        assert!(ascii[b'-' as usize]);
+        assert!(ascii[0xe9]); // 'é' is U+00E9 < 256, 2 bytes in UTF-8
+        assert_eq!(mb, "한".as_bytes());
     }
 }

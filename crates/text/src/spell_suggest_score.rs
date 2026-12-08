@@ -8,10 +8,8 @@ use crate::spell_suggest_walk::TryState;
 use core::ffi::{CStr, c_void};
 use reovim_base::{
     grapheme::{self, utf8proc_grapheme_break_stateful},
-    hash::reovim_hash_hash,
-    hashtab,
     text::case_compare,
-    unicode, utf8, utf8proc,
+    utf8, utf8proc,
 };
 
 const MAXWLEN: usize = 254;
@@ -72,20 +70,17 @@ pub unsafe fn can_be_compound(
         // If the flag doesn't appear in sl_compstartflags or sl_compallflags then it can't
         // possibly compound.
         let flags = if complen == compsplit {
-            (*slang).sl_compstartflags
+            (*slang).sl_compstartflags.as_slice()
         } else {
-            (*slang).sl_compallflags
+            (*slang).sl_compallflags.as_slice()
         };
-        if !crate::spell_characters::byte_in_cstr_bytes(
-            CStr::from_ptr(flags.cast()).to_bytes(),
-            flag,
-        ) {
+        if !crate::spell_characters::byte_in_cstr_bytes(flags, flag) {
             return false;
         }
         // If there are no wildcards, we can check if the flags collected so far possibly can
         // form a match with COMPOUNDRULE patterns. This only makes sense when we have two or
         // more words.
-        if !(*slang).sl_comprules.is_null() && complen > compsplit {
+        if (*slang).sl_comprules.is_some() && complen > compsplit {
             *compflags.add(complen) = flag as u8;
             *compflags.add(complen + 1) = 0;
             let v =
@@ -115,16 +110,10 @@ pub const fn apply_wordcount_bonus(score: i32, count: i32, split: bool) -> i32 {
 /// Adjust `score` for how often `word` was seen; a split word gets half the bonus.
 pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, split: bool) -> i32 {
     // SAFETY: Caller passes a live `Slang` and NUL-terminated `word`.
-    unsafe {
-        let table = &(*slang).sl_wordcount;
-        let wlen = CStr::from_ptr(word.cast()).count_bytes();
-        let hash = reovim_hash_hash(word);
-        let hi = hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash);
-        if (*hi).key.is_null() || (*hi).key == hashtab::removed() {
-            return score;
-        }
-        let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
-        apply_wordcount_bonus(score, count, split)
+    let count = unsafe { (*slang).wordcount(CStr::from_ptr(word.cast()).to_bytes()) };
+    match count {
+        Some(c) => apply_wordcount_bonus(score, i32::from(c), split),
+        None => score,
     }
 }
 
@@ -222,40 +211,16 @@ pub unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
         nr
     }
 }
+/// Pure Safe Rust check for whether `c1` and `c2` are in the same MAP class.
+pub fn similar_chars_ref(slang: &Slang, c1: i32, c2: i32) -> bool {
+    let m1 = slang.map_class(c1);
+    m1 != 0 && m1 == slang.map_class(c2)
+}
+
 /// Whether `c1` and `c2` are in the same MAP class.
 pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
-    // SAFETY: Caller passes a live `Slang` whose `sl_map_hash` and `sl_map_array` are valid.
-    unsafe {
-        let class = |c: i32| {
-            if c >= 256 {
-                let mut buf = [0u8; 7];
-                let n = unicode::char2bytes_slice(c, &mut buf);
-                buf[n] = 0;
-                let table = &(*slang).sl_map_hash;
-                let hash = reovim_hash_hash(buf.as_ptr());
-                let hi = hashtab::reovim_hash_lookup_host(
-                    table.array,
-                    table.mask,
-                    buf.as_ptr(),
-                    n,
-                    hash,
-                );
-                if (*hi).key.is_null() || (*hi).key == hashtab::removed() {
-                    0
-                } else {
-                    let klen = CStr::from_ptr((*hi).key.cast()).count_bytes();
-                    utf8::reovim_utf_ptr2char((*hi).key.add(klen + 1))
-                }
-            } else {
-                (*slang).sl_map_array[c as usize]
-            }
-        };
-        let m1 = class(c1);
-        if m1 == 0 {
-            return false;
-        }
-        m1 == class(c2)
-    }
+    // SAFETY: Caller passes a live `Slang`.
+    unsafe { similar_chars_ref(&*slang, c1, c2) }
 }
 /// Pure Safe Rust comparator for primary and alternate suggestion scores (`-1`/`0`/`1`).
 pub const fn cmp_suggestion_scores(score1: i32, alt1: i32, score2: i32, alt2: i32) -> i32 {
@@ -272,15 +237,13 @@ pub const fn cmp_suggestion_scores(score1: i32, alt1: i32, score2: i32, alt2: i3
     }
 }
 /// Order suggestions by score, then alternate score, then word ignoring case.
-pub unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
-    // SAFETY: Caller passes two live `Suggest` pointers with valid NUL-terminated `word` fields.
-    unsafe {
-        let n = cmp_suggestion_scores((*s1).score, (*s1).altscore, (*s2).score, (*s2).altscore);
-        if n != 0 {
-            n
-        } else {
-            case_compare::strcasecmp((*s1).word, (*s2).word)
-        }
+pub fn sug_compare(s1: &Suggest, s2: &Suggest) -> i32 {
+    let n = cmp_suggestion_scores(s1.score, s1.altscore, s2.score, s2.altscore);
+    if n != 0 {
+        n
+    } else {
+        // SAFETY: Both `Suggest::word` buffers are NUL-terminated by `Suggest::owned_word`.
+        unsafe { case_compare::strcasecmp(s1.word_ptr(), s2.word_ptr()) }
     }
 }
 

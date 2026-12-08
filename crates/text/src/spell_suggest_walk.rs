@@ -2,8 +2,7 @@
 //! and replacing letters at each node of the word tree (or the sound-folded word tree).
 use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
-use crate::spell_models::FromTo;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP};
 use crate::upcalls::{
@@ -12,22 +11,17 @@ use crate::upcalls::{
     reovim_upcall_l4e_profile_setlimit as profile_setlimit,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
-use core::{
-    ffi::CStr,
-    mem, ptr,
-    sync::atomic::{AtomicI32, Ordering},
-};
+use core::{ffi::CStr, mem, ptr};
+use reovim_base::SyncCell;
 use reovim_base::grapheme::utf_iscomposing_legacy as utf_iscomposing;
 use reovim_base::{
-    garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},
-    hash::reovim_hash_hash,
-    hashtab, text_unicode, unicode, utf8,
+    text_unicode, unicode, utf8,
 };
 use std::time::{Duration, Instant};
 
 #[allow(non_upper_case_globals)]
-pub static spell_suggest_timeout: AtomicI32 = AtomicI32::new(5000);
+pub static spell_suggest_timeout: SyncCell<i32> = SyncCell::new(5000);
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -279,16 +273,8 @@ unsafe fn trie_walk(
             p.offset(-((utf_head_off(s, p.sub(1)) + 1) as isize))
         };
         // True if a word appears in the list of banned words.
-        let table = ptr::addr_of_mut!((*su).banned);
-        let was_banned = |word: *const u8| -> bool {
-            let hi = hashtab::reovim_hash_lookup_host(
-                (*table).array,
-                (*table).mask,
-                word,
-                strlen(word),
-                reovim_hash_hash(word),
-            );
-            !(*hi).key.is_null() && (*hi).key != hashtab::removed()
+        let was_banned = |su: *const SugInfo, word: *const u8| -> bool {
+            (*su).is_banned_bytes(core::ffi::CStr::from_ptr(word.cast()).to_bytes())
         };
 
         let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far
@@ -337,8 +323,8 @@ unsafe fn trie_walk(
         let (fbyts, fidxs, pbyts, pidxs): (*mut u8, *mut i32, *mut u8, *mut i32);
         if soundfold {
             // Going through the soundfold tree.
-            fbyts = (*slang).sl_sbyts;
-            fidxs = (*slang).sl_sidxs;
+            fbyts = (*slang).sl_strie.byts_mut_ptr();
+            fidxs = (*slang).sl_strie.idxs_mut_ptr();
             byts = fbyts;
             idxs = fidxs;
             pbyts = ptr::null_mut();
@@ -348,10 +334,10 @@ unsafe fn trie_walk(
         } else {
             // When there are postponed prefixes we need to use these first. At the end of
             // the prefix we continue in the case-fold tree.
-            fbyts = (*slang).sl_fbyts;
-            fidxs = (*slang).sl_fidxs;
-            pbyts = (*slang).sl_pbyts;
-            pidxs = (*slang).sl_pidxs;
+            fbyts = (*slang).sl_ftrie.byts_mut_ptr();
+            fidxs = (*slang).sl_ftrie.idxs_mut_ptr();
+            pbyts = (*slang).sl_ptrie.byts_mut_ptr();
+            pidxs = (*slang).sl_ptrie.idxs_mut_ptr();
             if !pbyts.is_null() {
                 byts = pbyts;
                 idxs = pidxs;
@@ -367,9 +353,8 @@ unsafe fn trie_walk(
 
         // The loop may take an indefinite amount of time. Break out after some time.
         let mut time_limit = 0u64;
-        let timeout = spell_suggest_timeout.load(Ordering::Relaxed);
-        if timeout > 0 {
-            time_limit = profile_setlimit(i64::from(timeout));
+        if *spell_suggest_timeout.get() > 0 {
+            time_limit = profile_setlimit(i64::from(*spell_suggest_timeout.get()));
         }
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
@@ -562,7 +547,7 @@ unsafe fn trie_walk(
                                     if newscore <= (*su).maxscore {
                                         suggest_list::add(
                                             su,
-                                            ptr::addr_of_mut!((*su).ga),
+                                            SugTarget::Main,
                                             preword,
                                             i32::from((*sp).splitfidx) - repextra,
                                             newscore,
@@ -606,7 +591,7 @@ unsafe fn trie_walk(
                                 if dictionary::reovim_spell_dictionary_compound_pattern(
                                     preword,
                                     i32::from((*sp).prewordlen),
-                                    ptr::addr_of_mut!((*slang).sl_comppat),
+                                    &(*slang).sl_comppat,
                                 ) {
                                     compound_ok = false;
                                 }
@@ -663,11 +648,13 @@ unsafe fn trie_walk(
                             // Don't use a banned word. It may appear again as a good word,
                             // thus remember it.
                             if flags & WF_BANNED != 0 {
-                                suggest_list::add_banned(su, pword);
+                                (*su).add_banned_bytes(
+                                    core::ffi::CStr::from_ptr(pword.cast()).to_bytes(),
+                                );
                                 break 'again;
                             }
-                            if ((*sp).complen == (*sp).compsplit && was_banned(pword))
-                                || was_banned(preword)
+                            if ((*sp).complen == (*sp).compsplit && was_banned(su, pword))
+                                || was_banned(su, preword)
                             {
                                 if (*slang).sl_compprog.is_null() {
                                     break 'again;
@@ -728,7 +715,7 @@ unsafe fn trie_walk(
                                 if score <= (*su).maxscore {
                                     suggest_list::add(
                                         su,
-                                        ptr::addr_of_mut!((*su).ga),
+                                        SugTarget::Main,
                                         preword,
                                         i32::from((*sp).fidx) - repextra,
                                         score,
@@ -751,7 +738,7 @@ unsafe fn trie_walk(
 
                                             suggest_list::add(
                                                 su,
-                                                ptr::addr_of_mut!((*su).ga),
+                                                SugTarget::Main,
                                                 preword,
                                                 i32::from((*sp).fidx) - repextra,
                                                 score + SCORE_ICASE,
@@ -1189,7 +1176,9 @@ unsafe fn trie_walk(
                         (*sp).curi = (*sp).curi.wrapping_add(1);
 
                         // break out, if we would be accessing byts buffer out of bounds
-                        if byts == (*slang).sl_fbyts && n >= (*slang).sl_fbyts_len {
+                        if byts.cast_const() == (*slang).sl_ftrie.byts_ptr()
+                            && n >= (*slang).sl_ftrie.len()
+                        {
                             *got_int_ptr = true;
                             break 'again;
                         }
@@ -1478,22 +1467,22 @@ unsafe fn trie_walk(
                         // replace the characters and check if the resulting word is valid.
                         let p = fword.add(usize::from((*sp).fidx));
 
-                        let gap: *const GArray = if soundfold {
-                            ptr::addr_of!((*slang).sl_repsal)
+                        let reps = if soundfold {
+                            (*slang).sl_repsal.as_slice()
                         } else {
-                            ptr::addr_of!((*(*lp).replang).sl_rep)
+                            (*(*lp).replang).sl_rep.as_slice()
                         };
-                        while i32::from((*sp).curi) < (*gap).len {
-                            let ftp = (*gap).data.cast::<FromTo>().offset((*sp).curi as isize);
+                        let rep_len = reps.len() as i32;
+                        while i32::from((*sp).curi) < rep_len {
+                            let ftp = &reps[(*sp).curi as usize];
                             (*sp).curi = (*sp).curi.wrapping_add(1);
-                            let from = (*ftp).ft_from;
-                            let to = (*ftp).ft_to;
-                            if *from != *p {
+                            let from_bytes = ftp.from.as_slice();
+                            let to_bytes = ftp.to.as_slice();
+                            if from_bytes.first().copied().unwrap_or(0) != *p {
                                 // past possible matching entries
-                                (*sp).curi = (*gap).len as i16;
+                                (*sp).curi = rep_len as i16;
                                 break;
                             }
-                            let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
                             let p_bytes = CStr::from_ptr(p.cast()).to_bytes();
                             if p_bytes.starts_with(from_bytes) && try_deeper!(SCORE_REP) {
                                 go_deeper!(SCORE_REP);
@@ -1503,7 +1492,6 @@ unsafe fn trie_walk(
 
                                 // Change the "from" to the "to" string.
                                 depth += 1;
-                                let to_bytes = CStr::from_ptr(to.cast()).to_bytes();
                                 let fl = from_bytes.len();
                                 let tl = to_bytes.len();
                                 let tail_cap = (p_bytes.len() - fl) + tl + 1;
@@ -1519,7 +1507,7 @@ unsafe fn trie_walk(
                             }
                         }
 
-                        if i32::from((*sp).curi) >= (*gap).len && (*sp).state == STATE_REP {
+                        if i32::from((*sp).curi) >= rep_len && (*sp).state == STATE_REP {
                             // No (more) matches.
                             record_state((*sp).state);
                             (*sp).state = STATE_FINAL;
@@ -1528,16 +1516,15 @@ unsafe fn trie_walk(
 
                     STATE_REP_UNDO => {
                         // Undo a REP replacement and continue with the next one.
-                        let gap: *const GArray = if soundfold {
-                            ptr::addr_of!((*slang).sl_repsal)
+                        let reps = if soundfold {
+                            (*slang).sl_repsal.as_slice()
                         } else {
-                            ptr::addr_of!((*(*lp).replang).sl_rep)
+                            (*(*lp).replang).sl_rep.as_slice()
                         };
-                        let ftp = (*gap).data.cast::<FromTo>().offset((*sp).curi as isize - 1);
-                        let from = (*ftp).ft_from;
-                        let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
+                        let ftp = &reps[((*sp).curi as isize - 1) as usize];
+                        let from_bytes = ftp.from.as_slice();
                         let fl = from_bytes.len();
-                        let tl = strlen((*ftp).ft_to);
+                        let tl = ftp.to.len();
                         let p = fword.add(usize::from((*sp).fidx));
                         let cur_len = strlen(p);
                         let tail_cap = (cur_len - tl) + fl + 1;
@@ -1563,8 +1550,7 @@ unsafe fn trie_walk(
                         if breakcheckcount == 0 {
                             os_breakcheck();
                             breakcheckcount = 1000;
-                            if spell_suggest_timeout.load(Ordering::Relaxed) > 0
-                                && profile_passed_limit(time_limit)
+                            if *spell_suggest_timeout.get() > 0 && profile_passed_limit(time_limit)
                             {
                                 *got_int_ptr = true;
                             }

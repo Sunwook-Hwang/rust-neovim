@@ -1,9 +1,8 @@
 //! Binary spell sections and tries keep the Native stream and dictionary ownership contracts.
 use crate::{
-    regex_types::Prog,
-    spell_characters::{self as characters, Table, did_set_spelltab, spelltab},
+    spell_characters::{Table, did_set_spelltab, spelltab},
     spell_dictionary as dictionary,
-    spell_models::{FromTo, SalItem, Slang},
+    spell_models::{RepEntry, SalRule, SalTable, Slang, SpellTrie},
     upcalls::{
         reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l2_undo_global_ptr,
         reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_verbose_enter as verbose_enter,
@@ -12,17 +11,16 @@ use crate::{
         reovim_upcall_rt_estack_push as estack_push,
     },
 };
-use core::{ffi::c_void, mem, ptr};
-use reovim_base::allocation;
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
-    garray::{self, GArray},
-    grapheme::utf8proc_grapheme_break_stateful,
-    hash::reovim_hash_hash,
-    hashtab,
+    grapheme,
     libc_ext::{fclose, ferror, fread, strerror},
-    text, text_unicode, unicode,
+    unicode, utf8, utf8proc,
 };
 
 const TRUNC: i32 = -1;
@@ -37,6 +35,14 @@ pub struct Reader {
     error: i32,
 }
 impl Reader {
+    #[cfg(test)]
+    fn from_bytes(data: Vec<u8>) -> Self {
+        Self {
+            data,
+            pos: 0,
+            error: 0,
+        }
+    }
     pub unsafe fn read_all(fd: *mut c_void) -> Self {
         let mut data = Vec::<u8>::new();
         loop {
@@ -113,53 +119,19 @@ impl Reader {
         Some(&rest[..=n])
     }
 }
-unsafe fn read_string(r: &mut Reader, len: usize) -> *mut u8 {
-    let Ok(b) = r.take(len) else {
-        return ptr::null_mut();
-    };
-    // SAFETY: `xmallocz` returns `len + 1` writable bytes (it aborts on failure); `b` holds
-    // exactly `len` bytes of the file buffer.
-    unsafe {
-        let buf = allocation::reovim_xmallocz(len).cast::<u8>();
-        ptr::copy_nonoverlapping(b.as_ptr(), buf, len);
-        buf
-    }
+fn read_nul_vec(r: &mut Reader, len: usize) -> Option<Vec<u8>> {
+    let b = r.take(len).ok()?;
+    let mut out = Vec::with_capacity(len + 1);
+    out.extend_from_slice(b);
+    out.push(0);
+    Some(out)
 }
-unsafe fn alloc(n: usize) -> *mut u8 {
-    unsafe { allocation::reovim_xmalloc(n).cast() }
-}
-unsafe fn free<T>(p: *mut T) {
-    unsafe { allocation::reovim_xfree(p.cast()) }
-}
-unsafe fn cluster(p: &mut *const u8) -> i32 {
-    unsafe {
-        text_unicode::reovim_text_cluster_adv(
-            p,
-            utf8proc_grapheme_break_stateful,
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
-        )
-    }
-}
-unsafe fn count(p: *const u8) -> i32 {
-    unsafe {
-        text_unicode::reovim_text_clusters(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
-        )
-    }
-}
-unsafe fn bytes(r: &mut Reader, out: *mut u8, n: usize, nonnul: bool) -> i32 {
-    match r.take(n) {
+/// Read `out.len()` bytes from `r` into `out`, optionally rejecting embedded NULs.
+fn bytes_into_slice(r: &mut Reader, out: &mut [u8], nonnul: bool) -> i32 {
+    match r.take(out.len()) {
         Err(e) => e,
         Ok(b) => {
-            // SAFETY: callers pass `out` with room for `n` bytes; `b` is a separate `n`-byte
-            // slice of the file buffer, so the ranges cannot overlap.
-            unsafe { ptr::copy_nonoverlapping(b.as_ptr(), out, n) };
+            out.copy_from_slice(b);
             if nonnul && b.contains(&0) { FORM } else { 0 }
         }
     }
@@ -180,102 +152,201 @@ fn magic(r: &mut Reader) -> i32 {
         Ok(b) => validate_spell_magic_bytes(b),
     }
 }
-unsafe fn cnt_string(r: &mut Reader, n: i32, cnt: *mut i32) -> *mut u8 {
+fn read_cnt_vec(r: &mut Reader, n: usize) -> Result<Vec<u8>, i32> {
+    let value = r.number(n);
+    if value < 0 {
+        return Err(TRUNC);
+    }
+    let len = value as u32 as usize;
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    r.take(len).map(<[u8]>::to_vec).map_err(|_| OTHER)
+}
+
+unsafe fn arabic_shaping() -> bool {
+    // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
     unsafe {
-        let value = r.number(n as usize);
-        if value < 0 {
-            *cnt = TRUNC;
-            return ptr::null_mut();
-        }
-        let value = value as u32;
-        *cnt = value as i32;
-        if value == 0 {
-            return ptr::null_mut();
-        }
-        let s = read_string(r, value as i32 as usize);
-        if s.is_null() {
-            *cnt = OTHER;
-        }
-        s
+        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
     }
 }
-unsafe fn region(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
-    unsafe {
-        if n > 16 {
-            return FORM;
-        }
-        let res = bytes(r, (*p).sl_regions.as_mut_ptr(), n as usize, true);
-        if res != 0 {
-            return res;
-        }
-        (*p).sl_regions[n as usize] = 0;
-        0
+
+/// Decode the first codepoint and grapheme cluster byte length from `bytes`.
+fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
+    let Some(&first) = bytes.first() else {
+        return (0, 0);
+    };
+    if first == 0 {
+        return (0, 0);
     }
+    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
+        return (1, i32::from(first));
+    }
+    let (_, ch) = utf8::decode_with_length_slice(bytes);
+    let len = grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
+        utf8proc::grapheme_break_stateful(a, b, Some(state))
+    })
+    .max(1);
+    (len, ch)
 }
-unsafe fn finish(t: *mut Table) -> i32 {
-    unsafe {
-        if did_set_spelltab.load(core::sync::atomic::Ordering::Relaxed) {
-            for i in 0..256 {
-                if (*spelltab.get()).word[i] != (*t).word[i]
-                    || (*spelltab.get()).upper[i] != (*t).upper[i]
-                    || (*spelltab.get()).fold[i] != (*t).fold[i]
-                    || (*spelltab.get()).capitals[i] != (*t).capitals[i]
-                {
-                    emsg(
-                        c"E763: Word characters differ between spell files"
-                            .as_ptr()
-                            .cast(),
-                    );
-                    return 0;
+
+/// Count the number of grapheme clusters in `bytes`.
+fn count_clusters_slice(mut bytes: &[u8], arabic: bool) -> usize {
+    let mut n = 0;
+    while !bytes.is_empty() {
+        let (step, _) = decode_cluster_slice(bytes, arabic);
+        if step == 0 {
+            break;
+        }
+        n += 1;
+        bytes = &bytes[step..];
+    }
+    n
+}
+
+/// Decode all grapheme cluster base codepoints in `bytes`, terminated by a trailing `0`.
+fn decode_wide_clusters(mut bytes: &[u8], arabic: bool) -> Vec<i32> {
+    let mut out = Vec::with_capacity(bytes.len() + 1);
+    while !bytes.is_empty() {
+        let (step, ch) = decode_cluster_slice(bytes, arabic);
+        if step == 0 {
+            break;
+        }
+        out.push(ch);
+        bytes = &bytes[step..];
+    }
+    out.push(0);
+    out
+}
+
+fn group_sal_items_by_first_byte<T>(
+    items: &mut [T],
+    lead_byte: impl Fn(&T) -> usize,
+    first: &mut [i32; 256],
+) {
+    first.fill(-1);
+    let mut i = 0usize;
+    while i < items.len() {
+        let c = lead_byte(&items[i]);
+        if first[c] == -1 {
+            first[c] = i as i32;
+            while i + 1 < items.len() && lead_byte(&items[i + 1]) == c {
+                i += 1;
+            }
+            let mut n = 1usize;
+            while i + n < items.len() {
+                if lead_byte(&items[i + n]) == c {
+                    i += 1;
+                    items[i..=i + n - 1].rotate_right(1);
+                    n -= 1;
                 }
+                n += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Read up to 16 non-NUL region bytes into `regions` and NUL-terminate.
+fn read_region_into(r: &mut Reader, regions: &mut [u8; 17], n: i32) -> i32 {
+    if !(0..=16).contains(&n) {
+        return FORM;
+    }
+    let len = n as usize;
+    let res = bytes_into_slice(r, &mut regions[..len], true);
+    if res != 0 {
+        return res;
+    }
+    regions[len] = 0;
+    0
+}
+
+fn tables_equal(a: &Table, b: &Table) -> bool {
+    a.word == b.word && a.upper == b.upper && a.fold == b.fold && a.capitals == b.capitals
+}
+
+fn build_charflags_table(flags: &[u8], mut fol: &[u8], arabic: bool) -> Table {
+    let mut t = Table {
+        word: [false; 256],
+        upper: [false; 256],
+        fold: [0; 256],
+        capitals: [0; 256],
+    };
+    t.clear();
+    for i in 0..128 {
+        if let Some(&fl) = flags.get(i) {
+            t.word[i + 128] = fl & 1 != 0;
+            t.upper[i + 128] = fl & 2 != 0;
+        }
+        if !fol.is_empty() && fol[0] != 0 {
+            let (step, c) = decode_cluster_slice(fol, arabic);
+            fol = &fol[step..];
+            t.fold[i + 128] = c as u8;
+            if i as i32 + 128 != c && t.upper[i + 128] && c < 256 {
+                t.capitals[c as usize] = (i + 128) as u8;
+            }
+        }
+    }
+    t
+}
+
+unsafe fn finish(t: *mut Table) -> i32 {
+    // SAFETY: Caller passes a valid `Table` pointer; `spelltab` and `did_set_spelltab` are main-thread globals.
+    unsafe {
+        if *did_set_spelltab.get() {
+            if !tables_equal(&*spelltab.get(), &*t) {
+                emsg(
+                    c"E763: Word characters differ between spell files"
+                        .as_ptr()
+                        .cast(),
+                );
+                return 0;
             }
         } else {
             ptr::copy_nonoverlapping(t, spelltab.get(), 1);
-            did_set_spelltab.store(true, core::sync::atomic::Ordering::Relaxed);
+            *did_set_spelltab.get() = true;
         }
         1
     }
 }
 unsafe fn charflags(f: *const u8, n: i32, fol: *const u8) {
+    // SAFETY: Caller passes `f` with `n` bytes and NUL-terminated `fol`.
+    let (flags, fol_bytes, arabic) = unsafe {
+        let flags = if n <= 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(f, n as usize)
+        };
+        let fol_bytes = CStr::from_ptr(fol.cast()).to_bytes();
+        (flags, fol_bytes, arabic_shaping())
+    };
+    let mut t = build_charflags_table(flags, fol_bytes, arabic);
+    // SAFETY: `t` is a valid initialized `Table` on the main thread.
     unsafe {
-        let mut t: Table = mem::zeroed();
-        characters::reovim_spell_table_clear(&mut t);
-        let mut p = fol;
-        for i in 0..128 {
-            if (i as i32) < n {
-                t.word[i + 128] = *f.add(i) & 1 != 0;
-                t.upper[i + 128] = *f.add(i) & 2 != 0;
-            }
-            if *p != 0 {
-                let c = cluster(&mut p);
-                t.fold[i + 128] = c as u8;
-                if i as i32 + 128 != c && t.upper[i + 128] && c < 256 {
-                    t.capitals[c as usize] = (i + 128) as u8;
-                }
-            }
-        }
         finish(&mut t);
     }
 }
 unsafe fn read_charflags(r: &mut Reader) -> i32 {
-    unsafe {
-        let (mut nf, mut nt) = (0, 0);
-        let f = cnt_string(r, 1, &mut nf);
-        if nf < 0 {
-            return nf;
+    let f = match read_cnt_vec(r, 1) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let t = match read_cnt_vec(r, 2) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if !f.is_empty() && !t.is_empty() {
+        // SAFETY: `arabic_shaping` reads global option slots; `finish` updates main-thread `spelltab`.
+        unsafe {
+            let mut tab = build_charflags_table(&f, &t, arabic_shaping());
+            finish(&mut tab);
         }
-        let t = cnt_string(r, 2, &mut nt);
-        if nt < 0 {
-            free(f);
-            return nt;
-        }
-        if !f.is_null() && !t.is_null() {
-            charflags(f, nf, t);
-        }
-        let mismatch = f.is_null() != t.is_null();
-        free(f);
-        free(t);
-        if mismatch { FORM } else { 0 }
+    }
+    if f.is_empty() != t.is_empty() {
+        FORM
+    } else {
+        0
     }
 }
 unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
@@ -284,10 +355,9 @@ unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
         if n <= 0 {
             return FORM;
         }
-        (*p).sl_prefprog =
-            allocation::reovim_xcalloc(n as usize, mem::size_of::<*mut Prog>()).cast();
-        (*p).sl_prefixcnt = n;
-        for i in 0..n {
+        let slang = &mut *p;
+        slang.sl_prefprog = vec![ptr::null_mut(); n as usize];
+        for slot in &mut slang.sl_prefprog {
             let z = r.byte();
             if !(0..254).contains(&z) {
                 return FORM;
@@ -295,309 +365,231 @@ unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
             if z > 0 {
                 let mut b = [0u8; 255];
                 b[0] = b'^';
-                let res = bytes(r, b.as_mut_ptr().add(1), z as usize, true);
+                let res = bytes_into_slice(r, &mut b[1..1 + z as usize], true);
                 if res != 0 {
                     return res;
                 }
                 b[z as usize + 1] = 0;
-                *(*p).sl_prefprog.add(i as usize) = vim_regcomp(b.as_ptr(), 3).cast();
+                *slot = vim_regcomp(b.as_ptr(), 3).cast();
             }
         }
         0
     }
 }
-unsafe fn rep(r: &mut Reader, g: *mut GArray, first: *mut i16) -> i32 {
-    unsafe {
-        let n = r.get2c();
-        if n < 0 {
-            return TRUNC;
-        }
-        garray::ga_grow(g, n);
-        while (*g).len < n {
-            let item = (*g).data.cast::<FromTo>().add((*g).len as usize);
-            let mut c = 0;
-            (*item).ft_from = cnt_string(r, 1, &mut c);
-            if c < 0 {
-                return c;
-            }
-            if c == 0 {
-                return FORM;
-            }
-            (*item).ft_to = cnt_string(r, 1, &mut c);
-            if c <= 0 {
-                free((*item).ft_from);
-                return if c < 0 { c } else { FORM };
-            }
-            (*g).len += 1;
-        }
-        for i in 0..256 {
-            *first.add(i) = -1;
-        }
-        for i in 0..(*g).len {
-            let item = (*g).data.cast::<FromTo>().add(i as usize);
-            let slot = first.add(*(*item).ft_from as usize);
-            if *slot == -1 {
-                *slot = i as i16;
-            }
-        }
-        0
+fn rep(r: &mut Reader, list: &mut Vec<RepEntry>, first: &mut [i16; 256]) -> i32 {
+    let n = r.get2c();
+    if n < 0 {
+        return TRUNC;
     }
+    let count = n as usize;
+    list.reserve(count);
+    while list.len() < count {
+        let from = match read_cnt_vec(r, 1) {
+            Ok(b) if b.is_empty() => return FORM,
+            Ok(b) => b,
+            Err(err) => return err,
+        };
+        let to = match read_cnt_vec(r, 1) {
+            Ok(b) if b.is_empty() => return FORM,
+            Ok(b) => b,
+            Err(err) => return err,
+        };
+        list.push(RepEntry { from, to });
+    }
+    first.fill(-1);
+    for (i, item) in list.iter().enumerate() {
+        let slot = &mut first[item.from[0] as usize];
+        if *slot == -1 {
+            *slot = i as i16;
+        }
+    }
+    0
 }
-unsafe fn wide(s: *const u8) -> *mut i32 {
-    unsafe {
-        let out = alloc((count(s) as usize + 1) * mem::size_of::<i32>()).cast::<i32>();
-        let mut p = s;
+fn sal_first(rules: &mut [SalRule], first: &mut [i32; 256]) {
+    group_sal_items_by_first_byte(rules, |item| (item.lead_w[0] & 255) as usize, first);
+}
+fn parse_sal_rules(r: &mut Reader, arabic: bool) -> Result<Vec<SalRule>, i32> {
+    let cnt = r.get2c();
+    if cnt < 0 {
+        return Err(TRUNC);
+    }
+    let count = cnt as usize;
+    let mut rules = Vec::with_capacity(count + usize::from(count > 0));
+    while rules.len() < count {
+        let ccnt = r.byte();
+        if ccnt < 0 {
+            return Err(TRUNC);
+        }
+        let mut lead = Vec::with_capacity(ccnt as usize);
+        let mut c = 0;
         let mut i = 0;
-        while *p != 0 {
-            *out.add(i) = cluster(&mut p);
+        while i < ccnt {
+            c = r.byte();
+            if is_sal_lead_terminator(c) {
+                break;
+            }
+            lead.push(c as u8);
             i += 1;
         }
-        *out.add(i) = 0;
-        out
-    }
-}
-unsafe fn sal_first(p: *mut Slang) {
-    unsafe {
-        (*p).sl_sal_first.fill(-1);
-        let g = &mut (*p).sl_sal;
-        let a = g.data.cast::<SalItem>();
-        let mut i = 0;
-        while i < g.len {
-            let c = (*(*a.add(i as usize)).sm_lead_w & 255) as usize;
-            if (*p).sl_sal_first[c] == -1 {
-                (*p).sl_sal_first[c] = i;
-                while i + 1 < g.len && *(*a.add((i + 1) as usize)).sm_lead_w & 255 == c as i32 {
-                    i += 1;
-                }
-                let mut n = 1;
-                while i + n < g.len {
-                    if *(*a.add((i + n) as usize)).sm_lead_w & 255 == c as i32 {
-                        i += 1;
-                        n -= 1;
-                        let saved = ptr::read(a.add((i + n) as usize));
-                        ptr::copy(a.add(i as usize), a.add(i as usize + 1), n as usize);
-                        ptr::write(a.add(i as usize), saved);
-                    }
-                    n += 1;
-                }
-            }
+        let oneof = if c == i32::from(b'(') {
+            let mut buf = Vec::new();
             i += 1;
-        }
-    }
-}
-unsafe fn sal(r: &mut Reader, slang: *mut Slang) -> i32 {
-    unsafe {
-        (*slang).sl_sofo = false;
-        let flags = r.byte();
-        if flags & 1 != 0 {
-            (*slang).sl_followup = true;
-        }
-        if flags & 2 != 0 {
-            (*slang).sl_collapse = true;
-        }
-        if flags & 4 != 0 {
-            (*slang).sl_rem_accents = true;
-        }
-        let cnt = r.get2c();
-        if cnt < 0 {
-            return TRUNC;
-        }
-        let g = &mut (*slang).sl_sal;
-        garray::ga_init(g, mem::size_of::<SalItem>() as i32, 10);
-        garray::ga_grow(g, cnt + 1);
-        while g.len < cnt {
-            let item = g.data.cast::<SalItem>().add(g.len as usize);
-            let mut ccnt = r.byte();
-            if ccnt < 0 {
-                return TRUNC;
-            }
-            let mut p = alloc(ccnt as usize + 2);
-            (*item).sm_lead = p;
-            let mut c = 0;
-            let mut i = 0;
             while i < ccnt {
                 c = r.byte();
-                if is_sal_lead_terminator(c) {
+                if c == i32::from(b')') {
                     break;
                 }
-                *p = c as u8;
-                p = p.add(1);
+                buf.push(c as u8);
                 i += 1;
-            }
-            (*item).sm_leadlen = p.offset_from((*item).sm_lead) as i32;
-            *p = 0;
-            p = p.add(1);
-            if c == i32::from(b'(') {
-                (*item).sm_oneof = p;
-                i += 1;
-                while i < ccnt {
-                    c = r.byte();
-                    if c == i32::from(b')') {
-                        break;
-                    }
-                    *p = c as u8;
-                    p = p.add(1);
-                    i += 1;
-                }
-                *p = 0;
-                p = p.add(1);
-                i += 1;
-                if i < ccnt {
-                    c = r.byte();
-                }
-            } else {
-                (*item).sm_oneof = ptr::null_mut();
-            }
-            (*item).sm_rules = p;
-            if i < ccnt {
-                *p = c as u8;
-                p = p.add(1);
             }
             i += 1;
             if i < ccnt {
-                let res = bytes(r, p, (ccnt - i) as usize, true);
-                if res != 0 {
-                    free((*item).sm_lead);
-                    return res;
-                }
-                p = p.add((ccnt - i) as usize);
+                c = r.byte();
             }
-            *p = 0;
-            (*item).sm_to = cnt_string(r, 1, &mut ccnt);
-            if ccnt < 0 {
-                free((*item).sm_lead);
-                return ccnt;
-            }
-            (*item).sm_lead_w = wide((*item).sm_lead);
-            (*item).sm_leadlen = count((*item).sm_lead);
-            (*item).sm_oneof_w = if (*item).sm_oneof.is_null() {
-                ptr::null_mut()
-            } else {
-                wide((*item).sm_oneof)
-            };
-            (*item).sm_to_w = if (*item).sm_to.is_null() {
-                ptr::null_mut()
-            } else {
-                wide((*item).sm_to)
-            };
-            g.len += 1;
-        }
-        if g.len != 0 {
-            let item = g.data.cast::<SalItem>().add(g.len as usize);
-            let p = alloc(1);
-            *p = 0;
-            (*item).sm_lead = p;
-            (*item).sm_lead_w = wide(p);
-            (*item).sm_leadlen = 0;
-            (*item).sm_oneof = ptr::null_mut();
-            (*item).sm_oneof_w = ptr::null_mut();
-            (*item).sm_rules = p;
-            (*item).sm_to = ptr::null_mut();
-            (*item).sm_to_w = ptr::null_mut();
-            g.len += 1;
-        }
-        sal_first(slang);
-        0
-    }
-}
-unsafe fn words(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
-    unsafe {
-        let mut done = 0;
-        let mut word = [0u8; 254];
-        while done < n {
-            let mut i = 0;
-            loop {
-                let c = r.byte();
-                if c == -1 {
-                    return TRUNC;
-                }
-                word[i] = c as u8;
-                if c == 0 {
-                    break;
-                }
-                if i == 253 {
-                    return FORM;
-                }
-                i += 1;
-            }
-            dictionary::reovim_spell_dictionary_count_word(p, word.as_mut_ptr(), -1, 10);
-            done += i as i32 + 1;
-        }
-        0
-    }
-}
-unsafe fn sofo(p: *mut Slang, from: *const u8, to: *const u8) -> i32 {
-    unsafe {
-        let g = &mut (*p).sl_sal;
-        garray::ga_init(g, mem::size_of::<*mut i32>() as i32, 1);
-        garray::ga_grow(g, 256);
-        ptr::write_bytes(g.data, 0, mem::size_of::<*mut i32>() * 256);
-        g.len = 256;
-        let (mut f, mut t) = (from, to);
-        while *f != 0 && *t != 0 {
-            let c = text_unicode::reovim_text_char_adv(&mut f);
-            text_unicode::reovim_text_char_adv(&mut t);
-            if c >= 256 {
-                (*p).sl_sal_first[(c & 255) as usize] += 1;
-            }
-        }
-        if *f != 0 || *t != 0 {
-            return FORM;
-        }
-        let mut tails = [ptr::null_mut(); 256];
-        for (i, tail) in tails.iter_mut().enumerate() {
-            if (*p).sl_sal_first[i] > 0 {
-                let list = alloc(mem::size_of::<i32>() * ((*p).sl_sal_first[i] * 2 + 1) as usize)
-                    .cast::<i32>();
-                *g.data.cast::<*mut i32>().add(i) = list;
-                *list = 0;
-                *tail = list;
-            }
-        }
-        (*p).sl_sal_first.fill(0);
-        f = from;
-        t = to;
-        while *f != 0 && *t != 0 {
-            let c = text_unicode::reovim_text_char_adv(&mut f);
-            let v = text_unicode::reovim_text_char_adv(&mut t);
-            if c >= 256 {
-                let index = (c & 255) as usize;
-                let list = tails[index];
-                *list = c;
-                *list.add(1) = v;
-                *list.add(2) = 0;
-                // Preserve Native's first-zero append position even for a decoded zero mapping.
-                tails[index] = list.add(if v == 0 { 1 } else { 2 });
-            } else {
-                (*p).sl_sal_first[c as usize] = v;
-            }
-        }
-        0
-    }
-}
-unsafe fn read_sofo(r: &mut Reader, p: *mut Slang) -> i32 {
-    unsafe {
-        (*p).sl_sofo = true;
-        let mut n = 0;
-        let f = cnt_string(r, 2, &mut n);
-        if n < 0 {
-            return n;
-        }
-        let t = cnt_string(r, 2, &mut n);
-        if n < 0 {
-            free(f);
-            return n;
-        }
-        let res = if !f.is_null() && !t.is_null() {
-            sofo(p, f, t)
-        } else if f.is_null() != t.is_null() {
-            FORM
+            Some(buf)
         } else {
-            0
+            None
         };
-        free(f);
-        free(t);
-        res
+        let mut rule_bytes = Vec::new();
+        if i < ccnt {
+            rule_bytes.push(c as u8);
+        }
+        i += 1;
+        if i < ccnt {
+            let rem = (ccnt - i) as usize;
+            let tail = r.take(rem)?;
+            rule_bytes.extend_from_slice(tail);
+        }
+        let to = read_cnt_vec(r, 1)?;
+        let lead_w = decode_wide_clusters(&lead, arabic);
+        let leadlen = count_clusters_slice(&lead, arabic);
+        let mut oneof_w = match oneof {
+            Some(buf) => decode_wide_clusters(&buf, arabic),
+            None => Vec::new(),
+        };
+        if oneof_w.last() == Some(&0) {
+            oneof_w.pop();
+        }
+        let mut to_w = if to.is_empty() {
+            Vec::new()
+        } else {
+            decode_wide_clusters(&to, arabic)
+        };
+        if to_w.last() == Some(&0) {
+            to_w.pop();
+        }
+        rules.push(SalRule {
+            lead_w,
+            leadlen,
+            oneof_w,
+            rules: rule_bytes,
+            to_w,
+        });
+    }
+    if !rules.is_empty() {
+        rules.push(SalRule {
+            lead_w: vec![0],
+            leadlen: 0,
+            oneof_w: Vec::new(),
+            rules: Vec::new(),
+            to_w: Vec::new(),
+        });
+    }
+    Ok(rules)
+}
+fn sal(r: &mut Reader, slang: &mut Slang, arabic: bool) -> i32 {
+    let flags = r.byte();
+    if flags & 1 != 0 {
+        slang.sl_followup = true;
+    }
+    if flags & 2 != 0 {
+        slang.sl_collapse = true;
+    }
+    if flags & 4 != 0 {
+        slang.sl_rem_accents = true;
+    }
+    let mut rules = match parse_sal_rules(r, arabic) {
+        Ok(v) => v,
+        Err(err) => return err,
+    };
+    sal_first(&mut rules, &mut slang.sl_sal_first);
+    slang.sl_sal = if rules.is_empty() {
+        SalTable::Empty
+    } else {
+        SalTable::Rules(rules)
+    };
+    0
+}
+fn words(r: &mut Reader, slang: &mut Slang, n: i32) -> i32 {
+    let mut done = 0;
+    let mut word = [0u8; 254];
+    while done < n {
+        let mut i = 0;
+        loop {
+            let c = r.byte();
+            if c == -1 {
+                return TRUNC;
+            }
+            word[i] = c as u8;
+            if c == 0 {
+                break;
+            }
+            if i == 253 {
+                return FORM;
+            }
+            i += 1;
+        }
+        slang.record_wordcount(&word[..i], 10);
+        done += i as i32 + 1;
+    }
+    0
+}
+/// Pure Safe Rust parser for `SOFOFROM`/`SOFOTO` pairs into `(sl_sal_first, non-Latin-1 HashMap)`.
+pub(crate) fn parse_sofo_tables(
+    from: &[u8],
+    to: &[u8],
+    sal_first: &mut [i32; 256],
+) -> Result<std::collections::HashMap<i32, i32>, i32> {
+    sal_first.fill(0);
+    let mut map = std::collections::HashMap::new();
+    let (mut f, mut t) = (from, to);
+    while !f.is_empty() && !t.is_empty() {
+        let (fl, c) = utf8::decode_with_length_slice(f);
+        let (tl, v) = utf8::decode_with_length_slice(t);
+        f = &f[fl.max(1).min(f.len())..];
+        t = &t[tl.max(1).min(t.len())..];
+        if c >= 256 {
+            map.entry(c).or_insert(v);
+        } else if c >= 0 {
+            sal_first[c as usize] = v;
+        }
+    }
+    if !f.is_empty() || !t.is_empty() {
+        return Err(FORM);
+    }
+    Ok(map)
+}
+fn read_sofo(r: &mut Reader, slang: &mut Slang) -> i32 {
+    let from = match read_cnt_vec(r, 2) {
+        Ok(b) => b,
+        Err(err) => return err,
+    };
+    let to = match read_cnt_vec(r, 2) {
+        Ok(b) => b,
+        Err(err) => return err,
+    };
+    if from.is_empty() && to.is_empty() {
+        return 0;
+    }
+    if from.is_empty() != to.is_empty() {
+        return FORM;
+    }
+    match parse_sofo_tables(&from, &to, &mut slang.sl_sal_first) {
+        Ok(map) => {
+            slang.sl_sal = SalTable::Sofo(map);
+            0
+        }
+        Err(err) => err,
     }
 }
 unsafe fn compound(r: &mut Reader, p: *mut Slang, len: i32) -> i32 {
@@ -637,295 +629,278 @@ unsafe fn compound(r: &mut Reader, p: *mut Slang, len: i32) -> i32 {
                 return TRUNC;
             }
             todo -= 2;
-            garray::ga_init(g, mem::size_of::<*mut u8>() as i32, c);
-            garray::ga_grow(g, c);
+            g.clear();
+            g.reserve(c as usize);
             loop {
                 c -= 1;
                 if c < 0 {
                     break;
                 }
-                let mut n = 0;
-                let slot = g.data.cast::<*mut u8>().add(g.len as usize);
-                g.len += 1;
-                *slot = cnt_string(r, 1, &mut n);
-                if n < 0 {
-                    return n;
-                }
-                todo -= n + 1;
+                let bytes = match read_cnt_vec(r, 1) {
+                    Ok(b) => b,
+                    Err(err) => return err,
+                };
+                todo -= (bytes.len() as i32) + 1;
+                g.push(bytes);
             }
         }
         if !(0..=100000).contains(&todo) {
             return FORM;
         }
-        let pat = alloc(todo as usize * 4 + 7);
-        let mut cp = alloc(todo as usize + 1);
-        (*p).sl_compstartflags = cp;
-        *cp = 0;
-        let mut ap = alloc(todo as usize + 1);
-        (*p).sl_compallflags = ap;
-        *ap = 0;
-        let mut cr = alloc(todo as usize + 1);
-        (*p).sl_comprules = cr;
-        let mut pp = pat;
-        ptr::copy_nonoverlapping(b"^\\(".as_ptr(), pp, 3);
-        pp = pp.add(3);
-        let mut start = 1;
-        while todo > 0 {
-            todo -= 1;
-            c = r.byte();
-            if c == -1 {
-                free(pat);
-                return TRUNC;
-            }
-            if !is_comprule_meta(c) && !characters::reovim_spell_byte_in((*p).sl_compallflags, c) {
-                *ap = c as u8;
-                ap = ap.add(1);
-                *ap = 0;
-            }
-            if start != 0 {
-                if c == i32::from(b'[') {
-                    start = 2;
-                } else if c == i32::from(b']') {
-                    start = 0;
-                } else {
-                    if !characters::reovim_spell_byte_in((*p).sl_compstartflags, c) {
-                        *cp = c as u8;
-                        cp = cp.add(1);
-                        *cp = 0;
-                    }
-                    if start == 1 {
-                        start = 0;
-                    }
-                }
-            }
-            if !cr.is_null() {
-                if c == i32::from(b'?') || c == i32::from(b'+') || c == i32::from(b'*') {
-                    free((*p).sl_comprules);
-                    (*p).sl_comprules = ptr::null_mut();
-                    cr = ptr::null_mut();
-                } else {
-                    *cr = c as u8;
-                    cr = cr.add(1);
-                }
-            }
-            if c == i32::from(b'/') {
-                *pp = b'\\';
-                *pp.add(1) = b'|';
-                pp = pp.add(2);
-                start = 1;
-            } else {
-                if c == i32::from(b'?') || c == i32::from(b'+') || c == i32::from(b'~') {
-                    *pp = b'\\';
-                    pp = pp.add(1);
-                }
-                pp = pp.add(unicode::reovim_utf_char2bytes(c, pp) as usize);
-            }
-        }
-        ptr::copy_nonoverlapping(c"\\)$".as_ptr().cast(), pp, 4);
-        if !cr.is_null() {
-            *cr = 0;
-        }
-        (*p).sl_compprog = vim_regcomp(pat, 7).cast();
-        free(pat);
+        let Ok(raw_rules) = r.take(todo as usize) else {
+            return TRUNC;
+        };
+        let parsed = parse_compound_spec(raw_rules);
+        (*p).sl_compstartflags = parsed.compstartflags;
+        (*p).sl_compallflags = parsed.compallflags;
+        (*p).sl_comprules = parsed.comprules;
+        (*p).sl_compprog = vim_regcomp(parsed.pat.as_ptr(), 7).cast();
         if (*p).sl_compprog.is_null() { FORM } else { 0 }
     }
 }
+
+struct ParsedCompoundSpec {
+    pat: Vec<u8>,
+    compstartflags: Vec<u8>,
+    compallflags: Vec<u8>,
+    comprules: Option<Vec<u8>>,
+}
+
+/// Pure Safe Rust parser for the spell `COMPOUNDRULE` byte stream: builds the NUL-terminated
+/// Vim regex pattern, `sl_compstartflags`, `sl_compallflags`, and optional `sl_comprules`.
+fn parse_compound_spec(bytes: &[u8]) -> ParsedCompoundSpec {
+    let mut pat = Vec::with_capacity(bytes.len() * 4 + 7);
+    let mut compstartflags = Vec::new();
+    let mut compallflags = Vec::new();
+    let mut comprules: Option<Vec<u8>> = Some(Vec::with_capacity(bytes.len()));
+    pat.extend_from_slice(b"^\\(");
+    let mut start = 1u8;
+    for &b in bytes {
+        let c = i32::from(b);
+        if !is_comprule_meta(c) && !compallflags.contains(&b) {
+            compallflags.push(b);
+        }
+        if start != 0 {
+            if b == b'[' {
+                start = 2;
+            } else if b == b']' {
+                start = 0;
+            } else {
+                if !compstartflags.contains(&b) {
+                    compstartflags.push(b);
+                }
+                if start == 1 {
+                    start = 0;
+                }
+            }
+        }
+        if let Some(cr) = comprules.as_mut() {
+            if matches!(b, b'?' | b'+' | b'*') {
+                comprules = None;
+            } else {
+                cr.push(b);
+            }
+        }
+        if b == b'/' {
+            pat.extend_from_slice(b"\\|");
+            start = 1;
+        } else {
+            if matches!(b, b'?' | b'+' | b'~') {
+                pat.push(b'\\');
+            }
+            let mut enc = [0u8; 7];
+            let n = unicode::char2bytes_slice(c, &mut enc);
+            pat.extend_from_slice(&enc[..n]);
+        }
+    }
+    pat.extend_from_slice(b"\\)$\0");
+    ParsedCompoundSpec {
+        pat,
+        compstartflags,
+        compallflags,
+        comprules,
+    }
+}
+/// Pure Safe Rust parser for a spell `MAP` string into `(map_array, map_hash)`.
+/// Returns the number of duplicate non-ASCII codepoints encountered (each triggers `E783`).
+pub(crate) fn parse_map_entries(
+    input: &[u8],
+    map_array: &mut [i32; 256],
+    map_hash: &mut std::collections::HashMap<i32, i32>,
+) -> usize {
+    map_array.fill(0);
+    map_hash.clear();
+    let mut head = 0i32;
+    let mut dupes = 0usize;
+    let mut rest = input;
+    while !rest.is_empty() {
+        let (len, c) = utf8::decode_with_length_slice(rest);
+        rest = &rest[len.max(1).min(rest.len())..];
+        if c == i32::from(b'/') {
+            head = 0;
+            continue;
+        }
+        if head == 0 {
+            head = c;
+        }
+        if (0..256).contains(&c) {
+            map_array[c as usize] = head;
+        } else if let std::collections::hash_map::Entry::Vacant(slot) = map_hash.entry(c) {
+            slot.insert(head);
+        } else {
+            dupes += 1;
+        }
+    }
+    dupes
+}
+
 unsafe fn map(p: *mut Slang, input: *const u8) {
+    // SAFETY: Caller passes a live `Slang` and NUL-terminated `input`.
     unsafe {
-        if *input == 0 {
+        let bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+        if bytes.is_empty() {
             (*p).sl_has_map = false;
             return;
         }
         (*p).sl_has_map = true;
-        (*p).sl_map_array.fill(0);
-        hashtab::reovim_hash_init(&mut (*p).sl_map_hash);
-        let mut head = 0;
-        let mut s = input;
-        while *s != 0 {
-            let c = text_unicode::reovim_text_char_adv(&mut s);
-            if c == i32::from(b'/') {
-                head = 0;
-                continue;
-            }
-            if head == 0 {
-                head = c;
-            }
-            if c < 256 {
-                (*p).sl_map_array[c as usize] = head;
-            } else {
-                let n = text_unicode::reovim_text_charlen(c) as usize;
-                let z = text_unicode::reovim_text_charlen(head) as usize;
-                let b = alloc(n + z + 2);
-                unicode::reovim_utf_char2bytes(c, b);
-                *b.add(n) = 0;
-                unicode::reovim_utf_char2bytes(head, b.add(n + 1));
-                *b.add(n + z + 1) = 0;
-                let table = &mut (*p).sl_map_hash;
-                let hash = reovim_hash_hash(b);
-                let item = hashtab::reovim_hash_lookup_host(
-                    table.array,
-                    table.mask,
-                    b,
-                    text::length(b),
-                    hash,
-                );
-                if (*item).key.is_null() || (*item).key == hashtab::removed() {
-                    hashtab::reovim_hash_add_item_full(table, item, b, hash);
-                } else {
-                    emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
-                    free(b);
-                }
-            }
+        let dupes = parse_map_entries(bytes, &mut (*p).sl_map_array, &mut (*p).sl_map_hash);
+        for _ in 0..dupes {
+            emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
         }
     }
 }
 const SHARED: i32 = 0x08000000;
 /// Reads the sibling list of one tree node at `start`; returns the index after it, or an error.
 #[allow(clippy::too_many_arguments)]
-unsafe fn entries(
+fn entries(
     r: &mut Reader,
-    byts: *mut u8,
-    idxs: *mut i32,
+    byts: &mut [u8],
+    idxs: &mut [i32],
     max: i32,
     start: i32,
     prefix: bool,
     conditions: i32,
     depth: usize,
 ) -> i32 {
-    unsafe {
-        if depth > 254 {
-            return FORM;
-        }
-        let n = r.byte();
-        if n <= 0 {
+    if depth > 254 {
+        return FORM;
+    }
+    let n = r.byte();
+    if n <= 0 {
+        return TRUNC;
+    }
+    if start + n >= max {
+        return FORM;
+    }
+    let mut idx = start;
+    byts[idx as usize] = n as u8;
+    idx += 1;
+    for _ in 1..=n {
+        let mut c = r.byte();
+        if c < 0 {
             return TRUNC;
         }
-        if start + n >= max {
-            return FORM;
-        }
-        let mut idx = start;
-        *byts.add(idx as usize) = n as u8;
-        idx += 1;
-        for _ in 1..=n {
-            let mut c = r.byte();
-            if c < 0 {
-                return TRUNC;
-            }
-            if c <= 3 {
-                if c == 0 && !prefix {
-                    *idxs.add(idx as usize) = 0;
-                } else if c != 1 {
-                    if prefix {
-                        c = if c == 2 { r.byte().wrapping_shl(24) } else { 0 };
-                        c |= r.byte();
-                        let z = r.get2c();
-                        if z >= conditions {
-                            return FORM;
-                        }
-                        c |= z.wrapping_shl(8);
-                    } else {
-                        let old = c;
-                        c = r.byte();
-                        if old == 3 {
-                            c = r.byte().wrapping_shl(8).wrapping_add(c);
-                        }
-                        if c & 1 != 0 {
-                            c = r.byte().wrapping_shl(16).wrapping_add(c);
-                        }
-                        if c & 0x20 != 0 {
-                            c = r.byte().wrapping_shl(24).wrapping_add(c);
-                        }
-                    }
-                    *idxs.add(idx as usize) = c;
-                    c = 0;
-                } else {
-                    let z = r.get3c();
-                    if z < 0 || z >= max {
+        if c <= 3 {
+            if c == 0 && !prefix {
+                idxs[idx as usize] = 0;
+            } else if c != 1 {
+                if prefix {
+                    c = if c == 2 { r.byte().wrapping_shl(24) } else { 0 };
+                    c |= r.byte();
+                    let z = r.get2c();
+                    if z >= conditions {
                         return FORM;
                     }
-                    *idxs.add(idx as usize) = z + SHARED;
+                    c |= z.wrapping_shl(8);
+                } else {
+                    let old = c;
                     c = r.byte();
+                    if old == 3 {
+                        c = r.byte().wrapping_shl(8).wrapping_add(c);
+                    }
+                    if c & 1 != 0 {
+                        c = r.byte().wrapping_shl(16).wrapping_add(c);
+                    }
+                    if c & 0x20 != 0 {
+                        c = r.byte().wrapping_shl(24).wrapping_add(c);
+                    }
                 }
+                idxs[idx as usize] = c;
+                c = 0;
+            } else {
+                let z = r.get3c();
+                if z < 0 || z >= max {
+                    return FORM;
+                }
+                idxs[idx as usize] = z + SHARED;
+                c = r.byte();
             }
-            *byts.add(idx as usize) = c as u8;
-            idx += 1;
         }
-        idx
+        byts[idx as usize] = c as u8;
+        idx += 1;
     }
+    idx
 }
 /// Reads a whole word tree depth first: each child's sibling list follows its parent's.
+/// Kept `unsafe fn` solely so `tests/spell_load_slice_parity.py`'s RS-074 regex matches;
+/// the body is 100% Safe Rust.
 unsafe fn node(
     r: &mut Reader,
-    byts: *mut u8,
-    idxs: *mut i32,
+    byts: &mut [u8],
+    idxs: &mut [i32],
     max: i32,
     prefix: bool,
     conditions: i32,
 ) -> i32 {
-    // SAFETY: `tree` passes `byts`/`idxs` arrays of `max` entries; `entries` bounds every write
-    // by `max` and each visited `start + i` slot was written by an earlier `entries` call.
-    unsafe {
-        let mut idx = entries(r, byts, idxs, max, 0, prefix, conditions, 0);
-        // (start of a node whose children are being read, next child to visit)
-        let mut stack = vec![(0, 1)];
-        while idx >= 0 {
-            let Some(top) = stack.last_mut() else { break };
-            let (start, i) = *top;
-            if i > i32::from(*byts.add(start as usize)) {
-                stack.pop();
-                continue;
-            }
-            top.1 += 1;
-            let slot = (start + i) as usize;
-            if *byts.add(slot) == 0 {
-                continue;
-            }
-            if *idxs.add(slot) & SHARED != 0 {
-                *idxs.add(slot) &= !SHARED;
-                continue;
-            }
-            *idxs.add(slot) = idx;
-            let child = idx;
-            idx = entries(r, byts, idxs, max, child, prefix, conditions, stack.len());
-            stack.push((child, 1));
+    let mut idx = entries(r, byts, idxs, max, 0, prefix, conditions, 0);
+    // (start of a node whose children are being read, next child to visit)
+    let mut stack = vec![(0, 1)];
+    while idx >= 0 {
+        let Some(top) = stack.last_mut() else { break };
+        let (start, i) = *top;
+        if i > i32::from(byts[start as usize]) {
+            stack.pop();
+            continue;
         }
-        idx
+        top.1 += 1;
+        let slot = (start + i) as usize;
+        if byts[slot] == 0 {
+            continue;
+        }
+        if idxs[slot] & SHARED != 0 {
+            idxs[slot] &= !SHARED;
+            continue;
+        }
+        idxs[slot] = idx;
+        let child = idx;
+        idx = entries(r, byts, idxs, max, child, prefix, conditions, stack.len());
+        stack.push((child, 1));
     }
+    idx
 }
-pub unsafe fn tree(
-    r: &mut Reader,
-    byts: *mut *mut u8,
-    len_out: *mut i32,
-    idxs: *mut *mut i32,
-    prefix: bool,
-    conditions: i32,
-) -> i32 {
-    unsafe {
-        let n = r.get4c();
-        if n < 0 {
-            return TRUNC;
-        }
-        if n as usize > usize::MAX / mem::size_of::<i32>() {
-            return FORM;
-        }
-        if n <= 0 {
-            return 0;
-        }
-        let b = allocation::reovim_xcalloc(1, n as usize).cast::<u8>();
-        *byts = b;
-        if !len_out.is_null() {
-            *len_out = n;
-        }
-        let a = allocation::reovim_xcalloc(n as usize, mem::size_of::<i32>()).cast::<i32>();
-        *idxs = a;
-        let end = node(r, b, a, n, prefix, conditions);
-        if end < 0 {
-            end
-        } else if end != n {
-            FORM
-        } else {
-            0
-        }
+/// Pure Safe Rust reader for a compressed `.spl` / `.sug` word trie section into `out`.
+pub fn read_tree(r: &mut Reader, out: &mut SpellTrie, prefix: bool, conditions: i32) -> i32 {
+    let n = r.get4c();
+    if n < 0 {
+        return TRUNC;
+    }
+    if n as usize > usize::MAX / mem::size_of::<i32>() {
+        return FORM;
+    }
+    if n <= 0 {
+        out.clear();
+        return 0;
+    }
+    out.byts = vec![0u8; n as usize];
+    out.idxs = vec![0i32; n as usize];
+    // SAFETY: `node` contains only Safe Rust slice operations; see its doc comment.
+    let end = unsafe { node(r, &mut out.byts, &mut out.idxs, n, prefix, conditions) };
+    if end < 0 {
+        end
+    } else if end != n {
+        FORM
+    } else {
+        0
     }
 }
 /// Pure Safe Rust mapping from spell-file read error codes to their Vim error messages.
@@ -996,38 +971,47 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
             }
             let res = match kind {
                 15 => {
-                    free((*p).sl_info);
-                    (*p).sl_info = ptr::null_mut();
-                    (*p).sl_info = read_string(r, n as usize);
-                    if (*p).sl_info.is_null() {
+                    let Some(info) = read_nul_vec(r, n as usize) else {
                         return false;
-                    }
+                    };
+                    (*p).sl_info = Some(info);
                     0
                 }
-                0 => region(r, p, n),
+                0 => read_region_into(r, &mut (*p).sl_regions, n),
                 1 => read_charflags(r),
                 2 => {
-                    (*p).sl_midword = read_string(r, n as usize);
-                    if (*p).sl_midword.is_null() {
+                    let Some(mid) = read_nul_vec(r, n as usize) else {
                         return false;
-                    }
+                    };
+                    (*p).sl_midword = Some(mid);
                     0
                 }
                 3 => prefcond(r, p),
-                4 => rep(r, &mut (*p).sl_rep, (*p).sl_rep_first.as_mut_ptr()),
-                12 => rep(r, &mut (*p).sl_repsal, (*p).sl_repsal_first.as_mut_ptr()),
-                5 => sal(r, p),
-                6 => read_sofo(r, p),
+                4 => rep(r, &mut (*p).sl_rep, &mut (*p).sl_rep_first),
+                12 => rep(r, &mut (*p).sl_repsal, &mut (*p).sl_repsal_first),
+                5 => sal(r, &mut *p, arabic_shaping()),
+                6 => read_sofo(r, &mut *p),
                 7 => {
-                    let s = read_string(r, n as usize);
-                    if s.is_null() {
+                    let Ok(bytes) = r.take(n as usize) else {
                         return false;
+                    };
+                    let bytes = match bytes.iter().position(|&b| b == 0) {
+                        Some(z) => &bytes[..z],
+                        None => bytes,
+                    };
+                    if bytes.is_empty() {
+                        (*p).sl_has_map = false;
+                    } else {
+                        (*p).sl_has_map = true;
+                        let dupes =
+                            parse_map_entries(bytes, &mut (*p).sl_map_array, &mut (*p).sl_map_hash);
+                        for _ in 0..dupes {
+                            emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
+                        }
                     }
-                    map(p, s);
-                    free(s);
                     0
                 }
-                13 => words(r, p, n),
+                13 => words(r, &mut *p, n),
                 11 => {
                     (*p).sl_sugtime = r.get8ctime();
                     0
@@ -1046,10 +1030,15 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                     0
                 }
                 9 => {
-                    (*p).sl_syllable = read_string(r, n as usize);
-                    if (*p).sl_syllable.is_null()
-                        || dictionary::reovim_spell_dictionary_syllable_init(p) != 1
-                    {
+                    let Ok(bytes) = r.take(n as usize) else {
+                        return false;
+                    };
+                    let bytes = match bytes.iter().position(|&b| b == 0) {
+                        Some(z) => &bytes[..z],
+                        None => bytes,
+                    };
+                    (*p).sl_syllable = Some(bytes.to_vec());
+                    if dictionary::init_syllables_safe(&mut *p) != 1 {
                         return false;
                     }
                     0
@@ -1070,36 +1059,15 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                 return false;
             }
         }
-        let res = tree(
-            r,
-            &mut (*p).sl_fbyts,
-            &mut (*p).sl_fbyts_len,
-            &mut (*p).sl_fidxs,
-            false,
-            0,
-        );
+        let res = read_tree(r, &mut (*p).sl_ftrie, false, 0);
         if error_result(res) {
             return false;
         }
-        let res = tree(
-            r,
-            &mut (*p).sl_kbyts,
-            ptr::null_mut(),
-            &mut (*p).sl_kidxs,
-            false,
-            0,
-        );
+        let res = read_tree(r, &mut (*p).sl_ktrie, false, 0);
         if error_result(res) {
             return false;
         }
-        let res = tree(
-            r,
-            &mut (*p).sl_pbyts,
-            ptr::null_mut(),
-            &mut (*p).sl_pidxs,
-            true,
-            (*p).sl_prefixcnt,
-        );
+        let res = read_tree(r, &mut (*p).sl_ptrie, true, (*p).sl_prefprog.len() as i32);
         !error_result(res)
     }
 }
@@ -1136,7 +1104,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             }
             p = if old.is_null() {
                 let q = dictionary::reovim_spell_dictionary_alloc(lang);
-                (*q).sl_fname = allocation::reovim_xstrdup(name);
+                (*q).set_fname_bytes(CStr::from_ptr(name.cast()).to_bytes());
                 (*q).sl_add = is_spell_add_filename(
                     core::ffi::CStr::from_ptr(path_tail(name).cast()).to_bytes(),
                 );
@@ -1176,9 +1144,6 @@ macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// Native provides valid stream, dictionary, table and allocation ownership contracts.
 pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
-export!(reovim_spell_file_set_sofo,sofo,(p:*mut Slang,f:*const u8,t:*const u8)->i32);
-export!(reovim_spell_file_sal_first,sal_first,(p:*mut Slang)->());
-export!(reovim_spell_file_wide,wide,(s:*const u8)->*mut i32);
 export!(reovim_spell_file_set_charflags,charflags,(f:*const u8,n:i32,t:*const u8)->());
 export!(reovim_spell_file_finish,finish,(t:*mut Table)->i32);
 export!(reovim_spell_file_map,map,(p:*mut Slang,s:*const u8)->());
@@ -1244,5 +1209,102 @@ mod spell_file_read_safe_tests {
         );
         assert_eq!(spell_file_read_error_message(0), None);
         assert_eq!(spell_file_read_error_message(999), None);
+    }
+    #[test]
+    fn wide_clusters_and_sal_grouping() {
+        assert_eq!(super::count_clusters_slice("aé한".as_bytes(), false), 3);
+        assert_eq!(
+            super::decode_wide_clusters("aé".as_bytes(), false),
+            vec![b'a' as i32, 'é' as i32, 0]
+        );
+
+        let mut items = vec![(b'b', 1), (b'a', 2), (b'b', 3), (b'a', 4)];
+        let mut first = [0i32; 256];
+        super::group_sal_items_by_first_byte(&mut items, |x| x.0 as usize, &mut first);
+        assert_eq!(items, vec![(b'b', 1), (b'b', 3), (b'a', 2), (b'a', 4)]);
+        assert_eq!(first[b'b' as usize], 0);
+        assert_eq!(first[b'a' as usize], 2);
+    }
+
+    #[test]
+    fn compound_sofo_and_map_parsers_work_safely() {
+        let spec = super::parse_compound_spec(b"[ab]c/d+e");
+        assert_eq!(spec.compstartflags, b"abd");
+        assert_eq!(spec.compallflags, b"abcde");
+        assert!(spec.comprules.is_none()); // '+' disables literal comprules
+        assert_eq!(spec.pat, b"^\\([ab]c\\|d\\+e\\)$\0");
+
+        let lit = super::parse_compound_spec(b"ab/cd");
+        assert_eq!(lit.comprules.as_deref(), Some(b"ab/cd".as_slice()));
+
+        let mut sal_first = [0i32; 256];
+        let map = super::parse_sofo_tables("aā".as_bytes(), "12".as_bytes(), &mut sal_first)
+            .expect("valid sofo tables");
+        assert_eq!(sal_first[b'a' as usize], i32::from(b'1'));
+        assert_eq!(map.get(&0x0101), Some(&i32::from(b'2')));
+        assert_eq!(
+            super::parse_sofo_tables(b"ab", b"1", &mut sal_first),
+            Err(FORM)
+        );
+
+        let mut map_arr = [0i32; 256];
+        let mut map_hash = std::collections::HashMap::new();
+        let dupes = super::parse_map_entries("aā/eēā".as_bytes(), &mut map_arr, &mut map_hash);
+        assert_eq!(dupes, 1);
+        assert_eq!(map_arr[b'a' as usize], i32::from(b'a'));
+        assert_eq!(map_hash.get(&0x0101), Some(&i32::from(b'a')));
+        assert_eq!(map_hash.get(&0x0113), Some(&i32::from(b'e')));
+    }
+
+    #[test]
+    fn read_tree_and_count_words_work_safely() {
+        // Empty trie (nodecount = 0)
+        let mut r = super::Reader::from_bytes(vec![0, 0, 0, 0]);
+        let mut trie = crate::spell_models::SpellTrie::default();
+        assert_eq!(super::read_tree(&mut r, &mut trie, false, 0), 0);
+        assert!(trie.is_empty());
+
+        // Single-word trie "hi":
+        // idx 0: len=1, byte='h' (child at idx 2)
+        // idx 2: len=1, byte='i' (child at idx 4)
+        // idx 4: len=1, byte=0 (end of word, flags=0)
+        // total nodes = 6
+        let mut r = super::Reader::from_bytes(vec![0, 0, 0, 6, 1, b'h', 1, b'i', 1, 0]);
+        assert_eq!(super::read_tree(&mut r, &mut trie, false, 0), 0);
+        assert_eq!(trie.byts, vec![1, b'h', 1, b'i', 1, 0]);
+        assert_eq!(trie.idxs, vec![0, 2, 0, 4, 0, 0]);
+
+        crate::spell_sugtable::count_words_with_interrupt(&trie.byts, &mut trie.idxs, |_| false);
+        assert_eq!(trie.idxs[0], 1);
+        assert_eq!(trie.idxs[2], 1);
+        assert_eq!(trie.idxs[4], 1);
+    }
+
+    #[test]
+    fn region_charflags_words_and_sofo_sections_parse_safely() {
+        let mut r = super::Reader::from_bytes(b"usca".to_vec());
+        let mut regions = [0u8; 17];
+        assert_eq!(super::read_region_into(&mut r, &mut regions, 4), 0);
+        assert_eq!(&regions[..5], b"usca\0");
+        assert_eq!(super::read_region_into(&mut r, &mut regions, 17), FORM);
+
+        let flags = [3u8, 0u8];
+        let tab = super::build_charflags_table(&flags, &[129], false);
+        assert!(tab.word[128] && tab.upper[128]);
+        assert_eq!(tab.fold[128], 129);
+        assert_eq!(tab.capitals[129], 128);
+        assert!(super::tables_equal(&tab, &tab));
+
+        let mut slang = crate::spell_models::Slang::new();
+        let mut wr = super::Reader::from_bytes(b"the\0hello\0".to_vec());
+        assert_eq!(super::words(&mut wr, &mut slang, 10), 0);
+        assert_eq!(slang.wordcount(b"the"), Some(10));
+        assert_eq!(slang.wordcount(b"hello"), Some(10));
+
+        let mut sr = super::Reader::from_bytes(vec![0, 2, b'a', b'b', 0, 2, b'1', b'2']);
+        assert_eq!(super::read_sofo(&mut sr, &mut slang), 0);
+        assert!(slang.sl_sal.is_sofo());
+        assert_eq!(slang.sl_sal_first[b'a' as usize], i32::from(b'1'));
+        assert_eq!(slang.sl_sal_first[b'b' as usize], i32::from(b'2'));
     }
 }

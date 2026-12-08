@@ -1,86 +1,105 @@
 //! Word-count indexes and the word-number table used for sound-folded suggestions.
 //! All state lives in Native-visible trees and buffers; nothing is cached across calls.
 use crate::spell_dictionary::reovim_spell_dictionary_open;
-use crate::spell_wordtree::{Node, OFF_SI_FOLDROOT, at};
+use crate::spell_models::SpellInfo;
+use crate::spell_wordtree::{NodeId, WordTreeArena};
 use crate::upcalls::{
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
     reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck,
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::{allocation, garray, garray::GArray};
 
 const MAXWLEN: usize = 254;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
-pub const OFF_SI_SPELLBUF: usize = 88;
+/// Pure Safe Rust trie word-count pass storing in `idxs[node]` the number of words below each
+/// node of the compressed trie `byts`. `poll_interrupt(check_break)` returns `true` to abort.
+pub fn count_words_with_interrupt(
+    byts: &[u8],
+    idxs: &mut [i32],
+    mut poll_interrupt: impl FnMut(bool) -> bool,
+) {
+    if byts.is_empty() || idxs.len() < byts.len() {
+        return;
+    }
+    let byts_len = byts.len() as i32;
+    let mut arridx = [0i32; MAXWLEN];
+    let mut curi = [0i32; MAXWLEN];
+    let mut wordcount = [0i32; MAXWLEN];
+    curi[0] = 1;
+    let mut depth = 0isize;
+    while depth >= 0 && !poll_interrupt(false) {
+        let d = depth as usize;
+        if curi[d] > i32::from(byts[arridx[d] as usize]) {
+            // Done all bytes at this node, go up one level.
+            idxs[arridx[d] as usize] = wordcount[d];
+            if d > 0 {
+                wordcount[d - 1] += wordcount[d];
+            }
+            depth -= 1;
+            let _ = poll_interrupt(true);
+        } else {
+            // Do one more byte at this node.
+            let mut n = arridx[d] + curi[d];
+            curi[d] += 1;
+            if byts[n as usize] == 0 {
+                // End of word, count it. Skip over any other NUL bytes (same word with
+                // different flags).
+                wordcount[d] += 1;
+                while n + 1 < byts_len && byts[n as usize + 1] == 0 {
+                    n += 1;
+                    curi[d] += 1;
+                }
+            } else {
+                // Normal char, go one level deeper to count the words.
+                depth += 1;
+                let d = depth as usize;
+                arridx[d] = idxs[n as usize];
+                curi[d] = 1;
+                wordcount[d] = 0;
+            }
+        }
+    }
+}
 
 /// Store in `idxs` the number of words below each node of the compressed tree `byts`.
-pub unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32) {
-    unsafe {
-        let mut arridx = [0i32; MAXWLEN];
-        let mut curi = [0i32; MAXWLEN];
-        let mut wordcount = [0i32; MAXWLEN];
-        curi[0] = 1;
-        let mut depth = 0isize;
-        while depth >= 0 && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
-            let d = depth as usize;
-            if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
-                // Done all bytes at this node, go up one level.
-                *idxs.add(arridx[d] as usize) = wordcount[d];
-                if d > 0 {
-                    wordcount[d - 1] += wordcount[d];
-                }
-                depth -= 1;
+pub fn count_words(byts: &[u8], idxs: &mut [i32]) {
+    count_words_with_interrupt(byts, idxs, |do_breakcheck| {
+        // SAFETY: Main-thread read of `got_int` global and periodic breakcheck upcall.
+        unsafe {
+            if do_breakcheck {
                 fast_breakcheck();
+                false
             } else {
-                // Do one more byte at this node.
-                let mut n = arridx[d] + curi[d];
-                curi[d] += 1;
-                if *byts.add(n as usize) == 0 {
-                    // End of word, count it. Skip over any other NUL bytes (same word with
-                    // different flags).
-                    wordcount[d] += 1;
-                    while n + 1 < byts_len && *byts.add(n as usize + 1) == 0 {
-                        n += 1;
-                        curi[d] += 1;
-                    }
-                } else {
-                    // Normal char, go one level deeper to count the words.
-                    depth += 1;
-                    let d = depth as usize;
-                    arridx[d] = *idxs.add(n as usize);
-                    curi[d] = 1;
-                    wordcount[d] = 0;
-                }
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
             }
         }
+    });
+}
+pub(crate) fn clear_flags(arena: &mut WordTreeArena, node: Option<NodeId>) {
+    let mut cur = node;
+    while let Some(np) = cur {
+        arena.node_mut(np).index = 0;
+        let child = arena.node(np).child;
+        let sibling = arena.node(np).sibling;
+        clear_flags(arena, child);
+        cur = sibling;
     }
 }
-unsafe fn set_index(np: *mut Node, value: i32) {
-    unsafe { np.cast::<i32>().write(value) }
-}
-pub(crate) unsafe fn clear_flags(node: *mut Node) {
-    unsafe {
-        let mut np = node;
-        while !np.is_null() {
-            set_index(np, 0);
-            clear_flags((*np).child);
-            np = (*np).sibling;
+
+pub fn clear(arena: &mut WordTreeArena, node: Option<NodeId>) {
+    let mut cur = node;
+    while let Some(np) = cur {
+        let (byte, child, sibling) = {
+            let n = arena.node_mut(np);
+            n.index = 0;
+            n.next = None;
+            (n.byte, n.child, n.sibling)
+        };
+        if byte != 0 {
+            clear(arena, child);
         }
-    }
-}
-pub unsafe fn clear(node: *mut Node) {
-    unsafe {
-        let mut np = node;
-        while !np.is_null() {
-            set_index(np, 0);
-            (*np).next = ptr::null_mut();
-            if (*np).byte != 0 {
-                clear((*np).child);
-            }
-            np = (*np).sibling;
-        }
+        cur = sibling;
     }
 }
 /// Pure Safe Rust encoder for suggestion-table word offsets: writes `nr` as 1..=4 non-NUL bytes
@@ -114,78 +133,84 @@ pub fn encode_sug_offset(nr: i32, out: &mut [u8; 4]) -> usize {
     1
 }
 /// Fill the table for one node and its children; returns the next word number or -1.
-unsafe fn fill(spin: *mut c_void, node: *mut Node, startwordnr: i32, gap: *mut GArray) -> i32 {
+unsafe fn fill(
+    arena: &mut WordTreeArena,
+    spellbuf: *mut core::ffi::c_void,
+    node: Option<NodeId>,
+    startwordnr: i32,
+    line: &mut Vec<u8>,
+) -> i32 {
+    // SAFETY: `spellbuf` is an open spell suggestion buffer on the main thread.
     unsafe {
         let mut wordnr = startwordnr;
-        let mut p = node;
-        while !p.is_null() {
-            if (*p).byte == 0 {
-                (*gap).len = 0;
+        let mut cur = node;
+        while let Some(p) = cur {
+            if arena.node(p).byte == 0 {
+                line.clear();
                 let mut prev_nr = 0i32;
-                let mut np = p;
-                while !np.is_null() && (*np).byte == 0 {
-                    garray::ga_grow(gap, 10);
-                    let mut nr = (i32::from((*np).flags) << 16)
-                        .wrapping_add(i32::from((*np).region) & 0xffff);
+                let mut np = Some(p);
+                while let Some(nid) = np {
+                    let n = arena.node(nid);
+                    if n.byte != 0 {
+                        break;
+                    }
+                    let mut nr =
+                        (i32::from(n.flags) << 16).wrapping_add(i32::from(n.region) & 0xffff);
                     // Compute the offset from the previous nr and store the offset in bytes.
                     nr = nr.wrapping_sub(prev_nr);
                     prev_nr = prev_nr.wrapping_add(nr);
                     let mut encoded = [0u8; 4];
-                    let n = encode_sug_offset(nr, &mut encoded);
-                    ptr::copy_nonoverlapping(
-                        encoded.as_ptr(),
-                        (*gap).data.add((*gap).len as usize),
-                        n,
-                    );
-                    (*gap).len += n as i32;
-                    np = (*np).sibling;
+                    let enc_len = encode_sug_offset(nr, &mut encoded);
+                    line.extend_from_slice(&encoded[..enc_len]);
+                    np = n.sibling;
                 }
                 // add the NUL byte
-                *(*gap).data.add((*gap).len as usize) = 0;
-                (*gap).len += 1;
-                let buf = *at::<*mut c_void>(spin, OFF_SI_SPELLBUF);
-                if reovim_spell_sugtable_append(buf, wordnr, (*gap).data, (*gap).len) {
+                line.push(0);
+                if reovim_spell_sugtable_append(
+                    spellbuf,
+                    wordnr,
+                    line.as_mut_ptr(),
+                    line.len() as i32,
+                ) {
                     return -1;
                 }
                 wordnr += 1;
                 // Remove extra NUL entries, we no longer need them.
-                while !(*p).sibling.is_null() && (*(*p).sibling).byte == 0 {
-                    (*p).sibling = (*(*p).sibling).sibling;
+                while let Some(sib) = arena.node(p).sibling {
+                    if arena.node(sib).byte != 0 {
+                        break;
+                    }
+                    let next_sib = arena.node(sib).sibling;
+                    arena.node_mut(p).sibling = next_sib;
                 }
                 // Clear the flags on the remaining NUL node, so that compression works.
-                (*p).flags = 0;
-                (*p).region = 0;
+                let n = arena.node_mut(p);
+                n.flags = 0;
+                n.region = 0;
             } else {
-                wordnr = fill(spin, (*p).child, wordnr, gap);
+                let child = arena.node(p).child;
+                wordnr = fill(arena, spellbuf, child, wordnr, line);
                 if wordnr == -1 {
                     return -1;
                 }
             }
-            p = (*p).sibling;
+            cur = arena.node(p).sibling;
         }
         wordnr
     }
 }
-pub unsafe fn make_table(spin: *mut c_void) -> i32 {
-    // SAFETY: caller guarantees `spin` points to a live `spellinfo_T` record.
+pub unsafe fn make_table(spin: &mut SpellInfo) -> i32 {
+    // SAFETY: `spin.foldroot` is a valid arena-owned soundfold trie root.
     unsafe {
-        // Allocate a buffer, use a growarray to collect the offsets of one word.
-        *at::<*mut c_void>(spin, OFF_SI_SPELLBUF) = reovim_spell_dictionary_open();
-        let mut ga = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 100,
-            data: ptr::null_mut(),
-        };
+        // Allocate a buffer, use a growable byte Vec to collect the offsets of one word.
+        spin.spellbuf = reovim_spell_dictionary_open();
+        let mut line = Vec::with_capacity(100);
         // Go through the whole case-folded tree, soundfold each word and put it in the trie.
-        let root = *at::<*mut Node>(spin, OFF_SI_FOLDROOT);
-        let res = if fill(spin, (*root).sibling, 0, &mut ga) == -1 {
+        let root_sib = spin.foldroot.and_then(|r| spin.arena.node(r).sibling);
+        if fill(&mut spin.arena, spin.spellbuf, root_sib, 0, &mut line) == -1 {
             FAIL
         } else {
             OK
-        };
-        allocation::reovim_xfree(ga.data.cast());
-        res
+        }
     }
 }

@@ -3,23 +3,17 @@
 use crate::spell_characters as characters;
 use crate::spell_models::Slang;
 use crate::spell_phonetic as phonetic;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
 use crate::upcalls::{
     reovim_upcall_l0_siemsg_bytes as siemsg_bytes, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
 };
-use core::sync::atomic::{AtomicI32, Ordering};
-use reovim_base::{
-    hash::reovim_hash_hash,
-    hashtab::{self, HashItem},
-    utf8,
-};
+use core::ffi::CStr;
+use reovim_base::{SyncCell, utf8};
 
 #[allow(non_upper_case_globals)]
-pub static sps_flags: AtomicI32 = AtomicI32::new(1); // SPS_BEST
-use core::{ffi::CStr, ptr};
-use reovim_base::allocation;
+pub static sps_flags: SyncCell<i32> = SyncCell::new(1); // SPS_BEST
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -34,9 +28,6 @@ const SCORE_ICASE: i32 = 52;
 const SCORE_LIMITMAX: i32 = 350;
 const SCORE_MAXMAX: i32 = 999999;
 const SPS_DOUBLE: i32 = 4;
-/// Offset of the word in a `sftword_T` (after its 16-bit score).
-const SFT_WORD: usize = 2;
-
 #[repr(C)]
 pub struct LangP {
     pub slang: *mut Slang,
@@ -46,7 +37,8 @@ pub struct LangP {
 }
 /// Whether `slang` has sound folding and a loaded sound-folded word tree.
 unsafe fn has_sound_tree(slang: *const Slang) -> bool {
-    unsafe { (*slang).sl_sal.len > 0 && !(*slang).sl_sbyts.is_null() }
+    // SAFETY: Caller passes a valid non-null `Slang` pointer on the main thread.
+    unsafe { (*slang).sl_sal.has_rules() && !(*slang).sl_strie.is_empty() }
 }
 /// Prepare for calling `try_soundalike`.
 pub unsafe fn prep() {
@@ -57,7 +49,7 @@ pub unsafe fn prep() {
         for lpi in 0..(*langs).len {
             let slang = (*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
             if has_sound_tree(slang) {
-                hashtab::reovim_hash_init(ptr::addr_of_mut!((*slang).sl_sounddone));
+                (*slang).sl_sounddone.clear();
             }
         }
     }
@@ -91,20 +83,8 @@ pub unsafe fn finish() {
         for lpi in 0..(*langs).len {
             let slang = (*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
             if has_sound_tree(slang) {
-                // Free the info about handled words.
-                let table = ptr::addr_of_mut!((*slang).sl_sounddone);
-                let mut todo = (*table).used as i32;
-                let mut hi = (*table).array;
-                while todo > 0 {
-                    if !(*hi).key.is_null() && (*hi).key != hashtab::removed() {
-                        allocation::xfree((*hi).key.cast_mut().sub(SFT_WORD).cast());
-                        todo -= 1;
-                    }
-                    hi = hi.add(1);
-                }
-                // Clear the hashtable, it may also be used by another region.
-                hashtab::reovim_hash_clear(table);
-                hashtab::reovim_hash_init(table);
+                // Clear the sounddone map; it may also be used by another region.
+                (*slang).sl_sounddone.clear();
             }
         }
     }
@@ -115,8 +95,8 @@ unsafe fn soundfold_find(slang: *const Slang, word: *const u8) -> i32 {
         let mut arridx = 0usize;
         let mut wlen = 0usize;
         let mut wordnr = 0;
-        let byts = (*slang).sl_sbyts;
-        let idxs = (*slang).sl_sidxs;
+        let byts = (*slang).sl_strie.byts_ptr();
+        let idxs = (*slang).sl_strie.idxs_ptr();
         loop {
             // First byte is the number of possible bytes.
             let mut len = i32::from(*byts.add(arridx));
@@ -184,8 +164,8 @@ pub unsafe fn find_keepcap_word(slang: *const Slang, fword: *const u8, kword: *m
         let mut fwordidx = [0usize; MAXWLEN];
         let mut uwordidx = [0usize; MAXWLEN];
         let mut kwordlen = [0usize; MAXWLEN];
-        let byts = (*slang).sl_kbyts;
-        let idxs = (*slang).sl_kidxs;
+        let byts = (*slang).sl_ktrie.byts_ptr();
+        let idxs = (*slang).sl_ktrie.idxs_ptr();
         if byts.is_null() {
             // array is empty: "cannot happen"
             *kword = 0;
@@ -281,27 +261,9 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
         let slang = (*lp).slang;
         let mut theword = [0u8; MAXWLEN];
 
-        let table = ptr::addr_of_mut!((*slang).sl_sounddone);
-        let hash = reovim_hash_hash(goodword);
-        let goodword_len = CStr::from_ptr(goodword.cast()).count_bytes();
-        let hi: *mut HashItem = hashtab::reovim_hash_lookup_host(
-            (*table).array,
-            (*table).mask,
-            goodword,
-            goodword_len,
-            hash,
-        );
-        if (*hi).key.is_null() || (*hi).key == hashtab::removed() {
-            let sft = allocation::xmalloc(SFT_WORD + goodword_len + 1).cast::<u8>();
-            sft.cast::<i16>().write(score as i16);
-            ptr::copy_nonoverlapping(goodword, sft.add(SFT_WORD), goodword_len + 1);
-            hashtab::reovim_hash_add_item_full(table, hi, sft.add(SFT_WORD), hash);
-        } else {
-            let stored: *mut i16 = (*hi).key.cast_mut().sub(SFT_WORD).cast();
-            if score >= i32::from(*stored) {
-                return;
-            }
-            *stored = score as i16;
+        let good_bytes = CStr::from_ptr(goodword.cast()).to_bytes();
+        if !(*slang).record_sounddone(good_bytes, score as i16) {
+            return;
         }
 
         // Find the word nr in the soundfold tree.
@@ -319,8 +281,8 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
             // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.
             orgnr += suggest_score::bytes2offset(&mut nrline);
 
-            let byts = (*slang).sl_fbyts;
-            let idxs = (*slang).sl_fidxs;
+            let byts = (*slang).sl_ftrie.byts_ptr();
+            let idxs = (*slang).sl_ftrie.idxs_ptr();
             let at = |n: i32| i32::from(*byts.add(n as usize));
 
             // Lookup the word "orgnr" one of the two tries.
@@ -390,12 +352,12 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
                 };
 
                 // Add the suggestion.
-                if sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0 {
+                if *sps_flags.get() & SPS_DOUBLE != 0 {
                     // Add the suggestion if the score isn't too bad.
                     if score <= (*su).maxscore {
                         suggest_list::add(
                             su,
-                            ptr::addr_of_mut!((*su).sga),
+                            SugTarget::Sound,
                             p,
                             (*su).badlen,
                             score,
@@ -439,7 +401,7 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
                         if goodscore <= (*su).sfmaxscore {
                             suggest_list::add(
                                 su,
-                                ptr::addr_of_mut!((*su).ga),
+                                SugTarget::Main,
                                 p,
                                 (*su).badlen,
                                 goodscore,

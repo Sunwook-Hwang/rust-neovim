@@ -32,7 +32,7 @@ use reovim_base::allocation;
 use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
     garray::GArray,
-    hashtab, render, text,
+    render, text,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
 
@@ -155,16 +155,8 @@ unsafe fn word(
                 p = tagged.as_mut_ptr();
             }
             if dumpflags & COUNT != 0 {
-                let table = &mut (*lang).sl_wordcount;
-                let item = hashtab::reovim_hash_find(
-                    table.array,
-                    table.mask,
-                    untagged,
-                    hashtab::removed(),
-                );
-                let key = (*item).key;
-                if !key.is_null() && key != hashtab::removed() {
-                    let count = *key.sub(2).cast::<u16>();
+                let untagged_bytes = core::ffi::CStr::from_ptr(untagged.cast()).to_bytes();
+                if let Some(count) = (*lang).wordcount(untagged_bytes) {
                     let mut digits = [0u8; 6];
                     let mut at = 5;
                     let mut count = u32::from(count);
@@ -229,8 +221,8 @@ unsafe fn prefixes(
         if has_upper {
             characters::reovim_spell_onecap(input, upper.as_mut_ptr(), true);
         }
-        let bytes = (*lang).sl_pbyts;
-        let next = (*lang).sl_pidxs;
+        let bytes = (*lang).sl_ptrie.byts_ptr();
+        let next = (*lang).sl_ptrie.idxs_ptr();
         if !bytes.is_null() {
             let mut depth: i32 = 0;
             current[0] = 1;
@@ -374,15 +366,15 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             let lp = entry(i);
             let lang = (*lp).lp_slang;
             i += 1;
-            if (*lang).sl_fbyts.is_null() {
+            if (*lang).sl_ftrie.is_empty() {
                 continue;
             }
             if pattern.is_null() {
-                format(&[c"# file: ".as_ptr().cast(), (*lang).sl_fname]);
+                format(&[c"# file: ".as_ptr().cast(), (*lang).fname_ptr()]);
                 let _ = append(n, reovim_upcall_l2_undo_global_ptr(9).cast(), 0, 0);
                 n += 1;
             }
-            let patlen = if !pattern.is_null() && (*lang).sl_pbyts.is_null() {
+            let patlen = if !pattern.is_null() && (*lang).sl_ptrie.is_empty() {
                 text::length(pattern) as i32
             } else {
                 -1
@@ -390,10 +382,10 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             for round in 1..=2 {
                 let (bytes, next) = if round == 1 {
                     flags &= !KEEP;
-                    ((*lang).sl_fbyts, (*lang).sl_fidxs)
+                    ((*lang).sl_ftrie.byts_ptr(), (*lang).sl_ftrie.idxs_ptr())
                 } else {
                     flags |= KEEP;
-                    ((*lang).sl_kbyts, (*lang).sl_kidxs)
+                    ((*lang).sl_ktrie.byts_ptr(), (*lang).sl_ktrie.idxs_ptr())
                 };
                 if bytes.is_null() {
                     continue;
@@ -484,13 +476,13 @@ unsafe fn info() {
         {
             let lp = entry(i);
             msg_puts(c"file: ".as_ptr().cast());
-            msg_puts((*(*lp).lp_slang).sl_fname);
-            let p = (*(*lp).lp_slang).sl_info;
-            if i < (*languages()).len || !p.is_null() {
+            msg_puts((*(*lp).lp_slang).fname_ptr());
+            let info = (*(*lp).lp_slang).sl_info.as_deref();
+            if i < (*languages()).len || info.is_some() {
                 msg_putchar(10);
             }
-            if !p.is_null() {
-                msg_puts(p);
+            if let Some(p) = info {
+                msg_puts(p.as_ptr());
                 if i < (*languages()).len - 1 {
                     msg_putchar(10);
                 }

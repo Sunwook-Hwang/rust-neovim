@@ -22,13 +22,12 @@ use crate::{
 use core::{
     ffi::{CStr, c_void},
     mem, ptr,
-    sync::atomic::{AtomicBool, Ordering},
 };
+use reovim_base::SyncCell;
 use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::upcalls::path_fnamecmp as fnamecmp;
 use reovim_base::{
-    allocation::{self, xfree, xmalloc},
     garray::{self, GArray},
     text,
 };
@@ -36,25 +35,7 @@ use reovim_base::{
 const UPD_NOT_VALID: i32 = 40;
 
 #[allow(non_upper_case_globals)]
-static reovim_spell_language_recursive: AtomicBool = AtomicBool::new(false);
-
-struct LanguageRecursionGuard<'a>(&'a AtomicBool);
-
-impl<'a> LanguageRecursionGuard<'a> {
-    fn try_enter(flag: &'a AtomicBool) -> Option<Self> {
-        if flag.swap(true, Ordering::Relaxed) {
-            None
-        } else {
-            Some(Self(flag))
-        }
-    }
-}
-
-impl Drop for LanguageRecursionGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
-    }
-}
+static reovim_spell_language_recursive: SyncCell<bool> = SyncCell::new(false);
 
 pub const OFF_W_BUFFER: usize = 8;
 const OFF_B_LOCKED: usize = 144;
@@ -282,15 +263,19 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
     unsafe {
         let mut reference: BufRefRaw = mem::zeroed();
         bufref_init((&raw mut reference).cast(), *field(w, OFF_W_BUFFER));
-        let Some(_recursion_guard) =
-            LanguageRecursionGuard::try_enter(&reovim_spell_language_recursive)
-        else {
+        if *reovim_spell_language_recursive.get() {
             return ptr::null_mut();
-        };
+        }
+        *reovim_spell_language_recursive.get() = true;
         let mut array: GArray = mem::zeroed();
         garray::reovim_ga_init(&mut array, mem::size_of::<Language>() as i32, 2);
         dictionary::reovim_spell_dictionary_midword_clear(w);
-        let copy = allocation::reovim_xstrdup(*field(syntax(w), OFF_B_P_SPL));
+        let spl_bytes =
+            CStr::from_ptr((*field::<*const u8>(syntax(w), OFF_B_P_SPL)).cast()).to_bytes();
+        let mut copy_buf = Vec::with_capacity(spl_bytes.len() + 1);
+        copy_buf.extend_from_slice(spl_bytes);
+        copy_buf.push(0);
+        let copy = copy_buf.as_mut_ptr();
         *field::<i32>(syntax(w), OFF_B_CJK) = 0;
         let mut names = [0u8; 255];
         let name = names.as_mut_ptr();
@@ -335,11 +320,11 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 let mut language = dictionary::first_lang_get();
                 while !language.is_null() {
                     let matched = if filename {
-                        same_file(name, (*language).sl_fname)
+                        same_file(name, (*language).fname_ptr())
                     } else {
                         crate::spell_output::case_equal(
                             name,
-                            (*language).sl_name,
+                            (*language).name_ptr(),
                             i32::MAX as usize,
                         )
                     };
@@ -373,11 +358,11 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 language = dictionary::first_lang_get();
                 while !language.is_null() {
                     let matched = if filename {
-                        same_file(name, (*language).sl_fname)
+                        same_file(name, (*language).fname_ptr())
                     } else {
                         crate::spell_output::case_equal(
                             name,
-                            (*language).sl_name,
+                            (*language).name_ptr(),
                             i32::MAX as usize,
                         )
                     };
@@ -428,7 +413,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 let current_round = round;
                 round += 1;
                 if current_round == 0 {
-                    if dictionary::int_wordlist_get().is_null() {
+                    if !dictionary::has_int_wordlist() {
                         continue;
                     }
                     dictionary::reovim_spell_dictionary_wordlist_name(file);
@@ -437,8 +422,8 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     ptr::copy_nonoverlapping(c".spl".as_ptr().cast::<u8>(), file.add(len), 5);
                     let mut i = 0;
                     while i < array.len {
-                        let old =
-                            (*(*array.data.cast::<Language>().add(i as usize)).lp_slang).sl_fname;
+                        let old = (*(*array.data.cast::<Language>().add(i as usize)).lp_slang)
+                            .fname_ptr();
                         if !old.is_null() && same_file(file, old) {
                             break;
                         }
@@ -450,7 +435,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 }
                 let mut language = dictionary::first_lang_get();
                 while !language.is_null() {
-                    if same_file(file, (*language).sl_fname) {
+                    if same_file(file, (*language).fname_ptr()) {
                         break;
                     }
                     language = (*language).sl_next;
@@ -503,16 +488,16 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
             while i < array.len {
                 let p = array.data.cast::<Language>().add(i as usize);
                 let lang = (*p).lp_slang;
-                if (*lang).sl_sal.len > 0 {
+                if (*lang).sl_sal.has_rules() {
                     (*p).lp_sallang = lang;
                 } else {
                     let mut j = 0;
                     while j < array.len {
                         let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
-                        if (*other).sl_sal.len > 0
+                        if (*other).sl_sal.has_rules()
                             && crate::spell_lookup::cstr_prefix_eq(
-                                core::ffi::CStr::from_ptr((*lang).sl_name.cast()).to_bytes(),
-                                core::ffi::CStr::from_ptr((*other).sl_name.cast()).to_bytes(),
+                                (*lang).name_bytes(),
+                                (*other).name_bytes(),
                                 2,
                             )
                         {
@@ -522,16 +507,16 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         j += 1;
                     }
                 }
-                if (*lang).sl_rep.len > 0 {
+                if !(*lang).sl_rep.is_empty() {
                     (*p).lp_replang = lang;
                 } else {
                     let mut j = 0;
                     while j < array.len {
                         let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
-                        if (*other).sl_rep.len > 0
+                        if !(*other).sl_rep.is_empty()
                             && crate::spell_lookup::cstr_prefix_eq(
-                                core::ffi::CStr::from_ptr((*lang).sl_name.cast()).to_bytes(),
-                                core::ffi::CStr::from_ptr((*other).sl_name.cast()).to_bytes(),
+                                (*lang).name_bytes(),
+                                (*other).name_bytes(),
                                 2,
                             )
                         {
@@ -546,8 +531,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
             redraw_later(w, UPD_NOT_VALID);
             ptr::null_mut()
         };
-        xfree(copy.cast());
-        drop(_recursion_guard);
+        *reovim_spell_language_recursive.get() = false;
         result
     }
 }
@@ -576,12 +560,12 @@ unsafe fn compile(syn: *mut c_void) -> *const u8 {
         if pattern.is_null() || *pattern == 0 {
             *slot = ptr::null_mut();
         } else {
-            let pat_len = text::length(pattern);
-            let joined = xmalloc(pat_len + 2).cast::<u8>();
-            *joined = b'^';
-            ptr::copy_nonoverlapping(pattern, joined.add(1), pat_len + 1);
-            *slot = vim_regcomp(joined, 1).cast::<Prog>();
-            xfree(joined.cast());
+            let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+            let mut joined = Vec::with_capacity(pat_bytes.len() + 2);
+            joined.push(b'^');
+            joined.extend_from_slice(pat_bytes);
+            joined.push(0);
+            *slot = vim_regcomp(joined.as_mut_ptr(), 1).cast::<Prog>();
             if (*slot).is_null() {
                 *slot = old;
                 return c"E474: Invalid argument".as_ptr().cast();
@@ -627,19 +611,6 @@ pub use parse as reovim_spell_language_parse_direct;
 
 #[cfg(test)]
 mod spell_language_safe_tests {
-    use super::*;
-
-    #[test]
-    fn language_recursion_guard_blocks_reentry_and_clears_on_drop() {
-        let flag = AtomicBool::new(false);
-        {
-            let _g = LanguageRecursionGuard::try_enter(&flag).expect("first entry");
-            assert!(flag.load(Ordering::Relaxed));
-            assert!(LanguageRecursionGuard::try_enter(&flag).is_none());
-        }
-        assert!(!flag.load(Ordering::Relaxed));
-        assert!(LanguageRecursionGuard::try_enter(&flag).is_some());
-    }
     use super::{find_spl_filename_region, stem_before_dot_len};
 
     #[test]

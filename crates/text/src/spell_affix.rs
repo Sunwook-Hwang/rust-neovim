@@ -2,30 +2,23 @@
 //! Records live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use crate::{
     spell_characters as characters,
-    spell_wordtree::{self as wordtree, at},
+    spell_models::{RepEntry, SpellInfo},
+    spell_wordtree as wordtree,
     upcalls::{
         reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_os_fopen as os_fopen,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
         reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
-        reovim_upcall_l3_utf_head_off as utf_head_off,
-        reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len, reovim_upcall_l3_vim_fgets as vim_fgets,
-        reovim_upcall_l3_vim_regcomp as vim_regcomp,
+        reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     },
 };
 use core::{
     cell::Cell,
     ffi::{CStr, c_void},
-    mem, ptr,
+    ptr,
 };
-use reovim_base::allocation;
-use reovim_base::{
-    garray::{self, GArray},
-    hashtab::{self, HashItem, HashTable},
-    hashtab_retired::HASH_REMOVED as hash_removed,
-    utf8,
-};
+use reovim_base::{allocation, utf8};
 use std::collections::HashMap;
 
 const PFX_FLAGS: i32 = -256;
@@ -127,10 +120,10 @@ impl Default for AffFile {
 }
 
 pub struct AffEntry {
-    pub chop: *mut u8,
-    pub add: *mut u8,
-    pub flags: *mut u8,
-    pub cond: *mut u8,
+    pub chop: Option<Vec<u8>>,
+    pub add: Option<Vec<u8>>,
+    pub flags: Option<Vec<u8>>,
+    pub cond: Option<Vec<u8>>,
     pub prog: Cell<*mut c_void>,
     pub compforbid: u8,
     pub comppermit: u8,
@@ -139,10 +132,10 @@ pub struct AffEntry {
 impl Default for AffEntry {
     fn default() -> Self {
         Self {
-            chop: ptr::null_mut(),
-            add: ptr::null_mut(),
-            flags: ptr::null_mut(),
-            cond: ptr::null_mut(),
+            chop: None,
+            add: None,
+            flags: None,
+            cond: None,
             prog: Cell::new(ptr::null_mut()),
             compforbid: 0,
             comppermit: 0,
@@ -158,23 +151,23 @@ pub struct AffHeader {
     pub entries: Vec<AffEntry>,
 }
 
-#[repr(C)]
-pub struct FromTo {
-    pub from: *mut u8,
-    pub to: *mut u8,
+impl Drop for AffFile {
+    fn drop(&mut self) {
+        // SAFETY: `enc` was allocated by `enc_canonize` (or null), and each `ae.prog` was
+        // compiled by `regcomp` (or null).
+        unsafe {
+            allocation::reovim_xfree(self.enc.cast());
+            for map in [&self.pref, &self.suff] {
+                for ah in map.values() {
+                    for ae in &ah.entries {
+                        regfree(ae.prog.get());
+                    }
+                }
+            }
+        }
+    }
 }
-const _: () = {
-    assert!(mem::size_of::<FromTo>() == 16);
-};
 
-pub use crate::spell_models::{
-    OFF_SI_ASCII, OFF_SI_CLEAR_CHARTAB, OFF_SI_COLLAPSE, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS,
-    OFF_SI_COMPMAX, OFF_SI_COMPMINLEN, OFF_SI_COMPOPTIONS, OFF_SI_COMPPAT, OFF_SI_COMPSYLMAX,
-    OFF_SI_FOLLOWUP, OFF_SI_INFO, OFF_SI_MAP, OFF_SI_MIDWORD, OFF_SI_NEWCOMPID, OFF_SI_NEWPREFID,
-    OFF_SI_NOBREAK, OFF_SI_NOCOMPOUNDSUGS, OFF_SI_NOSPLITSUGS, OFF_SI_NOSUGFILE, OFF_SI_PREFCOND,
-    OFF_SI_PREFROOT, OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR,
-    OFF_SI_SOFOTO, OFF_SI_SYLLABLE,
-};
 use reovim_base::libc_ext::fclose;
 
 /// Pure Safe Rust `atoi`-compatible ASCII decimal parser (leading whitespace, optional sign, digits).
@@ -230,9 +223,6 @@ pub unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
         *pp = p.add(consumed);
         val
     }
-}
-pub unsafe fn hash_find(ht: *const HashTable, key: *const u8, removed: *const u8) -> *mut HashItem {
-    unsafe { hashtab::reovim_hash_find((*ht).array, (*ht).mask, key, removed) }
 }
 unsafe fn regcomp(expr: *const u8, strict: bool) -> *mut c_void {
     // SAFETY: caller guarantees NUL-terminated `expr`.
@@ -600,37 +590,9 @@ pub unsafe fn eq(s: *const u8, name: &CStr) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated string `s`.
     unsafe { CStr::from_ptr(s.cast()).to_bytes() == name.to_bytes() }
 }
-/// Pure Safe Rust single-pass concatenation of byte slices into `out` with a trailing NUL.
-/// Returns the number of bytes written excluding the NUL terminator.
-fn join_cstr_parts(out: &mut [u8], parts: &[&[u8]]) -> usize {
-    let mut pos = 0usize;
-    for part in parts {
-        let end = pos + part.len();
-        out[pos..end].copy_from_slice(part);
-        pos = end;
-    }
-    out[pos] = 0;
-    pos
-}
-
-pub unsafe fn save(spin: *mut c_void, s: *const u8) -> *mut u8 {
-    unsafe {
-        let size = strlen(s) + 1;
-        let p = wordtree::room(spin, size, false);
-        ptr::copy_nonoverlapping(s, p, size);
-        p
-    }
-}
-pub unsafe fn empty(hi: *const HashItem) -> bool {
-    unsafe { (*hi).key.is_null() || (*hi).key == &raw const hash_removed }
-}
 /// Pure Safe Rust check for whether a byte slice contains any non-ASCII byte (`>= 128`).
 pub fn has_non_ascii_byte(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b >= 128)
-}
-pub unsafe fn non_ascii(s: *const u8) -> bool {
-    // SAFETY: Caller passes either null or a valid NUL-terminated string pointer.
-    unsafe { !s.is_null() && has_non_ascii_byte(CStr::from_ptr(s.cast()).to_bytes()) }
 }
 unsafe fn is_rule(items: *const *mut u8, itemcnt: i32, name: *const u8, mincount: i32) -> bool {
     // SAFETY: Caller supplies valid NUL-terminated `items[0..itemcnt]` and `name`.
@@ -689,16 +651,8 @@ pub(crate) fn parse_affix_flag_item(flagtype: i32, bytes: &[u8]) -> (u32, usize)
     (res as u32, consumed)
 }
 
-pub unsafe fn get_item(flagtype: i32, pp: *mut *mut u8) -> u32 {
-    // SAFETY: Caller supplies a valid pointer to a NUL-terminated string pointer.
-    unsafe {
-        let bytes = CStr::from_ptr((*pp).cast()).to_bytes();
-        let (res, consumed) = parse_affix_flag_item(flagtype, bytes);
-        *pp = (*pp).add(consumed);
-        res
-    }
-}
 unsafe fn item_flag(flagtype: i32, item: *mut u8, fname: *const u8, lnum: i32) -> u32 {
+    // SAFETY: Caller passes NUL-terminated `item` and `fname`.
     unsafe {
         let bytes = CStr::from_ptr(item.cast()).to_bytes();
         let (res, consumed) = parse_affix_flag_item(flagtype, bytes);
@@ -717,31 +671,13 @@ unsafe fn item_flag(flagtype: i32, item: *mut u8, fname: *const u8, lnum: i32) -
         res
     }
 }
-pub unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
-    unsafe {
-        match flagtype {
-            AFT_CHAR => {
-                return crate::spell_characters::utf8_contains_codepoint(
-                    core::ffi::CStr::from_ptr(afflist.cast()).to_bytes(),
-                    flag as i32,
-                );
-            }
-            AFT_CAPLONG | AFT_LONG => {
-                return flag_in_long_list(
-                    core::ffi::CStr::from_ptr(afflist.cast()).to_bytes(),
-                    flagtype,
-                    flag,
-                );
-            }
-            AFT_NUM => {
-                return flag_in_num_list(
-                    core::ffi::CStr::from_ptr(afflist.cast()).to_bytes(),
-                    flag,
-                );
-            }
-            _ => {}
-        }
-        false
+/// Pure Safe Rust membership check for `flag` in `afflist` under `flagtype`.
+pub fn in_list_bytes(flagtype: i32, afflist: &[u8], flag: u32) -> bool {
+    match flagtype {
+        AFT_CHAR => crate::spell_characters::utf8_contains_codepoint(afflist, flag as i32),
+        AFT_CAPLONG | AFT_LONG => flag_in_long_list(afflist, flagtype, flag),
+        AFT_NUM => flag_in_num_list(afflist, flag),
+        _ => false,
     }
 }
 /// Pure Safe Rust membership check for `AFT_LONG` / `AFT_CAPLONG` affix flag lists.
@@ -808,31 +744,31 @@ fn process_flags_in_place(
     (write, saw_permit, saw_forbid)
 }
 
-unsafe fn process_flags(affile: &AffFile, entry: &mut AffEntry) {
-    // SAFETY: When `entry.flags` is non-null, it points to a mutable NUL-terminated flag string.
-    unsafe {
-        if !entry.flags.is_null() && (affile.compforbid != 0 || affile.comppermit != 0) {
-            let len = strlen(entry.flags);
-            let slice = core::slice::from_raw_parts_mut(entry.flags, len);
-            let flagtype = affile.flagtype;
-            let (new_len, saw_permit, saw_forbid) = process_flags_in_place(
-                slice,
-                flagtype,
-                affile.comppermit,
-                affile.compforbid,
-                |tail| parse_affix_flag_item(flagtype, tail),
-            );
-            *entry.flags.add(new_len) = 0;
-            if saw_permit {
-                entry.comppermit = 1;
-            }
-            if saw_forbid {
-                entry.compforbid = 1;
-            }
-            if new_len == 0 {
-                entry.flags = ptr::null_mut();
-            }
-        }
+fn process_flags(affile: &AffFile, entry: &mut AffEntry) {
+    if affile.compforbid == 0 && affile.comppermit == 0 {
+        return;
+    }
+    let Some(flags) = entry.flags.as_mut() else {
+        return;
+    };
+    let flagtype = affile.flagtype;
+    let (new_len, saw_permit, saw_forbid) = process_flags_in_place(
+        flags,
+        flagtype,
+        affile.comppermit,
+        affile.compforbid,
+        |tail| parse_affix_flag_item(flagtype, tail),
+    );
+    if saw_permit {
+        entry.comppermit = 1;
+    }
+    if saw_forbid {
+        entry.compforbid = 1;
+    }
+    if new_len == 0 {
+        entry.flags = None;
+    } else {
+        flags.truncate(new_len);
     }
 }
 /// Pure Safe Rust ID renumbering when prefix and compound IDs collide below 128.
@@ -880,61 +816,43 @@ fn encode_compflags_into(
     w
 }
 
-unsafe fn renumber(spin: *mut c_void) {
-    unsafe {
-        let pref: *mut i32 = at(spin, OFF_SI_NEWPREFID);
-        let comp: *mut i32 = at(spin, OFF_SI_NEWCOMPID);
-        renumber_ids(&mut *pref, &mut *comp);
-    }
-}
-unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
-    unsafe {
-        let slot: *mut *mut u8 = at(spin, OFF_SI_COMPFLAGS);
-        let prev = if (*slot).is_null() {
-            &[][..]
+fn compflags(spin: &mut SpellInfo, aff: &mut AffFile, flags: &[u8]) {
+    let mut out = if let Some(prev) = spin.compflags.take() {
+        let mut v = Vec::with_capacity(prev.len() + 1 + flags.len() + 1);
+        v.extend_from_slice(&prev);
+        v.push(b'/');
+        v
+    } else {
+        Vec::with_capacity(flags.len() + 1)
+    };
+    let prefix_len = out.len();
+    out.resize(prefix_len + flags.len() + 1, 0);
+    let written = encode_compflags_into(flags, aff.flagtype, &mut out[prefix_len..], |key, _| {
+        let key_len = key.iter().position(|&b| b == 0).unwrap_or(key.len());
+        let key_bytes = &key[..key_len];
+        if let Some(&id) = aff.comp.get(key_bytes) {
+            id as u8
         } else {
-            CStr::from_ptr((*slot).cast()).to_bytes()
-        };
-        let mut len = strlen(flags) + 1;
-        if !prev.is_empty() {
-            len += prev.len() + 1;
-        }
-        let out = wordtree::room(spin, len, false);
-        let prefix_len = if !prev.is_empty() {
-            join_cstr_parts(core::slice::from_raw_parts_mut(out, len), &[prev, b"/"])
-        } else {
-            0
-        };
-        *slot = out;
-        let flagtype = (*aff).flagtype;
-        let flags_bytes = CStr::from_ptr(flags.cast()).to_bytes();
-        let tail_out = core::slice::from_raw_parts_mut(out.add(prefix_len), len - prefix_len);
-        encode_compflags_into(flags_bytes, flagtype, tail_out, |key, _flag| {
-            let key_len = key.iter().position(|&b| b == 0).unwrap_or(key.len());
-            let key_bytes = &key[..key_len];
-            if let Some(&id) = (*aff).comp.get(key_bytes) {
-                id as u8
-            } else {
-                let comp: *mut i32 = at(spin, OFF_SI_NEWCOMPID);
-                let mut next;
-                loop {
-                    renumber(spin);
-                    next = *comp;
-                    *comp -= 1;
-                    if !is_reserved_compid(next) {
-                        break;
-                    }
+            let mut next;
+            loop {
+                renumber_ids(&mut spin.newprefid, &mut spin.newcompid);
+                next = spin.newcompid;
+                spin.newcompid -= 1;
+                if !is_reserved_compid(next) {
+                    break;
                 }
-                (*aff).comp.insert(key_bytes.to_vec(), next);
-                next as u8
             }
-        });
-    }
+            aff.comp.insert(key_bytes.to_vec(), next);
+            next as u8
+        }
+    });
+    out.truncate(prefix_len + written);
+    spin.compflags = Some(out);
 }
-unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *const u8) {
+unsafe fn add_fromto(list: &mut Vec<RepEntry>, from: *const u8, to: *const u8) {
+    // SAFETY: Caller guarantees `from` and `to` are NUL-terminated C strings.
     unsafe {
         let mut word = [0u8; MAXWLEN];
-        let ftp: *mut FromTo = garray::ga_append_via_ptr(gap, mem::size_of::<FromTo>()).cast();
         characters::reovim_spell_casefold(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
             from,
@@ -942,7 +860,7 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
             word.as_mut_ptr(),
             MAXWLEN as i32,
         );
-        (*ftp).from = save(spin, word.as_ptr());
+        let from_vec = CStr::from_ptr(word.as_ptr().cast()).to_bytes().to_vec();
         characters::reovim_spell_casefold(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
             to,
@@ -950,20 +868,26 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
             word.as_mut_ptr(),
             MAXWLEN as i32,
         );
-        (*ftp).to = save(spin, word.as_ptr());
+        let to_vec = CStr::from_ptr(word.as_ptr().cast()).to_bytes().to_vec();
+        list.push(RepEntry {
+            from: from_vec,
+            to: to_vec,
+        });
     }
 }
 unsafe fn check_number(spinval: i32, affval: i32, name: &CStr) {
+    // SAFETY: `name` is a static NUL-terminated CStr.
     unsafe {
         if spinval != 0 && spinval != affval {
             message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
         }
     }
 }
-unsafe fn check_string(spinval: *const u8, affval: *const u8, name: &CStr) {
+unsafe fn check_string(spinval: Option<&[u8]>, affval: &[u8], name: &CStr) {
+    // SAFETY: `name` is a static NUL-terminated CStr.
     unsafe {
-        if !spinval.is_null()
-            && CStr::from_ptr(spinval.cast()).to_bytes() != CStr::from_ptr(affval.cast()).to_bytes()
+        if let Some(prev) = spinval
+            && prev != affval
         {
             message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
         }
@@ -1016,22 +940,9 @@ fn map_line_has_duplicate_char(existing_map: &[u8], line: &[u8]) -> bool {
     }
     false
 }
-pub unsafe fn free_aff(aff: *mut AffFile) {
-    // SAFETY: `aff` was allocated by `read` via `Box::into_raw` and is uniquely owned.
-    unsafe {
-        let aff = Box::from_raw(aff);
-        allocation::reovim_xfree(aff.enc.cast());
-        for map in [&aff.pref, &aff.suff] {
-            for ah in map.values() {
-                for ae in &ah.entries {
-                    regfree(ae.prog.get());
-                }
-            }
-        }
-    }
-}
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
-pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
+pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile>> {
+    // SAFETY: Caller guarantees `fname` is a NUL-terminated path C string.
     unsafe {
         let mut rline = [0u8; MAXLINELEN];
         let mut pc: *mut u8 = ptr::null_mut();
@@ -1044,35 +955,30 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         let mut found_map = false;
         let (mut compminlen, mut compsylmax, mut compoptions, mut compmax) =
             (0i32, 0i32, 0i32, 0i32);
-        let mut flags: *mut u8 = ptr::null_mut();
-        let mut midword: *mut u8 = ptr::null_mut();
-        let mut syllable: *mut u8 = ptr::null_mut();
-        let mut sofofrom: *mut u8 = ptr::null_mut();
-        let mut sofoto: *mut u8 = ptr::null_mut();
+        let mut flags: Option<Vec<u8>> = None;
+        let mut midword: Option<Vec<u8>> = None;
+        let mut syllable: Option<Vec<u8>> = None;
+        let mut sofofrom: Option<Vec<u8>> = None;
+        let mut sofoto: Option<Vec<u8>> = None;
 
         let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
             message(M_NOTOPEN, fname, 0, ptr::null());
-            return ptr::null_mut();
+            return None;
         }
         let mut msg = b"Reading affix file ".to_vec();
         msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
         msg.extend_from_slice(b"...\0");
-        crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
+        crate::spell_sugfile::say(spin, msg.as_ptr());
 
         // Only the first file's REP, REPSAL, SAL and MAP items are used.
-        let rep: *mut GArray = at(spin, OFF_SI_REP);
-        let repsal: *mut GArray = at(spin, OFF_SI_REPSAL);
-        let sal: *mut GArray = at(spin, OFF_SI_SAL);
-        let map: *mut GArray = at(spin, OFF_SI_MAP);
-        let do_rep = (*rep).len <= 0;
-        let do_repsal = (*repsal).len <= 0;
-        let do_sal = (*sal).len <= 0;
-        let do_mapline = (*map).len <= 0;
-        let ascii = *at::<i32>(spin, OFF_SI_ASCII) != 0;
-        let newprefid: *mut i32 = at(spin, OFF_SI_NEWPREFID);
+        let do_rep = spin.rep.is_empty();
+        let do_repsal = spin.repsal.is_empty();
+        let do_sal = spin.sal.is_empty();
+        let do_mapline = spin.map.is_empty();
+        let ascii = spin.ascii;
 
-        let aff: *mut AffFile = Box::into_raw(Box::new(AffFile::default()));
+        let mut aff = Box::new(AffFile::default());
 
         while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
             && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
@@ -1084,8 +990,8 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             }
             allocation::reovim_xfree(pc.cast());
             let line;
-            if *spin.cast::<u8>().add(112).cast::<i32>() != 0 {
-                pc = reovim_spell_affix_convert(spin, rline.as_mut_ptr());
+            if spin.conv_slot.conv_kind != 0 {
+                pc = reovim_spell_affix_convert(spin.conv_slot.as_spin_ptr(), rline.as_mut_ptr());
                 if pc.is_null() {
                     message(M_CONV_FAILURE, fname, lnum, rline.as_ptr());
                     continue;
@@ -1112,97 +1018,85 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             let cnt = itemcnt as i32;
             let rule =
                 |name: &CStr, min: i32| is_rule(items.as_ptr(), cnt, name.as_ptr().cast(), min);
-            let flag_of = move |item: *mut u8| item_flag((*aff).flagtype, item, fname, lnum);
+            let flagtype = aff.flagtype;
+            let flag_of = move |item: *mut u8| item_flag(flagtype, item, fname, lnum);
             let is_affix = eq(items[0], c"PFX") || eq(items[0], c"SFX");
             let is_prefix = *items[0] == b'P';
 
-            if rule(c"SET", 2) && (*aff).enc.is_null() {
-                (*aff).enc = enc_canonize(items[1]);
-                if !ascii && reovim_spell_affix_conv_setup_failed(spin, (*aff).enc) {
-                    message(M_CONV_UNSUPPORTED, fname, 0, (*aff).enc);
+            if rule(c"SET", 2) && aff.enc.is_null() {
+                aff.enc = enc_canonize(items[1]);
+                if !ascii
+                    && reovim_spell_affix_conv_setup_failed(spin.conv_slot.as_spin_ptr(), aff.enc)
+                {
+                    message(M_CONV_UNSUPPORTED, fname, 0, aff.enc);
                 }
-                *spin.cast::<u8>().add(112 + 16).cast::<bool>() = true;
-            } else if rule(c"FLAG", 2) && (*aff).flagtype == AFT_CHAR {
+                spin.conv_slot.conv_fail = true;
+            } else if rule(c"FLAG", 2) && aff.flagtype == AFT_CHAR {
                 if eq(items[1], c"long") {
-                    (*aff).flagtype = AFT_LONG;
+                    aff.flagtype = AFT_LONG;
                 } else if eq(items[1], c"num") {
-                    (*aff).flagtype = AFT_NUM;
+                    aff.flagtype = AFT_NUM;
                 } else if eq(items[1], c"caplong") {
-                    (*aff).flagtype = AFT_CAPLONG;
+                    aff.flagtype = AFT_CAPLONG;
                 } else {
                     message(M_FLAG_VALUE, fname, lnum, items[1]);
                 }
-                if (*aff).rare != 0
-                    || (*aff).keepcase != 0
-                    || (*aff).bad != 0
-                    || (*aff).needaffix != 0
-                    || (*aff).circumfix != 0
-                    || (*aff).needcomp != 0
-                    || (*aff).comproot != 0
-                    || (*aff).nosuggest != 0
-                    || !flags.is_null()
-                    || !(*aff).suff.is_empty()
-                    || !(*aff).pref.is_empty()
+                if aff.rare != 0
+                    || aff.keepcase != 0
+                    || aff.bad != 0
+                    || aff.needaffix != 0
+                    || aff.circumfix != 0
+                    || aff.needcomp != 0
+                    || aff.comproot != 0
+                    || aff.nosuggest != 0
+                    || flags.is_some()
+                    || !aff.suff.is_empty()
+                    || !aff.pref.is_empty()
                 {
                     message(M_FLAG_AFTER, fname, lnum, items[1]);
                 }
             } else if is_affix_info_key(CStr::from_ptr(items[0].cast()).to_bytes()) && itemcnt > 1 {
-                let info: *mut *mut u8 = at(spin, OFF_SI_INFO);
-                let old_bytes = if (*info).is_null() {
-                    &[][..]
-                } else {
-                    CStr::from_ptr((*info).cast()).to_bytes()
-                };
                 let k = CStr::from_ptr(items[0].cast()).to_bytes();
                 let v = CStr::from_ptr(items[1].cast()).to_bytes();
-                let cap = old_bytes.len() + k.len() + v.len() + 3;
-                let p = wordtree::room(spin, cap, false);
-                let out = core::slice::from_raw_parts_mut(p, cap);
-                if (*info).is_null() {
-                    join_cstr_parts(out, &[k, b" ", v]);
-                } else {
-                    join_cstr_parts(out, &[old_bytes, b"\n", k, b" ", v]);
-                }
-                *info = p;
-            } else if rule(c"MIDWORD", 2) && midword.is_null() {
-                midword = save(spin, items[1]);
+                spin.append_info(k, v);
+            } else if rule(c"MIDWORD", 2) && midword.is_none() {
+                midword = Some(CStr::from_ptr(items[1].cast()).to_bytes().to_vec());
             } else if rule(c"TRY", 2) {
                 // ignored, the tree is tried instead
-            } else if (rule(c"RAR", 2) || rule(c"RARE", 2)) && (*aff).rare == 0 {
-                (*aff).rare = flag_of(items[1]);
-            } else if (rule(c"KEP", 2) || rule(c"KEEPCASE", 2)) && (*aff).keepcase == 0 {
-                (*aff).keepcase = flag_of(items[1]);
-            } else if (rule(c"BAD", 2) || rule(c"FORBIDDENWORD", 2)) && (*aff).bad == 0 {
-                (*aff).bad = flag_of(items[1]);
-            } else if rule(c"NEEDAFFIX", 2) && (*aff).needaffix == 0 {
-                (*aff).needaffix = flag_of(items[1]);
-            } else if rule(c"CIRCUMFIX", 2) && (*aff).circumfix == 0 {
-                (*aff).circumfix = flag_of(items[1]);
-            } else if rule(c"NOSUGGEST", 2) && (*aff).nosuggest == 0 {
-                (*aff).nosuggest = flag_of(items[1]);
-            } else if (rule(c"NEEDCOMPOUND", 2) || rule(c"ONLYINCOMPOUND", 2))
-                && (*aff).needcomp == 0
+            } else if (rule(c"RAR", 2) || rule(c"RARE", 2)) && aff.rare == 0 {
+                aff.rare = flag_of(items[1]);
+            } else if (rule(c"KEP", 2) || rule(c"KEEPCASE", 2)) && aff.keepcase == 0 {
+                aff.keepcase = flag_of(items[1]);
+            } else if (rule(c"BAD", 2) || rule(c"FORBIDDENWORD", 2)) && aff.bad == 0 {
+                aff.bad = flag_of(items[1]);
+            } else if rule(c"NEEDAFFIX", 2) && aff.needaffix == 0 {
+                aff.needaffix = flag_of(items[1]);
+            } else if rule(c"CIRCUMFIX", 2) && aff.circumfix == 0 {
+                aff.circumfix = flag_of(items[1]);
+            } else if rule(c"NOSUGGEST", 2) && aff.nosuggest == 0 {
+                aff.nosuggest = flag_of(items[1]);
+            } else if (rule(c"NEEDCOMPOUND", 2) || rule(c"ONLYINCOMPOUND", 2)) && aff.needcomp == 0
             {
-                (*aff).needcomp = flag_of(items[1]);
-            } else if rule(c"COMPOUNDROOT", 2) && (*aff).comproot == 0 {
-                (*aff).comproot = flag_of(items[1]);
-            } else if rule(c"COMPOUNDFORBIDFLAG", 2) && (*aff).compforbid == 0 {
-                (*aff).compforbid = flag_of(items[1]);
-                if !(*aff).pref.is_empty() {
+                aff.needcomp = flag_of(items[1]);
+            } else if rule(c"COMPOUNDROOT", 2) && aff.comproot == 0 {
+                aff.comproot = flag_of(items[1]);
+            } else if rule(c"COMPOUNDFORBIDFLAG", 2) && aff.compforbid == 0 {
+                aff.compforbid = flag_of(items[1]);
+                if !aff.pref.is_empty() {
                     message(M_FORBID_AFTER_PFX, fname, lnum, ptr::null());
                 }
-            } else if rule(c"COMPOUNDPERMITFLAG", 2) && (*aff).comppermit == 0 {
-                (*aff).comppermit = flag_of(items[1]);
-                if !(*aff).pref.is_empty() {
+            } else if rule(c"COMPOUNDPERMITFLAG", 2) && aff.comppermit == 0 {
+                aff.comppermit = flag_of(items[1]);
+                if !aff.pref.is_empty() {
                     message(M_PERMIT_AFTER_PFX, fname, lnum, ptr::null());
                 }
-            } else if rule(c"COMPOUNDFLAG", 2) && flags.is_null() {
+            } else if rule(c"COMPOUNDFLAG", 2) && flags.is_none() {
                 // Turn "COMPOUNDFLAG f" into the rule "f+".
                 let item1 = CStr::from_ptr(items[1].cast()).to_bytes();
-                let cap = item1.len() + 2;
-                let p = wordtree::room(spin, cap, false);
-                join_cstr_parts(core::slice::from_raw_parts_mut(p, cap), &[item1, b"+"]);
-                flags = p;
+                let mut v = Vec::with_capacity(item1.len() + 1);
+                v.extend_from_slice(item1);
+                v.push(b'+');
+                flags = Some(v);
             } else if rule(c"COMPOUNDRULES", 2) {
                 if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
                     message(M_COMPOUNDRULES, fname, lnum, items[1]);
@@ -1210,21 +1104,12 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             } else if rule(c"COMPOUNDRULE", 2) {
                 // A lone number is the old rule count; anything else is a rule.
                 let item1 = CStr::from_ptr(items[1].cast()).to_bytes();
-                if !flags.is_null() || !item1.iter().all(u8::is_ascii_digit) {
-                    let prev = if flags.is_null() {
-                        &[][..]
-                    } else {
-                        CStr::from_ptr(flags.cast()).to_bytes()
-                    };
-                    let cap = item1.len() + 1 + if flags.is_null() { 0 } else { prev.len() + 1 };
-                    let p = wordtree::room(spin, cap, false);
-                    let out = core::slice::from_raw_parts_mut(p, cap);
-                    if flags.is_null() {
-                        join_cstr_parts(out, &[item1]);
-                    } else {
-                        join_cstr_parts(out, &[prev, b"/", item1]);
+                if flags.is_some() || !item1.iter().all(u8::is_ascii_digit) {
+                    let v = flags.get_or_insert_with(Vec::new);
+                    if !v.is_empty() {
+                        v.push(b'/');
                     }
-                    flags = p;
+                    v.extend_from_slice(item1);
                 }
             } else if rule(c"COMPOUNDWORDMAX", 2) && compmax == 0 {
                 compmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
@@ -1255,41 +1140,23 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 }
             } else if rule(c"CHECKCOMPOUNDPATTERN", 3) {
                 // Only add the pair when it is not there yet.
-                let gap: *mut GArray = at(spin, OFF_SI_COMPPAT);
-                let mut i = 0i32;
-                while i < (*gap).len - 1 {
-                    let data = (*gap).data.cast::<*mut u8>();
-                    if CStr::from_ptr((*data.add(i as usize)).cast()).to_bytes()
-                        == CStr::from_ptr(items[1].cast()).to_bytes()
-                        && CStr::from_ptr((*data.add(i as usize + 1)).cast()).to_bytes()
-                            == CStr::from_ptr(items[2].cast()).to_bytes()
-                    {
-                        break;
-                    }
-                    i += 2;
-                }
-                if i >= (*gap).len {
-                    garray::ga_grow(gap, 2);
-                    for item in [items[1], items[2]] {
-                        let data = (*gap).data.cast::<*mut u8>();
-                        *data.add((*gap).len as usize) = save(spin, item);
-                        (*gap).len += 1;
-                    }
-                }
-            } else if rule(c"SYLLABLE", 2) && syllable.is_null() {
-                syllable = save(spin, items[1]);
+                let a = CStr::from_ptr(items[1].cast()).to_bytes();
+                let b = CStr::from_ptr(items[2].cast()).to_bytes();
+                spin.push_comppat_pair_unique(a, b);
+            } else if rule(c"SYLLABLE", 2) && syllable.is_none() {
+                syllable = Some(CStr::from_ptr(items[1].cast()).to_bytes().to_vec());
             } else if rule(c"NOBREAK", 1) {
-                *at::<u8>(spin, OFF_SI_NOBREAK) = 1;
+                spin.nobreak = true;
             } else if rule(c"NOSPLITSUGS", 1) {
-                *at::<i32>(spin, OFF_SI_NOSPLITSUGS) = 1;
+                spin.nosplitsugs = true;
             } else if rule(c"NOCOMPOUNDSUGS", 1) {
-                *at::<i32>(spin, OFF_SI_NOCOMPOUNDSUGS) = 1;
+                spin.nocompoundsugs = true;
             } else if rule(c"NOSUGFILE", 1) {
-                *at::<i32>(spin, OFF_SI_NOSUGFILE) = 1;
+                spin.nosugfile = true;
             } else if rule(c"PFXPOSTPONE", 1) {
-                (*aff).pfxpostpone = 1;
+                aff.pfxpostpone = 1;
             } else if rule(c"IGNOREEXTRA", 1) {
-                (*aff).ignoreextra = true;
+                aff.ignoreextra = true;
             } else if is_affix && aff_todo == 0 && itemcnt >= 4 {
                 let mut lasti = 4usize;
                 let item1_bytes = CStr::from_ptr(items[1].cast()).to_bytes();
@@ -1297,9 +1164,9 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 let key_vec = item1_bytes[..name_len.min(AH_KEY_LEN - 1)].to_vec();
                 let combine = i32::from(*items[2] == b'Y');
                 let map = if is_prefix {
-                    &mut (*aff).pref
+                    &mut aff.pref
                 } else {
-                    &mut (*aff).suff
+                    &mut aff.suff
                 };
                 if let Some(existing) = map.get_mut(&key_vec) {
                     if existing.combine != combine {
@@ -1313,21 +1180,21 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     if flag == 0 || name_len >= AH_KEY_LEN {
                         break;
                     }
-                    if flag == (*aff).bad
-                        || flag == (*aff).rare
-                        || flag == (*aff).keepcase
-                        || flag == (*aff).needaffix
-                        || flag == (*aff).circumfix
-                        || flag == (*aff).nosuggest
-                        || flag == (*aff).needcomp
-                        || flag == (*aff).comproot
+                    if flag == aff.bad
+                        || flag == aff.rare
+                        || flag == aff.keepcase
+                        || flag == aff.needaffix
+                        || flag == aff.circumfix
+                        || flag == aff.nosuggest
+                        || flag == aff.needcomp
+                        || flag == aff.comproot
                     {
                         message(M_AFFIX_ALSO_USED, fname, lnum, items[1]);
                     }
                     let map = if is_prefix {
-                        &mut (*aff).pref
+                        &mut aff.pref
                     } else {
-                        &mut (*aff).suff
+                        &mut aff.suff
                     };
                     map.insert(
                         key_vec.clone(),
@@ -1341,9 +1208,9 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     );
                 }
                 let map = if is_prefix {
-                    &mut (*aff).pref
+                    &mut aff.pref
                 } else {
-                    &mut (*aff).suff
+                    &mut aff.suff
                 };
                 let cur = map.get_mut(&key_vec).expect("affix header just inserted");
                 // An "S" after the count means another block for this affix follows.
@@ -1353,17 +1220,17 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 } else {
                     cur.follows = 0;
                 }
-                if itemcnt > lasti && !(*aff).ignoreextra && *items[lasti] != b'#' {
+                if itemcnt > lasti && !aff.ignoreextra && *items[lasti] != b'#' {
                     message(M_TRAILING, fname, lnum, items[lasti]);
                 }
                 if !eq(items[2], c"Y") && !eq(items[2], c"N") {
                     message(M_Y_OR_N, fname, lnum, items[2]);
                 }
-                if is_prefix && (*aff).pfxpostpone != 0 {
+                if is_prefix && aff.pfxpostpone != 0 {
                     if cur.new_id == 0 {
-                        renumber(spin);
-                        *newprefid += 1;
-                        cur.new_id = *newprefid;
+                        renumber_ids(&mut spin.newprefid, &mut spin.newcompid);
+                        spin.newprefid += 1;
+                        cur.new_id = spin.newprefid;
                         did_postpone_prefix = false;
                     } else {
                         did_postpone_prefix = true;
@@ -1389,32 +1256,30 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 aff_todo -= 1;
                 let mut e = AffEntry::default();
                 if !eq(items[2], c"0") {
-                    e.chop = save(spin, items[2]);
+                    e.chop = Some(CStr::from_ptr(items[2].cast()).to_bytes().to_vec());
                 }
                 if !eq(items[3], c"0") {
-                    e.add = save(spin, items[3]);
+                    let add_bytes = CStr::from_ptr(items[3].cast()).to_bytes();
                     // Flags after a slash belong to the affix itself.
-                    let add_bytes = core::ffi::CStr::from_ptr(e.add.cast()).to_bytes();
                     if let Some(slash) = find_affix_flags_slash(add_bytes) {
-                        let flag_ptr = e.add.add(slash);
-                        *flag_ptr = 0;
-                        e.flags = flag_ptr.add(1);
-                        process_flags(&*aff, &mut e);
+                        e.add = Some(add_bytes[..slash].to_vec());
+                        e.flags = Some(add_bytes[slash + 1..].to_vec());
+                        process_flags(&aff, &mut e);
                     } else {
-                        e.flags = ptr::null_mut();
+                        e.add = Some(add_bytes.to_vec());
+                        e.flags = None;
                     }
                 }
 
                 // With "ascii" an affix that has non-ASCII text is not used.
-                if !ascii || !(non_ascii(e.chop) || non_ascii(e.add)) {
+                let has_non_ascii = e.chop.as_deref().is_some_and(has_non_ascii_byte)
+                    || e.add.as_deref().is_some_and(has_non_ascii_byte);
+                if !ascii || !has_non_ascii {
                     let mut buf = [0u8; MAXLINELEN];
                     if !eq(items[4], c".") {
-                        e.cond = save(spin, items[4]);
-                        format_affix_condition(
-                            &mut buf,
-                            is_prefix,
-                            CStr::from_ptr(items[4].cast()).to_bytes(),
-                        );
+                        let cond_bytes = CStr::from_ptr(items[4].cast()).to_bytes();
+                        e.cond = Some(cond_bytes.to_vec());
+                        format_affix_condition(&mut buf, is_prefix, cond_bytes);
                         let compiled = regcomp(buf.as_ptr(), true);
                         e.prog.set(compiled);
                         if compiled.is_null() {
@@ -1426,41 +1291,45 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     // is stored in the prefix tree and applied when the word is checked.
                     let (cur_is_pref, cur_k) = cur_key.as_ref().expect("cur_key set");
                     let cur = if *cur_is_pref {
-                        (*aff).pref.get_mut(cur_k).expect("cur pref exists")
+                        aff.pref.get_mut(cur_k).expect("cur pref exists")
                     } else {
-                        (*aff).suff.get_mut(cur_k).expect("cur suff exists")
+                        aff.suff.get_mut(cur_k).expect("cur suff exists")
                     };
-                    if is_prefix && (*aff).pfxpostpone != 0 && e.flags.is_null() {
+                    if is_prefix && aff.pfxpostpone != 0 && e.flags.is_none() {
                         let mut upper = false;
-                        if !e.chop.is_null()
-                            && !e.add.is_null()
-                            && *e.chop.add(utfc_ptr2len(e.chop) as usize) == 0
+                        if let (Some(chop), Some(add)) = (e.chop.as_deref(), e.add.as_deref())
+                            && !chop.is_empty()
+                            && !add.is_empty()
                         {
-                            let c = utf8::reovim_utf_ptr2char(e.chop);
-                            let c_up = characters::capital(c);
-                            if c_up != c
-                                && (e.cond.is_null() || utf8::reovim_utf_ptr2char(e.cond) == c)
-                            {
-                                let mut p = e.add.add(strlen(e.add));
-                                p = p.sub(utf_head_off(e.add, p.sub(1)) as usize + 1);
-                                if utf8::reovim_utf_ptr2char(p) == c_up {
-                                    upper = true;
-                                    e.chop = ptr::null_mut();
-                                    *p = 0;
-                                    if !e.cond.is_null() {
-                                        characters::reovim_spell_onecap(
-                                            items[4],
-                                            buf.as_mut_ptr(),
-                                            true,
-                                        );
-                                        e.cond = save(spin, buf.as_ptr());
-                                        if !e.cond.is_null() {
-                                            let cond = e.cond;
-                                            format_affix_condition(
-                                                &mut buf,
+                            let (chop_step, c) = utf8::decode_with_length_slice(chop);
+                            if chop_step == chop.len() {
+                                let c_up = characters::capital(c);
+                                let cond_matches_c = e.cond.as_deref().is_none_or(|cond| {
+                                    !cond.is_empty() && utf8::decode_with_length_slice(cond).1 == c
+                                });
+                                if c_up != c && cond_matches_c {
+                                    let mut last_start = add.len() - 1;
+                                    while last_start > 0 && (add[last_start] & 0xc0) == 0x80 {
+                                        last_start -= 1;
+                                    }
+                                    if utf8::decode_with_length_slice(&add[last_start..]).1 == c_up
+                                    {
+                                        upper = true;
+                                        e.chop = None;
+                                        if let Some(add_mut) = e.add.as_mut() {
+                                            add_mut.truncate(last_start);
+                                        }
+                                        if e.cond.is_some() {
+                                            characters::reovim_spell_onecap(
+                                                items[4],
+                                                buf.as_mut_ptr(),
                                                 true,
-                                                CStr::from_ptr(cond.cast()).to_bytes(),
                                             );
+                                            let new_cond = CStr::from_ptr(buf.as_ptr().cast())
+                                                .to_bytes()
+                                                .to_vec();
+                                            format_affix_condition(&mut buf, true, &new_cond);
+                                            e.cond = Some(new_cond);
                                             regfree(e.prog.get());
                                             e.prog.set(regcomp(buf.as_ptr(), false));
                                         }
@@ -1469,39 +1338,12 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                             }
                         }
 
-                        if e.chop.is_null() {
+                        if e.chop.is_none() {
                             // Find a previously used condition.
-                            let gap: *mut GArray = at(spin, OFF_SI_PREFCOND);
-                            let mut idx = (*gap).len - 1;
-                            while idx >= 0 {
-                                let p = *(*gap).data.cast::<*mut u8>().add(idx as usize);
-                                let left =
-                                    (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
-                                let right = (!e.cond.is_null())
-                                    .then(|| CStr::from_ptr(e.cond.cast()).to_bytes());
-                                if opt_cstr_bytes_eq(left, right) {
-                                    break;
-                                }
-                                idx -= 1;
-                            }
-                            if idx < 0 {
-                                idx = (*gap).len;
-                                let pp: *mut *mut u8 =
-                                    garray::ga_append_via_ptr(gap, mem::size_of::<*mut u8>())
-                                        .cast();
-                                *pp = if e.cond.is_null() {
-                                    ptr::null_mut()
-                                } else {
-                                    save(spin, e.cond)
-                                };
-                            }
+                            let idx = spin.find_or_insert_prefcond(e.cond.as_deref());
 
                             // Add the prefix to the prefix tree.
-                            let p = if e.add.is_null() {
-                                c"".as_ptr().cast()
-                            } else {
-                                e.add.cast_const()
-                            };
+                            let add_slice = e.add.as_deref().unwrap_or(b"");
                             let mut n = PFX_FLAGS;
                             if cur.combine == 0 {
                                 n |= WFP_NC;
@@ -1515,20 +1357,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                             if e.compforbid != 0 {
                                 n |= WFP_COMPFORBID;
                             }
-                            wordtree::add_word(
-                                spin,
-                                p,
-                                *at::<*mut wordtree::Node>(spin, OFF_SI_PREFROOT),
-                                n,
-                                idx,
-                                cur.new_id,
-                            );
+                            let prefroot = spin.prefroot;
+                            wordtree::add_word_slice(spin, add_slice, prefroot, n, idx, cur.new_id);
                             did_postpone_prefix = true;
                         }
 
                         // Did not actually use ah_newID, backup si_newprefID.
                         if aff_todo == 0 && !did_postpone_prefix {
-                            *newprefid -= 1;
+                            spin.newprefid -= 1;
                             cur.new_id = 0;
                         }
                     }
@@ -1559,7 +1395,12 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     replace_underscores_with_spaces(core::slice::from_raw_parts_mut(
                         items[2], len2,
                     ));
-                    add_fromto(spin, if is_sal { repsal } else { rep }, items[1], items[2]);
+                    let target = if is_sal {
+                        &mut spin.repsal
+                    } else {
+                        &mut spin.rep
+                    };
+                    add_fromto(target, items[1], items[2]);
                 }
             } else if rule(c"MAP", 2) {
                 if !found_map {
@@ -1570,99 +1411,79 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     }
                 } else if do_mapline {
                     // A character may appear in only one MAP item.
-                    let existing = if (*map).len > 0 {
-                        CStr::from_ptr((*map).data.cast()).to_bytes()
-                    } else {
-                        &[]
-                    };
                     let line_bytes = CStr::from_ptr(items[1].cast()).to_bytes();
-                    if map_line_has_duplicate_char(existing, line_bytes) {
+                    if map_line_has_duplicate_char(&spin.map, line_bytes) {
                         message(M_MAP_DUPLICATE, fname, lnum, ptr::null());
                     }
-                    garray::ga_concat(map, items[1]);
-                    garray::ga_append(map, b'/');
+                    spin.map.extend_from_slice(line_bytes);
+                    spin.map.push(b'/');
                 }
             } else if rule(c"SAL", 3) {
                 if do_sal {
                     if eq(items[1], c"followup") {
-                        *at::<i32>(spin, OFF_SI_FOLLOWUP) =
-                            i32::from(is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes()));
+                        spin.followup = is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
                     } else if eq(items[1], c"collapse_result") {
-                        *at::<i32>(spin, OFF_SI_COLLAPSE) =
-                            i32::from(is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes()));
+                        spin.collapse = is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
                     } else if eq(items[1], c"remove_accents") {
-                        *at::<i32>(spin, OFF_SI_REM_ACCENTS) =
-                            i32::from(is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes()));
+                        spin.rem_accents =
+                            is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
                     } else {
                         let to = if eq(items[2], c"_") {
                             c"".as_ptr().cast()
                         } else {
                             items[2].cast_const()
                         };
-                        add_fromto(spin, sal, items[1], to);
+                        add_fromto(&mut spin.sal, items[1], to);
                     }
                 }
-            } else if rule(c"SOFOFROM", 2) && sofofrom.is_null() {
-                sofofrom = save(spin, items[1]);
-            } else if rule(c"SOFOTO", 2) && sofoto.is_null() {
-                sofoto = save(spin, items[1]);
+            } else if rule(c"SOFOFROM", 2) && sofofrom.is_none() {
+                sofofrom = Some(CStr::from_ptr(items[1].cast()).to_bytes().to_vec());
+            } else if rule(c"SOFOTO", 2) && sofoto.is_none() {
+                sofoto = Some(CStr::from_ptr(items[1].cast()).to_bytes().to_vec());
             } else if eq(items[0], c"COMMON") {
-                let common: *mut HashTable = at(spin, OFF_SI_COMMONWORDS);
-                for item in &items[1..itemcnt] {
-                    if empty(hash_find(common, *item, &raw const hash_removed)) {
-                        let size = strlen(*item) + 1;
-                        let p: *mut u8 = allocation::reovim_xmalloc(size).cast();
-                        ptr::copy_nonoverlapping(*item, p, size);
-                        hashtab::reovim_hash_add(common, p);
-                    }
+                for &item in &items[1..itemcnt] {
+                    spin.commonwords
+                        .insert(CStr::from_ptr(item.cast()).to_bytes().to_vec());
                 }
             } else {
                 message(M_UNRECOGNIZED, fname, lnum, items[0]);
             }
         }
 
-        if fol || low || upp {
-            let clear: *mut i32 = at(spin, OFF_SI_CLEAR_CHARTAB);
-            if *clear != 0 {
-                characters::reovim_spell_table_init();
-                *clear = 0;
-            }
+        if (fol || low || upp) && spin.clear_chartab {
+            characters::reovim_spell_table_init();
+            spin.clear_chartab = false;
         }
 
         // Use the compound specifications of the .aff file for the spell info.
         if compmax != 0 {
-            let slot: *mut i32 = at(spin, OFF_SI_COMPMAX);
-            check_number(*slot, compmax, c"COMPOUNDWORDMAX");
-            *slot = compmax;
+            check_number(spin.compmax, compmax, c"COMPOUNDWORDMAX");
+            spin.compmax = compmax;
         }
         if compminlen != 0 {
-            let slot: *mut i32 = at(spin, OFF_SI_COMPMINLEN);
-            check_number(*slot, compminlen, c"COMPOUNDMIN");
-            *slot = compminlen;
+            check_number(spin.compminlen, compminlen, c"COMPOUNDMIN");
+            spin.compminlen = compminlen;
         }
         if compsylmax != 0 {
-            if syllable.is_null() {
+            if syllable.is_none() {
                 message(M_SYLMAX_WITHOUT_SYLLABLE, ptr::null(), 0, ptr::null());
             }
-            let slot: *mut i32 = at(spin, OFF_SI_COMPSYLMAX);
-            check_number(*slot, compsylmax, c"COMPOUNDSYLMAX");
-            *slot = compsylmax;
+            check_number(spin.compsylmax, compsylmax, c"COMPOUNDSYLMAX");
+            spin.compsylmax = compsylmax;
         }
         if compoptions != 0 {
-            let slot: *mut i32 = at(spin, OFF_SI_COMPOPTIONS);
-            check_number(*slot, compoptions, c"COMPOUND options");
-            *slot |= compoptions;
+            check_number(spin.compoptions, compoptions, c"COMPOUND options");
+            spin.compoptions |= compoptions;
         }
-        if !flags.is_null() {
-            compflags(spin, aff, flags);
+        if let Some(flags_bytes) = flags.as_deref() {
+            compflags(spin, &mut aff, flags_bytes);
         }
 
         // Check that we didn't use too many renumbered flags.
-        let newcompid = *at::<i32>(spin, OFF_SI_NEWCOMPID);
-        if newcompid < *newprefid {
-            let kind = if newcompid == 127 || newcompid == 255 {
+        if spin.newcompid < spin.newprefid {
+            let kind = if spin.newcompid == 127 || spin.newcompid == 255 {
                 M_TOO_MANY_PREFIXES
-            } else if *newprefid == 0 || *newprefid == 127 {
+            } else if spin.newprefid == 0 || spin.newprefid == 127 {
                 M_TOO_MANY_COMPOUND
             } else {
                 M_TOO_MANY_BOTH
@@ -1670,35 +1491,33 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             message(kind, ptr::null(), 0, ptr::null());
         }
 
-        if !syllable.is_null() {
-            let slot: *mut *mut u8 = at(spin, OFF_SI_SYLLABLE);
-            check_string(*slot, syllable, c"SYLLABLE");
-            *slot = syllable;
+        if let Some(syl) = syllable {
+            check_string(spin.syllable.as_deref(), &syl, c"SYLLABLE");
+            spin.syllable = Some(syl);
         }
-        if !sofofrom.is_null() || !sofoto.is_null() {
-            if sofofrom.is_null() || sofoto.is_null() {
-                let which = if sofofrom.is_null() { c"FROM" } else { c"TO" };
-                message(M_MISSING_SOFO, fname, 0, which.as_ptr().cast());
-            } else if (*sal).len > 0 {
-                message(M_SAL_AND_SOFO, fname, 0, ptr::null());
-            } else {
-                let from: *mut *mut u8 = at(spin, OFF_SI_SOFOFR);
-                let to: *mut *mut u8 = at(spin, OFF_SI_SOFOTO);
-                check_string(*from, sofofrom, c"SOFOFROM");
-                check_string(*to, sofoto, c"SOFOTO");
-                *from = sofofrom;
-                *to = sofoto;
+        match (sofofrom, sofoto) {
+            (None, None) => {}
+            (None, Some(_)) => message(M_MISSING_SOFO, fname, 0, c"FROM".as_ptr().cast()),
+            (Some(_), None) => message(M_MISSING_SOFO, fname, 0, c"TO".as_ptr().cast()),
+            (Some(sf), Some(st)) => {
+                if !spin.sal.is_empty() {
+                    message(M_SAL_AND_SOFO, fname, 0, ptr::null());
+                } else {
+                    check_string(spin.sofofr.as_deref(), &sf, c"SOFOFROM");
+                    check_string(spin.sofoto.as_deref(), &st, c"SOFOTO");
+                    spin.sofofr = Some(sf);
+                    spin.sofoto = Some(st);
+                }
             }
         }
-        if !midword.is_null() {
-            let slot: *mut *mut u8 = at(spin, OFF_SI_MIDWORD);
-            check_string(*slot, midword, c"MIDWORD");
-            *slot = midword;
+        if let Some(mw) = midword {
+            check_string(spin.midword.as_deref(), &mw, c"MIDWORD");
+            spin.midword = Some(mw);
         }
 
         allocation::reovim_xfree(pc.cast());
         fclose(fd);
-        aff
+        Some(aff)
     }
 }
 
@@ -1942,11 +1761,6 @@ mod spell_affix_safe_tests {
             (super::ZERO_FLAG as u32, 1)
         );
         assert_eq!(super::parse_affix_flag_item(super::AFT_NUM, b"x"), (0, 1));
-
-        let mut joined = [0u8; 32];
-        let n = super::join_cstr_parts(&mut joined, &[b"prev", b"/", b"next"]);
-        assert_eq!(n, 9);
-        assert_eq!(&joined[..10], b"prev/next\0");
 
         let (mut p, mut c) = (50, 50);
         super::renumber_ids(&mut p, &mut c);

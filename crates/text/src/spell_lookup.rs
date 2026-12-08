@@ -79,16 +79,15 @@ pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 pub fn find_sorted_child(children: &[u8], code: u8) -> Option<usize> {
     children.binary_search(&code).ok()
 }
-// Preserve the Native ascending-byte tree search, including an empty child range.
+
 #[inline]
-unsafe fn child(bytes: *const u8, first: i32, len: i32, code: u8) -> Option<i32> {
+fn trie_child(bytes: &[u8], first: i32, len: i32, code: u8) -> Option<i32> {
     if len <= 0 {
         return None;
     }
-    unsafe {
-        let slice = core::slice::from_raw_parts(bytes.add(first as usize), len as usize);
-        find_sorted_child(slice, code).map(|off| first + off as i32)
-    }
+    let start = first as usize;
+    let slice = bytes.get(start..start + len as usize)?;
+    find_sorted_child(slice, code).map(|off| first + off as i32)
 }
 unsafe fn corresponding(folded: *mut u8, original: *mut u8, len: i32) -> *mut u8 {
     unsafe {
@@ -134,8 +133,8 @@ unsafe fn more(m: *mut MatchInfo) -> i32 {
 unsafe fn prefix(m: *mut MatchInfo, mode: i32) {
     unsafe {
         let p = (*(*m).mi_lp).lp_slang;
-        let bytes = (*p).sl_pbyts;
-        if bytes.is_null() {
+        let bytes = (*p).sl_ptrie.byts.as_slice();
+        if bytes.is_empty() {
             return;
         }
         let mut input = (*m).mi_fword.as_mut_ptr();
@@ -144,19 +143,19 @@ unsafe fn prefix(m: *mut MatchInfo, mode: i32) {
             input = input.add((*m).mi_compoff as usize);
             remaining -= (*m).mi_compoff;
         }
-        let indices = (*p).sl_pidxs;
+        let indices = (*p).sl_ptrie.idxs.as_slice();
         let mut index = 0i32;
         let mut length = 0i32;
         loop {
             if remaining == 0 && *(*m).mi_fend != 0 {
                 remaining = more(m);
             }
-            let mut count = i32::from(*bytes.add(index as usize));
+            let mut count = i32::from(bytes[index as usize]);
             index += 1;
-            if *bytes.add(index as usize) == 0 {
+            if bytes[index as usize] == 0 {
                 (*m).mi_prefarridx = index;
                 (*m).mi_prefcnt = count;
-                while count > 0 && *bytes.add(index as usize) == 0 {
+                while count > 0 && bytes[index as usize] == 0 {
                     index += 1;
                     count -= 1;
                 }
@@ -179,10 +178,10 @@ unsafe fn prefix(m: *mut MatchInfo, mode: i32) {
             if code == 0 {
                 break;
             }
-            let Some(found) = child(bytes, index, count, code) else {
+            let Some(found) = trie_child(bytes, index, count, code) else {
                 break;
             };
-            index = *indices.add(found as usize);
+            index = indices[found as usize];
             length += 1;
             remaining -= 1;
         }
@@ -196,8 +195,8 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                 (
                     (*m).mi_word,
                     9999,
-                    (*p).sl_kbyts,
-                    (*p).sl_kidxs,
+                    (*p).sl_ktrie.byts.as_slice(),
+                    (*p).sl_ktrie.idxs.as_slice(),
                     if mode == KEEP_COMPOUND {
                         (*m).mi_compoff
                     } else {
@@ -215,12 +214,12 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                 (
                     (*m).mi_fword.as_mut_ptr(),
                     (*m).mi_fwordlen - offset,
-                    (*p).sl_fbyts,
-                    (*p).sl_fidxs,
+                    (*p).sl_ftrie.byts.as_slice(),
+                    (*p).sl_ftrie.idxs.as_slice(),
                     offset,
                 )
             };
-        if bytes.is_null() {
+        if bytes.is_empty() {
             return;
         }
         let mut index = 0i32;
@@ -231,9 +230,9 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
             if remaining <= 0 && *(*m).mi_fend != 0 {
                 remaining = more(m);
             }
-            let mut count = i32::from(*bytes.add(index as usize));
+            let mut count = i32::from(bytes[index as usize]);
             index += 1;
-            if *bytes.add(index as usize) == 0 {
+            if bytes[index as usize] == 0 {
                 if ends == 254 {
                     emsg(c"E759: Format error in spell file".as_ptr().cast());
                     return;
@@ -243,7 +242,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                 ends += 1;
                 index += 1;
                 count -= 1;
-                while count > 0 && *bytes.add(index as usize) == 0 {
+                while count > 0 && bytes[index as usize] == 0 {
                     index += 1;
                     count -= 1;
                 }
@@ -258,10 +257,10 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
             if code == 9 {
                 code = 32;
             }
-            let Some(found) = child(bytes, index, count, code) else {
+            let Some(found) = trie_child(bytes, index, count, code) else {
                 break;
             };
-            index = *indices.add(found as usize);
+            index = indices[found as usize];
             length += 1;
             remaining -= 1;
             if code == 32 {
@@ -297,12 +296,12 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                 length =
                     corresponding(input, (*m).mi_word, length).offset_from((*m).mi_word) as i32;
             }
-            let mut alternatives = i32::from(*bytes.add((index - 1) as usize));
-            while alternatives > 0 && *bytes.add(index as usize) == 0 {
+            let mut alternatives = i32::from(bytes[(index - 1) as usize]);
+            while alternatives > 0 && bytes[index as usize] == 0 {
                 let current = index;
                 index += 1;
                 alternatives -= 1;
-                let mut flags = *indices.add(current as usize) as u32;
+                let mut flags = indices[current as usize] as u32;
                 if mode == FOLD {
                     if (*m).mi_cend != (*m).mi_word.add(length as usize) {
                         (*m).mi_cend = (*m).mi_word.add(length as usize);
@@ -368,18 +367,15 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                     if !ends_word && flags & 0x2000 != 0 {
                         continue;
                     }
-                    if !characters::reovim_spell_byte_in(
-                        if (*m).mi_complen == 0 {
-                            (*p).sl_compstartflags
-                        } else {
-                            (*p).sl_compallflags
-                        },
-                        (flags >> 24) as i32,
-                    ) {
+                    let comp_flags = if (*m).mi_complen == 0 {
+                        &(*p).sl_compstartflags
+                    } else {
+                        &(*p).sl_compallflags
+                    };
+                    if !characters::byte_in_cstr_bytes(comp_flags, (flags >> 24) as i32) {
                         continue;
                     }
-                    if reovim_spell_dictionary_compound_pattern(input, length, &mut (*p).sl_comppat)
-                    {
+                    if reovim_spell_dictionary_compound_pattern(input, length, &(*p).sl_comppat) {
                         continue;
                     }
                     if mode == COMPOUND {
@@ -429,7 +425,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                         ) {
                             continue;
                         }
-                    } else if !(*p).sl_comprules.is_null()
+                    } else if (*p).sl_comprules.is_some()
                         && !reovim_spell_dictionary_compound_rule(p, (*m).mi_compflags.as_ptr())
                     {
                         continue;
@@ -463,7 +459,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                                 .cast::<Language>()
                                 .add(language_index as usize);
                             let lang = (*(*m).mi_lp).lp_slang;
-                            if (*lang).sl_fidxs.is_null() || !(*lang).sl_nobreak {
+                            if (*lang).sl_ftrie.is_empty() || !(*lang).sl_nobreak {
                                 language_index += 1;
                                 continue;
                             }
@@ -613,7 +609,7 @@ unsafe fn check(
             (*m).mi_lp = (*languages(w)).data.cast::<Language>().add(i as usize);
             let p = (*(*m).mi_lp).lp_slang;
             i += 1;
-            if (*p).sl_fidxs.is_null() {
+            if (*p).sl_ftrie.is_empty() {
                 continue;
             }
             find(m, FOLD);
@@ -659,7 +655,7 @@ unsafe fn check(
             {
                 let saved = (*m).mi_result;
                 (*m).mi_lp = (*languages(w)).data.cast();
-                if !(*(*(*m).mi_lp).lp_slang).sl_fidxs.is_null() {
+                if !(*(*(*m).mi_lp).lp_slang).sl_ftrie.is_empty() {
                     let mut p = (*m).mi_word;
                     let mut folded = (*m).mi_fword.as_mut_ptr();
                     loop {

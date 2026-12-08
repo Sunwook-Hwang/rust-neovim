@@ -17,16 +17,9 @@ use crate::{
         reovim_upcall_l6u_syn_present as syntax_present,
     },
 };
-use core::{
-    ffi::c_void,
-    mem, ptr,
-    sync::atomic::{AtomicBool, Ordering},
-};
-use reovim_base::{
-    allocation::{self, xmalloc},
-    garray::GArray,
-    text,
-};
+use core::{ffi::c_void, mem, ptr};
+use reovim_base::SyncCell;
+use reovim_base::{garray::GArray, text};
 
 const HLF_SPB: i32 = 37;
 const HLF_SPR: i32 = 39;
@@ -39,7 +32,7 @@ const OFF_B_ML_LINE_COUNT: usize = 8;
 const OFF_B_P_SPO_FLAGS: usize = 1120;
 
 #[allow(non_upper_case_globals)]
-static spell_expand_need_cap: AtomicBool = AtomicBool::new(false);
+static spell_expand_need_cap: SyncCell<bool> = SyncCell::new(false);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -84,7 +77,7 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
         } else {
             ptr::null_mut()
         };
-        let mut copy = ptr::null_mut();
+        let mut copy_buf: Vec<u8> = Vec::new();
         let mut end = 0;
         if col == 0 || text::reovim_text_white_columns(input) >= col as isize {
             if n == 1 {
@@ -94,13 +87,13 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
                 if *text::reovim_text_skipwhite(input) == 0 {
                     result = true;
                 } else {
-                    let input_len = text::length(input);
-                    copy = xmalloc(input_len + 2).cast::<u8>();
-                    ptr::copy_nonoverlapping(input, copy, input_len);
-                    *copy.add(input_len) = b' ';
-                    *copy.add(input_len + 1) = 0;
-                    input = copy;
-                    end = (input_len + 1) as i32;
+                    let prev_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+                    copy_buf.reserve(prev_bytes.len() + 2);
+                    copy_buf.extend_from_slice(prev_bytes);
+                    copy_buf.push(b' ');
+                    copy_buf.push(0);
+                    input = copy_buf.as_mut_ptr();
+                    end = (prev_bytes.len() + 1) as i32;
                 }
             }
         } else {
@@ -128,7 +121,6 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
             }
             *cap_slot = prog;
         }
-        allocation::reovim_xfree(copy.cast());
         result
     }
 }
@@ -147,8 +139,7 @@ unsafe fn move_to(
         let mut found_len = 0;
         let mut attr = HLF_COUNT;
         let has_syntax = syntax_present(w);
-        let mut data: *mut u8 = ptr::null_mut();
-        let mut capacity = 0;
+        let mut data_buf: Vec<u8> = Vec::new();
         let mut skip = 0;
         let mut capcol: i32 = -1;
         let mut found_one = false;
@@ -163,11 +154,10 @@ unsafe fn move_to(
                 }
                 let mut input = line(w, n);
                 let mut length = ml_get_length(buffer(w), n) as usize;
-                if capacity < length + 256 {
-                    allocation::reovim_xfree(data.cast());
-                    capacity = length + 256;
-                    data = allocation::reovim_xmalloc(capacity).cast();
+                if data_buf.len() < length + 256 {
+                    data_buf.resize(length + 256, 0);
                 }
+                let data = data_buf.as_mut_ptr();
                 if n == 1 {
                     capcol = 0;
                 }
@@ -315,7 +305,6 @@ unsafe fn move_to(
             0
         };
         decor_state_pop(saved);
-        allocation::reovim_xfree(data.cast());
         result
     }
 }
@@ -350,7 +339,7 @@ unsafe fn expand_cap(col: i32) {
     unsafe {
         let w =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
-        spell_expand_need_cap.store(needs_cap(w, (*cursor(w)).line, col), Ordering::Relaxed);
+        *spell_expand_need_cap.get() = needs_cap(w, (*cursor(w)).line, col);
     }
 }
 unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
@@ -361,7 +350,7 @@ unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
             &mut array,
             pattern,
             100,
-            spell_expand_need_cap.load(Ordering::Relaxed),
+            *spell_expand_need_cap.get(),
             true,
         );
         *matches = array.data.cast();
