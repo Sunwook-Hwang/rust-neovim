@@ -38,8 +38,6 @@ pub(super) use crate::ffi::libc_ext::fileno;
 pub(super) use crate::ffi::libc_ext::fseeko;
 pub(super) use crate::filesystem::reovim_os_fileinfo_fd as os_fileinfo_fd;
 
-const BUF_B_P_PATH: usize = 10840;
-const BUF_B_FFNAME: usize = 160;
 const XP_CONTEXT: usize = 8;
 const XP_NUMFILES: usize = 80;
 const XP_FILES: usize = 104;
@@ -143,12 +141,11 @@ pub(super) unsafe extern "C" fn fs_global_directory() -> *const u8 {
 }
 
 pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
+    let bp = crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
+        b.read(reovim_base::typed_refs::buf::PATH).cast_const()
+    });
+    // SAFETY: `bp` is null or a valid NUL-terminated `b_p_path`; `K_OPT_PATH` is a valid string option.
     unsafe {
-        let curbuf = *crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let bp = *(curbuf.add(BUF_B_P_PATH).cast::<*const u8>());
         if !bp.is_null() && *bp != 0 {
             bp
         } else {
@@ -157,14 +154,10 @@ pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn fs_buffer_name() -> *const u8 {
-    unsafe {
-        let curbuf = *crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        *(curbuf.add(BUF_B_FFNAME).cast::<*const u8>())
-    }
+pub(super) extern "C" fn fs_buffer_name() -> *const u8 {
+    crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
+        b.read(reovim_base::typed_refs::buf::FULL_NAME).cast_const()
+    })
 }
 
 pub(super) unsafe extern "C" fn fs_lua_script() -> bool {

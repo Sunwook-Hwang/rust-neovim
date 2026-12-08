@@ -1597,6 +1597,8 @@ pub mod buf {
     pub const SMARTINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10640);
     /// `offsetof(buf_T, b_p_sts)` (`OptInt` / `i64`)
     pub const SOFT_TABSTOP: FieldOffset<BufferTag, i64> = FieldOffset::new(10648);
+    /// `offsetof(buf_T, b_p_sua)` (`char *`)
+    pub const SUFFIXESADD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10664);
     /// `offsetof(buf_T, b_p_path)` (`char *`)
     pub const PATH: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10840);
     /// `offsetof(buf_T, b_p_tags)` (`char *`)
@@ -2975,6 +2977,7 @@ mod tests {
         assert_aligned(buf::PRESERVEINDENT);
         assert_aligned(buf::SMARTINDENT);
         assert_aligned(buf::SOFT_TABSTOP);
+        assert_aligned(buf::SUFFIXESADD);
         assert_aligned(buf::PATH);
         assert_aligned(buf::TAGS);
         assert_aligned(buf::IND_MAXPAREN);

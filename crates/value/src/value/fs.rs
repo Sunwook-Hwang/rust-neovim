@@ -334,7 +334,14 @@ fn select_haslocaldir_scope(scope: i32, has_win_dir: bool, has_tab_dir: bool) ->
 }
 
 // Scope parsing retains Native argument narrowing, lookup order and diagnostics.
-unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, *mut c_void)> {
+unsafe fn directory_scope(
+    h: Fs,
+    args: *mut Value,
+) -> Option<(
+    i32,
+    Option<reovim_base::typed_refs::LiveTabpage<'static>>,
+    Option<reovim_base::typed_refs::LiveWindow<'static>>,
+)> {
     // SAFETY: Caller passes valid `Value` args array on the editor main thread.
     unsafe {
         let mut parsed_args = [None; 2];
@@ -367,8 +374,10 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
         let mut tab = h.current_tab();
         let mut window = h.current_window();
         if req.tab_nr > 0 {
-            tab = crate::value::window::reovim_find_tabpage(req.tab_nr);
-            if tab.is_null() {
+            tab = reovim_base::typed_refs::LiveTabpage::from_raw(
+                crate::value::window::reovim_find_tabpage(req.tab_nr),
+            );
+            if tab.is_none() {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E5000: Cannot find tab number.".as_ptr().cast(),
                 );
@@ -376,8 +385,11 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
             }
         }
         if req.win_nr > 0 {
-            window = crate::value::window::reovim_find_win_by_nr(args, tab);
-            if window.is_null() {
+            let tab_ptr = tab.map_or(ptr::null_mut(), |t| t.as_ptr());
+            window = reovim_base::typed_refs::LiveWindow::from_raw(
+                crate::value::window::reovim_find_win_by_nr(args, tab_ptr),
+            );
+            if window.is_none() {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E5002: Cannot find window number.".as_ptr().cast(),
                 );
@@ -1321,14 +1333,6 @@ filesystem!(reovim_fs_glob2regpat,(h,args:*mut Value,result:*mut Value)->(),{
     };
 });
 
-unsafe fn duplicate_length(_h: Fs, text: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        let copy = crate::allocation::xmalloc(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, copy, length);
-        *copy.add(length) = 0;
-        copy
-    }
-}
 unsafe fn previous_character(_h: Fs, base: *const u8, text: *mut u8) -> *mut u8 {
     unsafe { text.sub(crate::value::mbyte::reovim_utf_head_off(base, text.sub(1)) as usize + 1) }
 }
@@ -1510,9 +1514,12 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
         }
         let mod_tail = core::ffi::CStr::from_ptr(source.add(*used).cast()).to_bytes();
         if let Some(sub) = parse_fnamemodify_sub(mod_tail) {
-            let pattern = duplicate_length(h, sub.pattern.as_ptr(), sub.pattern.len());
-            let replacement = duplicate_length(h, sub.replacement.as_ptr(), sub.replacement.len());
-            let input = duplicate_length(h, *filename, *length);
+            let pattern = crate::allocation::xmemdupz(sub.pattern.as_ptr().cast(), sub.pattern.len())
+                .cast::<u8>();
+            let replacement =
+                crate::allocation::xmemdupz(sub.replacement.as_ptr().cast(), sub.replacement.len())
+                    .cast::<u8>();
+            let input = crate::allocation::xmemdupz((*filename).cast(), *length).cast::<u8>();
             *used += sub.consumed;
             let mut output_length = 0;
             let output = crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_string_sub(
@@ -1582,7 +1589,7 @@ filesystem!(reovim_fs_fnamemodify,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.string = if filename.is_null() {
         ptr::null_mut()
     } else {
-        duplicate_length(h, filename, length)
+        crate::allocation::xmemdupz(filename.cast(), length).cast()
     };
     crate::allocation::xfree(allocation.cast());
 });
@@ -1759,24 +1766,16 @@ filesystem!(reovim_fs_browsedir,(h,args:*mut Value,result:*mut Value)->(),{
 
 impl Fs {
     #[inline]
-    unsafe fn window_directory(&self) -> *const u8 {
-        // SAFETY: `curwin` is a valid window pointer and `WIN_LOCALDIR` is the offset of `w_localdir`.
-        unsafe {
-            *(*crate::value::window::host::current_win())
-                .cast::<u8>()
-                .add(crate::value::window::WIN_LOCALDIR)
-                .cast::<*const u8>()
-        }
+    fn window_directory(&self) -> *const u8 {
+        crate::value::window::host::curwin_live().map_or(ptr::null(), |w| {
+            w.read(reovim_base::typed_refs::win::LOCALDIR).cast_const()
+        })
     }
     #[inline]
-    unsafe fn tab_directory(&self) -> *const u8 {
-        // SAFETY: `curtab` is a valid tabpage pointer and `TAB_LOCALDIR` is the offset of `tp_localdir`.
-        unsafe {
-            *(*crate::value::window::host::current_tab())
-                .cast::<u8>()
-                .add(crate::value::window::TAB_LOCALDIR)
-                .cast::<*const u8>()
-        }
+    fn tab_directory(&self) -> *const u8 {
+        crate::value::window::host::curtab_live().map_or(ptr::null(), |t| {
+            t.read(reovim_base::typed_refs::tab::LOCALDIR).cast_const()
+        })
     }
     #[inline]
     unsafe fn stat(&self, path: *const u8, out: *mut FileData) -> bool {
@@ -1796,43 +1795,31 @@ impl Fs {
         }
     }
     #[inline]
-    unsafe fn current_tab(&self) -> *mut c_void {
-        // SAFETY: `curtab` global pointer is initialized while editor builtins run.
-        unsafe { *crate::value::window::host::current_tab() }
+    fn current_tab(&self) -> Option<reovim_base::typed_refs::LiveTabpage<'static>> {
+        crate::value::window::host::curtab_live()
     }
     #[inline]
-    unsafe fn current_window(&self) -> *mut c_void {
-        // SAFETY: `curwin` global pointer is initialized while editor builtins run.
-        unsafe { *crate::value::window::host::current_win() }
+    fn current_window(&self) -> Option<reovim_base::typed_refs::LiveWindow<'static>> {
+        crate::value::window::host::curwin_live()
     }
     #[inline]
-    unsafe fn window_local(&self, window: *mut c_void) -> *const u8 {
-        // SAFETY: `window` is a valid window pointer and `WIN_LOCALDIR` is the offset of `w_localdir`.
-        unsafe {
-            *window
-                .cast::<u8>()
-                .add(crate::value::window::WIN_LOCALDIR)
-                .cast::<*const u8>()
-        }
+    fn window_local(&self, window: Option<reovim_base::typed_refs::LiveWindow<'_>>) -> *const u8 {
+        window.map_or(ptr::null(), |w| {
+            w.read(reovim_base::typed_refs::win::LOCALDIR).cast_const()
+        })
     }
     #[inline]
-    unsafe fn tab_local(&self, tab: *mut c_void) -> *const u8 {
-        // SAFETY: `tab` is a valid tabpage pointer and `TAB_LOCALDIR` is the offset of `tp_localdir`.
-        unsafe {
-            *tab.cast::<u8>()
-                .add(crate::value::window::TAB_LOCALDIR)
-                .cast::<*const u8>()
-        }
+    fn tab_local(&self, tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>) -> *const u8 {
+        tab.map_or(ptr::null(), |t| {
+            t.read(reovim_base::typed_refs::tab::LOCALDIR).cast_const()
+        })
     }
     #[inline]
-    unsafe fn suffixes(&self) -> *const u8 {
-        // SAFETY: `curbuf` is a valid buffer pointer and `CLEANUP_B_P_SUA` is the offset of `b_p_sua`.
-        unsafe {
-            *(*crate::value::window::host::current_buf())
-                .cast::<u8>()
-                .add(crate::value::window::CLEANUP_B_P_SUA)
-                .cast::<*const u8>()
-        }
+    fn suffixes(&self) -> *const u8 {
+        crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
+            b.read(reovim_base::typed_refs::buf::SUFFIXESADD)
+                .cast_const()
+        })
     }
     #[inline]
     unsafe fn fsync_option(&self) -> bool {
