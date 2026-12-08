@@ -109,7 +109,8 @@ unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
         cb(p);
     }
 }
-pub(crate) unsafe fn handle_win_pty_connect_complete(req: Handle, status: i32) {
+pub(crate) fn handle_win_pty_connect_complete(req: Handle, status: i32) {
+    // SAFETY: `req` is a live `uv_connect_t*` callback handle on the editor thread.
     unsafe {
         debug_assert_eq!(status, 0);
         write(
@@ -119,7 +120,8 @@ pub(crate) unsafe fn handle_win_pty_connect_complete(req: Handle, status: i32) {
         );
     }
 }
-unsafe fn run_once(p: Handle) {
+fn run_once(p: Handle) {
+    // SAFETY: `p` is a live `PtyProcess*` with an initialized libuv loop pointer.
     unsafe {
         let loop_ = read::<Handle>(p, proc_host::LOOP);
         legacy::run_loop(legacy::raw_loop(loop_), reovim_win_pty.uv_once);
@@ -191,7 +193,8 @@ impl Default for Startup {
         }
     }
 }
-unsafe fn connect(p: Handle, s: &mut Startup) {
+fn connect(p: Handle, s: &mut Startup) {
+    // SAFETY: `p` is a live `PtyProcess*` and `s.names` holds valid named-pipe C strings.
     unsafe {
         let l = &reovim_win_pty;
         for (i, offset) in [proc_host::INPUT, proc_host::OUT].into_iter().enumerate() {
@@ -209,7 +212,8 @@ unsafe fn connect(p: Handle, s: &mut Startup) {
         }
     }
 }
-unsafe fn drain_connects(p: Handle, s: &Startup) {
+fn drain_connects(p: Handle, s: &Startup) {
+    // SAFETY: `p` is a live `PtyProcess*` and `s.connects` holds valid `uv_connect_t*` entries.
     unsafe {
         while s
             .connects
@@ -220,7 +224,8 @@ unsafe fn drain_connects(p: Handle, s: &Startup) {
         }
     }
 }
-unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)> {
+fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)> {
+    // SAFETY: `p` is a live `PtyProcess*` on the editor main thread.
     unsafe {
         let l = &reovim_win_pty;
         let argv: *mut *mut u8 = read(p, proc_host::ARGV);

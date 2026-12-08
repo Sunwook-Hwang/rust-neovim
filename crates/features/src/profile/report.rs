@@ -201,7 +201,7 @@ pub(crate) fn truncate_utf8_io_line(buf: &mut [u8]) {
 }
 
 #[inline]
-unsafe fn write_c_stream(file: *mut c_void, bytes: &[u8]) {
+fn write_c_stream(file: *mut c_void, bytes: &[u8]) {
     if !bytes.is_empty() {
         // SAFETY: `file` is a valid open `FILE*` and `bytes` is readable for `bytes.len()`.
         unsafe {

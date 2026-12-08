@@ -115,39 +115,23 @@ pub unsafe extern "C" fn reovim_ex_range(p: *const u8, ctx: *mut i32, nothing: i
 }
 
 /// Returns a typed pointer to field `i` of `p` using an ABI offset table.
-///
-/// # Safety
-/// Caller guarantees `p` is a live host object matching `offsets[i]`.
+/// Returns a typed pointer to field `i` of `p` using an ABI offset table.
 #[inline]
-pub(super) unsafe fn slot_at<T>(
-    p: *mut core::ffi::c_void,
-    offsets: *const usize,
-    i: usize,
-) -> *mut T {
+pub(super) fn slot_at<T>(p: *mut core::ffi::c_void, offsets: *const usize, i: usize) -> *mut T {
     // SAFETY: Caller guarantees `p` is a live host object matching `offsets[i]`.
     unsafe { p.cast::<u8>().add(*offsets.add(i)).cast() }
 }
 
 /// Reads a `Copy` field `i` of `p` using an ABI offset table.
-///
-/// # Safety
-/// Caller guarantees `p` is a live host object matching `offsets[i]`.
 #[inline]
-pub(super) unsafe fn read_at<T: Copy>(
-    p: *mut core::ffi::c_void,
-    offsets: *const usize,
-    i: usize,
-) -> T {
+pub(super) fn read_at<T: Copy>(p: *mut core::ffi::c_void, offsets: *const usize, i: usize) -> T {
     // SAFETY: Caller guarantees `p` is a live host object matching `offsets[i]`.
     unsafe { *slot_at::<T>(p, offsets, i) }
 }
 
 /// Returns a typed pointer at byte `offset` within `p`.
-///
-/// # Safety
-/// Caller guarantees `p` is a live host object with a valid `T` at byte `offset`.
 #[inline]
-pub(super) unsafe fn slot_offset<T>(p: *mut core::ffi::c_void, offset: usize) -> *mut T {
+pub(super) fn slot_offset<T>(p: *mut core::ffi::c_void, offset: usize) -> *mut T {
     // SAFETY: Caller guarantees `p` is a live host object with a valid `T` at byte `offset`.
     unsafe { p.cast::<u8>().add(offset).cast() }
 }

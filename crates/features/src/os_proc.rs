@@ -294,19 +294,22 @@ mod win {
         fn CloseHandle(h: Handle) -> i32;
     }
     const PROCESS_ALL_ACCESS: u32 = 0x001F_0FFF;
-    pub(super) unsafe fn open(pid: u32) -> Handle {
+    pub(super) fn open(pid: u32) -> Handle {
+        // SAFETY: `OpenProcess` is a standard Win32 syscall taking a PID integer.
         unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) }
     }
     struct Snapshot(Handle);
     impl Drop for Snapshot {
         fn drop(&mut self) {
+            // SAFETY: `self.0` is an open Toolhelp32 snapshot handle owned by `Self`.
             unsafe {
                 CloseHandle(self.0);
             }
         }
     }
     impl Snapshot {
-        unsafe fn new() -> Option<Self> {
+        fn new() -> Option<Self> {
+            // SAFETY: `CreateToolhelp32Snapshot` takes constant flags and returns INVALID_HANDLE_VALUE on error.
             let h = unsafe { CreateToolhelp32Snapshot(2, 0) };
             if h.addr() == usize::MAX {
                 None
@@ -314,7 +317,8 @@ mod win {
                 Some(Self(h))
             }
         }
-        unsafe fn visit(&self, mut f: impl FnMut(&Process) -> bool) -> bool {
+        fn visit(&self, mut f: impl FnMut(&Process) -> bool) -> bool {
+            // SAFETY: `self.0` is a valid Toolhelp32 snapshot handle and `entry` is initialized.
             unsafe {
                 let mut entry = Process::default();
                 if Process32First(self.0, &mut entry) == 0 {
@@ -329,7 +333,8 @@ mod win {
             }
         }
     }
-    pub(super) unsafe fn kill_tree(pid: u32, sig: i32) -> bool {
+    pub(super) fn kill_tree(pid: u32, sig: i32) -> bool {
+        // SAFETY: `open(pid)` returns null or a valid process handle closed before returning.
         unsafe {
             let h = open(pid);
             if h.is_null() {
@@ -342,18 +347,15 @@ mod win {
     }
     pub(super) fn children(pid: i32) -> Result<Vec<i32>, i32> {
         let mut list = Vec::new();
-        // SAFETY: `Snapshot` wraps a valid Toolhelp32 snapshot handle.
-        let ok = unsafe {
-            let Some(snapshot) = Snapshot::new() else {
-                return Err(2);
-            };
-            snapshot.visit(|entry| {
-                if entry.ppid == pid as u32 {
-                    list.push(entry.pid as i32);
-                }
-                true
-            })
+        let Some(snapshot) = Snapshot::new() else {
+            return Err(2);
         };
+        let ok = snapshot.visit(|entry| {
+            if entry.ppid == pid as u32 {
+                list.push(entry.pid as i32);
+            }
+            true
+        });
         if ok { Ok(list) } else { Err(2) }
     }
     pub(super) unsafe extern "C" fn reovim_os_proc_tree_kill_rec(proc: Handle, sig: i32) -> bool {

@@ -422,17 +422,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, forc
         result
     }
 }
-/// # Safety
-/// The current buffer remains live during name lookup and diagnostic callback.
 pub fn reovim_cmd_check_filename() -> i32 {
-    // SAFETY: Main-thread `curbuf` is initialized.
-    unsafe {
-        if super::read_at::<*mut u8>(current(), offsets(), 1).is_null() {
-            buffer_message(1, ptr::null());
-            0
-        } else {
-            1
-        }
+    if super::read_at::<*mut u8>(current(), offsets(), 1).is_null() {
+        buffer_message(1, ptr::null());
+        0
+    } else {
+        1
     }
 }
 /// # Safety
@@ -454,8 +449,7 @@ pub(crate) fn reovim_ex_checktime(e: *mut Exarg) {
     }
 }
 fn argument_count() -> i32 {
-    // SAFETY: Main-thread `curwin` and its arglist are initialized.
-    unsafe { super::read_at(super::read_at(window(), offsets(), 16), offsets(), 17) }
+    super::read_at(super::read_at(window(), offsets(), 16), offsets(), 17)
 }
 fn tab_first(t: LiveTabpage<'_>) -> *mut c_void {
     // SAFETY: Main-thread `curtab`/`firstwin` globals are initialized; `LiveTabpage` guarantees `t` is live.

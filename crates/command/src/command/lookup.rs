@@ -119,8 +119,7 @@ pub(crate) fn match_modifier_name(input: &[u8], mod_name: &[u8], minimum: i32) -
 }
 
 fn command(e: *mut c_void) -> *mut u8 {
-    // SAFETY: `e` is a valid `Exarg*` on the editor main thread.
-    unsafe { super::read_at(e, super::arguments::offsets(), 12) }
+    super::read_at(e, super::arguments::offsets(), 12)
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.

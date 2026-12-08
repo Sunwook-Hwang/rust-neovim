@@ -49,7 +49,8 @@ macro_rules! error {
         crate::logging::log_fmt(4, ptr::null(), $func, line!(), true, format_args!($($arg)+))
     };
 }
-unsafe fn flags(term: *mut c_void, index: usize) -> u64 {
+fn flags(term: *mut c_void, index: usize) -> u64 {
+    // SAFETY: `term` is a valid `termios` pointer and `index` is within `flag_offsets`.
     unsafe {
         let h = &reovim_unix_pty_spawn;
         let off = h.flag_offsets[index];
@@ -61,7 +62,8 @@ unsafe fn flags(term: *mut c_void, index: usize) -> u64 {
         }
     }
 }
-unsafe fn set_flags(term: *mut c_void, index: usize, flags: u64) {
+fn set_flags(term: *mut c_void, index: usize, flags: u64) {
+    // SAFETY: `term` is a valid `termios` pointer and `index` is within `flag_offsets`.
     unsafe {
         let h = &reovim_unix_pty_spawn;
         let off = h.flag_offsets[index];
@@ -176,7 +178,8 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
         err
     }
 }
-unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
+fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
+    // SAFETY: `p` is a live `PtyProcess*` and `fd` is an open PTY master descriptor.
     unsafe {
         let h = &reovim_unix_pty_spawn;
         let flags = fcntl(fd, h.getfl);
@@ -365,12 +368,8 @@ mod macos_fast_spawn {
     }
 
     /// Builds `[helper, program, argv[0], argv[1], ..., NULL]` for `rvim-pty-helper`.
-    ///
-    /// # Safety
-    /// `argv` must be a non-null, NULL-terminated array of valid C strings with non-null `argv[0]`,
-    /// and `program` must be a non-null valid C string. Returned pointers borrow from `helper`,
-    /// `program`, and `argv`.
-    unsafe fn build_helper_argv(
+    /// Builds the `rvim-pty-helper` argv pointer vector from `helper`, `program`, and `argv`.
+    fn build_helper_argv(
         helper: &CStr,
         program: *const u8,
         argv: *mut *mut u8,
@@ -399,10 +398,7 @@ mod macos_fast_spawn {
     /// semantics with zero shell startup or environment mutation).
     /// Returns `None` to fall back cleanly to `forkpty(3)` if `rvim-pty-helper` is absent or on
     /// any spawn error.
-    ///
-    /// # Safety
-    /// `p` must point to a valid `PtyProcess`; `winsize` must point to a valid `winsize` struct.
-    pub(super) unsafe fn try_posix_spawn_pty(
+    pub(super) fn try_posix_spawn_pty(
         p: *mut c_void,
         winsize: *const c_void,
     ) -> Option<(i32, i32)> {

@@ -47,7 +47,7 @@ fn empty_garray() -> crate::garray::GArray {
 }
 
 // Match only the requested prefix; stop before any read beyond the first NUL.
-unsafe fn has_prefix(text: *const u8, prefix: &[u8]) -> bool {
+fn has_prefix(text: *const u8, prefix: &[u8]) -> bool {
     // SAFETY: Native completion pointers are NUL-terminated for the active editor state.
     unsafe { bytes(text).starts_with(prefix) }
 }
@@ -517,11 +517,11 @@ safe_internal!(reovim_tilde_replace, (pattern:*const u8,count:i32,files:*mut *mu
     }
 });
 
-unsafe fn command_field<T>(line: *mut c_void, index: usize) -> *mut T {
+fn command_field<T>(line: *mut c_void, index: usize) -> *mut T {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { field(line, *crate::options::host::cmdline_offsets().add(index)) }
 }
-unsafe fn command_load<T: Copy>(line: *mut c_void, index: usize) -> T {
+fn command_load<T: Copy>(line: *mut c_void, index: usize) -> T {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { command_field::<T>(line, index).read() }
 }
@@ -792,7 +792,7 @@ safe_internal!(reovim_set_cmdline_str, (text:*const u8,position:i32) -> i32, {
     reovim_do_autocmd_cmdlinechanged(reovim_get_cmdline_type());
     0
 });
-unsafe fn completion_context_for_line(line: *mut c_void) -> (*mut c_void, i32) {
+fn completion_context_for_line(line: *mut c_void) -> (*mut c_void, i32) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let xp = command_load::<*mut c_void>(line, 10);
@@ -1073,11 +1073,7 @@ fn fuzzy_item_order(a: &FuzzyString, b: &FuzzyString, function_sort: bool) -> co
     )
 }
 
-unsafe fn export_matches_from_slice(
-    items: &[*mut u8],
-    matches: *mut *mut *mut u8,
-    count: *mut i32,
-) {
+fn export_matches_from_slice(items: &[*mut u8], matches: *mut *mut *mut u8, count: *mut i32) {
     if items.is_empty() {
         return;
     }
@@ -1090,7 +1086,7 @@ unsafe fn export_matches_from_slice(
     }
 }
 
-unsafe fn export_fuzzy_matches(
+fn export_fuzzy_matches(
     items: &mut [FuzzyString],
     matches: *mut *mut *mut u8,
     count: *mut i32,
@@ -1104,7 +1100,7 @@ unsafe fn export_fuzzy_matches(
     }
     let ptrs: Vec<*mut u8> = items.iter().map(|item| item.text).collect();
     // SAFETY: `matches` and `count` follow the `export_matches_from_slice` contract.
-    unsafe { export_matches_from_slice(&ptrs, matches, count) };
+    export_matches_from_slice(&ptrs, matches, count);
 }
 
 safe_export!(reovim_match_str, (text:*mut u8,expression:*mut crate::regex::Match,matches:*mut *mut u8,index:i32,test_only:bool,fuzzy:bool,pattern:*const u8,fuzzy_matches:*mut FuzzyString) -> bool, {
@@ -2768,7 +2764,7 @@ safe_internal!(reovim_finish_incsearch_highlighting, (escaped:bool,state:*mut c_
     if update { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen(); }
 });
 
-unsafe fn restore_search_view(state: *mut c_void) {
+fn restore_search_view(state: *mut c_void) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let offsets = crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();
@@ -3055,7 +3051,7 @@ safe_internal!(reovim_f_wildtrigger, (_arguments:*mut crate::value::Value,_resul
     }
 });
 
-unsafe fn state_field<T>(state: *mut c_void, index: usize) -> *mut T {
+fn state_field<T>(state: *mut c_void, index: usize) -> *mut T {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         field(
@@ -3064,7 +3060,7 @@ unsafe fn state_field<T>(state: *mut c_void, index: usize) -> *mut T {
         )
     }
 }
-unsafe fn state_load<T: Copy>(state: *mut c_void, index: usize) -> T {
+fn state_load<T: Copy>(state: *mut c_void, index: usize) -> T {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { state_field::<T>(state, index).read() }
 }
@@ -3194,7 +3190,7 @@ safe_internal!(reovim_cmdpreview_restore_undo, (saved:*const c_void,buffer:*mut 
     }
 });
 
-unsafe fn command_api_string(value: *mut u8) -> crate::decoration::ApiString {
+fn command_api_string(value: *mut u8) -> crate::decoration::ApiString {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         crate::decoration::ApiString {
@@ -3207,7 +3203,7 @@ unsafe fn command_api_string(value: *mut u8) -> crate::decoration::ApiString {
         }
     }
 }
-unsafe fn command_content_item(
+fn command_content_item(
     arena: *mut crate::script::api_object::UiArena,
     attribute: i32,
     text: crate::decoration::ApiString,
@@ -3504,7 +3500,7 @@ safe_internal!(reovim_command_line_handle_ctrl_bsl, (state:*mut c_void) -> i32, 
     3
 });
 
-unsafe fn command_previous_character(base: *mut u8, text: *mut u8) -> *mut u8 {
+fn command_previous_character(base: *mut u8, text: *mut u8) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         if text > base {
@@ -3579,7 +3575,7 @@ safe_internal!(reovim_command_line_end_wildmenu, (state:*mut c_void,key_is_wild:
     reovim_wildmenu_cleanup(crate::completion::ex_getln_retired::c_reovim_cmdline_current());
 });
 
-unsafe fn command_copy_bounded(text: *const u8, length: usize) -> *mut u8 {
+fn command_copy_bounded(text: *const u8, length: usize) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let mut count = 0;
@@ -3823,7 +3819,7 @@ impl PreviewVector {
         self.push_bytes(src);
     }
 }
-unsafe fn preview_copy_view(window: *mut c_void, view: *mut c_void, restore: bool) {
+fn preview_copy_view(window: *mut c_void, view: *mut c_void, restore: bool) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let layout = crate::completion::ex_getln_retired::c_reovim_search_view_fields();
@@ -4110,7 +4106,7 @@ safe_internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_voi
 });
 
 #[allow(clippy::too_many_arguments)] // Native diagnostic formatter requires these independent arguments.
-unsafe fn command_color_error(
+fn command_color_error(
     kind: i32,
     index: i32,
     start: i64,
@@ -4424,7 +4420,7 @@ safe_export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *c
     reovim_set_context_by_cmdname(command,index,xp,argument,flags,context_value,force)
 });
 
-unsafe fn wildmenu_shown_match(matches: *mut *mut u8, index: i32, tail: bool) -> *mut u8 {
+fn wildmenu_shown_match(matches: *mut *mut u8, index: i32, tail: bool) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let text = *matches.add(index as usize);
@@ -4933,7 +4929,7 @@ safe_internal!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, {
 });
 
 // Shared event dictionary construction is support code, excluded from original-function counts.
-unsafe fn command_prompt_event(
+fn command_prompt_event(
     state: *mut c_void,
     event: i32,
     name: *mut u8,

@@ -342,7 +342,7 @@ fn adjusted_current_after_pop(current: i32, new_count: i32) -> i32 {
         current - 1
     }
 }
-pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
+pub(super) fn try_shorten_fname(path: *mut u8) -> *mut u8 {
     // SAFETY: `path` is a NUL-terminated path pointer and `dir` is a 4096-byte scratch buffer.
     unsafe {
         let mut dir = [0u8; 4096];
@@ -409,7 +409,7 @@ pub unsafe extern "C" fn reovim_qf_free_list(list: *mut List) {
         (*list).changed = 0;
     }
 }
-unsafe fn free_stack_items(stack: *mut Stack) {
+fn free_stack_items(stack: *mut Stack) {
     // SAFETY: `stack` is a valid mutable `Stack` whose active lists are initialized.
     unsafe {
         for list in (*stack).lists_mut() {
@@ -446,7 +446,7 @@ pub unsafe extern "C" fn reovim_qf_title(list: *mut List, text: *const u8) {
         ptr::copy_nonoverlapping(text, p, len);
     }
 }
-unsafe fn pop(stack: *mut Stack, adjust: bool) {
+fn pop(stack: *mut Stack, adjust: bool) {
     // SAFETY: `stack` has `count >= 1` valid `List` slots in `(*stack).lists`.
     unsafe {
         let s = &mut *stack;

@@ -240,18 +240,16 @@ pub unsafe extern "C" fn reovim_cmd_dialog_message(
     format: *const u8,
     name: *const u8,
 ) {
-    unsafe {
-        format_single_string(
-            output,
-            1000,
-            format,
-            if name.is_null() {
-                c"Untitled".as_ptr().cast()
-            } else {
-                name
-            },
-        );
-    }
+    format_single_string(
+        output,
+        1000,
+        format,
+        if name.is_null() {
+            c"Untitled".as_ptr().cast()
+        } else {
+            name
+        },
+    );
 }
 
 #[cfg(test)]

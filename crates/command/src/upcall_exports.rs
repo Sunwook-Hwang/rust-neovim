@@ -47,7 +47,7 @@ fn body_begin(cookie: V) -> V {
 }
 
 /// `CompiledBody::leave_try` with a boxed (or null) pending state, consumed here.
-unsafe fn body_leave_try(body: V, pending: V, resume: B) -> B {
+fn body_leave_try(body: V, pending: V, resume: B) -> B {
     // SAFETY: `body` came from `body_begin`; non-null `pending` from `body_enter_finally`.
     unsafe {
         let pending = (!pending.is_null())
@@ -169,7 +169,7 @@ e!(reovim_upcall_l4e_cmd_body_run_pre, (a: V), (*a.cast::<cm::commandline::Compi
 e!(reovim_upcall_l4e_cmd_body_run_post, (a: V, b: U) -> B, (*a.cast::<cm::commandline::CompiledBody>()).run_post(b));
 e!(reovim_upcall_l4e_cmd_body_enter_try, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).enter_try());
 e!(reovim_upcall_l4e_cmd_body_enter_finally, (a: V) -> V, Box::into_raw(Box::new((*a.cast::<cm::commandline::CompiledBody>()).enter_finally())).cast());
-e!(reovim_upcall_l4e_cmd_body_leave_try, (a: V, b: V, c: B) -> B, body_leave_try(a, b, c));
+e_safe!(reovim_upcall_l4e_cmd_body_leave_try, (a: V, b: V, c: B) -> B, body_leave_try(a, b, c));
 e!(reovim_upcall_l4e_cmd_body_pending_free, (a: V), drop(Box::from_raw(a.cast::<cm::commandline::PendingTry>())));
 e!(reovim_upcall_l4e_cmd_body_end, (a: V), Box::from_raw(a.cast::<cm::commandline::CompiledBody>()).end());
 

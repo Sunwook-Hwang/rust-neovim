@@ -67,7 +67,7 @@ pub(crate) fn format_single_string_into(
     out[written] = 0;
     written
 }
-pub(super) unsafe fn format_single_string(
+pub(super) fn format_single_string(
     out: *mut u8,
     capacity: usize,
     format: *const u8,
@@ -127,10 +127,8 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(command: *const u8) -> i32
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.
 pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) -> *mut u8 {
-    unsafe {
-        format_single_string(self::error_buffer(), self::error_capacity(), message, arg);
-        self::error_buffer()
-    }
+    format_single_string(self::error_buffer(), self::error_capacity(), message, arg);
+    self::error_buffer()
 }
 pub(crate) extern "C" fn reovim_ex_goto(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.

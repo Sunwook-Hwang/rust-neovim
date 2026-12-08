@@ -58,14 +58,11 @@ fn id(i: usize) -> i32 {
 use super::ranges::cur_buffer as buffer;
 use super::ranges::cur_window as window;
 fn arguments() -> i32 {
-    // SAFETY: Main-thread `curwin` and its arglist are initialized.
-    unsafe {
-        super::read_at(
-            super::read_at(window(), self::offsets(), 0),
-            self::offsets(),
-            1,
-        )
-    }
+    super::read_at(
+        super::read_at(window(), self::offsets(), 0),
+        self::offsets(),
+        1,
+    )
 }
 /// # Safety
 /// Current argument-list and confirmation state remain live across dialogs.
@@ -166,13 +163,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(e: *mut Exarg) -> i32
         i32::from(!reovim_cmd_before_quit(window(), true, (*e).forceit != 0))
     }
 }
-/// # Safety
-/// Current buffer flags use Native BF_DUMMY and expression mapping lock state.
 pub extern "C" fn reovim_cmd_expression_locked() -> bool {
-    unsafe {
-        reovim_base::editor_globals::expr_map_lock() > 0
-            && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
-    }
+    reovim_base::editor_globals::expr_map_lock() > 0
+        && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
 }
 pub(crate) extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.

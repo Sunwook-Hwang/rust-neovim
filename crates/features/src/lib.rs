@@ -835,7 +835,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_handle_win_pty_connect_comple
     req: *mut core::ffi::c_void,
     status: i32,
 ) {
-    unsafe { crate::os_win_pty::handle_win_pty_connect_complete(req, status) }
+    crate::os_win_pty::handle_win_pty_connect_complete(req, status)
 }
 
 #[unsafe(export_name = "reovim_upcall_feat_os_libcall")]

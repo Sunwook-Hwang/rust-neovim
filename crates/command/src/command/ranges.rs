@@ -80,7 +80,7 @@ const QUICKFIX: i32 = 8;
 const UNSIGNED: i32 = 9;
 const OTHER: i32 = 10;
 const NONE: i32 = 11;
-pub(super) unsafe fn read<T: Copy>(p: *mut c_void, i: usize) -> T {
+pub(super) fn read<T: Copy>(p: *mut c_void, i: usize) -> T {
     // SAFETY: Caller supplies a valid native struct pointer and in-bounds range offset index.
     unsafe { *p.cast::<u8>().add(*self::offsets().add(i)).cast::<T>() }
 }
