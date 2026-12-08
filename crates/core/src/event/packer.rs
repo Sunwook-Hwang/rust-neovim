@@ -250,12 +250,7 @@ impl<'a> PackWriter<'a> {
 
     #[inline]
     fn write_byte(&mut self, value: u8) {
-        debug_assert!(self.room() >= 1);
-        // SAFETY: Caller ensured at least 1 byte of room in `self.buf`.
-        unsafe {
-            *self.buf.cursor = value;
-            self.buf.cursor = self.buf.cursor.add(1);
-        }
+        self.write_slice(&[value]);
     }
 
     #[inline]
@@ -366,7 +361,7 @@ enum ObjectViewMut<'a> {
     Array(&'a mut [Object]),
     Dict(&'a mut [KeyValuePair]),
     Handle { kind: i32, value: i32 },
-    LuaRef(&'a mut Object),
+    LuaRef(&'a mut i32),
     ScriptRef(&'a mut Object),
     Other,
 }
@@ -436,7 +431,7 @@ fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
                 };
                 ObjectViewMut::Dict(pairs)
             }
-            7 => ObjectViewMut::LuaRef(value),
+            7 => ObjectViewMut::LuaRef(&mut value.data.lua_ref),
             8..=10 => ObjectViewMut::Handle {
                 kind: value.kind,
                 value: value.data.integer as i32,
@@ -448,12 +443,9 @@ fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
 }
 
 #[inline]
-fn consume_lua_ref(value: &mut Object) {
-    // SAFETY: Caller matched `ObjectViewMut::LuaRef` (`kind == 7`), so `lua_ref` is active.
-    unsafe {
-        super::packer_retired::api_free_luaref(value.data.lua_ref);
-        value.data.lua_ref = super::packer_retired::LUA_NOREF;
-    }
+fn consume_lua_ref(lua_ref: &mut i32) {
+    super::packer_retired::api_free_luaref(*lua_ref);
+    *lua_ref = super::packer_retired::LUA_NOREF;
 }
 
 #[inline]
