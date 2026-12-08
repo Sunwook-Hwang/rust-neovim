@@ -5,10 +5,8 @@ use builtin_funcs_retired as bfr;
 use control::reovim_value_get_string as string;
 macro_rules! builtin {
     ($name:ident,($args:ident,$ret:ident),$body:block) => {
-        /// # Safety
-        /// Native argument slots and result remain valid throughout the builtin call.
-        #[allow(unused_unsafe)]
-        pub unsafe extern "C" fn $name($args: *mut Value, $ret: *mut Value) {
+        pub(crate) unsafe fn $name($args: *mut Value, $ret: *mut Value) {
+            // SAFETY: Builtin caller supplies valid `args` array and writable `ret` Value on the main thread.
             unsafe { $body }
         }
     };
@@ -32,7 +30,7 @@ builtin!(reovim_builtin_serverstart, (args, ret), {
     let result = crate::event::server::reovim_server_start(address);
     crate::allocation::xfree(address.cast());
     if result != 0 {
-        bfr::reovim_builtin_server_error(result);
+        bfr::builtin_server_error(result);
         return;
     }
     let mut count = 0;
@@ -59,7 +57,7 @@ builtin!(reovim_builtin_serverstop, (args, ret), {
         (*ret).data.number = i64::from(crate::event::server::reovim_server_stop(address, false));
     }
 });
-pub unsafe extern "C" fn state_char(array: *mut GArray, include: *const u8, character: u8) {
+pub(crate) unsafe fn state_char(array: *mut GArray, include: *const u8, character: u8) {
     // SAFETY: `array` is a live `garray_T*` and `include` is null or a NUL-terminated string.
     unsafe {
         if include.is_null()
@@ -69,9 +67,6 @@ pub unsafe extern "C" fn state_char(array: *mut GArray, include: *const u8, char
         }
     }
 }
-/// # Safety
-/// Native growarray and optional NUL terminated inclusion string are valid.
-pub use state_char as reovim_builtin_state_char;
 builtin!(reovim_builtin_state, (args, ret), {
     let mut array_storage = crate::value::expression::empty_byte_garray(20);
     let array: *mut GArray = &mut array_storage;
@@ -214,21 +209,19 @@ builtin!(reovim_builtin_debugbreak, (args, ret), {
             (*ret).data.number = 1;
         }
     } else {
-        bfr::reovim_builtin_interrupt_process(pid);
+        bfr::builtin_interrupt_process(pid);
     }
 });
-/// # Safety
-/// Output points to one writable Native seed word.
-pub unsafe extern "C" fn reovim_builtin_init_srand(output: *mut u32) {
-    // SAFETY: `output` points to writable `u32` storage.
-    unsafe {
-        let mut bytes = 0u32;
-        if bfr::reovim_builtin_random((&raw mut bytes).cast(), size_of::<u32>()) == 0 {
-            *output = bytes;
-        } else {
-            *output = crate::os_time::reovim_os_hrtime() as u32
-                ^ crate::environment::reovim_os_get_pid() as u32;
-        }
+pub(crate) fn reovim_builtin_init_srand(output: &mut u32) {
+    let mut bytes = [0u8; 4];
+    if bfr::builtin_random(&mut bytes) == 0 {
+        *output = u32::from_ne_bytes(bytes);
+    } else {
+        // SAFETY: `os_hrtime` and `os_get_pid` are thread-safe OS queries.
+        *output = unsafe {
+            crate::os_time::reovim_os_hrtime() as u32
+                ^ crate::environment::reovim_os_get_pid() as u32
+        };
     }
 }
 builtin!(reovim_builtin_changenr, (_args, ret), {
@@ -246,7 +239,7 @@ builtin!(reovim_builtin_did_filetype, (_args, ret), {
 builtin!(reovim_builtin_eventhandler, (_args, ret), {
     (*ret).data.number = reovim_base::editor_globals::vgetc_busy() as i64;
 });
-builtin!(reovim_builtin_foreground, (_args, _ret), {});
+pub(crate) fn reovim_builtin_foreground(_args: *mut Value, _ret: *mut Value) {}
 builtin!(reovim_builtin_getfontname, (_args, ret), {
     (*ret).kind = STRING;
     (*ret).data.string = ptr::null_mut();
@@ -441,9 +434,7 @@ builtin!(reovim_builtin_swapname, (args, ret), {
         duplicate(name)
     };
 });
-/// # Safety
-/// Native block fields and its borrowed line text remain valid through the copy.
-pub unsafe extern "C" fn reovim_builtin_block_string(
+pub(crate) unsafe fn reovim_builtin_block_string(
     block: *const c_void,
 ) -> crate::decoration::ApiString {
     // SAFETY: Caller guarantees `block` is a live `block_def*`.
@@ -461,9 +452,7 @@ pub unsafe extern "C" fn reovim_builtin_block_string(
         crate::decoration::ApiString { data, size }
     }
 }
-/// # Safety
-/// Result list and Native positions follow the original editor layout.
-pub unsafe extern "C" fn reovim_builtin_region_range(
+pub(crate) unsafe fn reovim_builtin_region_range(
     result: *mut Value,
     first: mbyte::Position,
     last: mbyte::Position,

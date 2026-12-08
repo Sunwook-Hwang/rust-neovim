@@ -7,7 +7,8 @@ pub(super) use crate::message::FormatArg;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// Reports an invalid `getregion()` argument.
-pub unsafe extern "C" fn reovim_region_diagnostic(kind: i32, number: i32, text: *const u8) {
+pub(super) unsafe fn reovim_region_diagnostic(kind: i32, number: i32, text: *const u8) {
+    // SAFETY: `text` is a valid NUL-terminated string when used by the default arm.
     unsafe {
         match kind {
             0 => {
@@ -30,10 +31,6 @@ pub unsafe extern "C" fn reovim_region_diagnostic(kind: i32, number: i32, text: 
             }
         }
     }
-}
-/// `assert(condition)`.
-pub extern "C" fn reovim_region_assert(condition: bool) {
-    debug_assert!(condition);
 }
 
 funcs_retired::builtin_wrappers!(@nohost;

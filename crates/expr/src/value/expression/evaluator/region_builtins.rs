@@ -233,7 +233,7 @@ pub(crate) unsafe fn reovim_region_strings(args: *mut Value, result: *mut Value)
                 }
                 crate::value::builtin::reovim_builtin_block_string((&raw const block).cast()).data
             };
-            region_builtins_funcs_retired::reovim_region_assert(!data.is_null());
+            debug_assert!(!data.is_null());
             crate::value::reovim_tv_list_append_allocated_string((*result).data.list, data);
             line = line.wrapping_add(1);
         }

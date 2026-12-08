@@ -9,13 +9,15 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(crate) const LIST_FLAGS: i32 = 0x02 | 0x01 | 0x04 | 0x08;
 
 /// `do_cmdline_cmd(command)`.
-pub unsafe extern "C" fn reovim_capture_command(command: *const u8) {
+pub(super) unsafe fn reovim_capture_command(command: *const u8) {
+    // SAFETY: `command` is a valid NUL-terminated Ex command string on the editor main thread.
     unsafe {
         do_cmdline_cmd(command.cast());
     }
 }
 /// Runs the lines of the List `cookie` walks as Ex commands.
-pub unsafe extern "C" fn reovim_capture_lines(cookie: *mut c_void) {
+pub(super) unsafe fn reovim_capture_lines(cookie: *mut c_void) {
+    // SAFETY: `cookie` is a live `ListLineCookie*` passed to `get_list_line`.
     unsafe {
         do_cmdline(
             ptr::null_mut(),
