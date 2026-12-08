@@ -429,41 +429,52 @@ unsafe fn generate_error(wp: *mut c_void, attribute: &CStr, e: *mut Error) {
         }
     }
 }
+/// Parses an 8-part comma-separated `'winborder'` option string into NUL-terminated 32-byte
+/// slots, returning `None` if any part is empty or the count is not exactly 8.
+fn parse_winborder_parts(value: &[u8]) -> Option<[[u8; 32]; 8]> {
+    let mut parts = [[0u8; 32]; 8];
+    let mut rest = value;
+    let mut count = 0usize;
+    while !rest.is_empty() {
+        if count >= 8 {
+            return None;
+        }
+        let (n, consumed) =
+            reovim_base::text::copy_option_part_bytes(rest, b",", &mut parts[count]);
+        if n == 0 || parts[count][0] == 0 {
+            return None;
+        }
+        let skip = reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
+        let advance = consumed + skip;
+        if advance == 0 {
+            return None;
+        }
+        rest = &rest[advance..];
+        count += 1;
+    }
+    (count == 8).then_some(parts)
+}
+
 unsafe fn parse_winborder(c: *mut Config, value: *mut u8, e: *mut Error) -> bool {
+    // SAFETY: Caller passes valid `c`/`e` pointers and a NUL-terminated `value` string.
     unsafe {
         if c.is_null() {
             return false;
         }
-        let style = if helpers::bytes(value).contains(&b',') {
+        let value_bytes = helpers::bytes(value);
+        let style = if value_bytes.contains(&b',') {
+            let Some(parts) = parse_winborder_parts(value_bytes) else {
+                return false;
+            };
             // The custom form accepts exactly eight parts; reserve that known bound once.
             let mut chars = helpers::reovim_api_arena_array(ptr::null_mut(), 8);
-            let mut p = value;
-            let mut part = [0u8; 32];
-            while *p != 0 {
-                if chars.size >= 8 {
-                    helpers::reovim_api_api_free_array(chars);
-                    return false;
-                }
-                let n = crate::options::reovim_copy_option_part(
-                    &mut p,
-                    part.as_mut_ptr(),
-                    part.len(),
-                    c",".as_ptr().cast_mut().cast(),
-                );
-                if n == 0 || part[0] == 0 {
-                    helpers::reovim_api_api_free_array(chars);
-                    return false;
-                }
+            for part in &parts {
                 let text = helpers::reovim_api_cstr_to_string(part.as_ptr());
                 chars.items.add(chars.size).write(Object {
                     kind: 4,
                     data: ApiData { string: text },
                 });
                 chars.size += 1;
-            }
-            if chars.size != 8 {
-                helpers::reovim_api_api_free_array(chars);
-                return false;
             }
             Object {
                 kind: 5,
@@ -1787,5 +1798,14 @@ mod tests {
         assert_eq!(split_flags(1, false), 2 | 64);
         assert_eq!(split_flags(2, true), 4 | 8);
         assert_eq!(split_flags(3, true), 4 | 16);
+    }
+
+    #[test]
+    fn parse_winborder_parts_validates_exact_eight_nonempty_parts() {
+        let parts = parse_winborder_parts(b"a,b,c,d,e,f,g,h").expect("8 parts");
+        assert_eq!(parts.map(|p| p[0]), *b"abcdefgh");
+        assert!(parse_winborder_parts(b"a,b,c,d,e,f,g").is_none());
+        assert!(parse_winborder_parts(b"a,b,c,d,e,f,g,h,i").is_none());
+        assert!(parse_winborder_parts(b"a,,c,d,e,f,g,h").is_none());
     }
 }
