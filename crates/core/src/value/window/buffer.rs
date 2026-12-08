@@ -372,8 +372,10 @@ unsafe fn clear_wininfo(buffer: *mut c_void) {
         };
         let count = live_buf.read(buf::INFOS_SIZE);
         let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-        for index in 0..count {
-            free_wininfo(*items.add(index), live_buf.as_ptr());
+        if count > 0 && !items.is_null() {
+            for &info in core::slice::from_raw_parts(items, count) {
+                free_wininfo(info, live_buf.as_ptr());
+            }
         }
         live_buf.write(buf::INFOS_SIZE, 0);
     }
@@ -394,13 +396,19 @@ unsafe fn buflist_setfpos(buffer: *mut c_void,
         };
         let count = live_buf.read(buf::INFOS_SIZE);
         let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-        let found = (0..count).find(|&index| {
-            LiveWinInfo::from_raw(*items.add(index))
-                .is_some_and(|wi| wi.read(wininfo::WINDOW) == window)
-        });
+        let found = if count > 0 && !items.is_null() {
+            core::slice::from_raw_parts(items, count)
+                .iter()
+                .position(|&raw| {
+                    LiveWinInfo::from_raw(raw).is_some_and(|wi| wi.read(wininfo::WINDOW) == window)
+                })
+        } else {
+            None
+        };
         let mut info = if let Some(index) = found {
-            let raw_info = *items.add(index);
-            ptr::copy(items.add(index + 1), items.add(index), count - index - 1);
+            let infos = core::slice::from_raw_parts_mut(items, count);
+            let raw_info = infos[index];
+            infos.copy_within((index + 1)..count, index);
             live_buf.write(buf::INFOS_SIZE, count - 1);
             let wi = LiveWinInfoMut::from_raw(raw_info).expect("live wininfo");
             if copy_options && wi.read(wininfo::OPTSET) {
@@ -409,8 +417,7 @@ unsafe fn buflist_setfpos(buffer: *mut c_void,
             }
             wi
         } else {
-            let raw_info = crate::allocation::xmalloc(super::INFO_SIZE);
-            ptr::write_bytes(raw_info.cast::<u8>(), 0, super::INFO_SIZE);
+            let raw_info = crate::allocation::xcalloc(1, super::INFO_SIZE);
             let mut wi = LiveWinInfoMut::from_raw(raw_info).expect("allocated wininfo");
             wi.write(wininfo::WINDOW, window);
             if line == 0 {
@@ -447,8 +454,9 @@ unsafe fn buflist_setfpos(buffer: *mut c_void,
         eval_retired::reovim_buffer_history_push(live_buf.as_ptr());
         let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
         let count = live_buf.read(buf::INFOS_SIZE);
-        ptr::copy(items, items.add(1), count - 1);
-        *items = info.as_ptr();
+        let infos = core::slice::from_raw_parts_mut(items, count);
+        infos.copy_within(0..(count - 1), 1);
+        infos[0] = info.as_ptr();
     }
 }
 export!(reovim_buflist_setfpos,buflist_setfpos,(buffer:*mut c_void,window:*mut c_void,line:i32,col:i32,copy_options:bool)->());
@@ -1558,7 +1566,8 @@ unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
             return 1;
         };
         // Copy owned commands before option callbacks can invalidate memline pointers.
-        let tail = core::slice::from_raw_parts(line.add(start), line_len - start);
+        let full_line = core::slice::from_raw_parts(line, line_len);
+        let tail = &full_line[start..];
         let commands = extract_modeline_commands(tail);
         let depth = super::host::modeline_push(line_number);
         let mut status = 1;
@@ -1770,8 +1779,10 @@ unsafe fn buflist_findpat(pattern: *const u8,
     // SAFETY: Caller passes valid pattern pointer bounds on the editor main thread.
     unsafe {
         let mut found = -1;
-        if pattern_end == pattern.add(1) && matches!(*pattern, b'%' | b'#') {
-            found = if *pattern == b'%' {
+        let pat_len = (pattern_end as usize).saturating_sub(pattern as usize);
+        let pat_bytes = core::slice::from_raw_parts(pattern, pat_len);
+        if matches!(pat_bytes, [b'%'] | [b'#']) {
+            found = if pat_bytes[0] == b'%' {
                 super::host::curbuf_live().map_or(-1, LiveBuffer::number)
             } else {
                 super::host::curwin_live().map_or(-1, |w| w.read(win::ALT_FNUM))
@@ -1786,18 +1797,18 @@ unsafe fn buflist_findpat(pattern: *const u8,
                 return -1;
             }
             let length = CStr::from_ptr(converted.cast()).to_bytes().len();
-            let end = converted.wrapping_add(length.wrapping_sub(1));
-            let toggle_dollar = length > 1 && *end == b'$';
+            let converted_bytes = core::slice::from_raw_parts_mut(converted, length + 1);
+            let toggle_dollar = length > 1 && converted_bytes[length - 1] == b'$';
             let mut listed = 1;
             loop {
                 for attempt in 0..4 {
                     if toggle_dollar {
-                        *end = if attempt < 2 { 0 } else { b'$' };
+                        converted_bytes[length - 1] = if attempt < 2 { 0 } else { b'$' };
                     }
-                    let begin = if *converted == b'^' && attempt & 1 == 0 {
-                        converted.add(1)
+                    let begin = if converted_bytes[0] == b'^' && attempt & 1 == 0 {
+                        converted_bytes[1..].as_mut_ptr()
                     } else {
-                        converted
+                        converted_bytes.as_mut_ptr()
                     };
                     let mut storage = [0usize; 64];
                     let mut rm =
@@ -2723,7 +2734,7 @@ export!(reovim_buf_contents_changed,buf_contents_changed,(buffer:*mut c_void)->b
 // The native polling callback can set the interruption flag.
 #[allow(clippy::while_immutable_condition)]
 unsafe fn do_bufdel(command: i32,
-    mut argument: *mut u8,
+    argument: *mut u8,
     address_count: i32,
     first_number: i32,
     last_number: i32,
@@ -2754,6 +2765,7 @@ unsafe fn do_bufdel(command: i32,
         } else {
             last_number
         };
+        let mut arg_bytes = CStr::from_ptr(argument.cast()).to_bytes_with_nul();
         let mut current_last = 0;
         let mut deleted = 0;
         while !*super::host::buffer_interrupt() {
@@ -2776,16 +2788,19 @@ unsafe fn do_bufdel(command: i32,
                     break;
                 }
             } else {
-                while matches!(*argument, b' ' | b'\t') {
-                    argument = argument.add(1);
-                }
-                if *argument == 0 {
+                let ws = arg_bytes
+                    .iter()
+                    .take_while(|&&b| matches!(b, b' ' | b'\t'))
+                    .count();
+                arg_bytes = &arg_bytes[ws..];
+                if arg_bytes[0] == 0 {
                     break;
                 }
-                if !(*argument).is_ascii_digit() {
-                    let end = crate::text::reovim_text_skip_escaped(argument);
+                if !arg_bytes[0].is_ascii_digit() {
+                    let arg_ptr = arg_bytes.as_ptr().cast_mut();
+                    let end = crate::text::reovim_text_skip_escaped(arg_ptr);
                     number = buflist_findpat(
-                        argument,
+                        arg_ptr,
                         end,
                         command == super::WIPE_ACTION,
                         false,
@@ -2794,15 +2809,16 @@ unsafe fn do_bufdel(command: i32,
                     if number < 0 {
                         break;
                     }
-                    argument = end;
+                    let consumed = (end as usize).saturating_sub(arg_ptr as usize);
+                    arg_bytes = &arg_bytes[consumed..];
                 } else {
                     let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
-                        core::ffi::CStr::from_ptr(argument.cast()).to_bytes(),
+                        &arg_bytes[..arg_bytes.len() - 1],
                         false,
                         0,
                     );
                     number = val;
-                    argument = argument.add(consumed);
+                    arg_bytes = &arg_bytes[consumed..];
                 }
             }
             super::host::buffer_poll();
@@ -3550,19 +3566,22 @@ unsafe fn maketitle() {
                         .map_or(ptr::null_mut(), |b| b.read(reovim_base::typed_refs::buf::FULL_NAME));
                     name = super::host::title_path_tail(full);
                 }
-                let length = CStr::from_ptr(name.cast()).to_bytes().len();
-                if length > 100 {
+                let name_bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
+                let length = name_bytes.len() - 1;
+                let tail_bytes = if length > 100 {
                     let offset = length - 100;
                     let end = crate::text_unicode::reovim_text_cp_bounds(
-                        name,
-                        name.add(offset),
+                        name_bytes.as_ptr(),
+                        name_bytes[offset..].as_ptr(),
                         i32::MAX,
                     )
                     .end_off;
-                    name = name.add(offset + end as usize);
-                }
-                let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
-                ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+                    &name_bytes[offset + end as usize..]
+                } else {
+                    name_bytes
+                };
+                core::slice::from_raw_parts_mut(output, tail_bytes.len())
+                    .copy_from_slice(tail_bytes);
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(output, 1025);
             }
         }
@@ -3835,10 +3854,10 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                     ptr::null_mut()
                 },
                 name,
-                out_slice.as_mut_ptr().add(length),
+                out_slice[length..].as_mut_ptr(),
                 1025 - length,
             );
-            length += CStr::from_ptr(out_slice.as_ptr().add(length).cast())
+            length += CStr::from_ptr(out_slice[length..].as_ptr().cast())
                 .to_bytes()
                 .len();
         }
@@ -3920,7 +3939,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 let cur_win = super::host::curwin_live().expect("live curwin");
                 let cursor = cur_win.read(win::CURSOR);
                 length += reovim_col_print(
-                    out_slice.as_mut_ptr().add(length),
+                    out_slice[length..].as_mut_ptr(),
                     1025 - length,
                     cursor.col + 1,
                     cur_win.read(win::VIRTUAL_COLUMN) + 1,
@@ -3929,7 +3948,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         }
         append_arg_number(
             *super::host::current_win(),
-            out_slice.as_mut_ptr().add(length),
+            out_slice[length..].as_mut_ptr(),
             1025 - length,
         );
         if dont_truncate {
@@ -4148,17 +4167,13 @@ unsafe fn buflist_list(args: *mut c_void) {
                     )
                     .min(1005);
                     let width = super::host::list_text_width(super::IO_BUFFER);
-                    length = pad_list_entry_to_col40(
-                        core::slice::from_raw_parts_mut(super::IO_BUFFER, 1007),
-                        length,
-                        width,
-                        1007,
-                    );
+                    let io_buf = core::slice::from_raw_parts_mut(super::IO_BUFFER, 1025);
+                    length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
                     let used = live_buf.read(buf::LAST_USED);
                     if eap.read_cstr_bytes(exarg::ARGUMENT).contains(&b't') && used != 0 {
                         eval_retired::reovim_buffer_list_format_time(
-                            super::IO_BUFFER.add(length),
-                            1025 - length,
+                            io_buf[length..].as_mut_ptr(),
+                            io_buf.len() - length,
                             used,
                         );
                     } else {
@@ -4168,13 +4183,7 @@ unsafe fn buflist_list(args: *mut c_void) {
                             LiveFMark::from_raw(buflist_findfmark(buffer))
                                 .map_or(0, |m| m.read(fmark::POSITION).line)
                         };
-                        super::host::list_format_line(
-                            core::slice::from_raw_parts_mut(
-                                super::IO_BUFFER.add(length),
-                                1025 - length,
-                            ),
-                            i64::from(line),
-                        );
+                        super::host::list_format_line(&mut io_buf[length..], i64::from(line));
                     }
                     super::host::list_message_output(super::IO_BUFFER);
                     super::host::list_poll();
@@ -4445,15 +4454,17 @@ unsafe fn do_buffer_ext(action: i32,
                         }
                     }
                     let initial_index = index;
+                    let jumplist = core::slice::from_raw_parts(
+                        cw.field_ptr(win::JUMPLIST).cast::<RawXfMark>(),
+                        jl_len as usize,
+                    );
                     while *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0
                         || index != cw.read(win::JUMPLIST_IDX)
                     {
-                        let jump_ptr = cw
-                            .field_ptr(win::JUMPLIST)
-                            .cast::<u8>()
-                            .add(index as usize * super::EXTENDED_MARK_SIZE);
-                        let fnum = LiveXfMark::from_raw(jump_ptr.cast())
-                            .map_or(0, |m| m.read(xfmark::NUMBER));
+                        let fnum = LiveXfMark::from_raw(
+                            ptr::from_ref(&jumplist[index as usize]).cast_mut().cast(),
+                        )
+                        .map_or(0, |m| m.read(xfmark::NUMBER));
                         buffer = buflist_findnr(fnum);
                         if let Some(cand) = LiveBuffer::from_raw(buffer) {
                             if buffer == *super::host::current_buf()
@@ -4644,14 +4655,13 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
         let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
             .expect("stack regmatch");
         if !fuzzy {
-            let converted = if *pattern == b'^' && *pattern.add(1) != 0 {
-                let owned = CStr::from_ptr(pattern.add(1).cast())
-                    .to_bytes_with_nul()
-                    .to_vec();
+            let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes_with_nul();
+            let converted = if pat_bytes.len() > 2 && pat_bytes[0] == b'^' {
+                let owned = pat_bytes[1..].to_vec();
                 let ptr = owned.as_ptr().cast_mut();
                 _owned_pattern = Some(owned);
                 ptr
-            } else if *pattern == b'^' {
+            } else if pat_bytes[0] == b'^' {
                 c"".as_ptr().cast_mut().cast()
             } else {
                 pattern
@@ -4660,6 +4670,7 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
         }
         let mut completions: Option<Vec<(LiveBuffer<'_>, *mut u8)>> = None;
         let mut fuzzy_completions = ptr::null_mut::<FuzzyBufferCompletion>();
+        let mut allocated_cap = 0usize;
         let mut count = 0;
         for round in 1..=2 {
             count = 0;
@@ -4717,16 +4728,17 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                     if let Some(ref mut list) = completions {
                         list.push((live_buf, copied));
                     } else {
-                        *(*files).add(count as usize) = copied;
+                        let out_files = core::slice::from_raw_parts_mut(*files, allocated_cap);
+                        out_files[count as usize] = copied;
                     }
                 } else {
-                    fuzzy_completions
-                        .add(count as usize)
-                        .write(FuzzyBufferCompletion {
-                            index: count,
-                            name: copied,
-                            score,
-                        });
+                    let out_fuzzy =
+                        core::slice::from_raw_parts_mut(fuzzy_completions, allocated_cap);
+                    out_fuzzy[count as usize] = FuzzyBufferCompletion {
+                        index: count,
+                        name: copied,
+                        score,
+                    };
                 }
                 count += 1;
                 buffer = live_buf.next();
@@ -4735,16 +4747,18 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                 break;
             }
             if round == 1 {
+                allocated_cap = count as usize;
                 if !fuzzy {
-                    *files =
-                        crate::allocation::xmalloc(count as usize * core::mem::size_of::<*mut u8>())
-                            .cast();
+                    *files = crate::allocation::xmalloc(
+                        allocated_cap * core::mem::size_of::<*mut u8>(),
+                    )
+                    .cast();
                     if options & super::COMPLETION_LAST_USED != 0 {
-                        completions = Some(Vec::with_capacity(count as usize));
+                        completions = Some(Vec::with_capacity(allocated_cap));
                     }
                 } else {
                     fuzzy_completions = crate::allocation::xmalloc(
-                        count as usize * core::mem::size_of::<FuzzyBufferCompletion>(),
+                        allocated_cap * core::mem::size_of::<FuzzyBufferCompletion>(),
                     )
                     .cast();
                 }
@@ -4756,16 +4770,11 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                 if list.len() > 1 {
                     super::host::sort_buffer_completions(&mut list);
                 }
-                if !list.is_empty() && list[0].0.as_ptr() == *super::host::current_buf() {
-                    for (index, &(_, name)) in list.iter().enumerate().skip(1) {
-                        *(*files).add(index - 1) = name;
-                    }
-                    *(*files).add(list.len() - 1) = list[0].1;
-                } else {
-                    for (index, &(_, name)) in list.iter().enumerate() {
-                        *(*files).add(index) = name;
-                    }
-                }
+                let out_files = core::slice::from_raw_parts_mut(*files, list.len());
+                let move_first_to_end =
+                    !list.is_empty() && list[0].0.as_ptr() == *super::host::current_buf();
+                let names: Vec<*mut u8> = list.iter().map(|&(_, name)| name).collect();
+                reorder_buffer_completions(&names, move_first_to_end, out_files);
             }
         } else {
             super::host::completion_fuzzy_strings(fuzzy_completions.cast(), files, count);
@@ -4777,12 +4786,31 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
 export!(reovim_ExpandBufnames,ExpandBufnames,(pattern:*mut u8,count_out:*mut i32,files:*mut *mut *mut u8,options:i32)->i32);
 
 /// Retired `tests/window_layout.c`: `bufmatch_T` of `buffer.c` and `fuzmatch_str_T`.
+/// Opaque ABI-aligned slot for `xfmark_T` inside `win_T::w_jumplist`.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct RawXfMark([u8; super::EXTENDED_MARK_SIZE]);
+
+/// Pure Safe Rust ordering helper for buffer completions:
+/// copies `items` into `out`, rotating the first entry to the end when `move_first_to_end` is true.
+fn reorder_buffer_completions<T: Copy>(items: &[T], move_first_to_end: bool, out: &mut [T]) {
+    if items.is_empty() || out.len() < items.len() {
+        return;
+    }
+    if move_first_to_end {
+        out[..items.len() - 1].copy_from_slice(&items[1..]);
+        out[items.len() - 1] = items[0];
+    } else {
+        out[..items.len()].copy_from_slice(items);
+    }
+}
+
 #[cfg(test)]
 mod buffer_layout_tests {
     use super::{
-        FuzzyBufferCompletion, compute_rel_pos_counts, encode_buffer_line_bytes,
-        extract_modeline_commands, find_modeline_start, resolve_close_buffer_actions,
-        should_append_line_newline,
+        FuzzyBufferCompletion, RawXfMark, compute_rel_pos_counts, encode_buffer_line_bytes,
+        extract_modeline_commands, find_modeline_start, reorder_buffer_completions,
+        resolve_close_buffer_actions, should_append_line_newline,
     };
     use core::mem::{align_of, offset_of, size_of};
 
@@ -5067,5 +5095,26 @@ mod buffer_layout_tests {
         // Terminal buffers escalate any non-zero action to wipe, while hide stays untouched.
         assert_eq!(resolve_close_buffer_actions(0, true, b'w'), (false, false, false));
         assert_eq!(resolve_close_buffer_actions(1, true, b' '), (true, true, true));
+    }
+
+    #[test]
+    fn raw_xfmark_layout_and_completion_reordering_invariants() {
+        assert_eq!(
+            core::mem::size_of::<RawXfMark>(),
+            super::super::EXTENDED_MARK_SIZE
+        );
+        let mut out = [0u32; 4];
+        reorder_buffer_completions(&[10, 20, 30, 40], true, &mut out);
+        assert_eq!(out, [20, 30, 40, 10]);
+
+        reorder_buffer_completions(&[10, 20, 30, 40], false, &mut out);
+        assert_eq!(out, [10, 20, 30, 40]);
+
+        let mut single = [0u32; 1];
+        reorder_buffer_completions(&[99], true, &mut single);
+        assert_eq!(single, [99]);
+
+        let mut empty: [u32; 0] = [];
+        reorder_buffer_completions(&[], true, &mut empty);
     }
 }
