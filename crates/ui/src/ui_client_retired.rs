@@ -26,7 +26,6 @@ use crate::{
     highlight::core::dictionary::KeyHighlight,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
 
 const K_OBJECT_TYPE_BOOLEAN: i32 = 1;
 const K_OBJECT_TYPE_INTEGER: i32 = 2;
@@ -77,19 +76,6 @@ use crate::tui::retired::{
     c_tui_update_menu as tui_update_menu, c_tui_visual_bell as tui_visual_bell,
 };
 use crate::value::{Callback, expression::evaluator::CallbackReader};
-
-// File-scope state of retired `ui_client.c`.
-pub(crate) static tui: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-pub(crate) static tui_width: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static tui_height: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static tui_term: SyncCell<*mut u8> = SyncCell::new(c"".as_ptr().cast_mut().cast());
-pub(crate) static tui_rgb: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static restart_args: SyncCell<ApiArray> = SyncCell::new(ApiArray {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
-pub(crate) static restart_pending: SyncCell<bool> = SyncCell::new(false);
 
 #[repr(transparent)]
 pub(crate) struct EventHandlers(pub(crate) [Handler; 27]);
@@ -495,7 +481,7 @@ pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
             return;
         }
         tui_mode_info_set(
-            *tui.get(),
+            super::tui_ptr(),
             (*args.items).data.boolean,
             (*args.items.add(1)).data.array,
         );
@@ -504,31 +490,31 @@ pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
 
 pub unsafe extern "C" fn ui_client_event_update_menu(_args: ApiArray) {
     unsafe {
-        tui_update_menu(*tui.get());
+        tui_update_menu(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_busy_start(_args: ApiArray) {
     unsafe {
-        tui_busy_start(*tui.get());
+        tui_busy_start(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_busy_stop(_args: ApiArray) {
     unsafe {
-        tui_busy_stop(*tui.get());
+        tui_busy_stop(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_mouse_on(_args: ApiArray) {
     unsafe {
-        tui_mouse_on(*tui.get());
+        tui_mouse_on(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_mouse_off(_args: ApiArray) {
     unsafe {
-        tui_mouse_off(*tui.get());
+        tui_mouse_off(super::tui_ptr());
     }
 }
 
@@ -545,7 +531,7 @@ pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
             return;
         }
         tui_mode_change(
-            *tui.get(),
+            super::tui_ptr(),
             (*args.items).data.string,
             (*args.items.add(1)).data.integer,
         );
@@ -554,25 +540,25 @@ pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
 
 pub unsafe extern "C" fn ui_client_event_bell(_args: ApiArray) {
     unsafe {
-        tui_bell(*tui.get());
+        tui_bell(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_visual_bell(_args: ApiArray) {
     unsafe {
-        tui_visual_bell(*tui.get());
+        tui_visual_bell(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_flush(_args: ApiArray) {
     unsafe {
-        tui_flush(*tui.get());
+        tui_flush(super::tui_ptr());
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_suspend(_args: ApiArray) {
     unsafe {
-        tui_suspend(*tui.get());
+        tui_suspend(super::tui_ptr());
     }
 }
 
@@ -585,7 +571,7 @@ pub unsafe extern "C" fn ui_client_event_set_title(args: ApiArray) {
             );
             return;
         }
-        tui_set_title(*tui.get(), (*args.items).data.string);
+        tui_set_title(super::tui_ptr(), (*args.items).data.string);
     }
 }
 
@@ -598,7 +584,7 @@ pub unsafe extern "C" fn ui_client_event_set_icon(args: ApiArray) {
             );
             return;
         }
-        tui_set_icon(*tui.get(), (*args.items).data.string);
+        tui_set_icon(super::tui_ptr(), (*args.items).data.string);
     }
 }
 
@@ -611,7 +597,7 @@ pub unsafe extern "C" fn ui_client_event_screenshot(args: ApiArray) {
             );
             return;
         }
-        tui_screenshot(*tui.get(), (*args.items).data.string);
+        tui_screenshot(super::tui_ptr(), (*args.items).data.string);
     }
 }
 
@@ -624,7 +610,11 @@ pub unsafe extern "C" fn ui_client_event_option_set(args: ApiArray) {
             );
             return;
         }
-        tui_option_set(*tui.get(), (*args.items).data.string, *args.items.add(1));
+        tui_option_set(
+            super::tui_ptr(),
+            (*args.items).data.string,
+            *args.items.add(1),
+        );
     }
 }
 
@@ -634,7 +624,7 @@ pub unsafe extern "C" fn ui_client_event_chdir(args: ApiArray) {
             log_event_error(c"ui_client_event_chdir", c"Error handling ui event 'chdir'");
             return;
         }
-        tui_chdir(*tui.get(), (*args.items).data.string);
+        tui_chdir(super::tui_ptr(), (*args.items).data.string);
     }
 }
 
@@ -647,7 +637,7 @@ pub unsafe extern "C" fn ui_client_event_ui_send(args: ApiArray) {
             );
             return;
         }
-        tui_ui_send(*tui.get(), (*args.items).data.string);
+        tui_ui_send(super::tui_ptr(), (*args.items).data.string);
     }
 }
 
@@ -661,7 +651,7 @@ pub unsafe extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
             return;
         }
         tui_default_colors_set(
-            *tui.get(),
+            super::tui_ptr(),
             (*args.items).data.integer,
             (*args.items.add(1)).data.integer,
             (*args.items.add(2)).data.integer,
@@ -689,7 +679,7 @@ pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
         let arg_2 = reovim_ui_client_dict2hlattrs((*args.items.add(1)).data.dict, true);
         let arg_3 = reovim_ui_client_dict2hlattrs((*args.items.add(2)).data.dict, false);
         let arg_4 = (*args.items.add(3)).data.array;
-        tui_hl_attr_define(*tui.get(), arg_1, arg_2, arg_3, arg_4);
+        tui_hl_attr_define(super::tui_ptr(), arg_1, arg_2, arg_3, arg_4);
     }
 }
 
@@ -702,7 +692,7 @@ pub unsafe extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
             );
             return;
         }
-        tui_grid_clear(*tui.get(), (*args.items).data.integer);
+        tui_grid_clear(super::tui_ptr(), (*args.items).data.integer);
     }
 }
 
@@ -716,7 +706,7 @@ pub unsafe extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
             return;
         }
         tui_grid_cursor_goto(
-            *tui.get(),
+            super::tui_ptr(),
             (*args.items).data.integer,
             (*args.items.add(1)).data.integer,
             (*args.items.add(2)).data.integer,
@@ -734,7 +724,7 @@ pub unsafe extern "C" fn ui_client_event_grid_scroll(args: ApiArray) {
             return;
         }
         tui_grid_scroll(
-            *tui.get(),
+            super::tui_ptr(),
             (*args.items).data.integer,
             (*args.items.add(1)).data.integer,
             (*args.items.add(2)).data.integer,
