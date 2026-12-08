@@ -1278,7 +1278,7 @@ fn free_buf_options(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>
         crate::allocation::xfree(live_buf.read(B_P_VTS_ARRAY));
         live_buf.write(B_P_VTS_ARRAY, ptr::null_mut());
         clear_buffer_string(&mut live_buf, B_P_KEYMAP);
-        super::host::clear_keymap(live_buf.field_ptr(B_KMAP_GA));
+        super::host::clear_keymap(&mut live_buf, B_KMAP_GA);
         crate::garray::reovim_ga_clear(live_buf.field_ptr(B_KMAP_GA).cast());
         for &opt in BUF_STR_OPTS_SYN {
             clear_buffer_string(&mut live_buf, opt);
@@ -1290,7 +1290,7 @@ fn free_buf_options(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>
         }
         for &(str_opt, cb_opt) in CALLBACK_PAIRS {
             clear_buffer_string(&mut live_buf, str_opt);
-            super::host::free_callback(live_buf.field_ptr(cb_opt));
+            super::host::free_callback(&mut live_buf, cb_opt);
         }
         super::host::clear_complete_callbacks(
             live_buf.field_ptr(B_P_CPT_CB),
@@ -1302,7 +1302,7 @@ fn free_buf_options(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>
         }
         for &(str_opt, cb_opt) in TAG_FIND_CALLBACK_PAIRS {
             clear_buffer_string(&mut live_buf, str_opt);
-            super::host::free_callback(live_buf.field_ptr(cb_opt));
+            super::host::free_callback(&mut live_buf, cb_opt);
         }
         for &opt in BUF_STR_OPTS_TAIL {
             clear_buffer_string(&mut live_buf, opt);
@@ -2136,7 +2136,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         live_buf.write(buf::INFOS_SIZE, 0);
         live_buf.write(buf::INFOS_CAPACITY, 0);
         for cb_field in [buf::PROMPT_CALLBACK, buf::PROMPT_INTERRUPT] {
-            super::host::free_callback(live_buf.field_ptr(cb_field));
+            super::host::free_callback(&mut live_buf, cb_field);
         }
         for mark_field in [
             buf::LAST_CURSOR,

@@ -1434,10 +1434,13 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_event;
     #[inline]
-    pub(crate) unsafe fn restore_event(event: *mut Dict, s: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn restore_event(event: &mut Dict, s: &mut [usize; 128]) {
+        // SAFETY: `event` and `s` are valid mutable references matching `get_event` on the main thread.
         unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(event, s.cast());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(
+                event,
+                s.as_mut_ptr().cast(),
+            );
         }
     }
     #[inline]
@@ -1488,10 +1491,15 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn clear_keymap(ga: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn clear_keymap(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, c_void>,
+    ) {
+        // SAFETY: `buf` is a live writable `buf_T` whose `field` points to its keymap `garray_T`.
         unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(ga.cast());
+            crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(
+                buf.field_ptr(field).cast(),
+            );
         }
     }
     #[inline]
@@ -1502,10 +1510,13 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn free_callback(cb: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn free_callback(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, c_void>,
+    ) {
+        // SAFETY: `buf` is a live writable `buf_T` whose `field` points to an initialized `Callback`.
         unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb.cast());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(buf.field_ptr(field).cast());
         }
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;

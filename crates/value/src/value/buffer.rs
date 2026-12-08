@@ -24,11 +24,15 @@ fn did_emsg() -> *mut i32 {
     crate::startup::globals_retired::did_emsg.get().cast()
 }
 
+/// 8-byte-aligned 56-byte autocmd save storage embedded in `CobState`.
+#[repr(C)]
+pub(super) struct CobAco([u64; 7]);
+
 /// Typed layout matching C `cob_T` (`sizeof(cob_T) == 72`).
 #[repr(C)]
 struct CobState {
     window: *mut c_void,
-    aco: [u8; 56],
+    aco: CobAco,
     using: i32,
     visual: i32,
 }
@@ -56,18 +60,21 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
         if name.is_null() {
             return None;
         }
-        if let Some(found) = LiveBuffer::from_raw(retired::native_find_name(name)) {
+        let name_cstr = core::ffi::CStr::from_ptr(name.cast());
+        if let Some(found) = LiveBuffer::from_raw(retired::native_find_name(name_cstr)) {
             return Some(found);
         }
-        let target_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        let target_bytes = name_cstr.to_bytes();
         let mut cur = crate::value::window::host::firstbuf_live();
         while let Some(buf) = cur {
             let s: *const u8 = buf.read(buf::SFNAME).cast_const();
-            if !s.is_null()
-                && (retired::native_url(s) || retired::native_nofilename(buf))
-                && core::ffi::CStr::from_ptr(s.cast()).to_bytes() == target_bytes
-            {
-                return Some(buf);
+            if !s.is_null() {
+                let s_cstr = core::ffi::CStr::from_ptr(s.cast());
+                if (retired::native_url(s_cstr) || retired::native_nofilename(buf))
+                    && s_cstr.to_bytes() == target_bytes
+                {
+                    return Some(buf);
+                }
             }
             cur = buf.next();
         }
@@ -100,7 +107,7 @@ fn change_other_buffer_prepare(cob: &mut CobState, target: LiveBuffer<'_>) {
     unsafe {
         *cob = CobState {
             window: *current_win(),
-            aco: [0; 56],
+            aco: CobAco([0; 7]),
             using: 0,
             visual: i32::from(*visual_active()),
         };
@@ -113,7 +120,7 @@ fn change_other_buffer_prepare(cob: &mut CobState, target: LiveBuffer<'_>) {
             if let Some(wb) = cw.buffer() {
                 *current_buf() = wb.as_ptr();
             }
-            retired::native_prep(cob.aco.as_mut_ptr().cast(), target.as_ptr());
+            retired::native_prep(&mut cob.aco, target);
             cob.using = 1;
         }
     }
@@ -122,7 +129,7 @@ fn change_other_buffer_restore(cob: &mut CobState) {
     // SAFETY: Restores state previously saved by `change_other_buffer_prepare`.
     unsafe {
         if cob.using != 0 {
-            retired::native_restore(cob.aco.as_mut_ptr().cast());
+            retired::native_restore(&mut cob.aco);
         } else {
             *current_win() = cob.window;
             if let Some(wb) = crate::value::window::host::curwin_live().and_then(LiveWindow::buffer)
@@ -192,8 +199,9 @@ fn f_bufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         unsafe {
             let s = value_string(arg0.as_ptr(), buf.as_mut_ptr());
             if !s.is_null() {
-                live_buf =
-                    reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_new_buf(s));
+                live_buf = reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_new_buf(
+                    core::ffi::CStr::from_ptr(s.cast()),
+                ));
             }
         }
     }
@@ -485,7 +493,7 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let arg2 = args.get(2);
     let mut cob = CobState {
         window: ptr::null_mut(),
-        aco: [0; 56],
+        aco: CobAco([0; 7]),
         using: 0,
         visual: 0,
     };
@@ -567,7 +575,7 @@ fn set_buffer_lines(
     unsafe {
         let mut cob = CobState {
             window: ptr::null_mut(),
-            aco: [0; 56],
+            aco: CobAco([0; 7]),
             using: 0,
             visual: 0,
         };
@@ -621,7 +629,11 @@ fn set_buffer_lines(
                         .map_or(ptr::null(), |cb| retired::native_line(cb, line_number));
                     let old_length = garray::string_len(old) as i32;
                     if retired::u_savesub(line_number) != 0
-                        && retired::native_replace(line_number, line, true) != 0
+                        && retired::native_replace(
+                            line_number,
+                            core::ffi::CStr::from_ptr(line.cast()),
+                            true,
+                        ) != 0
                     {
                         retired::inserted_bytes(
                             line_number,
@@ -641,7 +653,13 @@ fn set_buffer_lines(
                     }
                 } else if added > 0 || retired::u_save(line_number - 1, line_number) != 0 {
                     added += 1;
-                    if retired::native_append(line_number - 1, line, 0, false) != 0 {
+                    if retired::native_append(
+                        line_number - 1,
+                        core::ffi::CStr::from_ptr(line.cast()),
+                        0,
+                        false,
+                    ) != 0
+                    {
                         result.set_number(0);
                     }
                 }
@@ -745,7 +763,12 @@ fn f_bufadd(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             buffer.as_mut_ptr(),
             false,
         );
-        retired::native_add(if *name == 0 { ptr::null() } else { name }, 0)
+        let name_opt = if *name == 0 {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(name.cast()))
+        };
+        retired::native_add(name_opt, 0)
     };
     result.set_number(i64::from(fnum));
 }
@@ -957,8 +980,20 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                     splice_old_len,
                     new_col,
                 } => {
-                    retired::native_replace_buf(buffer, number, prompt, true, false);
-                    retired::native_splice(buffer, number - 1, 0, splice_old_len, length);
+                    retired::native_replace_buf(
+                        live_buf.as_ref(),
+                        number,
+                        core::ffi::CStr::from_ptr(prompt.cast()),
+                        true,
+                        false,
+                    );
+                    retired::native_splice(
+                        live_buf.as_ref(),
+                        number - 1,
+                        0,
+                        splice_old_len,
+                        length,
+                    );
                     new_col
                 }
                 PromptUpdatePlan::ReplacePrefix {
@@ -968,10 +1003,23 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                     let tail = core::ffi::CStr::from_ptr(old_line.add(old_column as usize).cast())
                         .to_bytes();
                     let new_line = concatenate_bytes(prompt_bytes, tail);
-                    if retired::native_replace_buf(buffer, number, new_line, false, false) == 0 {
+                    if retired::native_replace_buf(
+                        live_buf.as_ref(),
+                        number,
+                        core::ffi::CStr::from_ptr(new_line.cast()),
+                        false,
+                        false,
+                    ) == 0
+                    {
                         crate::allocation::xfree(new_line.cast());
                     }
-                    retired::native_splice(buffer, number - 1, 0, splice_old_len, length);
+                    retired::native_splice(
+                        live_buf.as_ref(),
+                        number - 1,
+                        0,
+                        splice_old_len,
+                        length,
+                    );
                     new_col
                 }
             };
@@ -984,8 +1032,15 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                 cw.write(win::CURSOR, cursor);
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cw.as_ptr());
             }
-            retired::native_changed_lines(buffer, number, 0, number.wrapping_add(1), 0, true);
-            retired::native_clear_undo(buffer);
+            retired::native_changed_lines(
+                live_buf.as_ref(),
+                number,
+                0,
+                number.wrapping_add(1),
+                0,
+                true,
+            );
+            retired::native_clear_undo(live_buf.as_ref());
         }
         crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());
         live_buf.write(

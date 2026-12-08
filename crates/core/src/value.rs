@@ -891,13 +891,13 @@ pub unsafe fn clear_value(tv: *mut Value) {
     }
 }
 #[inline(always)]
-unsafe fn clone_new(from: *const Value, to: *mut Value) {
-    // SAFETY: destination is a new unlinked node, disjoint from source and all callbacks.
-    unsafe {
-        if matches!((*from).kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-            *to = *from;
-            (*to).lock = 0;
-        } else {
+fn clone_new(from: &Value, to: &mut Value) {
+    if matches!(from.kind, NUMBER | FLOAT | BOOL | SPECIAL) {
+        *to = *from;
+        to.lock = 0;
+    } else {
+        // SAFETY: `from` and `to` are disjoint initialized/writable `Value` references on the main thread.
+        unsafe {
             value_copy(from, to);
         }
     }
@@ -1201,11 +1201,11 @@ kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), 
 });
 kernel!(list_insert_tv, reovim_tv_list_insert_tv, (l: *mut List, value: *const Value, before: *mut ListItem) -> (), {
     // SAFETY: copied value gains ownership before its node is linked.
-    unsafe { let ni = item_alloc(); clone_new(value, ptr::addr_of_mut!((*ni).value)); list_insert(l, ni, before); }
+    unsafe { let ni = item_alloc(); clone_new(&*value, &mut (*ni).value); list_insert(l, ni, before); }
 });
 kernel!(list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const Value) -> (), {
     // SAFETY: copied value gains ownership before its node is linked.
-    unsafe { let ni = item_alloc(); clone_new(value, ptr::addr_of_mut!((*ni).value)); list_append(l, ni); }
+    unsafe { let ni = item_alloc(); clone_new(&*value, &mut (*ni).value); list_append(l, ni); }
 });
 kernel!(list_append_owned, reovim_tv_list_append_owned_tv, (l: *mut List, value: Value) -> *mut Value, {
     // SAFETY: ownership moves into a newly allocated node; no second reference is created.
@@ -1427,7 +1427,7 @@ unsafe fn list_copy_mode<const DEEP: bool>(
                     return ptr::null_mut();
                 }
             } else {
-                clone_new(ptr::addr_of!((*item).value), ptr::addr_of_mut!((*ni).value));
+                clone_new(&(*item).value, &mut (*ni).value);
             }
             list_append(copy, ni);
             item = (*item).next;
@@ -1707,7 +1707,7 @@ kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut 
     // SAFETY: original key is terminated; copied value acquires references independently.
     unsafe {
         let key = dict_key(di); let copy = dict_item_alloc(key, garray::string_len(key));
-        clone_new(ptr::addr_of!((*di).value), ptr::addr_of_mut!((*copy).value)); copy
+        clone_new(&(*di).value, &mut (*copy).value); copy
     }
 });
 kernel!(dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict, {
@@ -1925,7 +1925,7 @@ kernel!(dict_add_dict, reovim_tv_dict_add_dict, (d: *mut Dict, key: *const u8, l
 kernel!(dict_add_tv, reovim_tv_dict_add_tv, (d: *mut Dict, key: *const u8, len: usize, tv: *const Value) -> i32, {
     // SAFETY: copied value ownership belongs to item, including on duplicate-key failure.
     unsafe {
-        let item = dict_item_alloc(key, len); clone_new(tv, ptr::addr_of_mut!((*item).value));
+        let item = dict_item_alloc(key, len); clone_new(&*tv, &mut (*item).value);
         if dict_add(d, item) == 0 { dict_item_free(item); return 0; } 1
     }
 });
@@ -2485,10 +2485,7 @@ unsafe fn dict_copy_mode<const DEEP: bool>(
                     return false;
                 }
             } else {
-                clone_new(
-                    ptr::addr_of!((*di).value),
-                    ptr::addr_of_mut!((*new_di).value),
-                );
+                clone_new(&(*di).value, &mut (*new_di).value);
             }
             if dict_add(copy, new_di) == 0 {
                 dict_item_free(new_di);

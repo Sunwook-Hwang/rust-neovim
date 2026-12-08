@@ -5694,7 +5694,7 @@ fn may_trigger_win_scrolled_resized() {
                     reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
                 );
             }
-            super::host::restore_event(event, save.as_mut_ptr().cast());
+            super::host::restore_event(&mut *event, &mut save);
         }
         if scroll {
             let mut save = [0usize; 128];
@@ -5712,7 +5712,7 @@ fn may_trigger_win_scrolled_resized() {
                 Some(scroll_name.as_c_str()),
                 reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
             );
-            super::host::restore_event(event, save.as_mut_ptr().cast());
+            super::host::restore_event(&mut *event, &mut save);
         }
         RECURSIVE.store(false, Ordering::Relaxed);
     }
