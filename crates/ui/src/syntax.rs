@@ -8,6 +8,38 @@ use core::mem;
 use core::ptr;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 use std::collections::HashMap;
+use std::sync::Arc;
+
+type IdList = Arc<[i16]>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+enum ContList {
+    #[default]
+    None,
+    AllNonContained,
+    List(IdList),
+}
+
+impl ContList {
+    #[inline]
+    fn from_opt(list: Option<IdList>) -> Self {
+        list.map_or(Self::None, Self::List)
+    }
+
+    #[inline]
+    fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+#[inline]
+fn id_list_opt_ptr_eq(a: Option<&IdList>, b: Option<&IdList>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
 /// `offsetof(buf_T, b_mod_xlines)`.
 pub const BUF_MOD_XLINES: usize = 284;
 /// `offsetof(expand_T, xp_buf)`.
@@ -431,22 +463,11 @@ fn include_default_ptr() -> *mut i32 {
 }
 use crate::screen::field;
 use crate::screen::load;
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 pub struct SpSyn {
     inc_tag: i32,
     id: i16,
-    cont_in_list: *mut i16,
-}
-impl Default for SpSyn {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            inc_tag: 0,
-            id: 0,
-            cont_in_list: ptr::null_mut(),
-        }
-    }
+    cont_in_list: Option<IdList>,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -560,8 +581,7 @@ fn with_clusters<R>(key: usize, f: impl FnOnce(&[SynCluster]) -> R) -> R {
         f(clusters)
     })
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SynPattern {
     kind: u8,
     syncing: bool,
@@ -574,8 +594,8 @@ pub struct SynPattern {
     sync_idx: i32,
     line_id: i32,
     start_col: i32,
-    cont_list: *mut i16,
-    next_list: *mut i16,
+    cont_list: Option<IdList>,
+    next_list: Option<IdList>,
     syn: SpSyn,
     pattern: *mut u8,
     prog: *mut c_void,
@@ -596,8 +616,8 @@ impl Default for SynPattern {
             sync_idx: 0,
             line_id: 0,
             start_col: 0,
-            cont_list: ptr::null_mut(),
-            next_list: ptr::null_mut(),
+            cont_list: None,
+            next_list: None,
             syn: SpSyn::default(),
             pattern: ptr::null_mut(),
             prog: ptr::null_mut(),
@@ -647,8 +667,7 @@ impl SynBlock {
             || self.keywords_ic.used > 0
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct StateItem {
     idx: i32,
     id: i32,
@@ -665,8 +684,8 @@ pub struct StateItem {
     flags: i32,
     seqnr: i32,
     cchar: i32,
-    cont_list: *mut i16,
-    next_list: *mut i16,
+    cont_list: ContList,
+    next_list: Option<IdList>,
     extmatch: *mut ExtMatch,
 }
 impl Default for StateItem {
@@ -687,8 +706,8 @@ impl Default for StateItem {
             flags: 0,
             seqnr: 0,
             cchar: 0,
-            cont_list: ptr::null_mut(),
-            next_list: ptr::null_mut(),
+            cont_list: ContList::None,
+            next_list: None,
             extmatch: ptr::null_mut(),
         }
     }
@@ -784,7 +803,7 @@ pub struct SynState {
     lnum: i32,
     storage: StateStorage,
     next_flags: i32,
-    next_list: *mut i16,
+    next_list: Option<IdList>,
     tick: u64,
     change_lnum: i32,
 }
@@ -796,7 +815,7 @@ impl Default for SynState {
             lnum: 0,
             storage: StateStorage::default(),
             next_flags: 0,
-            next_list: ptr::null_mut(),
+            next_list: None,
             tick: 0,
             change_lnum: 0,
         }
@@ -845,6 +864,7 @@ fn clear_syn_state(p: &mut SynState) {
         syn_unref_extmatch(item.extmatch);
     }
     p.storage.clear();
+    p.next_list = None;
 }
 fn clear_current_state() {
     let mut items = with_rt_mut(|rt| mem::take(&mut rt.current_state));
@@ -890,7 +910,7 @@ impl SynRuntime {
             current_finished: false,
             current_state: Vec::new(),
             current_state_valid: false,
-            current_next_list: ptr::null_mut(),
+            current_next_list: None,
             current_next_flags: 0,
             current_line_id: 0,
             syn_win: ptr::null_mut(),
@@ -901,7 +921,7 @@ impl SynRuntime {
 
     fn invalidate_fields(&mut self) {
         self.current_state_valid = false;
-        self.current_next_list = ptr::null_mut();
+        self.current_next_list = None;
         self.keepend_level = -1;
         self.next_match_idx = -1;
         self.next_match_end_idx = 0;
@@ -1341,7 +1361,7 @@ fn store_current_state() -> Option<i32> {
                         crate::regex::reovim_ref_extmatch(em)
                     });
                     prev_state.next_flags = rt.current_next_flags;
-                    prev_state.next_list = rt.current_next_list;
+                    prev_state.next_list = rt.current_next_list.clone();
                 });
                 prev_state.lnum = lnum;
                 prev_state.tick = tick;
@@ -1378,14 +1398,14 @@ fn load_current_state_from_store(patterns: &[SynPattern], from: &SynState) {
                 si.ends = 0;
                 si.match_lnum = 0;
                 si.next_list = if si.idx >= 0 {
-                    patterns[si.idx as usize].next_list
+                    patterns[si.idx as usize].next_list.clone()
                 } else {
-                    ptr::null_mut()
+                    None
                 };
                 update_si_attr_in(&mut rt.current_state, patterns, i, syn_id_attr);
             }
         }
-        rt.current_next_list = from.next_list;
+        rt.current_next_list = from.next_list.clone();
         rt.current_next_flags = from.next_flags;
         rt.current_lnum = from.lnum;
     });
@@ -1393,11 +1413,11 @@ fn load_current_state_from_store(patterns: &[SynPattern], from: &SynState) {
 fn syn_stack_equal_slices(
     saved_items: &[BufState],
     current_items: &[StateItem],
-    saved_next: *mut i16,
-    current_next: *mut i16,
+    saved_next: Option<&IdList>,
+    current_next: Option<&IdList>,
     mut extmatch_eq: impl FnMut(i32, *mut ExtMatch, *mut ExtMatch) -> bool,
 ) -> bool {
-    if saved_items.len() != current_items.len() || saved_next != current_next {
+    if saved_items.len() != current_items.len() || !id_list_opt_ptr_eq(saved_next, current_next) {
         return false;
     }
     for (source, si) in saved_items.iter().zip(current_items.iter()).rev() {
@@ -1461,8 +1481,8 @@ fn syntax_check_changed(lnum: i32) -> bool {
                         syn_stack_equal_slices(
                             state.saved_slice(),
                             rt.current_state.as_slice(),
-                            state.next_list,
-                            rt.current_next_list,
+                            state.next_list.as_ref(),
+                            rt.current_next_list.as_ref(),
                             |pat_idx, left, right| {
                                 if left.is_null() || right.is_null() {
                                     return false;
@@ -1522,9 +1542,9 @@ fn update_si_attr_in(
     };
     let attr = id_to_attr(id);
     let cont_list = if is_match {
-        ptr::null_mut()
+        ContList::None
     } else {
-        pat.cont_list
+        ContList::from_opt(pat.cont_list.clone())
     };
     items[index].id = id;
     items[index].attr = attr;
@@ -1534,17 +1554,17 @@ fn update_si_attr_in(
         if index == 0 {
             items[index].attr = 0;
             items[index].trans_id = 0;
-            if items[index].cont_list.is_null() {
-                items[index].cont_list = usize::MAX as *mut i16;
+            if items[index].cont_list.is_none() {
+                items[index].cont_list = ContList::AllNonContained;
             }
         } else {
             let (outer_attr, outer_trans_id, outer_cont_list) = {
                 let outer = &items[index - 1];
-                (outer.attr, outer.trans_id, outer.cont_list)
+                (outer.attr, outer.trans_id, outer.cont_list.clone())
             };
             items[index].attr = outer_attr;
             items[index].trans_id = outer_trans_id;
-            if items[index].cont_list.is_null() {
+            if items[index].cont_list.is_none() {
                 items[index].flags |= HL_TRANS_CONT;
                 items[index].cont_list = outer_cont_list;
             }
@@ -1713,7 +1733,7 @@ fn syn_update_ends(start_of_line: bool) {
         }
         Some((
             rt.current_state.len() as i32,
-            rt.current_state[i as usize],
+            rt.current_state[i as usize].clone(),
             rt.current_lnum,
             rt.current_col,
         ))
@@ -1722,11 +1742,12 @@ fn syn_update_ends(start_of_line: bool) {
             || (seen_keepend && !start_of_line)
             || (i == len - 1 && start_of_line)
         {
+            let si_flags = si.flags;
             si.highlight_start = Pos {
                 line: current_lnum,
                 col: 0,
             };
-            if si.flags & HL_MATCHCONT == 0 {
+            if si_flags & HL_MATCHCONT == 0 {
                 update_si_end(&mut si, current_col, !start_of_line);
             }
             with_rt_mut(|rt| {
@@ -1734,7 +1755,7 @@ fn syn_update_ends(start_of_line: bool) {
                     *slot = si;
                 }
             });
-            if !start_of_line && si.flags & HL_KEEPEND != 0 {
+            if !start_of_line && si_flags & HL_KEEPEND != 0 {
                 seen_keepend = true;
             }
         }
@@ -1974,7 +1995,7 @@ fn syntax_present(window: LiveWindow<'_>) -> bool {
 export!(entry_body "syntax_present", entry_syntax_present, reovim_syntax_present, (window:*mut c_void)->bool, LiveWindow::from_raw(window).is_some_and(syntax_present));
 fn check_state_ends() {
     while let Some((mut si, lnum, col, syn_block, syn_buf)) = with_rt(|rt| {
-        rt.current_state.last().copied().map(|si| {
+        rt.current_state.last().cloned().map(|si| {
             (
                 si,
                 rt.current_lnum,
@@ -2003,7 +2024,7 @@ fn check_state_ends() {
                     let last = rt.current_state.len() - 1;
                     rt.current_state[last] = si;
                     update_si_attr_in(&mut rt.current_state, patterns, last, syn_id_attr);
-                    rt.current_next_list = ptr::null_mut();
+                    rt.current_next_list = None;
                     rt.next_match_idx = 0;
                     rt.next_match_col = i32::MAX;
                 });
@@ -2012,11 +2033,12 @@ fn check_state_ends() {
         }
         let at_eol = syn_line_byte_at(syn_buf, lnum, col) == 0;
         with_rt_mut(|rt| {
-            rt.current_next_list = si.next_list;
             rt.current_next_flags = si.flags;
-            if rt.current_next_flags & (0x80 | 0x200) == 0 && at_eol {
-                rt.current_next_list = ptr::null_mut();
-            }
+            rt.current_next_list = if rt.current_next_flags & (0x80 | 0x200) == 0 && at_eol {
+                None
+            } else {
+                si.next_list.clone()
+            };
         });
         let extend = si.flags & HL_EXTEND != 0;
         pop_current_state();
@@ -2029,7 +2051,7 @@ fn check_state_ends() {
                 break;
             }
         }
-        let Some(mut top) = with_rt(|rt| rt.current_state.last().copied()) else {
+        let Some(mut top) = with_rt(|rt| rt.current_state.last().cloned()) else {
             break;
         };
         if top.idx >= 0
@@ -2088,7 +2110,7 @@ fn push_next_match() {
     // SAFETY: `syn_block` patterns and `match_extmatch` are live on the main editor thread.
     unsafe {
         let key = block_key(syn_block);
-        let pat = with_patterns(key, |pats| pats[next_match_idx as usize]);
+        let pat = with_patterns(key, |pats| pats[next_match_idx as usize].clone());
         push_current_state(next_match_idx);
         let mut si = with_rt_mut(|rt| {
             let last_idx = rt.current_state.len() - 1;
@@ -2106,9 +2128,9 @@ fn push_next_match() {
             si.flags = pat.flags | prev_conceal;
             si.seqnr = seqnr;
             si.cchar = pat.cchar;
-            si.next_list = pat.next_list;
+            si.next_list = pat.next_list.clone();
             si.extmatch = crate::regex::reovim_ref_extmatch(match_extmatch);
-            *si
+            si.clone()
         });
         if pat.kind == 2 && pat.flags & HL_ONELINE == 0 {
             update_si_end(&mut si, m_endpos.col, true);
@@ -2156,7 +2178,7 @@ fn push_next_match() {
                     if si.flags & 0x40000 != 0 {
                         si.flags |= HL_CONCEAL;
                     }
-                    si.next_list = ptr::null_mut();
+                    si.next_list = None;
                     check_keepend_slice(&mut rt.current_state, rt.keepend_level);
                     update_si_attr_in(&mut rt.current_state, patterns, last, syn_id_attr);
                 });
@@ -2389,8 +2411,8 @@ fn syntax_start(window: LiveWindow<'_>, line: i32) {
                         syn_stack_equal_slices(
                             state.saved_slice(),
                             rt.current_state.as_slice(),
-                            state.next_list,
-                            rt.current_next_list,
+                            state.next_list.as_ref(),
+                            rt.current_next_list.as_ref(),
                             |pat_idx, left, right| {
                                 if left.is_null() || right.is_null() {
                                     return false;
@@ -2580,7 +2602,7 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
                         let Some((si, cur_lnum, cur_col)) = with_rt(|rt| {
                             rt.current_state
                                 .last()
-                                .copied()
+                                .cloned()
                                 .map(|si| (si, rt.current_lnum, rt.current_col))
                         }) else {
                             break;
@@ -2593,9 +2615,10 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
                             found_flags = 0;
                             found_index = -1;
                         } else {
-                            let pat = with_patterns(key, |pats| pats[si.idx as usize]);
-                            found_flags = pat.flags;
-                            found_index = pat.sync_idx;
+                            (found_flags, found_index) = with_patterns(key, |pats| {
+                                let pat = &pats[si.idx as usize];
+                                (pat.flags, pat.sync_idx)
+                            });
                         }
                         found_line = cur_lnum;
                         found_column = cur_col;
@@ -2644,7 +2667,7 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
                                     line: found_line,
                                     col: found_column,
                                 };
-                                Some(*si)
+                                Some(si.clone())
                             } else {
                                 None
                             }
@@ -2679,12 +2702,12 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
 pub struct SynCluster {
     name: std::ffi::CString,
     upper: Vec<u8>,
-    list: *mut i16,
+    list: Option<IdList>,
 }
 struct KeywordEntry {
     name: std::ffi::CString,
     syn: SpSyn,
-    next_list: *mut i16,
+    next_list: Option<IdList>,
     flags: i32,
     cchar: i32,
 }
@@ -2692,25 +2715,17 @@ fn window_block() -> *mut SynBlock {
     crate::value::window::host::curwin_live()
         .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast())
 }
-fn syn_clear_pattern_entry(pat: &SynPattern, prev_kind: Option<u8>) {
-    // SAFETY: `pat` owns valid C pattern/regexp/list allocations on the main thread.
+fn syn_clear_pattern_entry(pat: &SynPattern) {
+    // SAFETY: `pat` owns valid C pattern/regexp allocations on the main thread.
     unsafe {
         crate::allocation::xfree(pat.pattern.cast());
         syn_hf::regfree(pat.prog.cast());
-        if prev_kind != Some(2) {
-            crate::allocation::xfree(pat.cont_list.cast());
-            crate::allocation::xfree(pat.next_list.cast());
-            crate::allocation::xfree(pat.syn.cont_in_list.cast());
-        }
     }
 }
 fn syn_clear_pattern(block: &SynBlock, index: i32) {
-    let (pat, prev_kind) = with_patterns(block_key(block), |pats| {
-        let idx = index as usize;
-        let prev = idx.checked_sub(1).map(|p| pats[p].kind);
-        (pats[idx], prev)
+    with_patterns(block_key(block), |pats| {
+        syn_clear_pattern_entry(&pats[index as usize]);
     });
-    syn_clear_pattern_entry(&pat, prev_kind);
 }
 /// Sentinel `SynPattern.sync_idx` value meaning `grouphere NONE` / `groupthere NONE` (no target).
 const NONE_IDX: i32 = -2;
@@ -2799,14 +2814,14 @@ fn clear_keywtab(block: &mut SynBlock) -> Vec<KeywordEntry> {
 
 fn syntax_clear(block: &mut SynBlock) {
     let key = block_key(block);
-    let (patterns, clusters) = with_store_mut(key, |store| {
+    let (patterns, _clusters) = with_store_mut(key, |store| {
         (
             mem::take(&mut store.patterns),
             mem::take(&mut store.clusters),
         )
     });
-    let keywords = clear_keywtab(block);
-    // SAFETY: `block` owns live `keywords`, `patterns`, `clusters`, and `linecont_*` allocations.
+    let _keywords = clear_keywtab(block);
+    // SAFETY: `block` owns live `patterns` and `linecont_*` allocations.
     unsafe {
         block.error = false;
         block.slow = false;
@@ -2815,18 +2830,10 @@ fn syntax_clear(block: &mut SynBlock) {
         block.spell = 0;
         block.containedin = 0;
         block.conceal = 0;
-        for entry in keywords {
-            crate::allocation::xfree(entry.next_list.cast());
-            crate::allocation::xfree(entry.syn.cont_in_list.cast());
-        }
-        for index in (0..patterns.len()).rev() {
-            let prev_kind = index.checked_sub(1).map(|p| patterns[p].kind);
-            syn_clear_pattern_entry(&patterns[index], prev_kind);
+        for pat in patterns.iter().rev() {
+            syn_clear_pattern_entry(pat);
         }
         block.patterns.len = 0;
-        for entry in clusters.iter().rev() {
-            crate::allocation::xfree(entry.list.cast());
-        }
         block.clusters.len = 0;
         block.spell_cluster = 0;
         block.nospell_cluster = 0;
@@ -2887,10 +2894,7 @@ fn syn_clear_one(id: i32, syncing: bool) {
     // SAFETY: `window_block()` is live on the main editor thread.
     unsafe {
         if !syncing {
-            for entry in syn_clear_keyword(&mut *block, id) {
-                crate::allocation::xfree(entry.next_list.cast());
-                crate::allocation::xfree(entry.syn.cont_in_list.cast());
-            }
+            let _ = syn_clear_keyword(&mut *block, id);
         }
         for index in matching_indices {
             syn_remove_pattern(&mut *block, index);
@@ -2917,8 +2921,8 @@ fn add_keyword(
     name: &core::ffi::CStr,
     id: i32,
     flags: i32,
-    contained: Option<&[i16]>,
-    next: Option<&[i16]>,
+    contained: Option<&IdList>,
+    next: Option<&IdList>,
     cchar: i32,
 ) {
     let ic = block.ic != 0;
@@ -2941,11 +2945,11 @@ fn add_keyword(
         name.to_owned()
     };
     let key_bytes = entry_name.as_bytes().to_vec();
-    let cont_in_list = contained.map_or(ptr::null_mut(), |ids| alloc_id_list(ids, true));
+    let cont_in_list = contained.cloned();
     if contained.is_some() {
         block.containedin = 1;
     }
-    let next_list = next.map_or(ptr::null_mut(), |ids| alloc_id_list(ids, true));
+    let next_list = next.cloned();
     let entry = KeywordEntry {
         name: entry_name,
         syn: SpSyn {
@@ -2985,81 +2989,81 @@ fn decode_id_list_prefix(first: i16, inc_tag: i32, flags: i32) -> Option<bool> {
     };
     matches.then_some(false)
 }
-unsafe fn in_id_list(si_idx: Option<usize>, list: *mut i16, syn: &SpSyn, flags: i32) -> i32 {
-    // SAFETY: `list` and `syn_block` are live on the main editor thread.
-    unsafe {
-        let id = syn.id;
-        if let Some(mut idx) = si_idx
-            && !syn.cont_in_list.is_null()
-            && with_rt(|rt| rt.current_state[idx].flags & HL_MATCH == 0)
-        {
-            let (pat_idx, syn_block) = with_rt(|rt| {
-                while idx > 0 && rt.current_state[idx].flags & HL_TRANS_CONT != 0 {
-                    idx -= 1;
-                }
-                (rt.current_state[idx].idx, rt.syn_block)
+fn in_id_list_ids(ids: &[i16], syn: &SpSyn, flags: i32) -> i32 {
+    let id = syn.id;
+    let Some((&first, rest)) = ids.split_first() else {
+        return 0;
+    };
+    let Some(positive) = decode_id_list_prefix(first, syn.inc_tag, flags) else {
+        return 0;
+    };
+    let search = if positive { ids } else { rest };
+    for &value in search {
+        if value == id {
+            return i32::from(positive);
+        }
+        if value >= 23000 {
+            let key = block_key(with_rt(|rt| rt.syn_block));
+            let nested = with_clusters(key, |clusters| {
+                clusters[(i32::from(value) - 23000) as usize].list.clone()
             });
-            if pat_idx >= 0 {
-                let pat_syn = with_patterns(block_key(syn_block), |pats| pats[pat_idx as usize]);
-                if in_id_list(None, syn.cont_in_list, &pat_syn.syn, pat_syn.flags) != 0 {
-                    return 1;
+            if let Some(ref nested_ids) = nested
+                && syn_hf::depth() < 30
+            {
+                syn_hf::set_depth(syn_hf::depth() + 1);
+                let found = in_id_list_ids(nested_ids, syn, flags);
+                syn_hf::set_depth(syn_hf::depth() - 1);
+                if found != 0 {
+                    return i32::from(positive);
                 }
             }
         }
-        if list.is_null() {
-            return 0;
-        }
-        if list == usize::MAX as *mut i16 {
-            return i32::from(flags & 1 == 0);
-        }
-        let ids = id_list_slice(list);
-        let Some((&first, rest)) = ids.split_first() else {
-            return 0;
-        };
-        let Some(positive) = decode_id_list_prefix(first, syn.inc_tag, flags) else {
-            return 0;
-        };
-        let search = if positive { ids } else { rest };
-        let syn_block = with_rt(|rt| rt.syn_block);
-        let key = block_key(syn_block);
-        for &value in search {
-            if value == id {
-                return i32::from(positive);
+    }
+    i32::from(!positive)
+}
+
+fn in_id_list(si_idx: Option<usize>, list: &ContList, syn: &SpSyn, flags: i32) -> i32 {
+    if let Some(mut idx) = si_idx
+        && let Some(ref cont_in) = syn.cont_in_list
+        && with_rt(|rt| rt.current_state[idx].flags & HL_MATCH == 0)
+    {
+        let (pat_idx, syn_block) = with_rt(|rt| {
+            while idx > 0 && rt.current_state[idx].flags & HL_TRANS_CONT != 0 {
+                idx -= 1;
             }
-            if value >= 23000 {
-                let nested = with_clusters(key, |clusters| {
-                    clusters[(i32::from(value) - 23000) as usize].list
-                });
-                if !nested.is_null() && syn_hf::depth() < 30 {
-                    syn_hf::set_depth(syn_hf::depth() + 1);
-                    let found = in_id_list(None, nested, syn, flags);
-                    syn_hf::set_depth(syn_hf::depth() - 1);
-                    if found != 0 {
-                        return i32::from(positive);
-                    }
-                }
+            (rt.current_state[idx].idx, rt.syn_block)
+        });
+        if pat_idx >= 0 {
+            let (pat_syn, pat_flags) = with_patterns(block_key(syn_block), |pats| {
+                let p = &pats[pat_idx as usize];
+                (p.syn.clone(), p.flags)
+            });
+            if in_id_list_ids(cont_in, &pat_syn, pat_flags) != 0 {
+                return 1;
             }
         }
-        i32::from(!positive)
+    }
+    match list {
+        ContList::None => 0,
+        ContList::AllNonContained => i32::from(flags & 1 == 0),
+        ContList::List(ids) => in_id_list_ids(ids, syn, flags),
     }
 }
 
 fn select_keyword(entries: &[KeywordEntry], si_idx: Option<usize>) -> Option<&KeywordEntry> {
     let (next_list, cont_list) = with_rt(|rt| {
         (
-            rt.current_next_list,
-            si_idx.map_or(ptr::null_mut(), |idx| rt.current_state[idx].cont_list),
+            rt.current_next_list.clone(),
+            si_idx.map_or(ContList::None, |idx| {
+                rt.current_state[idx].cont_list.clone()
+            }),
         )
     });
     entries.iter().rev().find(|entry| {
-        if !next_list.is_null() || si_idx.is_some() {
-            let (idx_arg, list_arg, flags_arg) = if !next_list.is_null() {
-                (None, next_list, 0)
-            } else {
-                (si_idx, cont_list, entry.flags)
-            };
-            // SAFETY: `list_arg` is null or a live `0`-terminated ID list on the main thread.
-            unsafe { in_id_list(idx_arg, list_arg, &entry.syn, flags_arg) != 0 }
+        if let Some(ref nl) = next_list {
+            in_id_list_ids(nl, &entry.syn, 0) != 0
+        } else if si_idx.is_some() {
+            in_id_list(si_idx, &cont_list, &entry.syn, entry.flags) != 0
         } else {
             entry.flags & 1 == 0
         }
@@ -3090,7 +3094,7 @@ struct KeywordMatch {
     id: i32,
     end: i32,
     flags: i32,
-    next: *mut i16,
+    next: Option<IdList>,
     cchar: i32,
 }
 
@@ -3099,7 +3103,7 @@ fn keyword_match_from_entry(entry: &KeywordEntry, end: i32) -> KeywordMatch {
         id: i32::from(entry.syn.id),
         end,
         flags: entry.flags,
-        next: entry.next_list,
+        next: entry.next_list.clone(),
         cchar: entry.cchar,
     }
 }
@@ -3438,41 +3442,6 @@ fn id_list_until_zero(slice: &[i16]) -> &[i16] {
     &slice[..end]
 }
 
-// SAFETY: immutable host table pointing to process-lifetime Native/Rust globals.
-/// Read a NUL-terminated (`0`-terminated) native `i16` ID list as a safe slice.
-/// # Safety
-/// `list` must be null or point to a valid `0`-terminated `i16` array.
-unsafe fn id_list_slice<'a>(list: *const i16) -> &'a [i16] {
-    if list.is_null() {
-        return &[];
-    }
-    let mut len = 0usize;
-    // SAFETY: Caller guarantees `list` is `0`-terminated.
-    unsafe {
-        while *list.add(len) != 0 {
-            len += 1;
-        }
-        core::slice::from_raw_parts(list, len)
-    }
-}
-
-/// Allocate a `0`-terminated native `i16` ID list from a Rust slice.
-/// Returns null if `ids` is empty and `allow_empty` is false.
-fn alloc_id_list(ids: &[i16], allow_empty: bool) -> *mut i16 {
-    if ids.is_empty() && !allow_empty {
-        return ptr::null_mut();
-    }
-    // SAFETY: Native allocator returns a valid allocation of `(ids.len() + 1) * 2` bytes.
-    unsafe {
-        let output =
-            crate::allocation::xmalloc((ids.len() + 1) * mem::size_of::<i16>()).cast::<i16>();
-        let dst = core::slice::from_raw_parts_mut(output, ids.len() + 1);
-        dst[..ids.len()].copy_from_slice(ids);
-        dst[ids.len()] = 0;
-        output
-    }
-}
-
 /// Pure safe Rust sorted set union (`add == true`) or difference (`add == false`) of two ID lists.
 fn merge_id_lists(first: &[i16], second: &[i16], add: bool) -> Vec<i16> {
     let mut a = first.to_vec();
@@ -3522,22 +3491,16 @@ fn find_cluster_id_slice(key: usize, name: &[u8]) -> i32 {
     })
 }
 
-fn syn_combine_list_slice(first: &mut *mut i16, second: &[i16], operation: ClusterOp) {
-    // SAFETY: `first` holds a nullable `0`-terminated native `i16` list owned by syntax state.
-    unsafe {
-        if (*first).is_null() || operation == ClusterOp::Contains {
-            if operation == ClusterOp::Contains {
-                crate::allocation::xfree((*first).cast());
-            }
-            if matches!(operation, ClusterOp::Contains | ClusterOp::Add) {
-                *first = alloc_id_list(second, false);
-            }
-            return;
+fn syn_combine_list_slice(first: &mut Option<IdList>, second: &[i16], operation: ClusterOp) {
+    match (first.as_deref(), operation) {
+        (_, ClusterOp::Contains) | (None, ClusterOp::Add) => {
+            *first = (!second.is_empty()).then(|| Arc::from(second));
         }
-        let merged = merge_id_lists(id_list_slice(*first), second, operation == ClusterOp::Add);
-        let output = alloc_id_list(&merged, false);
-        crate::allocation::xfree((*first).cast());
-        *first = output;
+        (None, ClusterOp::Remove) => {}
+        (Some(existing), ClusterOp::Add | ClusterOp::Remove) => {
+            let merged = merge_id_lists(existing, second, operation == ClusterOp::Add);
+            *first = (!merged.is_empty()).then(|| Arc::from(merged));
+        }
     }
 }
 
@@ -3585,7 +3548,7 @@ fn syn_add_cluster(bytes: &[u8]) -> i32 {
             store.clusters.push(SynCluster {
                 name,
                 upper,
-                list: ptr::null_mut(),
+                list: None,
             });
             store.clusters.len() as i32
         });
@@ -3949,9 +3912,7 @@ fn syn_cmd_clear(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                     }
                     let cluster_idx = (id - 23000) as usize;
                     with_store_mut(block_key(window_block()), |store| {
-                        let entry = &mut store.clusters[cluster_idx];
-                        crate::allocation::xfree(entry.list.cast());
-                        entry.list = ptr::null_mut();
+                        store.clusters[cluster_idx].list = None;
                     });
                 } else {
                     let id = reovim_syntax_group_id(arg, end.offset_from(arg) as usize);
@@ -4034,12 +3995,11 @@ pub(crate) fn classify_syntax_id(raw_id: i16, has_next: bool) -> SyntaxIdEntry {
     }
 }
 
-unsafe fn put_id_list(name: *const u8, list: *const i16, hl_id: i32) {
+unsafe fn put_id_list(name: *const u8, ids: &[i16], hl_id: i32) {
     // SAFETY: `put_id_list` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         syn_hf::puts_hl(name, hl_id, false);
         syn_hf::putchar(i32::from(b'='));
-        let ids = id_list_slice(list);
         for (idx, &raw_id) in ids.iter().enumerate() {
             let has_next = idx + 1 < ids.len();
             match classify_syntax_id(raw_id, has_next) {
@@ -4072,7 +4032,7 @@ fn syn_list_cluster(index: i32) {
         syn_hf::putchar(i32::from(b'\n'));
         let (name, list) = with_clusters(block_key(window_block()), |clusters| {
             let entry = &clusters[index as usize];
-            (entry.name.clone(), entry.list)
+            (entry.name.clone(), entry.list.clone())
         });
         syn_hf::msg_outtrans(name.as_ptr().cast(), 0, false);
         if reovim_base::editor_globals::msg_col() >= end_column {
@@ -4083,7 +4043,7 @@ fn syn_list_cluster(index: i32) {
             end_column = cols - 1;
         }
         syn_hf::advance_col(end_column);
-        if !list.is_null() {
+        if let Some(ref list) = list {
             put_id_list(
                 c"cluster".as_ptr().cast(),
                 list,
@@ -4203,7 +4163,7 @@ unsafe fn find_endpos(
             let mut best_index = -1;
             index = first_end;
             while index < pat_len {
-                let mut pat = with_patterns(key, |pats| pats[index as usize]);
+                let mut pat = with_patterns(key, |pats| pats[index as usize].clone());
                 if pat.kind != 3 {
                     break;
                 }
@@ -4226,7 +4186,7 @@ unsafe fn find_endpos(
                 break;
             }
             if let Some(si) = skip_idx {
-                let mut skip_pat = with_patterns(key, |pats| pats[si as usize]);
+                let mut skip_pat = with_patterns(key, |pats| pats[si as usize].clone());
                 let leading = (column - skip_pat.offsets[6]).max(0);
                 m.ic = skip_pat.ic;
                 m.prog = skip_pat.prog.cast();
@@ -4249,7 +4209,7 @@ unsafe fn find_endpos(
                     continue;
                 }
             }
-            let pat = with_patterns(key, |pats| pats[best_index as usize]);
+            let pat = with_patterns(key, |pats| pats[best_index as usize].clone());
             syn_apply_match_offset(out.match_end, &best, &pat, 1, 1, false);
             if out.match_end.line == start.line && out.match_end.col < start.col {
                 out.match_end.col = start.col;
@@ -4288,37 +4248,24 @@ unsafe fn find_endpos(
         *crate::regex::ext_in() = ptr::null_mut();
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 struct KeywordListState {
     contained: i32,
-    next: *const i16,
-    containedin: *const i16,
+    next: Option<IdList>,
+    containedin: Option<IdList>,
     skipnl: i32,
     skipwhite: i32,
     skipempty: i32,
 }
 
-impl Default for KeywordListState {
-    fn default() -> Self {
-        Self {
-            contained: 0,
-            next: ptr::null(),
-            containedin: ptr::null(),
-            skipnl: 0,
-            skipwhite: 0,
-            skipempty: 0,
-        }
-    }
-}
-
 impl KeywordListState {
-    fn needs_newline(&self, flags: i32, cont_in: *const i16, next: *const i16) -> bool {
+    fn needs_newline(&self, flags: i32, cont_in: Option<&IdList>, next: Option<&IdList>) -> bool {
         self.contained != flags & 1
             || self.skipnl != flags & 0x80
             || self.skipwhite != flags & 0x100
             || self.skipempty != flags & 0x200
-            || self.containedin != cont_in
-            || self.next != next
+            || !id_list_opt_ptr_eq(self.containedin.as_ref(), cont_in)
+            || !id_list_opt_ptr_eq(self.next.as_ref(), next)
     }
 
     fn reset(&mut self) {
@@ -4348,8 +4295,11 @@ fn syn_list_keywords(key: usize, id: i32, ic: bool, mut did_header: bool, hl_id:
                 if i32::from(entry.syn.id) != id {
                     continue;
                 }
-                let force_newline =
-                    prev.needs_newline(entry.flags, entry.syn.cont_in_list, entry.next_list);
+                let force_newline = prev.needs_newline(
+                    entry.flags,
+                    entry.syn.cont_in_list.as_ref(),
+                    entry.next_list.as_ref(),
+                );
                 let outlen = if force_newline {
                     0
                 } else {
@@ -4366,19 +4316,26 @@ fn syn_list_keywords(key: usize, id: i32, ic: bool, mut did_header: bool, hl_id:
                         syn_hf::putchar(32);
                         prev.contained = entry.flags & 1;
                     }
-                    if entry.syn.cont_in_list != prev.containedin.cast_mut() {
+                    if !id_list_opt_ptr_eq(
+                        entry.syn.cont_in_list.as_ref(),
+                        prev.containedin.as_ref(),
+                    ) {
                         put_id_list(
                             c"containedin".as_ptr().cast(),
-                            entry.syn.cont_in_list,
+                            entry.syn.cont_in_list.as_deref().unwrap_or(&[]),
                             hl_id,
                         );
                         syn_hf::putchar(32);
-                        prev.containedin = entry.syn.cont_in_list;
+                        prev.containedin = entry.syn.cont_in_list.clone();
                     }
-                    if entry.next_list != prev.next.cast_mut() {
-                        put_id_list(c"nextgroup".as_ptr().cast(), entry.next_list, hl_id);
+                    if !id_list_opt_ptr_eq(entry.next_list.as_ref(), prev.next.as_ref()) {
+                        put_id_list(
+                            c"nextgroup".as_ptr().cast(),
+                            entry.next_list.as_deref().unwrap_or(&[]),
+                            hl_id,
+                        );
                         syn_hf::putchar(32);
-                        prev.next = entry.next_list;
+                        prev.next = entry.next_list.clone();
                         if entry.flags & 0x80 != 0 {
                             syn_hf::puts_hl(c"skipnl".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
@@ -4417,7 +4374,7 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
         let pat_len = with_patterns(key, |pats| pats.len() as i32);
         let mut index = 0;
         while index < pat_len && !syn_hf::got_int() {
-            let pat = with_patterns(key, |pats| pats[index as usize]);
+            let pat = with_patterns(key, |pats| pats[index as usize].clone());
             if i32::from(pat.syn.id) != id || pat.syncing != syncing {
                 index += 1;
                 continue;
@@ -4430,17 +4387,17 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
                 syn_hf::putchar(32);
             } else if pat.kind == 2 {
                 while index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 2) {
-                    let p = with_patterns(key, |pats| pats[index as usize]);
+                    let p = with_patterns(key, |pats| pats[index as usize].clone());
                     put_pattern(c"start".as_ptr().cast(), 61, &p, hl_id);
                     index += 1;
                 }
                 if index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 4) {
-                    let p = with_patterns(key, |pats| pats[index as usize]);
+                    let p = with_patterns(key, |pats| pats[index as usize].clone());
                     put_pattern(c"skip".as_ptr().cast(), 61, &p, hl_id);
                     index += 1;
                 }
                 while index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 3) {
-                    let p = with_patterns(key, |pats| pats[index as usize]);
+                    let p = with_patterns(key, |pats| pats[index as usize].clone());
                     put_pattern(c"end".as_ptr().cast(), 61, &p, hl_id);
                     index += 1;
                 }
@@ -4465,14 +4422,14 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
                     syn_hf::putchar(32);
                 }
             }
-            if !pat.cont_list.is_null() {
-                put_id_list(c"contains".as_ptr().cast(), pat.cont_list, hl_id);
+            if let Some(ref cont_list) = pat.cont_list {
+                put_id_list(c"contains".as_ptr().cast(), cont_list, hl_id);
             }
-            if !pat.syn.cont_in_list.is_null() {
-                put_id_list(c"containedin".as_ptr().cast(), pat.syn.cont_in_list, hl_id);
+            if let Some(ref cont_in_list) = pat.syn.cont_in_list {
+                put_id_list(c"containedin".as_ptr().cast(), cont_in_list, hl_id);
             }
-            if !pat.next_list.is_null() {
-                put_id_list(c"nextgroup".as_ptr().cast(), pat.next_list, hl_id);
+            if let Some(ref next_list) = pat.next_list {
+                put_id_list(c"nextgroup".as_ptr().cast(), next_list, hl_id);
                 for (flag, name) in [
                     (0x100, c"skipwhite"),
                     (0x80, c"skipnl"),
@@ -5220,13 +5177,14 @@ fn syn_cmd_cluster(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                 let Some((len, op)) = parse_cluster_op(bytes) else {
                     break;
                 };
-                let mut list = ptr::null_mut();
+                let mut list: Option<IdList> = None;
                 if get_id_list(&mut rest, len as i32, &mut list, command_skipped(args)) == 0 {
                     syn_hf::error(5, rest);
                     break;
                 }
-                if id >= 0 && !list.is_null() {
-                    let list_slice = id_list_slice(list);
+                if id >= 0
+                    && let Some(ref list_slice) = list
+                {
                     with_store_mut(block_key(window_block()), |store| {
                         syn_combine_list_slice(
                             &mut store.clusters[id as usize].list,
@@ -5235,7 +5193,6 @@ fn syn_cmd_cluster(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                         );
                     });
                 }
-                crate::allocation::xfree(list.cast());
                 found = true;
             }
             if found {
@@ -5332,15 +5289,14 @@ fn syn_cmd_include(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
     }
 }
 
-#[repr(C)]
 pub struct SynOptions {
     flags: i32,
     keyword: bool,
     sync_idx: *mut i32,
     has_cont_list: bool,
-    cont_list: *mut i16,
-    cont_in_list: *mut i16,
-    next_list: *mut i16,
+    cont_list: Option<IdList>,
+    cont_in_list: Option<IdList>,
+    next_list: Option<IdList>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IdListToken<'a> {
@@ -5386,7 +5342,12 @@ fn classify_id_list_token(token: &[u8]) -> IdListToken<'_> {
     }
 }
 
-unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip: bool) -> i32 {
+unsafe fn get_id_list(
+    arg: *mut *mut u8,
+    keylen: i32,
+    list: &mut Option<IdList>,
+    skip: bool,
+) -> i32 {
     // SAFETY: Caller passes valid `arg` cursor and `list` output pointer for syntax group ID parsing.
     unsafe {
         let mut p = ptr::null_mut();
@@ -5508,8 +5469,8 @@ unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip:
         if failed || !has_result {
             return 0;
         }
-        if (*list).is_null() {
-            *list = alloc_id_list(&ids, true);
+        if list.is_none() {
+            *list = Some(Arc::from(ids));
         }
         1
     }
@@ -5665,7 +5626,7 @@ pub(crate) fn parse_syn_sync_arg(token: &[u8]) -> Option<SynSyncArg> {
 
 unsafe fn get_syn_options(
     mut arg: *mut u8,
-    opt: *mut SynOptions,
+    opt: &mut SynOptions,
     conceal_char: *mut i32,
     skip: i32,
 ) -> *mut u8 {
@@ -5675,24 +5636,24 @@ unsafe fn get_syn_options(
             return arg;
         }
         if (*window_block()).conceal != 0 {
-            (*opt).flags |= HL_CONCEAL;
+            opt.flags |= HL_CONCEAL;
         }
         loop {
             let tail = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-            let Some(SynOptionMatch { len, kind, flags }) = match_syn_option(tail, (*opt).keyword)
+            let Some(SynOptionMatch { len, kind, flags }) = match_syn_option(tail, opt.keyword)
             else {
                 break;
             };
             match kind {
                 1..=3 => {
-                    if kind == 1 && !(*opt).has_cont_list {
+                    if kind == 1 && !opt.has_cont_list {
                         syn_hf::error(9, ptr::null());
                         return ptr::null_mut();
                     }
                     let (keylen, list) = match kind {
-                        1 => (8, ptr::addr_of_mut!((*opt).cont_list)),
-                        2 => (11, ptr::addr_of_mut!((*opt).cont_in_list)),
-                        _ => (9, ptr::addr_of_mut!((*opt).next_list)),
+                        1 => (8, &mut opt.cont_list),
+                        2 => (11, &mut opt.cont_in_list),
+                        _ => (9, &mut opt.next_list),
                     };
                     if get_id_list(&mut arg, keylen, list, skip != 0) == 0 {
                         return ptr::null_mut();
@@ -5710,10 +5671,10 @@ unsafe fn get_syn_options(
                     arg = skipwhite(arg.offset((advance + 6) as isize));
                 }
                 _ => {
-                    (*opt).flags |= flags;
+                    opt.flags |= flags;
                     arg = skipwhite(arg.add(len));
                     if flags == 0x10 || flags == 0x20 {
-                        if (*opt).sync_idx.is_null() {
+                        if opt.sync_idx.is_null() {
                             syn_hf::plain_error(
                                 c"E393: group[t]here not accepted here".as_ptr().cast(),
                             );
@@ -5728,14 +5689,14 @@ unsafe fn get_syn_options(
                         arg = arg.add(name_len);
                         let name_bytes = core::slice::from_raw_parts(start, name_len);
                         if name_bytes == b"NONE" {
-                            *(*opt).sync_idx = NONE_IDX;
+                            *opt.sync_idx = NONE_IDX;
                         } else {
                             let id = reovim_syntax_group_id(start, name_len);
                             let found_idx = with_patterns(block_key(window_block()), |patterns| {
                                 find_sync_region_pattern_idx(patterns, id)
                             });
                             if let Some(idx) = found_idx {
-                                *(*opt).sync_idx = idx;
+                                *opt.sync_idx = idx;
                             } else {
                                 let mut err_name = Vec::with_capacity(name_len + 1);
                                 err_name.extend_from_slice(name_bytes);
@@ -5795,9 +5756,9 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                     keyword: true,
                     sync_idx: ptr::null_mut(),
                     has_cont_list: false,
-                    cont_list: ptr::null_mut(),
-                    cont_in_list: ptr::null_mut(),
-                    next_list: ptr::null_mut(),
+                    cont_list: None,
+                    cont_in_list: None,
+                    next_list: None,
                 };
                 let mut conceal = 0;
                 let mut count = 0;
@@ -5816,9 +5777,8 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                 }
                 if !command_skipped(args) {
                     syn_incl_toplevel(id, &mut opt.flags);
-                    let contained =
-                        (!opt.cont_in_list.is_null()).then(|| id_list_slice(opt.cont_in_list));
-                    let next = (!opt.next_list.is_null()).then(|| id_list_slice(opt.next_list));
+                    let contained = opt.cont_in_list.as_ref();
+                    let next = opt.next_list.as_ref();
                     let block = &mut *window_block();
                     let mut scratch = Vec::new();
                     for raw_kw in buffer.split(|&b| b == 0).take(count) {
@@ -5851,8 +5811,6 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                         }
                     }
                 }
-                reovim_base::array_host::free(opt.cont_in_list.cast());
-                reovim_base::array_host::free(opt.next_list.cast());
             }
         }
         if rest.is_null() {
@@ -5883,9 +5841,9 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 ptr::null_mut()
             },
             has_cont_list: true,
-            cont_list: ptr::null_mut(),
-            cont_in_list: ptr::null_mut(),
-            next_list: ptr::null_mut(),
+            cont_list: None,
+            cont_in_list: None,
+            next_list: None,
         };
         rest = get_syn_options(rest, &mut opt, &mut conceal, args.skip);
         init_syn_patterns();
@@ -5903,6 +5861,7 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(id, &mut opt.flags);
+                    let has_containedin = opt.cont_in_list.is_some();
                     let mut pat = value;
                     pat.syncing = syncing != 0;
                     pat.kind = 1;
@@ -5920,7 +5879,7 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                         store.patterns.len() as i32
                     });
                     (*block).patterns.len = new_len;
-                    if !opt.cont_in_list.is_null() {
+                    if has_containedin {
                         (*block).containedin = 1;
                     }
                     if opt.flags & HL_SYNC != 0 {
@@ -5937,9 +5896,6 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
         }
         syn_hf::regfree(value.prog.cast());
         reovim_base::array_host::free(value.pattern.cast());
-        reovim_base::array_host::free(opt.cont_list.cast());
-        reovim_base::array_host::free(opt.cont_in_list.cast());
-        reovim_base::array_host::free(opt.next_list.cast());
         if rest.is_null() {
             syn_hf::error(5, arg);
         }
@@ -6008,9 +5964,9 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
             keyword: false,
             sync_idx: ptr::null_mut(),
             has_cont_list: true,
-            cont_list: ptr::null_mut(),
-            cont_in_list: ptr::null_mut(),
-            next_list: ptr::null_mut(),
+            cont_list: None,
+            cont_in_list: None,
+            next_list: None,
         };
         while !rest.is_null() && !ends_command(*rest) {
             rest = get_syn_options(rest, &mut opt, &mut conceal, args.skip);
@@ -6095,7 +6051,7 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                         // Iterate in reverse to preserve LIFO ordering of the original linked list.
                         for (kind, entries) in lists.iter().enumerate() {
                             for (entry_group, entry_pattern) in entries.iter().rev() {
-                                let mut pat = **entry_pattern;
+                                let mut pat = (**entry_pattern).clone();
                                 pat.syncing = syncing != 0;
                                 pat.kind = match kind {
                                     0 => 2,
@@ -6108,12 +6064,12 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                                 pat.match_id = *entry_group as i16;
                                 pat.cchar = conceal;
                                 if kind == 0 {
-                                    pat.cont_list = opt.cont_list;
-                                    pat.syn.cont_in_list = opt.cont_in_list;
-                                    if !opt.cont_in_list.is_null() {
+                                    pat.cont_list = opt.cont_list.clone();
+                                    pat.syn.cont_in_list = opt.cont_in_list.clone();
+                                    if opt.cont_in_list.is_some() {
                                         has_containedin = true;
                                     }
-                                    pat.next_list = opt.next_list;
+                                    pat.next_list = opt.next_list.clone();
                                 }
                                 store.patterns.push(pat);
                                 if opt.flags & HL_FOLD != 0 {
@@ -6143,9 +6099,6 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                     reovim_base::array_host::free(entry_pattern.pattern.cast());
                 }
             }
-            reovim_base::array_host::free(opt.cont_list.cast());
-            reovim_base::array_host::free(opt.cont_in_list.cast());
-            reovim_base::array_host::free(opt.next_list.cast());
             if missing {
                 syn_hf::error(19, arg);
             } else if illegal || rest.is_null() {
@@ -6345,12 +6298,12 @@ fn syn_current_attr(
             let cur_cont_list;
             (cur_idx, cur_cont_list) = with_rt(|rt| {
                 if let Some(last) = rt.current_state.last() {
-                    (Some(rt.current_state.len() - 1), last.cont_list)
+                    (Some(rt.current_state.len() - 1), last.cont_list.clone())
                 } else {
-                    (None, ptr::null_mut())
+                    (None, ContList::None)
                 }
             });
-            if (*syn_block).containedin != 0 || cur_idx.is_none() || !cur_cont_list.is_null() {
+            if (*syn_block).containedin != 0 || cur_idx.is_none() || !cur_cont_list.is_none() {
                 if keywords {
                     // Before this first lookup, only chartab copies and state reads ran.
                     // Subsequent iterations reacquire the line after regexp/callback work.
@@ -6424,7 +6377,7 @@ fn syn_current_attr(
                                 cur.trans_id = id;
                                 cur.attr = new_attr;
                             }
-                            cur.cont_list = ptr::null_mut();
+                            cur.cont_list = ContList::None;
                             cur.next_list = kw.next;
                             check_keepend_slice(&mut rt.current_state, rt.keepend_level);
                             Some(last_idx)
@@ -6440,20 +6393,20 @@ fn syn_current_attr(
                             rt.next_match_col = i32::MAX;
                         });
                         for idx in (0..pat_len).rev() {
-                            let mut pat = with_patterns(key, |pats| pats[idx as usize]);
+                            let mut pat = with_patterns(key, |pats| pats[idx as usize].clone());
                             if pat.syncing != syncing
                                 || (!displaying && pat.flags & 0x1000 != 0)
                                 || !matches!(pat.kind, 1 | 2)
                             {
                                 continue;
                             }
-                            let current_next_list = with_rt(|rt| rt.current_next_list);
-                            let eligible = if !current_next_list.is_null() {
-                                in_id_list(None, current_next_list, &pat.syn, 0) != 0
+                            let current_next_list = with_rt(|rt| rt.current_next_list.clone());
+                            let eligible = if let Some(ref next_ids) = current_next_list {
+                                in_id_list_ids(next_ids, &pat.syn, 0) != 0
                             } else if cur_idx.is_none() {
                                 pat.flags & 1 == 0
                             } else {
-                                in_id_list(cur_idx, cur_cont_list, &pat.syn, pat.flags) != 0
+                                in_id_list(cur_idx, &cur_cont_list, &pat.syn, pat.flags) != 0
                             };
                             if !eligible {
                                 continue;
@@ -6581,10 +6534,10 @@ fn syn_current_attr(
                             )
                         });
                     if next_match_idx >= 0 && next_match_col == cur_col {
-                        let pat = with_patterns(key, |pats| pats[next_match_idx as usize]);
+                        let pat = with_patterns(key, |pats| pats[next_match_idx as usize].clone());
                         if m_endpos.line == cur_lnum
                             && m_endpos.col == cur_col
-                            && !pat.next_list.is_null()
+                            && pat.next_list.is_some()
                         {
                             with_rt_mut(|rt| {
                                 rt.current_next_list = pat.next_list;
@@ -6602,7 +6555,7 @@ fn syn_current_attr(
                     }
                 }
             }
-            if !with_rt(|rt| rt.current_next_list.is_null()) && !keep_next {
+            if with_rt(|rt| rt.current_next_list.is_some()) && !keep_next {
                 if !found {
                     let (cur_lnum, cur_col, next_flags) =
                         with_rt(|rt| (rt.current_lnum, rt.current_col, rt.current_next_flags));
@@ -6615,7 +6568,7 @@ fn syn_current_attr(
                     }
                 }
                 with_rt_mut(|rt| {
-                    rt.current_next_list = ptr::null_mut();
+                    rt.current_next_list = None;
                     rt.next_match_idx = -1;
                 });
                 if !zero_next {
@@ -6653,7 +6606,7 @@ fn syn_current_attr(
                         rt.current_flags = active.flags;
                         rt.current_seqnr = active.seqnr;
                         rt.current_sub_char = active.cchar;
-                        found_active = Some((idx, active.cont_list));
+                        found_active = Some((idx, active.cont_list.clone()));
                         break;
                     }
                 }
@@ -6663,18 +6616,18 @@ fn syn_current_attr(
                 let mut syn = SpSyn {
                     inc_tag: 0,
                     id: 0,
-                    cont_in_list: ptr::null_mut(),
+                    cont_in_list: None,
                 };
                 if (*syn_block).spell_cluster == 0 {
                     if (*syn_block).nospell_cluster == 0 || cur_trans_id == 0 {
                         *spell = (*syn_block).spell != 2;
-                    } else if let Some((active_idx, cont_list)) = active_match {
+                    } else if let Some((active_idx, ref cont_list)) = active_match {
                         syn.id = (*syn_block).nospell_cluster as i16;
                         *spell = in_id_list(Some(active_idx), cont_list, &syn, 0) == 0;
                     }
                 } else if cur_trans_id == 0 {
                     *spell = (*syn_block).spell == 1;
-                } else if let Some((active_idx, cont_list)) = active_match {
+                } else if let Some((active_idx, ref cont_list)) = active_match {
                     syn.id = (*syn_block).spell_cluster as i16;
                     *spell = in_id_list(Some(active_idx), cont_list, &syn, 0) != 0;
                     if (*syn_block).nospell_cluster != 0 {
@@ -6709,7 +6662,7 @@ fn syn_current_attr(
         }
         let (has_next, cur_lnum, cur_col, next_flags) = with_rt(|rt| {
             (
-                !rt.current_next_list.is_null(),
+                rt.current_next_list.is_some(),
                 rt.current_lnum,
                 rt.current_col,
                 rt.current_next_flags,
@@ -6719,7 +6672,7 @@ fn syn_current_attr(
             line = syn_hf::line(syn_buf, cur_lnum);
             let col = cur_col as usize;
             if *line.add(col) != 0 && *line.add(col + 1) == 0 && next_flags & (0x80 | 0x200) == 0 {
-                with_rt_mut(|rt| rt.current_next_list = ptr::null_mut());
+                with_rt_mut(|rt| rt.current_next_list = None);
             }
         }
         crate::regex::reovim_unref_extmatch(*crate::regex::ext_out());
@@ -6754,7 +6707,7 @@ pub struct SynRuntime {
     pub current_finished: bool,
     pub current_state: Vec<StateItem>,
     pub current_state_valid: bool,
-    pub current_next_list: *mut i16,
+    pub current_next_list: Option<IdList>,
     pub current_next_flags: i32,
     pub current_line_id: i32,
     pub syn_win: *mut c_void,
@@ -6770,23 +6723,12 @@ mod layout_tests {
     fn syntax_struct_invariants() {
         assert_eq!(mem::offset_of!(Pos, line), 0);
         assert!(mem::offset_of!(Pos, col) >= mem::size_of::<i32>());
-        assert_eq!(mem::offset_of!(SpSyn, inc_tag), 0);
-        assert!(mem::offset_of!(SpSyn, cont_in_list) >= mem::offset_of!(SpSyn, id));
         assert_eq!(mem::offset_of!(SynTime, total), 0);
-        assert!(
-            mem::size_of::<SynPattern>()
-                >= mem::offset_of!(SynPattern, time) + mem::size_of::<SynTime>()
-        );
-        assert!(
-            mem::size_of::<StateItem>()
-                >= mem::offset_of!(StateItem, extmatch) + mem::size_of::<*mut ExtMatch>()
-        );
         assert!(
             mem::size_of::<SynBlock>()
                 >= mem::offset_of!(SynBlock, last_tick) + mem::size_of::<u64>()
         );
         assert_eq!(mem::offset_of!(TimeEntry, total), 0);
-        assert_eq!(mem::offset_of!(SynOptions, flags), 0);
         assert_eq!(mem::offset_of!(KeyValue, key), 0);
     }
 }
@@ -7108,8 +7050,8 @@ mod tests {
             flags,
             seqnr: 0,
             cchar: 0,
-            cont_list: ptr::null_mut(),
-            next_list: ptr::null_mut(),
+            cont_list: ContList::None,
+            next_list: None,
             extmatch: ptr::null_mut(),
         }
     }
@@ -7127,12 +7069,12 @@ mod tests {
             sync_idx: 0,
             line_id: 0,
             start_col: 0,
-            cont_list: ptr::null_mut(),
-            next_list: ptr::null_mut(),
+            cont_list: None,
+            next_list: None,
             syn: SpSyn {
                 inc_tag: 0,
                 id,
-                cont_in_list: ptr::null_mut(),
+                cont_in_list: None,
             },
             pattern: ptr::null_mut(),
             prog: ptr::null_mut(),
@@ -7342,23 +7284,40 @@ mod tests {
         assert!(syn_stack_equal_slices(
             &saved,
             &cur,
-            ptr::null_mut(),
-            ptr::null_mut(),
+            None,
+            None,
+            |_, _, _| false
+        ));
+        let list_a: IdList = Arc::from([1i16, 2]);
+        let list_a_clone = Arc::clone(&list_a);
+        let list_b: IdList = Arc::from([1i16, 2]);
+        assert!(syn_stack_equal_slices(
+            &saved,
+            &cur,
+            Some(&list_a),
+            Some(&list_a_clone),
+            |_, _, _| false
+        ));
+        assert!(!syn_stack_equal_slices(
+            &saved,
+            &cur,
+            Some(&list_a),
+            Some(&list_b),
             |_, _, _| false
         ));
         assert!(!syn_stack_equal_slices(
             &saved,
             &[],
-            ptr::null_mut(),
-            ptr::null_mut(),
+            None,
+            None,
             |_, _, _| true
         ));
         let cur_diff = [blank_state_item(4, 0)];
         assert!(!syn_stack_equal_slices(
             &saved,
             &cur_diff,
-            ptr::null_mut(),
-            ptr::null_mut(),
+            None,
+            None,
             |_, _, _| true
         ));
     }
@@ -7436,7 +7395,7 @@ mod tests {
             current_finished: false,
             current_state: vec![StateItem::default(), StateItem::default()],
             current_state_valid: true,
-            current_next_list: ptr::null_mut(),
+            current_next_list: None,
             current_next_flags: 0,
             current_line_id: 0,
             syn_win: ptr::null_mut(),
@@ -7458,7 +7417,7 @@ mod tests {
         assert_eq!(rt.next_match_idx, -1);
         assert_eq!(rt.next_match_end_idx, 0);
         assert!(!rt.current_state_stored);
-        assert!(rt.current_next_list.is_null());
+        assert!(rt.current_next_list.is_none());
     }
 
     #[test]
@@ -7733,12 +7692,12 @@ mod tests {
             sync_idx: 0,
             line_id: 0,
             start_col: 0,
-            cont_list: core::ptr::null_mut(),
-            next_list: core::ptr::null_mut(),
+            cont_list: None,
+            next_list: None,
             syn: SpSyn {
                 inc_tag: 0,
                 id,
-                cont_in_list: core::ptr::null_mut(),
+                cont_in_list: None,
             },
             pattern: core::ptr::null_mut(),
             prog: core::ptr::null_mut(),
@@ -7779,12 +7738,12 @@ mod tests {
             sync_idx,
             line_id: 0,
             start_col: 0,
-            cont_list: core::ptr::null_mut(),
-            next_list: core::ptr::null_mut(),
+            cont_list: None,
+            next_list: None,
             syn: SpSyn {
                 inc_tag: 0,
                 id,
-                cont_in_list: core::ptr::null_mut(),
+                cont_in_list: None,
             },
             pattern: core::ptr::null_mut(),
             prog: core::ptr::null_mut(),
@@ -7825,11 +7784,11 @@ mod tests {
         let pat = SynPattern::default();
         assert_eq!(pat.kind, 0);
         assert!(!pat.syncing);
-        assert!(pat.cont_list.is_null());
-        assert!(pat.next_list.is_null());
+        assert!(pat.cont_list.is_none());
+        assert!(pat.next_list.is_none());
         assert!(pat.pattern.is_null());
         assert!(pat.prog.is_null());
-        assert!(pat.syn.cont_in_list.is_null());
+        assert!(pat.syn.cont_in_list.is_none());
 
         let m = empty_regex_match();
         assert!(m.prog.is_null());
@@ -7871,12 +7830,17 @@ mod tests {
         assert_eq!(pool.free_count(), 10);
 
         let mut st = KeywordListState::default();
-        assert!(!st.needs_newline(0, ptr::null(), ptr::null()));
-        assert!(st.needs_newline(1, ptr::null(), ptr::null()));
-        assert!(st.needs_newline(0x80, ptr::null(), ptr::null()));
+        assert!(!st.needs_newline(0, None, None));
+        assert!(st.needs_newline(1, None, None));
+        assert!(st.needs_newline(0x80, None, None));
         st.contained = 1;
         st.skipwhite = 0x100;
-        assert!(!st.needs_newline(0x101, ptr::null(), ptr::null()));
+        assert!(!st.needs_newline(0x101, None, None));
+        let next_a: IdList = Arc::from([10i16]);
+        let next_b: IdList = Arc::from([10i16]);
+        st.next = Some(Arc::clone(&next_a));
+        assert!(!st.needs_newline(0x101, None, Some(&next_a)));
+        assert!(st.needs_newline(0x101, None, Some(&next_b)));
         st.reset();
         assert_eq!(st, KeywordListState::default());
     }
@@ -7939,5 +7903,105 @@ mod tests {
         assert!(!block.is_present());
         syn_stack_free_block(&mut block);
         assert!(with_store(key, |_| ()).is_none());
+    }
+
+    #[test]
+    fn cont_list_and_syn_combine_list_slice_without_unsafe() {
+        assert_eq!(ContList::default(), ContList::None);
+        assert!(ContList::None.is_none());
+        assert!(!ContList::AllNonContained.is_none());
+        let list_a = ContList::from_opt(Some(Arc::from([3i16, 7])));
+        assert!(!list_a.is_none());
+        assert_eq!(ContList::from_opt(None), ContList::None);
+
+        let mut list: Option<IdList> = None;
+        syn_combine_list_slice(&mut list, &[5, 2], ClusterOp::Remove);
+        assert!(list.is_none());
+
+        syn_combine_list_slice(&mut list, &[5, 2], ClusterOp::Add);
+        assert_eq!(list.as_deref(), Some(&[5i16, 2][..]));
+
+        syn_combine_list_slice(&mut list, &[2, 8], ClusterOp::Add);
+        assert_eq!(list.as_deref(), Some(&[2i16, 5, 8][..]));
+
+        syn_combine_list_slice(&mut list, &[5], ClusterOp::Remove);
+        assert_eq!(list.as_deref(), Some(&[2i16, 8][..]));
+
+        syn_combine_list_slice(&mut list, &[2, 8], ClusterOp::Remove);
+        assert!(list.is_none());
+
+        syn_combine_list_slice(&mut list, &[10, 20], ClusterOp::Contains);
+        assert_eq!(list.as_deref(), Some(&[10i16, 20][..]));
+
+        syn_combine_list_slice(&mut list, &[], ClusterOp::Contains);
+        assert!(list.is_none());
+    }
+
+    #[test]
+    fn in_id_list_handles_cont_list_variants_prefixes_and_containedin_without_unsafe() {
+        let syn_plain = SpSyn {
+            inc_tag: 0,
+            id: 5,
+            cont_in_list: None,
+        };
+        assert_eq!(in_id_list(None, &ContList::None, &syn_plain, 0), 0);
+        assert_eq!(
+            in_id_list(None, &ContList::AllNonContained, &syn_plain, 0),
+            1
+        );
+        assert_eq!(
+            in_id_list(None, &ContList::AllNonContained, &syn_plain, 1),
+            0
+        );
+
+        let exact = ContList::List(Arc::from([3i16, 5, 9]));
+        assert_eq!(in_id_list(None, &exact, &syn_plain, 0), 1);
+        let miss = ContList::List(Arc::from([3i16, 9]));
+        assert_eq!(in_id_list(None, &miss, &syn_plain, 0), 0);
+
+        // ALLBUT (20000 + inc_tag followed by excluded IDs)
+        let all_but = ContList::List(Arc::from([20000i16, 5]));
+        assert_eq!(in_id_list(None, &all_but, &syn_plain, 0), 0);
+        let other = SpSyn {
+            inc_tag: 0,
+            id: 7,
+            cont_in_list: None,
+        };
+        assert_eq!(in_id_list(None, &all_but, &other, 0), 1);
+
+        // TOP (21000) matches non-contained (`flags & 1 == 0`) or `0x80000`
+        let top_only = ContList::List(Arc::from([21000i16]));
+        assert_eq!(in_id_list(None, &top_only, &syn_plain, 0), 1);
+        assert_eq!(in_id_list(None, &top_only, &syn_plain, 1), 0);
+
+        // CONTAINED (22000) matches contained (`flags & 1 != 0`)
+        let contained_only = ContList::List(Arc::from([22000i16]));
+        assert_eq!(in_id_list(None, &contained_only, &syn_plain, 1), 1);
+        assert_eq!(in_id_list(None, &contained_only, &syn_plain, 0), 0);
+
+        // `cont_in_list` via `si_idx` follows `HL_TRANS_CONT` and skips `HL_MATCH`
+        let mut block = Box::new(blank_syn_block());
+        let block_ptr: *mut SynBlock = &mut *block;
+        let key = block_key(block_ptr);
+        with_store_mut(key, |store| {
+            store.patterns.push(blank_syn_pattern(42, 0, 0));
+            store.patterns.push(blank_syn_pattern(99, 0, HL_TRANSP));
+        });
+        with_rt_mut(|rt| {
+            rt.syn_block = block_ptr;
+            rt.current_state = vec![
+                blank_state_item(0, 0),
+                blank_state_item(1, HL_TRANS_CONT),
+                blank_state_item(0, HL_MATCH),
+            ];
+        });
+        let syn_cont_in = SpSyn {
+            inc_tag: 0,
+            id: 77,
+            cont_in_list: Some(Arc::from([42i16])),
+        };
+        assert_eq!(in_id_list(Some(1), &ContList::None, &syn_cont_in, 0), 1);
+        assert_eq!(in_id_list(Some(2), &ContList::None, &syn_cont_in, 0), 0);
+        syn_stack_free_block(&mut block);
     }
 }
