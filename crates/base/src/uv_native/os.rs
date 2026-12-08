@@ -43,30 +43,21 @@ fn clear_errno() {
     }
 }
 
-/// Copy `src` into `buf` with libuv's exact `EINVAL`/`ENOBUFS` contract:
-/// when `buf`/`size` is null or `*size == 0`, returns `-EINVAL` without modifying `*size`;
+/// Copy `src` into `out` with libuv's exact `EINVAL`/`ENOBUFS` contract:
+/// when `out` is empty, returns `-EINVAL` without modifying `*size`;
 /// on insufficient non-zero capacity, sets `*size = src.len() + 1` and returns `-ENOBUFS`;
 /// on success writes NUL-terminated bytes, sets `*size = src.len()`, and returns `0`.
-unsafe fn copy_str_enobufs(src: &[u8], buf: *mut u8, size: *mut usize) -> i32 {
-    if buf.is_null() || size.is_null() {
+fn copy_str_enobufs(src: &[u8], out: &mut [u8], size: &mut usize) -> i32 {
+    if out.is_empty() {
         return -EINVAL;
     }
-    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
-    let (size_ref, out) = unsafe {
-        let size_ref = &mut *size;
-        let cap = *size_ref;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
-    };
     if src.len() + 1 > out.len() {
-        *size_ref = src.len() + 1;
+        *size = src.len() + 1;
         return -ENOBUFS;
     }
     out[..src.len()].copy_from_slice(src);
     out[src.len()] = 0;
-    *size_ref = src.len();
+    *size = src.len();
     0
 }
 
@@ -869,8 +860,16 @@ pub unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32 {
             Err(e) => return e,
         }
     };
-    // SAFETY: Caller guarantees `buf` and `size` satisfy `copy_str_enobufs`.
-    unsafe { copy_str_enobufs(&dir_bytes, buf, size) }
+    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
+    let (size_ref, out) = unsafe {
+        let size_ref = &mut *size;
+        let cap = *size_ref;
+        if cap == 0 {
+            return -EINVAL;
+        }
+        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
+    };
+    copy_str_enobufs(&dir_bytes, out, size_ref)
 }
 
 /// # Safety
@@ -886,8 +885,16 @@ pub unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32 {
     if chosen.len() > 1 && chosen.ends_with(b"/") {
         chosen = &chosen[..chosen.len() - 1];
     }
-    // SAFETY: Caller guarantees `buf` and `size` satisfy `copy_str_enobufs`.
-    unsafe { copy_str_enobufs(chosen, buf, size) }
+    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
+    let (size_ref, out) = unsafe {
+        let size_ref = &mut *size;
+        let cap = *size_ref;
+        if cap == 0 {
+            return -EINVAL;
+        }
+        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
+    };
+    copy_str_enobufs(chosen, out, size_ref)
 }
 
 /// # Safety
@@ -897,15 +904,23 @@ pub unsafe fn uv_os_gethostname(buf: *mut u8, size: *mut usize) -> i32 {
         return -EINVAL;
     }
     let mut tmp = [0u8; 257];
-    // SAFETY: `tmp` is writable for 256 bytes + NUL.
-    unsafe {
+    // SAFETY: `tmp` is writable for 256 bytes + NUL; caller guarantees `size`/`buf` are valid.
+    let (size_ref, out) = unsafe {
         if gethostname(tmp.as_mut_ptr().cast(), tmp.len() - 1) != 0 {
             return last_errno();
         }
-        tmp[256] = 0;
-        let bytes = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes();
-        copy_str_enobufs(bytes, buf, size)
-    }
+        let size_ref = &mut *size;
+        let cap = *size_ref;
+        if cap == 0 {
+            return -EINVAL;
+        }
+        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
+    };
+    tmp[256] = 0;
+    let bytes = CStr::from_bytes_until_nul(&tmp)
+        .map(CStr::to_bytes)
+        .unwrap_or(&tmp[..256]);
+    copy_str_enobufs(bytes, out, size_ref)
 }
 
 pub fn uv_os_getpid() -> i32 {
@@ -925,18 +940,24 @@ pub unsafe fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i
     if name.is_null() || buf.is_null() || size.is_null() {
         return -EINVAL;
     }
-    // SAFETY: Caller guarantees `name` is NUL-terminated and `size` is valid.
-    unsafe {
-        if *size == 0 {
+    // SAFETY: Caller guarantees `name` is NUL-terminated, `size` is valid, and `buf` is writable for `*size` bytes.
+    let (bytes, size_ref, out) = unsafe {
+        let size_ref = &mut *size;
+        let cap = *size_ref;
+        if cap == 0 {
             return -EINVAL;
         }
         let val = getenv(name.cast());
         if val.is_null() {
             return -ENOENT;
         }
-        let bytes = CStr::from_ptr(val).to_bytes();
-        copy_str_enobufs(bytes, buf, size)
-    }
+        (
+            CStr::from_ptr(val).to_bytes(),
+            size_ref,
+            core::slice::from_raw_parts_mut(buf, cap),
+        )
+    };
+    copy_str_enobufs(bytes, out, size_ref)
 }
 
 /// # Safety
@@ -1080,54 +1101,53 @@ pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
     }
 }
 
-unsafe fn fill_rusage(who: c_int, out: *mut c_void) -> i32 {
-    if out.is_null() {
-        return -EINVAL;
-    }
+fn fill_rusage(who: c_int, out: &mut UvRusage) -> i32 {
     let mut s = SysRusage::default();
-    // SAFETY: `s` and `out` are valid, properly aligned writable pointers.
-    unsafe {
-        if libc_ext::getrusage(who, (&raw mut s).cast()) != 0 {
-            return last_errno();
-        }
-        // macOS `getrusage` reports `ru_maxrss` in bytes; libuv normalizes to KiB.
-        #[cfg(target_os = "macos")]
-        let maxrss = (s.ru_maxrss as u64) / 1024;
-        #[cfg(target_os = "linux")]
-        let maxrss = s.ru_maxrss as u64;
-        out.cast::<UvRusage>().write(UvRusage {
-            ru_utime: UvTimeval {
-                tv_sec: s.ru_utime.tv_sec as c_long,
-                tv_usec: s.ru_utime.tv_usec as c_long,
-            },
-            ru_stime: UvTimeval {
-                tv_sec: s.ru_stime.tv_sec as c_long,
-                tv_usec: s.ru_stime.tv_usec as c_long,
-            },
-            ru_maxrss: maxrss,
-            ru_ixrss: s.ru_ixrss as u64,
-            ru_idrss: s.ru_idrss as u64,
-            ru_isrss: s.ru_isrss as u64,
-            ru_minflt: s.ru_minflt as u64,
-            ru_majflt: s.ru_majflt as u64,
-            ru_nswap: s.ru_nswap as u64,
-            ru_inblock: s.ru_inblock as u64,
-            ru_oublock: s.ru_oublock as u64,
-            ru_msgsnd: s.ru_msgsnd as u64,
-            ru_msgrcv: s.ru_msgrcv as u64,
-            ru_nsignals: s.ru_nsignals as u64,
-            ru_nvcsw: s.ru_nvcsw as u64,
-            ru_nivcsw: s.ru_nivcsw as u64,
-        });
+    // SAFETY: `s` is a valid, properly aligned writable `SysRusage`.
+    if unsafe { libc_ext::getrusage(who, (&raw mut s).cast()) } != 0 {
+        return last_errno();
     }
+    // macOS `getrusage` reports `ru_maxrss` in bytes; libuv normalizes to KiB.
+    #[cfg(target_os = "macos")]
+    let maxrss = (s.ru_maxrss as u64) / 1024;
+    #[cfg(target_os = "linux")]
+    let maxrss = s.ru_maxrss as u64;
+    *out = UvRusage {
+        ru_utime: UvTimeval {
+            tv_sec: s.ru_utime.tv_sec as c_long,
+            tv_usec: s.ru_utime.tv_usec as c_long,
+        },
+        ru_stime: UvTimeval {
+            tv_sec: s.ru_stime.tv_sec as c_long,
+            tv_usec: s.ru_stime.tv_usec as c_long,
+        },
+        ru_maxrss: maxrss,
+        ru_ixrss: s.ru_ixrss as u64,
+        ru_idrss: s.ru_idrss as u64,
+        ru_isrss: s.ru_isrss as u64,
+        ru_minflt: s.ru_minflt as u64,
+        ru_majflt: s.ru_majflt as u64,
+        ru_nswap: s.ru_nswap as u64,
+        ru_inblock: s.ru_inblock as u64,
+        ru_oublock: s.ru_oublock as u64,
+        ru_msgsnd: s.ru_msgsnd as u64,
+        ru_msgrcv: s.ru_msgrcv as u64,
+        ru_nsignals: s.ru_nsignals as u64,
+        ru_nvcsw: s.ru_nvcsw as u64,
+        ru_nivcsw: s.ru_nivcsw as u64,
+    };
     0
 }
 
 /// # Safety
 /// `rusage` must point to properly aligned, writable `uv_rusage_t`.
 pub unsafe fn uv_getrusage(rusage: *mut c_void) -> i32 {
-    // SAFETY: `RUSAGE_SELF = 0` on both macOS and Linux.
-    unsafe { fill_rusage(0, rusage) }
+    if rusage.is_null() {
+        return -EINVAL;
+    }
+    // SAFETY: `rusage` is non-null, aligned, and writable per caller contract; `RUSAGE_SELF = 0`.
+    let out = unsafe { &mut *rusage.cast::<UvRusage>() };
+    fill_rusage(0, out)
 }
 
 /// # Safety
@@ -1135,8 +1155,12 @@ pub unsafe fn uv_getrusage(rusage: *mut c_void) -> i32 {
 pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: `RUSAGE_THREAD = 1` on Linux.
-        unsafe { fill_rusage(1, rusage) }
+        if rusage.is_null() {
+            return -EINVAL;
+        }
+        // SAFETY: `rusage` is non-null, aligned, and writable per caller contract; `RUSAGE_THREAD = 1`.
+        let out = unsafe { &mut *rusage.cast::<UvRusage>() };
+        fill_rusage(1, out)
     }
     #[cfg(target_os = "macos")]
     {
@@ -1337,14 +1361,22 @@ pub unsafe fn uv_if_indextoname(ifindex: u32, buf: *mut c_char, size: *mut usize
         return -EINVAL;
     }
     let mut tmp = [0u8; 64];
-    // SAFETY: `tmp` is larger than `IF_NAMESIZE` (16).
-    unsafe {
+    // SAFETY: `tmp` is larger than `IF_NAMESIZE` (16); caller guarantees `size`/`buf` are valid.
+    let (size_ref, out) = unsafe {
         if if_indextoname(ifindex, tmp.as_mut_ptr().cast()).is_null() {
             return -ENXIO;
         }
-        let bytes = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes();
-        copy_str_enobufs(bytes, buf.cast(), size)
-    }
+        let size_ref = &mut *size;
+        let cap = *size_ref;
+        if cap == 0 {
+            return -EINVAL;
+        }
+        (size_ref, core::slice::from_raw_parts_mut(buf.cast(), cap))
+    };
+    let bytes = CStr::from_bytes_until_nul(&tmp)
+        .map(CStr::to_bytes)
+        .unwrap_or(&tmp);
+    copy_str_enobufs(bytes, out, size_ref)
 }
 
 /// # Safety
@@ -1435,5 +1467,28 @@ mod tests {
             #[cfg(target_os = "macos")]
             assert_eq!(tru.ru_maxrss, 0);
         }
+    }
+
+    #[test]
+    fn copy_str_enobufs_and_fill_rusage_safe_contracts() {
+        let mut empty = [];
+        let mut size = 7usize;
+        assert_eq!(copy_str_enobufs(b"abc", &mut empty, &mut size), -EINVAL);
+        assert_eq!(size, 7);
+
+        let mut small = [0u8; 3];
+        size = small.len();
+        assert_eq!(copy_str_enobufs(b"abc", &mut small, &mut size), -ENOBUFS);
+        assert_eq!(size, 4);
+
+        let mut exact = [0xffu8; 4];
+        size = exact.len();
+        assert_eq!(copy_str_enobufs(b"abc", &mut exact, &mut size), 0);
+        assert_eq!(size, 3);
+        assert_eq!(&exact, b"abc\0");
+
+        let mut ru = UvRusage::default();
+        assert_eq!(fill_rusage(0, &mut ru), 0);
+        assert!(ru.ru_maxrss > 0);
     }
 }
