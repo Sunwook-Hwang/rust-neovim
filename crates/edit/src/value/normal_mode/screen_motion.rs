@@ -17,7 +17,8 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
         let pos = cursor();
-        let want = field::<i32>(w, 148_usize);
+        let want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::CURSWANT);
         let virt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -211,7 +212,8 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
             != 0
             && width != 0
         {
-            *field::<i32>(w, 148_usize) = MAXCOL;
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .write(reovim_state::typed_refs::win::CURSWANT, MAXCOL);
             if count == 1 {
                 let cont = first + vp::reovim_win_col_off2(w);
                 vp::reovim_validate_virtcol(w);

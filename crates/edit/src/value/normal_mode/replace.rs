@@ -89,8 +89,14 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             invoke_edit(cap, 1, i32::from(b'r'), 0);
         } else {
             prep_redo((*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
-            *field::<Position>(*crate::value::normal_mode::host::current_buf(), 7704_usize) =
-                *cursor();
+            const BUF_OP_START: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Position,
+            > = reovim_state::typed_refs::FieldOffset::new(7704);
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_buf(),
+            )
+            .field(BUF_OP_START) = *cursor();
             let state = *crate::value::normal_mode::host::state();
             if cap.composing_length > 0 {
                 crate::value::normal_mode::retired::AppendToRedobuff(
@@ -121,8 +127,14 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             }
             (*cursor()).col -= 1;
             crate::value::normal_mode::retired::mb_adjust_cursor();
-            *field::<Position>(*crate::value::normal_mode::host::current_buf(), 7728_usize) =
-                *cursor();
+            const BUF_OP_END: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Position,
+            > = reovim_state::typed_refs::FieldOffset::new(7728);
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_buf(),
+            )
+            .field(BUF_OP_END) = *cursor();
             set_curswant_later(true);
             edit::reovim_set_last_insert(c);
         }

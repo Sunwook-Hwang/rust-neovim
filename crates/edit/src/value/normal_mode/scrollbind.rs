@@ -131,8 +131,10 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                     let current = *crate::value::normal_mode::host::current_win();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(current, 10);
                     scroll::reovim_cursor_correct(current);
-                    *field::<bool>(*crate::value::normal_mode::host::current_win(), 700_usize) =
-                        true;
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::value::normal_mode::host::current_win(),
+                    )
+                    .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
                 }
                 if sync_h {
                     crate::cursor::reovim_set_leftcol(left);

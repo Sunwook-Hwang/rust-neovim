@@ -2,6 +2,7 @@
 use super::{mbyte::Position, window};
 use crate::autocmd::dispatch;
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, win};
 
 #[repr(C)]
 pub struct NormalEvents {
@@ -41,10 +42,10 @@ impl NormalEvents {
         if !self.watching(self.cursor_moved) {
             return;
         }
-        // SAFETY: `NormalEvents` holds live static host pointers and valid `win_T` offsets on the main thread.
+        // SAFETY: `NormalEvents` holds live static host pointers on the main thread.
         unsafe {
             let win = *crate::value::normal_mode::host::current_win();
-            let cursor = *win.byte_add(136_usize).cast::<Position>();
+            let cursor = WindowRef::from_raw_unchecked(win).read(win::CURSOR);
             let last = *self.last_cursor;
             if win != *self.last_window
                 || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
@@ -53,7 +54,12 @@ impl NormalEvents {
                 // The handler can switch windows or move the cursor again.
                 let win = *crate::value::normal_mode::host::current_win();
                 *self.last_window = win;
-                *self.last_cursor = *win.byte_add(136_usize).cast();
+                let pos = WindowRef::from_raw_unchecked(win).read(win::CURSOR);
+                *self.last_cursor = Position {
+                    line: pos.line,
+                    col: pos.col,
+                    extra: pos.extra,
+                };
             }
         }
     }
@@ -64,14 +70,16 @@ impl NormalEvents {
         }
         // SAFETY: `NormalEvents` holds valid `buf_T` changedtick offsets on the main thread.
         unsafe {
-            let buf = *crate::value::normal_mode::host::current_buf();
-            if *buf.byte_add(self.last_tick).cast::<i64>()
-                != *buf.byte_add(self.changedtick).cast::<i64>()
-            {
+            let last_tick = FieldOffset::<BufferTag, i64>::new(self.last_tick);
+            let changedtick = FieldOffset::<BufferTag, i64>::new(self.changedtick);
+            let buf =
+                BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
+            if buf.read(last_tick) != buf.read(changedtick) {
                 self.notify(self.text_changed);
-                let buf = *crate::value::normal_mode::host::current_buf();
-                *buf.byte_add(self.last_tick).cast::<i64>() =
-                    *buf.byte_add(self.changedtick).cast::<i64>();
+                let buf =
+                    BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
+                let tick = buf.read(changedtick);
+                buf.write(last_tick, tick);
             }
         }
     }
@@ -82,10 +90,14 @@ impl NormalEvents {
         }
         // SAFETY: `NormalEvents` holds valid `buf_T` modified-pending offset on the main thread.
         unsafe {
-            let current = crate::value::normal_mode::host::current_buf();
-            if *(*current).byte_add(self.modified_pending).cast::<bool>() {
+            let modified_pending = FieldOffset::<BufferTag, bool>::new(self.modified_pending);
+            let buf =
+                BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
+            if buf.read(modified_pending) {
                 self.notify(self.modified_set);
-                *(*current).byte_add(self.modified_pending).cast::<bool>() = false;
+                let buf =
+                    BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
+                buf.write(modified_pending, false);
             }
         }
     }

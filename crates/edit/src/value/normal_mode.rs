@@ -236,7 +236,9 @@ use reovim_unadjust_for_sel_inner as unadjust_for_sel_inner;
 pub fn reovim_unadjust_for_sel() -> bool {
     // SAFETY: Single-threaded editor runtime; `curwin`, `VIsual`, and `'selection'` are live.
     unsafe {
-        let cur = field::<Pos>(*host::current_win(), 136_usize);
+        let cur = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::CURSOR)
+            .cast::<Pos>();
         let v = host::visual();
         let key = |p: *mut Pos| ((*p).line, (*p).col, (*p).extra);
         if **host::selection() == b'e' && key(v) != key(cur) {
@@ -251,7 +253,9 @@ use reovim_unadjust_for_sel as unadjust_for_sel;
 pub fn reovim_adjust_for_sel(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
     unsafe {
-        let cur = field::<Pos>(*host::current_win(), 136_usize);
+        let cur = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::CURSOR)
+            .cast::<Pos>();
         let v = host::visual();
         let op = cap.operator;
         if *host::visual_active()
@@ -310,7 +314,9 @@ pub fn reovim_end_visual_mode() {
         // mouse state and the saved Visual area for "gv"
         crate::value::normal_mode::retired::callbacks::end_visual_save();
         if !crate::value::normal_mode::retired::callbacks::virtual_is_active() {
-            (*field::<Pos>(*host::current_win(), 136_usize)).extra = 0;
+            (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .field(reovim_state::typed_refs::win::CURSOR))
+            .extra = 0;
         }
 
         may_clear_cmdline();
@@ -471,7 +477,12 @@ pub fn reovim_restore_visual_mode() {
     if orig != 0 {
         // SAFETY: Single-threaded editor runtime; `current_buf` is initialized.
         unsafe {
-            *field::<i32>(*host::current_buf(), 1448_usize) = orig;
+            const BUF_VISUAL_MODE: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                i32,
+            > = reovim_state::typed_refs::FieldOffset::new(1448);
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .write(BUF_VISUAL_MODE, orig);
         }
     }
 }
@@ -821,7 +832,8 @@ pub fn reovim_nv_findpar(cap: &mut Command) {
         (*o).motion = MT_CHAR_WISE;
         (*o).inclusive = false;
         (*o).use_register_one = true;
-        *field::<i32>(*host::current_win(), 152_usize) = 1;
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .write(reovim_state::typed_refs::win::SET_CURSWANT, 1);
         if !crate::value::normal_mode::retired::callbacks::find_par(
             &mut (*o).inclusive,
             cap.argument,
@@ -830,7 +842,9 @@ pub fn reovim_nv_findpar(cap: &mut Command) {
             clearopbeep(&mut *cap.operator);
             return;
         }
-        (*field::<Pos>(*host::current_win(), 136_usize)).extra = 0;
+        (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::CURSOR))
+        .extra = 0;
         if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
             && (*cap.operator).operation == OP_NOP
         {
@@ -881,7 +895,8 @@ pub fn reovim_nv_kundo(cap: &mut Command) {
         }
 
         crate::value::normal_mode::retired::u_undo(cap.count_one);
-        *field::<i32>(*host::current_win(), 152_usize) = 1;
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .write(reovim_state::typed_refs::win::SET_CURSWANT, 1);
     }
 }
 use reovim_nv_kundo as nv_kundo;
@@ -911,7 +926,8 @@ pub unsafe fn reovim_nv_mark_move_to(cap: &mut Command, flags: i32, fm: *mut c_v
             (*o).use_register_one = true;
         }
         (*o).inclusive = false; // ignored if not kMTCharWise
-        *field::<i32>(*host::current_win(), 152_usize) = 1;
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .write(reovim_state::typed_refs::win::SET_CURSWANT, 1);
         res
     }
 }
@@ -952,7 +968,8 @@ pub fn reovim_v_visop(cap: &mut Command) {
             });
             reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
         } else if plan.set_curswant_maxcol {
-            *field::<i32>(*host::current_win(), 148_usize) = MAXCOL;
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .write(reovim_state::typed_refs::win::CURSWANT, MAXCOL);
         }
         *c = plan.operator;
         crate::value::normal_mode::retired::nv_operator(cap);
@@ -1064,7 +1081,11 @@ const FDO_JUMP: usize = 4;
 
 fn cursor() -> *mut Pos {
     // SAFETY: Single-threaded editor runtime; `curwin` is a live initialized window.
-    unsafe { field(*host::current_win(), 136_usize) }
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::CURSOR)
+            .cast::<Pos>()
+    }
 }
 fn pos_eq(a: Pos, b: Pos) -> bool {
     a.line == b.line && a.col == b.col && a.extra == b.extra
@@ -1083,11 +1104,17 @@ fn set_inclusive(cap: &mut Command, inclusive: bool) {
 }
 fn set_curswant_later(on: bool) {
     // SAFETY: Single-threaded editor runtime; `curwin` is a valid initialized window.
-    unsafe { *field::<i32>(*host::current_win(), 152_usize) = i32::from(on) }
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .write(reovim_state::typed_refs::win::SET_CURSWANT, i32::from(on));
+    }
 }
 fn line_count() -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` is a valid initialized buffer.
-    unsafe { load(*host::current_buf(), 8_usize) }
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+            .read(reovim_state::typed_refs::buf::LINES)
+    }
 }
 /// 'foldopen' contains the flag, the key was typed and no operator is pending.
 fn fold_open_wanted(cap: &Command, flag: usize) -> bool {
@@ -1155,7 +1182,8 @@ pub fn reovim_nv_dollar(cap: &mut Command) {
             || crate::value::normal_mode::retired::gchar_cursor() != 0
             || op_type(cap) == OP_NOP
         {
-            *field::<i32>(*host::current_win(), 148_usize) = MAXCOL; // so we stay at the end
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .write(reovim_state::typed_refs::win::CURSWANT, MAXCOL); // so we stay at the end
         }
         if !(crate::value::normal_mode::retired::callbacks::cursor_down_cb)(
             cap.count_one - 1,
@@ -1877,9 +1905,11 @@ pub fn reovim_nv_pipe(cap: &mut Command) {
         crate::value::normal_mode::retired::beginline(0);
         if cap.count > 0 {
             crate::value::normal_mode::retired::callbacks::col_advance(cap.count - 1);
-            *field::<i32>(*host::current_win(), 148_usize) = cap.count - 1;
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .write(reovim_state::typed_refs::win::CURSWANT, cap.count - 1);
         } else {
-            *field::<i32>(*host::current_win(), 148_usize) = 0;
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .write(reovim_state::typed_refs::win::CURSWANT, 0);
         }
         // keep curswant at the column where we wanted to go, not where
         // we ended; differs if line is too short
@@ -2471,7 +2501,9 @@ use reovim_n_opencmd as n_opencmd;
 pub fn reovim_nv_gi_cmd(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
     unsafe {
-        let last = field::<Pos>(*host::current_buf(), 1504_usize);
+        let last = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+            .field(reovim_state::typed_refs::buf::LAST_INSERT)
+            .cast::<Pos>();
         if (*last).line != 0 {
             *cursor() = *last;
             crate::value::normal_mode::retired::callbacks::check_lnum();
@@ -2495,7 +2527,8 @@ pub fn reovim_nv_g_underscore_cmd(cap: &mut Command) {
     unsafe {
         set_motion(cap, MT_CHAR_WISE);
         set_inclusive(cap, true);
-        *field::<i32>(*host::current_win(), 148_usize) = MAXCOL;
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .write(reovim_state::typed_refs::win::CURSWANT, MAXCOL);
         if !(crate::value::normal_mode::retired::callbacks::cursor_down_cb)(
             cap.count_one - 1,
             op_type(cap) == OP_NOP,
@@ -2603,7 +2636,9 @@ pub fn reovim_v_swap_corners(c: i32) {
     // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
     unsafe {
         let v = host::visual();
-        let curswant = field::<i32>(*host::current_win(), 148_usize);
+        let curswant =
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .field(reovim_state::typed_refs::win::CURSWANT);
         if c == i32::from(b'O') && reovim_base::editor_globals::visual_mode() == CTRL_V {
             let mut old_cursor = *cursor();
             let (mut left, mut right) = (0, 0);
@@ -2707,8 +2742,18 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
                 startpos.col,
                 (*cursor()).line + 1,
             );
-            *field::<Pos>(*host::current_buf(), 7704_usize) = startpos;
-            let end = field::<Pos>(*host::current_buf(), 7728_usize);
+            const BUF_OP_START: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Pos,
+            > = reovim_state::typed_refs::FieldOffset::new(7704);
+            const BUF_OP_END: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Pos,
+            > = reovim_state::typed_refs::FieldOffset::new(7728);
+            let buf_ref =
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf());
+            buf_ref.write(BUF_OP_START, startpos);
+            let end = buf_ref.field(BUF_OP_END);
             *end = *cursor();
             if (*end).col > 0 {
                 (*end).col -= 1;
@@ -2868,12 +2913,16 @@ use reovim_n_start_visual_mode as n_start_visual_mode;
 pub fn reovim_nv_gv_cmd(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
     unsafe {
-        let buf = *host::current_buf();
-        let start = field::<Pos>(buf, 1424_usize);
-        let end = field::<Pos>(buf, 1436_usize);
-        let mode = field::<i32>(buf, 1448_usize);
-        let saved_curswant = field::<i32>(buf, 1452_usize);
-        let curswant = field::<i32>(*host::current_win(), 148_usize);
+        use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, buf, win};
+        const BUF_VISUAL_END: FieldOffset<BufferTag, Pos> = FieldOffset::new(1436);
+        const BUF_VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(1448);
+        const BUF_VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(1456);
+        let buf_ref = BufferRef::from_raw_unchecked(*host::current_buf());
+        let start = buf_ref.field(buf::VISUAL).cast::<Pos>();
+        let end = buf_ref.field(BUF_VISUAL_END);
+        let mode = buf_ref.field(BUF_VISUAL_MODE);
+        let saved_curswant = buf_ref.field(buf::VISUAL_CURSWANT);
+        let curswant = WindowRef::from_raw_unchecked(*host::current_win()).field(win::CURSWANT);
         if (*start).line == 0 || (*start).line > line_count() || (*end).line == 0 {
             (crate::value::normal_mode::retired::beep_flush)();
             return;
@@ -2887,7 +2936,7 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
                 reovim_base::editor_globals::set_visual_mode(*mode);
                 *mode = old;
             }
-            *field::<i32>(buf, 1456_usize) = *mode;
+            buf_ref.write(BUF_VISUAL_MODE_EVAL, *mode);
             ptr::swap(curswant, saved_curswant);
 
             tpos = *end;

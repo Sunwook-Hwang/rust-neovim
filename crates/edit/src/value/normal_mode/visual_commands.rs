@@ -68,7 +68,10 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             reovim_base::editor_globals::set_visual_mode(
                 reovim_base::editor_globals::resel_visual_mode(),
             );
-            let want = field::<i32>(*crate::value::normal_mode::host::current_win(), 148_usize);
+            let want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_win(),
+            )
+            .field(reovim_state::typed_refs::win::CURSWANT);
             let col = reovim_base::editor_globals::resel_visual_vcol();
             if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
                 if lines <= 1 {
@@ -186,9 +189,14 @@ pub(super) fn nv_object(cap: &mut Command) {
         let include = cap.character != i32::from(b'i');
         let oa = cap.operator;
         let op = oa.cast();
-        let saved =
-            field::<*const u8>(*crate::value::normal_mode::host::current_buf(), 10568_usize)
-                .replace(c"(:),{:},[:],<:>".as_ptr().cast());
+        let saved = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::normal_mode::host::current_buf(),
+        )
+        .field(reovim_state::typed_refs::FieldOffset::<
+            reovim_state::typed_refs::BufferTag,
+            *const u8,
+        >::new(crate::value::window::CLEANUP_B_P_MPS))
+        .replace(c"(:),{:},[:],<:>".as_ptr().cast());
         let ok = match u8::try_from(cap.next) {
             Ok(c @ (b'w' | b'W')) => {
                 textobject::reovim_current_word(op, count, include, c == b'W') != 0
@@ -214,7 +222,16 @@ pub(super) fn nv_object(cap: &mut Command) {
             }
             _ => false,
         };
-        *field::<*const u8>(*crate::value::normal_mode::host::current_buf(), 10568_usize) = saved;
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::normal_mode::host::current_buf(),
+        )
+        .write(
+            reovim_state::typed_refs::FieldOffset::<
+                reovim_state::typed_refs::BufferTag,
+                *const u8,
+            >::new(crate::value::window::CLEANUP_B_P_MPS),
+            saved,
+        );
         if !ok {
             clearopbeep(&mut *oa);
         }
@@ -243,8 +260,11 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             return;
         }
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            let start =
-                load::<Position>(*crate::value::normal_mode::host::current_buf(), 11224_usize);
+            let start = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_buf(),
+            )
+            .field(reovim_state::typed_refs::buf::PROMPT_MARK)
+            .cast::<Position>();
             if (*cursor()).line != start.line {
                 clearopbeep(&mut *oa);
                 return;
@@ -298,8 +318,15 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                     0,
                     false,
                 );
-                empty =
-                    load::<i32>(*crate::value::normal_mode::host::current_buf(), 40_usize) & 1 != 0;
+                empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *crate::value::normal_mode::host::current_buf(),
+                )
+                .read(reovim_state::typed_refs::FieldOffset::<
+                    reovim_state::typed_refs::BufferTag,
+                    i32,
+                >::new(40))
+                    & 1
+                    != 0;
                 reovim_base::editor_globals::add_msg_silent(-(1));
                 (*oa).register = name;
             }
@@ -309,8 +336,13 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 CTRL_V if dir == FORWARD => flags |= PUT_LINE_FORWARD,
                 _ => {}
             }
-            let start =
-                load::<Position>(*crate::value::normal_mode::host::current_buf(), 7704_usize);
+            let start = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_buf(),
+            )
+            .read(reovim_state::typed_refs::FieldOffset::<
+                reovim_state::typed_refs::BufferTag,
+                Position,
+            >::new(7704));
             let cursor_before_start = if reovim_base::editor_globals::visual_mode() == VISUAL_LINE {
                 (*cursor()).line < start.line
             } else {
@@ -333,9 +365,24 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 1;
             }
             let b = *crate::value::normal_mode::host::current_buf();
-            *field::<Position>(b, 1424_usize) = load(b, 7704_usize);
-            let end = field::<Position>(b, 1436_usize);
-            *end = load(b, 7728_usize);
+            const BUF_VISUAL_END: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Position,
+            > = reovim_state::typed_refs::FieldOffset::new(1436);
+            const BUF_OP_START: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Position,
+            > = reovim_state::typed_refs::FieldOffset::new(7704);
+            const BUF_OP_END: reovim_state::typed_refs::FieldOffset<
+                reovim_state::typed_refs::BufferTag,
+                Position,
+            > = reovim_state::typed_refs::FieldOffset::new(7728);
+            let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
+            *buf_ref
+                .field(reovim_state::typed_refs::buf::VISUAL)
+                .cast::<Position>() = buf_ref.read(BUF_OP_START);
+            let end = buf_ref.field(BUF_VISUAL_END);
+            *end = buf_ref.read(BUF_OP_END);
             if **crate::value::normal_mode::host::selection() == b'e' {
                 (crate::storage::memline::native::inc)(end);
             }

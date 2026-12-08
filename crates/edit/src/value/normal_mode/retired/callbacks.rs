@@ -211,8 +211,6 @@ const NUL: u8 = 0;
 pub(super) const E_CMDLINE_WINDOW_ALREADY_OPEN: &[u8] =
     b"E1292: Command-line window is already open\0";
 
-use crate::cursor::field as at;
-
 fn text(s: &[u8]) -> *const c_char {
     s.as_ptr().cast()
 }
@@ -277,14 +275,10 @@ pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
         );
         // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
         let mut wp = *globals::firstwin.get().cast_const().cast::<*mut c_void>();
-        while !wp.is_null() {
-            *at::<bool>(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
-                    .field(reovim_state::typed_refs::win::SYNTAX),
-                SYN_SLOW,
-            ) = false;
-            wp = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
-                .field(reovim_state::typed_refs::win::NEXT);
+        while let Some(win_ref) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
+            let syn = win_ref.read(reovim_state::typed_refs::win::SYNTAX);
+            *crate::cursor::field::<bool>(syn, SYN_SLOW) = false;
+            wp = win_ref.read(reovim_state::typed_refs::win::NEXT);
         }
         redraw_later(curwin(), UPD_CLEAR);
     }
@@ -586,7 +580,13 @@ pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         bt_prompt(curbuf())
-            && (*at::<Pos>(curwin(), 136_usize)).line < (*at::<Pos>(curbuf(), 11224_usize)).line
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+                .read(reovim_state::typed_refs::win::CURSOR)
+                .line
+                < (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+                    .field(reovim_state::typed_refs::buf::PROMPT_MARK)
+                    .cast::<Pos>())
+                .line
     }
 }
 pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {
@@ -624,7 +624,9 @@ pub(in crate::value::normal_mode) fn save_changedtick_i() {
 pub(in crate::value::normal_mode) fn move_to_fold_edge(first: bool) {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
-        let lnum = &raw mut (*at::<Pos>(curwin(), 136_usize)).line;
+        let lnum = &raw mut (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+            .field(reovim_state::typed_refs::win::CURSOR))
+        .line;
         if first {
             hasFolding(curwin(), *lnum, lnum, ptr::null_mut());
         } else {
@@ -753,15 +755,14 @@ pub(in crate::value::normal_mode) fn visual_start_redraw() {
         }
         // Only need to redraw this line, unless still need to redraw an old
         // Visual area (when 'lazyredraw' is set).
-        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
-            .field(reovim_state::typed_refs::win::REDRAW_TYPE)
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+            .read(reovim_state::typed_refs::win::REDRAW_TYPE)
             < UPD_INVERTED
         {
-            let lnum = (*at::<Pos>(curwin(), 136_usize)).line;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
-                .field(reovim_state::typed_refs::win::OLD_CURSOR_LNUM) = lnum;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
-                .field(reovim_state::typed_refs::win::OLD_VISUAL_LNUM) = lnum;
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin());
+            let lnum = win_ref.read(reovim_state::typed_refs::win::CURSOR).line;
+            win_ref.write(reovim_state::typed_refs::win::OLD_CURSOR_LNUM, lnum);
+            win_ref.write(reovim_state::typed_refs::win::OLD_VISUAL_LNUM, lnum);
         }
         redraw_curbuf_later(UPD_VALID);
     }
@@ -771,17 +772,25 @@ pub(in crate::value::normal_mode) fn topline() {
     unsafe { update_topline(curwin()) }
 }
 pub(in crate::value::normal_mode) fn end_visual_save() {
+    use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, buf, win};
+    const BUF_VISUAL_END: FieldOffset<BufferTag, reovim_base::Position> = FieldOffset::new(1436);
+    const BUF_VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(1448);
+    const BUF_VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(1456);
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         setmouse();
         // Don't leave the cursor past the end of the line
         *globals::mouse_dragging.get().cast::<i32>() = 0;
         // Save the current VIsual area for '< and '> marks, and "gv"
-        *at::<i32>(curbuf(), 1448_usize) = reovim_base::editor_globals::visual_mode();
-        *at::<Pos>(curbuf(), 1424_usize) = *globals::VIsual.get().cast_const().cast::<Pos>();
-        *at::<Pos>(curbuf(), 1436_usize) = *at::<Pos>(curwin(), 136_usize);
-        *at::<i32>(curbuf(), 1452_usize) = *at::<i32>(curwin(), 148_usize);
-        *at::<i32>(curbuf(), 1456_usize) = reovim_base::editor_globals::visual_mode();
+        let buf_ref = BufferRef::from_raw_unchecked(curbuf());
+        let win_ref = WindowRef::from_raw_unchecked(curwin());
+        let mode = reovim_base::editor_globals::visual_mode();
+        buf_ref.write(BUF_VISUAL_MODE, mode);
+        *buf_ref.field(buf::VISUAL).cast::<Pos>() =
+            *globals::VIsual.get().cast_const().cast::<Pos>();
+        buf_ref.write(BUF_VISUAL_END, win_ref.read(win::CURSOR));
+        buf_ref.write(buf::VISUAL_CURSWANT, win_ref.read(win::CURSWANT));
+        buf_ref.write(BUF_VISUAL_MODE_EVAL, mode);
     }
 }
 pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;

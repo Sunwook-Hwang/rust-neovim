@@ -94,14 +94,11 @@ pub(super) const W_LCS_TAB: usize = 220;
 pub(super) const W_P_BRIOPT: usize = 816;
 pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_ML_LINE_PTR: usize = 56;
-/// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
-const B_CHANGEDTICK: usize = 224;
 /// `b_p_script_ctx[kBufOptIndentexpr]`.
 pub(super) const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
 pub(crate) use crate::value::abi_types::B_P_AI;
 pub(crate) use crate::value::abi_types::B_P_LISP;
 pub(crate) const B_P_LOP: usize = 10552;
-const B_P_MA: usize = 10584;
 pub(crate) use crate::value::abi_types::B_P_PI;
 pub(crate) use crate::value::abi_types::B_P_TS;
 pub(crate) use crate::value::abi_types::B_P_VTS_ARRAY;
@@ -159,8 +156,14 @@ pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u
     }
 }
 pub(crate) extern "C" fn native_tabstop() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curbuf->b_p_ts` is a live `i64` option.
-    unsafe { *buffer_field::<i64>(B_P_TS) as i32 }
+    const BUF_TABSTOP: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::BufferTag,
+        i64,
+    > = reovim_state::typed_refs::FieldOffset::new(B_P_TS);
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf()).read(BUF_TABSTOP) as i32
+    }
 }
 
 // reovim_indent_edit_host
@@ -169,7 +172,11 @@ pub(super) use crate::storage::memline::native::{
 };
 pub(super) use get_flp_value as native_edit_flp;
 pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
-    unsafe { *b.cast::<u8>().add(B_CHANGEDTICK).cast::<i64>() }
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::CHANGEDTICK)
+    }
 }
 pub(super) use get_showbreak_value as native_edit_showbreak;
 pub(super) extern "C" fn native_edit_format() -> bool {
@@ -207,9 +214,12 @@ pub(super) extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: 
     unsafe { extmark_splice_cols(curbuf(), line, col, old, new, EXTMARK_UNDO) }
 }
 pub(super) extern "C" fn native_edit_modifiable() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf->b_p_ma` and `e_modifiable` are live.
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `e_modifiable` are live.
     unsafe {
-        if *buffer_field::<i32>(B_P_MA) != 0 {
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+            .read(reovim_state::typed_refs::buf::MODIFIABLE)
+            != 0
+        {
             return true;
         }
         emsg((&raw const e_modifiable).cast());

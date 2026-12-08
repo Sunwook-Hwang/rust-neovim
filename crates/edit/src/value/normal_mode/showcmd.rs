@@ -99,9 +99,14 @@ impl ShowbreakGuard {
         let (saved_global, saved_local) = unsafe {
             let empty = crate::value::normal_mode::host::empty_option();
             let saved_global = crate::value::normal_mode::host::showbreak().replace(empty);
-            let saved_local =
-                field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize)
-                    .replace(empty);
+            let saved_local = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_win(),
+            )
+            .field(reovim_state::typed_refs::FieldOffset::<
+                reovim_state::typed_refs::WindowTag,
+                *mut u8,
+            >::new(1064))
+            .replace(empty);
             (saved_global, saved_local)
         };
         Self {
@@ -116,8 +121,13 @@ impl Drop for ShowbreakGuard {
         // SAFETY: Paired with `clear_for_block_measure`; `curwin` and `'showbreak'` remain live.
         unsafe {
             *crate::value::normal_mode::host::showbreak() = self.saved_global;
-            *field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize) =
-                self.saved_local;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_win(),
+            )
+            .field(reovim_state::typed_refs::FieldOffset::<
+                reovim_state::typed_refs::WindowTag,
+                *mut u8,
+            >::new(1064)) = self.saved_local;
         }
     }
 }
@@ -152,8 +162,10 @@ pub fn reovim_display_showcmd() {
         {
             b's' => {
                 if clear {
-                    *field::<bool>(*crate::value::normal_mode::host::current_win(), 700_usize) =
-                        true;
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::value::normal_mode::host::current_win(),
+                    )
+                    .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
                 } else {
                     crate::upcalls_l6_grid::reovim_upcall_l6g_stl_win_redr_status(
                         *crate::value::normal_mode::host::current_win(),
