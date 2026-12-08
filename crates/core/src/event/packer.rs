@@ -1184,14 +1184,14 @@ mod tests {
         let mut rem: &mut [Object] = &mut backing[..];
         for i in 0..24 {
             let (head, tail) = rem.split_at_mut(1);
-            head[0].kind = i as i32;
+            head[0].kind = i;
             stack.push(Frame::Array(head));
             rem = tail;
         }
         assert!(!stack.is_empty());
         for i in (0..24).rev() {
             match stack.pop() {
-                Some(Frame::Array(slice)) => assert_eq!(slice[0].kind, i as i32),
+                Some(Frame::Array(slice)) => assert_eq!(slice[0].kind, i),
                 _ => panic!("expected Frame::Array"),
             }
         }

@@ -105,16 +105,31 @@ pub(super) const EXT_OBJECT_TYPE_SHIFT: i32 = 8;
 /// `EXT_OBJECT_TYPE_MAX` = `kObjectTypeTabpage - EXT_OBJECT_TYPE_SHIFT`.
 pub(super) const EXT_OBJECT_TYPE_MAX: i32 = 10 - EXT_OBJECT_TYPE_SHIFT;
 
+/// Typed keydict validation error kind (eliminates raw `0..5` magic integers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyTypeError {
+    NotBoolean,
+    NotInteger,
+    NotBinary,
+    NonArray,
+    NonBinaryArrayItem,
+}
+
+impl KeyTypeError {
+    const fn suffix(self) -> &'static [u8] {
+        match self {
+            Self::NotBoolean => b" key value which is not a boolean",
+            Self::NotInteger => b" key value which is not an integer",
+            Self::NotBinary => b" key value which is not a binary",
+            Self::NonArray => b" key with non-array value",
+            Self::NonBinaryArrayItem => b" array with non-binary value",
+        }
+    }
+}
+
 /// Pure Safe Rust formatter for unpacker key-type validation errors.
-pub(super) fn format_key_error(kind: i32, key_bytes: &[u8]) -> Vec<u8> {
-    assert!((0..5).contains(&kind));
-    let suffix: &[u8] = match kind {
-        0 => b" key value which is not a boolean",
-        1 => b" key value which is not an integer",
-        2 => b" key value which is not a binary",
-        3 => b" key with non-array value",
-        _ => b" array with non-binary value",
-    };
+pub(super) fn format_key_error(kind: KeyTypeError, key_bytes: &[u8]) -> Vec<u8> {
+    let suffix = kind.suffix();
     let mut out = Vec::with_capacity(4 + key_bytes.len() + suffix.len());
     out.extend_from_slice(b"has ");
     out.extend_from_slice(key_bytes);
@@ -122,16 +137,11 @@ pub(super) fn format_key_error(kind: i32, key_bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `static char *reovim_unpacker_key_error(int kind, const char *key, size_t size)`:
-/// `arena_printf(NULL, formats[kind], (int)size, key).data` (an xmalloc'd string).
+/// Allocates a caller-owned NUL-terminated keydict validation error string via `arena_push_bytes(NULL, ...)`.
 ///
 /// # Safety
-/// `key[..size]` is readable; `kind` is in `0..5`.
-pub unsafe extern "C" fn reovim_unpacker_key_error(
-    kind: i32,
-    key: *const u8,
-    size: usize,
-) -> *mut u8 {
+/// `key[..size]` is readable (or `key` is null / `size == 0`).
+pub(super) unsafe fn key_error(kind: KeyTypeError, key: *const u8, size: usize) -> *mut u8 {
     let key_bytes = if key.is_null() || size == 0 {
         &b""[..]
     } else {
@@ -145,32 +155,32 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
 
 #[cfg(test)]
 mod tests {
-    use super::format_key_error;
+    use super::{KeyTypeError, format_key_error};
 
     #[test]
     fn format_key_error_formats_all_kinds() {
         assert_eq!(
-            format_key_error(0, b"flag"),
+            format_key_error(KeyTypeError::NotBoolean, b"flag"),
             b"has flag key value which is not a boolean"
         );
         assert_eq!(
-            format_key_error(1, b"line"),
+            format_key_error(KeyTypeError::NotInteger, b"line"),
             b"has line key value which is not an integer"
         );
         assert_eq!(
-            format_key_error(2, b"name"),
+            format_key_error(KeyTypeError::NotBinary, b"name"),
             b"has name key value which is not a binary"
         );
         assert_eq!(
-            format_key_error(3, b"items"),
+            format_key_error(KeyTypeError::NonArray, b"items"),
             b"has items key with non-array value"
         );
         assert_eq!(
-            format_key_error(4, b"lines"),
+            format_key_error(KeyTypeError::NonBinaryArrayItem, b"lines"),
             b"has lines array with non-binary value"
         );
         assert_eq!(
-            format_key_error(0, b""),
+            format_key_error(KeyTypeError::NotBoolean, b""),
             b"has  key value which is not a boolean"
         );
     }

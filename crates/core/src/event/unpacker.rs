@@ -1,9 +1,9 @@
 //! MessagePack streaming, RPC/redraw state and borrowed keydict decoding.
 use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
-    K_ERROR_TYPE_VALIDATION, grid_line_buf_attr, grid_line_buf_char, grid_line_buf_size,
-    is_grid_line_handler, is_redraw_handler, mpack_read, mpack_rtoken, mpack_tokbuf_init,
-    parse as mpack_parse, parser_init as mpack_parser_init, reovim_unpacker_key_error,
+    K_ERROR_TYPE_VALIDATION, KeyTypeError, grid_line_buf_attr, grid_line_buf_char,
+    grid_line_buf_size, is_grid_line_handler, is_redraw_handler, key_error, mpack_read,
+    mpack_rtoken, mpack_tokbuf_init, parse as mpack_parse, parser_init as mpack_parser_init,
     ui_client_get_redraw_handler,
 };
 use crate::upcalls_l6_api::{
@@ -56,6 +56,19 @@ pub struct Token {
     pub kind: i32,
     pub len: u32,
     pub data: TokenData,
+}
+
+impl Default for Token {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            len: 0,
+            data: TokenData {
+                value: Value { low: 0, high: 0 },
+            },
+        }
+    }
 }
 #[repr(C)]
 pub struct Reader {
@@ -359,12 +372,9 @@ impl<'a> InputCursor<'a> {
     fn read_token(&mut self) -> Result<Token, i32> {
         let mut ptr = self.bytes.as_ptr();
         let mut len = self.bytes.len();
+        let mut t = Token::default();
         // SAFETY: `ptr` and `len` describe `self.bytes` for `mpack_rtoken`.
-        let (status, t) = unsafe {
-            let mut t = mem::zeroed();
-            let status = mpack_rtoken(&mut ptr, &mut len, &mut t);
-            (status, t)
-        };
+        let status = unsafe { mpack_rtoken(&mut ptr, &mut len, &mut t) };
         let consumed = self.bytes.len() - len;
         self.advance(consumed);
         if status == 0 { Ok(t) } else { Err(status) }
@@ -384,12 +394,9 @@ impl<'a> InputCursor<'a> {
         }
         let mut ptr = self.bytes.as_ptr();
         let mut len = self.bytes.len();
+        let mut t = Token::default();
         // SAFETY: `reader` is initialized and `ptr`/`len` describe `self.bytes`.
-        let (status, t) = unsafe {
-            let mut t = mem::zeroed();
-            let status = mpack_read(reader, &mut ptr, &mut len, &mut t);
-            (status, t)
-        };
+        let status = unsafe { mpack_read(reader, &mut ptr, &mut len, &mut t) };
         let consumed = self.bytes.len() - len;
         self.advance(consumed);
         if status == 0 { Ok(t) } else { Err(status) }
@@ -1184,6 +1191,48 @@ impl Bytes {
     }
 }
 
+impl Strings {
+    fn reserve(&mut self, additional: usize) {
+        let needed = self.size + additional;
+        if self.capacity < needed {
+            self.capacity = capacity(needed);
+            // SAFETY: `self.items` is a `reovim_xrealloc`-managed `String` array.
+            self.items = unsafe {
+                reovim_xrealloc(self.items.cast(), self.capacity * mem::size_of::<String>()).cast()
+            };
+        }
+    }
+
+    fn push(&mut self, item: String) {
+        self.reserve(1);
+        // SAFETY: `reserve(1)` guarantees `self.size < self.capacity` in `self.items`.
+        unsafe {
+            self.items.add(self.size).write(item);
+        }
+        self.size += 1;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyFieldKind {
+    Boolean,
+    Integer,
+    String,
+    StringArray,
+}
+
+impl KeyFieldKind {
+    const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Boolean),
+            2 => Some(Self::Integer),
+            4 => Some(Self::String),
+            -1 => Some(Self::StringArray),
+            _ => None,
+        }
+    }
+}
+
 unsafe fn additional(ad: *mut Bytes, data: *const u8, size: usize) {
     // SAFETY: Caller passes a valid `Bytes` builder and `data[..size]` readable bytes.
     let (builder, slice) = unsafe {
@@ -1245,45 +1294,40 @@ unsafe fn keydict(
                 }
                 mask.write(mask.read() | flag);
                 let mem = value.cast::<u8>().add((*field).offset);
-                let invalid = match (*field).kind {
-                    1 => match cursor.read_bool_byte() {
+                let Some(field_kind) = KeyFieldKind::from_raw((*field).kind) else {
+                    std::process::abort();
+                };
+                let invalid = match field_kind {
+                    KeyFieldKind::Boolean => match cursor.read_bool_byte() {
                         Some(b) => {
                             mem.cast::<bool>().write(b);
                             None
                         }
-                        None => Some(0),
+                        None => Some(KeyTypeError::NotBoolean),
                     },
-                    2 => match cursor.read_i64() {
+                    KeyFieldKind::Integer => match cursor.read_i64() {
                         Some(v) => {
                             mem.cast::<i64>().write(v);
                             None
                         }
-                        None => Some(1),
+                        None => Some(KeyTypeError::NotInteger),
                     },
-                    4 => {
+                    KeyFieldKind::String => {
                         let val = cursor.read_string();
                         if val.data.is_null() {
-                            Some(2)
+                            Some(KeyTypeError::NotBinary)
                         } else {
                             mem.cast::<String>().write(val);
                             None
                         }
                     }
-                    -1 => {
+                    KeyFieldKind::StringArray => {
                         let count = cursor.read_array_len();
                         if count < 0 {
-                            Some(3)
+                            Some(KeyTypeError::NonArray)
                         } else {
-                            let a = mem.cast::<Strings>();
-                            let needed = (*a).size + count as usize;
-                            if (*a).capacity < needed {
-                                (*a).capacity = capacity(needed);
-                                (*a).items = reovim_xrealloc(
-                                    (*a).items.cast(),
-                                    (*a).capacity * mem::size_of::<String>(),
-                                )
-                                .cast();
-                            }
+                            let strings = &mut *mem.cast::<Strings>();
+                            strings.reserve(count as usize);
                             let mut bad = false;
                             for _ in 0..count {
                                 let item = cursor.read_string();
@@ -1291,28 +1335,14 @@ unsafe fn keydict(
                                     bad = true;
                                     break;
                                 }
-                                if (*a).size == (*a).capacity {
-                                    (*a).capacity = if (*a).capacity == 0 {
-                                        8
-                                    } else {
-                                        (*a).capacity * 2
-                                    };
-                                    (*a).items = reovim_xrealloc(
-                                        (*a).items.cast(),
-                                        (*a).capacity * mem::size_of::<String>(),
-                                    )
-                                    .cast();
-                                }
-                                (*a).items.add((*a).size).write(item);
-                                (*a).size += 1;
+                                strings.push(item);
                             }
-                            if bad { Some(4) } else { None }
+                            bad.then_some(KeyTypeError::NonBinaryArrayItem)
                         }
                     }
-                    _ => std::process::abort(),
                 };
                 if let Some(kind) = invalid {
-                    *error = reovim_unpacker_key_error(kind, key.data, key.size);
+                    *error = key_error(kind, key.data, key.size);
                     return false;
                 }
             }
@@ -1575,5 +1605,20 @@ mod tests {
         // Multi-byte tag leaves cursor untouched for canonical reader.
         assert!(cursor.take_short_token().is_none());
         assert_eq!(cursor.remaining(), 1);
+    }
+
+    #[test]
+    fn token_default_and_key_field_kind_decode() {
+        let t = Token::default();
+        assert_eq!(t.kind, 0);
+        assert_eq!(t.len, 0);
+        assert_eq!(t.as_u64(), None);
+
+        assert_eq!(KeyFieldKind::from_raw(1), Some(KeyFieldKind::Boolean));
+        assert_eq!(KeyFieldKind::from_raw(2), Some(KeyFieldKind::Integer));
+        assert_eq!(KeyFieldKind::from_raw(4), Some(KeyFieldKind::String));
+        assert_eq!(KeyFieldKind::from_raw(-1), Some(KeyFieldKind::StringArray));
+        assert_eq!(KeyFieldKind::from_raw(0), None);
+        assert_eq!(KeyFieldKind::from_raw(99), None);
     }
 }

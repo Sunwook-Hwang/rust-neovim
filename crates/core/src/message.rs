@@ -6141,7 +6141,7 @@ mod tests {
             },
         );
         assert_eq!(formatted, b"[Y]es, (N)o, Save (A)ll, A&B, (C)ancel: \0");
-        assert_eq!(hotkeys, b"ynaac\0".iter().copied().collect::<Vec<u8>>());
+        assert_eq!(hotkeys, b"ynaac\0".to_vec());
 
         let mut confirm = super::ConfirmState::default();
         assert!(!confirm.has_text());
