@@ -447,6 +447,15 @@ impl LuaStack {
     }
 
     #[inline]
+    pub(crate) fn gc_step(self, kib: i32) {
+        const LUA_GCSTEP: i32 = 5;
+        // SAFETY: `self.0` is a live `lua_State*`; `LUA_GCSTEP` advances incremental GC by `kib` KiB.
+        unsafe {
+            crate::ffi::luajit::lua_gc(self.0, LUA_GCSTEP, kib);
+        }
+    }
+
+    #[inline]
     pub(crate) fn arg_error(self, narg: i32, msg: &core::ffi::CStr) -> i32 {
         // SAFETY: `self.0` is a live `lua_State*` and `msg` is NUL-terminated.
         unsafe { luaL_argerror(self.0, narg, msg.as_ptr().cast()) }

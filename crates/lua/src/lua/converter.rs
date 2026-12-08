@@ -6,8 +6,8 @@ use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair
 use crate::ffi::luajit::{
     lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_next, lua_pushboolean,
     lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue,
-    lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_setmetatable, lua_settop,
-    lua_toboolean, lua_tolstring, lua_tonumber, lua_type,
+    lua_rawequal, lua_rawgeti, lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean,
+    lua_tolstring, lua_tonumber, lua_type,
 };
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
@@ -1341,8 +1341,10 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
     }
 });
 convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField)->(),{
+    // SAFETY: Caller provides a live `lua_State*`, initialized KeyDict `output`, and static `fields` table.
     unsafe {
-        lua_createtable(state, 0, 0);
+        let lua = LuaStack::from_raw(state);
+        lua.create_table(0, 0);
         let mut index = 0;
         loop {
             let field = fields.add(index);
@@ -1354,20 +1356,21 @@ convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField)
                 continue;
             }
             let source = output.cast::<u8>().add((*field).offset);
-            lua_pushstring(state, (*field).name);
+            let field_name = core::ffi::CStr::from_ptr((*field).name.cast());
+            lua.push_cstr(field_name);
             match (*field).kind {
                 0 => push_object(state, source.cast(), 0),
-                1 => lua_pushboolean(state, i32::from(*source.cast::<bool>())),
-                2 => lua_pushinteger(state, *source.cast::<i64>() as isize),
-                3 => lua_pushnumber(state, *source.cast::<f64>()),
+                1 => lua.push_bool(*source.cast::<bool>()),
+                2 => lua.push_integer(*source.cast::<i64>() as isize),
+                3 => lua.push_number(*source.cast::<f64>()),
                 4 => reovim_lua_push_string(state, *source.cast::<ApiString>(), 0),
                 5 => push_array(state, *source.cast::<ApiArray>(), 0),
                 6 => push_dict(state, *source.cast::<ApiDict>(), 0),
                 7 => executor::retired::nlua_pushref(state, *source.cast::<i32>()),
-                8..=10 => lua_pushinteger(state, *source.cast::<i32>() as isize),
+                8..=10 => lua.push_integer(*source.cast::<i32>() as isize),
                 _ => std::process::abort(),
             }
-            lua_rawset(state, -3);
+            lua.raw_set(-3);
         }
     }
 });

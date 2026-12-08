@@ -8,8 +8,8 @@
 //! O(1), or discards and frees it if edits or `:bwipeout!` invalidated the generation.
 
 use super::{
-    TsMeta, check_udata, push_ranges, reovim_ts_parser_check, reovim_ts_push_tree,
-    step_gc_for_large_tree,
+    TsMeta, check_udata, large_tree_gc_step_kib, push_ranges, reovim_ts_parser_check,
+    reovim_ts_push_tree, ts_tree_root_node,
 };
 use crate::allocation::xfree;
 use crate::ffi::{
@@ -108,16 +108,16 @@ struct TsAsyncResult {
     tree: OwnedTsTree,
     changed: Vec<Range>,
     bytes: bool,
-    was_fresh: bool,
+    fresh_gc_step_kib: Option<i32>,
 }
 
 impl TsAsyncResult {
-    fn failed(bytes: bool, was_fresh: bool) -> Self {
+    fn failed(bytes: bool) -> Self {
         Self {
             tree: OwnedTsTree::empty(),
             changed: Vec::new(),
             bytes,
-            was_fresh,
+            fresh_gc_step_kib: None,
         }
     }
 }
@@ -192,7 +192,7 @@ fn run_job(job: TsAsyncJob) {
             None => {
                 store_and_wake(
                     job.job_id,
-                    TsAsyncResult::failed(job.bytes, was_fresh),
+                    TsAsyncResult::failed(job.bytes),
                     &job.cancel,
                     job.async_raw,
                 );
@@ -206,7 +206,7 @@ fn run_job(job: TsAsyncJob) {
     let result = unsafe {
         let parser = OwnedTsParser(ts_parser_new());
         if parser.0.is_null() || !ts_parser_set_language(parser.0, job.lang.0) {
-            TsAsyncResult::failed(job.bytes, was_fresh)
+            TsAsyncResult::failed(job.bytes)
         } else {
             if !job.ranges.is_empty() {
                 let _ = ts_parser_set_included_ranges(
@@ -237,7 +237,7 @@ fn run_job(job: TsAsyncJob) {
                 return;
             }
             if new_tree.is_null() {
-                TsAsyncResult::failed(job.bytes, was_fresh)
+                TsAsyncResult::failed(job.bytes)
             } else {
                 let mut changed_len = 0u32;
                 let changed_ptr = if job.old_tree.is_null() {
@@ -257,11 +257,19 @@ fn run_job(job: TsAsyncJob) {
                 if !changed_ptr.is_null() {
                     xfree(changed_ptr.cast());
                 }
+                let fresh_gc_step_kib = if was_fresh {
+                    let nodes = crate::ffi::treesitter::ts_node_descendant_count(
+                        ts_tree_root_node(new_tree.as_ptr()),
+                    );
+                    large_tree_gc_step_kib(nodes)
+                } else {
+                    None
+                };
                 TsAsyncResult {
                     tree: new_tree,
                     changed,
                     bytes: job.bytes,
-                    was_fresh,
+                    fresh_gc_step_kib,
                 }
             }
         }
@@ -479,16 +487,15 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
         tree,
         changed,
         bytes,
-        was_fresh,
+        fresh_gc_step_kib,
     } = res;
     let raw_tree = tree.into_raw();
 
     lua.push_integer(1);
     reovim_ts_push_tree(lua, raw_tree);
     push_ranges(lua, &changed, bytes);
-    if was_fresh {
-        // SAFETY: `lua.as_ptr()` is a live main-thread `lua_State*` and `raw_tree` is rooted on stack.
-        unsafe { step_gc_for_large_tree(lua.as_ptr(), raw_tree) };
+    if let Some(kib) = fresh_gc_step_kib {
+        lua.gc_step(kib);
     }
     3
 }
@@ -548,11 +555,11 @@ mod async_safe_tests {
         assert!(tree.is_null());
         assert!(tree.into_raw().is_null());
 
-        let failed = TsAsyncResult::failed(true, false);
+        let failed = TsAsyncResult::failed(true);
         assert!(failed.tree.is_null());
         assert!(failed.changed.is_empty());
         assert!(failed.bytes);
-        assert!(!failed.was_fresh);
+        assert_eq!(failed.fresh_gc_step_kib, None);
     }
 
     #[test]

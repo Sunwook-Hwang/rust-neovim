@@ -8,7 +8,7 @@ pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
     libc_ext::abort,
     luajit::{
-        lua_concat, lua_error, lua_gc, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen,
+        lua_concat, lua_error, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen,
         lua_pushcclosure, lua_setfenv, lua_setfield, lua_tointeger, lua_touserdata, luaL_argerror,
         luaL_checkinteger, luaL_checklstring, luaL_error,
     },
@@ -1089,13 +1089,12 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
         push_ranges(lua, slice, bytes);
         xfree(changed.cast());
         if old_tree.is_null() {
-            step_gc_for_large_tree(state, new_tree);
+            step_gc_for_large_tree(lua, new_tree);
         }
         2
     }
 }
 
-const LUA_GCSTEP: i32 = 5;
 /// Bytes of `heap` per visible node of a parsed tree (about 116 measured on the 60k-line Lua
 /// file, rounded down).
 const TREE_BYTES_PER_NODE: u32 = 112;
@@ -1121,12 +1120,12 @@ pub(super) const fn large_tree_gc_step_kib(nodes: u32) -> Option<i32> {
     Some(capped as i32)
 }
 
-unsafe fn step_gc_for_large_tree(state: *mut State, tree: *const c_void) {
-    unsafe {
-        let nodes = crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(tree));
-        if let Some(kib) = large_tree_gc_step_kib(nodes) {
-            lua_gc(state, LUA_GCSTEP, kib);
-        }
+unsafe fn step_gc_for_large_tree(lua: LuaStack, tree: *const c_void) {
+    // SAFETY: `tree` is a valid newly parsed `TSTree*`.
+    let nodes =
+        unsafe { crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(tree)) };
+    if let Some(kib) = large_tree_gc_step_kib(nodes) {
+        lua.gc_step(kib);
     }
 }
 pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {

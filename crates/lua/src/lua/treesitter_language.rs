@@ -133,78 +133,84 @@ use crate::ffi::treesitter::{
 /// # Safety
 /// Language metadata and symbol arrays obey the Tree-sitter API lifetime contract.
 pub extern "C-unwind" fn reovim_ts_inspect_language(lua: LuaStack) -> i32 {
-    let state = lua.as_ptr();
     let language = reovim_ts_language_check(lua, 1);
-    // SAFETY: `state` is a live `lua_State*` passed by LuaJIT; `language` is a valid `TSLanguage*`.
+    // SAFETY: `language` is a valid `TSLanguage*` whose symbol/field/metadata pointers are static.
     unsafe {
-        lua_createtable(state, 0, 2);
+        lua.create_table(0, 2);
         let symbols = ts_language_symbol_count(language);
         debug_assert!(symbols < i32::MAX as u32);
-        lua_createtable(state, symbols.wrapping_sub(1) as i32, 1);
+        lua.create_table(symbols.wrapping_sub(1) as i32, 1);
         for i in 0..symbols {
             let kind = ts_language_symbol_type(language, i as u16);
             // Skip TSSymbolTypeAuxiliary (3); keep Regular (0), Anonymous (1), and Supertype (2).
             if kind == 3 {
                 continue;
             }
-            let name = ts_language_symbol_name(language, i as u16);
+            let name = CStr::from_ptr(ts_language_symbol_name(language, i as u16).cast());
             let named = kind != 1;
-            lua_pushboolean(state, i32::from(named));
             if named {
-                lua_setfield(state, -2, name);
+                lua.push_bool(true);
+                lua.set_field(-2, name);
             } else {
-                let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-                let mut quoted = Vec::with_capacity(name_bytes.len() + 3);
+                let name_bytes = name.to_bytes();
+                let mut quoted = Vec::with_capacity(name_bytes.len() + 2);
                 quoted.push(b'"');
                 quoted.extend_from_slice(name_bytes);
-                quoted.extend_from_slice(b"\"\0");
-                lua_setfield(state, -2, quoted.as_ptr());
+                quoted.push(b'"');
+                lua.push_bytes(&quoted);
+                lua.push_bool(false);
+                lua.raw_set(-3);
             }
         }
-        lua_setfield(state, -2, c"symbols".as_ptr().cast());
+        lua.set_field(-2, c"symbols");
         let fields = ts_language_field_count(language);
-        lua_createtable(state, fields as i32, 1);
+        lua.create_table(fields as i32, 1);
         for i in 1..=fields {
-            lua_pushstring(state, ts_language_field_name_for_id(language, i as u16));
-            lua_rawseti(state, -2, i as i32);
+            let field_name =
+                CStr::from_ptr(ts_language_field_name_for_id(language, i as u16).cast());
+            lua.push_cstr(field_name);
+            lua.raw_seti(-2, i as i32);
         }
-        lua_setfield(state, -2, c"fields".as_ptr().cast());
-        lua_pushboolean(state, i32::from(ts_language_is_wasm(language)));
-        lua_setfield(state, -2, c"_wasm".as_ptr().cast());
-        lua_pushinteger(state, ts_language_abi_version(language) as isize);
-        lua_setfield(state, -2, c"abi_version".as_ptr().cast());
+        lua.set_field(-2, c"fields");
+        lua.push_bool(ts_language_is_wasm(language));
+        lua.set_field(-2, c"_wasm");
+        lua.push_integer(ts_language_abi_version(language) as isize);
+        lua.set_field(-2, c"abi_version");
         let metadata = ts_language_metadata(language);
         if !metadata.is_null() {
-            lua_createtable(state, 0, 3);
+            lua.create_table(0, 3);
             for (name, number) in [
                 (c"major_version", (*metadata).major),
                 (c"minor_version", (*metadata).minor),
                 (c"patch_version", (*metadata).patch),
             ] {
-                lua_pushinteger(state, number as isize);
-                lua_setfield(state, -2, name.as_ptr().cast());
+                lua.push_integer(number as isize);
+                lua.set_field(-2, name);
             }
-            lua_setfield(state, -2, c"metadata".as_ptr().cast());
+            lua.set_field(-2, c"metadata");
         }
-        lua_pushinteger(state, ts_language_state_count(language) as isize);
-        lua_setfield(state, -2, c"state_count".as_ptr().cast());
+        lua.push_integer(ts_language_state_count(language) as isize);
+        lua.set_field(-2, c"state_count");
         let mut length = 0;
         let supertypes = ts_language_supertypes(language, &mut length);
-        lua_createtable(state, 0, length as i32);
+        lua.create_table(0, length as i32);
         for i in 0..length as usize {
             let symbol = *supertypes.add(i);
             let mut count = 0;
             let subtypes = ts_language_subtypes(language, symbol, &mut count);
-            lua_createtable(state, count as i32, 0);
+            lua.create_table(count as i32, 0);
             // Native indexed subtypes[1..=count], reading one past the API array.
             // Read the defined 0..count range and expose its Lua entries at 1..=count.
             for j in 0..count as usize {
-                lua_pushstring(state, ts_language_symbol_name(language, *subtypes.add(j)));
-                lua_rawseti(state, -2, j as i32 + 1);
+                let sub_name =
+                    CStr::from_ptr(ts_language_symbol_name(language, *subtypes.add(j)).cast());
+                lua.push_cstr(sub_name);
+                lua.raw_seti(-2, j as i32 + 1);
             }
-            lua_setfield(state, -2, ts_language_symbol_name(language, symbol));
+            let super_name = CStr::from_ptr(ts_language_symbol_name(language, symbol).cast());
+            lua.set_field(-2, super_name);
         }
-        lua_setfield(state, -2, c"supertypes".as_ptr().cast());
+        lua.set_field(-2, c"supertypes");
         1
     }
 }
