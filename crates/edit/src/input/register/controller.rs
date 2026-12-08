@@ -129,9 +129,8 @@ fn op_end() -> *mut Position {
             .cast()
     }
 }
-unsafe fn contains(s: *const u8, ch: u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated byte string.
-    unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes().contains(&ch) }
+fn contains(s: &[u8], ch: u8) -> bool {
+    s.contains(&ch)
 }
 
 /// Pure Safe Rust core of `reovim_format_reg_type`: writes `"V"`, `"v"`, `"\x16<width+1>"`, or `""`
@@ -309,7 +308,11 @@ pub unsafe fn reovim_op_yank_reg(
                     let text = memline::reovim_ml_get(line);
                     let size = memline::reovim_ml_length(line) as usize;
                     *(*reg).lines.add(index) = ApiString {
-                        data: super::duplicate(text, size),
+                        data: super::duplicate(if size == 0 || text.is_null() {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(text, size)
+                        }),
                         size,
                     };
                 }
@@ -337,10 +340,14 @@ pub unsafe fn reovim_op_yank_reg(
             let mut start = 0;
             if (*target).motion == 0
                 && !contains(
-                    *crate::startup::globals_retired::p_cpo
-                        .get()
-                        .cast_const()
-                        .cast::<*mut u8>(),
+                    CStr::from_ptr(
+                        (*crate::startup::globals_retired::p_cpo
+                            .get()
+                            .cast_const()
+                            .cast::<*mut u8>())
+                        .cast(),
+                    )
+                    .to_bytes(),
                     b'>',
                 )
             {
@@ -478,7 +485,9 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                 break;
             }
             let name = super::name(index) as i32;
-            if !argument.is_null() && !contains(argument, name as u8) {
+            if !argument.is_null()
+                && !contains(CStr::from_ptr(argument.cast()).to_bytes(), name as u8)
+            {
                 continue;
             }
             let kind = match super::reovim_get_reg_type(name, ptr::null_mut()) {
@@ -567,7 +576,8 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                 ),
             };
             if !text.is_null()
-                && (argument.is_null() || contains(argument, name))
+                && (argument.is_null()
+                    || contains(CStr::from_ptr(argument.cast()).to_bytes(), name))
                 && !*crate::input::input_hf::interrupted()
                 && !filter(text)
             {
@@ -576,7 +586,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
             }
         }
         // Preserve the Native '%' filter for the alternate-name row.
-        if (argument.is_null() || contains(argument, b'%'))
+        if (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'%'))
             && !*crate::input::input_hf::interrupted()
         {
             let mut name = ptr::null_mut();
@@ -587,7 +597,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         }
         let search = super::retired::last_search_pat();
         if !search.is_null()
-            && (argument.is_null() || contains(argument, b'/'))
+            && (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'/'))
             && !*crate::input::input_hf::interrupted()
             && !filter(search)
         {
@@ -596,7 +606,8 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         }
         super::with_expr_line_cstr(|expr| {
             if let Some(expression) = expr
-                && (argument.is_null() || contains(argument, b'='))
+                && (argument.is_null()
+                    || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'='))
                 && !*crate::input::input_hf::interrupted()
                 && !filter(expression)
             {

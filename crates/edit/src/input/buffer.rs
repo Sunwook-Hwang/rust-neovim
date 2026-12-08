@@ -1661,7 +1661,7 @@ export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     if aborted || discard {return !aborted;}
     let reference=parse_c_atoi(&buf[..len]);if may_repeat {*buffer_hf::repeat_lua()=reference;}
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};host::call_lua(reference,&mut error);
-    if error.kind!= -1 {host::report_lua_error(error.message);host::clear_error(&mut error);}
+    if error.kind!= -1 {host::report_lua_error(CStr::from_ptr(error.message.cast()));host::clear_error(&mut error);}
     true
 });
 export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiString,crlf:bool)->(),h,{

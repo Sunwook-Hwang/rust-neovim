@@ -302,12 +302,13 @@ pub(crate) mod host {
     }
     pub(crate) use crate::input::digraph::evaluate_string as evaluate;
     #[inline]
-    pub(crate) unsafe fn cells(text: *const u8, size: usize) -> usize {
+    pub(crate) fn cells(text: &[u8]) -> usize {
+        // SAFETY: `text` is bounded by `text.len()` and width tables are live on the main thread.
         unsafe {
             let widths = crate::value::mbyte::retired::reovim_width_options();
             crate::unicode::reovim_string_cells(
-                text,
-                size,
+                text.as_ptr(),
+                text.len(),
                 true,
                 &widths,
                 crate::options::host::unicode_property(),
@@ -319,15 +320,16 @@ pub(crate) mod host {
     }
     pub(crate) use crate::allocation::reovim_xrealloc as reallocate;
     #[inline]
-    pub(crate) unsafe fn character_cells(text: *const u8, size: i32) -> i32 {
+    pub(crate) fn character_cells(text: &[u8]) -> i32 {
+        if text.is_empty() || text[0] < 128 {
+            return 1;
+        }
+        // SAFETY: `text` is non-empty and bounded by `text.len()`; width tables are live.
         unsafe {
-            if size <= 0 || *text < 128 {
-                return 1;
-            }
             let widths = crate::value::mbyte::retired::reovim_width_options();
             crate::unicode::reovim_unicode_ptr2cells_len(
-                text,
-                size,
+                text.as_ptr(),
+                text.len() as i32,
                 &widths,
                 crate::options::host::unicode_property(),
             )
@@ -386,10 +388,11 @@ pub(crate) mod host {
     pub(crate) use crate::storage::change::reovim_change_delete_characters as delete_characters;
     pub(crate) use crate::storage::undo::reovim_undo_save_cursor as save_cursor;
     #[inline]
-    pub(crate) unsafe fn character_count(text: *const u8) -> i32 {
+    pub(crate) fn character_count(text: &CStr) -> i32 {
+        // SAFETY: `text` is NUL-terminated and grapheme/arabic options are live on the main thread.
         unsafe {
             crate::text_unicode::reovim_text_clusters(
-                text,
+                text.as_ptr().cast(),
                 0,
                 false,
                 crate::options::retired::utf8proc_grapheme_break_stateful,
@@ -399,14 +402,17 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn pointer_cells(text: *const u8) -> i32 {
+    pub(crate) fn pointer_cells(text: &CStr) -> i32 {
+        let bytes = text.to_bytes();
+        let first = bytes.first().copied().unwrap_or(0);
+        // SAFETY: `text` is NUL-terminated and chartab/width tables are live on the main thread.
         unsafe {
-            if *text < 128 {
-                i32::from(*crate::value::expression::text::chartab().add(*text as usize) & 7)
+            if first < 128 {
+                i32::from(*crate::value::expression::text::chartab().add(first as usize) & 7)
             } else {
                 let widths = crate::value::mbyte::retired::reovim_width_options();
                 crate::unicode::reovim_unicode_ptr2cells(
-                    text,
+                    text.as_ptr().cast(),
                     &widths,
                     crate::options::host::unicode_property(),
                 )
@@ -569,14 +575,8 @@ fn empty(register: &YankRegister) -> bool {
             || (register.count == 1 && register.motion == 0 && (*register.lines).size == 0)
     }
 }
-unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
-    let slice = if length == 0 || text.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `text` is readable for `length` bytes.
-        unsafe { core::slice::from_raw_parts(text, length) }
-    };
-    XmallocLineBuf::from_slice(slice).into_xmalloc_cstr()
+fn duplicate(text: &[u8]) -> *mut u8 {
+    XmallocLineBuf::from_slice(text).into_xmalloc_cstr()
 }
 export!(safe reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
 export!(safe reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
@@ -597,19 +597,19 @@ export!(safe reovim_get_expr_register,()->i32,h,{
 export!(safe reovim_get_expr_line,()->*mut u8,h,{
     let copy=REG_STATE.with(|s| {
         let guard=s.expr_line.borrow();
-        guard.as_bytes().map(|b| duplicate(b.as_ptr(),b.len()))
+        guard.as_bytes().map(duplicate)
     });
     let Some(copy)=copy else {return ptr::null_mut();};
     let Some(_guard)=ExprDepthGuard::try_enter() else {return copy;};
     let result=host::evaluate(copy,true,false);
     crate::input::free(copy.cast());result
 });
-export!(safe reovim_get_expr_line_src,()->*mut u8,h,{
+pub fn reovim_get_expr_line_src() -> *mut u8 {
     REG_STATE.with(|s| {
-        let guard=s.expr_line.borrow();
-        guard.as_bytes().map_or(ptr::null_mut(),|b| duplicate(b.as_ptr(),b.len()))
+        let guard = s.expr_line.borrow();
+        guard.as_bytes().map_or(ptr::null_mut(), duplicate)
     })
-});
+}
 /// Classify whether `register` is a valid yank register name for reading or writing.
 fn is_valid_yank_register(register: i32, writing: bool) -> bool {
     matches!(register, 48..=57 | 65..=90 | 97..=122 | 35 | 34 | 45 | 95 | 42 | 43)
@@ -715,7 +715,7 @@ export!(safe reovim_op_reg_set_previous,(name:i8)->bool,h,{
 export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
     if (*register).motion==2 {
         let mut width=0usize;
-        for index in 0..(*register).count {let line= *(*register).lines.add(index);width=width.max(host::cells(line.data,line.size));}
+        for index in 0..(*register).count {let line= *(*register).lines.add(index);width=width.max(host::cells(if line.data.is_null() || line.size==0 { &[] } else { core::slice::from_raw_parts(line.data,line.size) }));}
         debug_assert!(width<=i32::MAX as usize);(*register).width=(*register).width.max(width as i32-1);
     }
 });
@@ -740,7 +740,7 @@ export!(safe reovim_copy_register,(name:i32)->*mut YankRegister,h,{
         (*result).lines=crate::input::allocate((*result).count*core::mem::size_of::<ApiString>()).cast();
         for index in 0..(*result).count {
             let line= *(*source).lines.add(index);
-            *(*result).lines.add(index)=if line.data.is_null() {ApiString {data:ptr::null_mut(),size:0}} else {ApiString {data:duplicate(line.data,line.size),size:line.size}};
+            *(*result).lines.add(index)=if line.data.is_null() {ApiString {data:ptr::null_mut(),size:0}} else {ApiString {data:duplicate(core::slice::from_raw_parts(line.data,line.size)),size:line.size}};
         }
     }
     result
@@ -840,8 +840,9 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
         let mut source=text.cast::<*mut u8>();
         while !(*source).is_null() {
             let length=CStr::from_ptr((*source).cast()).count_bytes();
-            *lines.add(line_number)=ApiString {data:duplicate(*source,length),size:length};
-            if motion==2 {max_width=max_width.max(host::cells(*source,length));}
+            let src_slice = if length==0 || (*source).is_null() { &[] } else { core::slice::from_raw_parts(*source,length) };
+            *lines.add(line_number)=ApiString {data:duplicate(src_slice),size:length};
+            if motion==2 {max_width=max_width.max(host::cells(src_slice));}
             line_number+=1;source=source.add(1);
         }
     } else {
@@ -850,7 +851,7 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
             let mut end=start;let mut width=0i32;
             while end<length {
                 if *text.add(end)==10 {break;}
-                if motion==2 {width=width.wrapping_add(host::character_cells(text.add(end),(length-end) as i32));}
+                if motion==2 {width=width.wrapping_add(host::character_cells(if length<=end { &[] } else { core::slice::from_raw_parts(text.add(end),length-end) }));}
                 end+=if *text.add(end)==0 {1} else {crate::utf8::reovim_utf_ptr2len_len(text.add(end),(length-end) as i32) as usize};
             }
             let line_length=end-start;max_width=max_width.max(width as usize);
@@ -947,7 +948,7 @@ export!(safe reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
     let mut text=ptr::null_mut();let mut allocated=false;
     if reovim_get_spec_reg(name,&mut text,&mut allocated,false) {
         if text.is_null() {return ptr::null_mut();}
-        if !allocated {text=duplicate(text,CStr::from_ptr(text.cast()).count_bytes());}
+        if !allocated {text=duplicate(CStr::from_ptr(text.cast()).to_bytes());}
         return reovim_get_reg_wrap_one_line(text,flags);
     }
     let register=reovim_get_yank_register(name,2);
@@ -1027,7 +1028,7 @@ export!(reovim_execreg_line_continuation,(lines:*mut ApiString,index:*mut usize)
         }
     }
     crate::garray::reovim_ga_append(&mut array, 0);
-    let result = duplicate(array.data, array.len as usize);
+    let result = duplicate(if array.len <= 0 || array.data.is_null() { &[] } else { core::slice::from_raw_parts(array.data, array.len as usize) });
     crate::garray::clear(&mut array);
     *index = start;
     result
@@ -1124,7 +1125,7 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         23|1=>{
             if !error {return false;}
             let length=host::cursor_identifier(output,if name==23 {1|2} else {2},ptr::null_mut());
-            *output=if length!=0 {duplicate(*output,length)} else {ptr::null_mut()};*allocated=true;
+            *output=if length!=0 {duplicate(core::slice::from_raw_parts(*output,length))} else {ptr::null_mut()};*allocated=true;
         }
         12=>{if !error {return false;}*output=host::cursor_line();}
         95=>*output=c"".as_ptr().cast_mut().cast(),
@@ -1165,7 +1166,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
             let mut direction= -1;
             if *crate::options::host::state() & 0x100!=0 {
                 if host::save_cursor()==0 {return 0;}
-                host::delete_characters(host::character_count((*(*register).lines).data),1);
+                host::delete_characters(host::character_count(CStr::from_ptr((*(*register).lines).data.cast())),1);
                 let position= *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
                 if super::edit::motion::reovim_oneright()==0 {direction=1;}
                 *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>()=position;
@@ -1196,7 +1197,7 @@ export!(reovim_yank_copy_line,(register:*mut YankRegister,block:*mut BlockDefini
 export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
     let mut remaining= *crate::input::input_hf::columns()-6;let mut text=text;
     while *text!=0 && !(*text==27 && skip_escape && *text.add(1)==0) {
-        remaining-=host::pointer_cells(text);if remaining<0 {break;}
+        remaining-=host::pointer_cells(CStr::from_ptr(text.cast()));if remaining<0 {break;}
         let length=crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0);
         let length=length.max(1);host::outtrans(text,length,0,false);text=text.add(length as usize);
     }
