@@ -374,7 +374,11 @@ pub(in crate::value::normal_mode) fn search(
             }),
             dir,
             dir,
-            pat.as_ptr().cast_mut(),
+            if pat.is_empty() {
+                ptr::null_mut()
+            } else {
+                pat.as_ptr().cast_mut()
+            },
             pat.len(),
             count,
             opt | SEARCH_OPT_ECHO_MSG,
