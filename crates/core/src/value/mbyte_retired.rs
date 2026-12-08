@@ -406,12 +406,12 @@ fn arabic_shape() -> bool {
     super::arabic_shaping()
 }
 
-pub unsafe extern "C" fn reovim_mbyte_wide_upper(c: i32) -> i32 {
+pub extern "C" fn reovim_mbyte_wide_upper(c: i32) -> i32 {
     // SAFETY: `towupper` takes a `wint_t` scalar with no memory preconditions.
     unsafe { towupper(c as u32) as i32 }
 }
 
-pub unsafe extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
+pub extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
     // SAFETY: `towlower` takes a `wint_t` scalar with no memory preconditions.
     unsafe { towlower(c as u32) as i32 }
 }
@@ -420,7 +420,7 @@ pub(crate) extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
     crate::utf8proc::boundclass(c)
 }
 
-pub unsafe extern "C" fn reovim_mbyte_codeset() -> *const u8 {
+pub extern "C" fn reovim_mbyte_codeset() -> *const u8 {
     #[cfg(unix)]
     {
         // SAFETY: `nl_langinfo(CODESET)` returns a static/locale-owned C string on Unix.
@@ -432,7 +432,7 @@ pub unsafe extern "C" fn reovim_mbyte_codeset() -> *const u8 {
     }
 }
 
-pub unsafe extern "C" fn reovim_mbyte_locale() -> *const u8 {
+pub extern "C" fn reovim_mbyte_locale() -> *const u8 {
     // SAFETY: Querying `setlocale(LC_CTYPE, NULL)` does not mutate locale state.
     unsafe { setlocale(LC_CTYPE, ptr::null()) }
 }
@@ -583,7 +583,7 @@ pub extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_unicode_property(c: i32) -> u32 {
+pub extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
 
@@ -841,7 +841,7 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
     reovim_utf_printable(c)
 }
 
-pub unsafe extern "C" fn utf_class(c: i32) -> i32 {
+pub extern "C" fn utf_class(c: i32) -> i32 {
     let Some(live_buf) = crate::value::window::host::curbuf_live() else {
         return 0;
     };

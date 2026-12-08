@@ -5,8 +5,8 @@ pub mod retired;
 use super::*;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
-pub unsafe fn isprintc_direct(c: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub fn isprintc_direct(c: i32) -> bool {
+    // SAFETY: Reads main-thread `g_chartab` table for scalar `i32` codepoint `c`.
     unsafe {
         if c < 0x100 {
             c > 0
@@ -273,46 +273,56 @@ fn enc_locale() -> *mut u8 {
 
 /// # Safety
 /// Borrowed host state satisfies the pinned C contract.
-pub unsafe extern "C" fn reovim_enc_locale() -> *mut u8 {
+pub extern "C" fn reovim_enc_locale() -> *mut u8 {
     enc_locale()
 }
-fn mb_toupper(c: i32) -> i32 {
-    // SAFETY: Reads `cmp_flags` global and calls stateless libc/utf8proc case conversion on `i32`.
+#[inline]
+fn cmp_flags() -> u32 {
+    // SAFETY: Reads main-thread `cmp_flags` option bitmask.
     unsafe {
-        let cmp_flags = *crate::startup::globals_retired::cmp_flags
+        *crate::startup::globals_retired::cmp_flags
             .get()
             .cast_const()
-            .cast::<u32>();
-        if c < 128 && cmp_flags & 2 != 0 {
-            return if (97..=122).contains(&c) { c - 32 } else { c };
-        }
-        if cmp_flags & 1 == 0 {
-            retired::mbyte_hf::wide_upper(c)
-        } else if c < 128 {
-            retired::mbyte_hf::ascii_upper(c)
-        } else {
-            retired::mbyte_hf::unicode_upper(c)
-        }
+            .cast::<u32>()
     }
 }
-fn mb_tolower(c: i32) -> i32 {
-    // SAFETY: Reads `cmp_flags` global and calls stateless libc/utf8proc case conversion on `i32`.
-    unsafe {
-        let cmp_flags = *crate::startup::globals_retired::cmp_flags
-            .get()
-            .cast_const()
-            .cast::<u32>();
-        if c < 128 && cmp_flags & 2 != 0 {
-            return if (65..=90).contains(&c) { c + 32 } else { c };
-        }
-        if cmp_flags & 1 == 0 {
-            retired::mbyte_hf::wide_lower(c)
-        } else if c < 128 {
-            retired::mbyte_hf::ascii_lower(c)
+fn mb_case(c: i32, upper: bool) -> i32 {
+    let flags = cmp_flags();
+    if c < 128 && flags & 2 != 0 {
+        return if upper {
+            if (97..=122).contains(&c) { c - 32 } else { c }
+        } else if (65..=90).contains(&c) {
+            c + 32
         } else {
-            retired::mbyte_hf::unicode_lower(c)
-        }
+            c
+        };
     }
+    if flags & 1 == 0 {
+        if upper {
+            retired::mbyte_hf::wide_upper(c)
+        } else {
+            retired::mbyte_hf::wide_lower(c)
+        }
+    } else if c < 128 {
+        // SAFETY: `c < 128` is a valid scalar `c_int` for libc `toupper`/`tolower`.
+        unsafe {
+            if upper {
+                retired::mbyte_hf::ascii_upper(c)
+            } else {
+                retired::mbyte_hf::ascii_lower(c)
+            }
+        }
+    } else if upper {
+        retired::mbyte_hf::unicode_upper(c)
+    } else {
+        retired::mbyte_hf::unicode_lower(c)
+    }
+}
+fn mb_toupper(c: i32) -> i32 {
+    mb_case(c, true)
+}
+fn mb_tolower(c: i32) -> i32 {
+    mb_case(c, false)
 }
 /// Pure Safe Rust grapheme-cluster break predicate used by `utf_head_off`.
 #[inline]
@@ -486,9 +496,7 @@ fn show_utf8() {
     }
 }
 
-/// # Safety
-/// Borrowed host state satisfies the pinned C contract.
-pub unsafe extern "C" fn reovim_show_utf8() {
+pub extern "C" fn reovim_show_utf8() {
     show_utf8();
 }
 
@@ -1119,9 +1127,7 @@ fn utf_find_illegal() {
     }
 }
 
-/// # Safety
-/// Borrowed host state satisfies the pinned C contract.
-pub unsafe extern "C" fn reovim_utf_find_illegal() {
+pub extern "C" fn reovim_utf_find_illegal() {
     utf_find_illegal();
 }
 
