@@ -2522,7 +2522,8 @@ mod layout_tests {
         );
         assert!(args.get(2).is_none());
 
-        let empty = EvalArgs::from_slice(&[Value::from_scalar(ScalarSnapshot::Unknown, 0)]);
+        let empty_raw = [Value::from_scalar(ScalarSnapshot::Unknown, 0)];
+        let empty = EvalArgs::from_slice(&empty_raw);
         assert!(empty.is_empty());
         assert!(empty.get(0).is_none());
 
