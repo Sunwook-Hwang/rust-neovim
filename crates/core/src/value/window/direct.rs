@@ -1087,10 +1087,12 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l3::reovim_upcall_l3_reset_synblock as reset_syntax;
     #[inline]
     pub(crate) unsafe fn clear_buffer_syntax(buffer: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        // SAFETY: Caller passes a live `buf_T` on the main thread.
         unsafe {
-            let syn = field::<c_void>(buffer, super::BUF_SYNTAX);
-            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn)
+            if let Some(buf_ref) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer) {
+                let syn = buf_ref.field_ptr(reovim_base::typed_refs::buf::SYNBLOCK);
+                crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn);
+            }
         }
     }
     #[inline]
