@@ -101,6 +101,13 @@ const fn number_value(number: i64) -> Value {
     Value::from_scalar(crate::value::ScalarSnapshot::Number(number), 0)
 }
 
+/// Returns the prefix of `bytes` preceding the first NUL byte (`0`), if any.
+#[inline]
+fn cstr_prefix_before_nul(bytes: &[u8]) -> &[u8] {
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..len]
+}
+
 /// RAII wrapper for an `xmalloc`-allocated NUL-terminated C string.
 pub(super) struct OwnedXString(*mut u8);
 
@@ -117,8 +124,7 @@ impl OwnedXString {
 
     #[inline]
     pub(super) fn from_bytes(bytes: &[u8]) -> Self {
-        // SAFETY: `bytes` is a valid readable byte slice.
-        Self(unsafe { crate::allocation::reovim_xstrnsave(bytes.as_ptr(), bytes.len()) })
+        Self(crate::value::duplicate_bytes(cstr_prefix_before_nul(bytes)))
     }
 
     #[inline]
@@ -305,8 +311,7 @@ pub(super) fn host_ignorecase() -> bool {
 
 #[inline]
 pub(super) fn host_verbose() -> i64 {
-    // SAFETY: Editor main thread; `'verbose'` option storage is always live.
-    unsafe { *fn_host::verbose() }
+    crate::value::expression::evaluator::retired::hosts::p_verbose()
 }
 
 #[inline]
@@ -325,8 +330,7 @@ pub(super) fn host_got_int() -> bool {
 
 #[inline]
 pub(super) fn tv_copy(src: &Value, dst: &mut Value) {
-    // SAFETY: `src` and `dst` are valid `Value` references on the editor main thread.
-    unsafe { crate::value::reovim_tv_copy(src, dst) };
+    safe_tv::copy_temporary(src, dst);
 }
 
 #[inline]
@@ -342,17 +346,6 @@ pub(super) fn emit_funcname_error(message: &CStr, key: &CStr) {
         .and_then(|b| CStr::from_bytes_with_nul(b).ok())
         .unwrap_or(key);
     safe_tv::emit_string_error(message, display);
-}
-
-/// Typed mutable slice view over a `GArray` of `*mut T` elements.
-#[inline]
-unsafe fn ga_ptrs_mut<T>(ga: &mut GArray) -> &mut [*mut T] {
-    if ga.len <= 0 || ga.data.is_null() {
-        &mut []
-    } else {
-        // SAFETY: `ga.data` holds `ga.len` initialized `*mut T` elements.
-        unsafe { core::slice::from_raw_parts_mut(ga.data.cast::<*mut T>(), ga.len as usize) }
-    }
 }
 
 /// Appends one `*mut T` element to a `GArray`, growing it as needed.
@@ -619,9 +612,12 @@ function!(safe func_tbl_get,reovim_user_func_tbl_get,()->*mut HashTable,{fn_host
 function!(find_func,reovim_user_find_func,(key:*const u8)->*mut Function,{
     // SAFETY: `key` is a valid NUL-terminated function name on the main thread.
     unsafe {
-        let item=find_item(core::ffi::CStr::from_ptr(key.cast()));
-        if (*item).key.is_null() || (*item).key==crate::hashtab::removed() {ptr::null_mut()}
-        else {(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast()}
+        let item = &*find_item(core::ffi::CStr::from_ptr(key.cast()));
+        if !item.is_live(crate::hashtab::removed()) {
+            ptr::null_mut()
+        } else {
+            item.key.byte_sub(offset_of!(Function, name)).cast_mut().cast()
+        }
     }
 });
 /// Pure Safe Rust check for whether a function name is refcounted (anonymous digit or `<lambda>...`).
@@ -650,7 +646,7 @@ fn func_remove(fp: &Function) -> bool {
     // SAFETY: `fp` has a NUL-terminated inline `name` stored in `fn_host::table()`.
     unsafe {
         let item = find_item(CStr::from_ptr(name(fp).cast()));
-        if (*item).key.is_null() || (*item).key == crate::hashtab::removed() {
+        if !(*item).is_live(crate::hashtab::removed()) {
             return false;
         }
         crate::hashtab::reovim_hash_remove_full(fn_host::table(), item);
@@ -874,20 +870,31 @@ fn unlink_previous_calls(mut pred: impl FnMut(&Call) -> bool) -> bool {
     freed
 }
 
+fn detach_closure(fc: &mut Call, fp: &Function) {
+    if fc.functions.len <= 0 || fc.functions.data.is_null() {
+        return;
+    }
+    // SAFETY: `fc.functions` holds `fc.functions.len` `*mut Function` slots for closures on `fc`.
+    let slots = unsafe {
+        core::slice::from_raw_parts_mut(
+            fc.functions.data.cast::<*mut Function>(),
+            fc.functions.len as usize,
+        )
+    };
+    for slot in slots {
+        if core::ptr::eq(*slot, fp) {
+            *slot = ptr::null_mut();
+        }
+    }
+}
+
 fn funccal_unref(fc: &mut Call, fp: &Function, force: bool) {
     fc.refs -= 1;
     let should_unlink = if force { fc.refs <= 0 } else { !referenced(fc) };
     if should_unlink && unlink_previous_calls(|cur| core::ptr::eq(cur, fc)) {
         return;
     }
-    // SAFETY: `fc.functions` holds `*mut Function` slots for closures registered on `fc`.
-    unsafe {
-        for slot in ga_ptrs_mut::<Function>(&mut fc.functions) {
-            if core::ptr::eq(*slot, fp) {
-                *slot = ptr::null_mut();
-            }
-        }
-    }
+    detach_closure(fc, fp);
 }
 function!(create_funccal,reovim_user_create_funccal,(fp:*mut Function,result:*mut Value)->*mut Call,{
     // SAFETY: `fp` and `result` are valid on the main editor thread.
@@ -1461,21 +1468,21 @@ fn walk_call_stacks(visit: impl FnMut(&mut Call) -> bool) -> bool {
 }
 
 fn for_each_user_func(
-    mut visit: impl FnMut(&Function, &[u8]) -> core::ops::ControlFlow<bool>,
+    mut visit: impl FnMut(&Function, &CStr) -> core::ops::ControlFlow<bool>,
 ) -> bool {
     // SAFETY: Walks the main-thread user-function hash table while entries remain live.
     unsafe {
         let mut remaining = (*fn_host::table()).used;
         let mut item = (*fn_host::table()).array;
         while remaining > 0 {
-            if !(*item).key.is_null() && (*item).key != crate::hashtab::removed() {
+            if (*item).is_live(crate::hashtab::removed()) {
                 remaining -= 1;
                 let fp = &*(*item)
                     .key
                     .byte_sub(offset_of!(Function, name))
                     .cast::<Function>();
-                let key_bytes = CStr::from_ptr(name(fp).cast()).to_bytes();
-                if let core::ops::ControlFlow::Break(result) = visit(fp, key_bytes) {
+                let key_cstr = CStr::from_ptr(name(fp).cast());
+                if let core::ops::ControlFlow::Break(result) = visit(fp, key_cstr) {
                     return result;
                 }
             }
@@ -1513,10 +1520,12 @@ function!(safe set_ref_in_call_stack,reovim_user_set_ref_in_call_stack,(id:i32)-
     walk_call_stacks(|fc| set_ref_in_funccal(fc, id))
 });
 function!(safe set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
-    for_each_user_func(|fp, key_bytes| {
+    for_each_user_func(|fp, key_cstr| {
         if host_got_int() {
             core::ops::ControlFlow::Break(false)
-        } else if !is_refcounted_func_name_bytes(key_bytes) && set_ref_in_func_scoped(fp, id) {
+        } else if !is_refcounted_func_name_bytes(key_cstr.to_bytes())
+            && set_ref_in_func_scoped(fp, id)
+        {
             core::ops::ControlFlow::Break(true)
         } else {
             core::ops::ControlFlow::Continue(())
@@ -1737,6 +1746,18 @@ unsafe fn call_user_func_check(
     }
 }
 
+/// Strips an explicit `g:` scope prefix from a function name slice when present.
+#[inline]
+fn strip_global_scope_prefix(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"g:").unwrap_or(name)
+}
+
+/// Extracts the `/...` suffix of an `autoload/...` script path when present.
+#[inline]
+fn autoload_suffix_bytes(script_bytes: &[u8]) -> Option<&[u8]> {
+    find_byte_offset(script_bytes, b'/').map(|off| &script_bytes[off..])
+}
+
 fn prepend_base_into(
     base: &Value,
     external_src: Option<&[Value]>,
@@ -1836,9 +1857,12 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                     prepend_base_into(base, ext, n, buf)
                 };
             if error == FuncCallError::Ok.as_code() && execution.evaluate {
-                let global = fp.is_null()
-                    && CStr::from_ptr(fname.cast()).to_bytes().starts_with(b"g:");
-                let resolved = if global { fname.add(2) } else { fname };
+                let resolved = if fp.is_null() {
+                    let fname_bytes = CStr::from_ptr(fname.cast()).to_bytes();
+                    strip_global_scope_prefix(fname_bytes).as_ptr()
+                } else {
+                    fname
+                };
                 *result = number_value(0);
                 error = FuncCallError::Unknown.as_code();
                 if partial == super::vars::reovim_vars_get_partial(101_i32) {
@@ -1861,8 +1885,8 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                     if fp.is_null()
                         && crate::autocmd::retired::apply_autocmds(
                             retired::EVENT_FUNCUNDEFINED,
-                            resolved.cast(),
-                            resolved.cast(),
+                            resolved.cast_mut(),
+                            resolved.cast_mut(),
                             true,
                             ptr::null_mut(),
                         )
@@ -1945,8 +1969,8 @@ function!(call_simple_func,reovim_user_call_simple_func,(key:*const u8,length:us
         let n = raw.iter().position(|&b| b == 0).unwrap_or(length);
         let owned = OwnedXString::from_bytes(&raw[..n]);
         let mut error=FuncCallError::Ok.as_code();let mut translated=OwnedXString::null();let mut buffer=[0u8;41];
-        let fname=parser::reovim_fname_trans_sid(owned.as_ptr(),buffer.as_mut_ptr(),translated.slot_mut(),&mut error);
-        let resolved=if CStr::from_ptr(fname.cast()).to_bytes().starts_with(b"g:"){fname.add(2)}else{fname};
+        let fname = parser::reovim_fname_trans_sid(owned.as_ptr(), buffer.as_mut_ptr(), translated.slot_mut(), &mut error);
+        let resolved = strip_global_scope_prefix(CStr::from_ptr(fname.cast()).to_bytes()).as_ptr();
         let fp=find_func(resolved);let mut ret=0;
         if fp.is_null(){ret=2;}else if (*fp).flags & FC_DELETED != 0{error=FuncCallError::Deleted.as_code();}else{
             let mut arg = empty_value();
@@ -2513,7 +2537,7 @@ function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
         while remaining>0{
             remaining=(*fn_host::table()).used;let mut item=(*fn_host::table()).array;
             while remaining>0{
-                if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
+                if (*item).is_live(crate::hashtab::removed()) {
                     let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
                     if !is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()){
                         let changed=(*fn_host::table()).changed;func_clear(&mut *fp,true);
@@ -2528,7 +2552,7 @@ function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
         while (*fn_host::table()).used>skipped{
             let mut remaining=(*fn_host::table()).used;let mut item=(*fn_host::table()).array;
             while remaining>0{
-                if !(*item).key.is_null() && (*item).key!=crate::hashtab::removed() {
+                if (*item).is_live(crate::hashtab::removed()) {
                     remaining-=1;let fp=(*item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
                     if is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()){skipped+=1;}
                     else{func_free(fp);skipped=0;break;}
@@ -2642,26 +2666,23 @@ unsafe fn ex_call_inner(
         let mut failed = false;
         while line <= command.lastline {
             if command.address_count > 0 {
-                if line
-                    > reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *super::eval_host::current_buffer(),
-                    )
-                    .read(reovim_state::typed_refs::buf::LINES)
-                {
+                let line_count = crate::value::window::host::curbuf_live().map_or(0, |buf_ref| {
+                    buf_ref.read(reovim_state::typed_refs::buf::LINES)
+                });
+                if line > line_count {
                     safe_tv::emit_error(c"E16: Invalid range");
                     break;
                 }
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *super::eval_host::current_window(),
-                )
-                .write(
-                    reovim_state::typed_refs::win::CURSOR,
-                    reovim_base::Position {
-                        line,
-                        col: 0,
-                        extra: 0,
-                    },
-                );
+                if let Some(mut win_ref) = crate::value::window::host::curwin_live_mut() {
+                    win_ref.write(
+                        reovim_state::typed_refs::win::CURSOR,
+                        reovim_base::Position {
+                            line,
+                            col: 0,
+                            extra: 0,
+                        },
+                    );
+                }
             }
             *cursor = start;
             let mut range = false;
@@ -2844,15 +2865,100 @@ fn matches_heredoc_marker(
     candidate == Some(marker)
 }
 
+/// Counts leading `' '`, `'\t'`, and `':'` bytes before a `:function` body command.
+#[inline]
+fn skip_cmd_prefix_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t' | b':'))
+        .count()
+}
+
+/// Counts leading ASCII spaces and tabs.
+#[inline]
+fn skip_ascii_ws(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t'))
+        .count()
+}
+
+/// Counts leading non-whitespace bytes (stopping before `' '`, `'\t'`, or NUL).
+#[inline]
+fn skip_non_ascii_ws(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|&&b| !matches!(b, b' ' | b'\t' | 0))
+        .count()
+}
+
+/// Returns the leading indentation slice of a line.
+#[inline]
+fn leading_indent(line_bytes: &[u8]) -> &[u8] {
+    &line_bytes[..skip_ascii_ws(line_bytes)]
+}
+
+/// Returns the leading non-whitespace token of `bytes`.
+#[inline]
+fn take_non_ws(bytes: &[u8]) -> &[u8] {
+    &bytes[..skip_non_ascii_ws(bytes)]
+}
+
+/// Classifies the tail after `:endfunction` as `(after_bang_offset, is_pipe, has_extra_text)`.
+#[inline]
+fn parse_endfunction_tail(bytes: &[u8]) -> (usize, bool, bool) {
+    let after_bang = usize::from(bytes.first() == Some(&b'!'));
+    let rest = &bytes[after_bang..];
+    let is_pipe = rest.first() == Some(&b'|');
+    let has_extra = !is_pipe && !matches!(rest.first().copied().unwrap_or(0), 0 | b'"');
+    (after_bang, is_pipe, has_extra)
+}
+
+/// Parsed heredoc end-marker and optional `trim` prefix for a `:function` body line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeredocSpec {
+    marker: Vec<u8>,
+    trimmed: Option<Vec<u8>>,
+}
+
+/// Pure Safe Rust parser for embedded-language heredocs (`py3 << [trim] [MARKER]`, etc.).
+fn parse_lang_heredoc_bytes(cmd_bytes: &[u8], line_bytes: &[u8]) -> Option<HeredocSpec> {
+    let after_cmd = &cmd_bytes[skip_non_ascii_ws(cmd_bytes)..];
+    let arg_bytes = &after_cmd[skip_ascii_ws(after_cmd)..];
+    if !arg_bytes.starts_with(b"<<") || !heredoc_language_bytes(cmd_bytes) {
+        return None;
+    }
+    let after_op = &arg_bytes[2..];
+    let mut rest = &after_op[skip_ascii_ws(after_op)..];
+    let mut trimmed = None;
+    if starts_with_keyword_delim(rest, b"trim") {
+        let after_trim = &rest[4..];
+        rest = &after_trim[skip_ascii_ws(after_trim)..];
+        trimmed = Some(leading_indent(line_bytes).to_vec());
+    }
+    let marker = if rest.is_empty() {
+        b".".to_vec()
+    } else {
+        take_non_ws(rest).to_vec()
+    };
+    Some(HeredocSpec { marker, trimmed })
+}
+
+/// Pure Safe Rust parser for `let`/`const` `=<< [trim] [eval] [MARKER]` heredocs.
+fn parse_assign_heredoc_bytes(after_op: &[u8], line_bytes: &[u8]) -> HeredocSpec {
+    let (consumed, has_trim) = parse_heredoc_modifiers(after_op);
+    let trimmed = has_trim.then(|| leading_indent(line_bytes).to_vec());
+    let marker = take_non_ws(&after_op[consumed..]).to_vec();
+    HeredocSpec { marker, trimmed }
+}
+
 /// Pure Safe Rust parser for `=<< [trim] [eval]` heredoc modifiers.
 /// Returns `(consumed_bytes, has_trim)`.
 fn parse_heredoc_modifiers(bytes: &[u8]) -> (usize, bool) {
     let mut pos = 0usize;
     let mut has_trim = false;
     loop {
-        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-            pos += 1;
-        }
+        pos += skip_ascii_ws(&bytes[pos..]);
         let rest = &bytes[pos..];
         if starts_with_keyword_delim(rest, b"trim") {
             pos += 4;
@@ -2863,9 +2969,7 @@ fn parse_heredoc_modifiers(bytes: &[u8]) -> (usize, bool) {
             break;
         }
     }
-    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-        pos += 1;
-    }
+    pos += skip_ascii_ws(&bytes[pos..]);
     (pos, has_trim)
 }
 
@@ -2964,25 +3068,22 @@ unsafe fn get_function_body(
                     heredoc = false;
                 }
             } else {
-                let mut p = line;
-                while matches!(*p, b' ' | b'\t' | b':') {
-                    p = p.add(1);
-                }
+                let mut p = line.add(skip_cmd_prefix_len(line_bytes));
                 if body_command(&mut p, c"endfunction", 4) {
                     let outer = nesting == 0;
                     nesting -= 1;
                     if outer {
-                        if *p == b'!' {
-                            p = p.add(1);
-                        }
-                        let next = if *p == b'|' {
+                        let (after_bang, is_pipe, has_extra) =
+                            parse_endfunction_tail(CStr::from_ptr(p.cast()).to_bytes());
+                        p = p.add(after_bang);
+                        let next = if is_pipe {
                             p.add(1)
                         } else if !input.is_null() && *body_white(input) != 0 {
                             input
                         } else {
                             ptr::null_mut()
                         };
-                        if next.is_null() && !matches!(*p, 0 | b'"') && host_verbose() > 0 {
+                        if next.is_null() && has_extra && host_verbose() > 0 {
                             end_warning((!p.is_null()).then(|| CStr::from_ptr(p.cast())));
                         }
                         if !next.is_null() {
@@ -3036,28 +3137,15 @@ unsafe fn get_function_body(
                 } else {
                     p = saved;
                 }
-                let mut arg = body_white(crate::text::reovim_text_skiptowhite(p));
-                let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
                 let p_cmd_bytes = CStr::from_ptr(p.cast()).to_bytes();
-                if arg_bytes.starts_with(b"<<") && heredoc_language_bytes(p_cmd_bytes) {
-                    p = body_white(arg.add(2));
-                    let p_slice = CStr::from_ptr(p.cast()).to_bytes();
-                    if starts_with_keyword_delim(p_slice, b"trim") {
-                        p = body_white(p.add(4));
-                        let trim_len = body_white(line).offset_from(line) as usize;
-                        trimmed = Some(line_bytes[..trim_len].to_vec());
-                    }
-                    marker = if *p == 0 {
-                        Some(b".".to_vec())
-                    } else {
-                        let mlen = crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
-                        Some(core::slice::from_raw_parts(p, mlen).to_vec())
-                    };
+                if let Some(spec) = parse_lang_heredoc_bytes(p_cmd_bytes, line_bytes) {
+                    marker = Some(spec.marker);
+                    trimmed = spec.trimmed;
                     concatenate = false;
                     heredoc = true;
                 }
                 if !heredoc {
-                    arg = p;
+                    let mut arg = p;
                     if body_command(&mut arg, c"let", 2) || body_command(&mut p, c"const", 5) {
                         let mut count = 0;
                         let mut semicolon = 0;
@@ -3069,17 +3157,12 @@ unsafe fn get_function_body(
                         if !arg.is_null()
                             && CStr::from_ptr(arg.cast()).to_bytes().starts_with(b"=<<")
                         {
-                            let after_op = arg.add(3);
-                            let (consumed, has_trim) =
-                                parse_heredoc_modifiers(CStr::from_ptr(after_op.cast()).to_bytes());
-                            p = after_op.add(consumed);
-                            if has_trim {
-                                let trim_len = body_white(line).offset_from(line) as usize;
-                                trimmed = Some(line_bytes[..trim_len].to_vec());
-                            }
-                            let mlen =
-                                crate::text::reovim_text_skiptowhite(p).offset_from(p) as usize;
-                            marker = Some(core::slice::from_raw_parts(p, mlen).to_vec());
+                            let spec = parse_assign_heredoc_bytes(
+                                CStr::from_ptr(arg.add(3).cast()).to_bytes(),
+                                line_bytes,
+                            );
+                            marker = Some(spec.marker);
+                            trimmed = spec.trimmed;
                             concatenate = false;
                             heredoc = true;
                         }
@@ -3177,49 +3260,44 @@ fn list_func_head(fp: &Function, indent: bool, force: bool) -> i32 {
         crate::message::reovim_msg_puts(header.as_ptr());
         crate::message::reovim_msg_clr_eos();
         if host_verbose() > 0 {
-            retired::last_set_msg(ptr::read(&raw const fp.script));
+            retired::last_set_msg(fp.script);
         }
         1
     }
 }
 fn list_functions(mut regexp: Option<&mut RegMatch>) {
-    // SAFETY: `regexp` is `None` or a valid `RegMatch`; walks the main-thread function hash table.
+    // SAFETY: `regexp` is `None` or a valid `RegMatch`; reads `fn_host::table().changed` on the main thread.
     unsafe {
         let changed = (*fn_host::table()).changed;
-        let mut todo = (*fn_host::table()).used;
-        let mut item = (*fn_host::table()).array;
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        while todo > 0 && !host_got_int() {
-            if !(*item).key.is_null() && (*item).key != crate::hashtab::removed() {
-                let fp = &*(*item)
-                    .key
-                    .byte_sub(offset_of!(Function, name))
-                    .cast::<Function>();
-                todo -= 1;
-                let key_bytes = CStr::from_ptr(name(fp).cast()).to_bytes();
-                let show = match regexp.as_deref_mut() {
-                    None => {
-                        !crate::message::reovim_message_filtered(name(fp))
-                            && !is_refcounted_func_name_bytes(key_bytes)
-                    }
-                    Some(re) => {
-                        !key_bytes.first().is_some_and(u8::is_ascii_digit)
-                            && crate::regex::boundaries::reovim_regex_exec(
-                                core::ptr::from_mut(re).cast(),
-                                name(fp),
-                                0,
-                            )
-                    }
-                };
-                if show
-                    && (list_func_head(fp, false, false) == 0
-                        || function_list_modified(changed) != 0)
-                {
-                    return;
-                }
+        for_each_user_func(|fp, key_cstr| {
+            if host_got_int() {
+                return core::ops::ControlFlow::Break(false);
             }
-            item = item.add(1);
-        }
+            let key_bytes = key_cstr.to_bytes();
+            let key_ptr = key_cstr.as_ptr().cast::<u8>();
+            let show = match regexp.as_deref_mut() {
+                None => {
+                    !crate::message::reovim_message_filtered(key_ptr)
+                        && !is_refcounted_func_name_bytes(key_bytes)
+                }
+                Some(re) => {
+                    !key_bytes.first().is_some_and(u8::is_ascii_digit)
+                        && crate::regex::boundaries::reovim_regex_exec(
+                            core::ptr::from_mut(re).cast(),
+                            key_ptr,
+                            0,
+                        )
+                }
+            };
+            if show
+                && (list_func_head(fp, false, false) == 0 || function_list_modified(changed) != 0)
+            {
+                core::ops::ControlFlow::Break(false)
+            } else {
+                core::ops::ControlFlow::Continue(())
+            }
+        });
     }
 }
 unsafe fn list_one_function(
@@ -3602,13 +3680,15 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
                 formatted.as_bytes()
             };
             let item=argument_slot(&mut (*fc).fixed,&mut fixed,key_slice);let tv=ptr::addr_of_mut!((*item).value);
-            ptr::copy_nonoverlapping(if is_default{&default}else{args.add(index as usize)},tv,1);(*tv).lock=2;
+            *tv = if is_default { default } else { *args.add(index as usize) };
+            (*tv).lock = 2;
             if is_default{defaults[defaults_len]=tv;defaults_len+=1;}
             if local{crate::value::reovim_tv_copy(tv,tv);crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).locals.table),ptr::addr_of_mut!((*item).key).cast());}
             else{crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).args.table),ptr::addr_of_mut!((*item).key).cast());}
             if (0..20).contains(&argument){
                 let item=ptr::addr_of_mut!((*fc).arg_items).cast::<ListItem>().add(argument as usize);
-                ptr::copy_nonoverlapping(args.add(index as usize),ptr::addr_of_mut!((*item).value),1);(*item).value.lock=2;
+                (*item).value = *args.add(index as usize);
+                (*item).value.lock = 2;
                 crate::value::reovim_tv_list_append(ptr::addr_of_mut!((*fc).varargs),item);
             }
             index+=1;
@@ -3643,7 +3723,8 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let profile_call=profiling && ((*fp).profiling!=0 || (!(*fc).caller.is_null() && (*(*(*fc).caller).function).profiling!=0));
         let mut call_start=0;if profile_call{(*fp).time_count+=1;call_start=retired::profile_start();(*fp).time_children=0;}
         let mut wait_start: u64 = 0;if profiling{retired::script_prof_save(&mut wait_start);}
-        let context=ptr::read(fn_host::script_context());ptr::copy_nonoverlapping(ptr::addr_of!((*fp).script),fn_host::script_context().cast_mut(),1);
+        let context = *fn_host::script_context();
+        *fn_host::script_context().cast_mut() = (*fp).script;
         let saved_error=*fn_host::did_emsg();*fn_host::did_emsg().cast_mut()=0;
         if failed_default && ((*fp).flags & FC_ABORT != 0 || *r.try_level>0){*fn_host::did_emsg().cast_mut()=1;}
         else if lambda{let mut expression=(*(*fp).lines.data.cast::<*mut u8>()).add(7);reovim_base::editor_globals::add_ex_nesting_level(1);let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);reovim_base::editor_globals::add_ex_nesting_level(-1);}
@@ -3664,7 +3745,8 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             if safe_tv::is_aborting(){retired::print_message(1,None,0);}else if (*(*fc).result).kind==NUMBER{retired::print_message(2,None,(*(*fc).result).data.number);}else{verbose_value(&mut *(*fc).result,true);}
             crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();*r.no_wait-=1;
         }
-        retired::estack_pop();ptr::write(fn_host::script_context().cast_mut(),context);
+        retired::estack_pop();
+        *fn_host::script_context().cast_mut() = context;
         if profiling{retired::script_prof_restore(&wait_start);}
         if sandbox{*super::eval_host::sandbox().cast_mut()-=1;}
         if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){*r.no_wait+=1;retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();*r.no_wait-=1;}
@@ -3937,14 +4019,13 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                             key_bytes.len(),
                         ));
                         let script_bytes = CStr::from_ptr(script.as_ptr().cast()).to_bytes();
-                        if let Some(off) = find_byte_offset(script_bytes, b'/') {
-                            let suffix = script.as_ptr().add(off);
-                            let suffix_len = script_bytes.len() - off;
-                            let source_len = garray::string_len(source);
-                            if source_len > suffix_len
+                        if let Some(suffix) = autoload_suffix_bytes(script_bytes) {
+                            let source_bytes = CStr::from_ptr(source.cast()).to_bytes();
+                            if let Some(tail_start) = source_bytes.len().checked_sub(suffix.len())
+                                && tail_start > 0
                                 && crate::paths::retired::entry_path_fnamecmp(
-                                    suffix,
-                                    source.add(source_len - suffix_len),
+                                    suffix.as_ptr(),
+                                    source_bytes[tail_start..].as_ptr(),
                                 ) == 0
                             {
                                 matches = true;
@@ -4043,7 +4124,7 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(context:*mut core::
             cursor.item = cursor.item.add(1);
         }
         cursor.done += 1;
-        while (*cursor.item).key.is_null() || (*cursor.item).key == crate::hashtab::removed() {
+        while !(*cursor.item).is_live(crate::hashtab::removed()) {
             cursor.item = cursor.item.add(1);
         }
         fn_host::completion_set(cursor);
@@ -4424,5 +4505,71 @@ mod heredoc_tests {
         ];
         super::clear_values_rev(&mut vals);
         assert!(vals.iter().all(|v| v.kind == super::UNKNOWN));
+    }
+
+    #[test]
+    fn heredoc_and_endfunction_parsers_handle_all_variants() {
+        assert_eq!(super::cstr_prefix_before_nul(b"abc\0def"), b"abc");
+        assert_eq!(super::cstr_prefix_before_nul(b"abcdef"), b"abcdef");
+        assert_eq!(super::cstr_prefix_before_nul(b"\0"), b"");
+
+        assert_eq!(super::skip_cmd_prefix_len(b"  :\t:endif"), 5);
+        assert_eq!(super::skip_cmd_prefix_len(b"return"), 0);
+
+        assert_eq!(super::parse_endfunction_tail(b""), (0, false, false));
+        assert_eq!(super::parse_endfunction_tail(b"!"), (1, false, false));
+        assert_eq!(super::parse_endfunction_tail(b"!|echo 1"), (1, true, false));
+        assert_eq!(
+            super::parse_endfunction_tail(b" \" comment"),
+            (0, false, true)
+        );
+        assert_eq!(
+            super::parse_endfunction_tail(b"\" comment"),
+            (0, false, false)
+        );
+
+        assert_eq!(
+            super::parse_lang_heredoc_bytes(b"py3 << trim EOF", b"    py3 << trim EOF"),
+            Some(super::HeredocSpec {
+                marker: b"EOF".to_vec(),
+                trimmed: Some(b"    ".to_vec()),
+            })
+        );
+        assert_eq!(
+            super::parse_lang_heredoc_bytes(b"lua <<", b"\t\tlua <<"),
+            Some(super::HeredocSpec {
+                marker: b".".to_vec(),
+                trimmed: None,
+            })
+        );
+        assert_eq!(
+            super::parse_lang_heredoc_bytes(b"echo << EOF", b"echo << EOF"),
+            None
+        );
+
+        assert_eq!(
+            super::parse_assign_heredoc_bytes(b" trim eval END more", b"  let x =<< trim eval END"),
+            super::HeredocSpec {
+                marker: b"END".to_vec(),
+                trimmed: Some(b"  ".to_vec()),
+            }
+        );
+        assert_eq!(
+            super::parse_assign_heredoc_bytes(b" EOF", b"let x =<< EOF"),
+            super::HeredocSpec {
+                marker: b"EOF".to_vec(),
+                trimmed: None,
+            }
+        );
+
+        assert_eq!(super::strip_global_scope_prefix(b"g:Foo"), b"Foo");
+        assert_eq!(super::strip_global_scope_prefix(b"s:Foo"), b"s:Foo");
+        assert_eq!(super::strip_global_scope_prefix(b"g"), b"g");
+
+        assert_eq!(
+            super::autoload_suffix_bytes(b"autoload/foo/bar.vim"),
+            Some(b"/foo/bar.vim".as_slice())
+        );
+        assert_eq!(super::autoload_suffix_bytes(b"plain"), None);
     }
 }
