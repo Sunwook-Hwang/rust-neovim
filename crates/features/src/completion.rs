@@ -1766,21 +1766,18 @@ export!(reovim_ExpandUserDefined, (pattern:*const u8,xp:*mut c_void,expression:*
     1
 });
 export!(reovim_process_user_list, (list:*mut crate::value::List,matches:*mut *mut *mut u8,count:*mut i32) -> (), {
-
-    let mut array = crate::garray::GArray{len:0,maxlen:0,itemsize:core::mem::size_of::<*mut u8>() as i32,growsize:3,data:ptr::null_mut()};
+    let mut items: Vec<*mut u8> = Vec::new();
     let mut item = if list.is_null() { ptr::null_mut() } else { (*list).first };
     while !item.is_null() {
         if (*item).value.kind == 2 && !(*item).value.data.string.is_null() {
-            let text = copy_text((*item).value.data.string);
-            crate::garray::reovim_ga_grow(&mut array,1);
-            *array.data.cast::<*mut u8>().add(array.len as usize) = text;
-            array.len += 1;
+            items.push(copy_text((*item).value.data.string));
         }
         item = (*item).next;
     }
     crate::value::reovim_tv_list_unref(list);
-    *matches = array.data.cast();
-    *count = array.len;
+    *matches = ptr::null_mut();
+    *count = 0;
+    export_matches_from_slice(&items, matches, count);
 });
 export!(reovim_ExpandUserList, (xp:*mut c_void,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
     *matches = ptr::null_mut();
@@ -2133,6 +2130,44 @@ export!(reovim_ExpandFromContext, (xp:*mut c_void,pattern:*mut u8,matches:*mut *
     result
 });
 
+/// Pure Safe Rust helper: unescapes `"\ "` sequences in a shell command completion pattern.
+fn unescape_shellcmd_spaces(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        if input[i] == b'\\' && input.get(i + 1) == Some(&b' ') {
+            out.push(b' ');
+            i += 2;
+        } else {
+            out.push(input[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Pure Safe Rust helper: joins a PATH directory entry and pattern into a NUL-terminated
+/// wildcard buffer (bounded by `max_cap`), returning `(nul_terminated_buf, prefix_len)`.
+fn build_shellcmd_dir_pattern(
+    dir: &[u8],
+    pattern: &[u8],
+    max_cap: usize,
+) -> Option<(Vec<u8>, usize)> {
+    let needs_sep = !dir.is_empty() && !dir.ends_with(b"/");
+    let prefix_len = dir.len() + usize::from(needs_sep);
+    if prefix_len + pattern.len() >= max_cap {
+        return None;
+    }
+    let mut out = Vec::with_capacity(prefix_len + pattern.len() + 1);
+    out.extend_from_slice(dir);
+    if needs_sep {
+        out.push(b'/');
+    }
+    out.extend_from_slice(pattern);
+    out.push(0);
+    Some((out, prefix_len))
+}
+
 export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
     let exact = *crate::options::host::wildoption_flags() & crate::options::COMPLETION_EXACT_TEXT != 0;
     let has_range = reovim_base::editor_globals::search_first_line() != 0;
@@ -2146,7 +2181,8 @@ export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mu
     let mut end = zero;
     let mut word_end = zero;
     let flags = 0x10 | 0x80 | 0x800 | 0x08 | if has_range { 0x100 } else { 0 };
-    let mut array = crate::garray::GArray{len:0,maxlen:0,itemsize:core::mem::size_of::<*mut u8>() as i32,growsize:10,data:ptr::null_mut()};
+    let mut items: Vec<*mut u8> = Vec::new();
+    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
     let mut looped = false;
     let mut started = false;
     loop {
@@ -2166,8 +2202,7 @@ export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mu
         previous = position;
         if crate::options::host::completion_character_available() || *crate::options::host::completion_interrupt() {
             if *crate::options::host::completion_interrupt() { crate::options::host::completion_peek_character(); *crate::options::host::completion_interrupt() = false; }
-            for index in 0..array.len as usize { crate::allocation::xfree((*array.data.cast::<*mut u8>().add(index)).cast()); }
-            crate::allocation::xfree(array.data.cast());
+            for entry in items { crate::allocation::xfree(entry.cast()); }
             return 0;
         }
         if end.line > load::<i32>(*crate::value::window::host::current_buf(),crate::options::COMPLETION_LINE_COUNT) {
@@ -2190,106 +2225,78 @@ export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mu
             }
             crate::allocation::xfree(full.cast());
         }
-        for index in 0..array.len as usize {
-            if bytes(value) == bytes(*array.data.cast::<*mut u8>().add(index)) {
-                crate::allocation::xfree(value.cast()); value = ptr::null_mut(); break;
-            }
-        }
-        if !value.is_null() {
-            crate::garray::reovim_ga_grow(&mut array,1);
-            *array.data.cast::<*mut u8>().add(array.len as usize) = value;
-            array.len += 1;
-            if array.len > 300 { break; }
+        if seen.insert(bytes(value).to_vec()) {
+            items.push(value);
+            if items.len() > 300 { break; }
+        } else {
+            crate::allocation::xfree(value.cast());
         }
         if has_range { position = word_end; }
     }
-    *matches = array.data.cast(); *count = array.len;
+    export_matches_from_slice(&items, matches, count);
     1
 });
 
-export!(reovim_expand_shellcmd_onedir, (pattern:*mut u8,path_length:usize,matches:*mut *mut *mut u8,count:*mut i32,flags:i32,table:*mut crate::hashtab::HashTable,array:*mut crate::garray::GArray) -> (), {
-    let mut pattern=pattern;
-    if crate::paths::retired::entry_expand_wildcards(1,&mut pattern,count,matches,flags) != 1 { return; }
-    crate::garray::reovim_ga_grow(array,*count);
-    for index in 0..*count as usize {
-        let mut name = *(*matches).add(index);
-        let length = bytes(name).len();
-        if length > path_length {
-            let hash = crate::reovim_hash_hash(name.add(path_length));
-            let item = crate::hashtab::reovim_hash_lookup((*table).array,(*table).mask,name.add(path_length),length-path_length,hash,crate::value::host::removed());
-            if (*item).key.is_null() || (*item).key == crate::value::host::removed() {
-                ptr::copy(name.add(path_length),name,length-path_length+1);
-                *(*array).data.cast::<*mut u8>().add((*array).len as usize) = name;
-                (*array).len += 1;
-                crate::options::host::completion_hash_insert(table,item,name,hash);
-                name = ptr::null_mut();
-            }
-        }
-        crate::allocation::xfree(name.cast());
-    }
-    crate::allocation::xfree((*matches).cast());
-});
 export!(reovim_expand_shellcmd, (file_pattern:*mut u8,matches:*mut *mut *mut u8,count:*mut i32,flags:i32) -> (), {
-    let mut flags=flags;
-    let mut buffer_vec = vec![0u8; crate::options::PATH_CAPACITY];
-    let buffer = buffer_vec.as_mut_ptr();
-    let mut pattern_vec = Vec::from(bytes(file_pattern));
-    pattern_vec.push(0);
-    let pattern = pattern_vec.as_mut_ptr();
-    let mut length = pattern_vec.len() - 1;
-    let mut index = 0;
-    while index < length {
-        if *pattern.add(index) == b'\\' && *pattern.add(index+1) == b' ' {
-            ptr::copy(pattern.add(index+1),pattern.add(index),length-index);
-            length -= 1;
-        }
-        index += 1;
-    }
-    flags |= 2 | 0x40 | 0x2000;
-    let text = bytes(pattern);
+    let mut flags = flags | 2 | 0x40 | 0x2000;
+    let pattern_bytes = unescape_shellcmd_spaces(bytes(file_pattern));
     let mut owned_path = false;
-    let path = if text.starts_with(b"./") || text.starts_with(b"../") { c".".as_ptr().cast::<u8>() }
-        else {
-            let path = if matches!(*pattern,b'/' | b'~') { ptr::null_mut() } else { crate::options::retired::vim_getenv(c"PATH".as_ptr().cast()) };
-            if path.is_null() { c"".as_ptr().cast() } else { owned_path = true; path.cast_const() }
-        };
-    let mut array = crate::garray::GArray{len:0,maxlen:0,itemsize:core::mem::size_of::<*mut u8>() as i32,growsize:10,data:ptr::null_mut()};
-    let mut storage = core::mem::MaybeUninit::<crate::hashtab::HashTable>::uninit();
-    let table = storage.as_mut_ptr();
-    crate::hashtab::reovim_hash_init(table);
-    let mut current_directory = false;
-    let mut part = path;
-    loop {
-        let mut end;
-        let mut path_length;
-        let separator;
-        if *part == 0 {
-            if current_directory { break; }
-            current_directory = true; flags |= 1;
-            end = part; path_length = 0; separator = 0;
+    let path_ptr = if pattern_bytes.starts_with(b"./") || pattern_bytes.starts_with(b"../") {
+        c".".as_ptr().cast::<u8>()
+    } else {
+        let p = if matches!(pattern_bytes.first(), Some(b'/' | b'~')) {
+            ptr::null_mut()
         } else {
-            let part_bytes = bytes(part);
-            path_length = part_bytes.iter().position(|&value| value == b':').unwrap_or(part_bytes.len());
-            end = part.add(path_length);
-            if path_length == 0 || (path_length == 1 && *part == b'.') { current_directory = true; flags |= 1; }
-            else { flags &= !1; }
-            separator = usize::from(path_length == 0 || *end.sub(1) != b'/');
-        }
-        if path_length + separator + length < crate::options::PATH_CAPACITY {
-            if path_length != 0 {
-                ptr::copy_nonoverlapping(part,buffer,path_length);
-                *buffer.add(path_length) = 0;
-                if separator != 0 { *buffer.add(path_length) = b'/'; path_length += 1; *buffer.add(path_length) = 0; }
+            crate::options::retired::vim_getenv(c"PATH".as_ptr().cast())
+        };
+        if p.is_null() { c"".as_ptr().cast() } else { owned_path = true; p.cast_const() }
+    };
+    let path_bytes = bytes(path_ptr);
+    let mut items: Vec<*mut u8> = Vec::new();
+    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+    let mut current_directory = false;
+    let mut rest = path_bytes;
+    loop {
+        let dir = if rest.is_empty() {
+            if current_directory { break; }
+            current_directory = true;
+            flags |= 1;
+            &[][..]
+        } else {
+            let split = rest.iter().position(|&b| b == b':').unwrap_or(rest.len());
+            let dir = &rest[..split];
+            rest = if split < rest.len() { &rest[split + 1..] } else { &[] };
+            if dir.is_empty() || dir == b"." {
+                current_directory = true;
+                flags |= 1;
+            } else {
+                flags &= !1;
             }
-            ptr::copy_nonoverlapping(pattern,buffer.add(path_length),length+1);
-            reovim_expand_shellcmd_onedir(buffer,path_length,matches,count,flags,table,&mut array);
+            dir
+        };
+        if let Some((mut buf, prefix_len)) = build_shellcmd_dir_pattern(dir, &pattern_bytes, crate::options::PATH_CAPACITY) {
+            let mut pat_ptr = buf.as_mut_ptr();
+            if crate::paths::retired::entry_expand_wildcards(1, &mut pat_ptr, count, matches, flags) == 1 {
+                for index in 0..*count as usize {
+                    let name = *(*matches).add(index);
+                    let name_len = bytes(name).len();
+                    if name_len > prefix_len && seen.insert(bytes(name)[prefix_len..].to_vec()) {
+                        if prefix_len > 0 {
+                            ptr::copy(name.add(prefix_len), name, name_len - prefix_len + 1);
+                        }
+                        items.push(name);
+                    } else {
+                        crate::allocation::xfree(name.cast());
+                    }
+                }
+                crate::allocation::xfree((*matches).cast());
+            }
         }
-        if *end != 0 { end = end.add(1); }
-        part = end;
     }
-    *matches = array.data.cast(); *count = array.len;
-    if owned_path { crate::allocation::xfree(path.cast_mut().cast()); }
-    (crate::foundations::hashtab_retired::entry_hash_clear)(table);
+    *matches = ptr::null_mut();
+    *count = 0;
+    export_matches_from_slice(&items, matches, count);
+    if owned_path { crate::allocation::xfree(path_ptr.cast_mut().cast()); }
 });
 
 internal!(reovim_get_list_range, (text:*mut *mut u8,first:*mut i32,last:*mut i32) -> i32, {
@@ -2969,28 +2976,32 @@ internal!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8,
     }
     let list = crate::options::host::script_heredoc(command,text.add(2),true);
     if list.is_null() { return ptr::null_mut(); }
-    let mut array = crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:0x400,data:ptr::null_mut()};
+    let skip = load::<i32>(command, crate::options::SCRIPT_SKIP) != 0;
+    let mut buf: Vec<u8> = Vec::new();
     let mut item = (*list).first;
     while !item.is_null() {
-        if load::<i32>(command,crate::options::SCRIPT_SKIP) == 0 {
-            let mut temporary = [0u8;64];
-            let text = crate::value::reovim_tv_get_string_buf_chk(ptr::addr_of!((*item).value),temporary.as_mut_ptr());
+        if !skip {
+            let mut temporary = [0u8; 64];
+            let text = crate::value::reovim_tv_get_string_buf_chk(
+                ptr::addr_of!((*item).value),
+                temporary.as_mut_ptr(),
+            );
             let text = if text.is_null() { crate::value::host::empty() } else { text };
-            let text_length = bytes(text).len();
-            crate::garray::reovim_ga_grow(&mut array,text_length as i32+1);
-            ptr::copy_nonoverlapping(text,array.data.add(array.len as usize),text_length);
-            array.len += text_length as i32;
-            *array.data.add(array.len as usize) = b'\n'; array.len += 1;
+            buf.extend_from_slice(bytes(text));
+            buf.push(b'\n');
         }
         item = (*item).next;
     }
-    *length = array.len as usize;
-    if load::<i32>(command,crate::options::SCRIPT_SKIP) == 0 {
-        crate::garray::reovim_ga_grow(&mut array,1);
-        *array.data.add(array.len as usize) = 0; array.len += 1;
-    }
+    *length = buf.len();
     crate::value::reovim_tv_list_free(list);
-    array.data
+    if skip {
+        ptr::null_mut()
+    } else {
+        let out = crate::options::retired::xmalloc(buf.len() + 1);
+        ptr::copy_nonoverlapping(buf.as_ptr(), out, buf.len());
+        *out.add(buf.len()) = 0;
+        out
+    }
 });
 internal!(reovim_f_wildtrigger, (_arguments:*mut crate::value::Value,_result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
@@ -5307,5 +5318,28 @@ mod context_parse_tests {
             compare_fuzzy_meta(true, 100, 0, false, 10, 5, false),
             Ordering::Less
         );
+    }
+
+    #[test]
+    fn shellcmd_unescape_and_dir_pattern_helpers() {
+        use super::{build_shellcmd_dir_pattern, unescape_shellcmd_spaces};
+
+        assert_eq!(unescape_shellcmd_spaces(b"my\\ cmd\\ a"), b"my cmd a");
+        assert_eq!(unescape_shellcmd_spaces(b"plain\\n"), b"plain\\n");
+        assert_eq!(unescape_shellcmd_spaces(b"trail\\"), b"trail\\");
+
+        assert_eq!(
+            build_shellcmd_dir_pattern(b"/usr/bin", b"ls*", 64),
+            Some((b"/usr/bin/ls*\0".to_vec(), 9))
+        );
+        assert_eq!(
+            build_shellcmd_dir_pattern(b"/usr/bin/", b"ls*", 64),
+            Some((b"/usr/bin/ls*\0".to_vec(), 9))
+        );
+        assert_eq!(
+            build_shellcmd_dir_pattern(b"", b"ls*", 64),
+            Some((b"ls*\0".to_vec(), 0))
+        );
+        assert_eq!(build_shellcmd_dir_pattern(b"/usr/bin", b"ls*", 12), None);
     }
 }
