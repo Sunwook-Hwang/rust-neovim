@@ -5,15 +5,8 @@ const CONT: i32 = 2;
 const BREAK: i32 = 3;
 const MATCHED: i32 = 4;
 const NO: i32 = 5;
-#[repr(C)]
-pub(super) struct Star {
-    pub next: i32,
-    pub folded: i32,
-    pub count: i64,
-    pub min: i64,
-    pub max: i64,
-}
 unsafe fn save_capture(item: *mut RegItem, z: bool, end: bool, n: usize) {
+    // SAFETY: Caller passes a valid `RegItem` pointer and in-bounds capture index `n`.
     unsafe {
         let saved = ptr::addr_of_mut!((*item).saved).cast::<SaveExpr>();
         let r = super::super::rex();
@@ -36,21 +29,19 @@ unsafe fn save_capture(item: *mut RegItem, z: bool, end: bool, n: usize) {
         }
     }
 }
-unsafe fn extra_stack(size: usize) -> bool {
+unsafe fn push_frame(frame: super::super::RegFrame) -> bool {
+    // SAFETY: `maxmem_value()` reads the editor's `'maxmempattern'` option on the main thread;
+    // `message()` displays a static NUL-terminated error message on overflow.
     unsafe {
-        if i64::from((*super::super::regstack()).len as u32 >> 10)
-            >= crate::regex_engine::maxmem_value()
-        {
+        if super::super::regstack_try_push(frame, crate::regex_engine::maxmem_value()) {
+            true
+        } else {
             super::super::message(
                 c"E363: Pattern uses more memory than 'maxmempattern'"
                     .as_ptr()
                     .cast(),
             );
             false
-        } else {
-            super::super::grow(super::super::regstack(), size as i32);
-            (*super::super::regstack()).len += size as i32;
-            true
         }
     }
 }
@@ -373,7 +364,7 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                 } else {
                     cleanup_subexpr();
                 }
-                let item = regstack_push(
+                let mut frame = super::super::RegFrame::plain(
                     if z {
                         if end { 4 } else { 3 }
                     } else if end {
@@ -383,15 +374,14 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     },
                     scan,
                 );
-                if item.is_null() {
+                frame.item.no = (op - base) as i16;
+                save_capture(&mut frame.item, z, end, (op - base) as usize);
+                if !push_frame(frame) {
                     status = FAIL;
-                } else {
-                    (*item).no = (op - base) as i16;
-                    save_capture(item, z, end, (op - base) as usize);
                 }
             }
             NOPEN | NCLOSE => {
-                if regstack_push(0, scan).is_null() {
+                if !push_frame(super::super::RegFrame::plain(0, scan)) {
                     status = FAIL;
                 }
             }
@@ -448,7 +438,7 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
             BRANCH => {
                 if i32::from(**next) != BRANCH {
                     *next = operand;
-                } else if regstack_push(5, scan).is_null() {
+                } else if !push_frame(super::super::RegFrame::plain(5, scan)) {
                     status = FAIL;
                 } else {
                     status = BREAK;
@@ -480,15 +470,14 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     -1
                 };
                 if state >= 0 {
-                    let item = regstack_push(state, scan);
-                    if item.is_null() {
+                    let mut frame = super::super::RegFrame::plain(state, scan);
+                    if state != 8 {
+                        frame.item.no = i as i16;
+                        *next = operand;
+                    }
+                    reg_save(&mut frame.item.saved);
+                    if !push_frame(frame) {
                         status = FAIL;
-                    } else {
-                        if state != 8 {
-                            (*item).no = i as i16;
-                            *next = operand;
-                        }
-                        reg_save(ptr::addr_of_mut!((*item).saved));
                     }
                 }
             }
@@ -521,49 +510,43 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                 }
                 if count < min.min(max) {
                     status = NO;
-                } else if !extra_stack(size_of::<Star>()) {
-                    status = FAIL;
                 } else {
-                    let item = regstack_push(if min <= max { 12 } else { 13 }, scan);
-                    if item.is_null() {
+                    let frame = super::super::RegFrame::with_star(
+                        if min <= max { 12 } else { 13 },
+                        scan,
+                        super::super::Star {
+                            next: i32::from(first),
+                            folded,
+                            count,
+                            min,
+                            max,
+                        },
+                    );
+                    if !push_frame(frame) {
                         status = FAIL;
                     } else {
-                        ptr::write(
-                            item.cast::<Star>().sub(1),
-                            Star {
-                                next: i32::from(first),
-                                folded,
-                                count,
-                                min,
-                                max,
-                            },
-                        );
                         status = BREAK;
                     }
                 }
             }
             NOMATCH | MATCH | SUBPAT => {
-                let item = regstack_push(9, scan);
-                if item.is_null() {
+                let mut frame = super::super::RegFrame::plain(9, scan);
+                frame.item.no = op as i16;
+                reg_save(&mut frame.item.saved);
+                if !push_frame(frame) {
                     status = FAIL;
                 } else {
-                    (*item).no = op as i16;
-                    reg_save(ptr::addr_of_mut!((*item).saved));
                     *next = operand;
                 }
             }
             BEHIND | NOBEHIND => {
-                if !extra_stack(size_of::<Behind>()) {
+                let mut behind = Behind::zeroed();
+                save_subexpr(&mut behind);
+                let mut frame = super::super::RegFrame::with_behind(10, scan, behind);
+                frame.item.no = op as i16;
+                reg_save(&mut frame.item.saved);
+                if !push_frame(frame) {
                     status = FAIL;
-                } else {
-                    let item = regstack_push(10, scan);
-                    if item.is_null() {
-                        status = FAIL;
-                    } else {
-                        save_subexpr(item.cast::<Behind>().sub(1));
-                        (*item).no = op as i16;
-                        reg_save(ptr::addr_of_mut!((*item).saved));
-                    }
                 }
             }
             BHPOS => {
@@ -593,25 +576,26 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
         status
     }
 }
-unsafe fn restore_capture(item: *mut RegItem) {
+unsafe fn restore_capture(item: &RegItem) {
+    // SAFETY: Caller passes a valid `RegItem` captured during `save_capture`.
     unsafe {
-        let state = (*item).state;
+        let state = item.state;
         let z = matches!(state, 3 | 4);
         let end = matches!(state, 2 | 4);
-        let n = (*item).no as usize;
+        let n = item.no as usize;
         let r = super::super::rex();
         if (*r).single.is_null() {
             if z {
-                super::super::zsub_set_pos(end, n, (*item).saved.location.pos);
+                super::super::zsub_set_pos(end, n, item.saved.location.pos);
             } else {
                 let base = if end { (*r).endpos } else { (*r).startpos };
-                *base.add(n) = (*item).saved.location.pos;
+                *base.add(n) = item.saved.location.pos;
             }
         } else if z {
-            super::super::zsub_set_ptr(end, n, (*item).saved.location.ptr);
+            super::super::zsub_set_ptr(end, n, item.saved.location.ptr);
         } else {
             let base = if end { (*r).endp } else { (*r).startp };
-            *base.add(n) = (*item).saved.location.ptr;
+            *base.add(n) = item.saved.location.ptr;
         }
     }
 }
@@ -621,23 +605,10 @@ unsafe fn back_char(p: *mut u8) -> *mut u8 {
         q.sub(crate::regex_engine::reovim_regex_head_off((*super::super::rex()).line, q) as usize)
     }
 }
-unsafe fn top() -> *mut RegItem {
-    unsafe {
-        if (*super::super::regstack()).len == 0 {
-            return ptr::null_mut();
-        }
-        (*super::super::regstack())
-            .data
-            .add((*super::super::regstack()).len as usize)
-            .cast::<RegItem>()
-            .sub(1)
-    }
-}
 pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32) -> bool {
     unsafe {
         let r = super::super::rex();
-        let stack = super::super::regstack();
-        (*stack).len = 0;
+        super::super::regstack_reset();
         super::super::backpos_reset();
         let mut time_count = 0;
         loop {
@@ -670,54 +641,58 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                 }
                 scan = next;
             }
-            while (*stack).len != 0 && status != FAIL {
-                let item = top();
-                let saved = ptr::addr_of_mut!((*item).saved);
-                match (*item).state {
-                    0 => regstack_pop(&mut scan),
+            while status != FAIL
+                && let Some(mut frame) = super::super::regstack_pop_frame()
+            {
+                let mut keep = false;
+                match frame.item.state {
+                    0 => {
+                        scan = frame.item.scan;
+                    }
                     1..=4 => {
                         if status == NO {
-                            restore_capture(item);
+                            restore_capture(&frame.item);
                         }
-                        regstack_pop(&mut scan);
+                        scan = frame.item.scan;
                     }
                     5 => {
                         if status == MATCHED {
-                            regstack_pop(&mut scan);
+                            scan = frame.item.scan;
                         } else {
                             if status != BREAK {
-                                reg_restore(saved);
-                                scan = (*item).scan;
+                                reg_restore(&mut frame.item.saved);
+                                scan = frame.item.scan;
                             }
                             if scan.is_null() || i32::from(*scan) != BRANCH {
                                 status = NO;
-                                regstack_pop(&mut scan);
+                                scan = frame.item.scan;
                             } else {
-                                (*item).scan = regnext(scan);
-                                reg_save(saved);
+                                frame.item.scan = regnext(scan);
+                                reg_save(&mut frame.item.saved);
                                 scan = scan.add(3);
+                                keep = true;
                             }
                         }
                     }
                     6 | 7 => {
-                        let state = (*item).state;
+                        let state = frame.item.state;
                         if status == NO {
-                            reg_restore(saved);
-                            super::super::COMPLEX_BRACES.dec((*item).no as usize);
+                            reg_restore(&mut frame.item.saved);
+                            super::super::COMPLEX_BRACES.dec(frame.item.no as usize);
                             if state == 7 {
                                 status = CONT;
                             }
                         }
-                        regstack_pop(&mut scan);
+                        scan = frame.item.scan;
                         if status == CONT && state == 7 {
                             scan = regnext(scan);
                         }
                     }
                     8 => {
                         if status == NO {
-                            reg_restore(saved);
+                            reg_restore(&mut frame.item.saved);
                         }
-                        regstack_pop(&mut scan);
+                        scan = frame.item.scan;
                         if status == NO {
                             scan = scan.add(3);
                             status = CONT;
@@ -725,7 +700,7 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                     }
                     9 => {
                         if status
-                            == if i32::from((*item).no) == NOMATCH {
+                            == if i32::from(frame.item.no) == NOMATCH {
                                 MATCHED
                             } else {
                                 NO
@@ -734,47 +709,50 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                             status = NO;
                         } else {
                             status = CONT;
-                            if i32::from((*item).no) != SUBPAT {
-                                reg_restore(saved);
+                            if i32::from(frame.item.no) != SUBPAT {
+                                reg_restore(&mut frame.item.saved);
                             }
                         }
-                        regstack_pop(&mut scan);
+                        scan = frame.item.scan;
                         if status == CONT {
                             scan = regnext(scan);
                         }
                     }
                     10 => {
-                        let behind = item.cast::<Behind>().sub(1);
                         if status == NO {
-                            regstack_pop(&mut scan);
-                            (*stack).len -= size_of::<Behind>() as i32;
-                        } else {
-                            reg_save(ptr::addr_of_mut!((*behind).after));
-                            (*behind).behind = super::super::behind_pos_get();
-                            super::super::behind_pos_set(*saved);
-                            (*item).state = 11;
-                            reg_restore(saved);
-                            scan = (*item).scan.add(7);
+                            scan = frame.item.scan;
+                        } else if let super::super::RegExtra::Behind(ref mut behind) = frame.extra {
+                            reg_save(&mut behind.after);
+                            behind.behind = super::super::behind_pos_get();
+                            super::super::behind_pos_set(frame.item.saved);
+                            frame.item.state = 11;
+                            reg_restore(&mut frame.item.saved);
+                            scan = frame.item.scan.add(7);
+                            keep = true;
                         }
                     }
                     11 => {
-                        let behind = item.cast::<Behind>().sub(1);
+                        let super::super::RegExtra::Behind(ref mut behind) = frame.extra else {
+                            super::super::internal_message(
+                                c"E44: Corrupted regexp program".as_ptr().cast(),
+                            );
+                            return false;
+                        };
                         let cur_behind = super::super::behind_pos_get();
                         if status == MATCHED && reg_save_equal(&cur_behind) {
-                            super::super::behind_pos_set((*behind).behind);
-                            if i32::from((*item).no) == BEHIND {
-                                reg_restore(ptr::addr_of_mut!((*behind).after));
+                            super::super::behind_pos_set(behind.behind);
+                            if i32::from(frame.item.no) == BEHIND {
+                                reg_restore(&mut behind.after);
                             } else {
                                 status = NO;
                                 restore_subexpr(behind);
                             }
-                            regstack_pop(&mut scan);
-                            (*stack).len -= size_of::<Behind>() as i32;
+                            scan = frame.item.scan;
                         } else {
-                            let limit = limit((*item).scan, 3);
+                            let limit = limit(frame.item.scan, 3);
                             let mut advance = true;
                             if (*r).single.is_null() {
-                                let mut p = (*saved).location.pos;
+                                let mut p = frame.item.saved.location.pos;
                                 let target = cur_behind.location.pos;
                                 let distance = (if p.line < target.line {
                                     garray::string_len((*r).line) as i32
@@ -788,11 +766,11 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                                         advance = false;
                                     } else {
                                         p.line -= 1;
-                                        (*saved).location.pos = p;
+                                        frame.item.saved.location.pos = p;
                                         if line(p.line).is_null() {
                                             advance = false;
                                         } else {
-                                            reg_restore(saved);
+                                            reg_restore(&mut frame.item.saved);
                                             p.col = garray::string_len((*r).line) as i32;
                                         }
                                     }
@@ -802,14 +780,14 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                                     p.col -=
                                         crate::regex_engine::reovim_regex_head_off(text, q) + 1;
                                 }
-                                (*saved).location.pos = p;
+                                frame.item.saved.location.pos = p;
                             } else {
-                                let p = (*saved).location.ptr;
+                                let p = frame.item.saved.location.ptr;
                                 if p == (*r).line {
                                     advance = false;
                                 } else {
                                     let q = back_char(p);
-                                    (*saved).location.ptr = q;
+                                    frame.item.saved.location.ptr = q;
                                     if limit > 0
                                         && cur_behind.location.ptr.offset_from(q) as i64 > limit
                                     {
@@ -818,40 +796,44 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                                 }
                             }
                             if advance {
-                                reg_restore(saved);
-                                scan = (*item).scan.add(7);
+                                reg_restore(&mut frame.item.saved);
+                                scan = frame.item.scan.add(7);
                                 if status == MATCHED {
                                     status = NO;
                                     restore_subexpr(behind);
                                 }
+                                keep = true;
                             } else {
-                                super::super::behind_pos_set((*behind).behind);
-                                if i32::from((*item).no) == NOBEHIND {
-                                    reg_restore(ptr::addr_of_mut!((*behind).after));
+                                super::super::behind_pos_set(behind.behind);
+                                if i32::from(frame.item.no) == NOBEHIND {
+                                    reg_restore(&mut behind.after);
                                     status = MATCHED;
                                 } else if status == MATCHED {
                                     status = NO;
                                     restore_subexpr(behind);
                                 }
-                                regstack_pop(&mut scan);
-                                (*stack).len -= size_of::<Behind>() as i32;
+                                scan = frame.item.scan;
                             }
                         }
                     }
                     12 | 13 => {
-                        let star = item.cast::<Star>().sub(1);
+                        let super::super::RegExtra::Star(ref mut star) = frame.extra else {
+                            super::super::internal_message(
+                                c"E44: Corrupted regexp program".as_ptr().cast(),
+                            );
+                            return false;
+                        };
                         if status == MATCHED {
-                            regstack_pop(&mut scan);
-                            (*stack).len -= size_of::<Star>() as i32;
+                            scan = frame.item.scan;
                         } else {
                             if status != BREAK {
-                                reg_restore(saved);
+                                reg_restore(&mut frame.item.saved);
                             }
                             loop {
                                 if status != BREAK {
-                                    if (*item).state == 12 {
-                                        (*star).count -= 1;
-                                        if (*star).count < (*star).min {
+                                    if frame.item.state == 12 {
+                                        star.count -= 1;
+                                        if star.count < star.min {
                                             break;
                                         }
                                         if (*r).input == (*r).line {
@@ -871,12 +853,12 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                                             (*r).input = back_char((*r).input);
                                         }
                                     } else {
-                                        if (*star).count == (*star).min
-                                            || regrepeat((*item).scan.add(3), 1) == 0
+                                        if star.count == star.min
+                                            || regrepeat(frame.item.scan.add(3), 1) == 0
                                         {
                                             break;
                                         }
-                                        (*star).count += 1;
+                                        star.count += 1;
                                     }
                                     if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20)
                                         .cast::<bool>()
@@ -886,20 +868,21 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                                 } else {
                                     status = NO;
                                 }
-                                if (*star).next == 0
-                                    || i32::from(*(*r).input) == (*star).next
-                                    || i32::from(*(*r).input) == (*star).folded
+                                if star.next == 0
+                                    || i32::from(*(*r).input) == star.next
+                                    || i32::from(*(*r).input) == star.folded
                                 {
-                                    reg_save(saved);
-                                    scan = regnext((*item).scan);
+                                    reg_save(&mut frame.item.saved);
+                                    scan = regnext(frame.item.scan);
                                     status = CONT;
                                     break;
                                 }
                             }
                             if status != CONT {
-                                regstack_pop(&mut scan);
-                                (*stack).len -= size_of::<Star>() as i32;
+                                scan = frame.item.scan;
                                 status = NO;
+                            } else {
+                                keep = true;
                             }
                         }
                     }
@@ -910,14 +893,18 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                         return false;
                     }
                 }
-                if status == CONT || item == top() {
+                if keep {
+                    super::super::regstack_push_back(frame);
+                    break;
+                }
+                if status == CONT {
                     break;
                 }
             }
             if status == CONT {
                 continue;
             }
-            if (*stack).len == 0 || status == FAIL {
+            if super::super::regstack_is_empty() || status == FAIL {
                 if scan.is_null() {
                     super::super::internal_message(
                         c"E44: Corrupted regexp program".as_ptr().cast(),

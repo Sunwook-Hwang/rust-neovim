@@ -493,12 +493,6 @@ pub(super) unsafe fn bt_regexec_both(
     timed_out: *mut i32,
 ) -> i32 {
     unsafe {
-        let regstack = super::regstack();
-        if (*regstack).data.is_null() {
-            garray::reovim_ga_init(regstack, 1, 2048);
-            garray::grow(regstack, 2048);
-            garray::reovim_ga_set_growsize(regstack, 2048 * 8);
-        }
         let r = super::rex();
         let prog = if (*r).single.is_null() {
             text = line(0);
@@ -605,9 +599,7 @@ pub(super) unsafe fn bt_regexec_both(
             }
         }
         super::trim_line_copy_buf();
-        if (*super::regstack()).maxlen > 2048 {
-            garray::clear(super::regstack());
-        }
+        super::regstack_trim();
         super::backpos_trim();
         if result > 0 {
             if (*r).single.is_null() {
@@ -958,7 +950,7 @@ unsafe fn literal_atom(flags: *mut i32, mut c: i32, force_multibyte: bool) -> *m
             regmbc(c);
             let mut state = 0;
             loop {
-                let p = *super::regparse();
+                let p = super::regparse_get();
                 let bytes = utf8::reovim_utf_ptr2len(p) as usize;
                 if !compose(p, p.add(bytes), &mut state) {
                     break;
@@ -980,7 +972,7 @@ unsafe fn literal_atom(flags: *mut i32, mut c: i32, force_multibyte: bool) -> *m
 }
 unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
     unsafe {
-        let close = skip_anyof(*super::regparse());
+        let close = skip_anyof(super::regparse_get());
         if *close != 93 {
             if super::reg_strict_get() != 0 {
                 return atom_error(
@@ -991,36 +983,37 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
             return literal_atom(flags, c, false);
         }
         let mut start = -1;
-        let ret = if **super::regparse() == 94 {
-            *super::regparse() = (*super::regparse()).add(1);
+        let ret = if *super::regparse_get() == 94 {
+            super::regparse_set(super::regparse_get().add(1));
             regnode(22 + extra)
         } else {
             regnode(21 + extra)
         };
-        if matches!(**super::regparse(), 93 | 45) {
-            start = i32::from(**super::regparse());
+        if matches!(*super::regparse_get(), 93 | 45) {
+            let p = super::regparse_get();
+            start = i32::from(*p);
             regc(start);
-            *super::regparse() = (*super::regparse()).add(1);
+            super::regparse_set(p.add(1));
         }
-        while **super::regparse() != 0 && **super::regparse() != 93 {
-            let p = *super::regparse();
+        while *super::regparse_get() != 0 && *super::regparse_get() != 93 {
+            let p = super::regparse_get();
             match *p {
                 45 => {
-                    *super::regparse() = p.add(1);
-                    let p = *super::regparse();
+                    super::regparse_set(p.add(1));
+                    let p = super::regparse_get();
                     if matches!(*p, 93 | 0) || start == -1 || (*p == 92 && *p.add(1) == 110) {
                         regc(45);
                         start = 45;
                     } else {
                         let mut end = if *p == 91 {
-                            get_coll_element(super::regparse())
+                            super::regparse_with_mut(|rp| get_coll_element(rp))
                         } else {
                             0
                         };
                         if end == 0 {
-                            let p = *super::regparse();
+                            let p = super::regparse_get();
                             end = utf8::reovim_utf_ptr2char(p);
-                            *super::regparse() = p.add(utf8::reovim_utf_ptr2len(p) as usize);
+                            super::regparse_set(p.add(utf8::reovim_utf_ptr2len(p) as usize));
                         }
                         if end == 92 && super::reg_cpo_lit_get() == 0 {
                             end = coll_get_char();
@@ -1051,14 +1044,14 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
                 92 if b"]^-n\\".contains(&*p.add(1))
                     || (super::reg_cpo_lit_get() == 0 && b"nrtebdoxuU".contains(&*p.add(1))) =>
                 {
-                    *super::regparse() = p.add(1);
-                    match **super::regparse() {
+                    super::regparse_set(p.add(1));
+                    match *super::regparse_get() {
                         110 => {
                             if ret as usize != usize::MAX && *ret == 21 {
                                 *ret = 51;
                                 *flags |= HASNL;
                             }
-                            *super::regparse() = (*super::regparse()).add(1);
+                            super::regparse_set(super::regparse_get().add(1));
                             start = -1;
                         }
                         100 | 111 | 120 | 117 | 85 => {
@@ -1077,27 +1070,29 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
                             }
                         }
                         _ => {
-                            start = backslash_trans(i32::from(**super::regparse()));
-                            *super::regparse() = (*super::regparse()).add(1);
+                            let cur = super::regparse_get();
+                            start = backslash_trans(i32::from(*cur));
+                            super::regparse_set(cur.add(1));
                             regc(start);
                         }
                     }
                 }
                 91 => {
-                    let class = get_char_class(super::regparse());
+                    let class = super::regparse_with_mut(|rp| get_char_class(rp));
                     start = -1;
                     match class {
                         99 => {
-                            let equivalent = get_equi_class(super::regparse());
+                            let equivalent = super::regparse_with_mut(|rp| get_equi_class(rp));
                             if equivalent != 0 {
                                 reg_equi_class(equivalent);
                             } else {
-                                let element = get_coll_element(super::regparse());
+                                let element = super::regparse_with_mut(|rp| get_coll_element(rp));
                                 if element != 0 {
                                     regmbc(element);
                                 } else {
-                                    start = i32::from(**super::regparse());
-                                    *super::regparse() = (*super::regparse()).add(1);
+                                    let cur = super::regparse_get();
+                                    start = i32::from(*cur);
+                                    super::regparse_set(cur.add(1));
                                     regc(start);
                                 }
                             }
@@ -1153,15 +1148,16 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
                         start = -1;
                     }
                     for _ in 0..len {
-                        regc(i32::from(**super::regparse()));
-                        *super::regparse() = (*super::regparse()).add(1);
+                        let cur = super::regparse_get();
+                        regc(i32::from(*cur));
+                        super::regparse_set(cur.add(1));
                     }
                 }
             }
         }
         regc(0);
         super::PARSER_CURSOR.set_prevchr_len(1);
-        if **super::regparse() != 93 {
+        if *super::regparse_get() != 93 {
             return message(c"E76: Too many [".as_ptr().cast());
         }
         skipchr();
@@ -1357,7 +1353,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
             94 => regnode(201),
             36 => regnode(202),
             35 => {
-                let p = *super::regparse();
+                let p = super::regparse_get();
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
                     let msg = format!(
                         "E1281: Atom '\\%#={}' must be at the start of the pattern",

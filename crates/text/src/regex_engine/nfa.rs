@@ -1839,7 +1839,7 @@ unsafe fn literal_atom(mut c: i32, start: *mut u8) -> i32 {
                 c = utf8::reovim_utf_ptr2char(start.add(offset));
             }
             emit(NFA_COMPOSING);
-            *regparse() = start.add(len);
+            regparse_set(start.add(len));
         } else {
             emit(no_Magic(c));
         }
@@ -1848,7 +1848,7 @@ unsafe fn literal_atom(mut c: i32, start: *mut u8) -> i32 {
 }
 unsafe fn nfa_regatom() -> i32 {
     unsafe {
-        let mut old = *regparse();
+        let mut old = regparse_get();
         let saved_start = PARSER_CURSOR.prev_at_start();
         let mut c = getchr();
         let underscore = c == 95 - 256;
@@ -1880,7 +1880,7 @@ unsafe fn nfa_regatom() -> i32 {
                 return atom_diagnostic(13, c, true);
             };
             if c == 46 - 256 && iscomposing(peekchr()) {
-                old = *regparse();
+                old = regparse_get();
                 c = getchr();
                 return literal_atom(c, old);
             }
@@ -2033,7 +2033,7 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
             94 => emit(NFA_BOF),
             36 => emit(NFA_EOF),
             35 => {
-                let p = *regparse();
+                let p = regparse_get();
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
                     return atom_diagnostic(10, i32::from(*p.add(1)), false);
                 }
@@ -2159,14 +2159,14 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
 }
 unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
     unsafe {
-        let end = skip_anyof(*regparse());
+        let end = skip_anyof(regparse_get());
         if *end != 93 {
             if reg_strict_get() != 0 {
                 return compile_error(c"E769: Missing ] after %s[".as_ptr().cast());
             }
             return literal_atom(c, old);
         }
-        let start = (*regparse()).cast_const();
+        let start = regparse_get().cast_const();
         let recognized = if start <= end {
             let body = core::slice::from_raw_parts(start, end.offset_from(start) as usize);
             recognize_nfa_char_class_bytes(body, i32::from(extra == 31))
@@ -2181,37 +2181,39 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
             } else {
                 emit(recognized);
             }
-            *regparse() = end.add(cluster(end));
+            regparse_set(end.add(cluster(end)));
             return 1;
         }
-        let negated = **regparse() == 94;
+        let negated = *regparse_get() == 94;
         if negated {
-            *regparse() = (*regparse()).add(cluster(*regparse()));
+            let p = regparse_get();
+            regparse_set(p.add(cluster(p)));
             emit(NFA_START_NEG_COLL);
         } else {
             emit(NFA_START_COLL);
         }
         let mut start = -1;
-        if **regparse() == 45 {
+        if *regparse_get() == 45 {
             start = 45;
             emit(start);
             emit(NFA_CONCAT);
-            *regparse() = (*regparse()).add(cluster(*regparse()));
+            let p = regparse_get();
+            regparse_set(p.add(cluster(p)));
         }
         let mut range = false;
-        while *regparse() < end {
+        while regparse_get() < end {
             let previous = start;
             start = -1;
             let mut endpoint = false;
             let mut collated = false;
-            if **regparse() == 91 {
-                let class = get_char_class(regparse());
+            if *regparse_get() == 91 {
+                let class = regparse_with_mut(|rp| get_char_class(rp));
                 let mut equivalent = 0;
                 let mut element = 0;
                 if class == 99 {
-                    equivalent = get_equi_class(regparse());
+                    equivalent = regparse_with_mut(|rp| get_equi_class(rp));
                     if equivalent == 0 {
-                        element = get_coll_element(regparse());
+                        element = regparse_with_mut(|rp| get_coll_element(rp));
                     }
                 }
                 if class != 99 {
@@ -2251,22 +2253,24 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                     start = element;
                 }
             }
-            if **regparse() == 45 && previous != -1 {
+            if *regparse_get() == 45 && previous != -1 {
                 range = true;
                 start = previous;
-                *regparse() = (*regparse()).add(cluster(*regparse()));
+                let p = regparse_get();
+                regparse_set(p.add(cluster(p)));
                 continue;
             }
-            let p = *regparse();
+            let p = regparse_get();
             if *p == 92
                 && p.add(1) <= end
                 && (b"]^-n\\".contains(&*p.add(1))
                     || (reg_cpo_lit_get() == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
             {
-                *regparse() = p.add(cluster(p));
-                match **regparse() {
+                regparse_set(p.add(cluster(p)));
+                let cur = regparse_get();
+                match *cur {
                     110 => {
-                        start = if reg_string_get() != 0 || range || *(*regparse()).add(1) == 45 {
+                        start = if reg_string_get() != 0 || range || *cur.add(1) == 45 {
                             10
                         } else {
                             NFA_NEWL
@@ -2282,14 +2286,14 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                             );
                         }
                         collated = true;
-                        let p = (*regparse()).sub(1);
-                        *regparse() = p.sub(super::reovim_regex_head_off(old, p) as usize);
+                        let p = regparse_get().sub(1);
+                        regparse_set(p.sub(super::reovim_regex_head_off(old, p) as usize));
                     }
-                    _ => start = backslash_trans(i32::from(**regparse())),
+                    _ => start = backslash_trans(i32::from(*cur)),
                 }
             }
             if start == -1 {
-                start = utf8::reovim_utf_ptr2char(*regparse());
+                start = utf8::reovim_utf_ptr2char(regparse_get());
             }
             if range {
                 let last = start;
@@ -2326,11 +2330,12 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                 emit(NFA_CONCAT);
             } else {
                 emit(start);
-                if utf8::reovim_utf_ptr2len(*regparse()) as usize == cluster(*regparse()) {
+                let cur = regparse_get();
+                if utf8::reovim_utf_ptr2len(cur) as usize == cluster(cur) {
                     emit(NFA_CONCAT);
                 }
             }
-            let p = *regparse();
+            let p = regparse_get();
             let base = utf8::reovim_utf_ptr2len(p) as usize;
             let length = cluster(p);
             if !endpoint && base != length {
@@ -2347,15 +2352,16 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                 emit(NFA_COMPOSING);
                 emit(NFA_CONCAT);
             }
-            *regparse() = (*regparse()).add(cluster(*regparse()));
+            let p = regparse_get();
+            regparse_set(p.add(cluster(p)));
         }
-        let p = (*regparse()).sub(1);
-        *regparse() = p.sub(super::reovim_regex_head_off(old, p) as usize);
-        if **regparse() == 45 {
+        let p = regparse_get().sub(1);
+        regparse_set(p.sub(super::reovim_regex_head_off(old, p) as usize));
+        if *regparse_get() == 45 {
             emit(45);
             emit(NFA_CONCAT);
         }
-        *regparse() = end.add(cluster(end));
+        regparse_set(end.add(cluster(end)));
         emit(if negated {
             NFA_END_NEG_COLL
         } else {

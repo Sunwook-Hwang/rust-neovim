@@ -27,9 +27,7 @@ use core::{
     },
 };
 use reovim_base::{
-    allocation,
-    garray::{self, GArray},
-    grapheme,
+    allocation, garray, grapheme,
     libc_ext::{malloc, strnlen},
     text, text_unicode, unicode, utf8,
 };
@@ -113,7 +111,6 @@ pub use allocation::reovim_xfree as free;
 pub use allocation::reovim_xmalloc as alloc;
 pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
 pub(crate) use boundaries::reovim_regex_word as is_word;
-pub(crate) use garray::reovim_ga_grow as grow;
 pub(crate) use reovim_base::grapheme::utf_iscomposing_legacy as iscomposing;
 pub(crate) use reovim_base::upcalls::iemsg_cstr as internal_message;
 pub(crate) use reovim_base::upcalls::vim_isprintc as is_print;
@@ -246,19 +243,59 @@ pub struct SaveExpr {
     pub location: Location,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct RegItem {
     pub state: i32,
     pub no: i16,
     pub scan: *mut u8,
     pub saved: Saved,
 }
+impl RegItem {
+    pub const fn new(state: i32, scan: *mut u8) -> Self {
+        Self {
+            state,
+            no: 0,
+            scan,
+            saved: Saved::zeroed(),
+        }
+    }
+}
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Behind {
     pub after: Saved,
     pub behind: Saved,
     pub need_clear: i32,
     pub start: [SaveExpr; 10],
     pub end: [SaveExpr; 10],
+}
+impl Behind {
+    pub const fn zeroed() -> Self {
+        Self {
+            after: Saved::zeroed(),
+            behind: Saved::zeroed(),
+            need_clear: 0,
+            start: [SaveExpr {
+                location: Location {
+                    pos: Pos { line: 0, col: 0 },
+                },
+            }; 10],
+            end: [SaveExpr {
+                location: Location {
+                    pos: Pos { line: 0, col: 0 },
+                },
+            }; 10],
+        }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Star {
+    pub next: i32,
+    pub folded: i32,
+    pub count: i64,
+    pub min: i64,
+    pub max: i64,
 }
 #[repr(C)]
 pub struct ParseState {
@@ -917,8 +954,19 @@ pub fn rc_did_emsg() -> *mut bool {
     RC_DID_EMSG.get()
 }
 #[inline(always)]
-pub(crate) fn regparse() -> *mut *mut u8 {
-    REGPARSE.get()
+pub(crate) fn regparse_get() -> *mut u8 {
+    REGPARSE.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn regparse_set(p: *mut u8) {
+    REGPARSE.store(p, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn regparse_with_mut<R>(f: impl FnOnce(&mut *mut u8) -> R) -> R {
+    let mut p = regparse_get();
+    let res = f(&mut p);
+    regparse_set(p);
+    res
 }
 #[inline(always)]
 pub(crate) fn regflags_get() -> u32 {
@@ -968,9 +1016,170 @@ pub(crate) fn rex() -> *mut Rex {
 pub(crate) fn rsm() -> *mut SubMatch {
     RSM.get()
 }
-#[inline(always)]
-pub(crate) fn regstack() -> *mut GArray {
-    REGSTACK.get()
+/// Typed payload attached to a backtracking stack frame (eliminates raw `Star`/`Behind` pointer casts).
+#[derive(Clone, Copy)]
+pub(crate) enum RegExtra {
+    None,
+    Star(Star),
+    Behind(Behind),
+}
+
+impl RegExtra {
+    #[inline]
+    const fn logical_bytes(&self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Star(_) => size_of::<Star>(),
+            Self::Behind(_) => size_of::<Behind>(),
+        }
+    }
+}
+
+/// Typed backtracking execution frame.
+#[derive(Clone, Copy)]
+pub(crate) struct RegFrame {
+    pub item: RegItem,
+    pub extra: RegExtra,
+}
+
+impl RegFrame {
+    #[inline]
+    pub(crate) const fn plain(state: i32, scan: *mut u8) -> Self {
+        Self {
+            item: RegItem::new(state, scan),
+            extra: RegExtra::None,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn with_star(state: i32, scan: *mut u8, star: Star) -> Self {
+        Self {
+            item: RegItem::new(state, scan),
+            extra: RegExtra::Star(star),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn with_behind(state: i32, scan: *mut u8, behind: Behind) -> Self {
+        Self {
+            item: RegItem::new(state, scan),
+            extra: RegExtra::Behind(behind),
+        }
+    }
+
+    #[inline]
+    const fn logical_bytes(&self) -> usize {
+        size_of::<RegItem>() + self.extra.logical_bytes()
+    }
+}
+
+/// 100% Safe Rust typed backtracking execution stack (replaces `REGSTACK: SyncCell<GArray>`).
+struct RegStack {
+    frames: Vec<RegFrame>,
+    logical_bytes: usize,
+}
+
+impl RegStack {
+    const fn new() -> Self {
+        Self {
+            frames: Vec::new(),
+            logical_bytes: 0,
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn len_bytes(&self) -> usize {
+        self.logical_bytes
+    }
+
+    #[inline]
+    fn exceeds_maxmem(&self, maxmem_kb: i64) -> bool {
+        i64::from((self.logical_bytes as u32) >> 10) >= maxmem_kb
+    }
+
+    #[inline]
+    fn reset(&mut self) {
+        self.frames.clear();
+        self.logical_bytes = 0;
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.frames = Vec::new();
+        self.logical_bytes = 0;
+    }
+
+    #[inline]
+    fn trim_if_over(&mut self, max_frames: usize) {
+        if self.frames.capacity() > max_frames {
+            self.frames = Vec::new();
+            self.logical_bytes = 0;
+        }
+    }
+
+    #[inline]
+    fn try_push(&mut self, frame: RegFrame, maxmem_kb: i64) -> bool {
+        if self.exceeds_maxmem(maxmem_kb) {
+            return false;
+        }
+        self.logical_bytes += frame.logical_bytes();
+        self.frames.push(frame);
+        true
+    }
+
+    #[inline]
+    fn push_unchecked(&mut self, frame: RegFrame) {
+        self.logical_bytes += frame.logical_bytes();
+        self.frames.push(frame);
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<RegFrame> {
+        let frame = self.frames.pop()?;
+        self.logical_bytes = self.logical_bytes.saturating_sub(frame.logical_bytes());
+        Some(frame)
+    }
+}
+
+thread_local! {
+    static REG_STACK: core::cell::RefCell<RegStack> =
+        const { core::cell::RefCell::new(RegStack::new()) };
+}
+
+#[inline]
+pub(crate) fn regstack_reset() {
+    REG_STACK.with(|s| s.borrow_mut().reset());
+}
+
+#[inline]
+pub(crate) fn regstack_clear() {
+    REG_STACK.with(|s| s.borrow_mut().clear());
+}
+
+#[inline]
+pub(crate) fn regstack_trim() {
+    REG_STACK.with(|s| s.borrow_mut().trim_if_over(64));
+}
+
+#[inline]
+pub(crate) fn regstack_is_empty() -> bool {
+    REG_STACK.with(|s| s.borrow().frames.is_empty())
+}
+
+#[inline]
+pub(crate) fn regstack_try_push(frame: RegFrame, maxmem_kb: i64) -> bool {
+    REG_STACK.with(|s| s.borrow_mut().try_push(frame, maxmem_kb))
+}
+
+#[inline]
+pub(crate) fn regstack_push_back(frame: RegFrame) {
+    REG_STACK.with(|s| s.borrow_mut().push_unchecked(frame));
+}
+
+#[inline]
+pub(crate) fn regstack_pop_frame() -> Option<RegFrame> {
+    REG_STACK.with(|s| s.borrow_mut().pop())
 }
 #[inline(always)]
 pub(crate) fn had_endbrace_clear() {
@@ -1937,24 +2146,24 @@ kernel!(skip_regexp_ex,(start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u8,
     p
 });
 kernel!(initchr,(s:*mut u8)->(), {
-    *regparse() = s;
+    regparse_set(s);
     PARSER_CURSOR.reset();
 });
 kernel!(save_parse_state,(p:*mut ParseState)->(), {
-    *p = PARSER_CURSOR.snapshot(*regparse(), regnpar_get());
+    *p = PARSER_CURSOR.snapshot(regparse_get(), regnpar_get());
 });
 kernel!(restore_parse_state,(p:*mut ParseState)->(), {
-    *regparse() = (*p).parse;
+    regparse_set((*p).parse);
     PARSER_CURSOR.restore(&*p);
     regnpar_set((*p).groups);
 });
 kernel!(skipchr,()->(), {
-    let p = *regparse();
+    let p = regparse_get();
     let mut n = usize::from(*p == b'\\');
     if *p.add(n) != 0 {
         n += utf8::byte_length(p.add(n), usize::MAX)
     }
-    *regparse() = p.add(n);
+    regparse_set(p.add(n));
     PARSER_CURSOR.advance(n as i32);
 });
 kernel!(skipchr_keepstart,()->(), {
@@ -1975,7 +2184,7 @@ kernel!(getchr,()->i32, {
 });
 kernel!(ungetchr,()->(), {
     let back = PARSER_CURSOR.unget();
-    *regparse() = (*regparse()).sub(back);
+    regparse_set(regparse_get().sub(back));
 });
 #[inline]
 fn hex(c: u8) -> i64 {
@@ -1990,12 +2199,13 @@ kernel!(gethexchrs,(max:i32)->i64, {
     let mut n = 0i64;
     let mut used = 0;
     for _ in 0..max {
-        let c = hex(**regparse());
+        let p = regparse_get();
+        let c = hex(*p);
         if c < 0 {
             break;
         }
         n = n.wrapping_shl(4) | c;
-        *regparse() = (*regparse()).add(1);
+        regparse_set(p.add(1));
         used += 1;
     }
     if used == 0 { -1 } else { n }
@@ -2003,11 +2213,12 @@ kernel!(gethexchrs,(max:i32)->i64, {
 kernel!(getdecchrs,()->i64, {
     let mut n = 0i64;
     let mut used = false;
-    while (**regparse()).is_ascii_digit() {
+    while (*regparse_get()).is_ascii_digit() {
+        let p = regparse_get();
         n = n
             .wrapping_mul(10)
-            .wrapping_add(i64::from(**regparse() - b'0'));
-        *regparse() = (*regparse()).add(1);
+            .wrapping_add(i64::from(*p - b'0'));
+        regparse_set(p.add(1));
         PARSER_CURSOR.set_curchr(-1);
         used = true;
     }
@@ -2017,27 +2228,28 @@ kernel!(getoctchrs,()->i64, {
     let mut n = 0i64;
     let mut used = false;
     for _ in 0..3 {
-        let c = **regparse();
+        let p = regparse_get();
+        let c = *p;
         if n >= 32 || !(b'0'..=b'7').contains(&c) {
             break;
         }
         n = n.wrapping_shl(3) | i64::from(c - b'0');
-        *regparse() = (*regparse()).add(1);
+        regparse_set(p.add(1));
         used = true;
     }
     if used { n } else { -1 }
 });
 kernel!(read_limits,(min:*mut i32,max:*mut i32)->i32, {
-    let reverse = **regparse() == b'-';
+    let reverse = *regparse_get() == b'-';
     if reverse {
-        *regparse() = (*regparse()).add(1)
+        regparse_set(regparse_get().add(1));
     }
-    let first = *regparse();
-    *min = getdigits(regparse(), false, 0);
-    if **regparse() == b',' {
-        *regparse() = (*regparse()).add(1);
-        *max = if (**regparse()).is_ascii_digit() {
-            getdigits(regparse(), false, 32767 << 16)
+    let first = regparse_get();
+    *min = regparse_with_mut(|p| getdigits(p, false, 0));
+    if *regparse_get() == b',' {
+        regparse_set(regparse_get().add(1));
+        *max = if (*regparse_get()).is_ascii_digit() {
+            regparse_with_mut(|p| getdigits(p, false, 32767 << 16))
         } else {
             32767 << 16
         }
@@ -2048,10 +2260,10 @@ kernel!(read_limits,(min:*mut i32,max:*mut i32)->i32, {
             32767 << 16
         }
     }
-    if **regparse() == b'\\' {
-        *regparse() = (*regparse()).add(1)
+    if *regparse_get() == b'\\' {
+        regparse_set(regparse_get().add(1));
     }
-    if **regparse() != b'}' {
+    if *regparse_get() != b'}' {
         crate::spell_affix::semsg_fmt(
             c"E554: Syntax error in %s{...}".as_ptr().cast(),
             &[crate::spell_affix::FormatArg::Str(if reg_magic_get() == 4 {
@@ -2686,7 +2898,7 @@ pub(crate) fn has_lookbehind_atom(bytes: &[u8]) -> bool {
 
 kernel!(seen_endbrace,(n:i32)->i32, {
     if !had_endbrace_has(n as usize) {
-        let rest = core::ffi::CStr::from_ptr((*regparse()).cast()).to_bytes();
+        let rest = core::ffi::CStr::from_ptr(regparse_get().cast()).to_bytes();
         if !has_lookbehind_atom(rest) {
             message(c"E65: Illegal back reference".as_ptr().cast());
             *rc_did_emsg() = true;
@@ -2696,8 +2908,9 @@ kernel!(seen_endbrace,(n:i32)->i32, {
     1
 });
 kernel!(coll_get_char,()->i32, {
-    let c = **regparse();
-    *regparse() = (*regparse()).add(1);
+    let p = regparse_get();
+    let c = *p;
+    regparse_set(p.add(1));
     let mut n = match c {
         b'd' => getdecchrs(),
         b'o' => getoctchrs(),
@@ -2707,7 +2920,7 @@ kernel!(coll_get_char,()->i32, {
         _ => -1,
     };
     if n < 0 {
-        *regparse() = (*regparse()).sub(1);
+        regparse_set(regparse_get().sub(1));
         n = 92;
     }
     n.min(i64::from(i32::MAX)) as i32
@@ -2759,28 +2972,6 @@ kernel!(save_se_multi,(s:*mut SaveExpr,p:*mut Pos)->(), {
 kernel!(save_se_one,(s:*mut SaveExpr,p:*mut *mut u8)->(), {
     (*s).location.ptr = *p;
     *p = (*rex()).input;
-});
-kernel!(regstack_push,(state:i32,scan:*mut u8)->*mut RegItem, {
-    let a = regstack();
-    if i64::from((*a).len as u32 >> 10) >= maxmem_value() {
-        message(
-            c"E363: Pattern uses more memory than 'maxmempattern'"
-                .as_ptr()
-                .cast());
-        return ptr::null_mut();
-    }
-    grow(a, size_of::<RegItem>() as i32);
-    let p = (*a).data.add((*a).len as usize).cast::<RegItem>();
-    (*p).state = state;
-    (*p).scan = scan;
-    (*a).len += size_of::<RegItem>() as i32;
-    p
-});
-kernel!(regstack_pop,(scan:*mut *mut u8)->(), {
-    let a = regstack();
-    let p = (*a).data.add((*a).len as usize).cast::<RegItem>().sub(1);
-    *scan = (*p).scan;
-    (*a).len -= size_of::<RegItem>() as i32;
 });
 kernel!(save_subexpr,(s:*mut Behind)->(), {
     let r = rex();
@@ -4572,7 +4763,7 @@ unsafe fn peekchr_inner(after_slash: bool) -> i32 {
         if PARSER_CURSOR.curchr() != -1 {
             return PARSER_CURSOR.curchr();
         }
-        let p = *regparse();
+        let p = regparse_get();
         let mut c = i32::from(*p);
         PARSER_CURSOR.set_curchr(c);
         let magic = reg_magic_get();
@@ -4642,9 +4833,9 @@ unsafe fn peekchr_inner(after_slash: bool) -> i32 {
                     PARSER_CURSOR.set_curchr(-1);
                     PARSER_CURSOR.set_prev_at_start(PARSER_CURSOR.at_start());
                     PARSER_CURSOR.set_at_start(0);
-                    *regparse() = p.add(1);
+                    regparse_set(p.add(1));
                     c = toggle_Magic(peekchr_inner(true));
-                    *regparse() = p;
+                    regparse_set(p);
                 } else if b"nrtebdoxuU".contains(&following) {
                     c = backslash_trans(i32::from(following));
                 } else if magic == 1 && matches!(following, b'$' | b'^') {
@@ -5591,20 +5782,13 @@ static NFA_LL_INDEX: AtomicI32 = AtomicI32::new(0);
 static WANTS_NFA: AtomicBool = AtomicBool::new(false);
 static REG_CPO_LIT: AtomicI32 = AtomicI32::new(0);
 static RC_DID_EMSG: SyncCell<bool> = SyncCell::new(false);
-static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static REGPARSE: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static REGFLAGS: AtomicU32 = AtomicU32::new(0);
 static REGSIZE: AtomicI64 = AtomicI64::new(0);
 static REGCODE: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static STATE_PTR: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 static REX: SyncCell<Rex> = SyncCell::new(Rex::zeroed());
 static RSM: SyncCell<SubMatch> = SyncCell::new(SubMatch::zeroed());
-static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 0,
-    data: ptr::null_mut(),
-});
 static HAD_ENDBRACE: AtomicU16 = AtomicU16::new(0);
 static CLASS_TAB: [i16; 256] = build_class_tab();
 static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
@@ -6548,5 +6732,42 @@ mod posix_char_class_tests {
         super::regcode_set(key2);
         assert_eq!(super::regcode_get(), key2);
         super::regcode_set(core::ptr::null_mut());
+
+        super::regparse_set(key1);
+        assert_eq!(super::regparse_get(), key1);
+        let stepped = super::regparse_with_mut(|p| {
+            assert_eq!(*p, key1);
+            *p = key2;
+            42
+        });
+        assert_eq!(stepped, 42);
+        assert_eq!(super::regparse_get(), key2);
+        super::regparse_set(core::ptr::null_mut());
+
+        let mut rstack = super::RegStack::new();
+        assert_eq!(rstack.len_bytes(), 0);
+        assert!(rstack.pop().is_none());
+        assert!(!rstack.exceeds_maxmem(1));
+        let star = super::Star {
+            next: b'a' as i32,
+            folded: b'A' as i32,
+            count: 3,
+            min: 1,
+            max: 5,
+        };
+        assert!(rstack.try_push(super::RegFrame::plain(7, key1), 1024));
+        assert!(rstack.try_push(super::RegFrame::with_star(12, key2, star), 1024));
+        assert!(rstack.len_bytes() > core::mem::size_of::<super::RegItem>());
+        let popped_star = rstack.pop().expect("star frame");
+        assert_eq!(popped_star.item.state, 12);
+        assert_eq!(popped_star.item.scan, key2);
+        assert!(matches!(popped_star.extra, super::RegExtra::Star(_)));
+        let popped_plain = rstack.pop().expect("plain frame");
+        assert_eq!(popped_plain.item.state, 7);
+        assert_eq!(popped_plain.item.scan, key1);
+        assert_eq!(rstack.len_bytes(), 0);
+        rstack.reset();
+        rstack.clear();
+        assert_eq!(rstack.frames.capacity(), 0);
     }
 }
