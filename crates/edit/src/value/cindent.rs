@@ -4924,11 +4924,12 @@ fn do_c_expr_indent() {
 export!(safe reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 
 /// "cindent(lnum)" function
-unsafe fn f_cindent(argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void) {
+fn f_cindent(argvars: &mut crate::value::Value, rettv: &mut crate::value::Value) {
+    // SAFETY: `argvars` and `rettv` are valid mutable `Value` refs; `curwin`/cursor are live.
     unsafe {
         let cur = cursor();
         let pos = *cur;
-        let lnum = retired::tv_get_lnum((argvars).cast());
+        let lnum = retired::tv_get_lnum((argvars as *mut crate::value::Value).cast());
         let number = if lnum >= 1 && lnum <= line_count() {
             (*cur).line = lnum;
             let n = get_c_indent();
@@ -4937,10 +4938,12 @@ unsafe fn f_cindent(argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void
         } else {
             -1
         };
-        *field::<i64>(rettv, retired::TV_NUMBER) = number;
+        rettv.data.number = number;
     }
 }
-export!(reovim_f_cindent,f_cindent,(argvars:*mut c_void,rettv:*mut c_void,fptr:*mut c_void) -> ());
+export!(reovim_f_cindent,(argvars:*mut c_void,rettv:*mut c_void,_fptr:*mut c_void) -> () => {
+    f_cindent(&mut *argvars.cast::<crate::value::Value>(), &mut *rettv.cast::<crate::value::Value>())
+});
 
 #[cfg(test)]
 mod tests {

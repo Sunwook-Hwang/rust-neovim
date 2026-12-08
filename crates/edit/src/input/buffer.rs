@@ -1569,7 +1569,7 @@ export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
     assert_eq!(retired::with_getchar_state(|s| s.curscript), -1);retired::with_getchar_state(|s| s.curscript += 1);
     let name_cstr = CStr::from_ptr(name.cast());
     let error=if name_cstr.to_bytes()==b"-" {crate::filesystem::buffered::entry_file_open_stdin(buffer_hf::script_files().cast())} else {host::open_file(buffer_hf::script_files(),name_cstr,READ_ONLY|NONBLOCKING,0)};
-    if error!=0 {retired::reovim_script_stdin_error(name,error);retired::with_getchar_state(|s| s.curscript -= 1);return false;}
+    if error!=0 {retired::reovim_script_stdin_error(name_cstr,error);retired::with_getchar_state(|s| s.curscript -= 1);return false;}
     reovim_save_typebuf();true
 });
 export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
@@ -1836,7 +1836,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         if allow_number {allow_number=crate::value::reovim_tv_dict_get_bool(dictionary,c"number".as_ptr().cast(),1)!=0;}
         else if !crate::value::reovim_tv_dict_find(dictionary,c"number".as_ptr().cast(),-1).is_null() {host::invalid_number_option();}
         simplify=crate::value::reovim_tv_dict_get_bool(dictionary,c"simplify".as_ptr().cast(),1)!=0;
-        let setting=crate::input::complete::host::dictionary_string(dictionary,c"cursor".as_ptr().cast(),false);
+        let setting=crate::input::complete::host::dictionary_string(&*dictionary,c"cursor",false);
         if !setting.is_null() {
             let text=CStr::from_ptr(setting.cast()).to_bytes();
             if let Some(mode)=parse_getchar_cursor_option(text) {cursor=mode;} else {host::invalid_cursor_option(CStr::from_ptr(setting.cast()));}

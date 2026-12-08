@@ -205,7 +205,7 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
  }
  if pending_command==65{crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()),crate::input::edit::movement::MAX_COLUMN);}
  if (*prompt_start()).line==(*super::cursor()).line{(*super::cursor()).col=(*super::cursor()).col.max((*prompt_start()).col);}
- check_cursor(*crate::input::buffer::buffer_hf::current_window());
+ check_cursor(reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()));
 });
 pub use crate::decoration::CharacterSizeContext;
 text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{

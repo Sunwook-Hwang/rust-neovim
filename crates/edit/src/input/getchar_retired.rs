@@ -322,12 +322,12 @@ thread_local! {
         const { UnsafeCell::new([EMPTY_TYPE_BUFFER; NSCRIPT]) };
 }
 
-pub(super) unsafe fn reovim_script_stdin_error(name: *const u8, error: i32) {
-    // SAFETY: Caller passes a valid NUL-terminated path `name` and libuv error code.
+pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
+    // SAFETY: `name` is a valid NUL-terminated path and `error` is a libuv error code.
     unsafe {
         let fmt =
             crate::input::prompt::prompt_hf::translate(s(c"Cannot open for reading: \"%s\": %s\n"));
-        fprintf(stderr, fmt, name, UvError(error).message_ptr());
+        fprintf(stderr, fmt, name.as_ptr(), UvError(error).message_ptr());
     }
 }
 

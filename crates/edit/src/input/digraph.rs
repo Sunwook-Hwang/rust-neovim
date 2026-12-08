@@ -25,7 +25,14 @@ pub(crate) use crate::value::expression::text::reovim_char2cells as cells;
 #[inline]
 fn error_ptr(text: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated C string pointer for translation/emsg.
-    unsafe { crate::message::reovim_emsg(retired::reovim_digraph_translate(text)) }
+    // SAFETY: `text` is a valid NUL-terminated error message string; `emsg` is live.
+    unsafe {
+        crate::message::reovim_emsg(
+            retired::reovim_digraph_translate(CStr::from_ptr(text.cast()))
+                .as_ptr()
+                .cast(),
+        )
+    }
 }
 #[inline]
 fn error(text: &CStr) -> bool {
@@ -493,7 +500,9 @@ fn print(entry: &Digraph, previous: Option<&mut i32>) {
                     && entry.result < (*section.add(1)).start
                 {
                     header(CStr::from_ptr(
-                        retired::reovim_digraph_translate((*section).text).cast(),
+                        retired::reovim_digraph_translate(CStr::from_ptr((*section).text.cast()))
+                            .as_ptr()
+                            .cast(),
                     ));
                     break;
                 }
@@ -560,7 +569,7 @@ pub fn reovim_listdigraphs(use_headers: bool) {
             }
             if previous >= 0 && use_headers {
                 header(CStr::from_ptr(
-                    retired::reovim_digraph_translate(c"Custom".as_ptr().cast::<u8>()).cast(),
+                    retired::reovim_digraph_translate(c"Custom").as_ptr().cast(),
                 ));
             }
             previous = -1;
@@ -902,7 +911,8 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
         });
         (*retired::p_cpo_ptr()) = c"C".as_ptr().cast_mut().cast();
         loop {
-            let line = retired::reovim_keymap_line(command);
+            let line =
+                retired::reovim_keymap_line(&mut *command.cast::<crate::value::abi_types::Exarg>());
             if line.is_null() {
                 break;
             }

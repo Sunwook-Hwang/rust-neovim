@@ -155,15 +155,15 @@ pub(super) static header_table: Headers = headers! {
     DG_START_OTHER3 c"Other",
 };
 
-pub(super) unsafe fn reovim_keymap_line(eap: *mut c_void) -> *mut u8 {
+pub(super) fn reovim_keymap_line(eap: &mut Exarg) -> *mut u8 {
+    // SAFETY: `eap` is a valid mutable `Exarg` with a live `ea_getline` callback and cookie.
     unsafe {
-        let eap = eap.cast::<Exarg>();
         let getline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8 =
-            core::mem::transmute((*eap).ea_getline);
-        getline(0, (*eap).cookie, 0, true)
+            core::mem::transmute(eap.ea_getline);
+        getline(0, eap.cookie, 0, true)
     }
 }
-pub(super) unsafe fn reovim_digraph_translate(text: *const u8) -> *const u8 {
+pub(super) fn reovim_digraph_translate(text: &core::ffi::CStr) -> &core::ffi::CStr {
     text
 }
 // C entry points of the retired file; each calls the Rust kernel with the table above.
