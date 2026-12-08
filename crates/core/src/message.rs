@@ -1925,17 +1925,13 @@ fn position_event(row: i32, scrolled: bool) {
     }
 }
 fn set_position(row: i32, scrolled: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let g = host::message_grid();
-        if !(*g).throttled {
-            position_event(row, scrolled);
-            host::position_flushed().store(row, core::sync::atomic::Ordering::Relaxed);
-        }
-        *host::position() = row;
-        if !(*g).chars.is_null() {
-            (*host::view()).row = -row;
-        }
+    if !host::message_grid_ref().is_some_and(|g| g.throttled) {
+        position_event(row, scrolled);
+        host::position_flushed().store(row, core::sync::atomic::Ordering::Relaxed);
+    }
+    host::set_position_val(row);
+    if host::message_grid_ref().is_some_and(|g| !g.chars.is_null()) {
+        host::set_view_row(-row);
     }
 }
 fn use_grid() -> bool {
@@ -3220,34 +3216,44 @@ fn truncate_prefix_offset(
     offset
 }
 
-unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
+/// Pure Safe Rust in-place message truncation: writes `'<'` at the returned byte offset
+/// within `buf` (excluding any trailing NUL) when the message exceeds available command-line room.
+fn may_truncate_bytes(force: bool, buf: &mut [u8]) -> usize {
     if host::ui_ext_messages() {
-        return text;
+        return 0;
     }
     let room = (host::rows_val() - host::command_row_val() - 1) * host::columns_val()
         + reovim_base::editor_globals::sc_col()
         - 1;
-    // SAFETY: Caller passes a valid mutable NUL-terminated C string.
-    unsafe {
-        let len = crate::garray::string_len(text);
-        if room > 0
-            && (force
-                || (host::shortmess(retired::TRUNCATE_FLAGS[1])
-                    && !reovim_base::editor_globals::exmode_active()))
-            && len as i32 - room > 0
-        {
-            let size = screen_size_cstr(core::ffi::CStr::from_ptr(text.cast()));
-            if size <= room {
-                return text;
-            }
-            let buf = core::slice::from_raw_parts_mut(text, len);
-            let offset = truncate_prefix_offset(buf, room, size, unicode_cells_slice, |s| {
-                cluster_slice(s, false) as usize
-            });
-            text = text.add(offset);
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    if room > 0
+        && (force
+            || (host::shortmess(retired::TRUNCATE_FLAGS[1])
+                && !reovim_base::editor_globals::exmode_active()))
+        && len as i32 - room > 0
+    {
+        let size = screen_size_bytes(&buf[..len]);
+        if size <= room {
+            return 0;
         }
-        text
+        return truncate_prefix_offset(&mut buf[..len], room, size, unicode_cells_slice, |s| {
+            cluster_slice(s, false) as usize
+        });
     }
+    0
+}
+
+/// Safe Rust `msg_trunc`: records `buf` in message history, truncates in place if needed,
+/// displays it, and returns the displayed `CStr` slice on success.
+pub fn msg_trunc_buf(buf: &mut [u8], force: bool, highlight: i32) -> Option<&core::ffi::CStr> {
+    let text_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    add_history_bytes(&buf[..text_len], highlight);
+    let offset = may_truncate_bytes(force, &mut buf[..text_len]);
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf[offset..]).unwrap_or(c"");
+    reovim_base::editor_globals::set_msg_hist_off(true);
+    let ok = message_cstr(cstr, highlight, false, false);
+    reovim_base::editor_globals::set_msg_hist_off(false);
+    ok.then_some(cstr)
 }
 
 fn multiline_bytes(bytes: &[u8], highlight: i32, interrupt: bool, history: bool, clear: &mut bool) {
@@ -3376,7 +3382,7 @@ export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8, {
         ptr::null_mut()
     }
 });
-export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8, {may_truncate(force,text)});
+export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len);text.add(may_truncate_bytes(force,buf))});
 export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(), {
     let bytes = if text.data.is_null() || text.size == 0 {
         &[]
@@ -3404,7 +3410,7 @@ pub fn emsg_cstr(text: &core::ffi::CStr) -> bool {
     error_cstr(text, Some(c"emsg"), host::error_highlight(), false)
 }
 export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message_cstr(core::ffi::CStr::from_ptr(text.cast()),0,false,false);verbose_leave();i32::from(result)});
-export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),highlight);let text=may_truncate(force,text);reovim_base::editor_globals::set_msg_hist_off(true);let ok=message_cstr(core::ffi::CStr::from_ptr(text.cast()),highlight,false,false);reovim_base::editor_globals::set_msg_hist_off(false);if ok{text}else{ptr::null_mut()}});
+export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);msg_trunc_buf(buf,force,highlight).map_or(ptr::null_mut(),|s| s.as_ptr().cast_mut().cast())});
 
 fn reset_source() {
     SOURCE_TRACKER.with(|s| s.borrow_mut().reset());
@@ -4371,94 +4377,136 @@ fn emit_history_entry_chunks(entry: &HistoryEntry) {
     end();
 }
 
+fn with_history_api_array<R>(
+    snapshot: &[HistoryEntry],
+    f: impl FnOnce(crate::script::api_object::ApiArray) -> R,
+) -> R {
+    use crate::script::api_object::{ApiArray, ApiData, ApiObject};
+    let mut all_parts: Vec<Vec<[ApiObject; 3]>> = snapshot
+        .iter()
+        .map(|item| {
+            item.chunks
+                .iter()
+                .map(|chunk| {
+                    let attr = host::syn_id2attr(chunk.highlight);
+                    let bytes = chunk.bytes();
+                    let text = ApiString {
+                        data: if bytes.is_empty() {
+                            ptr::null_mut()
+                        } else {
+                            bytes.as_ptr().cast_mut()
+                        },
+                        size: bytes.len(),
+                    };
+                    [
+                        integer(i64::from(attr)),
+                        string_object(text),
+                        integer(i64::from(chunk.highlight)),
+                    ]
+                })
+                .collect()
+        })
+        .collect();
+    let mut all_contents: Vec<Vec<ApiObject>> = all_parts
+        .iter_mut()
+        .map(|parts| {
+            parts
+                .iter_mut()
+                .map(|part| {
+                    array_object(ApiArray {
+                        size: 3,
+                        capacity: 3,
+                        items: part.as_mut_ptr(),
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    let mut entry_tuples: Vec<[ApiObject; 3]> = snapshot
+        .iter()
+        .zip(all_contents.iter_mut())
+        .map(|(item, content)| {
+            let kind_str = item.kind_bytes().map_or(
+                ApiString {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+                |bytes| ApiString {
+                    data: if bytes.is_empty() {
+                        ptr::null_mut()
+                    } else {
+                        bytes.as_ptr().cast_mut()
+                    },
+                    size: bytes.len(),
+                },
+            );
+            let content_arr = ApiArray {
+                size: content.len(),
+                capacity: content.capacity(),
+                items: if content.is_empty() {
+                    ptr::null_mut()
+                } else {
+                    content.as_mut_ptr()
+                },
+            };
+            [
+                string_object(kind_str),
+                array_object(content_arr),
+                ApiObject {
+                    kind: 1,
+                    data: ApiData {
+                        boolean: item.append,
+                    },
+                },
+            ]
+        })
+        .collect();
+    let mut entries_items: Vec<ApiObject> = entry_tuples
+        .iter_mut()
+        .map(|tuple| {
+            array_object(ApiArray {
+                size: 3,
+                capacity: 3,
+                items: tuple.as_mut_ptr(),
+            })
+        })
+        .collect();
+    let array = ApiArray {
+        size: entries_items.len(),
+        capacity: entries_items.capacity(),
+        items: if entries_items.is_empty() {
+            ptr::null_mut()
+        } else {
+            entries_items.as_mut_ptr()
+        },
+    };
+    f(array)
+}
+
 fn show_history(only_recent: bool, address_count: i32, lastline: i32) {
     let ext_messages = host::ui_ext_messages();
     let snapshot = HISTORY.with(|h| {
         h.borrow()
             .snapshot_for_command(only_recent, address_count, lastline)
     });
-    let mut entries = empty_array();
-    // SAFETY: Allocates C-owned `ApiArray` entries for `ui_call_msg_history_show` when `ext_messages` is active.
-    unsafe {
-        for item in &snapshot {
-            if ext_messages && reovim_base::editor_globals::msg_silent() == 0 {
-                let mut entry = empty_array();
-                let kind_str = item.kind_bytes().map_or(
-                    ApiString {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                    alloc_api_string,
-                );
-                c_vec_push(
-                    &mut entry.items,
-                    &mut entry.size,
-                    &mut entry.capacity,
-                    string_object(kind_str),
-                );
-                let mut content = empty_array();
-                for chunk in &item.chunks {
-                    let mut part = empty_array();
-                    let attr = host::syn_id2attr(chunk.highlight);
-                    c_vec_push(
-                        &mut part.items,
-                        &mut part.size,
-                        &mut part.capacity,
-                        integer(i64::from(attr)),
-                    );
-                    c_vec_push(
-                        &mut part.items,
-                        &mut part.size,
-                        &mut part.capacity,
-                        string_object(alloc_api_string(chunk.bytes())),
-                    );
-                    c_vec_push(
-                        &mut part.items,
-                        &mut part.size,
-                        &mut part.capacity,
-                        integer(i64::from(chunk.highlight)),
-                    );
-                    c_vec_push(
-                        &mut content.items,
-                        &mut content.size,
-                        &mut content.capacity,
-                        array_object(part),
-                    );
-                }
-                c_vec_push(
-                    &mut entry.items,
-                    &mut entry.size,
-                    &mut entry.capacity,
-                    array_object(content),
-                );
-                c_vec_push(
-                    &mut entry.items,
-                    &mut entry.size,
-                    &mut entry.capacity,
-                    crate::script::api_object::ApiObject {
-                        kind: 1,
-                        data: crate::script::api_object::ApiData {
-                            boolean: item.append,
-                        },
-                    },
-                );
-                c_vec_push(
-                    &mut entries.items,
-                    &mut entries.size,
-                    &mut entries.capacity,
-                    array_object(entry),
-                );
-            }
-            if redirecting() || !ext_messages {
-                reovim_base::editor_globals::add_msg_silent(i32::from(ext_messages));
-                emit_history_entry_chunks(item);
-                reovim_base::editor_globals::add_msg_silent(-(i32::from(ext_messages)));
-            }
+    let mut ext_entries = Vec::new();
+    for item in &snapshot {
+        if ext_messages && reovim_base::editor_globals::msg_silent() == 0 {
+            ext_entries.push(item.clone());
         }
-        if entries.size > 0 {
-            retired::ui_call_msg_history_show(entries, only_recent);
-            retired::reovim_api_direct_api_free_array(entries);
+        if redirecting() || !ext_messages {
+            reovim_base::editor_globals::add_msg_silent(i32::from(ext_messages));
+            emit_history_entry_chunks(item);
+            reovim_base::editor_globals::add_msg_silent(-(i32::from(ext_messages)));
         }
+    }
+    if !ext_entries.is_empty() {
+        with_history_api_array(&ext_entries, |entries| {
+            // SAFETY: `entries` borrows live `ext_entries` slices for the synchronous UI call.
+            unsafe {
+                retired::ui_call_msg_history_show(entries, only_recent);
+            }
+        });
     }
 }
 export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted, {progress_format(message,data)});
@@ -5329,44 +5377,59 @@ fn more_lines(n: i32) {
         host::kept_more().store(true, core::sync::atomic::Ordering::Relaxed);
     }
 }
-unsafe fn progress(
-    mut text: *mut u8,
-    id: *const u8,
-    status: *const u8,
+/// Safe Rust `msg_progress`: records `buf` in history when requested, truncates in place if
+/// `trunc`, emits the progress echo + UI flush, and returns the displayed `CStr` slice.
+pub fn msg_progress_buf<'a>(
+    buf: &'a mut [u8],
+    id: &core::ffi::CStr,
+    status: &core::ffi::CStr,
     highlight: i32,
     history: bool,
     trunc: bool,
-) -> *mut u8 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+) -> &'a core::ffi::CStr {
+    let text_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    if history && (!trunc || host::ui_ext_messages()) {
+        add_history_bytes(&buf[..text_len], 0);
+    }
+    let offset = if trunc {
+        may_truncate_bytes(false, &mut buf[..text_len])
+    } else {
+        0
+    };
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf[offset..]).unwrap_or(c"");
+    let text_bytes = cstr.to_bytes();
+    let mut chunk = [
+        string_object(ApiString {
+            data: if text_bytes.is_empty() {
+                ptr::null_mut()
+            } else {
+                text_bytes.as_ptr().cast_mut()
+            },
+            size: text_bytes.len(),
+        }),
+        integer(i64::from(highlight)),
+    ];
+    let mut chunks = [array_object(crate::script::api_object::ApiArray {
+        size: 2,
+        capacity: 2,
+        items: chunk.as_mut_ptr(),
+    })];
+    // SAFETY: `chunks`, `id`, and `status` are live for the synchronous echo + UI flush calls.
     unsafe {
-        if history && (!trunc || host::ui_ext_messages()) {
-            add_history_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), 0);
-        }
-        if trunc {
-            text = may_truncate(false, text);
-        }
-        let mut chunk = [
-            string_object(api_string(text)),
-            integer(i64::from(highlight)),
-        ];
-        let mut chunks = [array_object(crate::script::api_object::ApiArray {
-            size: 2,
-            capacity: 2,
-            items: chunk.as_mut_ptr(),
-        })];
         retired::reovim_api_indirect_reovim_message_echo(
             crate::script::api_object::ApiArray {
                 size: 1,
                 capacity: 1,
                 items: chunks.as_mut_ptr(),
             },
-            id,
-            status,
+            id.as_ptr().cast(),
+            status.as_ptr().cast(),
         );
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        text
     }
+    cstr
 }
+
 /// Assembles the `Progress` autocmd `v:event` key-value pairs and optional source C string.
 fn build_progress_pairs(
     id: crate::script::api_object::ApiObject,
@@ -5471,7 +5534,7 @@ fn emsg_invreg(name: i32) {
 export!(safe reovim_emsg_invreg,(name:i32)->(), {emsg_invreg(name)});
 export!(reovim_internal_error,(where_:*const u8)->(), {typed_error((&raw const retired::e_intern2).cast(),where_,true)});
 export!(safe reovim_msgmore,(n:i32)->(), {more_lines(n)});
-export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {progress(text,id,status,highlight,history,trunc)});
+export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);let id_cstr=core::ffi::CStr::from_ptr(id.cast());let status_cstr=core::ffi::CStr::from_ptr(status.cast());msg_progress_buf(buf,id_cstr,status_cstr,highlight,history,trunc).as_ptr().cast_mut().cast()});
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {progress_autocmd(id,message,data)});
 
 pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, multiple: bool) {
@@ -5850,10 +5913,28 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn message_grid_pending_comp_index_update() -> bool {
+    pub(super) fn message_grid_ref() -> Option<&'static crate::value::abi_types::ScreenGrid> {
         let grid = message_grid();
-        // SAFETY: `message_grid` is a live main-thread `ScreenGrid*`.
-        !grid.is_null() && unsafe { !(*grid).chars.is_null() && (*grid).pending_comp_index_update }
+        // SAFETY: `message_grid` is null or a live main-thread `ScreenGrid*`.
+        unsafe { grid.as_ref() }
+    }
+
+    #[inline]
+    pub(super) fn set_position_val(row: i32) {
+        write_global(position(), row);
+    }
+
+    #[inline]
+    pub(super) fn set_view_row(row: i32) {
+        // SAFETY: `view()` is a live main-thread `GridView*`.
+        unsafe {
+            (*view()).row = row;
+        }
+    }
+
+    #[inline]
+    pub(super) fn message_grid_pending_comp_index_update() -> bool {
+        message_grid_ref().is_some_and(|g| !g.chars.is_null() && g.pending_comp_index_update)
     }
 
     #[inline]

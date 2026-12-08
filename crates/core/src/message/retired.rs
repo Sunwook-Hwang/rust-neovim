@@ -136,10 +136,7 @@ use crate::value::mbyte::retired::reovim_mb_unescape_buffer;
 pub use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
 
-pub(super) use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_direct_api_free_array as reovim_api_direct_api_free_array,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo as reovim_api_indirect_reovim_message_echo,
-};
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo as reovim_api_indirect_reovim_message_echo;
 
 #[inline]
 fn error_log_level_and_prefix(silent: bool) -> (i32, &'static str) {
