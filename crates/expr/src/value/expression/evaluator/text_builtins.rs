@@ -37,8 +37,7 @@ pub(crate) fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", mode);
         return;
     };
-    // SAFETY: `name` is a valid NUL-terminated `CStr` on the editor main thread.
-    let ok = unsafe { funcs_retired::native::os_setperm(name.as_ptr().cast(), bits) == 1 };
+    let ok = crate::runtime_rs::uv::fs::chmod(name, bits).is_ok();
     safe_tv::set_number(ret, i64::from(ok));
 }
 
@@ -61,9 +60,13 @@ pub(crate) fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
     let special = args.get(1).is_some_and(safe_tv::is_non_zero);
     let mut buffer = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
-    // SAFETY: `text` is a valid NUL-terminated `CStr`; `vim_strsave_shellescape` returns an owned C string.
+    // SAFETY: `text` is a valid NUL-terminated `CStr`; `reovim_vim_strsave_shellescape` returns an owned C string.
     let escaped = unsafe {
-        funcs_retired::native::vim_strsave_shellescape(text.as_ptr().cast(), special, special)
+        crate::value::expression::text::reovim_vim_strsave_shellescape(
+            text.as_ptr().cast(),
+            special,
+            special,
+        )
     };
     ValueMut::from_value(ret).set_owned_string(escaped);
 }
@@ -73,16 +76,13 @@ pub(crate) fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
     if !safe_tv::check_string_arg(args, 0) {
         return;
     }
-    let Some(text) = TypvalRef::from_ref(&args[0]).as_str_ptr() else {
+    let Some(text) = TypvalRef::from_ref(&args[0]).as_nonnull_str_bytes() else {
         return;
     };
-    // SAFETY: `text` is a non-null NUL-terminated `STRING`; `vim_strsave_escape_ks` and `str2special_save` return owned C strings.
-    let special = unsafe {
-        let escaped = funcs_retired::native::vim_strsave_escape_ks(text.cast_mut());
-        let out = funcs_retired::native::str2special_save(escaped, true, true);
-        crate::allocation::xfree(escaped.cast());
-        out
-    };
+    let mut escaped = vec![0u8; text.len() * 4 + 1];
+    crate::text_unicode::escape_keys_into(text, &mut escaped, 128, 254, 88);
+    // SAFETY: `escape_keys_into` writes a NUL-terminated buffer; `str2special_save` returns an owned C string.
+    let special = unsafe { funcs_retired::native::str2special_save(escaped.as_ptr(), true, true) };
     ValueMut::from_value(ret).set_owned_string(special);
 }
 
@@ -90,20 +90,14 @@ pub(crate) fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
     if !safe_tv::check_string_arg(args, 0) {
         return;
     }
-    let arg0 = TypvalRef::from_ref(&args[0]);
-    let Some(ptr) = arg0.as_str_ptr() else {
+    let Some(bytes) = TypvalRef::from_ref(&args[0])
+        .as_nonnull_str_bytes()
+        .filter(|b| !b.is_empty())
+    else {
         safe_tv::emit_arg_error(c"E1175: Non-empty string required for argument %d", 1);
         return;
     };
-    if arg0.as_nonnull_str_bytes().is_none_or(<[u8]>::is_empty) {
-        safe_tv::emit_arg_error(c"E1175: Non-empty string required for argument %d", 1);
-        return;
-    }
-    // SAFETY: `ptr` is a non-null NUL-terminated `STRING`; `reovim_value_translate` returns a valid NUL-terminated string.
-    let translated = unsafe {
-        CStr::from_ptr(crate::value::typval_retired::reovim_value_translate(ptr).cast()).to_bytes()
-    };
-    safe_tv::set_string_bytes(ret, translated);
+    safe_tv::set_string_bytes(ret, bytes);
 }
 
 pub(crate) fn reovim_f_interrupt(_ret: &mut Value) {
