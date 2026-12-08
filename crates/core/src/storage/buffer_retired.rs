@@ -14,9 +14,8 @@ use crate::value::window::frame;
 use core::{
     ffi::c_void,
     ptr,
-    sync::atomic::{AtomicI32, Ordering},
+    sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
-use reovim_base::SyncCell;
 use reovim_base::typed_refs::BufferRef as TypedBufferRef;
 
 use crate::decoration::ApiString;
@@ -64,8 +63,8 @@ static buf_free_count: AtomicI32 = AtomicI32::new(0);
 /// `static int top_file_num = 1;` (highest file number)
 static top_file_num: AtomicI32 = AtomicI32::new(1);
 /// `static char *lasttitle = NULL;`, `static char *lasticon = NULL;`
-static lasttitle: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static lasticon: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static lasttitle: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+static lasticon: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 
 // Helpers named by `reovim_window_host`.
 
@@ -104,9 +103,9 @@ pub extern "C" fn reovim_buffer_next_number() -> *mut i32 {
 pub extern "C" fn reovim_buffer_check_current() {}
 pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
     if icon {
-        lasticon.get()
+        lasticon.as_ptr()
     } else {
-        lasttitle.get()
+        lasttitle.as_ptr()
     }
 }
 

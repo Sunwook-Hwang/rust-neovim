@@ -22,11 +22,8 @@ pub struct BufferReference {
 }
 
 #[cfg(feature = "exitfree")]
-const TAB_NEXT: usize = 8;
-#[cfg(feature = "exitfree")]
-const BUFFER_NEXT: usize = 120;
-#[cfg(feature = "exitfree")]
-const BUFFER_WINDOWS: usize = 136;
+use reovim_base::typed_refs::{LiveBufferMut, LiveTabpage, buf, tab};
+
 #[cfg(feature = "exitfree")]
 const MAP_ALL_MODES: i32 = 255;
 #[cfg(feature = "exitfree")]
@@ -137,7 +134,7 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         let first = *crate::startup::globals_retired::first_tabpage
             .get()
             .cast::<*mut c_void>();
-        if !first.is_null() && !(*first.byte_add(TAB_NEXT).cast::<*mut c_void>()).is_null() {
+        if LiveTabpage::from_raw(first).is_some_and(|tp| !tp.read(tab::NEXT).is_null()) {
             do_cmdline_cmd(c"tabonly!".as_ptr().cast());
         }
         spell_free_all();
@@ -229,11 +226,11 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         let mut buffer = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<*mut c_void>();
-        while !buffer.is_null() {
+        while let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) {
             let mut reference = MaybeUninit::<BufferReference>::uninit();
             set_bufref(reference.as_mut_ptr().cast(), buffer);
-            let next = *buffer.byte_add(BUFFER_NEXT).cast::<*mut c_void>();
-            *buffer.byte_add(BUFFER_WINDOWS).cast::<i32>() = 0;
+            let next = live_buf.read(buf::NEXT);
+            live_buf.write(buf::WINDOWS, 0);
             buf_free_callbacks(buffer);
             close_buffer(ptr::null_mut(), buffer, DOBUF_WIPE, false, false);
             buffer = if bufref_valid(reference.as_mut_ptr().cast()) {

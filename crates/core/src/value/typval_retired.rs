@@ -288,11 +288,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn gc_list() -> *mut *mut List {
-        GC_FIRST_LIST.get()
+        GC_FIRST_LIST.as_ptr()
     }
     #[inline(always)]
     pub fn gc_dict() -> *mut *mut Dict {
-        GC_FIRST_DICT.get()
+        GC_FIRST_DICT.as_ptr()
     }
     #[inline(always)]
     pub fn in_free() -> *const bool {

@@ -22,7 +22,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
-use reovim_base::typed_refs::{BufferRef, LiveBufferMut, buf};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 
 #[cfg(target_os = "macos")]
 pub(crate) const MAXPATHL: usize = 1024;
@@ -406,10 +406,6 @@ pub(super) unsafe fn undo_limit() -> i64 {
     unsafe { *globals_retired::p_ur.get().cast_const().cast::<i64>() }
 }
 
-pub(super) fn bad_char_offset() -> usize {
-    crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>()
-}
-
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
     globals_retired::did_check_timestamps.get().cast()
 }
@@ -568,29 +564,19 @@ pub use patterns::translate as c_file_pat_to_reg_pat;
 pub use remove_recursive as c_delete_recursive;
 
 pub use super::names::modname as c_modname;
-unsafe fn prep_exarg_ref(eap: *mut Exarg, buf: BufferRef) {
-    let ptr = buf.as_ptr().cast_const();
-    // SAFETY: `buf` is a live `buf_T` and `eap` is a valid writable `Exarg`.
+pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
+    // SAFETY: Caller passes valid `Exarg` and non-null `buf_T` pointers on the main thread.
     unsafe {
-        let fenc = *ptr
-            .byte_add(crate::options::BUFFER_ENCODING)
-            .cast::<*const u8>();
-        let ff_ptr = *ptr
-            .byte_add(crate::options::BUFFER_FORMAT)
-            .cast::<*const u8>();
+        let Some(live_buf) = LiveBuffer::from_raw(buf.cast_mut()) else {
+            return;
+        };
+        let fenc = live_buf.read(buf::ENCODING).cast_const();
+        let ff_ptr = live_buf.read(buf::FORMAT).cast_const();
         let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
-        let bad_char = *ptr.byte_add(bad_char_offset()).cast::<i32>();
-        let bin = *ptr
-            .byte_add(crate::value::window::BUFFER_BINARY)
-            .cast::<i32>()
-            != 0;
+        let bad_char = live_buf.read(buf::BAD_CHAR);
+        let bin = live_buf.read(buf::BINARY) != 0;
         encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin);
     }
-}
-
-pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
-    // SAFETY: Caller passes valid `Exarg` and non-null `buf_T` pointers.
-    unsafe { prep_exarg_ref(eap, BufferRef::from_raw_unchecked(buf.cast_mut())) }
 }
 pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
     // SAFETY: Caller passes valid writable buffer of at least `bufsize` bytes.

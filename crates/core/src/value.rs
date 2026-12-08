@@ -4,7 +4,7 @@ use crate::hashtab::{HashItem, HashTable};
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
-use reovim_base::SyncCell;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -643,10 +643,10 @@ pub struct Blob {
 }
 
 /// Head of list of all dictionaries (retires `eval/gc.c`).
-pub static GC_FIRST_DICT: SyncCell<*mut Dict> = SyncCell::new(ptr::null_mut());
+pub static GC_FIRST_DICT: AtomicPtr<Dict> = AtomicPtr::new(ptr::null_mut());
 
 /// Head of list of all lists (retires `eval/gc.c`).
-pub static GC_FIRST_LIST: SyncCell<*mut List> = SyncCell::new(ptr::null_mut());
+pub static GC_FIRST_LIST: AtomicPtr<List> = AtomicPtr::new(ptr::null_mut());
 /// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
 pub const TV_CSTRING: usize = (-2isize) as usize;
 pub const TV_TRANSLATE: usize = (-1isize) as usize;
@@ -821,11 +821,11 @@ kernel!(list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List, {
     // SAFETY: allocation initializes every field; GC list links are host-owned.
     unsafe {
         let l = crate::allocation::xcalloc(1, size_of::<List>()).cast::<List>();
-        let head = *host::gc_list();
+        let head = GC_FIRST_LIST.load(Ordering::Relaxed);
         if !head.is_null() { (*head).used_prev = l; }
         (*l).used_prev = ptr::null_mut();
         (*l).used_next = head;
-        *host::gc_list() = l;
+        GC_FIRST_LIST.store(l, Ordering::Relaxed);
         (*l).lua_ref = crate::value::typval_retired::LUA_NOREF;
         l
     }
@@ -864,7 +864,7 @@ kernel!(list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> (), 
 kernel!(list_free_list, reovim_tv_list_free_list, (l: *mut List) -> (), {
     // SAFETY: unlink the list before releasing its Lua reference and allocation.
     unsafe {
-        if (*l).used_prev.is_null() { *host::gc_list() = (*l).used_next; }
+        if (*l).used_prev.is_null() { GC_FIRST_LIST.store((*l).used_next, Ordering::Relaxed); }
         else { (*(*l).used_prev).used_next = (*l).used_next; }
         if !(*l).used_next.is_null() { (*(*l).used_next).used_prev = (*l).used_prev; }
         (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*l).lua_ref));
@@ -1530,9 +1530,9 @@ kernel!(dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict, {
     // SAFETY: zeroed C-owned allocation, published to GC before caller can create cycles.
     unsafe {
         let d = crate::allocation::xcalloc(1, size_of::<Dict>()).cast::<Dict>();
-        let head = *host::gc_dict();
+        let head = GC_FIRST_DICT.load(Ordering::Relaxed);
         if !head.is_null() { (*head).used_prev = d; }
-        (*d).used_next = head; (*d).used_prev = ptr::null_mut(); *host::gc_dict() = d;
+        (*d).used_next = head; (*d).used_prev = ptr::null_mut(); GC_FIRST_DICT.store(d, Ordering::Relaxed);
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*d).table));
         let q = ptr::addr_of_mut!((*d).watchers); (*q).next = q; (*q).prev = q;
         (*d).lua_ref = crate::value::typval_retired::LUA_NOREF; d
@@ -1541,7 +1541,7 @@ kernel!(dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict, {
 kernel!(dict_free_dict, reovim_tv_dict_free_dict, (d: *mut Dict) -> (), {
     // SAFETY: unlink GC links before invoking Lua cleanup and releasing allocation.
     unsafe {
-        if (*d).used_prev.is_null() { *host::gc_dict() = (*d).used_next; }
+        if (*d).used_prev.is_null() { GC_FIRST_DICT.store((*d).used_next, Ordering::Relaxed); }
         else { (*(*d).used_prev).used_next = (*d).used_next; }
         if !(*d).used_next.is_null() { (*(*d).used_next).used_prev = (*d).used_prev; }
         (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*d).lua_ref)); crate::allocation::xfree(d.cast());
@@ -2113,6 +2113,15 @@ kernel!(dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *con
         clear_value(value.as_mut_ptr()); ok
     }
 });
+/// Formats a `KEY=VALUE` environment entry (without trailing NUL) in Safe Rust.
+fn format_env_entry(key: &[u8], value: &[u8]) -> Vec<u8> {
+    let mut entry = Vec::with_capacity(key.len() + 1 + value.len());
+    entry.extend_from_slice(key);
+    entry.push(b'=');
+    entry.extend_from_slice(value);
+    entry
+}
+
 kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
     // SAFETY: each key=value gets an independent terminated C allocation; final slot is NULL.
     unsafe {
@@ -2122,13 +2131,15 @@ kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
         each_dict(d, |_, di| {
             let s = crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*di).value), ptr::null_mut(), false);
             assert!(!s.is_null());
-            let key = dict_key(di); let klen = garray::string_len(key); let vlen = garray::string_len(s);
-            let out = crate::allocation::xmalloc(klen + vlen + 2).cast::<u8>();
-            ptr::copy_nonoverlapping(key, out, klen); *out.add(klen) = b'=';
-            ptr::copy_nonoverlapping(s, out.add(klen + 1), vlen); *out.add(klen + vlen + 1) = 0;
-            *env.add(i) = out; i += 1; true
+            let key = core::ffi::CStr::from_ptr(dict_key(di).cast()).to_bytes();
+            let val = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+            let entry = format_env_entry(key, val);
+            *env.add(i) = crate::allocation::reovim_xmemdupz(entry.as_ptr().cast(), entry.len()).cast();
+            i += 1;
+            true
         });
-        *env.add(count) = ptr::null_mut(); env
+        *env.add(count) = ptr::null_mut();
+        env
     }
 });
 kernel!(dict_extend, reovim_tv_dict_extend, (d1: *mut Dict, d2: *mut Dict, action: *const u8) -> (), {
@@ -2625,5 +2636,12 @@ mod layout_tests {
             ValueRef::from_value(&ret_val).scalar_snapshot(),
             Some(ScalarSnapshot::NullContainer(STRING))
         );
+    }
+
+    #[test]
+    fn format_env_entry_joins_key_and_value() {
+        assert_eq!(format_env_entry(b"PATH", b"/usr/bin"), b"PATH=/usr/bin");
+        assert_eq!(format_env_entry(b"EMPTY", b""), b"EMPTY=");
+        assert_eq!(format_env_entry(b"", b"v=1"), b"=v=1");
     }
 }

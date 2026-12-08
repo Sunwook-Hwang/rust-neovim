@@ -4,7 +4,7 @@ use super::{Highlighted, MessageData};
 use crate::script::api_object::{ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
 use reovim_base::SyncCell;
 
 // Exact compile-time constants verified against Neovim C headers.
@@ -82,11 +82,11 @@ static MSG_FLAGS: AtomicI32 =
     AtomicI32::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
 static MSG_WAIT: AtomicI32 = AtomicI32::new(0);
 static PROGRESS_MSG_TARGET: AtomicI32 = AtomicI32::new(PROGRESS_TARGET_CMD);
-static VERBOSE_FD: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
+static VERBOSE_FD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static VERBOSE_DID_OPEN: AtomicBool = AtomicBool::new(false);
 static KEEP_MSG_MORE: AtomicBool = AtomicBool::new(false);
-static MSG_EXT_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
-static MSG_EXT_TRIGGER: SyncCell<*const u8> = SyncCell::new(ptr::null());
+static MSG_EXT_KIND: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+static MSG_EXT_TRIGGER: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static MSG_EXT_ID: SyncCell<ApiObject> = SyncCell::new(ApiObject {
     kind: K_OBJECT_TYPE_INTEGER,
     data: ApiData { integer: 1 },
@@ -96,8 +96,8 @@ static MSG_EXT_APPEND: AtomicBool = AtomicBool::new(false);
 static MSG_GRID_POS_AT_FLUSH: AtomicI32 = AtomicI32::new(0);
 static MSG_ID_NEXT: AtomicI64 = AtomicI64::new(1);
 static IS_MULTIHL: AtomicI32 = AtomicI32::new(0);
-static PRE_VERBOSE_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
-static VERBOSE_KIND_PTR: SyncCell<*const u8> = SyncCell::new(c"verbose".as_ptr().cast());
+static PRE_VERBOSE_KIND: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+static VERBOSE_KIND_CSTR: &core::ffi::CStr = c"verbose";
 static REDIR_COL: AtomicI32 = AtomicI32::new(0);
 static MESSAGE_SPECIAL_BUFFER: SyncCell<[u8; 7]> = SyncCell::new([0; 7]);
 static MESSAGE_SHOWMODE_CLEAR: AtomicBool = AtomicBool::new(false);
@@ -278,8 +278,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
 pub mod host_fns {
     use super::*;
     #[inline(always)]
-    pub(crate) fn kind() -> *mut *const u8 {
-        super::MSG_EXT_KIND.get()
+    pub(crate) fn kind() -> &'static AtomicPtr<u8> {
+        &super::MSG_EXT_KIND
     }
     #[inline(always)]
     pub(crate) fn append() -> &'static AtomicBool {
@@ -298,8 +298,8 @@ pub mod host_fns {
         super::reovim_mb_unescape_buffer.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn trigger() -> *mut *const u8 {
-        super::MSG_EXT_TRIGGER.get()
+    pub(crate) fn trigger() -> &'static AtomicPtr<u8> {
+        &super::MSG_EXT_TRIGGER
     }
     #[inline(always)]
     pub(crate) fn redirection_column() -> &'static AtomicI32 {
@@ -313,12 +313,12 @@ pub mod host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn previous_verbose_kind() -> *mut *const u8 {
-        super::PRE_VERBOSE_KIND.get()
+    pub(crate) fn previous_verbose_kind() -> &'static AtomicPtr<u8> {
+        &super::PRE_VERBOSE_KIND
     }
     #[inline(always)]
-    pub(crate) fn verbose_kind() -> *const *const u8 {
-        super::VERBOSE_KIND_PTR.get().cast_const()
+    pub(crate) fn verbose_kind() -> *const u8 {
+        super::VERBOSE_KIND_CSTR.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
@@ -420,8 +420,8 @@ pub mod host_fns {
         super::capture_ga.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose_stream() -> *mut *mut c_void {
-        super::VERBOSE_FD.get()
+    pub(crate) fn verbose_stream() -> &'static AtomicPtr<c_void> {
+        &super::VERBOSE_FD
     }
     #[inline(always)]
     pub(crate) fn verbose_opened() -> &'static AtomicBool {

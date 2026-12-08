@@ -521,7 +521,9 @@ fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
     }
     // SAFETY: Main-thread message globals hold a null or valid NUL-terminated `kind` pointer and `append`/`history_added` flags.
     unsafe {
-        let kind_ptr = *host::kind();
+        let kind_ptr = host::kind()
+            .load(core::sync::atomic::Ordering::Relaxed)
+            .cast_const();
         let kind =
             (!kind_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(kind_ptr.cast()).to_bytes());
         let append = host::append().load(core::sync::atomic::Ordering::Relaxed);
@@ -888,7 +890,7 @@ unsafe fn set_kind(kind: *const u8) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         flush_external();
-        *host::kind() = kind;
+        host::kind().store(kind.cast_mut(), core::sync::atomic::Ordering::Relaxed);
         if !host::append().load(core::sync::atomic::Ordering::Relaxed) {
             host::redirection_column().store(0, core::sync::atomic::Ordering::Relaxed);
         }
@@ -901,10 +903,12 @@ unsafe fn verbose_enter() {
             reovim_base::editor_globals::add_msg_silent(1);
         }
         if !reovim_base::editor_globals::msg_ext_skip_verbose() {
-            if *host::kind() != *host::verbose_kind() {
-                *host::previous_verbose_kind() = *host::kind();
+            let current_kind = host::kind().load(core::sync::atomic::Ordering::Relaxed);
+            if current_kind.cast_const() != host::verbose_kind() {
+                host::previous_verbose_kind()
+                    .store(current_kind, core::sync::atomic::Ordering::Relaxed);
             }
-            set_kind(c"verbose".as_ptr().cast());
+            set_kind(host::verbose_kind());
         }
         reovim_base::editor_globals::set_msg_ext_skip_verbose(false);
     }
@@ -918,15 +922,17 @@ unsafe fn verbose_leave() {
                 reovim_base::editor_globals::set_msg_silent(0);
             }
         }
-        if !(*host::previous_verbose_kind()).is_null() {
-            set_kind(*host::previous_verbose_kind());
-            *host::previous_verbose_kind() = ptr::null();
+        let prev_kind = host::previous_verbose_kind().load(core::sync::atomic::Ordering::Relaxed);
+        if !prev_kind.is_null() {
+            set_kind(prev_kind.cast_const());
+            host::previous_verbose_kind()
+                .store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
         }
     }
 }
 export!(reovim_msg_ext_set_kind,(kind:*const u8)->(), {set_kind(kind)});
 export!(reovim_msg_ext_set_append,(append:bool)->(), {flush_external();host::append().store(append, core::sync::atomic::Ordering::Relaxed);});
-export!(reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();*host::trigger()=trigger;});
+export!(reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();host::trigger().store(trigger.cast_mut(), core::sync::atomic::Ordering::Relaxed);});
 export!(reovim_verbose_enter,()->(), {verbose_enter()});
 export!(reovim_verbose_leave,()->(), {verbose_leave()});
 export!(reovim_verbose_enter_scroll,()->(), {verbose_enter();if **host::verbose_file()==0 {reovim_base::editor_globals::set_msg_scroll(1);}});
@@ -1312,7 +1318,7 @@ unsafe fn flush_external() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         if !*host::ui_ext().add(4) {
-            *host::kind() = ptr::null();
+            host::kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
             return;
         }
         if reovim_base::editor_globals::msg_ext_skip_flush() {
@@ -1324,13 +1330,21 @@ unsafe fn flush_external() {
             reovim_base::editor_globals::set_msg_col(0);
             with_ext_chunks_api_array(&chunks, |content| {
                 retired::ui_call_msg_show(
-                    api_string(*host::kind()),
+                    api_string(
+                        host::kind()
+                            .load(core::sync::atomic::Ordering::Relaxed)
+                            .cast_const(),
+                    ),
                     content,
                     reovim_base::editor_globals::msg_ext_overwrite(),
                     host::history_added().load(core::sync::atomic::Ordering::Relaxed),
                     host::append().load(core::sync::atomic::Ordering::Relaxed),
                     *host::message_id(),
-                    api_string(*host::trigger()),
+                    api_string(
+                        host::trigger()
+                            .load(core::sync::atomic::Ordering::Relaxed)
+                            .cast_const(),
+                    ),
                 );
             });
             if !host::history_added().load(core::sync::atomic::Ordering::Relaxed) {
@@ -1346,7 +1360,7 @@ unsafe fn flush_external() {
             reovim_base::editor_globals::set_msg_ext_overwrite(false);
             host::history_added().store(false, core::sync::atomic::Ordering::Relaxed);
             host::append().store(false, core::sync::atomic::Ordering::Relaxed);
-            *host::kind() = ptr::null();
+            host::kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
             let cur_next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
             let updated_next = cur_next + i64::from((*host::message_id()).data.integer == cur_next);
             host::next_id().store(updated_next, core::sync::atomic::Ordering::Relaxed);
@@ -1441,13 +1455,15 @@ pub extern "C-unwind" fn reovim_msg_use_printf() -> i32 {
 unsafe fn verbose_open() -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if (*host::verbose_stream()).is_null()
+        if host::verbose_stream()
+            .load(core::sync::atomic::Ordering::Relaxed)
+            .is_null()
             && !host::verbose_opened().load(core::sync::atomic::Ordering::Relaxed)
         {
             host::verbose_opened().store(true, core::sync::atomic::Ordering::Relaxed);
-            *host::verbose_stream() =
-                retired::os_fopen(*host::verbose_file(), c"a".as_ptr().cast());
-            if (*host::verbose_stream()).is_null() {
+            let stream = retired::os_fopen(*host::verbose_file(), c"a".as_ptr().cast());
+            host::verbose_stream().store(stream, core::sync::atomic::Ordering::Relaxed);
+            if stream.is_null() {
                 typed_error(
                     (&raw const retired::e_notopen).cast(),
                     *host::verbose_file(),
@@ -1462,9 +1478,10 @@ unsafe fn verbose_open() -> i32 {
 unsafe fn verbose_stop() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if !(*host::verbose_stream()).is_null() {
-            retired::fclose(*host::verbose_stream());
-            *host::verbose_stream() = ptr::null_mut();
+        let stream =
+            host::verbose_stream().swap(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+        if !stream.is_null() {
+            retired::fclose(stream);
         }
         host::verbose_opened().store(false, core::sync::atomic::Ordering::Relaxed);
     }
@@ -1482,7 +1499,11 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
         if maximum == 0 || *host::redirect_off() {
             return;
         }
-        if **host::verbose_file() != 0 && (*host::verbose_stream()).is_null() {
+        if **host::verbose_file() != 0
+            && host::verbose_stream()
+                .load(core::sync::atomic::Ordering::Relaxed)
+                .is_null()
+        {
             verbose_open();
         }
         if !redirecting() {
@@ -1511,8 +1532,9 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
                 } else if !(*host::redirect_file()).is_null() {
                     retired::fputs(c" ".as_ptr().cast(), *host::redirect_file());
                 }
-                if !(*host::verbose_stream()).is_null() {
-                    retired::fputs(c" ".as_ptr().cast(), *host::verbose_stream());
+                let verbose_fd = host::verbose_stream().load(core::sync::atomic::Ordering::Relaxed);
+                if !verbose_fd.is_null() {
+                    retired::fputs(c" ".as_ptr().cast(), verbose_fd);
                 }
                 host::redirection_column().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             }
@@ -1545,8 +1567,9 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
             {
                 retired::fputc((*cursor as i8) as i32, *host::redirect_file());
             }
-            if !(*host::verbose_stream()).is_null() {
-                retired::fputc((*cursor as i8) as i32, *host::verbose_stream());
+            let verbose_fd = host::verbose_stream().load(core::sync::atomic::Ordering::Relaxed);
+            if !verbose_fd.is_null() {
+                retired::fputc((*cursor as i8) as i32, verbose_fd);
             }
             if *cursor == b'\r' || *cursor == b'\n' {
                 host::redirection_column().store(0, core::sync::atomic::Ordering::Relaxed);
@@ -3748,7 +3771,14 @@ unsafe fn multihl(
             } else {
                 multiline(chunk.text, chunk.highlight, true, false, &mut need_clear);
             }
-            debug_assert!(!*host::ui_ext().add(4) || kind.is_null() || *host::kind() == kind);
+            debug_assert!(
+                !*host::ui_ext().add(4)
+                    || kind.is_null()
+                    || host::kind()
+                        .load(core::sync::atomic::Ordering::Relaxed)
+                        .cast_const()
+                        == kind
+            );
         }
         if history && chunks.size != 0 {
             let owned = copy_highlighted_chunks(chunks);
@@ -4023,7 +4053,10 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
         } else {
             0
         });
-        if (*host::kind()).is_null() {
+        if host::kind()
+            .load(core::sync::atomic::Ordering::Relaxed)
+            .is_null()
+        {
             set_kind(c"wmsg".as_ptr().cast());
         }
         if message(
