@@ -90,7 +90,7 @@ pub unsafe extern "C" fn reovim_qf_find_buffer(s: *mut Stack) -> *mut c_void {
 }
 /// # Safety
 /// `w` is a live `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_current(w: *mut c_void) -> i32 {
+pub(crate) fn reovim_qf_current(w: *mut c_void) -> i32 {
     // SAFETY: `w` and the global quickfix stack are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn reovim_qf_valid_id(w: *mut c_void, id: u32) -> bool {
 }
 /// # Safety
 /// `b` is a live `buf_T*` and `w` is null or a live `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_adjust(
+pub(crate) fn reovim_qf_adjust(
     b: *mut c_void,
     w: *mut c_void,
     first: i32,
@@ -175,7 +175,7 @@ pub unsafe extern "C" fn reovim_qf_adjust(
 }
 /// # Safety
 /// Window and history stack are live and retain the original allocation/update services.
-pub unsafe extern "C" fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
+pub(crate) fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
     // SAFETY: `w` is a live `win_T*` on the editor main thread.
     unsafe {
         if let Some(live_w) = LiveWindow::from_raw(w) {

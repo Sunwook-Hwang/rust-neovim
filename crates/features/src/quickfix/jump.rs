@@ -482,12 +482,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_jump_new(
 }
 /// # Safety
 /// Live Quickfix and editor state satisfy the corresponding Native jump contract.
-pub unsafe extern "C-unwind" fn reovim_qf_jump(
-    s: *mut Stack,
-    direction: i32,
-    number: i32,
-    force: i32,
-) {
+pub(crate) fn reovim_qf_jump(s: *mut Stack, direction: i32, number: i32, force: i32) {
     // SAFETY: Caller supplies optional valid `Stack*` on the editor main thread.
     unsafe { reovim_qf_jump_new(s, direction, number, force, false) }
 }

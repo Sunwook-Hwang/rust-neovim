@@ -226,7 +226,7 @@ fn list_entry(e: &Entry, index: i32, selected: bool) {
 }
 /// # Safety
 /// Native Exarg, quickfix stack, and message state obey their live-editor contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
+pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let s = command::reovim_qf_command_stack(e, true);

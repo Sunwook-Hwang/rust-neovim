@@ -149,7 +149,7 @@ fn jumps(cmd: i32, group: usize) -> bool {
 }
 /// # Safety
 /// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_intake_file(e: *mut Exarg) {
+pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let mut s = *super::global();
@@ -257,7 +257,7 @@ unsafe fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferR
 }
 /// # Safety
 /// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_intake_buffer(e: *mut Exarg) {
+pub(crate) fn reovim_qf_intake_buffer(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         if !pre((*e).cmdidx, 1, true) {
@@ -359,7 +359,7 @@ unsafe fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
 }
 /// # Safety
 /// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_intake_expr(e: *mut Exarg) {
+pub(crate) fn reovim_qf_intake_expr(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         if !pre((*e).cmdidx, 2, true) {

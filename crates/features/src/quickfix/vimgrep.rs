@@ -590,7 +590,7 @@ unsafe fn files(
 
 /// # Safety
 /// Native Ex caller supplies a valid `Exarg` pointer on the editor main thread.
-pub unsafe extern "C-unwind" fn reovim_qf_vimgrep(e: *mut Exarg) {
+pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
     // SAFETY: Caller invokes `:vimgrep`/`:grep` on the editor main thread with a valid `Exarg`.
     unsafe {
         if !window::reovim_check_can_set_curbuf_forceit((*e).forceit) {
@@ -661,7 +661,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_vimgrep(e: *mut Exarg) {
     }
 }
 
-pub use reovim_qf_vimgrep as reovim_qf_vimgrep_native;
+pub(super) use reovim_qf_vimgrep as reovim_qf_vimgrep_native;
 
 #[cfg(test)]
 mod tests {

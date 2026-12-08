@@ -217,7 +217,7 @@ unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
 }
 /// # Safety
 /// Arguments satisfy the original Quickfix controller contract.
-pub unsafe extern "C" fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
+pub(crate) fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
     // SAFETY: `from` and `to` are live `win_T*` on the editor main thread.
     unsafe {
         let source = window_stack(from);

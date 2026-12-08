@@ -123,96 +123,79 @@ pub mod upcall_exports {
     use crate::quickfix::retired as qr;
 
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cbelow")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbelow(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::navigation::reovim_qf_nearby(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbelow(eap: *mut c_void) {
+        qf::navigation::reovim_qf_nearby(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cbottom")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbottom(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::command::reovim_qf_command_bottom(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbottom(eap: *mut c_void) {
+        qf::command::reovim_qf_command_bottom(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cbuffer")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbuffer(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::intake::reovim_qf_intake_buffer(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbuffer(eap: *mut c_void) {
+        qf::intake::reovim_qf_intake_buffer(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cc")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cc(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::navigation::reovim_qf_select(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cc(eap: *mut c_void) {
+        qf::navigation::reovim_qf_select(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cclose")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cclose(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::command::reovim_qf_command_close(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cclose(eap: *mut c_void) {
+        qf::command::reovim_qf_command_close(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cexpr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cexpr(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::intake::reovim_qf_intake_expr(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cexpr(eap: *mut c_void) {
+        qf::intake::reovim_qf_intake_expr(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cfile")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cfile(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::intake::reovim_qf_intake_file(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cfile(eap: *mut c_void) {
+        qf::intake::reovim_qf_intake_file(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cnext")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cnext(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::navigation::reovim_qf_next(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cnext(eap: *mut c_void) {
+        qf::navigation::reovim_qf_next(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_copen")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_copen(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::open::reovim_qf_open(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_copen(eap: *mut c_void) {
+        qf::open::reovim_qf_open(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cwindow")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cwindow(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::command::reovim_qf_command_window(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cwindow(eap: *mut c_void) {
+        qf::command::reovim_qf_command_window(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_helpgrep")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_helpgrep(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::help::reovim_qf_help(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_helpgrep(eap: *mut c_void) {
+        qf::help::reovim_qf_help(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_make")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_make(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::make::reovim_qf_make(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_make(eap: *mut c_void) {
+        qf::make::reovim_qf_make(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ex_vimgrep")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_vimgrep(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::vimgrep::reovim_qf_vimgrep(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_vimgrep(eap: *mut c_void) {
+        qf::vimgrep::reovim_qf_vimgrep(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_qf_age")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_qf_age(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::navigation::reovim_qf_age(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_qf_age(eap: *mut c_void) {
+        qf::navigation::reovim_qf_age(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_qf_history")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_qf_history(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::navigation::reovim_qf_history(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_qf_history(eap: *mut c_void) {
+        qf::navigation::reovim_qf_history(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_qf_list")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_qf_list(eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-        unsafe { qf::display::reovim_qf_display_list(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_qf_list(eap: *mut c_void) {
+        qf::display::reovim_qf_display_list(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_current_entry")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32 {
-        // SAFETY: Caller passes valid `win_T*` or null.
-        unsafe { qf::window_state::reovim_qf_current(wp) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32 {
+        qf::window_state::reovim_qf_current(wp)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_set_ref_in_quickfix")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool {
         qf::lifecycle::reovim_qf_mark(copy_id)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_init")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_init(
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_init(
         wp: *mut c_void,
         efile: *const u8,
         errorformat: *mut u8,
@@ -220,81 +203,59 @@ pub mod upcall_exports {
         qf_title: *const u8,
         enc: *mut u8,
     ) -> i32 {
-        // SAFETY: Caller obeys Neovim `qf_init` C ABI.
-        unsafe {
-            qf::command::reovim_qf_command_initialize(
-                wp,
-                efile,
-                errorformat,
-                newlist,
-                qf_title,
-                enc,
-            )
-        }
+        qf::command::reovim_qf_command_initialize(wp, efile, errorformat, newlist, qf_title, enc)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_resize_stack")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_resize_stack(n: i32) {
         qf::reovim_qf_resize_global(n)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ll_resize_stack")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(wp: *mut c_void, n: i32) {
-        // SAFETY: Caller passes valid `win_T*`.
-        unsafe { qf::window_state::reovim_qf_resize_location(wp, n) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(wp: *mut c_void, n: i32) {
+        qf::window_state::reovim_qf_resize_location(wp, n);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_jump")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_jump(
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_jump(
         qi: *mut c_void,
         dir: i32,
         errornr: i32,
         forceit: i32,
     ) {
-        // SAFETY: Caller passes valid `qf_info_T*` or null.
-        unsafe { qf::jump::reovim_qf_jump(qi.cast(), dir, errornr, forceit) }
+        qf::jump::reovim_qf_jump(qi.cast(), dir, errornr, forceit);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_stack_get_bufnr")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
         qf::reovim_qf_stack_buffer()
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_copy_loclist_stack")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_copy_loclist_stack(
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_copy_loclist_stack(
         from: *mut c_void,
         to: *mut c_void,
     ) {
-        // SAFETY: Caller passes valid `win_T*` pair.
-        unsafe { qf::control::reovim_qf_copy_stack(from, to) }
+        qf::control::reovim_qf_copy_stack(from, to);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_free_all")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_free_all(wp: *mut c_void) {
-        // SAFETY: Caller passes valid `win_T*` or null.
-        unsafe { qf::reovim_qf_free_all(wp) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_free_all(wp: *mut c_void) {
+        qf::reovim_qf_free_all(wp);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_view_result")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_view_result(split: bool) {
         qf::navigation::reovim_qf_view(split)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_cur_idx")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(eap: *mut c_void) -> usize {
-        // SAFETY: Caller passes valid `exarg_T*`.
-        unsafe { qf::command::reovim_qf_command_index(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(eap: *mut c_void) -> usize {
+        qf::command::reovim_qf_command_index(eap.cast())
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_cur_valid_idx")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_valid_idx(
-        eap: *mut c_void,
-    ) -> i32 {
-        // SAFETY: Caller passes valid `exarg_T*`.
-        unsafe { qf::command::reovim_qf_command_valid_index(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_valid_idx(eap: *mut c_void) -> i32 {
+        qf::command::reovim_qf_command_valid_index(eap.cast())
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_valid_size")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_valid_size(
-        eap: *mut c_void,
-    ) -> usize {
-        // SAFETY: Caller passes valid `exarg_T*`.
-        unsafe { qf::command::reovim_qf_command_valid_size(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_valid_size(eap: *mut c_void) -> usize {
+        qf::command::reovim_qf_command_valid_size(eap.cast())
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_size")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_size(eap: *mut c_void) -> usize {
-        // SAFETY: Caller passes valid `exarg_T*`.
-        unsafe { qf::command::reovim_qf_command_size(eap.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_size(eap: *mut c_void) -> usize {
+        qf::command::reovim_qf_command_size(eap.cast())
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_grep_internal")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_grep_internal(cmdidx: i32) -> i32 {
@@ -305,7 +266,7 @@ pub mod upcall_exports {
         qr::qf_init_stack()
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_mark_adjust")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
         buf: *mut c_void,
         wp: *mut c_void,
         line1: i32,
@@ -313,8 +274,7 @@ pub mod upcall_exports {
         amount: i32,
         amount_after: i32,
     ) -> bool {
-        // SAFETY: Caller obeys Neovim `qf_mark_adjust` C ABI.
-        unsafe { qf::window_state::reovim_qf_adjust(buf, wp, line1, line2, amount, amount_after) }
+        qf::window_state::reovim_qf_adjust(buf, wp, line1, line2, amount, amount_after)
     }
 
     // --- F5: completion ---

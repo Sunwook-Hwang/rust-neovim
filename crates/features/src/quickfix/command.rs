@@ -97,7 +97,7 @@ pub unsafe extern "C" fn reovim_qf_command_allocate(
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_size(e: *const Exarg) -> usize {
+pub(crate) fn reovim_qf_command_size(e: *const Exarg) -> usize {
     // SAFETY: Caller passes a valid `Exarg`; `reovim_qf_command_stack()` returns null or a live `Stack`.
     unsafe {
         let s = reovim_qf_command_stack(e, false);
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn reovim_qf_command_size(e: *const Exarg) -> usize {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_valid_size(e: *const Exarg) -> usize {
+pub(crate) fn reovim_qf_command_valid_size(e: *const Exarg) -> usize {
     // SAFETY: Caller passes a valid `Exarg`; quickfix list and `got_int` are live on the main thread.
     unsafe {
         let s = reovim_qf_command_stack(e, false);
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn reovim_qf_command_valid_size(e: *const Exarg) -> usize 
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_index(e: *const Exarg) -> usize {
+pub(crate) fn reovim_qf_command_index(e: *const Exarg) -> usize {
     // SAFETY: Caller passes a valid `Exarg`; `reovim_qf_command_stack()` returns null or a live `Stack`.
     unsafe {
         let s = reovim_qf_command_stack(e, false);
@@ -146,7 +146,7 @@ pub unsafe extern "C" fn reovim_qf_command_index(e: *const Exarg) -> usize {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
+pub(crate) fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
     // SAFETY: Caller passes a valid `Exarg`; quickfix list is live on the main thread.
     unsafe {
         let s = reovim_qf_command_stack(e, false);
@@ -264,7 +264,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) {
+pub(crate) fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `getloclist` builtin ABI.
     unsafe {
         let w = window::reovim_find_win_by_nr_or_id(args);
@@ -274,14 +274,14 @@ pub unsafe extern "C" fn reovim_qf_command_get_location(args: *mut Value, ret: *
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
+pub(crate) fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `getqflist` builtin ABI.
     unsafe { get(true, ptr::null_mut(), args, ret) }
 }
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) {
+pub(crate) fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setloclist` builtin ABI.
     unsafe {
         (*ret).data.number = -1;
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn reovim_qf_command_set_location(args: *mut Value, ret: *
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut Value) {
+pub(crate) fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setqflist` builtin ABI.
     unsafe { set(ptr::null_mut(), args, ret) }
 }
@@ -316,7 +316,7 @@ pub extern "C" fn reovim_qf_command_busy() {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
+pub(crate) fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
     // SAFETY: `p_qftf` and `qftf_cb` are initialized main-thread statics.
     unsafe {
         if crate::options::reovim_option_set_callback_func(
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn reovim_qf_command_option(_args: *mut c_void) -> *const 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_qf_command_initialize(
+pub(crate) fn reovim_qf_command_initialize(
     w: *mut c_void,
     file: *const u8,
     format: *mut u8,
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_bottom(e: *mut Exarg) {
+pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let s = reovim_qf_command_stack(e, true);
@@ -426,7 +426,7 @@ pub unsafe extern "C" fn reovim_qf_command_bottom(e: *mut Exarg) {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_close(e: *mut Exarg) {
+pub(crate) fn reovim_qf_command_close(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let s = reovim_qf_command_stack(e, false);
@@ -442,7 +442,7 @@ pub unsafe extern "C" fn reovim_qf_command_close(e: *mut Exarg) {
 
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_window(e: *mut Exarg) {
+pub(crate) fn reovim_qf_command_window(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let s = reovim_qf_command_stack(e, true);

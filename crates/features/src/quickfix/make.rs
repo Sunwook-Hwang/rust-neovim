@@ -122,7 +122,7 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
 }
 /// # Safety
 /// Native options, Ex arguments, buffers and allocator/services follow the original live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
+pub(crate) fn reovim_qf_make(e: *mut Exarg) {
     // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a valid `Exarg`.
     unsafe {
         let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(

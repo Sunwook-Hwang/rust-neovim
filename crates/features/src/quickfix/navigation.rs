@@ -174,7 +174,7 @@ fn history_message(s: &Stack, index: i32, lead: &CStr) {
 
 /// # Safety
 /// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_history(e: *mut Exarg) {
+pub(crate) fn reovim_qf_history(e: *mut Exarg) {
     // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, false);
@@ -204,7 +204,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_history(e: *mut Exarg) {
 
 /// # Safety
 /// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_age(e: *mut Exarg) {
+pub(crate) fn reovim_qf_age(e: *mut Exarg) {
     // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, true);
@@ -224,7 +224,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_age(e: *mut Exarg) {
 
 /// # Safety
 /// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_select(e: *mut Exarg) {
+pub(crate) fn reovim_qf_select(e: *mut Exarg) {
     // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, true);
@@ -261,7 +261,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_select(e: *mut Exarg) {
 
 /// # Safety
 /// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_next(e: *mut Exarg) {
+pub(crate) fn reovim_qf_next(e: *mut Exarg) {
     // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, true);
@@ -280,7 +280,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_next(e: *mut Exarg) {
 
 /// # Safety
 /// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_nearby(e: *mut Exarg) {
+pub(crate) fn reovim_qf_nearby(e: *mut Exarg) {
     // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         if (*e).addr_count > 0 && (*e).line2 <= 0 {

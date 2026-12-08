@@ -464,7 +464,8 @@ pub(super) fn reovim_qf_buffer_filetype() {
     }
 }
 
-pub(super) unsafe fn reovim_qf_buffer_autocmd(event: i32, b: *mut c_void) {
+pub(super) fn reovim_qf_buffer_autocmd(event: i32, b: *mut c_void) {
+    // SAFETY: `b` is a live quickfix `buf_T*` on the editor main thread.
     unsafe {
         crate::autocmd::apply_autocmds(
             if event != 0 {
@@ -481,7 +482,7 @@ pub(super) unsafe fn reovim_qf_buffer_autocmd(event: i32, b: *mut c_void) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_qf_buffer_splice(
+pub(super) fn reovim_qf_buffer_splice(
     b: *mut c_void,
     row: i32,
     col: i32,
@@ -492,6 +493,7 @@ pub(super) unsafe fn reovim_qf_buffer_splice(
     new_col: i32,
     new_bytes: isize,
 ) {
+    // SAFETY: `b` is a live quickfix `buf_T*` and extmark coordinates are in range.
     unsafe {
         extmark_splice(
             b,
@@ -508,7 +510,7 @@ pub(super) unsafe fn reovim_qf_buffer_splice(
     }
 }
 
-pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
+pub(super) fn reovim_qf_make_exists(name: *const u8) -> bool {
     let mut info = Stat::default();
     // SAFETY: Caller passes a valid NUL-terminated path and `info` is initialized `Stat` storage.
     unsafe { reovim_os_fileinfo_link(name, &raw mut info) }
@@ -517,53 +519,33 @@ pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
 // Exported C entry points and stateful startup shim of the retired `quickfix.c`.
 
 /// `const char *did_set_quickfixtextfunc(optset_T *args)`
-///
-/// # Safety
-/// `args` obeys the option callback contract.
 #[unsafe(export_name = "did_set_quickfixtextfunc")]
-pub unsafe extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u8 {
-    // SAFETY: Caller obeys the Neovim option-set callback contract.
-    unsafe { command::reovim_qf_command_option(args) }
+pub extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u8 {
+    command::reovim_qf_command_option(args)
 }
 
 /// `void f_getloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_getloclist")]
-pub unsafe extern "C" fn f_getloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    // SAFETY: Caller obeys the Vimscript builtin contract.
-    unsafe { command::reovim_qf_command_get_location(argvars, rettv) }
+pub extern "C" fn f_getloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    command::reovim_qf_command_get_location(argvars, rettv);
 }
 
 /// `void f_getqflist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_getqflist")]
-pub unsafe extern "C" fn f_getqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    // SAFETY: Caller obeys the Vimscript builtin contract.
-    unsafe { command::reovim_qf_command_get_quick(argvars, rettv) }
+pub extern "C" fn f_getqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    command::reovim_qf_command_get_quick(argvars, rettv);
 }
 
 /// `void f_setloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_setloclist")]
-pub unsafe extern "C" fn f_setloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    // SAFETY: Caller obeys the Vimscript builtin contract.
-    unsafe { command::reovim_qf_command_set_location(argvars, rettv) }
+pub extern "C" fn f_setloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    command::reovim_qf_command_set_location(argvars, rettv);
 }
 
 /// `void f_setqflist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
 #[unsafe(export_name = "f_setqflist")]
-pub unsafe extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    // SAFETY: Caller obeys the Vimscript builtin contract.
-    unsafe { command::reovim_qf_command_set_quick(argvars, rettv) }
+pub extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
+    command::reovim_qf_command_set_quick(argvars, rettv);
 }
 
 /// `void qf_init_stack(void)` — initializes the global quickfix stack during editor startup.

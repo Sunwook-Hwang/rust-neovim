@@ -567,7 +567,7 @@ pub extern "C" fn reovim_qf_decrement_busy() {
 
 /// # Safety
 /// `window` is either null (to free the global quickfix stack items) or a valid `win_T` pointer.
-pub unsafe extern "C" fn reovim_qf_free_all(window: *mut c_void) {
+pub(crate) fn reovim_qf_free_all(window: *mut c_void) {
     // SAFETY: `window` is null or a live `win_T` with `w_llist`/`w_llist_ref` at known offsets.
     unsafe {
         let stack = *global();

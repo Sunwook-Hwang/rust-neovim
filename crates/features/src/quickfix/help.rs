@@ -177,7 +177,7 @@ unsafe fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
 }
 /// # Safety
 /// Native hosts, borrowed inputs and Quickfix lifetimes follow their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_help(e: *mut Exarg) {
+pub(crate) fn reovim_qf_help(e: *mut Exarg) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let mut s = *super::global();
