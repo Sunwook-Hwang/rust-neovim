@@ -21,11 +21,11 @@ pub(crate) unsafe fn rpc_invalid(text: *const u8) {
     }
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
-pub(super) unsafe fn rpc_api_error(text: *const u8) {
-    // SAFETY: `e_api_error` is static and `text` is a valid NUL-terminated string.
+pub(super) fn rpc_api_error(text: &CStr) {
+    // SAFETY: `e_api_error` is static and `text` is a valid NUL-terminated C string.
     unsafe {
         let format = CStr::from_ptr((&raw const e_api_error).cast());
-        funcs_retired::semsg_multiline(c"emsg", format, &[FormatArg::Str(text)]);
+        funcs_retired::semsg_multiline(c"emsg", format, &[FormatArg::Str(text.as_ptr().cast())]);
     }
 }
 /// Reports the error of an `rpcrequest()` of `method` on `channel` (client `name`).
@@ -83,8 +83,8 @@ pub(super) unsafe fn server_peers(
     }
 }
 /// `ELOG("vim._core.serverlist failed: %s", text)`.
-pub(super) unsafe fn server_log_error(text: *const u8) {
-    // SAFETY: `text` is a valid NUL-terminated error string.
+pub(super) fn server_log_error(text: &CStr) {
+    // SAFETY: Logging subsystem is live on the editor main thread.
     unsafe {
         crate::logging::log_fmt(
             // LOGLVL_ERR
@@ -93,10 +93,7 @@ pub(super) unsafe fn server_log_error(text: *const u8) {
             c"reovim_server_log_error",
             9804,
             true,
-            format_args!(
-                "vim._core.serverlist failed: {}",
-                crate::logging::cstr_lossy(text)
-            ),
+            format_args!("vim._core.serverlist failed: {}", text.to_string_lossy()),
         );
     }
 }
@@ -124,7 +121,14 @@ pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: Data) {
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: Data) {
-    unsafe { super::reovim_rpc_windowsversion(ret, (&raw const windowsVersion).cast()) }
+    // SAFETY: Builtin caller supplies writable `ret` Value and `windowsVersion` is a static C string.
+    let (ret, version) = unsafe {
+        (
+            &mut *ret,
+            CStr::from_ptr((&raw const windowsVersion).cast()),
+        )
+    };
+    super::reovim_rpc_windowsversion(ret, version);
 }
 
 funcs_retired::builtin_wrappers!(@nohost;

@@ -12,24 +12,20 @@ pub(crate) use crate::options::ids::K_OPT_CPOPTIONS;
 pub(crate) const K_OPT_VAL_TYPE_STRING: i32 = 2;
 
 /// `set_option_value_give_err(kOptCpoptions, CSTR_AS_OPTVAL(value), 0)`.
-pub(super) unsafe fn reovim_search_restore_option(value: *const u8) {
-    // SAFETY: `value` is null or a valid NUL-terminated `'cpoptions'` string on the main thread.
+pub(super) fn reovim_search_restore_option(value: Option<&CStr>) {
+    let (data, size) = match value {
+        Some(s) => (s.as_ptr().cast_mut().cast(), s.count_bytes()),
+        None => (ptr::null_mut(), 0),
+    };
+    let opt = OptionValue {
+        kind: K_OPT_VAL_TYPE_STRING,
+        data: OptionData {
+            string: OptionString { data, size },
+        },
+    };
+    // SAFETY: `K_OPT_CPOPTIONS` is a valid string option id and `opt` holds a valid C string or null.
     unsafe {
-        let size = if value.is_null() {
-            0
-        } else {
-            CStr::from_ptr(value.cast()).count_bytes()
-        };
-        let value = OptionValue {
-            kind: K_OPT_VAL_TYPE_STRING,
-            data: OptionData {
-                string: OptionString {
-                    data: value.cast_mut(),
-                    size,
-                },
-            },
-        };
-        set_option_value_give_err(K_OPT_CPOPTIONS, value, 0);
+        set_option_value_give_err(K_OPT_CPOPTIONS, opt, 0);
     }
 }
 

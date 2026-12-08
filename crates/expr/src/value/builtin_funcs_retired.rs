@@ -39,7 +39,7 @@ pub(super) fn builtin_interrupt_process(pid: i32) -> i32 {
 }
 /// `OpenProcess(PROCESS_ALL_ACCESS, 0, pid)`.
 #[cfg(windows)]
-pub(super) unsafe fn reovim_builtin_open_process(pid: i32) -> *mut c_void {
+pub(super) fn reovim_builtin_open_process(pid: i32) -> *mut c_void {
     // SAFETY: Win32 `OpenProcess` takes a process id scalar.
     unsafe { OpenProcess(0x001F_FFFF, 0, pid as u32) }
 }
@@ -56,17 +56,16 @@ pub(super) unsafe fn reovim_builtin_close_process(process: *mut c_void) -> i32 {
     unsafe { CloseHandle(process) }
 }
 /// `recover_names(NULL, false, list, 0, NULL)`.
-pub(super) unsafe fn reovim_builtin_swap_names(list: *mut List) {
-    // SAFETY: `list` is a live `list_T*` on the editor main thread.
+pub(super) fn reovim_builtin_swap_names(list: &mut List) {
+    // SAFETY: `list` is a live `list_T` on the editor main thread.
     unsafe {
         recover_names(ptr::null_mut(), false, list, 0, ptr::null_mut());
     }
 }
 /// `tv_get_buf(arg, diff)`.
-pub(super) unsafe fn reovim_builtin_find_buffer(arg: *mut Value, diff: bool) -> *mut c_void {
+pub(super) fn reovim_builtin_find_buffer(arg: &mut Value, diff: bool) -> *mut c_void {
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
-    // SAFETY: `arg` is a valid `Value*` on the editor main thread.
-    unsafe { buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff)) }
+    buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff))
 }
 #[inline(always)]
 pub(crate) fn invalid_argument() -> *const u8 {

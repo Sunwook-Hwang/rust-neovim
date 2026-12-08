@@ -492,7 +492,10 @@ pub(crate) unsafe fn reovim_search_pair(
                 *CPOPTIONS = saved_option;
             } else {
                 if **CPOPTIONS == 0 {
-                    search_builtins_funcs_retired::reovim_search_restore_option(saved_option);
+                    search_builtins_funcs_retired::reovim_search_restore_option(
+                        (!saved_option.is_null())
+                            .then(|| core::ffi::CStr::from_ptr(saved_option.cast())),
+                    );
                 }
                 funcs_retired::native::free_string_option(saved_option);
             }
@@ -604,7 +607,10 @@ pub(crate) unsafe fn reovim_search_pair(
             *CPOPTIONS = saved_option;
         } else {
             if **CPOPTIONS == 0 {
-                search_builtins_funcs_retired::reovim_search_restore_option(saved_option);
+                search_builtins_funcs_retired::reovim_search_restore_option(
+                    (!saved_option.is_null())
+                        .then(|| core::ffi::CStr::from_ptr(saved_option.cast())),
+                );
             }
             funcs_retired::native::free_string_option(saved_option);
         }

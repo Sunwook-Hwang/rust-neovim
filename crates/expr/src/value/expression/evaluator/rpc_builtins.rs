@@ -68,7 +68,9 @@ pub(crate) unsafe fn reovim_rpc_api(args: *mut Value, result: *mut Value, handle
         };
         let mut object = (handler.call)(INTERNAL_ID, array, &mut arena, &mut error);
         if error.kind != -1 {
-            rpc_builtins_funcs_retired::rpc_api_error(error.message);
+            rpc_builtins_funcs_retired::rpc_api_error(core::ffi::CStr::from_ptr(
+                error.message.cast(),
+            ));
         } else {
             funcs_retired::native::reovim_api_object_to_vim_take_luaref_native(
                 &mut object,
@@ -289,7 +291,9 @@ pub(crate) unsafe fn reovim_rpc_serverlist(args: *mut Value, result: *mut Value)
             let object =
                 rpc_builtins_funcs_retired::server_peers(arguments, &mut arena, &mut error);
             if error.kind != -1 {
-                rpc_builtins_funcs_retired::server_log_error(error.message);
+                rpc_builtins_funcs_retired::server_log_error(core::ffi::CStr::from_ptr(
+                    error.message.cast(),
+                ));
             } else {
                 let array = object.data.array;
                 for i in 0..array.size {
@@ -306,12 +310,11 @@ pub(crate) unsafe fn reovim_rpc_serverlist(args: *mut Value, result: *mut Value)
         finish(&mut arena);
     }
 }
-pub(crate) unsafe fn reovim_rpc_windowsversion(result: *mut Value, version: *const u8) {
-    // SAFETY: `version` is a static NUL-terminated platform string and `result` is writable.
-    unsafe {
-        (*result).kind = STRING;
-        (*result).data.string = duplicate(version, garray::string_len(version));
-    }
+pub(crate) fn reovim_rpc_windowsversion(result: &mut Value, version: &core::ffi::CStr) {
+    let bytes = version.to_bytes();
+    result.kind = STRING;
+    // SAFETY: `bytes` is a valid slice on the editor main thread; `duplicate` copies `bytes.len()` bytes with NUL.
+    result.data.string = unsafe { duplicate(bytes.as_ptr(), bytes.len()) };
 }
 
 #[path = "rpc_builtins_funcs_retired.rs"]

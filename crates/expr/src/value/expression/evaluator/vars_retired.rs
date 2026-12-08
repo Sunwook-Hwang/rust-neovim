@@ -475,7 +475,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_value_buffer(
     tv: *const Value,
     curtab_only: bool,
 ) -> *mut c_void {
-    unsafe { tv_get_buf(tv.cast_mut(), i32::from(curtab_only)) }
+    unsafe { tv_get_buf(&mut *tv.cast_mut(), i32::from(curtab_only)) }
 }
 
 pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;

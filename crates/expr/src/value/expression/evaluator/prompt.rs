@@ -135,7 +135,7 @@ pub(crate) unsafe fn reovim_f_prompt_getprompt(args: *mut Value, ret: *mut Value
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        let b = buffer_builtins::reovim_tv_get_buf_from_arg(args);
+        let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut *args);
         if b.is_null() || !hosts::bt_prompt(b) {
             return;
         }
@@ -152,7 +152,7 @@ pub(crate) unsafe fn reovim_f_prompt_getinput(args: *mut Value, ret: *mut Value)
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        let b = buffer_builtins::reovim_tv_get_buf_from_arg(args);
+        let b = buffer_builtins::reovim_tv_get_buf_from_arg(&mut *args);
         if b.is_null() || !hosts::bt_prompt(b) {
             return;
         }

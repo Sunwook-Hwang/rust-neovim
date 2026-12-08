@@ -19,16 +19,16 @@ pub(crate) fn classify_buffer_name(name: &[u8]) -> BufferNameKind {
     }
 }
 
-pub(crate) unsafe fn reovim_tv_get_buf(tv: *mut Value, current_tab: i32) -> *mut c_void {
-    // SAFETY: Caller supplies a valid `Value` pointer on the main thread.
+pub(crate) fn reovim_tv_get_buf(tv: &mut Value, current_tab: i32) -> *mut c_void {
+    // SAFETY: `tv` is a valid `Value` reference on the editor main thread.
     unsafe {
-        if (*tv).kind == NUMBER {
-            return funcs_retired::native::buflist_findnr((*tv).data.number as i32);
+        if tv.kind == NUMBER {
+            return funcs_retired::native::buflist_findnr(tv.data.number as i32);
         }
-        if (*tv).kind != STRING {
+        if tv.kind != STRING {
             return ptr::null_mut();
         }
-        let name = (*tv).data.string;
+        let name = tv.data.string;
         if name.is_null() {
             return *buffer_builtins_funcs_retired::current();
         }
@@ -59,24 +59,22 @@ pub(crate) unsafe fn reovim_tv_get_buf(tv: *mut Value, current_tab: i32) -> *mut
     }
 }
 
-pub(crate) unsafe fn reovim_tv_get_buf_from_arg(tv: *mut Value) -> *mut c_void {
-    // SAFETY: Caller supplies a valid `Value` pointer on the main thread.
-    unsafe {
-        if !crate::value::expression::reovim_tv_check_str_or_nr(tv) {
-            return ptr::null_mut();
-        }
-        reovim_base::editor_globals::add_emsg_off(1);
-        let buffer = reovim_tv_get_buf(tv, 0);
-        reovim_base::editor_globals::add_emsg_off(-1);
-        buffer
+pub(crate) fn reovim_tv_get_buf_from_arg(tv: &mut Value) -> *mut c_void {
+    // SAFETY: `tv` is a valid `Value` reference on the editor main thread.
+    if unsafe { !crate::value::expression::reovim_tv_check_str_or_nr(tv) } {
+        return ptr::null_mut();
     }
+    reovim_base::editor_globals::add_emsg_off(1);
+    let buffer = reovim_tv_get_buf(tv, 0);
+    reovim_base::editor_globals::add_emsg_off(-1);
+    buffer
 }
 
 pub(crate) unsafe fn reovim_get_buf_arg(tv: *mut Value) -> *mut c_void {
     // SAFETY: Caller supplies a valid `Value` pointer on the main thread.
     unsafe {
         reovim_base::editor_globals::add_emsg_off(1);
-        let buffer = reovim_tv_get_buf(tv, 0);
+        let buffer = reovim_tv_get_buf(&mut *tv, 0);
         reovim_base::editor_globals::add_emsg_off(-1);
         if buffer.is_null() {
             let mut numbuf = [0u8; 65];

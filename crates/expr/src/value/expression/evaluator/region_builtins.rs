@@ -84,13 +84,21 @@ pub(crate) unsafe fn reovim_region_positions(
             if *tail != 0 {
                 width = super::super::text::reovim_getdigits_int(&mut tail, false, 0);
                 if width <= 0 || *tail != 0 {
-                    region_builtins_funcs_retired::reovim_region_diagnostic(3, 0, selection_type);
+                    region_builtins_funcs_retired::reovim_region_diagnostic(
+                        3,
+                        0,
+                        Some(core::ffi::CStr::from_ptr(selection_type.cast())),
+                    );
                     return 0;
                 }
             }
             *kind = 2;
         } else {
-            region_builtins_funcs_retired::reovim_region_diagnostic(3, 0, selection_type);
+            region_builtins_funcs_retired::reovim_region_diagnostic(
+                3,
+                0,
+                Some(core::ffi::CStr::from_ptr(selection_type.cast())),
+            );
             return 0;
         }
         let buffer = if number1 != 0 {
@@ -99,16 +107,12 @@ pub(crate) unsafe fn reovim_region_positions(
             *BUFFER
         };
         if buffer.is_null() || (*buffer.add(OFFSETS[0]).cast::<*mut c_void>()).is_null() {
-            region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, ptr::null());
+            region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, None);
             return 0;
         }
         for position in [first, last] {
             if (*position).line < 1 || (*position).line > *buffer.add(OFFSETS[1]).cast::<i32>() {
-                region_builtins_funcs_retired::reovim_region_diagnostic(
-                    1,
-                    (*position).line,
-                    ptr::null(),
-                );
+                region_builtins_funcs_retired::reovim_region_diagnostic(1, (*position).line, None);
                 return 0;
             }
             if (*position).col == i32::MAX {
@@ -120,11 +124,7 @@ pub(crate) unsafe fn reovim_region_positions(
                     > funcs_retired::native::ml_get_buf_len(buffer.cast(), (*position).line)
                         .wrapping_add(1)
             {
-                region_builtins_funcs_retired::reovim_region_diagnostic(
-                    2,
-                    (*position).col,
-                    ptr::null(),
-                );
+                region_builtins_funcs_retired::reovim_region_diagnostic(2, (*position).col, None);
                 return 0;
             }
         }

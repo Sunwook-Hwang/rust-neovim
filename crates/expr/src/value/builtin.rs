@@ -269,7 +269,7 @@ builtin!(reovim_builtin_pum_getpos, (_args, ret), {
 });
 builtin!(reovim_builtin_swapfilelist, (_args, ret), {
     let list = reovim_tv_list_alloc_ret(ret, -1);
-    bfr::reovim_builtin_swap_names(list);
+    bfr::reovim_builtin_swap_names(&mut *list);
 });
 builtin!(reovim_builtin_swapinfo, (args, ret), {
     reovim_tv_dict_alloc_ret(ret);
@@ -331,7 +331,7 @@ builtin!(reovim_builtin_getmarklist, (args, ret), {
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_global_marks(list.cast());
         return;
     }
-    let buffer = bfr::reovim_builtin_find_buffer(args, false);
+    let buffer = bfr::reovim_builtin_find_buffer(&mut *args, false);
     if buffer.is_null() {
         return;
     }
@@ -368,7 +368,7 @@ builtin!(reovim_builtin_getchangelist, (args, ret), {
     } else {
         let _ = reovim_tv_get_number_chk(args, ptr::null_mut());
         reovim_base::editor_globals::add_emsg_off(1);
-        let buffer = bfr::reovim_builtin_find_buffer(args, false);
+        let buffer = bfr::reovim_builtin_find_buffer(&mut *args, false);
         reovim_base::editor_globals::add_emsg_off(-1);
         buffer
     };
@@ -415,7 +415,7 @@ builtin!(reovim_builtin_getchangelist, (args, ret), {
 });
 builtin!(reovim_builtin_swapname, (args, ret), {
     (*ret).kind = STRING;
-    let buffer = bfr::reovim_builtin_find_buffer(args, false);
+    let buffer = bfr::reovim_builtin_find_buffer(&mut *args, false);
     let file = if buffer.is_null() {
         ptr::null_mut()
     } else {

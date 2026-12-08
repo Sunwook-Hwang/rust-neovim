@@ -6,16 +6,16 @@ use core::ffi::CStr;
 const TRUECOLOR: *const i32 = funcs_retired::native::p_tgc.get().cast_const().cast();
 const MICROSOFT: bool = cfg!(windows);
 
-unsafe fn replace(dict: *mut Dict, key: &CStr, text: *const u8) {
+fn replace(dict: &mut Dict, key: &CStr, text: &CStr) {
     let key_ptr: *const u8 = key.as_ptr().cast();
     let len = key.to_bytes().len();
-    // SAFETY: `dict` is a live `Dict*` and `text` is a valid NUL-terminated string.
+    // SAFETY: `dict` is a live `Dict` and `text` is a valid NUL-terminated C string.
     unsafe {
         let item = crate::value::reovim_tv_dict_find(dict, key_ptr, len as isize);
         if !item.is_null() {
             crate::value::reovim_tv_dict_item_remove(dict, item);
         }
-        crate::value::reovim_tv_dict_add_str_len(dict, key_ptr, len, text, -1);
+        crate::value::reovim_tv_dict_add_str_len(dict, key_ptr, len, text.as_ptr().cast(), -1);
     }
 }
 
@@ -58,13 +58,13 @@ pub unsafe fn reovim_job_environment(
                 }
             }
         }
-        if pty {
-            replace(env, c"TERM", term);
+        if pty && !term.is_null() {
+            replace(&mut *env, c"TERM", CStr::from_ptr(term.cast()));
         }
         if address {
             let name = job_server();
             if *name != 0 {
-                replace(env, c"NVIM", name);
+                replace(&mut *env, c"NVIM", CStr::from_ptr(name.cast()));
             }
         }
         if !custom.is_null() {
