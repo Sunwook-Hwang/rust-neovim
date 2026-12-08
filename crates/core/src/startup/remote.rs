@@ -11,8 +11,7 @@ use crate::{
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
-
-use crate::ffi::libc_ext::fprintf;
+use std::io::{self, Write};
 
 const OBJ_BOOLEAN: i32 = 1;
 const OBJ_INTEGER: i32 = 2;
@@ -118,8 +117,8 @@ pub(super) unsafe fn remote_request(
 ) {
     // SAFETY: `argv[index..argc]` are valid NUL-terminated OS arguments and `address` is NULL or a C string.
     unsafe {
-        let stdout = host::c_stdout();
-        let stderr = host::c_stderr();
+        let mut stdout = io::stdout();
+        let mut stderr = io::stderr();
         let raw_args = slice::from_raw_parts(argv.add(index as usize), (argc - index) as usize);
         let ui = CStr::from_ptr(raw_args[0]) == c"--remote-ui";
         if ui_only && !ui {
@@ -132,16 +131,21 @@ pub(super) unsafe fn remote_request(
         };
         if ui {
             if id == 0 {
-                fprintf(
-                    stderr,
-                    c"Remote ui failed to start: %s\n".as_ptr().cast(),
-                    error,
-                );
+                let err_bytes = if error.is_null() {
+                    b"".as_slice()
+                } else {
+                    CStr::from_ptr(error).to_bytes()
+                };
+                let _ = stderr.write_all(b"Remote ui failed to start: ");
+                let _ = stderr.write_all(err_bytes);
+                let _ = stderr.write_all(b"\n");
                 host::os_exit(1);
             }
             let parent = os_getenv_noalloc(c"NVIM".as_ptr().cast());
             if !parent.is_null() && addr_cstr == Some(CStr::from_ptr(parent.cast())) {
-                fprintf(stderr,c"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n".as_ptr().cast());
+                let _ = stderr.write_all(
+                    b"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n",
+                );
                 host::os_exit(1);
             }
             *globals_retired::ui_client_channel_id.get().cast::<u64>() = id;
@@ -158,16 +162,14 @@ pub(super) unsafe fn remote_request(
         let err_cstr = (!error.is_null()).then(|| CStr::from_ptr(error));
         let result = remote_lua(id, addr_cstr, err_cstr, &args, &mut err);
         if err.kind != ERR_NONE {
-            fprintf(stderr, c"%s\n".as_ptr().cast(), err.message);
+            if !err.message.is_null() {
+                let _ = stderr.write_all(CStr::from_ptr(err.message.cast()).to_bytes());
+            }
+            let _ = stderr.write_all(b"\n");
             host::os_exit(2);
         }
         if result.kind != OBJ_DICT {
-            fprintf(
-                stderr,
-                c"vim._cs_remote returned unexpected value\n"
-                    .as_ptr()
-                    .cast(),
-            );
+            let _ = stderr.write_all(b"vim._cs_remote returned unexpected value\n");
             host::os_exit(2);
         }
         let dict = result.data.dict;
@@ -187,33 +189,34 @@ pub(super) unsafe fn remote_request(
                 continue;
             };
             if pair.value.kind != field.expected_obj_kind() {
-                fprintf(
-                    stderr,
-                    c"vim._cs_remote returned an unexpected type for '%s'\n"
-                        .as_ptr()
-                        .cast(),
-                    key.as_ptr(),
-                );
+                let _ = stderr.write_all(b"vim._cs_remote returned an unexpected type for '");
+                let _ = stderr.write_all(key.to_bytes());
+                let _ = stderr.write_all(b"'\n");
                 host::os_exit(2);
             }
             match field {
                 RemoteReplyKey::ErrMsg => {
-                    fprintf(stderr, c"%s\n".as_ptr().cast(), pair.value.data.string.data);
+                    let s = pair.value.data.string;
+                    if !s.data.is_null() {
+                        let _ = stderr.write_all(CStr::from_ptr(s.data.cast()).to_bytes());
+                    }
+                    let _ = stderr.write_all(b"\n");
                     host::os_exit(2);
                 }
                 RemoteReplyKey::Result => {
-                    fprintf(stdout, c"%s".as_ptr().cast(), pair.value.data.string.data);
+                    let s = pair.value.data.string;
+                    if !s.data.is_null() {
+                        let _ = stdout.write_all(CStr::from_ptr(s.data.cast()).to_bytes());
+                        let _ = stdout.flush();
+                    }
                 }
                 RemoteReplyKey::Tabbed => tabbed = Some(pair.value.data.boolean),
                 RemoteReplyKey::ShouldExit => should_exit = Some(pair.value.data.boolean),
             }
         }
         let (Some(should_exit), Some(tabbed)) = (should_exit, tabbed) else {
-            fprintf(
-                stderr,
-                c"vim._cs_remote didn't return a value for should_exit or tabbed, bailing\n"
-                    .as_ptr()
-                    .cast(),
+            let _ = stderr.write_all(
+                b"vim._cs_remote didn't return a value for should_exit or tabbed, bailing\n",
             );
             host::os_exit(2);
         };

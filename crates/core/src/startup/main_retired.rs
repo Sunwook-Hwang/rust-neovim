@@ -126,12 +126,6 @@ pub(super) fn c_stdout() -> *mut c_void {
     unsafe { stdout }
 }
 
-#[inline]
-pub(super) fn c_stderr() -> *mut c_void {
-    // SAFETY: Reading C `stderr` global pointer is valid on the main thread.
-    unsafe { stderr }
-}
-
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_isatty as os_isatty;
 pub(super) fn diffopt_horizontal() -> bool {
     // SAFETY: Reading `diffopt_horizontal` flag has no preconditions.
@@ -174,7 +168,7 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffch
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcdrain;
-use crate::ffi::libc_ext::{setbuf, stderr, stdout};
+use crate::ffi::libc_ext::{setbuf, stdout};
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
 use crate::options::option_retired::{
     c_set_option_direct as set_option_direct,
