@@ -867,20 +867,28 @@ stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
     let text_slice = lua.bytes_at(1);
     let mut length = text_slice.len();
     let text = text_slice.as_ptr();
-    let from = crate::value::mbyte::reovim_enc_canonize(
+    let mut from = crate::lua::OwnedCAlloc::from_xmalloc(crate::value::mbyte::reovim_enc_canonize(
         crate::text_unicode::reovim_text_encoding_skip(lua.bytes_at(2).as_ptr().cast_mut()),
-    );
-    let to = crate::value::mbyte::reovim_enc_canonize(
+    ));
+    let mut to = crate::lua::OwnedCAlloc::from_xmalloc(crate::value::mbyte::reovim_enc_canonize(
         crate::text_unicode::reovim_text_encoding_skip(lua.bytes_at(3).as_ptr().cast_mut()),
-    );
+    ));
     let mut conversion = core::mem::MaybeUninit::<crate::value::mbyte::Conversion>::uninit();
     *conversion.as_mut_ptr().cast::<i32>() = 0;
-    crate::value::mbyte::reovim_convert_setup_ext(conversion.as_mut_ptr(), from, false, to, false);
-    let output = crate::value::mbyte::reovim_string_convert_ext(
-        conversion.as_ptr(),
-        text.cast_mut(),
-        &mut length,
-        ptr::null_mut(),
+    crate::value::mbyte::reovim_convert_setup_ext(
+        conversion.as_mut_ptr(),
+        from.as_mut_ptr(),
+        false,
+        to.as_mut_ptr(),
+        false,
+    );
+    let output = crate::lua::OwnedCAlloc::from_xmalloc(
+        crate::value::mbyte::reovim_string_convert_ext(
+            conversion.as_ptr(),
+            text.cast_mut(),
+            &mut length,
+            ptr::null_mut(),
+        ),
     );
     crate::value::mbyte::reovim_convert_setup_ext(
         conversion.as_mut_ptr(),
@@ -889,13 +897,12 @@ stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
         ptr::null_mut(),
         true,
     );
-    reovim_base::allocation::ops::free(from.cast());
-    reovim_base::allocation::ops::free(to.cast());
+    drop(from);
+    drop(to);
     if output.is_null() {
         lua.push_nil();
     } else {
-        lua.push_bytes(core::slice::from_raw_parts(output, length));
-        reovim_base::allocation::ops::free(output.cast());
+        lua.push_bytes(core::slice::from_raw_parts(output.as_ptr(), length));
     }
     1
 });

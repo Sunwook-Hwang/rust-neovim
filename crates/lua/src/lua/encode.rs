@@ -169,13 +169,13 @@ unsafe fn special_dict(
                 if !parser::reovim_encode_vim_list_to_buf(tv.data.list, &mut length, &mut buffer) {
                     return None;
                 }
+                let buffer = crate::lua::OwnedCAlloc::from_xmalloc(buffer);
                 let slice = if length == 0 || buffer.is_null() {
                     &[]
                 } else {
-                    core::slice::from_raw_parts(buffer, length)
+                    core::slice::from_raw_parts(buffer.as_ptr(), length)
                 };
                 lua.push_bytes(slice);
-                reovim_base::allocation::ops::free(buffer.cast());
             }
             5 if tv.kind == 4 => {
                 let list_ptr = tv.data.list;
@@ -240,8 +240,8 @@ unsafe fn special_dict(
                 ) {
                     return None;
                 }
+                let _buffer = crate::lua::OwnedCAlloc::from_xmalloc(buffer);
                 push_nil(lua, special);
-                reovim_base::allocation::ops::free(buffer.cast());
             }
             _ => return None,
         }

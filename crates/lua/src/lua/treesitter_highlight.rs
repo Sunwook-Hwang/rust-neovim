@@ -6,7 +6,6 @@
 //! url, `#offset!`, or monkey-patched APIs.
 
 use super::{TsMeta, check_udata, reovim_ts_query_check};
-use crate::allocation::xfree;
 use crate::ffi::treesitter::{
     Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant, ts_node_end_byte,
     ts_node_end_point, ts_node_is_null, ts_node_named_child, ts_node_named_child_count,
@@ -1395,16 +1394,20 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
 
             // Refresh included ranges once per exec and immediately free the C array.
             let mut range_len = 0u32;
-            let raw_ranges = ts_tree_included_ranges(tstree, &mut range_len);
+            let raw_ranges = crate::lua::OwnedCAlloc::from_xmalloc(ts_tree_included_ranges(
+                tstree,
+                &mut range_len,
+            ));
             state.tree_ranges.clear();
             if !raw_ranges.is_null() && range_len > 0 {
                 state
                     .tree_ranges
-                    .extend_from_slice(core::slice::from_raw_parts(raw_ranges, range_len as usize));
+                    .extend_from_slice(core::slice::from_raw_parts(
+                        raw_ranges.as_ptr(),
+                        range_len as usize,
+                    ));
             }
-            if !raw_ranges.is_null() {
-                xfree(raw_ranges.cast());
-            }
+            drop(raw_ranges);
         }
 
         let can_record_cache = row_range_cacheable

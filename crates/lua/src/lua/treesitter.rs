@@ -1,6 +1,5 @@
 //! Tree-sitter node userdata borrows its tree through the original Lua fenv.
 use super::*;
-use crate::allocation::xfree;
 pub(crate) use crate::ffi::treesitter::{
     Capture, Edit, Input, ParseOptions, ParseState, PredicateStep,
 };
@@ -737,14 +736,13 @@ binding!(reovim_ts_tree_get_ranges, (s), {
     let t = tree(lua);
     let bytes = lua.get_top() >= 2 && lua.to_bool(2);
     let mut length = 0;
-    let ranges = ts_tree_included_ranges(t, &mut length);
+    let ranges = crate::lua::OwnedCAlloc::from_xmalloc(ts_tree_included_ranges(t, &mut length));
     let slice = if ranges.is_null() || length == 0 {
         &[]
     } else {
-        core::slice::from_raw_parts(ranges, length as usize)
+        core::slice::from_raw_parts(ranges.as_ptr(), length as usize)
     };
     push_ranges(lua, slice, bytes);
-    xfree(ranges.cast());
     1
 });
 binding!(reovim_ts_parser_tostring, (s), {

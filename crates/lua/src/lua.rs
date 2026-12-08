@@ -64,6 +64,10 @@ impl<T> OwnedCAlloc<T> {
         self.ptr.cast_const()
     }
 
+    pub(crate) const fn as_mut_ptr(&mut self) -> *mut T {
+        self.ptr
+    }
+
     pub(crate) const fn is_null(&self) -> bool {
         self.ptr.is_null()
     }

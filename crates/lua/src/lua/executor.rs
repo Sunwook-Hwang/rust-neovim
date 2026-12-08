@@ -1305,16 +1305,17 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
 });
 runtime!(reovim_lua_exec_ga,(h,array:*mut crate::garray::GArray,name:*const u8)->(),{
     entry_trace::record_cstr("nlua_exec_ga", name);
-    let code = crate::garray::reovim_ga_concat_strings(array, c"\n".as_ptr().cast());
+    let code = crate::lua::OwnedCAlloc::from_xmalloc(
+        crate::garray::reovim_ga_concat_strings(array, c"\n".as_ptr().cast()),
+    );
     reovim_lua_typval_exec(
-        code,
-        crate::garray::string_len(code),
+        code.as_ptr(),
+        crate::garray::string_len(code.as_ptr()),
         name,
         ptr::null_mut(),
         0,
         false,
         ptr::null_mut());
-    reovim_base::allocation::ops::free(code.cast());
 });
 runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),{
     entry_trace::record_cstr("ex_lua", (*command).arg);
@@ -1327,24 +1328,23 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::
         return;
     }
     let mut length = 0;
-    let code = retired::script_get(command.cast(), &mut length);
+    let code = crate::lua::OwnedCAlloc::from_xmalloc(retired::script_get(command.cast(), &mut length));
     if (*command).skip != 0 || code.is_null() {
-        reovim_base::allocation::ops::free(code.cast());
         return;
     }
     let wrapped = if (*command).index == crate::lua::converter::executor::retired::CMD_equal
-        || *code == b'='
+        || *code.as_ptr() == b'='
     {
         let off =
             usize::from((*command).index != crate::lua::converter::executor::retired::CMD_equal);
-        let code_slice = core::slice::from_raw_parts(code.add(off), length.saturating_sub(off));
+        let code_slice = core::slice::from_raw_parts(code.as_ptr().add(off), length.saturating_sub(off));
         Some(build_command(code_slice, b"vim._print(true, ", b")"))
     } else {
         None
     };
     let (exec_ptr, exec_len) = match wrapped.as_deref() {
         Some(buf) => (buf.as_ptr(), buf.len()),
-        None => (code as *const u8, length),
+        None => (code.as_ptr(), length),
     };
     reovim_lua_typval_exec(
         exec_ptr,
@@ -1355,7 +1355,6 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::
         false,
         ptr::null_mut(),
     );
-    reovim_base::allocation::ops::free(code.cast());
 });
 runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),{
     reovim_lua_exec_file((*command).arg);
