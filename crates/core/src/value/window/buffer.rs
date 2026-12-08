@@ -795,19 +795,7 @@ export!(cstr_opt reovim_buflist_findname_exp, buflist_findname_exp, () -> *mut c
 fn buflist_slash_adjust() {
     let mut cur = super::host::firstbuf_live();
     while let Some(buf) = cur {
-        for name in [
-            buf.read(reovim_base::typed_refs::buf::FULL_NAME),
-            buf.read(reovim_base::typed_refs::buf::SFNAME),
-        ] {
-            if !name.is_null() {
-                // SAFETY: `name` is a live NUL-terminated buffer filename owned by `buf`.
-                let slice = unsafe {
-                    let len = CStr::from_ptr(name.cast()).to_bytes_with_nul().len();
-                    core::slice::from_raw_parts_mut(name, len)
-                };
-                super::host::slash_adjust(slice);
-            }
-        }
+        super::host::slash_adjust_buf(buf);
         cur = buf.next();
     }
 }

@@ -204,17 +204,22 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn slash_adjust(name: &mut [u8]) {
+    pub(crate) fn slash_adjust_buf(buf: reovim_base::typed_refs::LiveBuffer<'_>) {
         #[cfg(windows)]
-        if name.last() == Some(&0) {
-            // SAFETY: `name` is a writable NUL-terminated filename buffer.
-            unsafe {
-                crate::paths::native::slash_adjust(name.as_mut_ptr());
+        {
+            use reovim_base::typed_refs::buf as bf;
+            for name in [buf.read(bf::FULL_NAME), buf.read(bf::SFNAME)] {
+                if !name.is_null() {
+                    // SAFETY: `name` is a live writable NUL-terminated buffer filename owned by `buf`.
+                    unsafe {
+                        crate::paths::native::slash_adjust(name);
+                    }
+                }
             }
         }
         #[cfg(not(windows))]
         {
-            let _ = name;
+            let _ = buf;
         }
     }
     pub(crate) use crate::paths::path_tail as title_path_tail;
