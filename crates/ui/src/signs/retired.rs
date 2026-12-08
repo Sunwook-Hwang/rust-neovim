@@ -53,18 +53,32 @@ pub(super) static MESSAGE_FORMATS: Texts<7> = Texts([
 ]);
 
 // C entry points of the retired `sign.c`, calling the Rust controllers directly.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
-}}
-entry!("buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,super::buf_has_signs(buf));
+macro_rules! entry {
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)? {
+            // SAFETY: C caller satisfies the `sign.c` entry-point contract on the main editor thread.
+            unsafe { $body }
+        }
+    };
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)? {
+            $body
+        }
+    };
+}
+entry!("buf_has_signs",buf_has_signs,(buf:*mut c_void)->bool,super::buf_has_signs(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
 entry!("describe_sign_text",describe_sign_text,(buf:*mut u8,sign_text:*mut u32)->usize,super::describe_sign_text(buf,sign_text));
 entry!("init_sign_text",init_sign_text,(sp:*mut Definition,sign_text:*mut u32,text:*mut u8)->i32,super::init_sign_text(sp,sign_text,text));
 entry!("ex_sign",ex_sign,(eap:*mut Exarg),commands::ex_sign(eap));
-entry!("get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,super::get_buffer_signs(buf));
-entry!("free_signs", free_signs, (), super::free_signs());
-entry!("get_sign_name",get_sign_name,(xp:*mut c_void,idx:i32)->*mut u8,commands::get_sign_name(xp,idx));
+entry!("get_buffer_signs",get_buffer_signs,(buf:*mut c_void)->*mut List,super::get_buffer_signs(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
+entry!(safe "free_signs", free_signs, (), super::free_signs());
+entry!(safe "get_sign_name",get_sign_name,(xp:*mut c_void,idx:i32)->*mut u8,commands::get_sign_name(xp,idx));
 entry!("set_context_in_sign_cmd",set_context_in_sign_cmd,(xp:*mut c_void,arg:*mut u8),commands::set_context_in_sign_cmd(xp,arg));
 // `void f_*(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`; `fptr` is unused.
 entry!("f_sign_define",f_sign_define,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void),builtins::f_sign_define(argvars,rettv));
