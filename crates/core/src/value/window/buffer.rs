@@ -40,18 +40,26 @@ fn matches_wininfo_fallback(
     !other_tab_diff && (!options || optset || same_buffer)
 }
 
-/// Pure Safe Rust backward membership check in the intrusive buffer list.
-fn buf_valid_in_list(
+/// Pure Safe Rust backward lookup in the intrusive buffer list.
+fn find_live_buffer_in_list<'a>(
     target: BufHandle,
-    mut current: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
-) -> bool {
+    mut current: Option<reovim_base::typed_refs::LiveBuffer<'a>>,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
     while let Some(buf) = current {
         if buf.raw() == target {
-            return true;
+            return Some(buf);
         }
         current = buf.prev();
     }
-    false
+    None
+}
+
+/// Pure Safe Rust backward membership check in the intrusive buffer list.
+fn buf_valid_in_list(
+    target: BufHandle,
+    current: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+) -> bool {
+    find_live_buffer_in_list(target, current).is_some()
 }
 
 /// Pure Safe Rust `'bufhidden'` decision given the first byte of `b_p_bh` and global/command flags.
@@ -95,16 +103,14 @@ pub fn reovim_buf_valid(buffer: *mut c_void) -> bool {
     buf_valid(buffer)
 }
 fn bufref_valid(reference: &BufferRef) -> bool {
-    // SAFETY: `reference` is a valid `BufferRef` on the editor main thread.
-    unsafe {
-        if reference.free_count == *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count()
-        {
-            return true;
-        }
-        buf_valid(reference.buffer)
-            && reovim_base::typed_refs::LiveBuffer::from_raw(reference.buffer)
-                .is_some_and(|b| b.number() == reference.number)
+    if reference.free_count == super::host::buffer_free_count_val() {
+        return true;
     }
+    let Some(target) = BufHandle::from_raw(reference.buffer) else {
+        return false;
+    };
+    find_live_buffer_in_list(target, super::host::lastbuf_live())
+        .is_some_and(|b| b.number() == reference.number)
 }
 fn bufref_valid_opt(reference: Option<&BufferRef>) -> bool {
     reference.is_some_and(bufref_valid)

@@ -3528,6 +3528,12 @@ pub mod host {
     }
 
     #[inline]
+    pub(crate) fn buffer_free_count_val() -> i32 {
+        // SAFETY: Main-thread L2 storage upcall returns the live `buf_free_count` scalar pointer.
+        unsafe { *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count() }
+    }
+
+    #[inline]
     pub(crate) fn has_event(event: i32) -> bool {
         // SAFETY: Queries main-thread autocmd event table for `event`.
         unsafe { super::eval_retired::reovim_window_has_event(event) }
