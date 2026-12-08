@@ -133,6 +133,78 @@ fn format_undo_leaf_saved(saved: i32, buf: &mut [u8; 32]) -> usize {
     crate::message::format_into_stack_buf(buf, format_args!("  {saved:3}"))
 }
 
+#[cfg(unix)]
+unsafe fn stat_file_info(path: *const u8) -> Option<FileInfo> {
+    if path.is_null() {
+        return None;
+    }
+    let mut info = core::mem::MaybeUninit::<FileInfo>::uninit();
+    // SAFETY: Caller passes a valid NUL-terminated path; `os_fileinfo` initializes `info` when returning true.
+    unsafe { os_fileinfo(path, info.as_mut_ptr().cast()).then(|| info.assume_init()) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum UndoFileMessage {
+    CannotWriteInUndodir = 0,
+    CannotReadExisting = 1,
+    NotAnUndoFile = 2,
+    SkippingEmptyWrite = 3,
+    CannotOpenForWrite = 4,
+    WritingFile = 5,
+    WriteError = 6,
+    OwnerDiffers = 7,
+    ReadingFile = 8,
+    CannotOpenForRead = 9,
+    ReadNotUndoFile = 10,
+    IncompatibleFile = 11,
+    ContentsChanged = 12,
+    FinishedReading = 13,
+    CorruptedFile = 14,
+    HeaderCountMismatch = 15,
+    UnusedTableEntry = 16,
+}
+
+impl UndoFileMessage {
+    const fn from_raw(kind: i32) -> Option<Self> {
+        match kind {
+            0 => Some(Self::CannotWriteInUndodir),
+            1 => Some(Self::CannotReadExisting),
+            2 => Some(Self::NotAnUndoFile),
+            3 => Some(Self::SkippingEmptyWrite),
+            4 => Some(Self::CannotOpenForWrite),
+            5 => Some(Self::WritingFile),
+            6 => Some(Self::WriteError),
+            7 => Some(Self::OwnerDiffers),
+            8 => Some(Self::ReadingFile),
+            9 => Some(Self::CannotOpenForRead),
+            10 => Some(Self::ReadNotUndoFile),
+            11 => Some(Self::IncompatibleFile),
+            12 => Some(Self::ContentsChanged),
+            13 => Some(Self::FinishedReading),
+            14 => Some(Self::CorruptedFile),
+            15 => Some(Self::HeaderCountMismatch),
+            16 => Some(Self::UnusedTableEntry),
+            _ => None,
+        }
+    }
+}
+
+fn format_undo_headers_written(count: i64, buf: &mut [u8; 64]) -> usize {
+    crate::message::format_into_stack_buf(buf, format_args!("Written {count} headers, ..."))
+}
+
+fn format_undo_headers_numhead(heads: i64, buf: &mut [u8; 64]) -> usize {
+    crate::message::format_into_stack_buf(buf, format_args!("... but numhead is {heads}"))
+}
+
+fn format_undo_table_leak(count: i64, buf: &mut [u8; 96]) -> usize {
+    crate::message::format_into_stack_buf(
+        buf,
+        format_args!("uhp_table entry {count} not used, leaking memory"),
+    )
+}
+
 #[cfg(any(unix, test))]
 #[inline]
 fn fallback_group_perm(perm: i32) -> i32 {
@@ -186,8 +258,8 @@ pub(super) unsafe extern "C" fn reovim_undo_native_calendar(
     format: *const u8,
 ) -> usize {
     // `struct tm` is at most 56 bytes on the supported C libraries.
-    let mut local = core::mem::MaybeUninit::<[u64; 8]>::zeroed();
-    // SAFETY: `local` has capacity for `struct tm`; caller passes valid `out`/`capacity`/`format`.
+    let mut local = [0u64; 8];
+    // SAFETY: `local` has 64 bytes of aligned storage for `struct tm`; caller passes valid `out`/`capacity`/`format`.
     unsafe {
         os_localtime_r(&stamp, local.as_mut_ptr().cast());
         strftime(out, capacity, format, local.as_ptr().cast())
@@ -312,18 +384,14 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
     perm: i32,
 ) {
     #[cfg(unix)]
-    // SAFETY: `os_fileinfo` initializes `old_info`/`new_info` when returning true; paths are NUL-terminated.
+    // SAFETY: Caller passes valid NUL-terminated paths (or NULL `original`) and an open `fd`.
     unsafe {
-        let mut old_info = core::mem::MaybeUninit::<FileInfo>::uninit();
-        let mut new_info = core::mem::MaybeUninit::<FileInfo>::uninit();
-        if !original.is_null()
-            && os_fileinfo(original, old_info.as_mut_ptr().cast())
-            && os_fileinfo(filename, new_info.as_mut_ptr().cast())
+        if let (Some(old_info), Some(new_info)) =
+            (stat_file_info(original), stat_file_info(filename))
+            && old_info.gid != new_info.gid
+            && os_fchown(fd, u32::MAX, old_info.gid as u32) != 0
         {
-            let gid = old_info.assume_init_ref().gid;
-            if gid != new_info.assume_init_ref().gid && os_fchown(fd, u32::MAX, gid as u32) != 0 {
-                os_setperm(filename, fallback_group_perm(perm));
-            }
+            os_setperm(filename, fallback_group_perm(perm));
         }
     }
     #[cfg(not(unix))]
@@ -344,20 +412,13 @@ pub(super) unsafe extern "C" fn reovim_undo_native_owner_matches(
     filename: *const u8,
 ) -> bool {
     #[cfg(unix)]
-    // SAFETY: `os_fileinfo` initializes `original_info`/`undo_info` when returning true; paths are NUL-terminated.
+    // SAFETY: Caller passes valid NUL-terminated paths.
     unsafe {
-        let mut original_info = core::mem::MaybeUninit::<FileInfo>::uninit();
-        let mut undo_info = core::mem::MaybeUninit::<FileInfo>::uninit();
-        if os_fileinfo(original, original_info.as_mut_ptr().cast())
-            && os_fileinfo(filename, undo_info.as_mut_ptr().cast())
-        {
-            undo_owner_matches_uids(
-                original_info.assume_init_ref().uid,
-                undo_info.assume_init_ref().uid,
-                u64::from(getuid()),
-            )
-        } else {
-            true
+        match (stat_file_info(original), stat_file_info(filename)) {
+            (Some(original_info), Some(undo_info)) => {
+                undo_owner_matches_uids(original_info.uid, undo_info.uid, u64::from(getuid()))
+            }
+            _ => true,
         }
     }
     #[cfg(not(unix))]
@@ -373,14 +434,17 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
     count: i64,
     heads: i64,
 ) {
-    // SAFETY: Caller passes valid NUL-terminated `name`/`tag` C strings for the chosen message `kind`.
+    let Some(message) = UndoFileMessage::from_raw(kind) else {
+        return;
+    };
+    // SAFETY: Caller passes valid NUL-terminated `name`/`tag` C strings for the chosen `message`.
     unsafe {
         use crate::message::{FormatArg, semsg_bytes, semsg_fmt, smsg_bytes, smsg_fmt};
-        match kind {
-            0 => {
+        match message {
+            UndoFileMessage::CannotWriteInUndodir => {
                 smsg_bytes(0, b"Cannot write undo file in any directory in 'undodir'");
             }
-            1 => {
+            UndoFileMessage::CannotReadExisting => {
                 smsg_fmt(
                     0,
                     c"Will not overwrite with undo file, cannot read: %s"
@@ -389,7 +453,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
                     &[FormatArg::Str(name)],
                 );
             }
-            2 => {
+            UndoFileMessage::NotAnUndoFile => {
                 smsg_fmt(
                     0,
                     c"Will not overwrite, this is not an undo file: %s"
@@ -398,10 +462,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
                     &[FormatArg::Str(name)],
                 );
             }
-            3 => {
+            UndoFileMessage::SkippingEmptyWrite => {
                 verb_msg(s(c"Skipping undo file write, nothing to undo"));
             }
-            4 => {
+            UndoFileMessage::CannotOpenForWrite => {
                 semsg_fmt(
                     c"E828: Cannot open undo file for writing: %s"
                         .as_ptr()
@@ -409,34 +473,34 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
                     &[FormatArg::Str(name)],
                 );
             }
-            5 => {
+            UndoFileMessage::WritingFile => {
                 smsg_fmt(
                     0,
                     c"Writing undo file: %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            6 => {
+            UndoFileMessage::WriteError => {
                 semsg_fmt(
                     c"E829: Write error in undo file: %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            7 => {
+            UndoFileMessage::OwnerDiffers => {
                 smsg_fmt(
                     0,
                     c"Not reading undo file, owner differs: %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            8 => {
+            UndoFileMessage::ReadingFile => {
                 smsg_fmt(
                     0,
                     c"Reading undo file: %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            9 => {
+            UndoFileMessage::CannotOpenForRead => {
                 semsg_fmt(
                     c"E822: Cannot open undo file for reading: %s"
                         .as_ptr()
@@ -444,59 +508,49 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
                     &[FormatArg::Str(name)],
                 );
             }
-            10 => {
+            UndoFileMessage::ReadNotUndoFile => {
                 semsg_fmt(
                     c"E823: Not an undo file: %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            11 => {
+            UndoFileMessage::IncompatibleFile => {
                 semsg_fmt(
                     c"E824: Incompatible undo file: %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            12 => give_warning(
+            UndoFileMessage::ContentsChanged => give_warning(
                 s(c"File contents changed, cannot use undo info"),
                 true,
                 true,
             ),
-            13 => {
+            UndoFileMessage::FinishedReading => {
                 smsg_fmt(
                     0,
                     c"Finished reading undo file %s".as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 );
             }
-            14 => {
+            UndoFileMessage::CorruptedFile => {
                 semsg_fmt(
                     c"E825: Corrupted undo file (%s): %s".as_ptr().cast(),
                     &[FormatArg::Str(tag), FormatArg::Str(name)],
                 );
             }
-            15 => {
+            UndoFileMessage::HeaderCountMismatch => {
                 let mut first = [0u8; 64];
-                let n1 = crate::message::format_into_stack_buf(
-                    &mut first,
-                    format_args!("Written {count} headers, ..."),
-                );
+                let n1 = format_undo_headers_written(count, &mut first);
                 let mut second = [0u8; 64];
-                let n2 = crate::message::format_into_stack_buf(
-                    &mut second,
-                    format_args!("... but numhead is {heads}"),
-                );
+                let n2 = format_undo_headers_numhead(heads, &mut second);
                 semsg_bytes(&first[..n1]);
                 semsg_bytes(&second[..n2]);
             }
-            16 => {
+            UndoFileMessage::UnusedTableEntry => {
                 let mut text = [0u8; 96];
-                let n = crate::message::format_into_stack_buf(
-                    &mut text,
-                    format_args!("uhp_table entry {count} not used, leaking memory"),
-                );
+                let n = format_undo_table_leak(count, &mut text);
                 semsg_bytes(&text[..n]);
             }
-            _ => {}
         }
     }
 }
@@ -833,5 +887,33 @@ mod tests {
         assert!(undo_owner_matches_uids(1000, 1000, 500));
         assert!(undo_owner_matches_uids(1000, 500, 500));
         assert!(!undo_owner_matches_uids(1000, 2000, 500));
+    }
+
+    #[test]
+    fn undo_file_message_enum_and_formatters() {
+        assert_eq!(
+            UndoFileMessage::from_raw(0),
+            Some(UndoFileMessage::CannotWriteInUndodir)
+        );
+        assert_eq!(
+            UndoFileMessage::from_raw(14),
+            Some(UndoFileMessage::CorruptedFile)
+        );
+        assert_eq!(
+            UndoFileMessage::from_raw(16),
+            Some(UndoFileMessage::UnusedTableEntry)
+        );
+        assert_eq!(UndoFileMessage::from_raw(-1), None);
+        assert_eq!(UndoFileMessage::from_raw(17), None);
+
+        let mut buf64 = [0u8; 64];
+        let n1 = format_undo_headers_written(5, &mut buf64);
+        assert_eq!(&buf64[..n1], b"Written 5 headers, ...");
+        let n2 = format_undo_headers_numhead(4, &mut buf64);
+        assert_eq!(&buf64[..n2], b"... but numhead is 4");
+
+        let mut buf96 = [0u8; 96];
+        let n3 = format_undo_table_leak(9, &mut buf96);
+        assert_eq!(&buf96[..n3], b"uhp_table entry 9 not used, leaking memory");
     }
 }

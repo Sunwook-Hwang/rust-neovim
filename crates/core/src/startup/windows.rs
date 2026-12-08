@@ -1,10 +1,11 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host, params::StartupParams};
+use super::{
+    globals_retired, main_retired as host,
+    params::{StartupParams, global_alist},
+};
 use crate::{
-    allocation::{xfree, xstrdup},
-    garray::GArray,
     upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover,
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as do_ecmd,
     upcalls_l5_input::{
@@ -19,14 +20,23 @@ use crate::{
         },
     },
 };
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 use core::ptr;
-
-use crate::ffi::libc_ext::snprintf;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_name as alist_name;
 
+/// Pure Safe Rust formatter for prepending `'F'` to `'shortmess'` into a fixed NUL-terminated buffer.
+pub(super) fn format_shortmess_with_f(current: &[u8]) -> [u8; 100] {
+    let mut out = [0u8; 100];
+    out[0] = b'F';
+    let copy_len = current.len().min(out.len() - 2);
+    out[1..1 + copy_len].copy_from_slice(&current[..copy_len]);
+    out[1 + copy_len] = 0;
+    out
+}
+
 unsafe fn rewind(tabs: bool) {
+    // SAFETY: Runs on the editor main thread during startup window initialization.
     unsafe {
         if tabs {
             goto_tabpage(1);
@@ -39,6 +49,7 @@ unsafe fn rewind(tabs: bool) {
     }
 }
 unsafe fn interrupted() -> bool {
+    // SAFETY: Polls `got_int` and consumes pending interrupt key on the main thread.
     unsafe {
         os_breakcheck();
         if *globals_retired::got_int.get().cast_const().cast::<bool>() {
@@ -50,6 +61,7 @@ unsafe fn interrupted() -> bool {
     }
 }
 unsafe fn quit_if_last() {
+    // SAFETY: Checks `got_int`/`only_one_window` and exits editor on the main thread if fatal.
     unsafe {
         if *globals_retired::got_int.get().cast_const().cast::<bool>() || only_one_window() {
             *globals_retired::did_emsg.get().cast::<i32>() = 0;
@@ -60,15 +72,12 @@ unsafe fn quit_if_last() {
 }
 
 pub(super) unsafe fn create_windows(params: *mut StartupParams) {
+    // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
     unsafe {
-        let args = globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<GArray>();
         let p = &mut *params;
         match p.window_count {
             -1 => p.window_count = 1,
-            0 => p.window_count = (*args).len,
+            0 => p.window_count = global_alist().entries.len,
             _ => {}
         }
         if p.window_count > 1 {
@@ -210,14 +219,10 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
     };
     // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
     unsafe {
-        let args = globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<GArray>();
         let p = &*params;
         let tabs = p.window_layout == 3;
         let mut advance = true;
-        let mut saved: *mut c_char = ptr::null_mut();
+        let mut saved_shortmess: Option<Vec<u8>> = None;
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         reovim_base::editor_globals::add_autocmd_no_leave(1);
         let curwin = *globals_retired::curwin
@@ -254,15 +259,17 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                         let p_shm = *globals_retired::p_shm
                             .get()
                             .cast_const()
-                            .cast::<*mut c_char>();
-                        saved = xstrdup(p_shm.cast()).cast();
-                        let mut shortmess = [0u8; 100];
-                        snprintf(
-                            shortmess.as_mut_ptr(),
-                            shortmess.len(),
-                            c"F%s".as_ptr().cast(),
-                            p_shm,
-                        );
+                            .cast::<*const c_char>();
+                        let shm_bytes = if p_shm.is_null() {
+                            &[][..]
+                        } else {
+                            CStr::from_ptr(p_shm).to_bytes()
+                        };
+                        let mut owned = Vec::with_capacity(shm_bytes.len() + 1);
+                        owned.extend_from_slice(shm_bytes);
+                        owned.push(0);
+                        saved_shortmess = Some(owned);
+                        let mut shortmess = format_shortmess_with_f(shm_bytes);
                         host::startup_set_shortmess(shortmess.as_mut_ptr().cast());
                     }
                 } else {
@@ -296,12 +303,13 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                     live_w.write(wf::ARG_INDEX, arg);
                 }
                 reovim_base::editor_globals::set_swap_exists_did_quit(false);
-                let name = if arg < (*args).len {
-                    alist_name((*args).data.add(arg as usize * host::AENTRY_SIZE).cast())
-                        .cast::<c_char>()
-                } else {
-                    ptr::null_mut()
-                };
+                let entries = global_alist().entries();
+                let name = usize::try_from(arg)
+                    .ok()
+                    .and_then(|idx| entries.get(idx))
+                    .map_or(ptr::null_mut(), |entry| {
+                        alist_name(ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>()
+                    });
                 do_ecmd(
                     0,
                     name.cast(),
@@ -320,7 +328,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                     win_close(curwin, true, false);
                     advance = false;
                 }
-                if arg == (*args).len - 1 {
+                if arg == global_alist().entries.len - 1 {
                     reovim_base::editor_globals::set_arg_had_last(true);
                 }
                 arg += 1;
@@ -329,9 +337,8 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                 break;
             }
         }
-        if !saved.is_null() {
-            host::startup_set_shortmess(saved);
-            xfree(saved.cast());
+        if let Some(mut saved) = saved_shortmess {
+            host::startup_set_shortmess(saved.as_mut_ptr().cast());
         }
         if tabs {
             goto_tabpage(1);

@@ -1,7 +1,10 @@
 //! Process, option and argument-list initialization.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host, params::StartupParams};
+use super::{
+    globals_retired, main_retired as host,
+    params::{StartupParams, global_alist, global_alist_mut},
+};
 use crate::{
     allocation::xfree,
     environment::{
@@ -11,7 +14,6 @@ use crate::{
         locale::{init_locale, set_lang_var},
     },
     filesystem::operations::os_exepath,
-    garray::GArray,
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
     paths::{
@@ -45,6 +47,7 @@ use crate::upcalls_l4_eval::{
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
 
 pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
+    // SAFETY: Runs once on the main thread during editor startup with valid `argv0` or NULL.
     unsafe {
         os_hint_priority();
         estack_init();
@@ -65,11 +68,7 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
         win_alloc_first();
         host::startup_time_msg(c"init first window".as_ptr());
         alist_init(globals_retired::global_alist.get().cast());
-        *(globals_retired::global_alist
-            .get()
-            .cast::<u8>()
-            .add(host::ALIST_ID_OFFSET)
-            .cast::<c_int>()) = 0;
+        global_alist_mut().id = 0;
         init_homedir();
         set_init_1(clean);
         log_init();
@@ -84,6 +83,7 @@ pub(super) unsafe fn resolve_exepath(
     exepath: &mut [c_char; host::MAXPATHL],
     unset_launcher: bool,
 ) {
+    // SAFETY: `exename` is a valid NUL-terminated C string; `exepath` is a writable `MAXPATHL` buffer.
     unsafe {
         let path = exepath.as_mut_ptr();
         let capacity = exepath.len();
@@ -103,6 +103,7 @@ pub(super) unsafe fn resolve_exepath(
 }
 
 unsafe fn init_path(exename: *const c_char) {
+    // SAFETY: `exename` is a valid NUL-terminated C string on the main thread.
     unsafe {
         let mut exepath = [0 as c_char; host::MAXPATHL];
         resolve_exepath(exename, &mut exepath, true);
@@ -112,32 +113,29 @@ unsafe fn init_path(exename: *const c_char) {
 }
 
 pub(super) unsafe fn get_fname() -> *mut c_char {
+    // SAFETY: `global_alist` is initialized on the main thread; `entries()` returns valid `ArgEntry` records.
     unsafe {
-        let args = globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<GArray>();
-        alist_name((*args).data.cast()).cast()
+        let first = global_alist()
+            .entries()
+            .first()
+            .map_or(core::ptr::null_mut(), |e| {
+                core::ptr::from_ref(e).cast_mut().cast()
+            });
+        alist_name(first).cast()
     }
 }
 
 pub(super) unsafe fn set_argf_var() {
+    // SAFETY: `global_alist` and `NameBuff` are valid main-thread globals during startup.
     unsafe {
-        let args = globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<GArray>();
         let namebuf = globals_retired::NameBuff.get().cast::<c_char>();
         let list = tv_list_alloc(-3);
-        let mut i = 0;
-        while i < (*args).len {
-            let name = alist_name((*args).data.add(i as usize * host::AENTRY_SIZE).cast())
-                .cast::<c_char>();
+        for entry in global_alist().entries() {
+            let name = alist_name(core::ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>();
             if !name.is_null() {
                 entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
                 tv_list_append_string(list, namebuf.cast(), -1);
             }
-            i += 1;
         }
         reovim_header_list_lock(list.cast(), 2, false);
         set_vim_var_list(host::VV_ARGF, list);
@@ -145,12 +143,8 @@ pub(super) unsafe fn set_argf_var() {
 }
 
 pub(super) unsafe fn init_params(params: *mut StartupParams, argc: c_int, argv: *mut *mut c_char) {
+    // SAFETY: Caller passes a valid writable `StartupParams` pointer.
     unsafe {
-        params.write_bytes(0, 1);
-        (*params).argc = argc;
-        (*params).argv = argv;
-        (*params).use_debug_break_level = -1;
-        (*params).window_count = -1;
-        (*params).lua_arg0 = -1;
+        *params = StartupParams::for_argv(argc, argv);
     }
 }

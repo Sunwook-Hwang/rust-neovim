@@ -1,5 +1,67 @@
-//! C ABI of mparm_T from nvim/main.h. Pointer fields borrow native argv or editor storage.
+//! C ABI of `mparm_T` (`nvim/main.h`) and `alist_T`/`aentry_T` (`nvim/arglist_defs.h`).
+//! Pointer fields borrow native argv or editor storage.
+use crate::garray::GArray;
 use core::ffi::{c_char, c_int};
+use core::mem::{offset_of, size_of};
+use core::ptr;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct ArgEntry {
+    pub name: *mut u8,
+    pub number: i32,
+}
+
+#[repr(C)]
+pub(super) struct ArgList {
+    pub entries: GArray,
+    pub refs: i32,
+    pub id: i32,
+}
+
+const _: () = {
+    assert!(size_of::<ArgEntry>() == 16);
+    assert!(offset_of!(ArgList, id) == 28);
+    assert!(size_of::<ArgList>() == 32);
+};
+
+impl ArgList {
+    /// Returns the initialized argument-list entries as a Safe Rust slice.
+    #[inline]
+    pub(super) fn entries(&self) -> &[ArgEntry] {
+        if self.entries.len <= 0 || self.entries.data.is_null() {
+            &[]
+        } else {
+            // SAFETY: `self.entries.data` owns `len` initialized `ArgEntry` items.
+            unsafe {
+                core::slice::from_raw_parts(
+                    self.entries.data.cast::<ArgEntry>(),
+                    self.entries.len as usize,
+                )
+            }
+        }
+    }
+}
+
+/// Returns a shared reference to the editor's `global_alist`.
+///
+/// # Safety
+/// Must be called on the editor main thread with no concurrent mutable borrow of `global_alist`.
+#[inline]
+pub(super) unsafe fn global_alist() -> &'static ArgList {
+    // SAFETY: `global_alist` is a 32-byte 8-byte-aligned global storing an `alist_T`.
+    unsafe { &*super::globals_retired::global_alist.get().cast::<ArgList>() }
+}
+
+/// Returns a mutable reference to the editor's `global_alist`.
+///
+/// # Safety
+/// Must be called on the editor main thread with exclusive access to `global_alist`.
+#[inline]
+pub(super) unsafe fn global_alist_mut() -> &'static mut ArgList {
+    // SAFETY: `global_alist` is a 32-byte 8-byte-aligned global storing an `alist_T`.
+    unsafe { &mut *super::globals_retired::global_alist.get().cast::<ArgList>() }
+}
 
 #[repr(C)]
 pub struct StartupParams {
@@ -30,4 +92,51 @@ pub struct StartupParams {
     pub scriptout: *mut c_char,
     pub scriptout_append: bool,
     pub had_stdin_file: bool,
+}
+
+impl Default for StartupParams {
+    fn default() -> Self {
+        Self {
+            argc: 0,
+            argv: ptr::null_mut(),
+            use_vimrc: ptr::null_mut(),
+            clean: false,
+            n_commands: 0,
+            commands: [ptr::null_mut(); 10],
+            cmds_tofree: [0; 10],
+            n_pre_commands: 0,
+            pre_commands: [ptr::null_mut(); 10],
+            luaf: ptr::null_mut(),
+            lua_arg0: 0,
+            edit_type: 0,
+            tagname: ptr::null_mut(),
+            use_ef: ptr::null_mut(),
+            input_istext: false,
+            no_swap_file: 0,
+            use_debug_break_level: 0,
+            window_count: 0,
+            window_layout: 0,
+            diff_mode: 0,
+            listen_addr: ptr::null_mut(),
+            remote: 0,
+            server_addr: ptr::null_mut(),
+            scriptin: ptr::null_mut(),
+            scriptout: ptr::null_mut(),
+            scriptout_append: false,
+            had_stdin_file: false,
+        }
+    }
+}
+
+impl StartupParams {
+    pub(super) fn for_argv(argc: c_int, argv: *mut *mut c_char) -> Self {
+        Self {
+            argc,
+            argv,
+            use_debug_break_level: -1,
+            window_count: -1,
+            lua_arg0: -1,
+            ..Self::default()
+        }
+    }
 }

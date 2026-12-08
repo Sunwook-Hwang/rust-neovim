@@ -8,10 +8,9 @@ const _: () = {
 #[cfg(feature = "exitfree")]
 use crate::allocation::reovim_arena_free_reuse_blks;
 #[cfg(feature = "exitfree")]
-#[cfg(feature = "exitfree")]
 use crate::maps::Map;
 #[cfg(feature = "exitfree")]
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 #[cfg(feature = "exitfree")]
 #[repr(C)]
@@ -19,6 +18,17 @@ pub struct BufferReference {
     pub buffer: *mut c_void,
     pub number: i32,
     pub free_count: i32,
+}
+
+#[cfg(feature = "exitfree")]
+impl Default for BufferReference {
+    fn default() -> Self {
+        Self {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        }
+    }
 }
 
 #[cfg(feature = "exitfree")]
@@ -227,13 +237,13 @@ pub(crate) unsafe fn reovim_free_all_mem() {
             .get()
             .cast::<*mut c_void>();
         while let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) {
-            let mut reference = MaybeUninit::<BufferReference>::uninit();
-            set_bufref(reference.as_mut_ptr().cast(), buffer);
+            let mut reference = BufferReference::default();
+            set_bufref(ptr::from_mut(&mut reference).cast(), buffer);
             let next = live_buf.read(buf::NEXT);
             live_buf.write(buf::WINDOWS, 0);
             buf_free_callbacks(buffer);
             close_buffer(ptr::null_mut(), buffer, DOBUF_WIPE, false, false);
-            buffer = if bufref_valid(reference.as_mut_ptr().cast()) {
+            buffer = if bufref_valid(ptr::from_mut(&mut reference).cast()) {
                 next
             } else {
                 *crate::startup::globals_retired::firstbuf

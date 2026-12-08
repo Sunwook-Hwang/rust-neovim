@@ -165,4 +165,35 @@ mod tests {
         assert!(!decision(false, false, -1, false, 3, ptr::null()));
         assert!(!decision(false, false, -1, false, 2, c"-".as_ptr()));
     }
+
+    #[test]
+    fn startup_params_shortmess_and_remote_keys_are_safe() {
+        let params = params::StartupParams::for_argv(3, ptr::null_mut());
+        assert_eq!(params.argc, 3);
+        assert_eq!(params.use_debug_break_level, -1);
+        assert_eq!(params.window_count, -1);
+        assert_eq!(params.lua_arg0, -1);
+        assert!(!params.clean);
+
+        let shm = windows::format_shortmess_with_f(b"ltToOCF");
+        assert_eq!(&shm[..8], b"FltToOCF");
+        assert_eq!(shm[8], 0);
+
+        let long_input = [b'a'; 120];
+        let truncated = windows::format_shortmess_with_f(&long_input);
+        assert_eq!(truncated[0], b'F');
+        assert_eq!(truncated[98], b'a');
+        assert_eq!(truncated[99], 0);
+
+        assert_eq!(
+            remote::RemoteReplyKey::from_bytes(b"errmsg"),
+            Some(remote::RemoteReplyKey::ErrMsg)
+        );
+        assert_eq!(
+            remote::RemoteReplyKey::from_bytes(b"tabbed")
+                .map(remote::RemoteReplyKey::expected_obj_kind),
+            Some(1)
+        );
+        assert_eq!(remote::RemoteReplyKey::from_bytes(b"unknown"), None);
+    }
 }

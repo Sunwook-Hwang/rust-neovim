@@ -16,16 +16,12 @@ use crate::event::lifecycle::{
 };
 use crate::value::abi_types::CallbackReader;
 use core::ffi::{c_char, c_int, c_void};
-#[cfg(all(feature = "nvim-main", not(test)))]
-use core::mem::MaybeUninit;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
 
 // Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
 const LOOP_EVENTS_OFFSET: usize = 1072;
-pub(super) const ALIST_ID_OFFSET: usize = 28;
-pub(super) const AENTRY_SIZE: usize = 16;
 
 const MEMFILE_MF_FNAME: usize = 0;
 
@@ -856,10 +852,10 @@ pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
 #[cfg(all(feature = "nvim-main", not(test)))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
-    // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable; `StartupParams` is POD.
+    // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable.
     unsafe {
         argv0_storage.store(*argv, Ordering::Relaxed);
-        let mut params: StartupParams = MaybeUninit::zeroed().assume_init();
+        let mut params = StartupParams::default();
         entry::main_entry(argc, argv, &mut params);
         startup_time_msg(c"before starting main loop".as_ptr());
         normal_enter(false, false);

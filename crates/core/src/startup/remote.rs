@@ -3,7 +3,6 @@
 
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
-    allocation::{xfree, xmalloc},
     environment::access::os_getenv_noalloc,
     event::socket::socket_address_tcp_host_end,
     script::api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
@@ -15,7 +14,42 @@ use core::{ptr, slice};
 
 use crate::ffi::libc_ext::fprintf;
 
+const OBJ_BOOLEAN: i32 = 1;
+const OBJ_INTEGER: i32 = 2;
+const OBJ_STRING: i32 = 4;
+const OBJ_ARRAY: i32 = 5;
+const OBJ_DICT: i32 = 6;
+const ERR_NONE: i32 = -1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RemoteReplyKey {
+    ErrMsg,
+    Result,
+    Tabbed,
+    ShouldExit,
+}
+
+impl RemoteReplyKey {
+    pub(super) fn from_bytes(key: &[u8]) -> Option<Self> {
+        match key {
+            b"errmsg" => Some(Self::ErrMsg),
+            b"result" => Some(Self::Result),
+            b"tabbed" => Some(Self::Tabbed),
+            b"should_exit" => Some(Self::ShouldExit),
+            _ => None,
+        }
+    }
+
+    pub(super) const fn expected_obj_kind(self) -> i32 {
+        match self {
+            Self::ErrMsg | Self::Result => OBJ_STRING,
+            Self::Tabbed | Self::ShouldExit => OBJ_BOOLEAN,
+        }
+    }
+}
+
 unsafe fn server_connect(address: *mut c_char, errmsg: *mut *const c_char) -> u64 {
+    // SAFETY: `address` is NULL or a valid NUL-terminated C string; `errmsg` is writable.
     unsafe {
         if address.is_null() {
             *errmsg = c"no address specified".as_ptr();
@@ -34,11 +68,11 @@ unsafe fn server_connect(address: *mut c_char, errmsg: *mut *const c_char) -> u6
 }
 
 unsafe fn string_object(text: *const c_char) -> ApiObject {
+    // SAFETY: Caller passes NULL or a valid NUL-terminated C string that outlives the call.
+    let string = unsafe { borrowed(text.cast()) };
     ApiObject {
-        kind: 4,
-        data: ApiData {
-            string: unsafe { borrowed(text.cast()) },
-        },
+        kind: OBJ_STRING,
+        data: ApiData { string },
     }
 }
 
@@ -49,19 +83,18 @@ unsafe fn remote_lua(
     args: &[*mut c_char],
     err: *mut ApiError,
 ) -> ApiObject {
+    // SAFETY: `address`, `error`, and each element of `args` are valid C strings (or NULL)
+    // that outlive `nlua_exec`; `items` stays alive on the Rust heap until `nlua_exec` returns.
     unsafe {
-        let items = xmalloc(args.len() * size_of::<ApiObject>()).cast::<ApiObject>();
-        for (i, arg) in args.iter().enumerate() {
-            items.add(i).write(string_object(*arg));
-        }
+        let mut items: Vec<ApiObject> = args.iter().map(|&arg| string_object(arg)).collect();
         let list = ApiArray {
-            size: args.len(),
-            capacity: args.len(),
-            items,
+            size: items.len(),
+            capacity: items.capacity(),
+            items: items.as_mut_ptr(),
         };
         let mut arguments = [
             ApiObject {
-                kind: 2,
+                kind: OBJ_INTEGER,
                 data: ApiData {
                     integer: i64::from(id as i32),
                 },
@@ -69,7 +102,7 @@ unsafe fn remote_lua(
             string_object(address),
             string_object(error),
             ApiObject {
-                kind: 5,
+                kind: OBJ_ARRAY,
                 data: ApiData { array: list },
             },
         ];
@@ -79,9 +112,7 @@ unsafe fn remote_lua(
             items: arguments.as_mut_ptr(),
         };
         let script = borrowed(c"return vim._cs_remote(...)".as_ptr().cast());
-        let result = nlua_exec(script, ptr::null(), call, 0, ptr::null_mut(), err);
-        xfree(items.cast());
-        result
+        nlua_exec(script, ptr::null(), call, 0, ptr::null_mut(), err)
     }
 }
 
@@ -93,6 +124,7 @@ pub(super) unsafe fn remote_request(
     argv: *mut *mut c_char,
     ui_only: bool,
 ) {
+    // SAFETY: `params` is valid and `argv[index..argc]` are valid NUL-terminated OS arguments.
     unsafe {
         let stdout = host::c_stdout();
         let stderr = host::c_stderr();
@@ -121,15 +153,15 @@ pub(super) unsafe fn remote_request(
             return;
         }
         let mut err = ApiError {
-            kind: -1,
+            kind: ERR_NONE,
             message: ptr::null_mut(),
         };
         let result = remote_lua(id, address, error, args, &mut err);
-        if err.kind != -1 {
+        if err.kind != ERR_NONE {
             fprintf(stderr, c"%s\n".as_ptr().cast(), err.message);
             host::os_exit(2);
         }
-        if result.kind != 6 {
+        if result.kind != OBJ_DICT {
             fprintf(
                 stderr,
                 c"vim._cs_remote returned unexpected value\n"
@@ -139,20 +171,22 @@ pub(super) unsafe fn remote_request(
             host::os_exit(2);
         }
         let dict = result.data.dict;
+        let pairs = if dict.size == 0 || dict.items.is_null() {
+            &[]
+        } else {
+            slice::from_raw_parts(dict.items, dict.size)
+        };
         let mut tabbed = None;
         let mut should_exit = None;
-        for i in 0..dict.size {
-            let pair = &*dict.items.add(i);
+        for pair in pairs {
             if pair.key.data.is_null() {
                 continue;
             }
             let key = CStr::from_ptr(pair.key.data.cast());
-            let expected = match key.to_bytes() {
-                b"errmsg" | b"result" => 4,
-                b"tabbed" | b"should_exit" => 1,
-                _ => continue,
+            let Some(field) = RemoteReplyKey::from_bytes(key.to_bytes()) else {
+                continue;
             };
-            if pair.value.kind != expected {
+            if pair.value.kind != field.expected_obj_kind() {
                 fprintf(
                     stderr,
                     c"vim._cs_remote returned an unexpected type for '%s'\n"
@@ -162,16 +196,16 @@ pub(super) unsafe fn remote_request(
                 );
                 host::os_exit(2);
             }
-            match key.to_bytes() {
-                b"errmsg" => {
+            match field {
+                RemoteReplyKey::ErrMsg => {
                     fprintf(stderr, c"%s\n".as_ptr().cast(), pair.value.data.string.data);
                     host::os_exit(2);
                 }
-                b"result" => {
+                RemoteReplyKey::Result => {
                     fprintf(stdout, c"%s".as_ptr().cast(), pair.value.data.string.data);
                 }
-                b"tabbed" => tabbed = Some(pair.value.data.boolean),
-                _ => should_exit = Some(pair.value.data.boolean),
+                RemoteReplyKey::Tabbed => tabbed = Some(pair.value.data.boolean),
+                RemoteReplyKey::ShouldExit => should_exit = Some(pair.value.data.boolean),
             }
         }
         let (Some(should_exit), Some(tabbed)) = (should_exit, tabbed) else {
