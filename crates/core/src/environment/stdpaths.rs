@@ -1,8 +1,7 @@
 //! XDG directory lookup, application names, and editor-specific subpaths.
 use super::{access, expand};
-use crate::allocation::{xfree, xmemdupz};
+use crate::allocation::xmemdupz;
 use crate::filesystem::tempdir;
-use crate::text::{reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr};
 
 const CONFIG: usize = 0;
@@ -164,6 +163,24 @@ fn adjust_slashes_bytes(path: &mut [u8], use_forward: bool) {
     }
 }
 
+fn appname_bytes(namelike: bool) -> Vec<u8> {
+    let mut bytes = access::getenv_bytes(c"NVIM_APPNAME").unwrap_or_else(|| b"rvim".to_vec());
+    bytes.truncate(NAME_BUFF_SIZE - 1);
+    if namelike {
+        for b in &mut bytes {
+            if matches!(*b, b'/' | b'\\') {
+                *b = b'-';
+            }
+        }
+    }
+    bytes
+}
+
+fn alloc_cstr(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
+    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+}
+
 pub unsafe fn store_display_name(name: &[u8]) {
     // SAFETY: Main-thread write into static `IObuff` bounded by `IO_BUFF_SIZE`.
     unsafe {
@@ -176,133 +193,99 @@ pub unsafe fn store_display_name(name: &[u8]) {
 }
 
 pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
-    // SAFETY: Main-thread access to static `NameBuff` bounded by `NAME_BUFF_SIZE`.
+    let bytes = appname_bytes(namelike);
+    // SAFETY: Main-thread write into static `NameBuff` bounded by `NAME_BUFF_SIZE`.
     unsafe {
         let name = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-        if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
-            reovim_text_strlcpy(name, c"rvim".as_ptr().cast(), NAME_BUFF_SIZE);
-        }
-        if namelike {
-            for &sep in b"/\\" {
-                reovim_text_memsub(name, sep as _, b'-' as _, NAME_BUFF_SIZE);
-            }
-        }
+        ptr::copy_nonoverlapping(bytes.as_ptr(), name, bytes.len());
+        *name.add(bytes.len()) = 0;
         name
     }
 }
 
 pub(crate) fn appname_is_valid() -> bool {
-    // SAFETY: `reovim_get_appname` returns a NUL-terminated static buffer.
-    unsafe {
-        let name = reovim_get_appname(false);
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        appname_bytes_valid(
-            bytes,
-            crate::paths::native::is_absolute(name),
-            cfg!(windows),
-        )
-    }
+    let bytes = appname_bytes(false);
+    appname_bytes_valid(
+        &bytes,
+        reovim_base::paths::is_absolute_bytes(&bytes, reovim_base::paths::HOST_PATH_FLAGS),
+        cfg!(windows),
+    )
 }
 
 fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
-    // SAFETY: Caller passes a valid XDG index in `0..XDG_ENV_VARS.len()` on the main thread.
-    unsafe {
-        let env_cstr = XDG_ENV_VARS[index];
-        let env = env_cstr.as_ptr().cast::<u8>();
-        let mut value = access::getenv_bytes(env_cstr);
-        if value.is_none() {
-            #[cfg(windows)]
-            if let Some(alt) = XDG_DEFAULTS_ENV_VARS[index] {
-                value = access::getenv_bytes(alt);
-            }
-            #[cfg(not(windows))]
-            if access::reovim_os_env_exists(env, false) {
-                value = Some(Vec::new());
-            }
+    let env_cstr = XDG_ENV_VARS[index];
+    let mut value = access::getenv_bytes(env_cstr);
+    if value.is_none() {
+        #[cfg(windows)]
+        if let Some(alt) = XDG_DEFAULTS_ENV_VARS[index] {
+            value = access::getenv_bytes(alt);
         }
-        if value.is_none() {
-            if let Some(fallback) = XDG_DEFAULTS[index] {
-                let expanded = expand::reovim_expand_env_save(fallback, NAME_BUFF_SIZE as i32);
-                if !expanded.is_null() {
-                    let bytes = CStr::from_ptr(expanded.cast()).to_bytes().to_vec();
-                    xfree(expanded.cast());
-                    value = Some(bytes);
-                }
-            } else if index == RUNTIME {
+        #[cfg(not(windows))]
+        if access::env_exists(env_cstr, false) {
+            value = Some(Vec::new());
+        }
+    }
+    if value.is_none() {
+        if let Some(fallback) = XDG_DEFAULTS[index] {
+            value = Some(expand::expand_env_bytes(fallback, false, NAME_BUFF_SIZE));
+        } else if index == RUNTIME {
+            // SAFETY: `tempdir::get()` returns null or a NUL-terminated path on the main thread.
+            let bytes = unsafe {
                 let mut temp = tempdir::get();
                 if temp.is_null() {
                     temp = c"/tmp/".as_ptr().cast_mut().cast();
                 }
-                let bytes = CStr::from_ptr(temp.cast()).to_bytes();
-                let len = bytes.len().saturating_sub(1);
-                value = Some(bytes[..len].to_vec());
-            }
+                CStr::from_ptr(temp.cast()).to_bytes()
+            };
+            let len = bytes.len().saturating_sub(1);
+            value = Some(bytes[..len].to_vec());
         }
-        if matches!(index, CONFIG_DIRS | DATA_DIRS)
-            && let Some(list) = value
-        {
-            return dedup_xdg_paths(&list, ENV_SEPSTR, |a, b| {
-                let mut a_z = Vec::with_capacity(a.len() + 1);
-                a_z.extend_from_slice(a);
-                a_z.push(0);
-                let mut b_z = Vec::with_capacity(b.len() + 1);
-                b_z.extend_from_slice(b);
-                b_z.push(0);
-                crate::paths::native::fnamecmp(a_z.as_ptr(), b_z.as_ptr()) == 0
-            });
-        }
-        value
     }
+    if matches!(index, CONFIG_DIRS | DATA_DIRS)
+        && let Some(list) = value
+    {
+        return dedup_xdg_paths(&list, ENV_SEPSTR, |a, b| {
+            let mut a_z = Vec::with_capacity(a.len() + 1);
+            a_z.extend_from_slice(a);
+            a_z.push(0);
+            let mut b_z = Vec::with_capacity(b.len() + 1);
+            b_z.extend_from_slice(b);
+            b_z.push(0);
+            // SAFETY: Both `a_z` and `b_z` are NUL-terminated byte vectors.
+            unsafe { crate::paths::native::fnamecmp(a_z.as_ptr(), b_z.as_ptr()) == 0 }
+        });
+    }
+    value
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
-    // SAFETY: Caller passes a valid XDG index in `0..XDG_ENV_VARS.len()` on the main thread.
-    unsafe {
-        stdpaths_get_xdg_var_bytes(index).map_or(ptr::null_mut(), |bytes| {
-            xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast()
-        })
-    }
+    stdpaths_get_xdg_var_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
 fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
-    // SAFETY: Caller passes a valid XDG index on the main thread.
-    unsafe {
-        let dir = stdpaths_get_xdg_var_bytes(index)?;
-        let app_bytes = CStr::from_ptr(reovim_get_appname(false).cast()).to_bytes();
-        let suffix = if cfg!(windows) && matches!(index, DATA | STATE) {
-            &b"-data"[..]
-        } else {
-            &[]
-        };
-        let mut app = Vec::with_capacity(app_bytes.len() + suffix.len());
-        app.extend_from_slice(app_bytes);
-        app.extend_from_slice(suffix);
-        #[allow(unused_mut)]
-        let mut result = concat_path_bytes(
-            dir,
-            &app,
-            crate::paths::native::separator_byte(),
-            crate::paths::native::is_separator,
-        );
-        #[cfg(windows)]
-        {
-            let mut z = result.clone();
-            z.push(0);
-            if crate::paths::reovim_path_with_url(z.as_ptr()) == 0 {
-                adjust_slashes_bytes(&mut result, *p_ssl.get() != 0);
-            }
-        }
-        Some(result)
+    let dir = stdpaths_get_xdg_var_bytes(index)?;
+    let mut app = appname_bytes(false);
+    if cfg!(windows) && matches!(index, DATA | STATE) {
+        app.extend_from_slice(b"-data");
     }
+    #[allow(unused_mut)]
+    let mut result = concat_path_bytes(
+        dir,
+        &app,
+        crate::paths::native::separator_byte(),
+        crate::paths::native::is_separator,
+    );
+    #[cfg(windows)]
+    if reovim_base::paths::with_url_bytes(&result) == 0 {
+        // SAFETY: Reads main-thread `'shellslash'` global flag.
+        let use_forward = unsafe { *p_ssl.get() != 0 };
+        adjust_slashes_bytes(&mut result, use_forward);
+    }
+    Some(result)
 }
 
 pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
-    // SAFETY: Caller passes a valid XDG index on the main thread.
-    unsafe {
-        get_xdg_home_bytes(index).map_or(ptr::null_mut(), |bytes| {
-            xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast()
-        })
-    }
+    get_xdg_home_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
 fn user_subpath_bytes(index: usize, name_bytes: &[u8]) -> Vec<u8> {
@@ -317,8 +300,7 @@ fn user_subpath_bytes(index: usize, name_bytes: &[u8]) -> Vec<u8> {
 
 pub fn stdpaths_user_conf_subpath(name: &CStr) -> *mut u8 {
     let bytes = user_subpath_bytes(CONFIG, name.to_bytes());
-    // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
-    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+    alloc_cstr(&bytes)
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
@@ -330,8 +312,7 @@ pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     // SAFETY: Caller passes a valid NUL-terminated `name`.
     let path = user_subpath_bytes(STATE, unsafe { CStr::from_ptr(name.cast()).to_bytes() });
     let final_bytes = format_state_subpath(&path, trailing, escape_commas, pathsep).unwrap_or(path);
-    // SAFETY: `final_bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
-    unsafe { xmemdupz(final_bytes.as_ptr().cast(), final_bytes.len()).cast() }
+    alloc_cstr(&final_bytes)
 }
 
 pub(crate) use reovim_get_appname as get_appname;
@@ -340,15 +321,13 @@ pub use reovim_get_appname as entry_get_appname;
 /// # Safety
 /// Retains Neovim's `stdpaths_get_xdg_var` C entry point contract.
 pub unsafe extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid XDG index enum value.
-    unsafe { reovim_stdpaths_get_xdg_var(idx as usize) }
+    stdpaths_get_xdg_var_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
 /// # Safety
 /// Retains Neovim's `get_xdg_home` C entry point contract.
 pub unsafe extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
-    // SAFETY: Caller passes a valid XDG index enum value.
-    unsafe { reovim_get_xdg_home(idx as usize) }
+    get_xdg_home_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
 /// # Safety
@@ -359,7 +338,10 @@ pub unsafe extern "C" fn entry_stdpaths_user_state_subpath(
     escape_commas: bool,
 ) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `fname`.
-    unsafe { reovim_stdpaths_user_state_subpath(fname, trailing_pathseps, escape_commas, PATHSEP) }
+    let path = user_subpath_bytes(STATE, unsafe { CStr::from_ptr(fname.cast()).to_bytes() });
+    let final_bytes =
+        format_state_subpath(&path, trailing_pathseps, escape_commas, PATHSEP).unwrap_or(path);
+    alloc_cstr(&final_bytes)
 }
 
 pub use entry_stdpaths_user_state_subpath as stdpaths_user_state_subpath;

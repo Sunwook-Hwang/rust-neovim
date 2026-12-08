@@ -156,40 +156,40 @@ pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
     }
 }
 
-pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
-    unsafe {
-        let name_cstr = CStr::from_ptr(name.cast());
-        if name_cstr.to_bytes().is_empty() {
+/// Safe Rust environment variable existence check.
+pub(crate) fn env_exists(name: &CStr, nonempty: bool) -> bool {
+    if name.to_bytes().is_empty() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::env::var_os(std::ffi::OsStr::from_bytes(name.to_bytes()))
+            .is_some_and(|val| !nonempty || !val.is_empty())
+    }
+    #[cfg(not(unix))]
+    {
+        let Ok(key) = core::str::from_utf8(name.to_bytes()) else {
             return false;
-        }
-        let mut buf = [0; 2];
-        let mut size = buf.len();
-        let status = os::getenv_into(name, buf.as_mut_ptr(), &mut size);
-        debug_assert_ne!(status, UV_EINVAL);
-        if status == UV_ENOBUFS {
-            return true;
-        }
-        if status != 0 && status != UV_ENOENT {
-            log_failure(
-                c"os_env_exists",
-                c"uv_os_getenv",
-                name_cstr,
-                status,
-                line!(),
-            );
-        }
-        status == 0 && (!nonempty || size > 0)
+        };
+        std::env::var_os(key).is_some_and(|val| !nonempty || !val.is_empty())
     }
 }
 
+pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
+    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
+    env_exists(name_cstr, nonempty)
+}
+
 pub fn reovim_env_init() {
+    let is_testing = env_exists(c"NVIM_TEST", false);
     // SAFETY: Called once during main-thread initialization to populate `nvim_testing`.
     unsafe {
         *crate::startup::globals_retired::nvim_testing
             .get()
-            .cast::<bool>() = reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false)
-    };
+            .cast::<bool>() = is_testing;
+    }
 }
 
 pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {

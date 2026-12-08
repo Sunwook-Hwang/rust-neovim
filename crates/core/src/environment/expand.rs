@@ -1,7 +1,7 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
-use crate::allocation::{xfree, xmalloc};
-use crate::paths::{after_pathsep, is_pathsep};
-use crate::text::{reovim_text_chartab, reovim_text_skipwhite};
+use crate::allocation::{xfree, xmemdupz};
+use crate::paths::is_pathsep;
+use crate::text::reovim_text_chartab;
 use core::{cell::RefCell, ffi::CStr, ptr};
 
 const CT_ID_CHAR: u32 = 0x20;
@@ -32,6 +32,12 @@ impl HomeDirCache {
             .as_deref()
             .map_or(ptr::null_mut(), |b| b.as_ptr().cast_mut())
     }
+
+    fn bytes(&self) -> Option<Vec<u8>> {
+        self.path
+            .as_deref()
+            .map(|b| b[..b.len().saturating_sub(1)].to_vec())
+    }
 }
 
 thread_local! {
@@ -48,6 +54,10 @@ pub(super) fn clear_homedir() {
 
 pub(super) fn homedir_ptr() -> *mut u8 {
     HOMEDIR_CACHE.with(|cell| cell.borrow().as_ptr())
+}
+
+pub(super) fn homedir_bytes() -> Option<Vec<u8>> {
+    HOMEDIR_CACHE.with(|cell| cell.borrow().bytes())
 }
 
 fn vim_is_id_c(c: i32) -> bool {
@@ -124,13 +134,7 @@ fn lookup(src: &[u8], dst: &mut [u8]) -> Option<(Vec<u8>, usize)> {
         return Some((bytes, start + len + usize::from(brace)));
     }
     if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
-        let home = homedir_ptr();
-        if home.is_null() {
-            return None;
-        }
-        // SAFETY: `HOMEDIR_CACHE` stores a NUL-terminated path when non-null.
-        let bytes = unsafe { CStr::from_ptr(home.cast()).to_bytes().to_vec() };
-        return Some((bytes, 1));
+        return homedir_bytes().map(|bytes| (bytes, 1));
     }
     #[cfg(unix)]
     {
@@ -183,8 +187,7 @@ fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
     }
     dst[..len].copy_from_slice(&value);
     dst[len] = 0;
-    // SAFETY: `dst[..=len]` is NUL-terminated within `dst`.
-    let trailing_sep = unsafe { after_pathsep(dst.as_ptr(), dst.as_ptr().add(len)) };
+    let trailing_sep = len > 0 && is_pathsep(i32::from(dst[len - 1] as std::ffi::c_char));
     if trailing_sep
         && !(cfg!(windows) && dst[len - 1] == b':')
         && is_pathsep(i32::from(src[consumed]))
@@ -192,6 +195,73 @@ fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
         consumed += 1;
     }
     Some((consumed, len))
+}
+
+/// Safe Rust expansion kernel writing into `dst` (up to `dst.len() - 1` bytes + NUL).
+fn expand_env_into(
+    source_with_nul: &[u8],
+    dst: &mut [u8],
+    esc: bool,
+    one: bool,
+    prefix: Option<&[u8]>,
+) -> usize {
+    let limit = dst.len().saturating_sub(1);
+    let mut pos = source_with_nul
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .unwrap_or(source_with_nul.len().saturating_sub(1));
+    let mut written = 0;
+    let mut at_start = true;
+    while pos < source_with_nul.len() && source_with_nul[pos] != 0 && written < limit {
+        let src = &source_with_nul[pos..];
+        let room = limit - written;
+        if src.starts_with(b"`=") {
+            // SAFETY: `src` is NUL-terminated and starts with `` `= ``; `e_skip_expr` advances within `src`.
+            let consumed = unsafe {
+                let mut end = src.as_ptr().add(2).cast_mut();
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_skip_expr(&mut end, ptr::null_mut());
+                end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`')
+            };
+            let copied = consumed.min(room);
+            dst[written..written + copied].copy_from_slice(&src[..copied]);
+            pos += consumed;
+            written += copied;
+            continue;
+        }
+        if (src[0] == b'$' || (src[0] == b'~' && at_start))
+            && let Some((consumed, copied)) =
+                substitute(src, &mut dst[written..written + room], esc)
+        {
+            pos += consumed;
+            written += copied;
+            continue;
+        }
+        at_start = !one && (src[0] == b' ' || src[0] == b',');
+        if src[0] == b'\\' && src.get(1).copied().unwrap_or(0) != 0 {
+            dst[written] = b'\\';
+            pos += 1;
+            written += 1;
+        }
+        if written < limit {
+            dst[written] = source_with_nul[pos];
+            pos += 1;
+            written += 1;
+            if prefix.is_some_and(|p| source_with_nul[..pos].ends_with(p)) {
+                at_start = true;
+            }
+        }
+    }
+    if !dst.is_empty() {
+        dst[written] = 0;
+    }
+    written
+}
+
+pub(super) fn expand_env_bytes(src: &CStr, one: bool, capacity: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; capacity.max(1)];
+    let written = expand_env_into(src.to_bytes_with_nul(), &mut buf, false, one, None);
+    buf.truncate(written);
+    buf
 }
 
 pub unsafe extern "C" fn reovim_expand_env_esc(
@@ -202,66 +272,27 @@ pub unsafe extern "C" fn reovim_expand_env_esc(
     one: bool,
     prefix: *const u8,
 ) -> usize {
-    unsafe {
-        let source = CStr::from_ptr(source.cast()).to_bytes_with_nul();
-        let prefix = (!prefix.is_null()).then(|| CStr::from_ptr(prefix.cast()).to_bytes());
-        let mut pos = reovim_text_skipwhite(source.as_ptr()).offset_from_unsigned(source.as_ptr());
-        let mut written = 0;
-        let limit = capacity.saturating_sub(1).max(0) as usize;
-        let mut at_start = true;
-        while source[pos] != 0 && written < limit {
-            let src = &source[pos..];
-            let out = dst.add(written);
-            let room = limit - written;
-            if src.starts_with(b"`=") {
-                let mut end = src.as_ptr().add(2).cast_mut();
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_skip_expr(&mut end, ptr::null_mut());
-                let consumed = end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`');
-                let copied = consumed.min(room);
-                ptr::copy_nonoverlapping(src.as_ptr(), out, copied);
-                pos += consumed;
-                written += copied;
-                continue;
-            }
-            if (src[0] == b'$' || (src[0] == b'~' && at_start))
-                && let Some((consumed, copied)) =
-                    substitute(src, core::slice::from_raw_parts_mut(out, room), esc)
-            {
-                pos += consumed;
-                written += copied;
-                continue;
-            }
-            at_start = !one && (src[0] == b' ' || src[0] == b',');
-            if src[0] == b'\\' && src[1] != 0 {
-                *out = b'\\';
-                pos += 1;
-                written += 1;
-            }
-            if written < limit {
-                *dst.add(written) = source[pos];
-                pos += 1;
-                written += 1;
-                if prefix.is_some_and(|p| source[..pos].ends_with(p)) {
-                    at_start = true;
-                }
-            }
-        }
-        *dst.add(written) = 0;
-        written
-    }
+    let cap = capacity.max(0) as usize;
+    // SAFETY: Caller passes valid NUL-terminated `source`, optional `prefix`, and `cap` writable bytes at `dst`.
+    let (source_bytes, prefix_bytes, out_slice) = unsafe {
+        (
+            CStr::from_ptr(source.cast()).to_bytes_with_nul(),
+            (!prefix.is_null()).then(|| CStr::from_ptr(prefix.cast()).to_bytes()),
+            core::slice::from_raw_parts_mut(dst, cap),
+        )
+    };
+    expand_env_into(source_bytes, out_slice, esc, one, prefix_bytes)
 }
 
 pub unsafe fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
+    // SAFETY: Delegates to `reovim_expand_env_esc` with caller's pointer contract.
     unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
 }
 
 fn reovim_expand_env_save_opt(src: &CStr, one: bool, capacity: i32) -> *mut u8 {
-    // SAFETY: Allocates `capacity` writable bytes and expands valid NUL-terminated `src`.
-    unsafe {
-        let dst = xmalloc(capacity as usize).cast();
-        reovim_expand_env_esc(src.as_ptr().cast(), dst, capacity, false, one, ptr::null());
-        dst
-    }
+    let bytes = expand_env_bytes(src, one, capacity.max(1) as usize);
+    // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
+    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 
 pub(super) fn reovim_expand_env_save(src: &CStr, capacity: i32) -> *mut u8 {
