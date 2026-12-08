@@ -26,7 +26,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    mem, ptr, slice,
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,63 +60,48 @@ fn has(o: &UserOptions, k: usize) -> bool {
     o.present & USER_BITS[k] != 0
 }
 use super::helpers::{bytes, expect_cstr as expect, invalid_str as invalid, set_error as fail};
+fn split_map_lhs_rhs(all: &[u8]) -> (usize, Option<usize>) {
+    let lhs = all
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(all.len());
+    let rhs = all[lhs..]
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .map(|off| lhs + off);
+    (lhs, rhs)
+}
+
 unsafe fn parse_map(arg: *const u8, arena: *mut Arena) -> Array {
+    // SAFETY: Caller supplies a NUL-terminated `arg` pointer and null/valid `arena`.
     unsafe {
         let all = bytes(arg);
-        let short = all.len().min(8);
-        let mut lhs = all[..short]
-            .iter()
-            .position(|b| matches!(b, b' ' | b'\t'))
-            .unwrap_or(short);
-        if lhs == 8 {
-            let start = arg.add(lhs);
-            let space = crate::text::reovim_text_memscan(start, b' ' as _, all.len() - lhs);
-            let end = crate::text::reovim_text_memscan(
-                start,
-                b'\t' as _,
-                space.offset_from(start) as usize,
-            );
-            lhs = end.offset_from(arg) as usize;
-        }
-        let mut out = helpers::arena_array(arena, 2);
-        out.items.write(Object {
-            kind: 4,
-            data: ApiData {
-                string: String {
-                    data: arg.cast_mut(),
-                    size: lhs,
-                },
-            },
+        let (lhs, rhs) = split_map_lhs_rhs(all);
+        let first = string_object(String {
+            data: arg.cast_mut(),
+            size: lhs,
         });
-        out.size = 1;
-        let mut rhs = lhs;
-        while rhs < all.len() && matches!(all[rhs], b' ' | b'\t') {
-            rhs += 1;
-        }
-        if rhs < all.len() {
-            out.items.add(1).write(Object {
-                kind: 4,
-                data: ApiData {
-                    string: String {
-                        data: arg.add(rhs).cast_mut(),
-                        size: all.len() - rhs,
-                    },
-                },
+        if let Some(rhs_off) = rhs {
+            let second = string_object(String {
+                data: arg.add(rhs_off).cast_mut(),
+                size: all.len() - rhs_off,
             });
-            out.size = 2;
+            helpers::arena_array_from_slice(arena, &[first, second])
+        } else {
+            helpers::arena_array_from_slice(arena, &[first])
         }
-        out
     }
 }
+fn is_ascii_blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| matches!(b, b' ' | b'\t'))
+}
 unsafe fn iswhite(s: String) -> bool {
-    unsafe {
-        if s.size == 0 {
-            return true;
-        }
-        core::slice::from_raw_parts(s.data, s.size)
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
+    if s.size == 0 || s.data.is_null() {
+        return true;
     }
+    // SAFETY: Caller supplies a valid `ApiString` with `s.size` readable bytes.
+    let raw = unsafe { slice::from_raw_parts(s.data, s.size) };
+    is_ascii_blank(raw)
 }
 unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
     unsafe {
@@ -553,16 +538,104 @@ unsafe fn put(d: &mut Dict, key: &CStr, v: Object) {
         d.size += 1;
     }
 }
+const fn empty_exarg() -> Exarg {
+    Exarg {
+        arg: ptr::null_mut(),
+        args: ptr::null_mut(),
+        arglens: ptr::null_mut(),
+        argc: 0,
+        nextcmd: ptr::null_mut(),
+        cmd: ptr::null_mut(),
+        cmdlinep: ptr::null_mut(),
+        cmdline_tofree: ptr::null_mut(),
+        cmdidx: 0,
+        argt: 0,
+        skip: 0,
+        forceit: 0,
+        addr_count: 0,
+        line1: 0,
+        line2: 0,
+        addr_type: 0,
+        flags: 0,
+        do_ecmd_cmd: ptr::null_mut(),
+        do_ecmd_lnum: 0,
+        append: 0,
+        usefilter: 0,
+        amount: 0,
+        regname: 0,
+        force_bin: 0,
+        read_edit: 0,
+        mkdir_p: 0,
+        force_ff: 0,
+        force_enc: 0,
+        bad_char: 0,
+        useridx: 0,
+        errmsg: ptr::null_mut(),
+        ea_getline: ptr::null(),
+        cookie: ptr::null_mut(),
+        cstack: ptr::null_mut(),
+    }
+}
+
+const fn empty_parse_info() -> ParseInfo {
+    ParseInfo {
+        modifiers: dispatch::NativeModifiers {
+            flags: 0,
+            split: 0,
+            tab: 0,
+            filter_pattern: ptr::null_mut(),
+            filter_match: mem::MaybeUninit::zeroed(),
+            filter_force: false,
+            verbose: 0,
+            saved_eventignore: ptr::null_mut(),
+            sandbox: 0,
+            saved_verbose: 0,
+            saved_silent: 0,
+            saved_scroll: 0,
+            error_silent: 0,
+        },
+        file: false,
+        bar: false,
+    }
+}
+
+fn validate_cmd_arg_count(argt: u32, argc: usize, masks: &[u32]) -> bool {
+    let bits = argt & (masks[4] | masks[5] | masks[6]);
+    if bits == masks[4] | masks[5] | masks[6] {
+        argc == 1
+    } else if bits == masks[4] | masks[5] {
+        argc <= 1
+    } else if bits == masks[4] | masks[6] {
+        argc >= 1
+    } else if bits == masks[4] {
+        true
+    } else {
+        argc == 0
+    }
+}
+
+fn parse_mod_split(value: &[u8], m_splits: &[i32]) -> Option<i32> {
+    match value {
+        b"" => Some(0),
+        b"aboveleft" | b"leftabove" => Some(m_splits[0]),
+        b"belowright" | b"rightbelow" => Some(m_splits[1]),
+        b"topleft" => Some(m_splits[3]),
+        b"botright" => Some(m_splits[2]),
+        _ => None,
+    }
+}
+
 unsafe fn parse(
     input: String,
     _opts: *const c_void,
     a: *mut Arena,
     e: *mut Error,
 ) -> CommandOptions {
+    // SAFETY: Caller supplies valid API string, arena, and error pointers.
     unsafe {
         let mut out = CommandOptions::default();
-        let mut ea = mem::zeroed::<Exarg>();
-        let mut info = mem::zeroed::<ParseInfo>();
+        let mut ea = empty_exarg();
+        let mut info = empty_parse_info();
         let mut cmdline =
             allocation::reovim_arena_memdupz(a, input.data.cast(), input.size).cast::<u8>();
         let mut error = ptr::null();
@@ -585,13 +658,12 @@ unsafe fn parse(
             args = parse_map(ea.arg, a);
         } else if ea.argt & masks[5] != 0 {
             if *ea.arg != 0 {
-                args = helpers::arena_array(a, 1);
-                push(
-                    &mut args,
-                    string_object(String {
+                args = helpers::arena_array_from_slice(
+                    a,
+                    &[string_object(String {
                         data: ea.arg,
                         size: length,
-                    }),
+                    })],
                 );
             }
         } else {
@@ -639,12 +711,14 @@ unsafe fn parse(
         out.cmd = borrowed(name);
         out.present |= CMD_BITS[0];
         if ea.argt & masks[7] != 0 && ea.addr_count > 0 {
-            let mut range = helpers::arena_array(a, 2);
-            if ea.addr_count > 1 {
-                push(&mut range, integer(ea.line1 as i64));
-            }
-            push(&mut range, integer(ea.line2 as i64));
-            out.range = range;
+            out.range = if ea.addr_count > 1 {
+                helpers::arena_array_from_slice(
+                    a,
+                    &[integer(ea.line1 as i64), integer(ea.line2 as i64)],
+                )
+            } else {
+                helpers::arena_array_from_slice(a, &[integer(ea.line2 as i64)])
+            };
             out.present |= CMD_BITS[1];
         }
         if ea.argt & masks[10] != 0 {
@@ -899,24 +973,34 @@ unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args
             text.push(b' ');
             text.push(e.regname as u8);
         }
-        e.argc = args.size;
-        e.arglens = if args.size > 0 {
-            allocation::reovim_xcalloc(args.size, mem::size_of::<usize>()).cast()
+        let arg_items = if args.size > 0 && !args.items.is_null() {
+            slice::from_raw_parts(args.items, args.size)
+        } else {
+            &[]
+        };
+        e.argc = arg_items.len();
+        e.arglens = if !arg_items.is_empty() {
+            allocation::reovim_xcalloc(arg_items.len(), mem::size_of::<usize>()).cast()
         } else {
             ptr::null_mut()
         };
         let arg_index = text.len();
-        let mut extra = args.size + 1;
-        for i in 0..args.size {
-            extra += (*args.items.add(i)).data.string.size;
-        }
+        let extra: usize = arg_items.len()
+            + 1
+            + arg_items
+                .iter()
+                .map(|item| item.data.string.size)
+                .sum::<usize>();
         text.reserve(extra);
-        for i in 0..args.size {
-            let s = (*args.items.add(i)).data.string;
-            *e.arglens.add(i) = s.size;
-            text.push(b' ');
-            if s.size > 0 {
-                text.extend_from_slice(core::slice::from_raw_parts(s.data, s.size));
+        if !arg_items.is_empty() {
+            let arglens = slice::from_raw_parts_mut(e.arglens, arg_items.len());
+            for (dst_len, item) in arglens.iter_mut().zip(arg_items) {
+                let s = item.data.string;
+                *dst_len = s.size;
+                text.push(b' ');
+                if s.size > 0 {
+                    text.extend_from_slice(slice::from_raw_parts(s.data, s.size));
+                }
             }
         }
         text.push(0);
@@ -924,18 +1008,22 @@ unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args
         let storage = allocation::reovim_xmemdup(text.as_ptr().cast(), len).cast::<u8>();
         drop(text);
         e.cmd = storage.add(name_index);
-        e.args = if args.size > 0 {
-            allocation::reovim_xcalloc(args.size, mem::size_of::<*mut u8>()).cast()
+        e.args = if !arg_items.is_empty() {
+            allocation::reovim_xcalloc(arg_items.len(), mem::size_of::<*mut u8>()).cast()
         } else {
             ptr::null_mut()
         };
         let mut offset = arg_index;
-        for i in 0..args.size {
-            offset += 1;
-            *e.args.add(i) = storage.add(offset);
-            offset += *e.arglens.add(i);
+        if !arg_items.is_empty() {
+            let arglens = slice::from_raw_parts(e.arglens, arg_items.len());
+            let arg_ptrs = slice::from_raw_parts_mut(e.args, arg_items.len());
+            for (dst_ptr, &arg_len) in arg_ptrs.iter_mut().zip(arglens) {
+                offset += 1;
+                *dst_ptr = storage.add(offset);
+                offset += arg_len;
+            }
         }
-        e.arg = if args.size > 0 {
+        e.arg = if !arg_items.is_empty() {
             *e.args
         } else {
             storage.add(len - 1)
@@ -957,6 +1045,7 @@ pub struct ExecuteOptions {
     pub output: bool,
 }
 #[repr(C)]
+#[derive(Default)]
 pub struct MagicOptions {
     pub present: u64,
     pub file: bool,
@@ -986,11 +1075,47 @@ pub struct ModOptions {
     pub vertical: bool,
     pub split: String,
 }
+impl Default for ModOptions {
+    fn default() -> Self {
+        Self {
+            present: 0,
+            silent: false,
+            emsg_silent: false,
+            unsilent: false,
+            filter: helpers::empty_dict(),
+            sandbox: false,
+            noautocmd: false,
+            browse: false,
+            confirm: false,
+            hide: false,
+            horizontal: false,
+            keepalt: false,
+            keepjumps: false,
+            keepmarks: false,
+            keeppatterns: false,
+            lockmarks: false,
+            noswapfile: false,
+            tab: 0,
+            verbose: 0,
+            vertical: false,
+            split: helpers::empty_string(),
+        }
+    }
+}
 #[repr(C)]
 pub struct FilterOptions {
     pub present: u64,
     pub pattern: String,
     pub force: bool,
+}
+impl Default for FilterOptions {
+    fn default() -> Self {
+        Self {
+            present: 0,
+            pattern: helpers::empty_string(),
+            force: false,
+        }
+    }
 }
 /// Pure Safe Rust equivalent of C `strtol(s, &endptr, 10)` on LP64.
 /// Returns `(value, consumed_bytes)` where `consumed_bytes == 0` when no digits were parsed.
@@ -1071,12 +1196,13 @@ unsafe fn execute(
     a: *mut Arena,
     e: *mut Error,
 ) -> String {
+    // SAFETY: Caller supplies valid command/execute options, arena, and error pointers.
     unsafe {
         use crate::command::{arguments, ranges};
         let cmd = &*cmd;
         let opts = &*opts;
-        let mut ea = mem::zeroed::<Exarg>();
-        let mut info = mem::zeroed::<ParseInfo>();
+        let mut ea = empty_exarg();
+        let mut info = empty_parse_info();
         let mut line = ptr::null_mut();
         let mut args = helpers::empty_array();
         let mut ret = helpers::empty_string();
@@ -1187,9 +1313,13 @@ unsafe fn execute(
                     }
                 }
                 if !count_arg {
-                    args = helpers::arena_array(a, cmd.args.size);
-                    for i in 0..cmd.args.size {
-                        let elem = *cmd.args.items.add(i);
+                    let cmd_args = if cmd.args.size > 0 && !cmd.args.items.is_null() {
+                        slice::from_raw_parts(cmd.args.items, cmd.args.size)
+                    } else {
+                        &[]
+                    };
+                    args = helpers::arena_array(a, cmd_args.len());
+                    for &elem in cmd_args {
                         let string = match elem.kind {
                             1 => {
                                 let text = if elem.data.boolean { c"1" } else { c"0" };
@@ -1229,19 +1359,7 @@ unsafe fn execute(
                         };
                         push(&mut args, string);
                     }
-                    let bits = ea.argt & (masks[4] | masks[5] | masks[6]);
-                    let valid = if bits == masks[4] | masks[5] | masks[6] {
-                        args.size == 1
-                    } else if bits == masks[4] | masks[5] {
-                        args.size <= 1
-                    } else if bits == masks[4] | masks[6] {
-                        args.size >= 1
-                    } else if bits == masks[4] {
-                        true
-                    } else {
-                        args.size == 0
-                    };
-                    if !valid {
+                    if !validate_cmd_arg_count(ea.argt, args.size, masks) {
                         fail(e, 1, b"Wrong number of arguments");
                         break 'command;
                     }
@@ -1265,17 +1383,21 @@ unsafe fn execute(
                     expect(e, c"range", c"<=2 elements", ptr::null());
                     break 'command;
                 }
-                ea.addr_count = cmd.range.size as i32;
-                for i in 0..cmd.range.size {
-                    let item = *cmd.range.items.add(i);
+                let range_items = if cmd.range.size > 0 && !cmd.range.items.is_null() {
+                    slice::from_raw_parts(cmd.range.items, cmd.range.size)
+                } else {
+                    &[]
+                };
+                ea.addr_count = range_items.len() as i32;
+                for &item in range_items {
                     if item.kind != 2 || item.data.integer < 0 {
                         expect(e, c"range element", c"non-negative Integer", ptr::null());
                         break 'command;
                     }
                 }
-                if cmd.range.size > 0 {
-                    ea.line1 = (*cmd.range.items).data.integer as i32;
-                    ea.line2 = (*cmd.range.items.add(cmd.range.size - 1)).data.integer as i32;
+                if let (Some(&first), Some(&last)) = (range_items.first(), range_items.last()) {
+                    ea.line1 = first.data.integer as i32;
+                    ea.line2 = last.data.integer as i32;
                 }
                 if !ranges::reovim_cmd_invalid_range(&mut ea).is_null() {
                     invalid(e, c"range", c"".as_ptr().cast(), 0);
@@ -1345,7 +1467,7 @@ unsafe fn execute(
                 break 'command;
             }
             if present(6) {
-                let mut magic = mem::zeroed::<MagicOptions>();
+                let mut magic = MagicOptions::default();
                 if !helpers::reovim_api_api_dict_to_keydict(
                     (&mut magic as *mut MagicOptions).cast(),
                     KeyDict_cmd_magic_get_field,
@@ -1374,7 +1496,7 @@ unsafe fn execute(
                 info.bar = ea.argt & masks[3] != 0;
             }
             if present(7) {
-                let mut mods = mem::zeroed::<ModOptions>();
+                let mut mods = ModOptions::default();
                 if !helpers::reovim_api_api_dict_to_keydict(
                     (&mut mods as *mut ModOptions).cast(),
                     KeyDict_cmd_mods_get_field,
@@ -1384,7 +1506,7 @@ unsafe fn execute(
                     break 'command;
                 }
                 if mods.present & MOD_BITS[3] != 0 {
-                    let mut filter = mem::zeroed::<FilterOptions>();
+                    let mut filter = FilterOptions::default();
                     if !helpers::reovim_api_api_dict_to_keydict(
                         (&mut filter as *mut FilterOptions).cast(),
                         KeyDict_cmd_mods_filter_get_field,
@@ -1421,16 +1543,9 @@ unsafe fn execute(
                     info.modifiers.split |= m_splits[5];
                 }
                 if mods.present & MOD_BITS[19] != 0 {
-                    let split = match bytes(mods.split.data) {
-                        b"" => 0,
-                        b"aboveleft" | b"leftabove" => m_splits[0],
-                        b"belowright" | b"rightbelow" => m_splits[1],
-                        b"topleft" => m_splits[3],
-                        b"botright" => m_splits[2],
-                        _ => {
-                            invalid(e, c"mods.split", c"".as_ptr().cast(), 0);
-                            break 'command;
-                        }
+                    let Some(split) = parse_mod_split(bytes(mods.split.data), m_splits) else {
+                        invalid(e, c"mods.split", c"".as_ptr().cast(), 0);
+                        break 'command;
                     };
                     info.modifiers.split |= split;
                 }
@@ -1494,7 +1609,7 @@ unsafe fn execute(
             if opts.output {
                 *crate::message::host::capture().cast_mut() = &mut capture;
             }
-            let mut saved = mem::zeroed();
+            let mut saved = helpers::TryState::default();
             helpers::reovim_api_try_enter(&mut saved);
             if opts.output {
                 reovim_base::editor_globals::add_msg_silent(1);
@@ -1700,5 +1815,59 @@ mod tests {
         assert_eq!(opts.magic.size, 0);
         assert_eq!(opts.mods.size, 0);
         assert_eq!(opts.nargs.kind, 0);
+    }
+
+    #[test]
+    fn split_map_lhs_rhs_and_blank_checks() {
+        assert_eq!(
+            super::split_map_lhs_rhs(b"<leader>ff :echo 1"),
+            (10, Some(11))
+        );
+        assert_eq!(super::split_map_lhs_rhs(b"a\t  b c"), (1, Some(4)));
+        assert_eq!(super::split_map_lhs_rhs(b"onlylhs"), (7, None));
+        assert_eq!(super::split_map_lhs_rhs(b"lhs   \t"), (3, None));
+        assert_eq!(super::split_map_lhs_rhs(b""), (0, None));
+        assert!(super::is_ascii_blank(b" \t "));
+        assert!(!super::is_ascii_blank(b" x "));
+    }
+
+    #[test]
+    fn safe_defaults_and_validators_without_unsafe() {
+        let ea = super::empty_exarg();
+        assert!(ea.cmd.is_null());
+        assert_eq!(ea.argc, 0);
+        let info = super::empty_parse_info();
+        assert!(!info.file && !info.bar);
+        assert!(info.modifiers.filter_pattern.is_null());
+
+        let magic = super::MagicOptions::default();
+        assert_eq!(magic.present, 0);
+        assert!(!magic.file && !magic.bar);
+        let mods = super::ModOptions::default();
+        assert_eq!(mods.present, 0);
+        assert_eq!(mods.filter.size, 0);
+        assert!(mods.split.data.is_null());
+        let filter = super::FilterOptions::default();
+        assert_eq!(filter.present, 0);
+        assert!(!filter.force);
+
+        let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4];
+        assert!(super::validate_cmd_arg_count(0x1 | 0x2 | 0x4, 1, &masks));
+        assert!(!super::validate_cmd_arg_count(0x1 | 0x2 | 0x4, 0, &masks));
+        assert!(super::validate_cmd_arg_count(0x1 | 0x2, 0, &masks));
+        assert!(!super::validate_cmd_arg_count(0x1 | 0x2, 2, &masks));
+        assert!(super::validate_cmd_arg_count(0x1 | 0x4, 3, &masks));
+        assert!(!super::validate_cmd_arg_count(0x1 | 0x4, 0, &masks));
+        assert!(super::validate_cmd_arg_count(0x1, 5, &masks));
+        assert!(super::validate_cmd_arg_count(0, 0, &masks));
+        assert!(!super::validate_cmd_arg_count(0, 1, &masks));
+
+        let splits = [10, 20, 30, 40];
+        assert_eq!(super::parse_mod_split(b"", &splits), Some(0));
+        assert_eq!(super::parse_mod_split(b"aboveleft", &splits), Some(10));
+        assert_eq!(super::parse_mod_split(b"rightbelow", &splits), Some(20));
+        assert_eq!(super::parse_mod_split(b"botright", &splits), Some(30));
+        assert_eq!(super::parse_mod_split(b"topleft", &splits), Some(40));
+        assert_eq!(super::parse_mod_split(b"sideways", &splits), None);
     }
 }
