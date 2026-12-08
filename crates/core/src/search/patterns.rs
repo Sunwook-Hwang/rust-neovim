@@ -454,28 +454,27 @@ fn find_rawstring_end(
     end: &crate::value::mbyte::Position,
 ) -> bool {
     let delim = rawstring_delim(line, start.col.max(0) as usize).to_vec();
-    let buf = curbuf_ptr();
-    // SAFETY: Called on the main thread with a live current buffer and valid line range `start..=end`.
-    unsafe {
-        for n in start.line..=end.line {
-            let s = crate::storage::memline::native::ml_get_buf(buf, n);
-            let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-            let start_col = if n == start.line {
-                start.col.max(0) as usize + 1
-            } else {
-                0
-            };
-            let end_col = if n == end.line {
-                Some(end.col.max(0) as usize)
-            } else {
-                None
-            };
-            if line_has_rawstring_close(s_bytes, start_col, end_col, &delim) {
-                return true;
-            }
+    let Some(buf) = crate::value::window::host::curbuf_live() else {
+        return false;
+    };
+    for n in start.line..=end.line {
+        let start_col = if n == start.line {
+            start.col.max(0) as usize + 1
+        } else {
+            0
+        };
+        let end_col = if n == end.line {
+            Some(end.col.max(0) as usize)
+        } else {
+            None
+        };
+        if crate::storage::memline::native::with_buf_line(buf, n, |s_bytes| {
+            line_has_rawstring_close(s_bytes, start_col, end_col, &delim)
+        }) {
+            return true;
         }
-        false
     }
+    false
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct MpsMatch {
@@ -831,8 +830,8 @@ unsafe fn search_for_exact_line(
             {
                 if compare(
                     retired::is_ignorecase(),
-                    core::ffi::CStr::from_ptr(line.add(col).cast()),
-                    pat_cstr,
+                    &line_bytes[col..],
+                    pat_cstr.to_bytes(),
                 ) == 0
                 {
                     return 1;
@@ -1652,7 +1651,7 @@ fn is_indexable_pattern(pat: &[u8]) -> bool {
 ///
 /// # Safety
 /// Must be called on the editor main thread with a valid buffer pointer.
-pub unsafe fn lookup_hl_match(
+pub fn lookup_hl_match(
     buf: *mut c_void,
     lnum: i32,
     min_col: i32,
@@ -3692,11 +3691,11 @@ fn wrap_warning(top: bool) {
     }
 }
 #[inline]
-fn compare(ic: bool, a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
+fn compare(ic: bool, a: &[u8], b: &[u8]) -> i32 {
     if ic {
-        crate::regex::compare(a.to_bytes(), b.to_bytes())
+        crate::regex::compare(a, b)
     } else {
-        match a.to_bytes().cmp(b.to_bytes()) {
+        match a.cmp(b) {
             core::cmp::Ordering::Less => -1,
             core::cmp::Ordering::Equal => 0,
             core::cmp::Ordering::Greater => 1,
@@ -3725,19 +3724,19 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail as char_available;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as cursor_shape;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
-fn move_position(pos: &mut crate::value::mbyte::Position, forward: bool, skipnul: bool) {
+fn move_position(pos: &mut crate::value::mbyte::Position, forward: bool, skipnul: bool) -> i32 {
     // SAFETY: `pos` is a valid mutable `Position` reference on the main thread.
     unsafe {
         if forward {
             if skipnul {
-                crate::storage::memline::reovim_ml_increment_skip(pos);
+                crate::storage::memline::reovim_ml_increment_skip(pos)
             } else {
-                crate::storage::memline::reovim_ml_increment(pos);
+                crate::storage::memline::reovim_ml_increment(pos)
             }
         } else if skipnul {
-            crate::storage::memline::reovim_ml_decrement_skip(pos);
+            crate::storage::memline::reovim_ml_decrement_skip(pos)
         } else {
-            crate::storage::memline::reovim_ml_decrement(pos);
+            crate::storage::memline::reovim_ml_decrement(pos)
         }
     }
 }
@@ -3982,14 +3981,7 @@ fn skip_expression(pat: &core::ffi::CStr, delim: i32, magic: bool, copy: &mut *m
 }
 #[inline]
 fn walk_position(pos: &mut crate::value::mbyte::Position, forward: bool) -> i32 {
-    // SAFETY: `pos` is a valid mutable `Position` reference on the main thread.
-    unsafe {
-        if forward {
-            crate::storage::memline::reovim_ml_increment_skip(pos)
-        } else {
-            crate::storage::memline::reovim_ml_decrement_skip(pos)
-        }
-    }
+    move_position(pos, forward, true)
 }
 #[inline]
 fn wrapped_autocmd() {
