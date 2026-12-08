@@ -2291,10 +2291,7 @@ impl LargeFileStore {
                                 .zip(memchr::memchr_iter(b'\n', raw))
                             {
                                 let raw_line_bytes = (nl - line_start + 1) as i64;
-                                let mut line_bytes = raw_line_bytes + eol_delta;
-                                if no_eol_last && lnum == self.total_lines {
-                                    line_bytes -= eol_target;
-                                }
+                                let line_bytes = raw_line_bytes + eol_delta;
                                 if offset < pos_size + line_bytes {
                                     if let Some(slot) = off {
                                         *slot = (offset - pos_size) as i32;
@@ -2315,10 +2312,7 @@ impl LargeFileStore {
                                 continue;
                             }
                             for &(_, len_with_nul) in &page.lines {
-                                let mut line_bytes = i64::from(len_with_nul) + i64::from(dos);
-                                if no_eol_last && cur_line == self.total_lines {
-                                    line_bytes -= eol_target;
-                                }
+                                let line_bytes = i64::from(len_with_nul) + i64::from(dos);
                                 if offset < size + line_bytes {
                                     if let Some(slot) = off {
                                         *slot = (offset - size) as i32;

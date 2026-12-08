@@ -2036,6 +2036,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                                 if !backup_copy {
                                     super::host::set_file_acl(filename, acl);
                                 }
+                                buf_set_file_id(buffer);
                             } else {
                                 end = 0;
                             }

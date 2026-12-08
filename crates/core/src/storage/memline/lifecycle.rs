@@ -458,6 +458,7 @@ unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: boo
         // `memline` so `mf_sync` writes a complete, recoverable swapfile instead of a 1-line stub.
         if !before_write && message && reovim_storage::large_file::is_active(b) {
             let l = line_state(b);
+            let was_empty = ((*l).flags & 1) != 0;
             (*l).count = 1;
             (*l).flags &= !1;
             (*l).number = 0;
@@ -483,6 +484,12 @@ unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: boo
                     }
                 });
             reovim_ml_flush(b, false);
+            if (*l).chunks.is_null() && (*l).count == 1 {
+                reovim_storage::memline::reovim_ml_update_chunk(b, 1, 1, 3);
+            }
+            if was_empty && (*l).count == 1 {
+                (*l).flags |= 1;
+            }
         }
         reovim_ml_find(b, 0, 2);
         // The target file flush can cover a swap barrier only along the write path.
