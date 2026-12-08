@@ -304,7 +304,7 @@ pub(crate) fn current_ctrl_x_mode() -> i32 {
 }
 
 #[inline]
-unsafe fn clear_cell_api_string(cell: &Cell<ApiString>) {
+fn clear_cell_api_string(cell: &Cell<ApiString>) {
     let mut pat = cell.get();
     // SAFETY: Caller owns the heap-allocated `ApiString` stored in `cell` on the main thread.
     unsafe { clear_string(&mut pat) };
@@ -887,8 +887,8 @@ pub(crate) mod host {
     pub(crate) use crate::spell::incoming::reovim_spell_expand_cap_direct as spell_capital;
     pub(crate) use crate::spell::incoming::reovim_spell_word_start_direct as spell_start;
     #[inline]
-    pub(crate) unsafe fn has_changed_event() -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn has_changed_event() -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0]) }
     }
     #[inline]
@@ -1048,10 +1048,10 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn index_error(index: i32) {
+    pub(crate) fn index_error(index: i32) {
         let mut buf = [0u8; 64];
         let _ = super::format_index_error_into(&mut buf, index);
-        // SAFETY: `buf` is a NUL-terminated error message; caller upholds main-thread runtime.
+        // SAFETY: `buf` is a NUL-terminated error message on the main-thread runtime.
         unsafe {
             crate::message::reovim_emsg(buf.as_ptr());
         }
@@ -1077,7 +1077,7 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn format_reference(number: i32, count: i32) {
+    pub(crate) fn format_reference(number: i32, count: i32) {
         // SAFETY: `match_reference` points to our thread-local `[u8; 81]` buffer and is not aliased during formatting.
         unsafe {
             let out = &mut *super::compl_state(|s| s.match_reference.get());
@@ -1126,10 +1126,10 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn scan_tags_message() {
+    pub(crate) fn scan_tags_message() {
         let mut buf = [0u8; 1025];
         let _ = super::format_scan_progress_into(&mut buf, b"Scanning tags.", None);
-        // SAFETY: `buf` is a NUL-terminated status message; caller upholds main-thread runtime.
+        // SAFETY: `buf` is a NUL-terminated status message on the main-thread runtime.
         unsafe {
             emit_scan_progress(buf.as_mut_ptr());
         }
@@ -1150,8 +1150,8 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(crate) unsafe fn indentation() -> i32 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn indentation() -> i32 {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe {
             let b = (*current_buffer()).cast::<u8>();
             crate::value::indent::reovim_indent_size_ts(
@@ -1201,13 +1201,13 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn suppress_scan() -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn suppress_scan() -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe { crate::options::reovim_shortmess(short_message_flags()[0]) }
     }
     #[inline]
-    pub(crate) unsafe fn suppress_menu() -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn suppress_menu() -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe { crate::options::reovim_shortmess(short_message_flags()[1]) }
     }
     #[inline]
@@ -1224,8 +1224,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height as popup_height;
     use crate::value::cindent::cursor as position;
     #[inline]
-    pub(crate) unsafe fn identifier(c: i32) -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn identifier(c: i32) -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe {
             crate::text::reovim_text_chartab(
                 c,
@@ -1236,8 +1236,8 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn filename(c: i32) -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn filename(c: i32) -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe {
             crate::text::reovim_text_chartab(c, crate::value::expression::text::chartab(), 64, true)
         }
@@ -1247,13 +1247,13 @@ pub(crate) mod host {
         crate::paths::reovim_path_separator(c, crate::value::abi_types::PATH_FLAGS, false)
     }
     #[inline]
-    pub(crate) unsafe fn printable(c: i32) -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn printable(c: i32) -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe { crate::unicode::reovim_isprint(c, crate::value::expression::text::chartab()) }
     }
     #[inline]
-    pub(crate) unsafe fn word(c: i32) -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn word(c: i32) -> bool {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe {
             crate::unicode::reovim_isword(
                 c,
@@ -1280,8 +1280,8 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn current_line() -> *mut u8 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn current_line() -> *mut u8 {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe { crate::storage::memline::reovim_ml_get((*position()).line) }
     }
     pub(crate) use crate::input::buffer::host::internal_error;
@@ -1311,8 +1311,8 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn completion_event(changed: bool) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn completion_event(changed: bool) {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe {
             if changed {
                 crate::input::edit::controller::autocommands(
@@ -1353,8 +1353,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as undisplay;
     pub(crate) use crate::value::expression::text::reovim_str_foldcase as fold_case;
     #[inline]
-    pub(crate) unsafe fn line_length() -> i32 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn line_length() -> i32 {
+        // SAFETY: `CompleteHost` FFI call; main-thread editor state is live.
         unsafe {
             crate::storage::memline::reovim_ml_get_length(*current_buffer(), (*position()).line)
         }
@@ -1437,43 +1437,49 @@ impl Drop for MsgHistOffGuard {
 
 use crate::ffi::libc_ext::fclose;
 macro_rules! export {
-    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+    (@emit [$($uns:tt)*] $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Native completion state and arguments satisfy the original function contract.
         #[allow(non_snake_case, unused_unsafe, clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Caller upholds the completion host and argument invariants.
-            unsafe {$body}
+        pub $($uns)* fn $name($($arg:$typ),*) -> $ret {
+            // SAFETY: Main-thread completion host and argument invariants hold.
+            unsafe { $body }
         }
     };
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+        export!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+        export!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
-        /// # Safety
-        /// Native completion state and arguments satisfy the original function contract.
-        #[allow(non_snake_case, unused_unsafe, clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Caller upholds the completion host and argument invariants.
-            unsafe {$body}
-        }
+        export!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
     };
 }
 macro_rules! export_c {
-    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+    (@emit [$($uns:tt)*] $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Native completion state and arguments satisfy the original function contract.
         #[allow(unused_unsafe)]
-        pub unsafe fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Caller upholds the completion host and argument invariants.
-            unsafe {$body}
+        pub $($uns)* fn $name($($arg:$typ),*) -> $ret {
+            // SAFETY: Main-thread completion host and argument invariants hold.
+            unsafe { $body }
         }
     };
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+        export_c!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export_c!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+        export_c!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
-        /// # Safety
-        /// Native completion state and arguments satisfy the original function contract.
-        #[allow(unused_unsafe)]
-        pub unsafe fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Caller upholds the completion host and argument invariants.
-            unsafe {$body}
-        }
+        export_c!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
     };
 }
 pub fn reovim_ctrl_x_mode_not_default() -> bool {
@@ -1689,7 +1695,7 @@ fn parse_cpt_max_matches(part: &[u8]) -> Option<i32> {
     })
 }
 
-export!(reovim_vim_is_ctrl_x_key,(key:i32)->bool,{
+export!(safe reovim_vim_is_ctrl_x_key,(key:i32)->bool,{
     if key == 18 && compl_state(|s| s.mode.get()) != 19 {
         return true;
     }
@@ -1704,7 +1710,7 @@ export!(reovim_vim_is_ctrl_x_key,(key:i32)->bool,{
         }
     }
 });
-export!(reovim_ins_compl_accept_char,(character:i32)->bool,{
+export!(safe reovim_ins_compl_accept_char,(character:i32)->bool,{
     if compl_state(|s| s.autocomplete.get()) && compl_state(|s| s.nonkeyword.get()) {return false;}
     if compl_state(|s| s.mode.get()) & 256!=0 {return host::identifier(character);}
     match compl_state(|s| s.mode.get()) {
@@ -1767,7 +1773,7 @@ export!(reovim_strip_caret_numbers_in_place,(text:*mut u8)->(),{
     let new_len = strip_caret_numbers_slice(slice);
     *text.add(new_len) = 0;
 });
-export!(reovim_ins_compl_key2dir,(key:i32)->i32,{
+export!(safe reovim_ins_compl_key2dir,(key:i32)->i32,{
     compl_key_direction(
         key,
         host::deferred_keys().contains(&key),
@@ -1776,7 +1782,7 @@ export!(reovim_ins_compl_key2dir,(key:i32)->i32,{
         host::backward_keys().contains(&key),
     )
 });
-export!(reovim_ins_compl_key2count,(key:i32)->i32,{
+export!(safe reovim_ins_compl_key2count,(key:i32)->i32,{
     if host::deferred_keys().contains(&key) {return (*host::requested()-compl_state(|s| s.selected.get())).wrapping_abs();}
     if tail::reovim_ins_compl_pum_key(key) && !host::vertical_keys().contains(&key) {
         compl_page_count(host::popup_height())
@@ -1799,13 +1805,13 @@ export_c!(reovim_ins_compl_item_free,(entry:*mut Match)->(),{
     for text in (*entry).display {crate::allocation::xfree(text.cast());}
     crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*entry).user_data));crate::allocation::xfree(entry.cast());
 });
-export!(reovim_ins_compl_make_cyclic,()->i32,{
+export!(safe reovim_ins_compl_make_cyclic,()->i32,{
     let mut entry= compl_first_match();if entry.is_null() {return 0;}
     let mut count=0;
     while !(*entry).next.is_null() && (*entry).next!= compl_first_match() {entry=(*entry).next;count+=1;}
     (*entry).next= compl_first_match();(*compl_first_match()).previous=entry;count
 });
-export!(reovim_get_cpt_sources_count,()->i32,{
+export!(safe reovim_get_cpt_sources_count,()->i32,{
     let source= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
     if source.is_null() { return 0; }
     count_cpt_sources_bytes(core::ffi::CStr::from_ptr(source.cast()).to_bytes())
@@ -1835,7 +1841,7 @@ unsafe fn clear_string(string: *mut ApiString) {
         (*string).size = 0;
     }
 }
-export!(reovim_ins_compl_free,()->(),{
+export!(safe reovim_ins_compl_free,()->(),{
     compl_state(|s| clear_cell_api_string(&s.pattern));clear_string(host::leader());
     compl_index_clear();
     if compl_first_match().is_null() {
@@ -1860,13 +1866,13 @@ export!(reovim_ins_compl_free,()->(),{
     match_arena_clear();
     set_compl_first_match(ptr::null_mut());set_compl_curr_match(ptr::null_mut());set_compl_shown_match(ptr::null_mut());compl_state(|s| s.old_match.set(ptr::null_mut()));
 });
-export_c!(reovim_ins_compl_has_preinsert,()->bool,{
+export_c!(safe reovim_ins_compl_has_preinsert,()->bool,{
     let flags=completion_flags();
     if compl_state(|s| s.autocomplete.get()) && *host::ignore_case()!=0 && *host::infer_case()==0 {return false;}
     if !compl_state(|s| s.autocomplete.get()) {flags & (host::preinsert()|retired::host_retired::fuzzy()|host::menu_one())==host::preinsert()|host::menu_one()}
     else {flags & (host::preinsert()|retired::host_retired::fuzzy())==host::preinsert()}
 });
-export!(reovim_pum_enough_matches,()->bool,{
+export!(safe reovim_pum_enough_matches,()->bool,{
     let mut entry= compl_first_match();let mut count=0;
     loop {
         if entry.is_null() {break;}
@@ -1875,7 +1881,7 @@ export!(reovim_pum_enough_matches,()->bool,{
     }
     if completion_flags() & host::menu_one()!=0 || compl_state(|s| s.autocomplete.get()) {count>=1} else {count>=2}
 });
-export!(reovim_compl_match_curr_select,(selected:i32)->bool,{
+export!(safe reovim_compl_match_curr_select,(selected:i32)->bool,{
     if selected<0 {return false;}
     let mut entry= compl_first_match();let mut selected_index= -1;let mut index=0;
     loop {
@@ -1905,7 +1911,7 @@ export!(reovim_ins_compl_set_original_text,(text:*mut u8,length:usize)->(),{
     clear_string(ptr::addr_of_mut!((*entry).text));
     (*entry).text = alloc_api_string(core::slice::from_raw_parts(text, length));
 });
-export!(reovim_ins_compl_update_sequence_numbers,()->(),{
+export!(safe reovim_ins_compl_update_sequence_numbers,()->(),{
     let forward= compl_state(|s| s.direction.get())==1;debug_assert!(forward || compl_state(|s| s.direction.get()) == -1);
     let mut entry=if forward {(*compl_curr_match()).previous} else {(*compl_curr_match()).next};
     let mut number=0;
@@ -2058,7 +2064,7 @@ export!(reovim_set_ref_in_cpt_callbacks,(callbacks:*mut Callback,count:i32,copy_
     }
     false
 });
-export!(reovim_set_ref_in_insexpand_funcs,(copy_id:i32)->bool,{
+export!(safe reovim_set_ref_in_insexpand_funcs,(copy_id:i32)->bool,{
     for callback in host::global_callbacks() {
         if crate::value::expression::evaluator::reovim_set_ref_in_callback(callback,copy_id,ptr::null_mut(),ptr::null_mut()) {return true;}
     }
@@ -2067,12 +2073,12 @@ export!(reovim_set_ref_in_insexpand_funcs,(copy_id:i32)->bool,{
     compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = cached);
     found
 });
-export!(reovim_get_complete_funcname,(kind:i32)->*mut u8,{
+export!(safe reovim_get_complete_funcname,(kind:i32)->*mut u8,{
     let index=match kind {12=>0,13=>1,266=>2,_=>return c"".as_ptr().cast_mut().cast()};
     let local=local_function(*host::current_buffer(),index);
     if index==2 && *local==0 {*host::global_thesaurus()} else {local}
 });
-export!(reovim_get_insert_callback,(kind:i32)->*mut Callback,{
+export!(safe reovim_get_insert_callback,(kind:i32)->*mut Callback,{
     let index=match kind {12=>0,13=>1,_=>2};
     if index==2 && *local_function(*host::current_buffer(),index)==0 {host::global_callbacks()[2]} else {local_callback(*host::current_buffer(),index)}
 });
@@ -2095,11 +2101,11 @@ export!(reovim_ins_compl_add_dict,(dict:*mut Dict)->(),{
     let words=crate::value::reovim_tv_dict_find(dict,c"words".as_ptr().cast(),5);
     if !words.is_null() && (*words).value.kind==4 {reovim_ins_compl_add_list((*words).value.data.list);}
 });
-export!(reovim_ins_compl_make_linear,()->(),{
+export!(safe reovim_ins_compl_make_linear,()->(),{
     let first= compl_first_match();if first.is_null() || (*first).previous.is_null() {return;}
     (*(*first).previous).next=ptr::null_mut();(*first).previous=ptr::null_mut();
 });
-export!(reovim_ins_compl_addfrommatch,()->(),{
+export!(safe reovim_ins_compl_addfrommatch,()->(),{
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
     let length=(*cursor).col-compl_state(|s| s.column.get());let shown= compl_shown_match();assert!(!shown.is_null());
     let mut text=(*shown).text.data;
@@ -2149,7 +2155,7 @@ export!(reovim_get_leader_for_startcol,(entry:*mut Match,cached:bool)->*mut ApiS
     }
     host::leader()
 });
-export!(reovim_set_fuzzy_score,()->(),{
+export!(safe reovim_set_fuzzy_score,()->(),{
     if compl_first_match().is_null() {return;}
     let use_leader= !(*host::leader()).data.is_null() && (*host::leader()).size>0;
     let mut pattern=if use_leader {(*host::leader()).data} else {
@@ -2173,7 +2179,7 @@ thread_local! {
     /// `i32::MIN` without a new match. Adding a match forgets it.
     static LAST_FUZZY_SCORE: core::cell::RefCell<Option<Vec<u8>>> = const { core::cell::RefCell::new(None) };
 }
-export!(reovim_ins_compl_update_shown_match,()->(),{
+export!(safe reovim_ins_compl_update_shown_match,()->(),{
     reovim_get_leader_for_startcol(ptr::null_mut(),true);
     let mut leader=reovim_get_leader_for_startcol(compl_shown_match(),true);
     while !reovim_ins_compl_equal(compl_shown_match(),(*leader).data,(*leader).size) && !(*compl_shown_match()).next.is_null() && (*compl_shown_match()).next!= compl_first_match() {
@@ -2304,12 +2310,8 @@ export!(reovim_ins_compl_longest_match,(entry:*mut Match)->(),{
     compl_state(|s| s.used_match.set(false));
 });
 
-pub(super) unsafe fn fuzzy() -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        completion_flags() & retired::host_retired::fuzzy() != 0
-            && compl_state(|s| s.mode.get()) != 266
-    }
+pub(super) fn fuzzy() -> bool {
+    completion_flags() & retired::host_retired::fuzzy() != 0 && compl_state(|s| s.mode.get()) != 266
 }
 export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*const *mut u8,display_allocated:bool,user_data:*mut Value,direction:i32,flags:i32,allow_duplicate:bool,highlight:*const i32,score:i32)->i32,{
     let direction=if direction==0 {compl_state(|s| s.direction.get())} else {direction};let mut flags=flags;
@@ -2648,7 +2650,7 @@ export!(reovim_ins_compl_add_matches,(count:i32,matches:*mut *mut u8,ignore_case
 pub fn reovim_cpt_sources_clear() {
     compl_state(CompleteRuntimeState::clear_sources);
 }
-export!(reovim_setup_cpt_sources,()->(),{
+export!(safe reovim_setup_cpt_sources,()->(),{
     reovim_cpt_sources_clear();let count=reovim_get_cpt_sources_count();if count==0 {return;}
     let mut sources = vec![Source::default(); count as usize];
     let mut source= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
@@ -2689,7 +2691,7 @@ export!(reovim_get_callback_if_cpt_func,(text:*mut u8,index:i32)->*mut Callback,
         CptCallbackKind::None => ptr::null_mut(),
     }
 });
-export!(reovim_prepare_cpt_compl_funcs,()->(),{
+export!(safe reovim_prepare_cpt_compl_funcs,()->(),{
     let original= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
     let mut text_buf = strip_caret_numbers_nul(core::ffi::CStr::from_ptr(original.cast()).to_bytes());
     let mut source=text_buf.as_mut_ptr();let mut index=0;
@@ -2713,12 +2715,12 @@ export!(reovim_prepare_cpt_compl_funcs,()->(),{
         crate::options::reovim_copy_option_part(&mut source,host::io_buffer(),host::io_capacity() as usize,c",".as_ptr().cast_mut().cast());index+=1;
     }
 });
-export!(reovim_ins_compl_use_match,(key:i32)->bool,{
+export!(safe reovim_ins_compl_use_match,(key:i32)->bool,{
     if host::navigation_keys().contains(&key) {return false;}
     if host::deferred_keys().contains(&key) {*host::popup_wants_active() && *host::popup_wants_insert()} else {true}
 });
 
-export!(reovim_ins_compl_clear,()->(),{
+export!(safe reovim_ins_compl_clear,()->(),{
     compl_state(|s| s.continuation.set(0));compl_state(|s| s.started.set(false));compl_state(|s| {s.matches.set(0);s.selected.set(-1);});compl_state(|s| s.insertion_end.set(0));
     compl_state(|s| {
         s.curr_win.set(ptr::null_mut());
@@ -2729,26 +2731,23 @@ export!(reovim_ins_compl_clear,()->(),{
     compl_state(|s| {s.enter_selects.set(false);s.nonkeyword.set(false);});reovim_cpt_sources_clear();compl_state(|s| s.autocomplete.set(false));compl_state(|s| s.best_count.set(0));
     host::completed_item(crate::value::reovim_tv_dict_alloc_lock(2));
 });
-export!(reovim_ins_compl_restart,()->(),{
+export!(safe reovim_ins_compl_restart,()->(),{
     crate::input::state::update_screen();reovim_ins_compl_free();
     compl_state(|s| s.started.set(false));compl_state(|s| s.continuation.set(0));compl_state(|s| {s.matches.set(0);s.continuation_mode.set(0);});
     reovim_cpt_sources_clear();compl_state(|s| s.autocomplete.set(false));compl_state(|s| s.nonkeyword.set(false));compl_state(|s| s.best_count.set(0));
 });
-unsafe fn preinsert_longest() -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        compl_state(|s| s.autocomplete.get())
-            && completion_flags()
-                & (host::longest_flag() | host::preinsert() | retired::host_retired::fuzzy())
-                == host::longest_flag()
-    }
+fn preinsert_longest() -> bool {
+    compl_state(|s| s.autocomplete.get())
+        && completion_flags()
+            & (host::longest_flag() | host::preinsert() | retired::host_retired::fuzzy())
+            == host::longest_flag()
 }
-unsafe fn preinsert_effect() -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
+fn preinsert_effect() -> bool {
+    if !reovim_ins_compl_has_preinsert() && !preinsert_longest() {
+        return false;
+    }
+    // SAFETY: Current window cursor pointer is live on the main editor thread.
     unsafe {
-        if !reovim_ins_compl_has_preinsert() && !preinsert_longest() {
-            return false;
-        }
         let cursor = (*crate::input::buffer::buffer_hf::current_window())
             .cast::<u8>()
             .add(crate::input::buffer::WINDOW_CURSOR)
@@ -2756,7 +2755,7 @@ unsafe fn preinsert_effect() -> bool {
         (*cursor).col < compl_state(|s| s.insertion_end.get())
     }
 }
-export!(reovim_ins_compl_addleader,(character:i32)->(),{
+export!(safe reovim_ins_compl_addleader,(character:i32)->(),{
     if preinsert_effect() {reovim_ins_compl_delete(false);}
     if crate::input::edit::arrow::reovim_stop_arrow()==0 {return;}
     let mut bytes=[0u8;7];let length=crate::unicode::reovim_utf_char2bytes(character,bytes.as_mut_ptr());
@@ -2767,7 +2766,7 @@ export!(reovim_ins_compl_addleader,(character:i32)->(),{
     let length=((*cursor).col-compl_state(|s| s.column.get())) as usize;let line=host::current_line();
     *host::leader()=alloc_api_string(core::slice::from_raw_parts(line.add(compl_state(|s| s.column.get()) as usize),length));reovim_ins_compl_new_leader();
 });
-export!(reovim_ins_compl_col_range_attr,(line:i32,column:i32)->i32,{
+export!(safe reovim_ins_compl_col_range_attr,(line:i32,column:i32)->i32,{
     let has_preinsert=reovim_ins_compl_has_preinsert() || preinsert_longest();
     if fuzzy() || (!compl_state(|s| s.highlight_longest.get()) && preinsert_longest()) {return -1;}
     let name=if has_preinsert {c"PreInsert"} else {c"ComplMatchIns"};let attribute=host::highlight(name.as_ptr().cast());
@@ -2790,7 +2789,7 @@ export!(reovim_do_autocmd_completedone,(key:i32,mode:i32,word:*mut u8)->(),{
     crate::value::reovim_tv_dict_add_str_len(event,c"reason".as_ptr().cast(),6,reason.as_ptr().cast(),-1);
     crate::value::reovim_tv_dict_set_keys_readonly(event);host::completion_event(false);reovim_restore_v_event(event,&mut saved);
 });
-export!(reovim_trigger_complete_changed_event,(current:i32)->(),{
+export!(safe reovim_trigger_complete_changed_event,(current:i32)->(),{
     use crate::value::expression::evaluator::parser::{reovim_get_v_event,reovim_restore_v_event};
     let Some(_guard) = CompletionEventGuard::try_enter() else {return;};
     let item=if current<0 {crate::value::reovim_tv_dict_alloc()} else {reovim_ins_compl_dict_alloc(compl_curr_match())};
@@ -2825,7 +2824,7 @@ export!(reovim_ins_compl_next_buf,(buffer:*mut c_void,flag:i32)->*mut c_void,{
     }
     buffer
 });
-export!(reovim_get_next_bufname_token,()->(),{
+export!(safe reovim_get_next_bufname_token,()->(),{
     let mut buffer= *host::first_buffer();
     while !buffer.is_null() {
         let name=field::<*mut u8>(buffer,host::buffer_scan_offsets()[4]);
@@ -2896,7 +2895,7 @@ export!(reovim_get_wholeline_compl_info,(line:*mut u8,column:i32)->i32,{
     }
     1
 });
-export!(reovim_get_spell_compl_info,(start:i32,column:i32)->i32,{
+export!(safe reovim_get_spell_compl_info,(start:i32,column:i32)->i32,{
     let bad_len = compl_state(|s| s.spell_bad_len.get());
     if bad_len>0 {assert!(bad_len<=i32::MAX as usize);compl_state(|s| s.column.set(column-bad_len as i32));}
     else {compl_state(|s| s.column.set(host::spell_start(start)));}
@@ -2904,7 +2903,7 @@ export!(reovim_get_spell_compl_info,(start:i32,column:i32)->i32,{
     else {host::spell_capital(compl_state(|s| s.column.get()));compl_state(|s| s.length.set(column-compl_state(|s| s.column.get())));}
     let line=host::current_line();set_compl_pattern(alloc_api_string(core::slice::from_raw_parts(line.add(compl_state(|s| s.column.get()) as usize),compl_state(|s| s.length.get()) as usize)));1
 });
-export!(reovim_set_compl_globals,(start:i32,column:i32,source_completion:bool)->(),{
+export!(safe reovim_set_compl_globals,(start:i32,column:i32,source_completion:bool)->(),{
     if source_completion {
         compl_state(|s| clear_cell_api_string(&s.source_pattern));
         if start<compl_state(|s| s.column.get()) {let mut pat=compl_source_pattern();reovim_prepend_startcol_text(&mut pat,host::original(),start);set_compl_source_pattern(pat);return;}
@@ -2916,7 +2915,7 @@ export!(reovim_set_compl_globals,(start:i32,column:i32,source_completion:bool)->
         set_compl_pattern(alloc_api_string(core::slice::from_raw_parts(line.add(start as usize),length as usize)));compl_state(|s| s.column.set(start));compl_state(|s| s.length.set(length));
     }
 });
-export!(reovim_show_pum,(previous_row:i32,previous_left:i32)->(),{
+export!(safe reovim_show_pum,(previous_row:i32,previous_left:i32)->(),{
     let disabled= *host::redraw_disabled();*host::redraw_disabled()=0;host::set_cursor();
     let window= *crate::input::buffer::buffer_hf::current_window();
     if previous_row!=field::<i32>(window,host::window_scan_offsets()[3]) || previous_left!=field::<i32>(window,host::window_scan_offsets()[4]) {reovim_ins_compl_del_pum();}
@@ -2955,7 +2954,7 @@ unsafe extern "C" fn compare_nearest(left: *const c_void, right: *const c_void) 
 }
 export!(reovim_cp_compare_fuzzy,(left:*const c_void,right:*const c_void)->i32,{compare_fuzzy(left,right)});
 export!(reovim_cp_compare_nearest,(left:*const c_void,right:*const c_void)->i32,{compare_nearest(left,right)});
-export!(reovim_sort_compl_match_list,(compare:Compare)->(),{
+export!(safe reovim_sort_compl_match_list,(compare:Compare)->(),{
     let first= compl_first_match();if first.is_null() || (*first).next==first {return;}
     let last=(*first).previous;reovim_ins_compl_make_linear();
     let forward = compl_state(|s| s.shown_direction.get()) == 1;
@@ -3030,12 +3029,12 @@ export!(reovim_sort_compl_match_list,(compare:Compare)->(),{
     reovim_ins_compl_make_cyclic();
     compl_index_invalidate_fuzzy();
 });
-export!(reovim_ins_compl_del_pum,()->(),{
+export!(safe reovim_ins_compl_del_pum,()->(),{
     if !compl_state(CompleteRuntimeState::has_popup_array) {return;}
     host::undisplay(false);
     compl_state(|s| s.popup_active.set(false));
 });
-export!(reovim_pum_wanted,()->bool,{completion_flags() & (host::popup_flags()[3]|host::menu_one())!=0 || compl_state(|s| s.autocomplete.get())});
+export!(safe reovim_pum_wanted,()->bool,{completion_flags() & (host::popup_flags()[3]|host::menu_one())!=0 || compl_state(|s| s.autocomplete.get())});
 pub fn reovim_ins_compl_need_restart() -> bool {
     compl_state(|s| s.was_interrupted.get()) || reovim_ins_compl_refresh_always()
 }
@@ -3051,7 +3050,7 @@ struct PumFilter {
 thread_local! {
     static LAST_PUM_FILTER: core::cell::RefCell<Option<PumFilter>> = const { core::cell::RefCell::new(None) };
 }
-export!(reovim_ins_compl_build_pum,()->i32,{
+export!(safe reovim_ins_compl_build_pum,()->i32,{
     compl_state(|s| s.popup_count.set(0));if reovim_ins_compl_need_restart() {clear_string(host::leader());}
     let leader_text=if (*host::leader()).data.is_null() {None} else {Some(core::slice::from_raw_parts((*host::leader()).data,(*host::leader()).size))};
     let ignore_case=leader_text.is_some() && host::case_insensitive((*host::leader()).data)!=0;
@@ -3137,7 +3136,7 @@ export!(reovim_ins_compl_build_pum,()->i32,{
     });
     if shown_ok {current} else {-1}
 });
-export!(reovim_ins_compl_show_pum,()->(),{
+export!(safe reovim_ins_compl_show_pum,()->(),{
     if !reovim_pum_wanted() || !reovim_pum_enough_matches() {return;}
     crate::input::state::update_screen();
     let changed = !compl_state(CompleteRuntimeState::has_popup_array);
@@ -3154,7 +3153,7 @@ export!(reovim_ins_compl_show_pum,()->(),{
     if compl_state(|s| s.started.get()) && compl_curr_match()!= compl_shown_match() {set_compl_curr_match(compl_shown_match());}
     if host::has_changed_event() {reovim_trigger_complete_changed_event(current);}
 });
-export!(reovim_ins_compl_fuzzy_sort,()->(),{
+export!(safe reovim_ins_compl_fuzzy_sort,()->(),{
     let flags=completion_flags();reovim_set_fuzzy_score();
     if flags & host::popup_flags()[1]==0 {
         reovim_sort_compl_match_list(compare_fuzzy);
@@ -3177,8 +3176,8 @@ unsafe fn strings_equal(a: *const u8, b: *const u8) -> bool {
     }
 }
 use crate::value::cindent::cursor as completion_cursor;
-unsafe fn leader_text() -> ApiString {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
+fn leader_text() -> ApiString {
+    // SAFETY: Native completion leader/original `ApiString` cells are live on the main thread.
     unsafe {
         if (*host::leader()).data.is_null() {
             *host::original()
@@ -3196,8 +3195,8 @@ impl Drop for SkipCursorOrigGuard {
     }
 }
 
-unsafe fn completion_length() -> i32 {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
+fn completion_length() -> i32 {
+    // SAFETY: Active window cursor pointer is live on the main editor thread.
     unsafe { ((*completion_cursor()).col - compl_state(|s| s.column.get())).max(0) }
 }
 unsafe fn compl_line_matches(expected: ApiString) -> bool {
@@ -3230,10 +3229,11 @@ unsafe fn compl_line_matches(expected: ApiString) -> bool {
             == core::slice::from_raw_parts(expected.data, expected.size)
     }
 }
-unsafe fn cpt_only_builtin_word_sources() -> bool {
-    // SAFETY: Caller guarantees `*host::current_buffer()` is a live buffer on the main thread.
+fn cpt_only_builtin_word_sources() -> bool {
+    // SAFETY: `*host::current_buffer()` is a live buffer on the main thread.
     unsafe {
         let buf = *host::current_buffer();
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf);
         let source = *buf
             .cast::<u8>()
             .add(host::complete_option_offset())
@@ -3241,13 +3241,13 @@ unsafe fn cpt_only_builtin_word_sources() -> bool {
         if source.is_null() {
             return false;
         }
-        let b_tfu = host::buffer_tagfunc(buf);
+        let b_tfu = host::buffer_tagfunc(buf_ref);
         let g_tfu = *crate::startup::globals_retired::p_tfu
             .get()
             .cast_const()
             .cast::<*const u8>();
         let has_tagfunc = (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0);
-        let b_tsrfu = host::buffer_thesaurusfunc(buf);
+        let b_tsrfu = host::buffer_thesaurusfunc(buf_ref);
         let g_tsrfu = *crate::startup::globals_retired::p_tsrfu
             .get()
             .cast_const()
@@ -3278,11 +3278,11 @@ unsafe fn compl_line_matches_at_word_end(expected: ApiString) -> bool {
 pub fn reovim_ins_compl_refresh_always() -> bool {
     matches!(compl_state(|s| s.mode.get()), 12 | 13) && compl_state(|s| s.refresh_always.get())
 }
-export!(reovim_ins_compl_has_autocomplete,()->bool,{
+export!(safe reovim_ins_compl_has_autocomplete,()->bool,{
     let local=field::<i32>(*host::current_buffer(),host::local_autocomplete_offset());if local>=0 {local!=0} else {*host::global_autocomplete()!=0}
 });
-export!(reovim_ins_compl_has_multiple,()->bool,{!crate::text_unicode::reovim_text_strchr((*compl_shown_match()).text.data,i32::from(b'\n')).is_null()});
-export!(reovim_ins_compl_lnum_in_range,(line:i32)->bool,{reovim_ins_compl_has_multiple() && line>= compl_state(|s| s.completion_line.get()) && line<=(*completion_cursor()).line});
+export!(safe reovim_ins_compl_has_multiple,()->bool,{!crate::text_unicode::reovim_text_strchr((*compl_shown_match()).text.data,i32::from(b'\n')).is_null()});
+export!(safe reovim_ins_compl_lnum_in_range,(line:i32)->bool,{reovim_ins_compl_has_multiple() && line>= compl_state(|s| s.completion_line.get()) && line<=(*completion_cursor()).line});
 pub fn reovim_is_cpt_func_refresh_always() -> bool {
     compl_state(CompleteRuntimeState::any_source_refresh_always)
 }
@@ -3301,7 +3301,7 @@ export!(reovim_find_line_end,(text:*mut u8)->*mut u8,{
     text.add(trim_trailing_crlf_len(bytes))
 });
 export!(reovim_get_user_highlight_attr,(name:*const u8)->i32,{if name.is_null() || *name==0 {-1} else {host::highlight(name)}});
-export!(reovim_remove_old_matches,()->(),{
+export!(safe reovim_remove_old_matches,()->(),{
     let mut removed=false;let forward=(*compl_first_match()).source_index<0;let source= compl_state(|s| s.source_index.get());if source<0 {return;}
     compl_state(|s| s.direction.set(if forward {1} else {-1}));compl_state(|s| s.shown_direction.set(compl_state(|s| s.direction.get())));
     let mut current= compl_first_match();
@@ -3384,7 +3384,7 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
         *prefix_length=length as usize;first
     } else {ptr::null_mut()}
 });
-export!(reovim_ins_compl_delete,(new_leader:bool)->(),{
+export!(safe reovim_ins_compl_delete,(new_leader:bool)->(),{
     let mut original_column=0i32;
     if new_leader {
         let orig_bytes = core::ffi::CStr::from_ptr((*host::original()).data.cast()).to_bytes();
@@ -3413,7 +3413,7 @@ export!(reovim_ins_compl_delete,(new_leader:bool)->(),{
     if !remaining.data.is_null() {original_column=(*completion_cursor()).col;crate::storage::change::reovim_change_insert_string(remaining.data,remaining.size);(*completion_cursor()).col=original_column;crate::allocation::xfree(remaining.data.cast());}
     host::changed_line(*crate::input::buffer::buffer_hf::current_window());host::completed_item(crate::value::reovim_tv_dict_alloc_lock(2));
 });
-export!(reovim_ins_compl_insert,(move_cursor:bool,insert_prefix:bool)->(),{
+export!(safe reovim_ins_compl_insert,(move_cursor:bool,insert_prefix:bool)->(),{
     let length=completion_length();let preinsert=reovim_ins_compl_has_preinsert();let mut text=(*compl_shown_match()).text;let leader_length=leader_text().size;
     let multiple=reovim_ins_compl_has_multiple();
     if insert_prefix {
@@ -3440,7 +3440,7 @@ export!(reovim_ins_compl_insert,(move_cursor:bool,insert_prefix:bool)->(),{
 export!(reovim_ins_compl_longest_insert,(prefix:*mut u8)->(),{
     reovim_ins_compl_delete(false);reovim_ins_compl_insert_bytes(prefix.add(completion_length() as usize),-1);crate::input::edit::redraw::reovim_ins_redraw(false);
 });
-export!(reovim_ins_compl_bs,()->i32,{
+export!(safe reovim_ins_compl_bs,()->i32,{
     if preinsert_effect() {reovim_ins_compl_delete(false);}
     let line=host::current_line();let mut p=line.add((*completion_cursor()).col as usize);
     if p>line {p=p.sub(1);p=p.sub(crate::value::mbyte::reovim_utf_head_off(line,p) as usize);}
@@ -3452,7 +3452,7 @@ export!(reovim_ins_compl_bs,()->i32,{
     if compl_state(|s| s.autocomplete.get()) && !compl_first_match().is_null() && !reovim_ins_compl_has_preinsert() {set_compl_shown_match(compl_first_match());}
     reovim_ins_compl_new_leader();if !compl_shown_match().is_null() {set_compl_curr_match(compl_shown_match());}0
 });
-export!(reovim_ins_compl_new_leader,()->(),{
+export!(safe reovim_ins_compl_new_leader,()->(),{
     reovim_ins_compl_del_pum();
     if compl_line_matches(*host::leader()) {
         compl_state(|s| s.insertion_end.set((*completion_cursor()).col));
@@ -3484,7 +3484,7 @@ export!(reovim_fill_complete_info_dict,(dictionary:*mut Dict,entry:*mut Match,ad
     if (*entry).user_data.kind==0 {crate::value::reovim_tv_dict_add_str_len(dictionary,c"user_data".as_ptr().cast(),9,c"".as_ptr().cast(),-1);}
     else {crate::value::reovim_tv_dict_add_tv(dictionary,c"user_data".as_ptr().cast(),9,ptr::addr_of!((*entry).user_data));}
 });
-export!(reovim_ins_compl_mode,()->*mut u8,{if matches!(compl_state(|s| s.mode.get()),1|2) || compl_state(|s| s.started.get()) {*host::mode_names().add((compl_state(|s| s.mode.get()) & !256) as usize)} else {c"".as_ptr().cast_mut().cast()}});
+export!(safe reovim_ins_compl_mode,()->*mut u8,{if matches!(compl_state(|s| s.mode.get()),1|2) || compl_state(|s| s.started.get()) {*host::mode_names().add((compl_state(|s| s.mode.get()) & !256) as usize)} else {c"".as_ptr().cast_mut().cast()}});
 export!(reovim_get_complete_info,(what:*mut List,dictionary:*mut Dict)->(),{
     let mut flags=255 & !(32|16);
     if !what.is_null() {
@@ -3639,7 +3639,7 @@ export!(reovim_ins_compl_dictionaries,(start:*mut u8,pattern:*mut u8,flags:i32,t
 export!(reovim_may_advance_cpt_index,(source:*const u8)->bool,{
     if compl_state(|s| s.source_index.get())== -1 {return false;}let mut p=source;while matches!(*p,32|44) {p=p.add(1);}*p!=0
 });
-export!(reovim_compl_source_start_timer,(index:i32)->(),{
+export!(safe reovim_compl_source_start_timer,(index:i32)->(),{
     if compl_state(|s| s.autocomplete.get()) || *host::timeout_option()>0 {
         let now = host::clock();
         compl_state(|s| {
@@ -3648,7 +3648,7 @@ export!(reovim_compl_source_start_timer,(index:i32)->(),{
         });
     }
 });
-export!(reovim_advance_cpt_sources_index_safe,()->i32,{
+export!(safe reovim_advance_cpt_sources_index_safe,()->i32,{
     let idx = compl_state(|s| s.source_index.get());
     if idx >= 0 && idx < compl_state(|s| s.source_count.get()) - 1 {
         compl_state(|s| s.source_index.set(idx + 1));
@@ -3658,12 +3658,12 @@ export!(reovim_advance_cpt_sources_index_safe,()->i32,{
         0
     }
 });
-export!(reovim_check_elapsed_time,()->(),{
+export!(safe reovim_check_elapsed_time,()->(),{
     let start = compl_state(|s| s.source_at(s.source_index.get() as usize).map_or(0, |src| src.started));
     let elapsed=host::clock().wrapping_sub(start)/1_000_000;
     compl_state(|s| s.record_elapsed_ms(elapsed));
 });
-export!(reovim_ins_compl_check_keys,(frequency:i32,in_function:bool)->(),{
+export!(safe reovim_ins_compl_check_keys,(frequency:i32,in_function:bool)->(),{
     if !in_function && (crate::input::buffer::retired::with_getchar_state(|s| s.curscript >= 0) || reovim_base::editor_globals::ex_normal_busy()!=0) {return;}
     if !compl_state(|s| s.should_check_keys(frequency)) {return;}
     let mut character=super::buffer::reovim_vpeekc_any();
@@ -3738,7 +3738,7 @@ export!(reovim_get_cpt_func_completion_matches,(callback:*mut Callback)->(),{
     let refresh = compl_state(|s| s.refresh_always.replace(false));
     compl_state(|s| s.with_source_mut(index, |s| s.refresh_always = refresh));
 });
-export!(reovim_cpt_compl_refresh,()->(),{
+export!(safe reovim_cpt_compl_refresh,()->(),{
     reovim_ins_compl_make_linear();
     let original=field::<*mut u8>(*host::current_buffer(),host::complete_option_offset());
     let mut source_buf = strip_caret_numbers_nul(core::ffi::CStr::from_ptr(original.cast()).to_bytes());
@@ -3768,7 +3768,7 @@ export!(reovim_cpt_compl_refresh,()->(),{
     }
     compl_state(|s| s.source_index.set(-1));compl_state(|s| s.matches.set(reovim_ins_compl_make_cyclic()));
 });
-export!(reovim_find_next_match_in_menu,()->*mut Match,{
+export!(safe reovim_find_next_match_in_menu,()->*mut Match,{
     let forward= compl_state(|s| s.shown_direction.get())==1;let mut entry= compl_shown_match();
     loop {entry=if forward {(*entry).next} else {(*entry).previous};if (*entry).next.is_null() || (*entry).in_array || (*entry).flags & 1!=0 {break;}}entry
 });
@@ -3816,7 +3816,7 @@ export!(reovim_find_next_completion_match,(allow_expansion:bool,todo:i32,advance
         if found_end {if !found.is_null() {set_compl_shown_match(found);break;}todo=1;}
     }1
 });
-export!(reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)->i32,{
+export!(safe reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)->i32,{
     let mut matches= -1;let started= compl_state(|s| s.started.get());let original_buffer= *host::current_buffer();let flags=completion_flags();
     let no_insert=flags & host::popup_flags()[2]!=0 || (compl_state(|s| s.autocomplete.get()) && !reovim_ins_compl_has_preinsert());let preinsert=reovim_ins_compl_has_preinsert();let delay= compl_state(|s| s.autocomplete.get()) && *host::autocomplete_delay()>0;
     if compl_shown_match().is_null() {return -1;}
@@ -3880,14 +3880,14 @@ export!(reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)
     if !(*compl_shown_match()).filename.is_null() {reovim_ins_compl_show_filename();}matches
 });
 
-export!(reovim_ins_ctrl_x,()->(),{
+export!(safe reovim_ins_ctrl_x,()->(),{
     if compl_state(|s| s.mode.get())!=11 {
         if compl_state(|s| s.continuation.get()) & 4!=0 {compl_state(|s| s.or_continuation(6));} else {compl_state(|s| s.continuation.set(0));}
         compl_state(|s| s.mode.set(1));*host::submode()=crate::options::retired::translate(*host::ctrl_x_message()).cast_mut();*host::previous_submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);
     } else {compl_state(|s| s.mode.set(17));}
     super::state::reovim_may_trigger_modechanged();
 });
-export!(reovim_check_compl_option,(dictionary:bool)->bool,{
+export!(safe reovim_check_compl_option,(dictionary:bool)->bool,{
     let index=usize::from(!dictionary);let local=field::<*mut u8>(*host::current_buffer(),host::dictionary_offsets()[index]);let global= *host::dictionary_globals()[index];
     let empty= *local==0 && *global==0 && if dictionary {field::<i32>(*crate::input::buffer::buffer_hf::current_window(),host::spell_offset())==0} else {*local_function(*host::current_buffer(),2)==0 && **host::global_thesaurus()==0};
     if empty {
@@ -3904,7 +3904,7 @@ export!(reovim_get_next_dict_tsr_completion,(kind:i32,dictionary:*mut u8,flags:i
         reovim_ins_compl_dictionaries(source,compl_pattern().data,if dictionary.is_null() {0} else {flags},thesaurus);
     }
 });
-export!(reovim_ins_compl_show_filename,()->(),{
+export!(safe reovim_ins_compl_show_filename,()->(),{
     let lead=crate::options::retired::translate(c"match in file".as_ptr().cast());let mut space= reovim_base::editor_globals::sc_col()-crate::input::string_width(lead)-2;if space<=0 {return;}
     let filename=(*compl_shown_match()).filename;let mut start=filename;let mut end=filename;let compose=crate::value::mbyte::retired::utf_composinglike;
     while *end!=0 {
@@ -3919,11 +3919,11 @@ export!(reovim_ins_compl_show_filename,()->(),{
         reovim_base::editor_globals::set_redraw_cmdline(false);
     }
 });
-export!(reovim_spell_back_to_badword,()->(),{
+export!(safe reovim_spell_back_to_badword,()->(),{
     let mut previous= *completion_cursor();compl_state(|s| s.spell_bad_len.set(host::spell_previous(*crate::input::buffer::buffer_hf::current_window())));
     if (*completion_cursor()).col!=previous.col {crate::input::edit::arrow::reovim_start_arrow(&mut previous);}
 });
-export!(reovim_get_next_tag_completion,()->(),{
+export!(safe reovim_get_next_tag_completion,()->(),{
     let old= *host::ignore_case();*host::ignore_case().cast_mut()=host::case_insensitive(compl_pattern().data);reovim_base::editor_globals::set_g_tag_at_cursor(1);
     let mut count=0;let mut matches=ptr::null_mut();let flags=host::tag_flags()[0]|if compl_state(|s| s.mode.get())!=0 {host::tag_flags()[1]} else {0};
     let filename=field::<*mut u8>(*host::current_buffer(),host::buffer_filename_offset());
@@ -4039,7 +4039,7 @@ export!(reovim_compl_get_info,(line:*mut u8,start:i32,column:i32,line_invalid:*m
     else {host::internal_error(c"ins_complete()".as_ptr().cast());return 0;}1
 });
 
-export!(reovim_set_ctrl_x_mode,(character:i32)->bool,{
+export!(safe reovim_set_ctrl_x_mode,(character:i32)->bool,{
     let mut result=false;
     match character {
         5|25=>{
@@ -4067,7 +4067,7 @@ export!(reovim_set_ctrl_x_mode,(character:i32)->bool,{
         }
     }result
 });
-export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->bool,{
+export!(safe reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->bool,{
     let mut result=result;let window= *crate::input::buffer::buffer_hf::current_window();
     let active= compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,host::window_scan_offsets()[1]) == s.curr_buf.get());
     if preinsert_effect() && active {reovim_ins_compl_delete(false);}
@@ -4107,7 +4107,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
     if cindent && host::cinkeys(host::complete_key(),b' ' as i32,host::in_indent(0)) {host::cindent();}
     reovim_do_autocmd_completedone(character,previous_mode,word);crate::allocation::xfree(word.cast());result
 });
-export!(reovim_ins_compl_prep,(character:i32)->bool,{
+export!(safe reovim_ins_compl_prep,(character:i32)->bool,{
     let mut result=false;let previous= compl_state(|s| s.mode.get());
     if character!=18 && reovim_vim_is_ctrl_x_key(character) {*host::extra_submode()=ptr::null_mut();}
     if host::ignore_prep_keys().contains(&character) {return false;}
@@ -4126,7 +4126,7 @@ export!(reovim_ins_compl_prep,(character:i32)->bool,{
     if !reovim_vim_is_ctrl_x_key(character) {compl_state(|s| s.continuation.set(0));compl_state(|s| s.continuation_mode.set(0));}result
 });
 
-export!(reovim_ins_compl_start,()->i32,{
+export!(safe reovim_ins_compl_start,()->i32,{
     let did_indent= reovim_base::editor_globals::did_ai();reovim_base::editor_globals::set_did_ai(false);reovim_base::editor_globals::set_did_si(false);reovim_base::editor_globals::set_can_si(false);reovim_base::editor_globals::set_can_si_back(false);
     if crate::input::edit::arrow::reovim_stop_arrow()==0 {reovim_base::editor_globals::set_did_ai(did_indent);return 0;}
     let mut line=host::current_line();let column=(*completion_cursor()).col;compl_state(|s| s.pending.set(0));compl_state(|s| s.completion_line.set((*completion_cursor()).line));
@@ -4157,7 +4157,7 @@ export!(reovim_ins_compl_start,()->i32,{
     if !host::suppress_menu() && !compl_state(|s| s.autocomplete.get()) {*host::extra_submode()=crate::options::retired::translate(c"-- Searching...".as_ptr().cast()).cast_mut();reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);host::show_mode();*host::extra_submode()=ptr::null_mut();crate::input::buffer::host::flush_ui();}
     reovim_base::editor_globals::set_did_ai(did_indent);1
 });
-export!(reovim_ins_compl_show_statusmsg,()->(),{
+export!(safe reovim_ins_compl_show_statusmsg,()->(),{
     if (*compl_first_match()).next== compl_first_match() {let message=if compl_state(|s| s.continuation.get()) & 1!=0 && compl_state(|s| s.length.get())>1 {host::status_errors()[0]} else {host::status_errors()[1]};*host::extra_submode()=crate::options::retired::translate(message).cast_mut();reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[0]);}
     if (*host::extra_submode()).is_null() {
         if (*compl_curr_match()).flags & 1!=0 {*host::extra_submode()=crate::options::retired::translate(c"Back at original".as_ptr().cast()).cast_mut();reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[1]);}
@@ -4174,7 +4174,7 @@ export!(reovim_ins_compl_show_statusmsg,()->(),{
         else {host::clear_command_line();}
     }
 });
-export!(reovim_ins_complete,(character:i32,enable_popup:bool)->i32,{
+export!(safe reovim_ins_complete,(character:i32,enable_popup:bool)->i32,{
     let disable_delay= compl_state(|s| s.started.get()) && compl_state(|s| s.mode.get())==0 && (matches!(character,14|16|18) || tail::reovim_ins_compl_pum_key(character));
     compl_state(|s| s.direction.set(reovim_ins_compl_key2dir(character)));let insert=reovim_ins_compl_use_match(character);
     if !compl_state(|s| s.started.get()) {if reovim_ins_compl_start()==0 {return 0;}} else if insert && crate::input::edit::arrow::reovim_stop_arrow()==0 {return 0;}
@@ -4204,7 +4204,7 @@ export!(reovim_ins_complete,(character:i32,enable_popup:bool)->i32,{
     let interrupted = compl_state(|s| s.completion_interrupted.replace(false));
     if enable_popup && !interrupted {reovim_show_pum(row,left);}compl_state(|s| s.was_interrupted.set(interrupted));1
 });
-export!(reovim_fuzzy_longest_match,()->(),{
+export!(safe reovim_fuzzy_longest_match,()->(),{
     if compl_state(|s| s.best_count.get())==0 {return;}
     let next=(*(*compl_first_match()).next).next;let more= !next.is_null() && next!= compl_first_match();let mut entry=if compl_state(|s| s.mode.get())==3 {compl_first_match()} else {(*compl_first_match()).next};
     if compl_state(|s| s.best_count.get())==1 {if !more {reovim_ins_compl_longest_insert((*entry).text.data);compl_state(|s| s.best_count.set(0));}compl_state(|s| s.best_count.set(0));return;}
@@ -4234,7 +4234,7 @@ export!(reovim_fuzzy_longest_match,()->(),{
     compl_state(|s| s.best_count.set(0));
 });
 
-export!(reovim_get_register_completion,()->(),{
+export!(safe reovim_get_register_completion,()->(),{
     let mut direction= compl_state(|s| s.direction.get());let adding= compl_state(|s| s.continuation.get()) & 1!=0;let compose=crate::value::mbyte::retired::utf_composinglike;
     for index in 0..39 {
         let name=super::register::name(index) as i32;if !super::register::reovim_valid_yank_reg(name,false) || name==95 {continue;}
@@ -4487,12 +4487,12 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
     *host::smart_case()=old_case;*host::wrap_scan()=old_wrap;result
 });
 
-export!(reovim_get_next_cmdline_completion,()->(),{
+export!(safe reovim_get_next_cmdline_completion,()->(),{
     let mut count=0;let mut matches=ptr::null_mut();
     let pat=compl_pattern();
     if crate::completion::reovim_expand_cmdline(host::command_expansion(),pat.data,pat.size as i32,&mut count,&mut matches)== -1 {reovim_ins_compl_add_matches(count,matches,0);}
 });
-export!(reovim_get_next_spell_completion,(line:i32)->(),{
+export!(safe reovim_get_next_spell_completion,(line:i32)->(),{
     let mut matches=ptr::null_mut();let count=host::spelling_completion(line,compl_pattern().data,&mut matches);
     if count>0 {reovim_ins_compl_add_matches(count,matches,*host::ignore_case());} else {crate::allocation::xfree(matches.cast());}
 });
@@ -4510,7 +4510,7 @@ export!(reovim_get_next_completion_match,(kind:i32,state:*mut NextState,start:*m
     }
     if kind!=0 && compl_curr_match() != compl_state(|s| s.old_match.get()) {found=1;}found!=0
 });
-export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
+export!(safe reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
     let state=host::next_state();let mut kind= compl_state(|s| s.mode.get());let mut advance=false;let mut start= initial;
     if !compl_state(|s| s.started.get()) {
         let mut buffer= *host::first_buffer();while !buffer.is_null() {*buffer.cast::<u8>().add(host::buffer_scan_offsets()[1]).cast::<bool>()=false;buffer=field::<*mut c_void>(buffer,host::buffer_scan_offsets()[0]);}
@@ -4563,7 +4563,7 @@ export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
     }count
 });
 
-export!(reovim_get_next_filename_completion,()->(),{
+export!(safe reovim_get_next_filename_completion,()->(),{
     let mut matches=ptr::null_mut();let mut count=0;let original=leader_text();let mut leader=original.data;let mut leader_length=original.size;
     let mut collect=fuzzy() && leader_length>0;let best=collect && compl_state(|s| s.get_longest.get());let mut maximum=0;let mut direction= compl_state(|s| s.direction.get());
     let slash_mode=if host::backslash_paths() {CompleteSlashMode::from_opt_byte(*field::<*mut u8>(*host::current_buffer(),host::complete_slash_offset()))} else {CompleteSlashMode::Default};
@@ -4631,8 +4631,8 @@ export!(reovim_get_next_filename_completion,()->(),{
     if count>0 {reovim_ins_compl_add_matches(count,matches,i32::from(*host::file_ignore_case()!=0 || *host::wild_ignore_case()!=0));}
 });
 
-unsafe fn completion_flags() -> u32 {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
+fn completion_flags() -> u32 {
+    // SAFETY: Current buffer and global `completeopt` flags are live on the main thread.
     unsafe {
         let local = field::<u32>(*host::current_buffer(), host::local_flags_offset());
         if local != 0 {
@@ -4663,7 +4663,7 @@ fn build_fuzzy_file_glob_pattern(prefix: &[u8]) -> Vec<u8> {
     pattern
 }
 
-unsafe fn clear_cached_cpt_callbacks() {
+fn clear_cached_cpt_callbacks() {
     let mut old = compl_state(|s| core::mem::take(&mut *s.cached_cpt_callbacks.borrow_mut()));
     for cb in &mut old {
         // SAFETY: Each cached `Callback` was initialized via `reovim_callback_copy` or zeroed.
@@ -4675,8 +4675,7 @@ unsafe fn replace_cached_cpt_callbacks(source: *mut Callback, count: i32) {
     if count <= 0 || source.is_null() {
         return;
     }
-    // SAFETY: Frees previous cached callbacks before replacing with fresh copies.
-    unsafe { clear_cached_cpt_callbacks() };
+    clear_cached_cpt_callbacks();
     let mut next = vec![
         Callback {
             data: crate::value::CallbackPayload {

@@ -64,17 +64,14 @@ pub(crate) use crate::value::operators::reovim_do_join as join;
 
 /// Trigger insert-mode completion for `state.character`.
 pub fn reovim_insert_do_complete(state: &InsertState) {
-    // SAFETY: Single-threaded editor runtime; completion and fold globals are live.
-    unsafe {
-        let _compl_busy = super::ComplBusyGuard::enter();
-        reovim_base::editor_globals::add_disable_fold_update(1);
-        if complete::reovim_ins_complete(state.character, true) == 0 {
-            complete::tail::reovim_compl_status_clear();
-        }
-        reovim_base::editor_globals::add_disable_fold_update(-1);
-        drop(_compl_busy);
-        reovim_base::editor_globals::set_can_si(may_smart_indent());
+    let _compl_busy = super::ComplBusyGuard::enter();
+    reovim_base::editor_globals::add_disable_fold_update(1);
+    if complete::reovim_ins_complete(state.character, true) == 0 {
+        complete::tail::reovim_compl_status_clear();
     }
+    reovim_base::editor_globals::add_disable_fold_update(-1);
+    drop(_compl_busy);
+    reovim_base::editor_globals::set_can_si(may_smart_indent());
 }
 /// Apply cindent/indentexpr after a key in Insert mode.
 pub fn reovim_insert_do_cindent(state: &InsertState) {

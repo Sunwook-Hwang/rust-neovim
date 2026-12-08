@@ -725,10 +725,12 @@ where
         if (*l).file.is_null() {
             return false;
         }
-        let fnum = super::complete::host::buffer_fnum(buf);
-        let tick = super::complete::host::buffer_changedtick(buf);
-        let cur_ctab = super::complete::host::buffer_chartab(curbuf);
-        let buf_ctab = super::complete::host::buffer_chartab(buf);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf);
+        let curbuf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf);
+        let fnum = super::complete::host::buffer_fnum(buf_ref);
+        let tick = super::complete::host::buffer_changedtick(buf_ref);
+        let cur_ctab = super::complete::host::buffer_chartab(curbuf_ref);
+        let buf_ctab = super::complete::host::buffer_chartab(buf_ref);
         if cur_ctab != buf_ctab {
             return false;
         }

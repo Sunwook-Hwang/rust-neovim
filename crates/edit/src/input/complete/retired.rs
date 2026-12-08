@@ -20,6 +20,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
+use reovim_state::typed_refs::BufferRef;
 
 #[repr(C)]
 struct PumWant {
@@ -273,29 +274,29 @@ pub mod host_retired {
         10256
     }
     #[inline(always)]
-    pub unsafe fn buffer_fnum(buf: *mut c_void) -> i32 {
-        // SAFETY: Caller guarantees `buf` is a live `buf_T` with `handle` (`b_fnum`) at offset 0.
-        unsafe { *buf.cast::<i32>() }
+    pub fn buffer_fnum(buf: BufferRef) -> i32 {
+        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `handle` (`b_fnum`) at offset 0.
+        unsafe { *buf.as_ptr().cast::<i32>() }
     }
     #[inline(always)]
-    pub unsafe fn buffer_changedtick(buf: *mut c_void) -> i64 {
-        // SAFETY: Caller guarantees `buf` is a live `buf_T` with `changedtick` at offset 224.
-        unsafe { *buf.byte_add(224).cast::<i64>() }
+    pub fn buffer_changedtick(buf: BufferRef) -> i64 {
+        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `changedtick` at offset 224.
+        unsafe { *buf.as_ptr().byte_add(224).cast::<i64>() }
     }
     #[inline(always)]
-    pub unsafe fn buffer_chartab(buf: *mut c_void) -> [u64; 4] {
-        // SAFETY: Caller guarantees `buf` is a live `buf_T` with `b_chartab` at offset 5592.
-        unsafe { *buf.byte_add(5592).cast::<[u64; 4]>() }
+    pub fn buffer_chartab(buf: BufferRef) -> [u64; 4] {
+        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_chartab` at offset 5592.
+        unsafe { *buf.as_ptr().byte_add(5592).cast::<[u64; 4]>() }
     }
     #[inline(always)]
-    pub unsafe fn buffer_tagfunc(buf: *mut c_void) -> *const u8 {
-        // SAFETY: Caller guarantees `buf` is a live `buf_T` with `b_p_tfu` at offset 10328.
-        unsafe { *buf.byte_add(10328).cast::<*const u8>() }
+    pub fn buffer_tagfunc(buf: BufferRef) -> *const u8 {
+        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_p_tfu` at offset 10328.
+        unsafe { *buf.as_ptr().byte_add(10328).cast::<*const u8>() }
     }
     #[inline(always)]
-    pub unsafe fn buffer_thesaurusfunc(buf: *mut c_void) -> *const u8 {
-        // SAFETY: Caller guarantees `buf` is a live `buf_T` with `b_p_tsrfu` at offset 10904.
-        unsafe { *buf.byte_add(10904).cast::<*const u8>() }
+    pub fn buffer_thesaurusfunc(buf: BufferRef) -> *const u8 {
+        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_p_tsrfu` at offset 10904.
+        unsafe { *buf.as_ptr().byte_add(10904).cast::<*const u8>() }
     }
     #[inline(always)]
     pub fn deferred_keys() -> [i32; 3] {
