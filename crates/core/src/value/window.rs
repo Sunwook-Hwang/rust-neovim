@@ -50,6 +50,30 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveBufferMut::from_raw(buffer) }, $($arg),*)
         }
     };
+    (live_exarg $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(args: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `args` is null or a live `exarg_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveExarg::from_raw(args) }, $($arg),*)
+        }
+    };
+    (live_win $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(window: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `window` is null or a live `win_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }, $($arg),*)
+        }
+    };
+    (live_win_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(window: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `window` is null or a live writable `win_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) }, $($arg),*)
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -1405,8 +1429,7 @@ export!(eval reovim_f_win_execute, f_win_execute);
 /// Switches focus to a validated live window on the editor main thread.
 #[inline]
 fn goto_window_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
-    // SAFETY: `win` is a liveness-validated `win_T` in the current tabpage.
-    unsafe { crate::value::window::frame::reovim_win_goto(win.as_ptr()) };
+    crate::value::window::frame::win_goto(Some(win));
 }
 
 fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
@@ -1450,10 +1473,7 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     if host::curwin_live() == Some(target)
         && host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw()))
     {
-        // SAFETY: `wp` is still valid in the current tabpage and `target` is current.
-        if unsafe { crate::value::window::frame::reovim_win_splitmove(wp.as_ptr(), size, flags) }
-            == 1
-        {
+        if crate::value::window::frame::win_splitmove(Some(wp), size, flags) == 1 {
             ret.set_number(0);
         }
     } else {
@@ -1965,7 +1985,10 @@ pub unsafe extern "C" fn reovim_clear_snapshot_rec(fr: *mut c_void) {
 }
 
 /// Pure Safe Rust lookup of `target` in `tab`'s live window list.
-fn find_tabpage_win_live<'a>(tab: LiveTabpage<'a>, target: WindowRef) -> Option<LiveWindow<'a>> {
+pub(super) fn find_tabpage_win_live<'a>(
+    tab: LiveTabpage<'a>,
+    target: WindowRef,
+) -> Option<LiveWindow<'a>> {
     let mut cur = first_win_live(tab);
     while let Some(w) = cur {
         if w.raw() == target {

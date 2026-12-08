@@ -16,7 +16,9 @@ const _: () = {
     assert!(core::mem::offset_of!(Config, zindex) == super::CONFIG_ZINDEX);
     assert!(core::mem::offset_of!(Config, style) == super::CONFIG_STYLE);
     assert!(core::mem::offset_of!(Config, border) == crate::value::window::CONFIG_BORDER);
-    assert!(core::mem::offset_of!(Config, border_chars) == crate::value::window::CONFIG_BORDER_CHARS);
+    assert!(
+        core::mem::offset_of!(Config, border_chars) == crate::value::window::CONFIG_BORDER_CHARS
+    );
     assert!(core::mem::offset_of!(Config, border_hl_ids) == crate::value::window::CONFIG_BORDER_HL);
     assert!(core::mem::offset_of!(Config, noautocmd) == super::CONFIG_NOAUTOCMD);
     assert!(core::mem::offset_of!(Config, hide) == super::CONFIG_HIDE);
@@ -258,8 +260,8 @@ fn win_config_float_live(
         let dest_ptr = w.field_ptr(win::CONFIG);
         let dest_before = &*dest_ptr.cast::<Config>();
         let external_changed = cfg.external != dest_before.external;
-        let mut border_changed = cfg.border != dest_before.border
-            || dest_before.border_hl_ids != cfg.border_hl_ids;
+        let mut border_changed =
+            cfg.border != dest_before.border || dest_before.border_hl_ids != cfg.border_hl_ids;
         merge_win_config(dest_ptr, (cfg as *mut Config).cast());
         let dest = &*dest_ptr.cast::<Config>();
         let has_border = w.read(win::FLOATING) && dest.border;
@@ -374,12 +376,10 @@ fn win_float_remove(bang: bool, mut count: i32) {
         let mut raw_ptrs: Vec<*mut c_void> = windows.iter().map(|w| w.as_ptr()).collect();
         sort_float_windows(&mut raw_ptrs);
         for window in raw_ptrs {
-            let valid = WindowRef::from_raw(window).is_some_and(|wref| {
-                super::host::curtab_live()
-                    .is_some_and(|tab| tabpage_win_valid_live(tab, wref))
-            });
-            // SAFETY: `window` was validated as a live window in `curtab` by `tabpage_win_valid_live`.
-            if valid && unsafe { win_close(window, false, false) } == 0 {
+            if let Some(live_win) = WindowRef::from_raw(window).and_then(|wref| {
+                super::host::curtab_live().and_then(|tab| find_tabpage_win_live(tab, wref))
+            }) && win_close(Some(live_win), false, false) == 0
+            {
                 break;
             }
             if !bang {
@@ -449,7 +449,9 @@ fn win_float_update_statusline() {
         if !win.is_floating() {
             break;
         }
-        let has_stl = !win.read_cstr_bytes(reovim_base::typed_refs::win::STATUSLINE).is_empty();
+        let has_stl = !win
+            .read_cstr_bytes(reovim_base::typed_refs::win::STATUSLINE)
+            .is_empty();
         let show = should_show_float_statusline(has_stl, last_status);
         if show != (win.status_height() > 0) {
             to_reconfig.push(win.raw());
@@ -596,8 +598,8 @@ fn handle_error_and_cleanup(window: Option<WindowRef>, error: &mut ApiError) -> 
 fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
     use crate::value::abi_types::Config;
     use reovim_base::typed_refs::{LiveBufferMut, LiveWindowMut, buf, win};
-    let (wcol, wrow) = super::host::curwin_live()
-        .map_or((0, 0), |cw| (cw.read(win::WCOL), cw.read(win::WROW)));
+    let (wcol, wrow) =
+        super::host::curwin_live().map_or((0, 0), |cw| (cw.read(win::WCOL), cw.read(win::WROW)));
     let mut cfg = Config {
         col: f64::from(wcol),
         row: f64::from(wrow),
@@ -617,12 +619,7 @@ fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
     // SAFETY: Main-thread creation of a floating preview window with initialized `Config` and `ApiError`.
     unsafe {
         crate::value::window::eval_retired::reovim_window_block(true);
-        let window = win_new_float(
-            ptr::null_mut(),
-            false,
-            (&raw mut cfg).cast(),
-            &mut error,
-        );
+        let window = win_new_float(ptr::null_mut(), false, (&raw mut cfg).cast(), &mut error);
         let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
             return handle_error_and_cleanup(WindowRef::from_raw(window), &mut error);
         };
@@ -734,8 +731,8 @@ export!(
 #[cfg(test)]
 mod float_tests {
     use super::{
-        clamp_float_dimensions, compare_zindex_desc, compute_border_adjust,
-        format_appended_option, should_replace_signcolumn, should_show_float_statusline,
+        clamp_float_dimensions, compare_zindex_desc, compute_border_adjust, format_appended_option,
+        should_replace_signcolumn, should_show_float_statusline,
     };
 
     #[test]
