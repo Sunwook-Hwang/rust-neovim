@@ -10,13 +10,6 @@ use crate::{
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
-unsafe fn append(a: *mut GArray, c: u8) {
-    unsafe {
-        garray::grow(a, 1);
-        *(*a).data.add((*a).len as usize) = c;
-        (*a).len += 1;
-    }
-}
 unsafe fn separator() {
     unsafe {
         message::reovim_msg_puts_hl(c":".as_ptr().cast(), *retired::qfSep_hl_id.get(), false);
@@ -125,7 +118,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         }
         let types = render::reovim_qf_render_types(i32::from((*e).kind), (*e).number);
         garray::concat(a, types, garray::string_len(types));
-        append(a, 0);
+        garray::reovim_ga_append(a, 0);
         if *(*a).data != 0 {
             message::reovim_msg_puts_hl((*a).data, *retired::qfLine_hl_id.get(), false);
         }
@@ -133,7 +126,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         if !(*e).pattern.is_null() {
             a = render::reovim_qf_render_get();
             render::reovim_qf_render_format(a, (*e).pattern);
-            append(a, 0);
+            garray::reovim_ga_append(a, 0);
             message::reovim_msg_puts((*a).data);
             separator();
         }
@@ -145,7 +138,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             (*e).text
         };
         render::reovim_qf_render_format(a, value);
-        append(a, 0);
+        garray::reovim_ga_append(a, 0);
         message::reovim_msg_prt_line((*a).data, false);
     }
 }
@@ -259,7 +252,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         .max(0) as usize;
         garray::concat(a, io, length.min(retired::IOSIZE - 1));
         render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
-        append(a, 0);
+        garray::reovim_ga_append(a, 0);
         let scroll = reovim_base::editor_globals::msg_scroll();
         if *crate::value::window::host::current_buf() == old
             && (*field::<crate::value::mbyte::Position>(

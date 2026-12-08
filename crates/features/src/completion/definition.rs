@@ -33,7 +33,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
                 reovim_base::allocation::ops::free(completion_argument.cast());
                 return;
             }
-            p = skipwhite(end).cast_mut();
+            p = skipwhite(end);
         }
         let name = p;
         let end = reovim_uc_validate_name(name);
@@ -43,7 +43,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool
             return;
         }
         let length = end.offset_from(name) as usize;
-        p = skipwhite(end).cast_mut();
+        p = skipwhite(end);
         if !has_attributes && matches!(*p, 0 | b'|' | b'"' | b'\n') {
             retired::reovim_usercmd_native_list(name, length);
         } else if !(*name).is_ascii_uppercase() {

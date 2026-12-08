@@ -78,14 +78,6 @@ const PATTERNS: [&[u8]; 14] = [
     b".\\+",
     b".\\+",
 ];
-unsafe fn append(mut out: *mut u8, text: &[u8]) -> *mut u8 {
-    unsafe {
-        ptr::copy_nonoverlapping(text.as_ptr(), out, text.len());
-        out = out.add(text.len());
-        *out = 0;
-        out
-    }
-}
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct EfmState {
     captures: [i8; 14],
@@ -565,7 +557,7 @@ unsafe fn field(
                 }
                 let len = (end.offset_from(p) as usize).min(COMMAND_SIZE - 5);
                 let output = (*f).pattern;
-                append(output, b"^\\V");
+                ptr::copy_nonoverlapping(c"^\\V".to_bytes_with_nul().as_ptr(), output, 4);
                 crate::text::reovim_text_strlcat(output, p, len + 4);
                 *output.add(len + 3) = b'\\';
                 *output.add(len + 4) = b'$';

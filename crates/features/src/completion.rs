@@ -1,22 +1,16 @@
 //! Completion context parsing and display borrow the native expansion state.
 pub mod ex_getln_retired;
 pub mod retired;
+use crate::allocation::reovim_xstrdup as copy_text;
 use crate::options::{bytes, field, load};
+use crate::text::reovim_text_skipwhite as skipwhite;
 use core::{ffi::c_void, ptr};
 use std::cell::RefCell;
 
 // Match only the requested prefix; stop before any read beyond the first NUL.
 unsafe fn has_prefix(text: *const u8, prefix: &[u8]) -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        for (index, &expected) in prefix.iter().enumerate() {
-            let actual = *text.add(index);
-            if actual == 0 || actual != expected {
-                return false;
-            }
-        }
-        true
-    }
+    // SAFETY: Native completion pointers are NUL-terminated for the active editor state.
+    unsafe { bytes(text).starts_with(prefix) }
 }
 
 macro_rules! internal {
@@ -46,10 +40,6 @@ macro_rules! export {
 unsafe fn context(index: usize) -> i32 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { *crate::options::host::completion_contexts().add(index) }
-}
-unsafe fn skipwhite(value: *const u8) -> *const u8 {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe { crate::text::reovim_text_skipwhite(value) }
 }
 
 export!(reovim_cmdline_fuzzy_completion_supported, (xp:*const c_void) -> bool, {
@@ -1044,15 +1034,6 @@ unsafe fn export_fuzzy_matches(
     }
 }
 
-unsafe fn copy_text(text: *const u8) -> *mut u8 {
-    // SAFETY: `text` is a valid NUL-terminated C string.
-    unsafe {
-        let length = bytes(text).len();
-        let copy = crate::options::retired::xmalloc(length + 1);
-        ptr::copy_nonoverlapping(text, copy, length + 1);
-        copy
-    }
-}
 export!(reovim_match_str, (text:*mut u8,expression:*mut crate::regex::Match,matches:*mut *mut u8,index:i32,test_only:bool,fuzzy:bool,pattern:*const u8,fuzzy_matches:*mut FuzzyString) -> bool, {
 
     if !fuzzy {
@@ -2297,7 +2278,7 @@ export!(reovim_expand_shellcmd, (file_pattern:*mut u8,matches:*mut *mut *mut u8,
 
 internal!(reovim_get_list_range, (text:*mut *mut u8,first:*mut i32,last:*mut i32) -> i32, {
     let mut got_first = false;
-    *text = skipwhite(*text).cast_mut();
+    *text = skipwhite(*text);
     if **text == b'-' || (**text).is_ascii_digit() {
         let mut length = 0;
         let mut number = 0i64;
@@ -2306,14 +2287,14 @@ internal!(reovim_get_list_range, (text:*mut *mut u8,first:*mut i32,last:*mut i32
         if number > i32::MAX as i64 { return 0; }
         *first = number as i32; got_first = true;
     }
-    *text = skipwhite(*text).cast_mut();
+    *text = skipwhite(*text);
     if **text == b',' {
-        *text = skipwhite((*text).add(1)).cast_mut();
+        *text = skipwhite((*text).add(1));
         let mut length = 0;
         let mut number = 0i64;
         crate::text::reovim_text_str2nr(*text,ptr::null_mut(),&mut length,0,&mut number,ptr::null_mut(),0,false,ptr::null_mut());
         if length > 0 {
-            *text = skipwhite((*text).add(length as usize)).cast_mut();
+            *text = skipwhite((*text).add(length as usize));
             if number > i32::MAX as i64 { return 0; }
             *last = number as i32;
         } else if !got_first { return 0; }
@@ -2626,15 +2607,15 @@ internal!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Posit
         if *command == b's' && *command.add(1) == b'm' { reovim_base::editor_globals::set_magic_overruled(1); }
         else if *command == b's' && *command.add(1) == b'n' { reovim_base::editor_globals::set_magic_overruled(2); }
     } else if prefix(b"sort",command_length.max(3)) || prefix(b"uniq",command_length.max(3)) {
-        if *text == b'!' { text = skipwhite(text.add(1)).cast_mut(); }
-        loop { text = skipwhite(text).cast_mut(); if !(*text).is_ascii_alphabetic() { break; } text = text.add(1); }
+        if *text == b'!' { text = skipwhite(text.add(1)); }
+        loop { text = skipwhite(text); if !(*text).is_ascii_alphabetic() { break; } text = text.add(1); }
         if *text == 0 { return false; }
     } else if prefix(b"vimgrep",command_length.max(3)) || prefix(b"vimgrepadd",command_length.max(8))
         || prefix(b"lvimgrep",command_length.max(2)) || prefix(b"lvimgrepadd",command_length.max(9)) || prefix(b"global",command_length) {
         if *text == b'!' { text = text.add(1); if *skipwhite(text) == 0 { return false; } }
         optional = *command != b'g';
     } else { return false; }
-    text = skipwhite(text).cast_mut();
+    text = skipwhite(text);
     let chartab = crate::value::mbyte::retired::reovim_width_options().chartab;
     let search_delimiter = if optional && *text > 0 && *chartab.add(*text as usize) & 0x20 != 0 { b' ' as i32 }
         else { let value = *text as i32; text = text.add(1); value };
@@ -4356,7 +4337,7 @@ export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *const 
     if index==commands[2] { filter=force;if *argument==b'!' { argument=argument.add(1);filter=true; } }
     if index==commands[3] || index==commands[4] { while *argument== *command { argument=argument.add(1); } argument=skipwhite(argument); }
     if flags & masks[1]!=0 && !filter && *argument==b'+' {
-        text=argument.add(1);argument=crate::options::retired::skip_cmd_arg(argument.cast_mut(),false);
+        text=argument.add(1);argument=crate::options::retired::skip_cmd_arg(argument,false);
         if *argument==0 { return text; }argument=skipwhite(argument);
     }
     if flags & masks[2]!=0 && !filter {
