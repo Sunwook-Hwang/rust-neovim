@@ -585,7 +585,6 @@ fn client_info(
     methods: Dict,
     attributes: Dict,
     arena: *mut Arena,
-    _err: &mut Error,
 ) {
     // SAFETY: `version.items` has `version.size` initialized pairs; `arena` is caller-owned.
     unsafe {
@@ -644,7 +643,7 @@ pub(crate) fn channel_detach(id: u64, detach: bool, err: &mut Error) {
         ch.byte_add(channel::DETACH).cast::<bool>().write(detach);
     }
 }
-fn channel_info(id: u64, mut chan: i64, arena: *mut Arena, _err: &mut Error) -> Dict {
+fn channel_info(id: u64, mut chan: i64, arena: *mut Arena) -> Dict {
     if chan < 0 {
         return helpers::empty_dict();
     }
@@ -2735,9 +2734,9 @@ api_entry!("nvim_get_keymap",nvim_get_keymap,safe,(mode:String,arena:*mut Arena)
 api_entry!("nvim_set_keymap",nvim_set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->(),set_keymap(id,mode,lhs,rhs,&mut *opts,&mut *err));
 api_entry!("nvim_del_keymap",nvim_del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->(),del_keymap(id,mode,lhs,&mut *err));
 api_entry_export!("nvim_get_api_info",nvim_get_api_info,safe,(id:u64,arena:*mut Arena)->Array,api_info(id,arena));
-api_entry_export!("nvim_set_client_info",nvim_set_client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->(),client_info(id,name,version,type_,methods,attributes,arena,&mut *err));
+api_entry_export!("nvim_set_client_info",nvim_set_client_info,safe,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,_err:*mut Error)->(),client_info(id,name,version,type_,methods,attributes,arena));
 api_entry_export!("nvim__chan_set_detach",nvim__chan_set_detach,(id:u64,detach:bool,err:*mut Error)->(),channel_detach(id,detach,&mut *err));
-api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict,channel_info(id,chan,arena,&mut *err));
+api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,safe,(id:u64,chan:i64,arena:*mut Arena,_err:*mut Error)->Dict,channel_info(id,chan,arena));
 api_entry!("nvim_list_chans",nvim_list_chans,(arena:*mut Arena)->Array,list_channels(arena));
 api_entry!("nvim__id",nvim__id,(o:Object,arena:*mut Arena)->Object,identity(o,arena));
 api_entry!("nvim__id_array",nvim__id_array,(a:Array,arena:*mut Arena)->Array,identity_array(a,arena));
