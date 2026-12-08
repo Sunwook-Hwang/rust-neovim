@@ -145,20 +145,18 @@ unsafe extern "C" fn deferred_native(argv: *mut *mut c_void) {
         q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_EVENTS), event);
     }
 }
-unsafe fn init(loop_: *mut c_void, _data: *mut c_void) {
-    // SAFETY: Caller passes writable uninitialized `Loop` storage on the main thread.
+fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
+    lp.set_recursive(0);
+    lp.write_field(runtime::CLOSING, false);
+    lp.write_field(runtime::CHILDREN_SIZE, 0usize);
+    lp.write_field(runtime::CHILDREN_CAPACITY, 0usize);
+    lp.write_field(runtime::CHILDREN_ITEMS, ptr::null_mut::<c_void>());
+    let timeout = Box::into_raw(Box::new(false)).cast::<c_void>();
+    // SAFETY: `lp` is live writable `Loop` storage being initialized on the main thread.
     unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(loop_) else {
-            return;
-        };
         let uv = legacy::raw_loop(lp.as_ptr());
         legacy::init_loop(uv);
-        lp.set_recursive(0);
-        lp.write_field(runtime::CLOSING, false);
         legacy::set_loop_owner(uv, lp.as_ptr());
-        lp.write_field(runtime::CHILDREN_SIZE, 0usize);
-        lp.write_field(runtime::CHILDREN_CAPACITY, 0usize);
-        lp.write_field(runtime::CHILDREN_ITEMS, ptr::null_mut::<c_void>());
         let events = q::reovim_multiqueue_new(Some(entry_loop_on_put), lp.as_ptr());
         lp.write_field(runtime::LOOP_EVENTS, events);
         lp.write_field(
@@ -179,7 +177,6 @@ unsafe fn init(loop_: *mut c_void, _data: *mut c_void) {
         ] {
             legacy::init_timer(uv, lp.field_ptr(offset));
         }
-        let timeout = Box::into_raw(Box::new(false)).cast::<c_void>();
         legacy::set_handle_data(lp.field_ptr(runtime::POLL_TIMER), timeout);
         crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
     }
@@ -242,16 +239,14 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     lp.set_recursive(lp.recursive().wrapping_sub(1));
     expired
 }
-unsafe fn poll(loop_: *mut c_void, ms: i64) -> bool {
-    // SAFETY: Caller passes a live initialized `Loop` on the event loop thread.
-    let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
-        return false;
-    };
+
+pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     let expired = poll_uv(lp, ms);
     // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
     unsafe { q::reovim_multiqueue_process_events(lp.queue(runtime::LOOP_FAST_EVENTS)) };
     expired
 }
+
 fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
     let mutex = lp.field_ptr(runtime::MUTEX);
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
@@ -263,17 +258,8 @@ fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
         os::mutex_unlock(mutex);
     }
 }
-unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event) {
-    // SAFETY: Caller passes a live initialized `Loop`; mutex guards `thread_events`.
-    if let Some(lp) = unsafe { LiveEventLoop::from_raw(loop_) } {
-        schedule_fast_live(lp, event);
-    }
-}
-unsafe fn schedule_deferred(loop_: *mut c_void, event: q::Event) {
-    // SAFETY: Caller passes a live initialized `Loop`; `Box<q::Event>` ownership transfers to `deferred_native`.
-    let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
-        return;
-    };
+
+fn schedule_deferred_live(lp: LiveEventLoop<'_>, event: q::Event) {
     let eventp = Box::into_raw(Box::new(event));
     let mut argv = [ptr::null_mut(); 10];
     argv[0] = lp.as_ptr();
@@ -286,25 +272,20 @@ unsafe fn schedule_deferred(loop_: *mut c_void, event: q::Event) {
         },
     );
 }
-unsafe fn on_put(_queue: *mut q::Queue, data: *mut c_void) {
-    // SAFETY: `data` is the live `Loop` registered as the multiqueue's `on_put` owner.
-    unsafe {
-        if let Some(lp) = LiveEventLoop::from_raw(data)
-            && lp.recursive() != 0
-        {
-            legacy::stop_loop(legacy::raw_loop(lp.as_ptr()));
-        }
+
+fn on_put_live(lp: LiveEventLoop<'_>) {
+    if lp.recursive() != 0 {
+        // SAFETY: `lp` is a live initialized `Loop` currently inside `uv_run`.
+        unsafe { legacy::stop_loop(legacy::raw_loop(lp.as_ptr())) };
     }
 }
-unsafe fn close(loop_: *mut c_void, wait: bool) -> bool {
+
+fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
+    let mut result = true;
+    lp.write_field(runtime::CLOSING, true);
     // SAFETY: Caller owns teardown of a live initialized `Loop` on its owner thread.
     unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(loop_) else {
-            return true;
-        };
-        let mut result = true;
         crate::runtime_rs::uv::close_if_main(lp.as_ptr());
-        lp.write_field(runtime::CLOSING, true);
         os::mutex_destroy(lp.field_ptr(runtime::MUTEX));
         for offset in [runtime::CHILDREN_WATCHER, runtime::CHILDREN_KILL_TIMER] {
             legacy::close_handle(lp.field_ptr(offset), None);
@@ -343,16 +324,14 @@ unsafe fn close(loop_: *mut c_void, wait: bool) -> bool {
             q::reovim_multiqueue_free(lp.queue(offset));
         }
         reovim_xfree(lp.read_field(runtime::CHILDREN_ITEMS));
-        result
     }
+    result
 }
-unsafe fn purge(loop_: *mut c_void) {
-    // SAFETY: Caller passes a live initialized `Loop`; mutex guards queue purges.
+
+fn purge_live(lp: LiveEventLoop<'_>) {
+    let mutex = lp.field_ptr(runtime::MUTEX);
+    // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards queue purges.
     unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(loop_) else {
-            return;
-        };
-        let mutex = lp.field_ptr(runtime::MUTEX);
         os::mutex_lock(mutex);
         for offset in [runtime::LOOP_THREAD_EVENTS, runtime::LOOP_FAST_EVENTS] {
             q::reovim_multiqueue_purge_events(lp.queue(offset));
@@ -360,42 +339,68 @@ unsafe fn purge(loop_: *mut c_void) {
         os::mutex_unlock(mutex);
     }
 }
-unsafe fn size(loop_: *mut c_void) -> usize {
-    // SAFETY: Caller passes a live initialized `Loop`; mutex guards `thread_events`.
+
+fn size_live(lp: LiveEventLoop<'_>) -> usize {
+    let mutex = lp.field_ptr(runtime::MUTEX);
+    // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(loop_) else {
-            return 0;
-        };
-        let mutex = lp.field_ptr(runtime::MUTEX);
         os::mutex_lock(mutex);
         let result = q::reovim_multiqueue_size(lp.queue(runtime::LOOP_THREAD_EVENTS));
         os::mutex_unlock(mutex);
         result
     }
 }
+
 macro_rules! export {
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret);
+    (void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        export!(void $c_name, $entry, $kernel, ($($arg: $ty),*));
         pub use $entry as $helper;
     };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+    (void $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        export!(@emit $c_name, $entry, (loop_: *mut c_void $(, $arg: $ty)*) -> (), {
+            // SAFETY: Caller upholds the `# Safety` contract for this event loop entry point.
+            let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
+                return;
+            };
+            $kernel(lp $(, $arg)*);
+        });
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
+        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret, $default);
+        pub use $entry as $helper;
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
+        export!(@emit $c_name, $entry, (loop_: *mut c_void $(, $arg: $ty)*) -> $ret, {
+            // SAFETY: Caller upholds the `# Safety` contract for this event loop entry point.
+            let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
+                return $default;
+            };
+            $kernel(lp $(, $arg)*)
+        });
+    };
+    (on_put $c_name:literal, $entry:ident, $kernel:ident) => {
+        export!(@emit $c_name, $entry, (_queue: *mut q::Queue, data: *mut c_void) -> (), {
+            // SAFETY: `data` is the live `Loop` registered as the multiqueue's `on_put` owner.
+            if let Some(lp) = unsafe { LiveEventLoop::from_raw(data) } {
+                $kernel(lp);
+            }
+        });
+    };
+    (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C event loop entry point contract.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this event loop entry point.
-            unsafe { $kernel($($arg),*) }
-        }
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
-export!(entry "loop_init", entry_loop_init, reovim_event_loop_loop_init, init, (loop_: *mut c_void, data: *mut c_void) -> ());
-export!(entry "loop_poll_events", entry_loop_poll_events, reovim_event_loop_loop_poll_events, poll, (loop_: *mut c_void, ms: i64) -> bool);
-export!(entry "loop_schedule_fast", entry_loop_schedule_fast, reovim_event_loop_loop_schedule_fast, schedule_fast, (loop_: *mut c_void, event: q::Event) -> ());
-export!(entry "loop_schedule_deferred", entry_loop_schedule_deferred, schedule_deferred, (loop_: *mut c_void, event: q::Event) -> ());
-export!(entry "loop_on_put", entry_loop_on_put, on_put, (queue: *mut q::Queue, data: *mut c_void) -> ());
-export!(entry "loop_close", entry_loop_close, reovim_event_loop_loop_close, close, (loop_: *mut c_void, wait: bool) -> bool);
-export!(entry "loop_purge", entry_loop_purge, reovim_event_loop_loop_purge, purge, (loop_: *mut c_void) -> ());
-export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size, (loop_: *mut c_void) -> usize);
+export!(void "loop_init", entry_loop_init, reovim_event_loop_loop_init, init_live, (data: *mut c_void));
+export!(entry "loop_poll_events", entry_loop_poll_events, reovim_event_loop_loop_poll_events, poll_live, (ms: i64) -> bool, false);
+export!(void "loop_schedule_fast", entry_loop_schedule_fast, reovim_event_loop_loop_schedule_fast, schedule_fast_live, (event: q::Event));
+export!(void "loop_schedule_deferred", entry_loop_schedule_deferred, schedule_deferred_live, (event: q::Event));
+export!(on_put "loop_on_put", entry_loop_on_put, on_put_live);
+export!(entry "loop_close", entry_loop_close, reovim_event_loop_loop_close, close_live, (wait: bool) -> bool, true);
+export!(void "loop_purge", entry_loop_purge, reovim_event_loop_loop_purge, purge_live, ());
+export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size_live, () -> usize, 0);
 
 #[cfg(test)]
 mod tests {
