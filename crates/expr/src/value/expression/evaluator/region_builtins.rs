@@ -393,7 +393,7 @@ pub(crate) unsafe fn reovim_region_ranges(args: *mut Value, result: *mut Value) 
             }
             left.line = line_number;
             right.line = line_number;
-            crate::value::builtin::reovim_builtin_region_range(result, left, right);
+            crate::value::builtin::reovim_builtin_region_range(&mut *result, left, right);
             line_number = line_number.wrapping_add(1);
         }
         *BUFFER = saved;

@@ -44,31 +44,32 @@ fn has_in_keyword(bytes: &[u8]) -> bool {
         && matches!(bytes.get(2).copied().unwrap_or(0), 0 | b' ' | b'\t')
 }
 
-pub(crate) unsafe fn reovim_iteration_eval(
-    arg: *const u8,
-    error: *mut bool,
-    command: *mut c_void,
-    context: *mut EvalArg,
-) -> *mut c_void {
-    // SAFETY: Caller passes valid `arg`, writable `error`, and live `EvalArg` on the editor thread.
+pub(crate) fn reovim_iteration_eval(
+    arg: &CStr,
+    error: &mut bool,
+    command: Option<&mut crate::value::abi_types::ExCommand>,
+    context: &mut EvalArg,
+) -> Box<ForInfo> {
+    let mut fi = Box::new(ForInfo::new());
+    *error = true;
+    let skip = context.flags & 1 == 0;
+    let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
+    // SAFETY: `arg`, `error`, `cmd_ptr`, and `context` are valid on the editor main thread; `fi` is heap-pinned in `Box`.
     unsafe {
-        let fi = Box::into_raw(Box::new(ForInfo::new()));
-        *error = true;
-        let skip = (*context).flags & 1 == 0;
         let expr = reovim_skip_var_list(
-            arg,
-            ptr::addr_of_mut!((*fi).count),
-            ptr::addr_of_mut!((*fi).semicolon),
+            arg.as_ptr().cast(),
+            &raw mut fi.count,
+            &raw mut fi.semicolon,
             false,
         );
         if expr.is_null() {
-            return fi.cast();
+            return fi;
         }
         let expr = crate::text::reovim_text_skipwhite(expr);
         let tail = CStr::from_ptr(expr.cast()).to_bytes();
         if !has_in_keyword(tail) {
             super::retired::hosts::reovim_iteration_diagnostic(0);
-            return fi.cast();
+            return fi;
         }
         if skip {
             reovim_base::editor_globals::add_emsg_skip(1);
@@ -76,7 +77,7 @@ pub(crate) unsafe fn reovim_iteration_eval(
         let expr = crate::text::reovim_text_skipwhite(expr.add(2));
         let mut tv_storage = userfunc::empty_value();
         let tv: *mut Value = &mut tv_storage;
-        if reovim_eval0(expr, tv, command, context) == 1 {
+        if reovim_eval0(expr, tv, cmd_ptr, context) == 1 {
             *error = false;
             if !skip {
                 match (*tv).kind {
@@ -85,19 +86,16 @@ pub(crate) unsafe fn reovim_iteration_eval(
                         if list.is_null() {
                             crate::value::typval_retired::entry_tv_clear(tv);
                         } else {
-                            (*fi).list = list;
-                            crate::value::reovim_tv_list_watch_add(
-                                list,
-                                ptr::addr_of_mut!((*fi).watch),
-                            );
-                            (*fi).watch.item = (*list).first;
+                            fi.list = list;
+                            crate::value::reovim_tv_list_watch_add(list, &raw mut fi.watch);
+                            fi.watch.item = (*list).first;
                         }
                     }
                     BLOB => {
                         if !(*tv).data.blob.is_null() {
                             let mut copy = userfunc::empty_value();
                             crate::value::reovim_tv_blob_copy((*tv).data.blob, &mut copy);
-                            (*fi).blob = copy.data.blob;
+                            fi.blob = copy.data.blob;
                         }
                         crate::value::typval_retired::entry_tv_clear(tv);
                     }
@@ -109,7 +107,7 @@ pub(crate) unsafe fn reovim_iteration_eval(
                             );
                         }
                         owned.push(0);
-                        (*fi).string = Some(owned);
+                        fi.string = Some(owned);
                         crate::value::typval_retired::entry_tv_clear(tv);
                     }
                     _ => {
@@ -122,14 +120,14 @@ pub(crate) unsafe fn reovim_iteration_eval(
         if skip {
             reovim_base::editor_globals::add_emsg_skip(-1);
         }
-        fi.cast()
+        fi
     }
 }
 
-pub(crate) unsafe fn reovim_iteration_next(state: *mut c_void, arg: *mut u8) -> bool {
-    // SAFETY: `state` is an active `ForInfo` owned by the enclosing `:for` loop.
+pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
+    let arg_ptr = arg.as_ptr().cast_mut().cast();
+    // SAFETY: `fi` is an active `ForInfo` owned by the enclosing `:for` loop and `arg_ptr` is a valid C string.
     unsafe {
-        let fi = &mut *state.cast::<ForInfo>();
         if !fi.blob.is_null() {
             if fi.blob_index >= (*fi.blob).array.len {
                 return false;
@@ -148,7 +146,7 @@ pub(crate) unsafe fn reovim_iteration_next(state: *mut c_void, arg: *mut u8) -> 
             };
             fi.blob_index += 1;
             return super::retired::hosts::ex_let_vars(
-                arg,
+                arg_ptr,
                 &mut tv,
                 1,
                 fi.semicolon,
@@ -188,7 +186,7 @@ pub(crate) unsafe fn reovim_iteration_next(state: *mut c_void, arg: *mut u8) -> 
             };
             fi.byte_index += len;
             return super::retired::hosts::ex_let_vars(
-                arg,
+                arg_ptr,
                 &mut tv,
                 1,
                 fi.semicolon,
@@ -203,7 +201,7 @@ pub(crate) unsafe fn reovim_iteration_next(state: *mut c_void, arg: *mut u8) -> 
         }
         fi.watch.item = (*item).next;
         super::retired::hosts::ex_let_vars(
-            arg,
+            arg_ptr,
             ptr::addr_of_mut!((*item).value),
             1,
             fi.semicolon,
@@ -214,20 +212,18 @@ pub(crate) unsafe fn reovim_iteration_next(state: *mut c_void, arg: *mut u8) -> 
     }
 }
 
-pub(crate) unsafe fn reovim_iteration_free(state: *mut c_void) {
-    // SAFETY: Reclaims the `Box<ForInfo>` allocated in `reovim_iteration_eval` after detaching list watch.
+pub(crate) fn reovim_iteration_free(fi: Option<Box<ForInfo>>) {
+    let Some(mut fi) = fi else {
+        return;
+    };
+    // SAFETY: Detaches list watch and releases owned list/blob reference before `Box<ForInfo>` drops.
     unsafe {
-        let fi = state.cast::<ForInfo>();
-        if fi.is_null() {
-            return;
+        if !fi.list.is_null() {
+            crate::value::reovim_tv_list_watch_remove(fi.list, &raw mut fi.watch);
+            crate::value::reovim_tv_list_unref(fi.list);
+        } else if !fi.blob.is_null() {
+            crate::value::reovim_tv_blob_unref(fi.blob);
         }
-        if !(*fi).list.is_null() {
-            crate::value::reovim_tv_list_watch_remove((*fi).list, ptr::addr_of_mut!((*fi).watch));
-            crate::value::reovim_tv_list_unref((*fi).list);
-        } else if !(*fi).blob.is_null() {
-            crate::value::reovim_tv_blob_unref((*fi).blob);
-        }
-        drop(Box::from_raw(fi));
     }
 }
 

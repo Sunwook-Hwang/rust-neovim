@@ -450,15 +450,15 @@ pub(crate) unsafe fn reovim_builtin_block_string(
         crate::decoration::ApiString { data, size }
     }
 }
-pub(crate) unsafe fn reovim_builtin_region_range(
-    result: *mut Value,
+pub(crate) fn reovim_builtin_region_range(
+    result: &mut Value,
     first: mbyte::Position,
     last: mbyte::Position,
 ) {
-    // SAFETY: Caller guarantees `result` is a live list `typval_T*`.
+    // SAFETY: `result` holds an initialized `LIST` Value on the editor main thread.
     unsafe {
         let list = reovim_tv_list_alloc(2);
-        reovim_tv_list_append_list((*result).data.list, list);
+        reovim_tv_list_append_list(result.data.list, list);
         let left = reovim_tv_list_alloc(4);
         reovim_tv_list_append_list(list, left);
         let right = reovim_tv_list_alloc(4);

@@ -2769,14 +2769,14 @@ evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e, callback: *mut 
         match CallbackKind::from_raw((*callback).kind) {
             Some(CallbackKind::None | CallbackKind::Func) => false,
             Some(CallbackKind::Partial) => {
-                let mut tv = Value {
+                let tv = Value {
                     kind: PARTIAL,
                     lock: 0,
                     data: Payload {
                         pointer: (*callback).data.pointer,
                     },
                 };
-                gc::reovim_gc_item(&mut tv, copy_id, hash_stack.cast(), list_stack.cast())
+                gc::reovim_gc_item(&tv, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
             }
             _ => std::process::abort(),
         }
@@ -2797,14 +2797,14 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, r
         if (*reader).dict.is_null() {
             false
         } else {
-            let mut tv = Value {
+            let tv = Value {
                 kind: DICT,
                 lock: 0,
                 data: Payload {
                     dict: (*reader).dict,
                 },
             };
-            gc::reovim_gc_item(&mut tv, copy_id, hash_stack.cast(), list_stack.cast())
+            gc::reovim_gc_item(&tv, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
         }
     }
 });

@@ -1096,6 +1096,7 @@ pub(in super::super) unsafe fn encode(
     label: *const u8,
     format: i32,
 ) -> i32 {
+    // SAFETY: Caller supplies valid sink `output` for `format` (`GArray` or `Packer`), live `root`, and C string `label`.
     unsafe {
         encode_walk(
             format >= 2,

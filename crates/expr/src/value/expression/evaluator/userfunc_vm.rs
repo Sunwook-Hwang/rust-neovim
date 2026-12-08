@@ -93,9 +93,8 @@ pub(super) fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
         f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
             // SAFETY: `slots` stays registered only while its `try_run` frame owns the
             // array; zeroed slots are UNKNOWN, which marking skips.
-            (0..expr::MAX_LOCALS).any(|i| unsafe {
-                gc::reovim_gc_item(slots.add(i), id, ptr::null_mut(), ptr::null_mut())
-            })
+            (0..expr::MAX_LOCALS)
+                .any(|i| unsafe { gc::reovim_gc_item(&*slots.add(i), id, None, None) })
         })
     })
 }
@@ -620,7 +619,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
         let Some(compiled) = get_or_compile(&*fp) else {
             return false;
         };
-        let Some(mut body) = CompiledBody::begin(fc.cast()) else {
+        let Some(mut body) = CompiledBody::begin(&mut *fc) else {
             return true;
         };
         let counter = if compiled.slots {
@@ -867,11 +866,10 @@ mod compiled_body {
     }
 
     impl CompiledBody {
-        /// # Safety
-        /// Main thread; `cookie` is the live `funccall` of the function being run.
-        pub(super) unsafe fn begin(cookie: *mut c_void) -> Option<Self> {
-            // SAFETY: forwarded caller contract.
-            let body = unsafe { up::reovim_upcall_l4e_cmd_body_begin(cookie) };
+        pub(super) fn begin(fc: &mut super::Call) -> Option<Self> {
+            // SAFETY: Main thread; `fc` is the live `funccall` of the function being run.
+            let body =
+                unsafe { up::reovim_upcall_l4e_cmd_body_begin(core::ptr::from_mut(fc).cast()) };
             (!body.is_null()).then_some(Self(body))
         }
 

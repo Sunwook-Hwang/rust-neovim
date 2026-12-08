@@ -1139,7 +1139,7 @@ function!(safe set_ref_in_func_args,reovim_user_set_ref_in_func_args,(id:i32)->b
     // SAFETY: `fn_host::funcargs()` holds live `*mut Value` pointers during GC marking.
     unsafe {
         for &value in ga_ptrs::<Value>(&*fn_host::funcargs()) {
-            if gc::reovim_gc_item(value, id, ptr::null_mut(), ptr::null_mut()) {
+            if gc::reovim_gc_item(&*value, id, None, None) {
                 return true;
             }
         }
