@@ -107,9 +107,11 @@ pub(crate) fn utf16_units_to_wtf8(units: &[u16]) -> Vec<u8> {
 /// `uv.wtf8_length_as_utf16(str) -> integer`
 pub(super) fn luv_wtf8_length_as_utf16(s: LuvStack) -> i32 {
     let bytes = s.check_lstring(1);
-    match wtf8_to_utf16_units(bytes) {
+    let c_bytes = bytes.split(|&b| b == 0).next().unwrap_or(bytes);
+    match wtf8_to_utf16_units(c_bytes) {
         Ok(units) => s.push_integer(units.len() as isize),
-        Err(()) => s.push_integer(-1),
+        // Match luv: `uv_wtf8_length_as_utf16` returns -1 on invalid input, and luv pushes `len - 1` (-2).
+        Err(()) => s.push_integer(-2),
     }
     1
 }
@@ -117,7 +119,8 @@ pub(super) fn luv_wtf8_length_as_utf16(s: LuvStack) -> i32 {
 /// `uv.wtf8_to_utf16(str) -> string | (nil, err)`
 pub(super) fn luv_wtf8_to_utf16(s: LuvStack) -> i32 {
     let bytes = s.check_lstring(1);
-    match wtf8_to_utf16_units(bytes) {
+    let c_bytes = bytes.split(|&b| b == 0).next().unwrap_or(bytes);
+    match wtf8_to_utf16_units(c_bytes) {
         Ok(units) => {
             let mut le = Vec::with_capacity(units.len() * 2);
             for u in units {

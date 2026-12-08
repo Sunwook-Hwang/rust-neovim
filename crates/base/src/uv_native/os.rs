@@ -794,7 +794,7 @@ pub unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty());
+    let home = std::env::var_os("HOME");
     let dir_bytes: Vec<u8> = if let Some(h) = home {
         h.as_bytes().to_vec()
     } else {
@@ -818,10 +818,9 @@ pub unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32 {
     }
     let env_val = ["TMPDIR", "TMP", "TEMP", "TEMPDIR"]
         .into_iter()
-        .find_map(std::env::var_os)
-        .filter(|v| !v.is_empty());
+        .find_map(std::env::var_os);
     let mut chosen: &[u8] = env_val.as_ref().map_or(b"/tmp", |v| v.as_bytes());
-    while chosen.len() > 1 && chosen.ends_with(b"/") {
+    if chosen.len() > 1 && chosen.ends_with(b"/") {
         chosen = &chosen[..chosen.len() - 1];
     }
     // SAFETY: Caller guarantees `buf` and `size` satisfy `copy_str_enobufs`.
