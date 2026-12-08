@@ -67,7 +67,6 @@ pub struct State {
 pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
 const LINE_SIZE: i32 = 512;
-use crate::ffi::libc_ext::strncmp;
 use std::cell::RefCell;
 use std::ffi::CStr;
 use std::io::Read as _;
@@ -259,9 +258,88 @@ unsafe fn read_line(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
         false
     }
 }
+/// Pure Safe Rust help-file language extraction (`tags-xx` -> `[b'x', b'x', 0]`, else `b"en\0"`).
 #[inline]
-unsafe fn compare(a: *const u8, b: *const u8, n: usize) -> i32 {
-    unsafe { strncmp(a.cast(), b.cast(), n) }
+pub(crate) fn extract_help_lang_bytes(filename: &[u8], is_text: bool) -> [u8; 3] {
+    if !is_text && filename.len() > 3 && filename[filename.len() - 3] == b'-' {
+        [
+            filename[filename.len() - 2],
+            filename[filename.len() - 1],
+            0,
+        ]
+    } else {
+        *b"en\0"
+    }
+}
+
+/// Pure Safe Rust help-language priority computation from `helplang` and optional current buffer name.
+pub(crate) fn compute_help_lang_priority(
+    lang: &[u8; 2],
+    helplang: &[u8],
+    buf_name: Option<&[u8]>,
+) -> i32 {
+    if let Some(name) = buf_name
+        && name.len() > 4
+        && name[name.len() - 1] == b'x'
+        && name[name.len() - 4] == b'.'
+        && name[name.len() - 3..name.len() - 1].eq_ignore_ascii_case(lang)
+    {
+        return 0;
+    }
+    let mut priority = 1i32;
+    let mut rest = helplang;
+    while !rest.is_empty() {
+        if rest.len() >= 2 && rest[..2].eq_ignore_ascii_case(lang) {
+            return priority;
+        }
+        priority += 1;
+        let Some(comma) = rest.iter().position(|&b| b == b',') else {
+            rest = &[];
+            break;
+        };
+        rest = &rest[comma + 1..];
+    }
+    if rest.is_empty() {
+        priority += 1;
+        if !lang.eq_ignore_ascii_case(b"en") {
+            priority += 1;
+        }
+    }
+    priority
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TagHeader<'a> {
+    NotHeader,
+    Sorted(i32),
+    Encoding(&'a [u8]),
+    Other,
+}
+
+/// Pure Safe Rust classifier for `!_TAG_*` metadata header lines.
+pub(crate) fn parse_tag_header_bytes(line: &[u8]) -> TagHeader<'_> {
+    if !line.starts_with(b"!_TAG_") {
+        return TagHeader::NotHeader;
+    }
+    if let Some(rest) = line.strip_prefix(b"!_TAG_FILE_SORTED\t") {
+        return TagHeader::Sorted(i32::from(rest.first().copied().unwrap_or(0)));
+    }
+    if let Some(rest) = line.strip_prefix(b"!_TAG_FILE_ENCODING\t") {
+        let end = rest
+            .iter()
+            .position(|&b| !(b > b' ' && b < 127))
+            .unwrap_or(rest.len());
+        return TagHeader::Encoding(&rest[..end]);
+    }
+    TagHeader::Other
+}
+
+/// Pure Safe Rust check matching `strncmp(line, "!_TAG_", 6) <= 0 || (*line == '!' && islower(line[1]))`.
+#[inline]
+pub(crate) fn is_tag_header_or_meta_line(line: &[u8]) -> bool {
+    let prefix = &line[..line.len().min(6)];
+    prefix <= b"!_TAG_".as_slice()
+        || (line.first() == Some(&b'!') && line.get(1).is_some_and(u8::is_ascii_lowercase))
 }
 pub(crate) unsafe fn reovim_tag_state_init(
     s: *mut State,
@@ -309,91 +387,38 @@ pub(crate) unsafe fn reovim_tag_state_free(s: *mut State) {
     }
 }
 pub(crate) unsafe fn reovim_tag_help_init(s: *mut State) -> bool {
+    // SAFETY: `s` is a valid `State*` with initialized `filename` and live global option pointers.
     unsafe {
-        let name = (*s).filename;
-        let len = if (*s).text {
-            0
+        let name_bytes = if (*s).text {
+            &[][..]
         } else {
-            crate::text::length(name)
+            CStr::from_ptr((*s).filename.cast()).to_bytes()
         };
-        if !(*s).text && len > 3 && *name.add(len - 3) == b'-' {
-            ptr::copy_nonoverlapping(
-                name.add(len - 2),
-                ptr::addr_of_mut!((*s).language).cast(),
-                2,
-            );
-            (*s).language[2] = 0;
-        } else {
-            (*s).language = *b"en\0";
-        }
-        let lang = ptr::addr_of!((*s).language).cast();
+        (*s).language = extract_help_lang_bytes(name_bytes, (*s).text);
+        let lang = [(*s).language[0], (*s).language[1]];
         let wanted = (*s).language_find;
-        if !wanted.is_null() && crate::text::reovim_vim_strnicmp(lang, wanted, usize::MAX) != 0 {
-            return false;
+        if !wanted.is_null() {
+            let wanted_bytes = CStr::from_ptr(wanted.cast()).to_bytes();
+            if !lang.eq_ignore_ascii_case(wanted_bytes) {
+                return false;
+            }
         }
-        if (*s).flags & 128 != 0 && wanted.is_null() {
+        let buf_name = if (*s).flags & 128 != 0 && wanted.is_null() {
             let buffer_name = *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_NAME)
                 .cast::<*mut u8>();
-            if !buffer_name.is_null() {
-                let n = crate::text::length(buffer_name);
-                if n > 4
-                    && *buffer_name.add(n - 1) == b'x'
-                    && *buffer_name.add(n - 4) == b'.'
-                    && crate::text::reovim_vim_strnicmp(buffer_name.add(n - 3), lang, 2) == 0
-                {
-                    (*s).priority = 0;
-                    return true;
-                }
+            if buffer_name.is_null() {
+                None
+            } else {
+                Some(CStr::from_ptr(buffer_name.cast()).to_bytes())
             }
-        }
-        (*s).priority = 1;
-        let mut p = *super::retired::p_hlg_ptr();
-        while *p != 0 {
-            if crate::text::reovim_vim_strnicmp(p, lang, 2) == 0 {
-                break;
-            }
-            (*s).priority += 1;
-            p = crate::text_unicode::entry_vim_strchr(p, b',' as i32);
-            if p.is_null() {
-                break;
-            }
-            p = p.add(1);
-        }
-        if p.is_null() || *p == 0 {
-            (*s).priority += 1;
-            if crate::text::reovim_vim_strnicmp(lang, c"en".as_ptr().cast(), usize::MAX) != 0 {
-                (*s).priority += 1;
-            }
-        }
+        } else {
+            None
+        };
+        let helplang = CStr::from_ptr((*super::retired::p_hlg_ptr()).cast()).to_bytes();
+        (*s).priority = compute_help_lang_priority(&lang, helplang, buf_name);
         true
-    }
-}
-unsafe fn header(s: *mut State) -> bool {
-    unsafe {
-        let line = (*s).line;
-        if compare(line, c"!_TAG_".as_ptr().cast(), 6) != 0 {
-            return true;
-        }
-        if compare(line, c"!_TAG_FILE_SORTED\t".as_ptr().cast(), 18) == 0 {
-            (*s).sorted = *line.add(18) as i32;
-        }
-        if compare(line, c"!_TAG_FILE_ENCODING\t".as_ptr().cast(), 20) == 0 {
-            let mut p = line.add(20);
-            while *p > b' ' && *p < 127 {
-                p = p.add(1);
-            }
-            *p = 0;
-            crate::value::mbyte::reovim_convert_setup_ext(
-                ptr::addr_of_mut!((*s).conversion).cast(),
-                line.add(20),
-                true,
-                *super::retired::p_enc_ptr(),
-                true,
-            );
-        }
-        false
     }
 }
 pub(crate) unsafe fn reovim_tag_stream_start(
@@ -401,12 +426,32 @@ pub(crate) unsafe fn reovim_tag_stream_start(
     sort_case: *mut bool,
     info: *mut SearchInfo,
 ) -> bool {
+    // SAFETY: `s` is a valid `State*` with a NUL-terminated `line` buffer.
     unsafe {
         let line = (*s).line;
-        if compare(line, c"!_TAG_".as_ptr().cast(), 6) <= 0
-            || (*line == b'!' && *line.add(1) >= b'a' && *line.add(1) <= b'z')
-        {
-            return header(s);
+        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
+        if is_tag_header_or_meta_line(line_bytes) {
+            return match parse_tag_header_bytes(line_bytes) {
+                TagHeader::NotHeader => true,
+                TagHeader::Sorted(v) => {
+                    (*s).sorted = v;
+                    false
+                }
+                TagHeader::Encoding(enc) => {
+                    let mut enc_cstr = Vec::with_capacity(enc.len() + 1);
+                    enc_cstr.extend_from_slice(enc);
+                    enc_cstr.push(0);
+                    crate::value::mbyte::reovim_convert_setup_ext(
+                        ptr::addr_of_mut!((*s).conversion).cast(),
+                        enc_cstr.as_mut_ptr(),
+                        true,
+                        *super::retired::p_enc_ptr(),
+                        true,
+                    );
+                    false
+                }
+                TagHeader::Other => false,
+            };
         }
         (*s).state = if (*s).linear {
             1
@@ -526,5 +571,49 @@ pub(crate) unsafe fn reovim_tag_convert_line(s: *mut State) {
             ptr::copy_nonoverlapping(result, (*s).line, len as usize);
             crate::regex::free(result.cast());
         }
+    }
+}
+
+#[cfg(test)]
+mod tag_stream_safe_tests {
+    use super::{
+        TagHeader, compute_help_lang_priority, extract_help_lang_bytes, is_tag_header_or_meta_line,
+        parse_tag_header_bytes,
+    };
+
+    #[test]
+    fn help_lang_extraction_and_priority_match_vim_rules() {
+        assert_eq!(&extract_help_lang_bytes(b"/doc/tags-ja", false), b"ja\0");
+        assert_eq!(&extract_help_lang_bytes(b"/doc/tags", false), b"en\0");
+        assert_eq!(&extract_help_lang_bytes(b"/doc/tags-ja", true), b"en\0");
+
+        assert_eq!(
+            compute_help_lang_priority(b"ja", b"ko,ja", Some(b"help.jax")),
+            0
+        );
+        assert_eq!(compute_help_lang_priority(b"ja", b"ko,ja", None), 2);
+        assert_eq!(compute_help_lang_priority(b"en", b"ko,ja", None), 4);
+        assert_eq!(compute_help_lang_priority(b"fr", b"ko,ja", None), 5);
+    }
+
+    #[test]
+    fn tag_header_classification_handles_sorted_encoding_and_meta() {
+        assert!(is_tag_header_or_meta_line(b"!_TAG_FILE_SORTED\t1"));
+        assert!(is_tag_header_or_meta_line(b"!a_meta"));
+        assert!(!is_tag_header_or_meta_line(b"normal_tag\tfile.c"));
+
+        assert_eq!(
+            parse_tag_header_bytes(b"!_TAG_FILE_SORTED\t2\t/foldcase/"),
+            TagHeader::Sorted(i32::from(b'2'))
+        );
+        assert_eq!(
+            parse_tag_header_bytes(b"!_TAG_FILE_ENCODING\tutf-8\t//"),
+            TagHeader::Encoding(b"utf-8")
+        );
+        assert_eq!(
+            parse_tag_header_bytes(b"!_TAG_PROGRAM_NAME\tctags"),
+            TagHeader::Other
+        );
+        assert_eq!(parse_tag_header_bytes(b"foo\tbar"), TagHeader::NotHeader);
     }
 }

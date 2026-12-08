@@ -1,7 +1,7 @@
 //! Exception allocation, caught stack and diagnostics on Native-owned storage.
 use super::retired::{exc, life};
 use super::{Message, reovim_free_msglist};
-use crate::allocation::{reovim_xmalloc, reovim_xstrdup, reovim_xstrnsave};
+use crate::allocation::{reovim_xmalloc, reovim_xstrdup};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -16,14 +16,66 @@ pub struct Exception {
     pub stacktrace: *mut c_void,
     pub caught: *mut Exception,
 }
-unsafe fn length(s: *const u8) -> usize {
-    unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
+
+/// Pure Safe Rust check for Vim's reserved `"Vim"`, `"Vim:..."`, `"Vim(...)"` exception prefixes.
+#[inline]
+pub(crate) fn is_reserved_vim_exception(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"Vim") && matches!(bytes.get(3), None | Some(b':' | b'('))
 }
-unsafe fn copy_z(source: *const u8, dest: *mut u8) {
-    unsafe {
-        ptr::copy_nonoverlapping(source, dest, length(source) + 1);
+
+/// Pure Safe Rust formatter for Vim error exceptions (`reovim_get_exception_string`).
+/// Formats `"Vim:"` or `"Vim(<cmd>):"` followed by the message, moving a leading
+/// `"\"<file>\" E<1..3 digits>:"` filename into the trailing `" (<file>)"` form (capped to
+/// 4 bytes matching Native `snprintf(..., 5, " (%s)", ...)`).
+pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8]>) -> Vec<u8> {
+    let cmd = command.filter(|c| !c.is_empty());
+    let mut out = Vec::with_capacity(4 + message.len() + cmd.map_or(0, |c| c.len() + 2));
+    if let Some(c) = cmd {
+        out.extend_from_slice(b"Vim(");
+        out.extend_from_slice(c);
+        out.extend_from_slice(b"):");
+    } else {
+        out.extend_from_slice(b"Vim:");
     }
+    let mut i = 0usize;
+    while i < message.len() {
+        let rest = &message[i..];
+        let is_error = rest.first() == Some(&b'E')
+            && rest.get(1).is_some_and(u8::is_ascii_digit)
+            && (rest.get(2) == Some(&b':')
+                || (rest.get(2).is_some_and(u8::is_ascii_digit)
+                    && (rest.get(3) == Some(&b':')
+                        || (rest.get(3).is_some_and(u8::is_ascii_digit)
+                            && rest.get(4) == Some(&b':')))));
+        if is_error {
+            if i == 0 {
+                out.extend_from_slice(message);
+                return out;
+            }
+            if message.first() == Some(&b'"')
+                && i >= 3
+                && message[i - 2] == b'"'
+                && message[i - 1] == b' '
+            {
+                out.extend_from_slice(rest);
+                // Native snprintf uses size 5, intentionally retaining at most
+                // four output bytes even for a multibyte filename.
+                out.extend_from_slice(b" (");
+                let file = &message[1..i - 2];
+                let copied = file.len().min(2);
+                out.extend_from_slice(&file[..copied]);
+                if 2 + copied < 4 {
+                    out.push(b')');
+                }
+                return out;
+            }
+        }
+        i += 1;
+    }
+    out.extend_from_slice(message);
+    out
 }
+
 unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
     unsafe {
         if *life::verbose() < 13 && reovim_base::editor_globals::debug_break_level() <= 0 {
@@ -56,7 +108,8 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
             (life::verbose_leave())();
         }
         if preserve_io {
-            let n = length(saved).min(life::io_size() - 1);
+            let saved_bytes = CStr::from_ptr(saved.cast()).to_bytes();
+            let n = saved_bytes.len().min(life::io_size() - 1);
             ptr::copy_nonoverlapping(saved, life::io(), n);
             *life::io().add(n) = 0;
             reovim_base::allocation::ops::free(saved.cast());
@@ -71,6 +124,8 @@ pub unsafe extern "C-unwind" fn reovim_get_exception_string(
     command: *const u8,
     should_free: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: `value` is a live `Message*` when `kind == 1`, `command` is NULL or NUL-terminated,
+    // and `should_free` is writable.
     unsafe {
         if kind != 1 {
             *should_free = false;
@@ -78,80 +133,16 @@ pub unsafe extern "C-unwind" fn reovim_get_exception_string(
         }
         *should_free = true;
         let message = (*value.cast::<Message>()).throw_message;
-        let command_length = if command.is_null() {
-            0
+        let msg_bytes = CStr::from_ptr(message.cast()).to_bytes();
+        let cmd_bytes = if command.is_null() {
+            None
         } else {
-            length(command)
+            Some(CStr::from_ptr(command.cast()).to_bytes())
         };
-        let message_length = length(message);
-        let total = 4
-            + message_length
-            + if command_length == 0 {
-                0
-            } else {
-                command_length + 2
-            };
-        let result = reovim_xstrnsave(
-            if command_length == 0 {
-                c"Vim:"
-            } else {
-                c"Vim("
-            }
-            .as_ptr()
-            .cast(),
-            total,
-        );
-        let val = if command_length == 0 {
-            result.add(4)
-        } else {
-            copy_z(command, result.add(4));
-            copy_z(c"):".as_ptr().cast(), result.add(4 + command_length));
-            result.add(6 + command_length)
-        };
-        let mut p = message;
-        loop {
-            let is_error = *p == b'E'
-                && (*p.add(1)).is_ascii_digit()
-                && (*p.add(2) == b':'
-                    || ((*p.add(2)).is_ascii_digit()
-                        && (*p.add(3) == b':'
-                            || ((*p.add(3)).is_ascii_digit() && *p.add(4) == b':'))));
-            if *p == 0 || is_error {
-                if *p == 0 || p == message {
-                    ptr::copy_nonoverlapping(message, val, message_length + 1);
-                } else {
-                    if *message != b'"'
-                        || p.offset_from(message) < 3
-                        || *p.sub(2) != b'"'
-                        || *p.sub(1) != b' '
-                    {
-                        p = p.add(1);
-                        continue;
-                    }
-                    let remaining = message_length - p.offset_from(message) as usize;
-                    ptr::copy_nonoverlapping(p, val, remaining + 1);
-                    *p.sub(2) = 0;
-                    // Native snprintf uses size 5, intentionally retaining at most
-                    // four output bytes even for a multibyte filename.
-                    let tail = val.add(remaining);
-                    *tail = b' ';
-                    *tail.add(1) = b'(';
-                    let file_length = p.offset_from(message) as usize - 3;
-                    let copied = file_length.min(2);
-                    ptr::copy_nonoverlapping(message.add(1), tail.add(2), copied);
-                    let end = 2 + copied;
-                    if end < 4 {
-                        *tail.add(end) = b')';
-                        *tail.add(end + 1) = 0;
-                    } else {
-                        *tail.add(4) = 0;
-                    }
-                    *p.sub(2) = b'"';
-                }
-                break;
-            }
-            p = p.add(1);
-        }
+        let formatted = format_exception_string_bytes(msg_bytes, cmd_bytes);
+        let result = reovim_xmalloc(formatted.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(formatted.as_ptr(), result, formatted.len());
+        *result.add(formatted.len()) = 0;
         result
     }
 }
@@ -162,14 +153,9 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
     kind: i32,
     command: *const u8,
 ) -> i32 {
+    // SAFETY: `value` is a valid NUL-terminated string when `kind == 0`, or a `Message*` when `kind == 1`.
     unsafe {
-        let s = value.cast::<u8>();
-        if kind == 0
-            && *s == b'V'
-            && *s.add(1) == b'i'
-            && *s.add(2) == b'm'
-            && matches!(*s.add(3), 0 | b':' | b'(')
-        {
+        if kind == 0 && is_reserved_vim_exception(CStr::from_ptr(value.cast()).to_bytes()) {
             (life::error())((life::text())(5));
             *exc::current() = ptr::null_mut();
             return 0;
@@ -334,5 +320,39 @@ pub unsafe extern "C-unwind" fn reovim_do_intthrow(stack: *mut c_void) -> bool {
             (life::do_throw())(stack);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod exception_safe_tests {
+    use super::{format_exception_string_bytes, is_reserved_vim_exception};
+
+    #[test]
+    fn reserved_vim_exception_matches_exact_prefixes() {
+        assert!(is_reserved_vim_exception(b"Vim"));
+        assert!(is_reserved_vim_exception(b"Vim:E123"));
+        assert!(is_reserved_vim_exception(b"Vim(edit):E1"));
+        assert!(!is_reserved_vim_exception(b"Vimmer"));
+        assert!(!is_reserved_vim_exception(b"Vi"));
+    }
+
+    #[test]
+    fn format_exception_string_handles_plain_command_and_quoted_file() {
+        assert_eq!(
+            format_exception_string_bytes(b"E492: Not an editor command", None),
+            b"Vim:E492: Not an editor command"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"E484: Can't open file", Some(b"source")),
+            b"Vim(source):E484: Can't open file"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"\"a\" E12: bad", Some(b"edit")),
+            b"Vim(edit):E12: bad (a)"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"\"foo.txt\" E123: bad", None),
+            b"Vim:E123: bad (fo"
+        );
     }
 }
