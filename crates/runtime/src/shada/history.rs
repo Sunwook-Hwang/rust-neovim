@@ -501,24 +501,22 @@ pub(super) unsafe fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, itera
         l.insert_after(after, key_bytes.to_vec(), entry);
     }
 }
-pub(super) unsafe fn reovim_shada_hms_init(
+pub(super) fn reovim_shada_hms_init(
     p: &mut Merger,
     kind: u8,
     size: usize,
     merge: bool,
     reading: bool,
 ) {
-    // SAFETY: Caller supplies a live `Merger` on the main thread.
-    unsafe {
-        p.list.init(size);
-        p.merging = merge;
-        p.reading = reading;
-        p.iter = reovim_shada_hist_iter(ptr::null(), kind, reading, &mut p.last);
-        p.kind = kind;
-    }
+    p.list.init(size);
+    p.merging = merge;
+    p.reading = reading;
+    // SAFETY: `ptr::null()` starts a fresh history iteration on the main thread.
+    p.iter = unsafe { reovim_shada_hist_iter(ptr::null(), kind, reading, &mut p.last) };
+    p.kind = kind;
 }
-pub(super) unsafe fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
-    // SAFETY: Caller supplies an initialized `Merger`.
+pub(super) fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
+    // SAFETY: `p.iter` and `p.last` were initialized by `reovim_shada_hms_init` on the main thread.
     unsafe {
         while !p.last.is_empty() {
             let last = mem::take(&mut p.last);
@@ -564,7 +562,7 @@ pub(super) unsafe fn reovim_shada_hms_to_he_array(
 pub(super) fn reovim_shada_hms_dealloc(p: &mut Merger) {
     p.list.clear();
 }
-pub(super) extern "C" fn reovim_shada_hist_type2char(kind: i32) -> i32 {
+pub(super) fn reovim_shada_hist_type2char(kind: i32) -> i32 {
     i32::from(
         *b":/=@>"
             .get(kind as usize)

@@ -43,16 +43,7 @@ const VV_OLDFILES: i32 = 58;
 const S_IFMT: u64 = 0o170000;
 const S_IFDIR: u64 = 0o040000;
 
-unsafe impl Send for Host {}
-unsafe impl Sync for Host {}
-unsafe impl Send for SnapshotsLayout {}
-unsafe impl Sync for SnapshotsLayout {}
-unsafe impl Send for WriteLayout {}
-unsafe impl Sync for WriteLayout {}
-unsafe impl Send for RestoreLayout {}
-unsafe impl Sync for RestoreLayout {}
-
-fn io_message(index: i32) -> *const c_char {
+fn io_message(index: i32) -> &'static core::ffi::CStr {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E886: System error while skipping in ShaDa file: %s",
         c"E576: Reading ShaDa file: last entry specified that it occupies %llu bytes, but file ended earlier",
@@ -71,10 +62,10 @@ fn io_message(index: i32) -> *const c_char {
         c"E576: Error while reading ShaDa file: expected positive integer at position %llu",
         c"E574: Failed to write variable %s",
     ];
-    MESSAGES[index as usize].as_ptr()
+    MESSAGES[index as usize]
 }
 
-pub(super) fn write_message(id: i32) -> *const c_char {
+pub(super) fn write_message(id: i32) -> &'static core::ffi::CStr {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E886: System error while opening ShaDa file %s for reading to merge before writing it: %s",
         c"E138: All %s.tmp.X files exist, cannot write ShaDa file!",
@@ -89,10 +80,10 @@ pub(super) fn write_message(id: i32) -> *const c_char {
         c"E136: Did not rename %s to %s because there were errors during writing it",
         c"E136: Do not forget to remove %s or rename it manually to %s.",
     ];
-    MESSAGES[id as usize].as_ptr()
+    MESSAGES[id as usize]
 }
 
-pub(super) fn parser_message(id: i32) -> *const c_char {
+pub(super) fn parser_message(id: i32) -> &'static core::ffi::CStr {
     const MESSAGES: &[&core::ffi::CStr] = &[
         c"E576: Failed to parse ShaDa file: extra bytes in msgpack string at position %llu",
         c"E576: Failed to parse ShaDa file: incomplete msgpack string at position %llu",
@@ -127,7 +118,7 @@ pub(super) fn parser_message(id: i32) -> *const c_char {
         c"E575: Error while reading ShaDa file: buffer list at position %llu contains entry that does not have a file name",
         c"E575: Error while reading ShaDa file: item entry at position %llu additional bytes",
     ];
-    MESSAGES[id as usize].as_ptr()
+    MESSAGES[id as usize]
 }
 
 fn op_reg_index(regname: i32) -> i32 {
@@ -148,10 +139,10 @@ fn op_reg_index(regname: i32) -> i32 {
     }
 }
 
-pub(super) unsafe fn file_info(path: *const u8) -> Option<Info> {
+pub(super) fn file_info(path: &core::ffi::CStr) -> Option<Info> {
     let mut stat = Stat::default();
     // SAFETY: `path` is a valid NUL-terminated C string and `stat` is a valid `Stat` output slot.
-    if !unsafe { reovim_os_fileinfo(path, &raw mut stat) } {
+    if !unsafe { reovim_os_fileinfo(path.as_ptr().cast(), &raw mut stat) } {
         return None;
     }
     Some(Info {

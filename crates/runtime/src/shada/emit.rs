@@ -49,7 +49,7 @@ impl Default for Replacement {
 
 impl Replacement {
     /// Snapshot the current substitute replacement string.
-    pub(super) unsafe fn current() -> Self {
+    pub(super) fn current() -> Self {
         let mut r = Self::default();
         // SAFETY: Main-thread read of the active substitute replacement into a valid `Replacement` slot.
         unsafe {
@@ -69,7 +69,8 @@ struct Options {
     reg_lines: i32,
     history: [bool; 5],
 }
-pub(super) unsafe fn walk_windows(mut f: impl FnMut(Native)) {
+pub(super) fn walk_windows(mut f: impl FnMut(Native)) {
+    // SAFETY: Main-thread traversal of global `first_tabpage`/`curtab`/`firstwin` lists.
     unsafe {
         let h = retired::write_layout();
         let mut tab = *crate::startup::globals_retired::first_tabpage
@@ -144,7 +145,8 @@ fn resolve_history_limit(param: i32, p_hi: i64) -> Option<usize> {
     let n = if param == -1 { p_hi as i32 } else { param };
     (n > 0).then_some(n as usize)
 }
-unsafe fn header(out: &mut Packer, limit: usize) -> bool {
+fn header(out: &mut Packer, limit: usize) -> bool {
+    // SAFETY: Main-thread read of `longVersion`, `p_enc`, `os_get_pid`, `os_time`, and packing into `out`.
     unsafe {
         let s = |data: &[u8]| ApiString {
             data: data.as_ptr().cast_mut(),
@@ -198,6 +200,7 @@ unsafe fn header(out: &mut Packer, limit: usize) -> bool {
     }
 }
 unsafe fn variable_allowed(v: &Value) -> bool {
+    // SAFETY: `v` is a live `Value` on the main thread; dict/list pointers are valid for their discriminant.
     unsafe {
         match v.kind {
             3 | 9 => false,
@@ -215,31 +218,24 @@ unsafe fn variable_allowed(v: &Value) -> bool {
         }
     }
 }
-unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -> bool {
-    unsafe {
-        let stamp = os_time();
-        let mut iter = ptr::null();
-        loop {
-            let mut name = ptr::null();
-            let mut v = empty_value();
-            iter = reovim_shada_var_shada_iter(iter, &raw mut name, &raw mut v, 4);
-            if name.is_null() {
-                break;
-            }
-            if variable_allowed(&v) {
+fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -> bool {
+    let stamp = now_timestamp();
+    for_each_shada_var(4, |name, v| {
+        // SAFETY: `v` is a live `Value` copy from `for_each_shada_var` and `name` is NUL-terminated.
+        unsafe {
+            if variable_allowed(v) {
                 let mut copy = empty_value();
-                tv_copy(&v, &raw mut copy);
+                tv_copy(v, &raw mut copy);
                 let mut e = Entry {
                     owned: false,
                     timestamp: stamp,
                     extra: ptr::null_mut(),
                     data: EntryData::Variable(Variable {
-                        name: name.cast_mut(),
+                        name: name.as_ptr().cast_mut().cast(),
                         value: copy,
                     }),
                 };
                 let status = reovim_shada_pack_entry(out, &mut e, limit);
-                tv_clear(&mut v);
                 if let EntryData::Variable(var) = &mut e.data {
                     tv_clear(&raw mut var.value);
                 }
@@ -247,20 +243,14 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
                     return false;
                 }
                 if status == 0 {
-                    w.variables
-                        .insert(CStr::from_ptr(name.cast()).to_bytes().into());
+                    w.variables.insert(name.to_bytes().into());
                 }
-            } else {
-                tv_clear(&mut v);
-            }
-            if iter.is_null() {
-                break;
             }
         }
         true
-    }
+    })
 }
-unsafe fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: *mut u8) {
+fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [u8]) {
     // SAFETY: Main-thread iteration over global marks.
     unsafe {
         let mut iter = ptr::null();
@@ -273,7 +263,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part:
                 break;
             }
             let fname = if fm.mark.number == 0 {
-                if reovim_shada_removable(fm.name, part) {
+                if reovim_shada_removable(CStr::from_ptr(fm.name.cast()), part) {
                     ptr::null_mut()
                 } else {
                     fm.name
@@ -345,13 +335,13 @@ unsafe fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> b
         true
     }
 }
-unsafe fn write_records(
+fn write_records(
     w: &mut WriterState,
     o: &Options,
     out: &mut Packer,
-    reader: *mut File,
+    reader: Option<&mut File>,
     removable: &mut HashSet<usize>,
-    part: *mut u8,
+    part: &mut [u8],
 ) -> i32 {
     // SAFETY: Main-thread ShaDa gather, merge, and serialization with initialized `WriterState` and `Packer`.
     unsafe {
@@ -413,7 +403,7 @@ unsafe fn write_records(
             }
         }
         let mut result = 0;
-        if !reader.is_null() {
+        if let Some(reader) = reader {
             let flags = compute_read_when_writing_flags(o);
             result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
         }
@@ -483,47 +473,45 @@ unsafe fn write_records(
         result
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_write(
-    writer: *mut File,
-    reader: *mut File,
-    part: *mut u8,
+pub(super) fn reovim_shada_write(
+    writer: &mut File,
+    reader: Option<&mut File>,
+    part: &mut [u8],
 ) -> i32 {
-    // SAFETY: Caller supplies valid `writer`, optional `reader`, and `part` buffer on the main thread.
-    unsafe {
-        let option = |ch: u8| reovim_get_shada_parameter(i32::from(ch));
-        let limit = option(b's');
-        if limit == 0 {
-            return 0;
-        }
-        let mut o = Options {
-            limit: if limit < 0 { 10 } else { limit as usize },
-            files: option(b'\'') as usize,
-            global_marks: option(b'f') != 0,
-            vars: !reovim_find_shada_parameter(i32::from(b'!')).is_null(),
-            reg_lines: resolve_reg_lines(option(b'<'), option(b'"')),
-            history: [false; 5],
-        };
-        let mut state = Box::new(WriterState::new());
-        let w = &mut *state;
-        let mut removable = HashSet::new();
-        let p_hi = *crate::startup::globals_retired::p_hi.get().cast::<i64>();
-        for i in 0..5 {
-            let param = reovim_get_shada_parameter(reovim_shada_hist_type2char(i as i32));
-            if let Some(n) = resolve_history_limit(param, p_hi) {
-                o.history[i] = true;
-                reovim_shada_hms_init(&mut w.histories[i], i as u8, n, !reader.is_null(), false);
-            }
-        }
-        let mut out = reovim_shada_packer_buffer_for_file(writer);
-        let result = write_records(w, &o, &mut out, reader, &mut removable, part);
-        for (i, &enabled) in o.history.iter().enumerate() {
-            if enabled {
-                reovim_shada_hms_dealloc(&mut w.histories[i]);
-            }
-        }
-        (out.flush)(&mut out);
-        result
+    let option = |ch: u8| reovim_get_shada_parameter(i32::from(ch));
+    let limit = option(b's');
+    if limit == 0 {
+        return 0;
     }
+    let mut o = Options {
+        limit: if limit < 0 { 10 } else { limit as usize },
+        files: option(b'\'') as usize,
+        global_marks: option(b'f') != 0,
+        vars: !reovim_find_shada_parameter(i32::from(b'!')).is_null(),
+        reg_lines: resolve_reg_lines(option(b'<'), option(b'"')),
+        history: [false; 5],
+    };
+    let mut state = Box::new(WriterState::new());
+    let w = &mut *state;
+    let mut removable = HashSet::new();
+    let p_hi = p_hi_limit();
+    for i in 0..5 {
+        let param = reovim_get_shada_parameter(reovim_shada_hist_type2char(i as i32));
+        if let Some(n) = resolve_history_limit(param, p_hi) {
+            o.history[i] = true;
+            reovim_shada_hms_init(&mut w.histories[i], i as u8, n, reader.is_some(), false);
+        }
+    }
+    let mut out = reovim_shada_packer_buffer_for_file(writer);
+    let result = write_records(w, &o, &mut out, reader, &mut removable, part);
+    for (i, &enabled) in o.history.iter().enumerate() {
+        if enabled {
+            reovim_shada_hms_dealloc(&mut w.histories[i]);
+        }
+    }
+    // SAFETY: `out` is a live file-backed `Packer` whose `flush` callback flushes into `writer`.
+    unsafe { (out.flush)(&mut out) };
+    result
 }
 
 #[cfg(test)]

@@ -11,10 +11,9 @@ mod write_file;
 
 pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
     // SAFETY: Caller passes null or a NUL-terminated path on the main thread.
-    unsafe {
-        let mut part = vec![0u8; retired::io().maxpath + 1];
-        write_file::reovim_shada_write_file(path.cast(), nomerge, part.as_mut_ptr())
-    }
+    let name = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path) });
+    let mut part = vec![0u8; retired::io().maxpath + 1];
+    write_file::reovim_shada_write_file(name, nomerge, &mut part)
 }
 use crate::value::mbyte::retired::mb_strnicmp;
 use crate::{
@@ -62,14 +61,27 @@ impl Default for File {
     }
 }
 
+impl File {
+    fn read_into(&mut self, buf: &mut [u8]) -> isize {
+        // SAFETY: `self` is an open `File` and `buf` is writable for `buf.len()` bytes.
+        unsafe {
+            crate::filesystem::buffered::entry_file_read(
+                (&raw mut *self).cast(),
+                buf.as_mut_ptr(),
+                buf.len(),
+            )
+        }
+    }
+}
+
 /// Unwind-safe RAII owner for an opened buffered ShaDa `File` (calls `reovim_shada_close_file` on drop).
 struct ShadaFile(File);
 
 impl ShadaFile {
-    unsafe fn open(path: *const u8, flags: i32, mode: i32) -> Result<Self, i32> {
+    fn open(path: &CStr, flags: i32, mode: i32) -> Result<Self, i32> {
         let mut file = File::default();
         // SAFETY: `path` is a valid NUL-terminated C string and `file` is a valid `File` slot.
-        let err = unsafe { file_open((&raw mut file).cast(), path, flags, mode) };
+        let err = unsafe { file_open((&raw mut file).cast(), path.as_ptr().cast(), flags, mode) };
         if err == 0 { Ok(Self(file)) } else { Err(err) }
     }
 
@@ -82,17 +94,18 @@ impl ShadaFile {
         Self(file)
     }
 
-    fn as_mut_ptr(&mut self) -> *mut File {
-        &raw mut self.0
+    fn as_ref(&self) -> &File {
+        &self.0
+    }
+
+    fn as_mut(&mut self) -> &mut File {
+        &mut self.0
     }
 }
 
 impl Drop for ShadaFile {
     fn drop(&mut self) {
-        // SAFETY: `self.0` was successfully opened via `file_open` or `file_open_buffer`.
-        unsafe {
-            reovim_shada_close_file(&raw mut self.0);
-        }
+        reovim_shada_close_file(&mut self.0);
     }
 }
 
@@ -102,6 +115,11 @@ struct OwnedCPath(*mut u8);
 impl OwnedCPath {
     fn new(ptr: *mut u8) -> Option<Self> {
         if ptr.is_null() { None } else { Some(Self(ptr)) }
+    }
+
+    fn as_cstr(&self) -> &CStr {
+        // SAFETY: `self.0` is non-null and NUL-terminated for the lifetime of this `OwnedCPath`.
+        unsafe { CStr::from_ptr(self.0.cast()) }
     }
 
     fn as_ptr(&self) -> *const u8 {
@@ -149,13 +167,12 @@ pub(super) const fn empty_extended_mark() -> crate::value::abi_types::ExtendedMa
         name: ptr::null_mut(),
     }
 }
-#[repr(C)]
 struct Host {
     maxpath: usize,
     marks_read: usize,
     fullname: usize,
     missing: i32,
-    message: fn(i32) -> *const c_char,
+    message: fn(i32) -> &'static CStr,
 }
 #[repr(i32)]
 enum Message {
@@ -236,9 +253,68 @@ unsafe extern "C" fn KeyDict__shada_buflist_item_get_field(
         reovim_ui::api::dispatch_retired::KeyDict__shada_buflist_item_get_field(str_, len).cast()
     }
 }
-fn msg(id: Message) -> *const c_char {
+fn msg(id: Message) -> &'static CStr {
     (retired::io().message)(id as i32)
 }
+
+enum MsgArg<'a> {
+    Str(&'a CStr),
+    Unsigned(u64),
+}
+
+fn uv_err_cstr(err: i32) -> &'static CStr {
+    // SAFETY: `UvError::message_ptr` returns a static NUL-terminated error message.
+    unsafe { CStr::from_ptr(UvError(err).message_ptr().cast()) }
+}
+
+fn pack_msg_args(args: &[MsgArg<'_>]) -> ([FormatArg; 5], usize) {
+    let mut raw = [const { FormatArg::Unsigned(0) }; 5];
+    let n = args.len().min(raw.len());
+    for (dst, src) in raw[..n].iter_mut().zip(args[..n].iter()) {
+        *dst = match src {
+            MsgArg::Str(c) => FormatArg::Str(c.as_ptr().cast()),
+            MsgArg::Unsigned(v) => FormatArg::Unsigned(*v),
+        };
+    }
+    (raw, n)
+}
+
+fn report_semsg(fmt: &CStr, args: &[MsgArg<'_>]) {
+    let (raw, n) = pack_msg_args(args);
+    // SAFETY: `fmt` and every `MsgArg::Str` are valid NUL-terminated C strings for the duration of this call.
+    unsafe { semsg_fmt(fmt.as_ptr().cast(), &raw[..n]) };
+}
+
+fn report_verbose(fmt: &CStr, args: &[MsgArg<'_>]) {
+    let (raw, n) = pack_msg_args(args);
+    // SAFETY: Main-thread read of `p_verbose` and formatting of NUL-terminated `fmt`/`args`.
+    unsafe {
+        if *P_VERBOSE > 1 {
+            verbose_enter();
+            smsg_fmt(0, fmt.as_ptr().cast(), &raw[..n]);
+            verbose_leave();
+        }
+    }
+}
+
+fn now_timestamp() -> u64 {
+    // SAFETY: Main-thread wall-clock timestamp query.
+    unsafe { crate::os_time::reovim_os_time() }
+}
+
+fn p_hi_limit() -> i64 {
+    // SAFETY: Main-thread read of `'history'` option global `p_hi`.
+    unsafe { *crate::startup::globals_retired::p_hi.get().cast::<i64>() }
+}
+
+fn file_try_read_slice(fp: &mut File, len: usize) -> Option<&[u8]> {
+    // SAFETY: `fp` is an open `File`; if non-null, the returned pointer is valid for `len` bytes while `fp` is borrowed.
+    unsafe {
+        let ptr = crate::filesystem::buffered::file_try_read_buffered((&raw mut *fp).cast(), len);
+        (!ptr.is_null()).then(|| core::slice::from_raw_parts(ptr, len))
+    }
+}
+
 fn file_is_eof(fp: &File) -> bool {
     fp.eof && fp.read_pos == fp.write_pos
 }
@@ -303,7 +379,7 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
     u64::from_be_bytes(buf)
 }
 
-unsafe fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
+fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
     let Ok(kind) = u8::try_from(kind) else {
         return ptr::null_mut();
     };
@@ -316,7 +392,7 @@ unsafe fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
         find_shada_parameter_offset(bytes, kind).map_or(ptr::null_mut(), |offset| p.add(offset))
     }
 }
-pub(crate) unsafe fn reovim_get_shada_parameter(kind: i32) -> i32 {
+pub(crate) fn reovim_get_shada_parameter(kind: i32) -> i32 {
     let Ok(kind) = u8::try_from(kind) else {
         return -1;
     };
@@ -330,7 +406,7 @@ pub(crate) unsafe fn reovim_get_shada_parameter(kind: i32) -> i32 {
     }
 }
 static DEFAULT_FILE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
-unsafe fn reovim_shada_get_default_file() -> *const u8 {
+fn reovim_shada_get_default_file() -> &'static CStr {
     DEFAULT_FILE
         .get_or_init(|| {
             // SAFETY: Main-thread lookup of user state subpath; `concat_fnames_realloc` returns an owned NUL-terminated path.
@@ -342,61 +418,58 @@ unsafe fn reovim_shada_get_default_file() -> *const u8 {
                 owned
             }
         })
-        .as_ptr()
-        .cast()
+        .as_c_str()
 }
-unsafe fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
-    // SAFETY: `name` is null or a NUL-terminated C string; globals are read on the main thread.
+fn reovim_shada_filename(name: Option<&CStr>) -> Option<OwnedCPath> {
+    let mut raw: *const u8 = match name {
+        Some(c) if !c.to_bytes().is_empty() => c.as_ptr().cast(),
+        _ => ptr::null(),
+    };
+    // SAFETY: Main-thread read of `'shadafile'`/`'shada'` globals and `NameBuff` expansion.
     unsafe {
-        if name.is_null() || *name == 0 {
-            if !(*crate::startup::globals_retired::p_shadafile
+        if raw.is_null() {
+            let shadafile = *crate::startup::globals_retired::p_shadafile
                 .get()
-                .cast::<*mut u8>())
-            .is_null()
-                && **crate::startup::globals_retired::p_shadafile
-                    .get()
-                    .cast::<*mut u8>()
-                    != 0
-            {
-                if CStr::from_ptr(
-                    (*crate::startup::globals_retired::p_shadafile
-                        .get()
-                        .cast::<*mut u8>())
-                    .cast(),
-                ) == c"NONE"
-                {
-                    return ptr::null_mut();
+                .cast::<*mut u8>();
+            if !shadafile.is_null() && *shadafile != 0 {
+                if CStr::from_ptr(shadafile.cast()) == c"NONE" {
+                    return None;
                 }
-                name = *crate::startup::globals_retired::p_shadafile
-                    .get()
-                    .cast::<*mut u8>();
+                raw = shadafile;
             } else {
-                name = reovim_find_shada_parameter(i32::from(b'n'));
-                if name.is_null() || *name == 0 {
-                    name = reovim_shada_get_default_file();
+                raw = reovim_find_shada_parameter(i32::from(b'n'));
+                if raw.is_null() || *raw == 0 {
+                    raw = reovim_shada_get_default_file().as_ptr().cast();
                 }
                 let tmp = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-                let len = expand_env(name, tmp, retired::io().maxpath as i32);
-                return xmemdupz(tmp.cast(), len).cast();
+                let len = expand_env(raw, tmp, retired::io().maxpath as i32);
+                return OwnedCPath::new(xmemdupz(tmp.cast(), len).cast());
             }
         }
-        xstrdup(name)
+        OwnedCPath::new(xstrdup(raw))
     }
 }
-unsafe fn reovim_shada_removable(name: *const u8, part: *mut u8) -> bool {
-    // SAFETY: `name` is a NUL-terminated C string and `part` has `maxpath + 1` bytes.
+fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
+    let max = retired::io().maxpath;
+    let part_len = part.len().min(max + 1);
+    let part_ptr = part.as_mut_ptr();
+    // SAFETY: `name` is NUL-terminated, `part_ptr` has `part_len` writable bytes, and globals are main-thread.
     unsafe {
-        let max = retired::io().maxpath;
-        let expanded = home_replace_save(false, name);
+        let expanded = home_replace_save(false, name.as_ptr().cast());
         let mut p = *crate::startup::globals_retired::p_shada
             .get()
             .cast::<*mut u8>();
         let mut found = false;
         while *p != 0 {
-            copy_option_part(&raw mut p, part, max + 1, c", ".as_ptr().cast_mut().cast());
-            if *part == b'r' {
+            copy_option_part(
+                &raw mut p,
+                part_ptr,
+                part_len,
+                c", ".as_ptr().cast_mut().cast(),
+            );
+            if *part_ptr == b'r' {
                 let tmp = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-                home_replace(false, part.add(1), tmp, max, true);
+                home_replace(false, part_ptr.add(1), tmp, max, true);
                 if mb_strnicmp(tmp, expanded, CStr::from_ptr(tmp.cast()).count_bytes()) == 0 {
                     found = true;
                     break;
@@ -407,95 +480,70 @@ unsafe fn reovim_shada_removable(name: *const u8, part: *mut u8) -> bool {
         found
     }
 }
-unsafe fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Status {
-    // SAFETY: `fp` points to an open `File` reader.
-    unsafe {
-        let count = crate::filesystem::buffered::entry_file_skip(fp.cast(), n);
-        if count < 0 {
-            semsg_fmt(
-                msg(Message::SkipError).cast(),
-                &[FormatArg::Str(UvError(count as i32).message_ptr())],
-            );
-            return Status::ReadError;
-        }
-        if count as usize != n {
-            if file_is_eof(&*fp) {
-                semsg_fmt(
-                    msg(Message::SkipEof).cast(),
-                    &[FormatArg::Unsigned(n as u64)],
-                );
-            } else {
-                semsg_fmt(
-                    msg(Message::SkipError).cast(),
-                    &[FormatArg::Str(msg(Message::TooFew).cast())],
-                );
-            }
-            return Status::NotShaDa;
-        }
-        Status::Success
-    }
-}
-unsafe fn reovim_shada_close_file(fp: *mut File) {
-    // SAFETY: `fp` points to an open `File`.
-    unsafe {
-        let error = crate::filesystem::buffered::entry_file_close(
-            fp.cast(),
-            *crate::startup::globals_retired::p_fs.get().cast::<i32>() != 0,
+fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
+    // SAFETY: `fp` is a live open `File` reader.
+    let count = unsafe { crate::filesystem::buffered::entry_file_skip((&raw mut *fp).cast(), n) };
+    if count < 0 {
+        report_semsg(
+            msg(Message::SkipError),
+            &[MsgArg::Str(uv_err_cstr(count as i32))],
         );
-        if error != 0 {
-            semsg_fmt(
-                msg(Message::CloseError).cast(),
-                &[FormatArg::Str(UvError(error).message_ptr())],
+        return Status::ReadError;
+    }
+    if count as usize != n {
+        if file_is_eof(fp) {
+            report_semsg(msg(Message::SkipEof), &[MsgArg::Unsigned(n as u64)]);
+        } else {
+            report_semsg(
+                msg(Message::SkipError),
+                &[MsgArg::Str(msg(Message::TooFew))],
             );
         }
+        return Status::NotShaDa;
+    }
+    Status::Success
+}
+fn reovim_shada_close_file(fp: &mut File) {
+    // SAFETY: `fp` is a live open `File` on the main thread.
+    let error = unsafe {
+        crate::filesystem::buffered::entry_file_close(
+            (&raw mut *fp).cast(),
+            *crate::startup::globals_retired::p_fs.get().cast::<i32>() != 0,
+        )
+    };
+    if error != 0 {
+        report_semsg(msg(Message::CloseError), &[MsgArg::Str(uv_err_cstr(error))]);
     }
 }
-unsafe fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 {
-    // SAFETY: `name` is null or a NUL-terminated C string on the main thread.
-    unsafe {
-        let Some(path) = OwnedCPath::new(reovim_shada_filename(name)) else {
-            return 0;
-        };
-        let opened = ShadaFile::open(path.as_ptr(), 1, 0);
-        let err = opened.as_ref().err().copied().unwrap_or(0);
-        if *P_VERBOSE > 1 {
-            let suffix = |show, id| {
-                if show {
-                    msg(id).cast()
-                } else {
-                    c"".as_ptr().cast()
-                }
-            };
-            verbose_enter();
-            smsg_fmt(
-                0,
-                msg(Message::ReadFile).cast(),
-                &[
-                    FormatArg::Str(path.as_ptr()),
-                    FormatArg::Str(suffix(flags & 1 != 0, Message::Info)),
-                    FormatArg::Str(suffix(flags & 2 != 0, Message::Marks)),
-                    FormatArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
-                    FormatArg::Str(suffix(err != 0, Message::Failed)),
-                ],
-            );
-            verbose_leave();
-        }
-        if err != 0 && (err != retired::io().missing || flags & 16 != 0) {
-            semsg_fmt(
-                msg(Message::OpenError).cast(),
-                &[
-                    FormatArg::Str(path.as_ptr()),
-                    FormatArg::Str(UvError(err).message_ptr()),
-                ],
-            );
-        }
-        drop(path);
-        let Ok(mut file) = opened else {
-            return 0;
-        };
-        restore::reovim_shada_read(file.as_mut_ptr(), flags);
-        1
+fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
+    let Some(path) = reovim_shada_filename(name) else {
+        return 0;
+    };
+    let opened = ShadaFile::open(path.as_cstr(), 1, 0);
+    let err = opened.as_ref().err().copied().unwrap_or(0);
+    let suffix = |show, id| if show { msg(id) } else { c"" };
+    report_verbose(
+        msg(Message::ReadFile),
+        &[
+            MsgArg::Str(path.as_cstr()),
+            MsgArg::Str(suffix(flags & 1 != 0, Message::Info)),
+            MsgArg::Str(suffix(flags & 2 != 0, Message::Marks)),
+            MsgArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
+            MsgArg::Str(suffix(err != 0, Message::Failed)),
+        ],
+    );
+    if err != 0 && (err != retired::io().missing || flags & 16 != 0) {
+        report_semsg(
+            msg(Message::OpenError),
+            &[MsgArg::Str(path.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+        );
     }
+    drop(path);
+    let Ok(mut file) = opened else {
+        return 0;
+    };
+    restore::reovim_shada_read(file.as_mut(), flags);
+    1
 }
 pub(crate) unsafe fn reovim_shada_read_everything(
     path: *const u8,
@@ -503,102 +551,80 @@ pub(crate) unsafe fn reovim_shada_read_everything(
     missing_ok: bool,
 ) -> i32 {
     // SAFETY: `path` is null or a NUL-terminated C string on the main thread.
-    unsafe {
-        reovim_shada_read_file(
-            path,
-            1 | 2 | 8 | if force { 4 } else { 0 } | if missing_ok { 0 } else { 16 },
-        )
-    }
+    let name = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path.cast()) });
+    reovim_shada_read_file(
+        name,
+        1 | 2 | 8 | if force { 4 } else { 0 } | if missing_ok { 0 } else { 16 },
+    )
 }
-pub(crate) unsafe fn reovim_check_marks_read() {
+pub(crate) fn reovim_check_marks_read() {
+    let h = retired::io();
     // SAFETY: Main-thread read/write of `curbuf` marks-read flag.
     unsafe {
-        let h = retired::io();
         if !read::<bool>(*CURBUF, h.marks_read)
             && reovim_get_shada_parameter(i32::from(b'\'')) > 0
             && !read::<Native>(*CURBUF, h.fullname).is_null()
         {
-            reovim_shada_read_file(ptr::null(), 2);
+            reovim_shada_read_file(None, 2);
         }
         write(*CURBUF, h.marks_read, true);
     }
 }
 pub(crate) unsafe fn reovim_shada_read_string(data: ApiString, flags: i32) {
-    // SAFETY: `data` is a valid `ApiString` on the main thread.
-    unsafe {
-        if data.size != 0 {
-            let mut file = ShadaFile::open_buffer(data.data, data.size);
-            restore::reovim_shada_read(file.as_mut_ptr(), flags);
-        }
+    if data.size != 0 {
+        // SAFETY: `data` is a valid `ApiString` on the main thread.
+        let mut file = unsafe { ShadaFile::open_buffer(data.data, data.size) };
+        restore::reovim_shada_read(file.as_mut(), flags);
     }
 }
-unsafe fn reovim_shada_fread_len(fp: *mut File, buf: *mut u8, n: usize) -> Status {
-    // SAFETY: `fp` is an open `File` and `buf` is writable for `n` bytes.
-    unsafe {
-        let count = crate::filesystem::buffered::entry_file_read(fp.cast(), buf, n);
-        if count < 0 {
-            semsg_fmt(
-                msg(Message::ReadError).cast(),
-                &[FormatArg::Str(UvError(count as i32).message_ptr())],
-            );
-            Status::ReadError
-        } else if count as usize != n {
-            semsg_fmt(
-                msg(Message::EarlyEof).cast(),
-                &[FormatArg::Unsigned(n as u64)],
-            );
-            Status::NotShaDa
-        } else {
-            Status::Success
-        }
-    }
-}
-unsafe fn reovim_shada_msgpack_read_uint64(
-    fp: *mut File,
-    allow_eof: bool,
-    out: *mut u64,
-) -> Status {
-    // SAFETY: `fp` is an open `File` and `out` is a valid output pointer.
-    unsafe {
-        let pos = (*fp).bytes_read;
-        let mut lead = 0u8;
-        let count = crate::filesystem::buffered::entry_file_read(fp.cast(), &raw mut lead, 1);
-        if count < 0 {
-            semsg_fmt(
-                msg(Message::IntegerError).cast(),
-                &[FormatArg::Str(UvError(count as i32).message_ptr())],
-            );
-            return Status::ReadError;
-        }
-        if count == 0 {
-            if allow_eof && file_is_eof(&*fp) {
-                return Status::Finished;
-            }
-            semsg_fmt(
-                msg(Message::MissingInteger).cast(),
-                &[FormatArg::Unsigned(pos)],
-            );
-            return Status::NotShaDa;
-        }
-        match decode_msgpack_uint_lead(lead) {
-            MsgpackUintLead::Inline(value) => *out = value,
-            MsgpackUintLead::ReadBytes(n) => {
-                let mut bytes = [0u8; 8];
-                let result = reovim_shada_fread_len(fp, bytes[..n].as_mut_ptr(), n);
-                if result != Status::Success {
-                    return result;
-                }
-                *out = decode_msgpack_be_uint(&bytes[..n]);
-            }
-            MsgpackUintLead::Invalid => {
-                semsg_fmt(
-                    msg(Message::InvalidInteger).cast(),
-                    &[FormatArg::Unsigned(pos)],
-                );
-                return Status::NotShaDa;
-            }
-        }
+fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
+    let n = buf.len();
+    let count = fp.read_into(buf);
+    if count < 0 {
+        report_semsg(
+            msg(Message::ReadError),
+            &[MsgArg::Str(uv_err_cstr(count as i32))],
+        );
+        Status::ReadError
+    } else if count as usize != n {
+        report_semsg(msg(Message::EarlyEof), &[MsgArg::Unsigned(n as u64)]);
+        Status::NotShaDa
+    } else {
         Status::Success
+    }
+}
+fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u64, Status> {
+    let pos = fp.bytes_read;
+    let mut lead = [0u8; 1];
+    let count = fp.read_into(&mut lead);
+    if count < 0 {
+        report_semsg(
+            msg(Message::IntegerError),
+            &[MsgArg::Str(uv_err_cstr(count as i32))],
+        );
+        return Err(Status::ReadError);
+    }
+    if count == 0 {
+        if allow_eof && file_is_eof(fp) {
+            return Err(Status::Finished);
+        }
+        report_semsg(msg(Message::MissingInteger), &[MsgArg::Unsigned(pos)]);
+        return Err(Status::NotShaDa);
+    }
+    match decode_msgpack_uint_lead(lead[0]) {
+        MsgpackUintLead::Inline(value) => Ok(value),
+        MsgpackUintLead::ReadBytes(n) => {
+            let mut bytes = [0u8; 8];
+            let result = reovim_shada_fread_len(fp, &mut bytes[..n]);
+            if result != Status::Success {
+                return Err(result);
+            }
+            Ok(decode_msgpack_be_uint(&bytes[..n]))
+        }
+        MsgpackUintLead::Invalid => {
+            report_semsg(msg(Message::InvalidInteger), &[MsgArg::Unsigned(pos)]);
+            Err(Status::NotShaDa)
+        }
     }
 }
 
@@ -718,5 +744,26 @@ mod tests {
         };
         assert!(group_rw.is_writable_by_unix(1001, 2000));
         assert!(!group_rw.is_writable_by_unix(1001, 9999));
+    }
+
+    #[test]
+    fn pack_msg_args_and_static_cstr_messages_are_safe() {
+        let (_, n0) = pack_msg_args(&[]);
+        assert_eq!(n0, 0);
+
+        let args = [
+            MsgArg::Str(c"main.shada"),
+            MsgArg::Unsigned(42),
+            MsgArg::Str(c"info"),
+            MsgArg::Unsigned(7),
+            MsgArg::Str(c"tail"),
+            MsgArg::Unsigned(99),
+        ];
+        let (_, n) = pack_msg_args(&args);
+        assert_eq!(n, 5);
+
+        assert!(!msg(Message::ReadFile).to_bytes().is_empty());
+        assert!(!retired::write_message(0).to_bytes().is_empty());
+        assert!(!retired::parser_message(0).to_bytes().is_empty());
     }
 }

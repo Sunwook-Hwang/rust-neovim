@@ -26,6 +26,21 @@ impl<T> Default for Vector<T> {
         }
     }
 }
+impl<T> Vector<T> {
+    fn take_items(&mut self) -> *mut T {
+        let items = self.items;
+        self.items = ptr::null_mut();
+        self.size = 0;
+        self.capacity = 0;
+        items
+    }
+}
+impl<T> Drop for Vector<T> {
+    fn drop(&mut self) {
+        // SAFETY: `items` is either null, transferred via `take_items`, or xmalloc-allocated by `unpack_keydict`/`push_additional_data`.
+        unsafe { xfree(self.items.cast()) };
+    }
+}
 fn empty_api_string() -> ApiString {
     ApiString {
         data: ptr::null_mut(),
@@ -114,9 +129,23 @@ enum Error {
     BufferFile,
     ExtraBytes,
 }
-unsafe fn dupz(s: ApiString) -> *mut u8 {
-    // SAFETY: Caller passes a valid `ApiString` slice from MessagePack decoding.
-    unsafe { xmemdupz(s.data.cast(), s.size).cast() }
+fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates a NUL-terminated copy.
+    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+}
+fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
+    // SAFETY: Allocate `bytes.len() + 2` bytes for NUL-terminated text plus trailing separator byte.
+    unsafe {
+        let text = xmalloc(bytes.len() + 2).cast::<u8>();
+        ptr::copy_nonoverlapping(bytes.as_ptr(), text, bytes.len());
+        *text.add(bytes.len()) = 0;
+        *text.add(bytes.len() + 1) = sep;
+        text
+    }
+}
+fn decode_str_value(bytes: &[u8], blob: bool) -> crate::value::Value {
+    // SAFETY: `bytes` is a valid readable slice for `decode_string`.
+    unsafe { decode_string(bytes.as_ptr(), bytes.len(), blob, false) }
 }
 fn has(fields: u64, index: u32) -> bool {
     fields & (1u64 << index) != 0
@@ -204,63 +233,89 @@ fn validate_history_text(bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-unsafe fn error(id: Error, pos: u64, detail: *const u8) {
-    // SAFETY: `fmt` is a static format string from `parser_message`; `detail` is valid when `error_has_detail(id)`.
-    unsafe {
-        let fmt = retired::parser_message(id as i32).cast();
-        if error_has_detail(id) {
-            semsg_fmt(fmt, &[FormatArg::Unsigned(pos), FormatArg::Str(detail)]);
-        } else {
-            semsg_fmt(fmt, &[FormatArg::Unsigned(pos)]);
-        }
+fn error(id: Error, pos: u64, detail: Option<&CStr>) {
+    let fmt = retired::parser_message(id as i32);
+    if error_has_detail(id) {
+        let detail_cstr = detail.unwrap_or(c"");
+        report_semsg(fmt, &[MsgArg::Unsigned(pos), MsgArg::Str(detail_cstr)]);
+    } else {
+        report_semsg(fmt, &[MsgArg::Unsigned(pos)]);
     }
 }
-unsafe extern "C" fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status {
+fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status {
     match classify_unpack_status(status, remaining) {
         Ok(()) => Status::Success,
         Err(id) => {
-            // SAFETY: Main-thread error reporting with static format string and null detail.
-            unsafe { error(id, pos, ptr::null()) };
+            error(id, pos, None);
             Status::NotShaDa
         }
     }
 }
-struct Reader {
+struct Reader<'a> {
     pos: *const u8,
     len: usize,
     extra: Vector<u8>,
     detail: *mut u8,
+    _lifetime: core::marker::PhantomData<&'a [u8]>,
 }
-impl Reader {
-    fn new(pos: *const u8, len: usize) -> Self {
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
         Self {
-            pos,
-            len,
+            pos: bytes.as_ptr(),
+            len: bytes.len(),
             extra: Vector::default(),
             detail: ptr::null_mut(),
+            _lifetime: core::marker::PhantomData,
         }
     }
 
     fn take_extra(&mut self) -> Native {
-        let items = self.extra.items.cast();
-        self.extra = Vector::default();
-        items
+        self.extra.take_items().cast()
     }
-}
-impl Drop for Reader {
-    fn drop(&mut self) {
-        // SAFETY: `detail` and `extra.items` are either null, transferred via `take_extra`, or xmalloc-owned by this `Reader`.
-        unsafe {
-            xfree(self.detail.cast());
-            xfree(self.extra.items.cast());
+
+    fn dupz_api(&self, s: ApiString) -> *mut u8 {
+        // SAFETY: `s` was decoded by `unpack_keydict` from `self`'s live `'a` slice.
+        dupz_bytes(if s.size == 0 || s.data.is_null() {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(s.data, s.size) }
+        })
+    }
+
+    fn detail_cstr(&self) -> Option<&CStr> {
+        if self.detail.is_null() {
+            None
+        } else {
+            // SAFETY: `self.detail` is set by `unpack_keydict` to a NUL-terminated xmalloc string.
+            Some(unsafe { CStr::from_ptr(self.detail.cast()) })
         }
     }
 }
-impl Reader {
-    unsafe fn dict<T>(&mut self, value: *mut T, kind: usize, extra: *mut Vector<u8>) -> bool {
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        // SAFETY: `detail` is null or xmalloc-allocated by `unpack_keydict`; `self.extra` drops via `Vector::drop`.
+        unsafe { xfree(self.detail.cast()) };
+    }
+}
+enum DictTarget<'b> {
+    Search(&'b mut Search),
+    Mark(&'b mut MarkDict),
+    Reg(&'b mut RegDict),
+    Buf(&'b mut BufDict, &'b mut Vector<u8>),
+}
+
+impl<'a> Reader<'a> {
+    fn unpack_dict(&mut self, target: DictTarget<'_>) -> bool {
+        let (value, kind, extra): (*mut c_void, usize, *mut Vector<u8>) = match target {
+            DictTarget::Search(v) => ((&raw mut *v).cast(), 0, &raw mut self.extra),
+            DictTarget::Mark(v) => ((&raw mut *v).cast(), 1, &raw mut self.extra),
+            DictTarget::Reg(v) => ((&raw mut *v).cast(), 2, &raw mut self.extra),
+            DictTarget::Buf(v, ext) => ((&raw mut *v).cast(), 3, &raw mut *ext),
+        };
+        // SAFETY: Each `DictTarget` variant pairs its typed struct pointer with its exact keydict hash index; `self.pos`/`self.len` are a valid `'a` slice.
         unsafe {
             unpack_keydict(
-                value.cast(),
+                value,
                 retired::parser_hash(kind),
                 extra.cast(),
                 &raw mut self.pos,
@@ -269,321 +324,311 @@ impl Reader {
             )
         }
     }
-    unsafe fn array(&mut self) -> isize {
+    fn array(&mut self) -> isize {
+        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
         unsafe { unpack_array(&raw mut self.pos, &raw mut self.len) }
     }
-    unsafe fn string(&mut self) -> ApiString {
-        unsafe { unpack_string(&raw mut self.pos, &raw mut self.len) }
-    }
-    unsafe fn integer(&mut self) -> Option<i64> {
+    fn string(&mut self) -> Option<&'a [u8]> {
+        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`; non-null `ApiString` borrows from it.
         unsafe {
-            let mut n = 0;
-            unpack_integer(&raw mut self.pos, &raw mut self.len, &raw mut n).then_some(n)
+            let s = unpack_string(&raw mut self.pos, &raw mut self.len);
+            (!s.data.is_null()).then(|| core::slice::from_raw_parts(s.data, s.size))
         }
     }
-    unsafe fn skip(&mut self) -> i32 {
+    fn integer(&mut self) -> Option<i64> {
+        let mut n = 0;
+        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
+        unsafe { unpack_integer(&raw mut self.pos, &raw mut self.len, &raw mut n).then_some(n) }
+    }
+    fn skip(&mut self) -> i32 {
+        // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
         unsafe { unpack_skip(&raw mut self.pos, &raw mut self.len) }
     }
-    unsafe fn payload(&mut self, e: &mut Entry) -> Result<usize, Error> {
-        // SAFETY: `self.pos`/`self.len` point to a valid MessagePack payload buffer; `e.data` is initialized.
-        unsafe {
-            let ad = &raw mut self.extra;
-            let is_unnamed_mark = matches!(e.data, EntryData::Jump(_) | EntryData::Change(_));
-            match &mut e.data {
-                EntryData::Header(_) => {}
-                EntryData::Search(s) => {
-                    if !self.dict(s, 0, ad) {
-                        s.pattern = empty_api_string();
-                        return Err(Error::SearchDict);
-                    }
-                    if !has(s.fields, 8) {
-                        return Err(Error::SearchPattern);
-                    }
-                    s.pattern = copy_string(s.pattern, ptr::null_mut());
+    fn payload(&mut self, e: &mut Entry) -> Result<usize, Error> {
+        let is_unnamed_mark = matches!(e.data, EntryData::Jump(_) | EntryData::Change(_));
+        match &mut e.data {
+            EntryData::Header(_) => {}
+            EntryData::Search(s) => {
+                if !self.unpack_dict(DictTarget::Search(s)) {
+                    s.pattern = empty_api_string();
+                    return Err(Error::SearchDict);
                 }
-                EntryData::GlobalMark(m)
-                | EntryData::Jump(m)
-                | EntryData::LocalMark(m)
-                | EntryData::Change(m) => {
-                    let mut dict = MarkDict::default();
-                    if !self.dict(&raw mut dict, 1, ad) {
-                        return Err(Error::MarkDict);
-                    }
-                    if has(dict.fields, 4) {
-                        if is_unnamed_mark {
-                            return Err(Error::MarkName);
-                        }
-                        m.name = dict.name as u8;
-                    }
-                    if has(dict.fields, 3) {
-                        m.position[0] = dict.line as i32;
-                    }
-                    if has(dict.fields, 1) {
-                        m.position[1] = dict.col as i32;
-                    }
-                    if has(dict.fields, 2) {
-                        m.filename = dupz(dict.file);
-                    }
-                    validate_mark_fields(m.position[0], m.position[1], !m.filename.is_null())?;
+                if !has(s.fields, 8) {
+                    return Err(Error::SearchPattern);
                 }
-                EntryData::Register(r) => {
-                    let mut d = RegDict::default();
-                    if !self.dict(&raw mut d, 2, ad) {
-                        xfree(d.lines.items.cast());
-                        return Err(Error::RegDict);
+                // SAFETY: `s.pattern` was decoded from `self`'s live MessagePack buffer.
+                s.pattern = unsafe { copy_string(s.pattern, ptr::null_mut()) };
+            }
+            EntryData::GlobalMark(m)
+            | EntryData::Jump(m)
+            | EntryData::LocalMark(m)
+            | EntryData::Change(m) => {
+                let mut dict = MarkDict::default();
+                if !self.unpack_dict(DictTarget::Mark(&mut dict)) {
+                    return Err(Error::MarkDict);
+                }
+                if has(dict.fields, 4) {
+                    if is_unnamed_mark {
+                        return Err(Error::MarkName);
                     }
-                    if d.lines.size == 0 {
-                        return Err(Error::RegLines);
-                    }
-                    r.count = d.lines.size;
+                    m.name = dict.name as u8;
+                }
+                if has(dict.fields, 3) {
+                    m.position[0] = dict.line as i32;
+                }
+                if has(dict.fields, 1) {
+                    m.position[1] = dict.col as i32;
+                }
+                if has(dict.fields, 2) {
+                    m.filename = self.dupz_api(dict.file);
+                }
+                validate_mark_fields(m.position[0], m.position[1], !m.filename.is_null())?;
+            }
+            EntryData::Register(r) => {
+                let mut d = RegDict::default();
+                if !self.unpack_dict(DictTarget::Reg(&mut d)) {
+                    return Err(Error::RegDict);
+                }
+                if d.lines.size == 0 {
+                    return Err(Error::RegLines);
+                }
+                r.count = d.lines.size;
+                // SAFETY: `d.lines.items` has `r.count` decoded `ApiString` entries; `d.lines` frees itself on drop.
+                unsafe {
                     r.contents = xmalloc(r.count * size_of::<ApiString>()).cast();
                     for i in 0..r.count {
                         r.contents
                             .add(i)
                             .write(copy_string(*d.lines.items.add(i), ptr::null_mut()));
                     }
-                    xfree(d.lines.items.cast());
-                    if has(d.fields, 4) {
-                        r.unnamed = d.unnamed;
-                    }
-                    if has(d.fields, 3) {
-                        r.kind = i32::from(d.kind as u8);
-                    }
-                    if has(d.fields, 1) {
-                        r.name = d.name as u8;
-                    }
-                    if has(d.fields, 5) {
-                        r.width = d.width as usize;
-                    }
                 }
-                EntryData::History(h) => {
-                    let n = self.array();
-                    if n < 2 {
-                        return Err(Error::HistoryArray);
-                    }
-                    let kind = self.integer().ok_or(Error::HistoryType)? as u8;
-                    let s = self.string();
-                    if s.data.is_null() {
-                        return Err(Error::HistoryString);
-                    }
-                    validate_history_text(core::slice::from_raw_parts(s.data, s.size))?;
-                    let search = kind == 1;
-                    let separator = if search {
-                        if n < 3 {
-                            return Err(Error::SearchSeparator);
-                        }
-                        self.integer().ok_or(Error::SeparatorType)? as u8
-                    } else {
-                        0
-                    };
-                    let text = xmalloc(s.size + 2).cast::<u8>();
-                    ptr::copy_nonoverlapping(s.data, text, s.size);
-                    *text.add(s.size) = 0;
-                    *text.add(s.size + 1) = separator;
-                    *h = History {
-                        kind,
-                        text,
-                        separator,
-                    };
-                    return Ok(n as usize - 2 - usize::from(search));
+                if has(d.fields, 4) {
+                    r.unnamed = d.unnamed;
                 }
-                EntryData::Variable(v) => {
-                    let n = self.array();
-                    if n < 2 {
-                        return Err(Error::VariableArray);
+                if has(d.fields, 3) {
+                    r.kind = i32::from(d.kind as u8);
+                }
+                if has(d.fields, 1) {
+                    r.name = d.name as u8;
+                }
+                if has(d.fields, 5) {
+                    r.width = d.width as usize;
+                }
+            }
+            EntryData::History(h) => {
+                let n = self.array();
+                if n < 2 {
+                    return Err(Error::HistoryArray);
+                }
+                let kind = self.integer().ok_or(Error::HistoryType)? as u8;
+                let s = self.string().ok_or(Error::HistoryString)?;
+                validate_history_text(s)?;
+                let search = kind == 1;
+                let separator = if search {
+                    if n < 3 {
+                        return Err(Error::SearchSeparator);
                     }
-                    let name = self.string();
-                    if name.data.is_null() {
-                        return Err(Error::VariableName);
+                    self.integer().ok_or(Error::SeparatorType)? as u8
+                } else {
+                    0
+                };
+                *h = History {
+                    kind,
+                    text: dupz_with_sep(s, separator),
+                    separator,
+                };
+                return Ok(n as usize - 2 - usize::from(search));
+            }
+            EntryData::Variable(v) => {
+                let n = self.array();
+                if n < 2 {
+                    return Err(Error::VariableArray);
+                }
+                let name = self.string().ok_or(Error::VariableName)?;
+                v.name = dupz_bytes(name);
+                if let Some(s) = self.string() {
+                    let blob = n > 2;
+                    if blob && self.integer() != Some(10) {
+                        return Err(Error::VariableType);
                     }
-                    v.name = dupz(name);
-                    let s = self.string();
-                    let blob = !s.data.is_null() && n > 2;
-                    if !s.data.is_null() {
-                        if blob && self.integer() != Some(10) {
-                            return Err(Error::VariableType);
-                        }
-                        v.value = decode_string(s.data, s.size, blob, false);
-                    } else if unpack_typval(&raw mut self.pos, &raw mut self.len, &raw mut v.value)
-                        != 0
-                    {
-                        return Err(Error::VariableValue);
-                    }
+                    v.value = decode_str_value(s, blob);
                     return Ok(n as usize - 2 - usize::from(blob));
                 }
-                EntryData::Substitution(sub) => {
-                    let n = self.array();
-                    if n < 1 {
-                        return Err(Error::SubArray);
-                    }
-                    let s = self.string();
-                    if s.data.is_null() {
-                        return Err(Error::SubType);
-                    }
-                    *sub = dupz(s);
-                    return Ok(n as usize - 1);
+                // SAFETY: `self.pos`/`self.len` denote a valid readable slice within `'a`.
+                if unsafe { unpack_typval(&raw mut self.pos, &raw mut self.len, &raw mut v.value) }
+                    != 0
+                {
+                    return Err(Error::VariableValue);
                 }
-                EntryData::Buffers(items) => {
-                    let n = self.array();
-                    if n < 0 {
-                        return Err(Error::BufferArray);
-                    }
-                    if n == 0 {
-                        return Ok(0);
-                    }
-                    items.reserve(n as usize);
-                    for _ in 0..n as usize {
-                        let mut d = BufDict::default();
-                        let mut ext = Vector::<u8>::default();
-                        if !self.dict(&raw mut d, 3, &raw mut ext) {
-                            xfree(ext.items.cast());
-                            return Err(Error::BufferDict);
-                        }
-                        let filename = if has(d.fields, 2) {
-                            dupz(d.file)
-                        } else {
-                            ptr::null_mut()
-                        };
-                        let pos = [
-                            if has(d.fields, 3) { d.line as i32 } else { 1 },
-                            if has(d.fields, 1) { d.col as i32 } else { 0 },
-                            0,
-                        ];
-                        items.push(Buffer {
-                            pos,
-                            filename,
-                            extra: ext.items.cast(),
-                        });
-                        validate_buffer_fields(pos[0], pos[1], !filename.is_null())?;
-                    }
-                }
-                EntryData::Empty | EntryData::Unknown { .. } => std::process::abort(),
+                return Ok(n as usize - 2);
             }
-            Ok(0)
+            EntryData::Substitution(sub) => {
+                let n = self.array();
+                if n < 1 {
+                    return Err(Error::SubArray);
+                }
+                let s = self.string().ok_or(Error::SubType)?;
+                *sub = dupz_bytes(s);
+                return Ok(n as usize - 1);
+            }
+            EntryData::Buffers(items) => {
+                let n = self.array();
+                if n < 0 {
+                    return Err(Error::BufferArray);
+                }
+                if n == 0 {
+                    return Ok(0);
+                }
+                items.reserve(n as usize);
+                for _ in 0..n as usize {
+                    let mut d = BufDict::default();
+                    let mut ext = Vector::<u8>::default();
+                    if !self.unpack_dict(DictTarget::Buf(&mut d, &mut ext)) {
+                        return Err(Error::BufferDict);
+                    }
+                    let filename = if has(d.fields, 2) {
+                        self.dupz_api(d.file)
+                    } else {
+                        ptr::null_mut()
+                    };
+                    let pos = [
+                        if has(d.fields, 3) { d.line as i32 } else { 1 },
+                        if has(d.fields, 1) { d.col as i32 } else { 0 },
+                        0,
+                    ];
+                    items.push(Buffer {
+                        pos,
+                        filename,
+                        extra: ext.take_items().cast(),
+                    });
+                    validate_buffer_fields(pos[0], pos[1], !filename.is_null())?;
+                }
+            }
+            EntryData::Empty | EntryData::Unknown { .. } => std::process::abort(),
         }
+        Ok(0)
     }
-    unsafe fn body(&mut self, e: &mut Entry, pos: u64) -> bool {
-        unsafe {
-            let additional = match self.payload(e) {
-                Ok(n) => n,
-                Err(id) => {
-                    error(id, pos, self.detail);
-                    return false;
-                }
-            };
-            for _ in 0..additional {
-                let start = self.pos;
-                if self.skip() != 0 {
-                    return false;
-                }
+    fn body(&mut self, e: &mut Entry, pos: u64) -> bool {
+        let additional = match self.payload(e) {
+            Ok(n) => n,
+            Err(id) => {
+                error(id, pos, self.detail_cstr());
+                return false;
+            }
+        };
+        for _ in 0..additional {
+            let start = self.pos;
+            if self.skip() != 0 {
+                return false;
+            }
+            // SAFETY: `start` and `self.pos` lie within the same `'a` slice; `self.pos >= start`.
+            unsafe {
                 push_additional_data(
                     (&raw mut self.extra).cast(),
                     start,
                     self.pos.offset_from(start) as usize,
                 );
             }
-            if self.len != 0 {
-                error(Error::ExtraBytes, pos, ptr::null());
-                return false;
-            }
-            true
         }
+        if self.len != 0 {
+            error(Error::ExtraBytes, pos, None);
+            return false;
+        }
+        true
     }
 }
-pub(super) unsafe fn reovim_shada_read_next_item(
-    fp: *mut File,
+pub(super) fn reovim_shada_read_next_item(
+    fp: &mut File,
     out: &mut Entry,
     flags: u32,
     limit: usize,
 ) -> Status {
-    // SAFETY: Caller supplies valid `fp` on the main thread.
-    unsafe {
-        loop {
-            *out = Entry::empty();
-            if file_is_eof(&*fp) {
-                return Status::Finished;
+    loop {
+        *out = Entry::empty();
+        if file_is_eof(fp) {
+            return Status::Finished;
+        }
+        let pos = fp.bytes_read;
+        let kind = match reovim_shada_msgpack_read_uint64(fp, true) {
+            Ok(v) => v,
+            Err(status) => return status,
+        };
+        let stamp = match reovim_shada_msgpack_read_uint64(fp, false) {
+            Ok(v) => v,
+            Err(status) => return status,
+        };
+        let len = match reovim_shada_msgpack_read_uint64(fp, false) {
+            Ok(v) => v,
+            Err(status) => return status,
+        };
+        let plan = match plan_item_header(kind, len, flags, limit, pos) {
+            Ok(plan) => plan,
+            Err(id) => {
+                if id == Error::Missing {
+                    out.timestamp = stamp;
+                    out.owned = true;
+                }
+                error(id, pos, None);
+                return Status::NotShaDa;
             }
-            let pos = (*fp).bytes_read;
-            let mut kind = 0;
-            let mut stamp = 0;
-            let mut len = 0;
-            for (allow_eof, field) in [(true, &mut kind), (false, &mut stamp), (false, &mut len)] {
-                let status = reovim_shada_msgpack_read_uint64(fp, allow_eof, field);
+        };
+        out.timestamp = stamp;
+        out.owned = true;
+        let ItemHeaderPlan {
+            len,
+            unknown,
+            ignored,
+            verify,
+        } = plan;
+        if ignored && !verify {
+            let result = reovim_shada_sd_reader_skip(fp, len);
+            if result != Status::Success {
+                return result;
+            }
+            continue;
+        }
+        let parse_pos = fp.bytes_read;
+        let owned_buf;
+        let slice: &[u8] = if let Some(buffered) = file_try_read_slice(fp, len) {
+            owned_buf = None;
+            buffered
+        } else {
+            let mut v = vec![0u8; len];
+            let result = reovim_shada_fread_len(fp, &mut v);
+            if result != Status::Success {
+                return result;
+            }
+            owned_buf = Some(v);
+            owned_buf.as_deref().unwrap()
+        };
+        let mut reader = Reader::new(slice);
+        if verify || unknown && pos == 0 {
+            let state = reader.skip();
+            let status = reovim_shada_check_status(parse_pos, state, reader.len);
+            if verify || status != Status::Success {
                 if status != Status::Success {
                     return status;
                 }
-            }
-            let plan = match plan_item_header(kind, len, flags, limit, pos) {
-                Ok(plan) => plan,
-                Err(id) => {
-                    if id == Error::Missing {
-                        out.timestamp = stamp;
-                        out.owned = true;
-                    }
-                    error(id, pos, ptr::null());
-                    return Status::NotShaDa;
-                }
-            };
-            out.timestamp = stamp;
-            out.owned = true;
-            let ItemHeaderPlan {
-                len,
-                unknown,
-                ignored,
-                verify,
-            } = plan;
-            if ignored && !verify {
-                let result = reovim_shada_sd_reader_skip(fp, len);
-                if result != Status::Success {
-                    return result;
-                }
                 continue;
             }
-            let parse_pos = (*fp).bytes_read;
-            let buffered = file_try_read_buffered(fp.cast(), len);
-            let mut owned_buf = if buffered.is_null() {
-                let mut v = vec![0u8; len];
-                let result = reovim_shada_fread_len(fp, v.as_mut_ptr(), len);
-                if result != Status::Success {
-                    return result;
-                }
-                Some(v)
-            } else {
-                None
-            };
-            let buf: *const u8 = match &owned_buf {
-                Some(v) => v.as_ptr(),
-                None => buffered,
-            };
-            let mut reader = Reader::new(buf, len);
-            if verify || unknown && pos == 0 {
-                let state = reader.skip();
-                let status = reovim_shada_check_status(parse_pos, state, reader.len);
-                if verify || status != Status::Success {
-                    if status != Status::Success {
-                        return status;
-                    }
-                    continue;
-                }
-            }
-            if unknown {
-                let bytes = match owned_buf.take() {
-                    Some(v) => v,
-                    None => core::slice::from_raw_parts(buf, len).to_vec(),
-                };
-                out.data = EntryData::Unknown { kind, bytes };
-                return Status::Success;
-            }
-            out.data = EntryData::default_for_kind(kind as i32);
-            let success = reader.body(out, pos);
-            drop(owned_buf);
-            if success {
-                out.extra = reader.take_extra();
-                return Status::Success;
-            }
-            *out = Entry::empty();
-            return Status::Malformed;
         }
+        if unknown {
+            drop(reader);
+            let bytes = match owned_buf {
+                Some(v) => v,
+                None => slice.to_vec(),
+            };
+            out.data = EntryData::Unknown { kind, bytes };
+            return Status::Success;
+        }
+        out.data = EntryData::default_for_kind(kind as i32);
+        let success = reader.body(out, pos);
+        if success {
+            out.extra = reader.take_extra();
+            return Status::Success;
+        }
+        *out = Entry::empty();
+        return Status::Malformed;
     }
 }
 

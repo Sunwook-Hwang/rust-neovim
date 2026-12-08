@@ -64,7 +64,7 @@ impl Default for Pattern {
 
 impl Pattern {
     /// Snapshot the current editor search or substitute pattern.
-    pub(super) unsafe fn current(substitute: bool) -> Self {
+    pub(super) fn current(substitute: bool) -> Self {
         let mut pat = Self::default();
         // SAFETY: Main-thread read of the active search/substitute pattern into a valid `Pattern` slot.
         unsafe {
@@ -78,76 +78,57 @@ impl Pattern {
     }
 }
 use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
+use crate::value::control::clear::tv_clear;
 use reovim_state::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
-const PTR: usize = size_of::<Native>();
-const POINTER_KEY: u32 = (PTR == 8) as u32;
-pub(super) unsafe extern "C" fn reovim_shada_var_shada_iter(
-    iter: *const c_void,
-    name: *mut *const u8,
-    out: *mut Value,
-    flavour: i32,
-) -> *const c_void {
+
+/// Iterate global variables matching `flavour`, passing each `(name, copied_value)` to `f`.
+/// Stops early if `f` returns `false`, always clearing the temporary `Value` copy.
+pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) -> bool) -> bool {
+    // SAFETY: Main-thread traversal of the global variable hash table `get_globvar_ht()`.
     unsafe {
         let table = &*get_globvar_ht();
-        let begin = table.array;
-        let end = begin.add(table.mask + 1);
-        let next = |mut at: *mut crate::hashtab::HashItem| {
-            while at != end {
-                let key = (*at).key;
-                if !key.is_null()
-                    && key != &raw const hash_removed
-                    && var_flavour(key) & flavour != 0
-                {
-                    break;
-                }
-                at = at.add(1);
+        let entries = core::slice::from_raw_parts(table.array, table.mask + 1);
+        for entry in entries {
+            let key = entry.key;
+            if key.is_null() || key == &raw const hash_removed || var_flavour(key) & flavour == 0 {
+                continue;
             }
-            at
-        };
-        let at = if iter.is_null() {
-            next(begin)
-        } else {
-            iter.cast_mut().cast()
-        };
-        if at == end {
-            *name = ptr::null();
-            return ptr::null();
+            let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
+            let mut val = empty_value();
+            tv_copy(&raw const (*item).value, &raw mut val);
+            let keep_going = f(CStr::from_ptr(key.cast()), &val);
+            tv_clear(&raw mut val);
+            if !keep_going {
+                return false;
+            }
         }
-        let key = (*at).key;
-        *name = key;
-        let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
-        tv_copy(&raw const (*item).value, out);
-        let remaining = next(at.add(1));
-        if remaining == end {
-            ptr::null()
-        } else {
-            remaining.cast()
-        }
+        true
     }
 }
-pub(super) unsafe fn reovim_shada_find_buffer(
+pub(super) fn reovim_shada_find_buffer(
     cache: &mut HashMap<Box<[u8]>, Native>,
-    filename: *const u8,
+    filename: &CStr,
 ) -> Native {
-    // SAFETY: Caller provides a valid NUL-terminated `filename` on the main thread.
-    unsafe {
-        let key = CStr::from_ptr(filename.cast()).to_bytes();
-        if let Some(&buf) = cache.get(key) {
-            return buf;
-        }
+    let key = filename.to_bytes();
+    if let Some(&buf) = cache.get(key) {
+        return buf;
+    }
+    // SAFETY: Main-thread traversal of the global `firstbuf` list comparing against NUL-terminated `filename`.
+    let buf = unsafe {
         let mut buf = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<Native>();
         while !buf.is_null() {
             let path = read::<*mut u8>(buf, retired::io().fullname);
-            if !path.is_null() && path_fnamecmp(filename, path) == 0 {
+            if !path.is_null() && path_fnamecmp(filename.as_ptr().cast(), path) == 0 {
                 break;
             }
             buf = read(buf, retired::snapshots().next);
         }
-        cache.insert(key.into(), buf);
         buf
-    }
+    };
+    cache.insert(key.into(), buf);
+    buf
 }
 pub(super) fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col
@@ -190,7 +171,7 @@ pub(super) unsafe fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) 
             || set.contains(&(buf as usize))
     }
 }
-pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
+pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
     // SAFETY: Main-thread traversal of the global `firstbuf` linked list.
     unsafe {
         let h = retired::snapshots();
@@ -217,42 +198,41 @@ pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec
         (stamp, items)
     }
 }
-pub(super) unsafe fn reovim_shada_add_search_pattern(
+pub(super) fn reovim_shada_add_search_pattern(
     out: &mut Entry,
     substitute: bool,
     last_search: bool,
     highlighted: bool,
 ) {
-    // SAFETY: Main-thread snapshot of the active search or substitute pattern.
-    unsafe {
-        let pat = Pattern::current(substitute);
-        if !pat.text.is_null() {
-            let last = substitute ^ last_search;
-            *out = Entry {
-                owned: false,
-                timestamp: pat.timestamp,
-                extra: pat.extra,
-                data: EntryData::Search(Search {
-                    fields: 0,
-                    magic: pat.magic,
-                    smartcase: !pat.no_smartcase,
-                    has_offset: !substitute && pat.offset.line,
-                    at_end: !substitute && pat.offset.end,
-                    last,
-                    substitute,
-                    highlight: last && highlighted,
-                    backward: !substitute && pat.offset.direction == b'?',
-                    offset: if substitute { 0 } else { pat.offset.offset },
-                    pattern: ApiString {
-                        data: pat.text,
-                        size: CStr::from_ptr(pat.text.cast()).count_bytes(),
-                    },
-                }),
-            };
-        }
+    let pat = Pattern::current(substitute);
+    if !pat.text.is_null() {
+        let last = substitute ^ last_search;
+        // SAFETY: `Pattern::current` returns a valid NUL-terminated `pat.text`.
+        let size = unsafe { CStr::from_ptr(pat.text.cast()).count_bytes() };
+        *out = Entry {
+            owned: false,
+            timestamp: pat.timestamp,
+            extra: pat.extra,
+            data: EntryData::Search(Search {
+                fields: 0,
+                magic: pat.magic,
+                smartcase: !pat.no_smartcase,
+                has_offset: !substitute && pat.offset.line,
+                at_end: !substitute && pat.offset.end,
+                last,
+                substitute,
+                highlight: last && highlighted,
+                backward: !substitute && pat.offset.direction == b'?',
+                offset: if substitute { 0 } else { pat.offset.offset },
+                pattern: ApiString {
+                    data: pat.text,
+                    size,
+                },
+            }),
+        };
     }
 }
-pub(super) unsafe fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i32) {
+pub(super) fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i32) {
     // SAFETY: Main-thread iteration over global yank registers.
     unsafe {
         let mut iter = ptr::null();
@@ -314,25 +294,22 @@ pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut ent
     }
     marks[idx] = entry;
 }
-pub(super) unsafe fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: *mut u8) {
-    // SAFETY: Main-thread traversal over the global buffer list with valid scratch `part`.
+pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &mut [u8]) {
+    // SAFETY: Main-thread traversal over the global buffer list.
     unsafe {
         let mut buf = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<Native>();
         while !buf.is_null() {
             let name = read::<*mut u8>(buf, retired::io().fullname);
-            if !name.is_null() && reovim_shada_removable(name, part) {
+            if !name.is_null() && reovim_shada_removable(CStr::from_ptr(name.cast()), part) {
                 set.insert(buf as usize);
             }
             buf = read(buf, retired::snapshots().next);
         }
     }
 }
-pub(super) unsafe fn reovim_shada_init_jumps(
-    out: &mut [Entry; 100],
-    set: &HashSet<usize>,
-) -> usize {
+pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usize>) -> usize {
     // SAFETY: Main-thread traversal of current window's jumplist.
     unsafe {
         setpcmark();

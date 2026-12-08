@@ -63,6 +63,7 @@ fn same_position(a: Mark, b: Mark) -> bool {
     a.position[..2] == b.position[..2]
 }
 unsafe fn same_file(a: Mark, b: Mark) -> bool {
+    // SAFETY: Caller supplies marks with valid NUL-terminated filenames.
     unsafe { CStr::from_ptr(a.filename.cast()) == CStr::from_ptr(b.filename.cast()) }
 }
 fn newer(target: &mut Entry, source: Entry) {
@@ -88,17 +89,17 @@ pub(super) fn file_marks<'a>(
     }
     files.get_mut(name).unwrap()
 }
-unsafe fn merge_local(w: &mut WriterState, entry: Entry, part: *mut u8) {
-    // SAFETY: Caller supplies a valid local-mark `entry` and scratch `part` buffer on the main thread.
+unsafe fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
+    // SAFETY: Caller supplies a valid local-mark `entry` on the main thread.
     unsafe {
         let Some(&m) = entry.mark() else {
             return;
         };
-        if reovim_shada_removable(m.filename, part) {
+        let fname_cstr = CStr::from_ptr(m.filename.cast());
+        if reovim_shada_removable(fname_cstr, part) {
             return;
         }
-        let fname_bytes = CStr::from_ptr(m.filename.cast()).to_bytes();
-        let file = file_marks(&mut w.files, fname_bytes);
+        let file = file_marks(&mut w.files, fname_cstr.to_bytes());
         file.timestamp = file.timestamp.max(entry.timestamp);
         if matches!(entry.data, EntryData::Change(_)) {
             merge_jump(&mut file.changes, &mut file.count, entry, false);
@@ -195,25 +196,25 @@ unsafe fn merge_numbered(list: &mut [Entry; 10], entry: Entry) {
         replace_numbered_mark(list, 0, entry);
     }
 }
-pub(super) unsafe fn reovim_shada_read_when_writing(
-    fp: *mut File,
+pub(super) fn reovim_shada_read_when_writing(
+    fp: &mut File,
     flags: u32,
     limit: usize,
     w: &mut WriterState,
     out: &mut Packer,
-    part: *mut u8,
+    part: &mut [u8],
 ) -> i32 {
-    // SAFETY: Caller supplies valid `fp`, `w`, `out`, and `part` on the main thread.
-    unsafe {
-        let mut result = 0;
-        loop {
-            let mut e = Entry::empty();
-            match reovim_shada_read_next_item(fp, &mut e, flags, limit) {
-                Status::Finished | Status::ReadError => return result,
-                Status::NotShaDa => return 1,
-                Status::Malformed => continue,
-                Status::Success => {}
-            }
+    let mut result = 0;
+    loop {
+        let mut e = Entry::empty();
+        match reovim_shada_read_next_item(fp, &mut e, flags, limit) {
+            Status::Finished | Status::ReadError => return result,
+            Status::NotShaDa => return 1,
+            Status::Malformed => continue,
+            Status::Success => {}
+        }
+        // SAFETY: `e` was just decoded by `reovim_shada_read_next_item` on the main thread.
+        unsafe {
             match &e.data {
                 EntryData::Empty => {}
                 EntryData::Header(_) | EntryData::Buffers(_) => std::process::abort(),

@@ -307,17 +307,17 @@ unsafe extern "C" fn reovim_shada_flush_file_buffer(b: *mut Packer) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_shada_packer_buffer_for_file(fd: *mut File) -> Packer {
-    // SAFETY: `fd` points to a valid `File` with a 4096-byte buffer and `write_pos` within it.
+pub(super) fn reovim_shada_packer_buffer_for_file(fd: &mut File) -> Packer {
+    // SAFETY: `fd` is a valid `File` with a 4096-byte buffer and `write_pos` within it.
     unsafe {
-        if buffer_needs_flush((*fd).buffer.add(4096).offset_from((*fd).write_pos)) {
-            entry_file_flush(fd.cast());
+        if buffer_needs_flush(fd.buffer.add(4096).offset_from(fd.write_pos)) {
+            entry_file_flush((&raw mut *fd).cast());
         }
         Packer {
-            start: (*fd).buffer,
-            cursor: (*fd).write_pos,
-            end: (*fd).buffer.add(4096),
-            data: fd.cast(),
+            start: fd.buffer,
+            cursor: fd.write_pos,
+            end: fd.buffer.add(4096),
+            data: (&raw mut *fd).cast(),
             integer: 0,
             flush: reovim_shada_flush_file_buffer,
         }
@@ -392,9 +392,9 @@ unsafe fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                 let encoded = packer::reovim_rpc_packer_take_string(&mut tmp);
                 if !ok {
                     xfree(encoded.data.cast());
-                    semsg_fmt(
-                        (retired::io().message)(Message::FailedVariable as i32).cast(),
-                        &[FormatArg::Str(var.name)],
+                    report_semsg(
+                        (retired::io().message)(Message::FailedVariable as i32),
+                        &[MsgArg::Str(name_cstr)],
                     );
                     return false;
                 }
@@ -453,99 +453,89 @@ pub(super) unsafe fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, li
     }
 }
 
-pub(crate) unsafe fn reovim_shada_encode_regs() -> ApiString {
-    // SAFETY: Main-thread snapshot and MessagePack encoding of editor registers.
+pub(crate) fn reovim_shada_encode_regs() -> ApiString {
+    let mut regs: [Entry; 37] = core::array::from_fn(|_| Entry::empty());
+    reovim_shada_initialize_registers(&mut regs, -1);
+    // SAFETY: Every non-empty slot in `regs` was populated by `reovim_shada_initialize_registers`.
     unsafe {
-        let mut regs: [Entry; 37] = core::array::from_fn(|_| Entry::empty());
-        reovim_shada_initialize_registers(&mut regs, -1);
         let mut out = packer::reovim_rpc_packer_string_buffer();
         for e in &mut regs {
             if matches!(e.data, EntryData::Register(_))
                 && reovim_shada_pack_entry(&mut out, e, 0) == 2
             {
-                std::process::abort()
+                std::process::abort();
             }
         }
         packer::reovim_rpc_packer_take_string(&mut out)
     }
 }
 
-pub(crate) unsafe fn reovim_shada_encode_jumps() -> ApiString {
+pub(crate) fn reovim_shada_encode_jumps() -> ApiString {
     let mut part = vec![0u8; super::retired::io().maxpath + 1];
-    // SAFETY: Main-thread snapshot and MessagePack encoding of editor jump list.
+    let mut set = std::collections::HashSet::new();
+    reovim_shada_find_removable_bufs(&mut set, &mut part);
+    let mut jumps: [Entry; 100] = core::array::from_fn(|_| Entry::empty());
+    let count = reovim_shada_init_jumps(&mut jumps, &set);
+    // SAFETY: `jumps[..count]` was populated by `reovim_shada_init_jumps`.
     unsafe {
-        let mut set = std::collections::HashSet::new();
-        reovim_shada_find_removable_bufs(&mut set, part.as_mut_ptr());
-        let mut jumps: [Entry; 100] = core::array::from_fn(|_| Entry::empty());
-        let count = reovim_shada_init_jumps(&mut jumps, &set);
         let mut out = packer::reovim_rpc_packer_string_buffer();
         for item in &mut jumps[..count] {
             if reovim_shada_pack_entry(&mut out, item, 0) == 2 {
-                std::process::abort()
+                std::process::abort();
             }
         }
         packer::reovim_rpc_packer_take_string(&mut out)
     }
 }
 
-pub(crate) unsafe fn reovim_shada_encode_buflist() -> ApiString {
+pub(crate) fn reovim_shada_encode_buflist() -> ApiString {
     let mut part = vec![0u8; super::retired::io().maxpath + 1];
-    // SAFETY: Main-thread snapshot and MessagePack encoding of editor buffer list.
+    let mut set = std::collections::HashSet::new();
+    reovim_shada_find_removable_bufs(&mut set, &mut part);
+    let (timestamp, items) = reovim_shada_get_buflist(&set);
+    let mut entry = Entry {
+        owned: false,
+        timestamp,
+        extra: ptr::null_mut(),
+        data: EntryData::Buffers(items),
+    };
+    // SAFETY: `entry` was populated by `reovim_shada_get_buflist`.
     unsafe {
-        let mut set = std::collections::HashSet::new();
-        reovim_shada_find_removable_bufs(&mut set, part.as_mut_ptr());
-        let (timestamp, items) = reovim_shada_get_buflist(&set);
-        let mut entry = Entry {
-            owned: false,
-            timestamp,
-            extra: ptr::null_mut(),
-            data: EntryData::Buffers(items),
-        };
         let mut out = packer::reovim_rpc_packer_string_buffer();
         if reovim_shada_pack_entry(&mut out, &mut entry, 0) == 2 {
-            std::process::abort()
+            std::process::abort();
         }
         packer::reovim_rpc_packer_take_string(&mut out)
     }
 }
 
-pub(crate) unsafe fn reovim_shada_encode_gvars() -> ApiString {
+pub(crate) fn reovim_shada_encode_gvars() -> ApiString {
+    let timestamp = now_timestamp();
     // SAFETY: Main-thread snapshot and MessagePack encoding of global variables.
     unsafe {
         let mut out = packer::reovim_rpc_packer_string_buffer();
-        let mut iter = ptr::null();
-        let timestamp = os_time();
-        loop {
-            let mut name = ptr::null();
-            let mut value = empty_value();
-            iter = reovim_shada_var_shada_iter(iter, &raw mut name, &raw mut value, 7);
-            if name.is_null() {
-                break;
-            }
+        for_each_shada_var(7, |name, value| {
             if !matches!(value.kind, 3 | 9) {
                 let mut target = empty_value();
-                tv_copy(&raw const value, &raw mut target);
+                tv_copy(value, &raw mut target);
                 let mut e = Entry {
                     timestamp,
                     owned: false,
                     extra: ptr::null_mut(),
                     data: EntryData::Variable(Variable {
-                        name: name.cast_mut(),
+                        name: name.as_ptr().cast_mut().cast(),
                         value: target,
                     }),
                 };
                 if reovim_shada_pack_entry(&mut out, &mut e, 0) == 2 {
-                    std::process::abort()
+                    std::process::abort();
                 }
                 if let EntryData::Variable(var) = &mut e.data {
                     tv_clear(&raw mut var.value);
                 }
             }
-            tv_clear(&raw mut value);
-            if iter.is_null() {
-                break;
-            }
-        }
+            true
+        });
         packer::reovim_rpc_packer_take_string(&mut out)
     }
 }

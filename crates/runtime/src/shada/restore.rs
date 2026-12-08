@@ -55,30 +55,6 @@ use reovim_edit::input::{
 };
 use reovim_edit::value::marks::direct::{free_xfmark, mark_set_global, mark_set_local};
 use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
-unsafe fn set_substitute_pattern(p: Pattern) {
-    unsafe {
-        entry_set_substitute_pattern(mem::transmute::<
-            Pattern,
-            crate::value::abi_types::SearchPattern,
-        >(p))
-    }
-}
-unsafe fn set_search_pattern(p: Pattern) {
-    unsafe {
-        entry_set_search_pattern(mem::transmute::<
-            Pattern,
-            crate::value::abi_types::SearchPattern,
-        >(p))
-    }
-}
-unsafe fn sub_set_replacement(p: Replacement) {
-    unsafe {
-        retired_sub_set_replacement(mem::transmute::<
-            Replacement,
-            crate::value::abi_types::Replacement,
-        >(p))
-    }
-}
 fn position([line, col, extra]: [i32; 3]) -> Position {
     Position { line, col, extra }
 }
@@ -87,9 +63,6 @@ fn empty_view() -> View {
         top_offset: i32::MAX,
         skipcol: 0,
     }
-}
-unsafe fn free<T>(p: *mut T) {
-    unsafe { xfree(p.cast()) }
 }
 unsafe fn search(mut e: Entry, force: bool) {
     // SAFETY: Main-thread search pattern restore; transfers ownership of `pattern` and `extra` when applied.
@@ -103,7 +76,7 @@ unsafe fn search(mut e: Entry, force: bool) {
                 return;
             }
         }
-        let pat = Pattern {
+        let pat = mem::transmute::<Pattern, crate::value::abi_types::SearchPattern>(Pattern {
             text: s.pattern.data,
             len: s.pattern.size,
             magic: s.magic,
@@ -116,12 +89,12 @@ unsafe fn search(mut e: Entry, force: bool) {
                 end: s.at_end,
                 offset: s.offset,
             },
-        };
+        });
         e.disarm();
         if s.substitute {
-            set_substitute_pattern(pat)
+            entry_set_substitute_pattern(pat)
         } else {
-            set_search_pattern(pat)
+            entry_set_search_pattern(pat)
         }
         if s.last {
             set_last_used_pattern(s.substitute);
@@ -143,11 +116,14 @@ unsafe fn replacement(mut e: Entry, force: bool) {
         }
         let extra = e.extra;
         e.disarm();
-        sub_set_replacement(Replacement {
+        retired_sub_set_replacement(mem::transmute::<
+            Replacement,
+            crate::value::abi_types::Replacement,
+        >(Replacement {
             text,
             timestamp: e.timestamp,
             extra,
-        });
+        }));
         regtilde(text, i32::from(magic_isset()), false);
     }
 }
@@ -188,9 +164,9 @@ unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, forc
             return;
         };
         let layout = retired::restore();
-        let buf = reovim_shada_find_buffer(cache, m.filename);
+        let buf = reovim_shada_find_buffer(cache, CStr::from_ptr(m.filename.cast()));
         if !buf.is_null() {
-            free(m.filename);
+            xfree(m.filename.cast());
             m.filename = ptr::null_mut();
         }
         let m = *m;
@@ -308,7 +284,7 @@ unsafe fn buffers(mut e: Entry) {
                     false,
                 );
                 let offset = retired::snapshots().additional;
-                free(read::<Native>(buf, offset));
+                xfree(read::<Native>(buf, offset));
                 write(buf, offset, b.extra);
                 b.extra = ptr::null_mut();
             }
@@ -335,7 +311,8 @@ impl Restore {
             };
             let layout = retired::restore();
             let name = m_ref.filename;
-            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+            let name_cstr = CStr::from_ptr(name.cast());
+            let name_bytes = name_cstr.to_bytes();
             if self.get_old && self.names.insert(name_bytes.into()) {
                 let saved = if self.marks {
                     xstrdup(name)
@@ -348,7 +325,7 @@ impl Restore {
             if !self.marks {
                 return;
             }
-            let b = reovim_shada_find_buffer(&mut self.files, name);
+            let b = reovim_shada_find_buffer(&mut self.files, name_cstr);
             if b.is_null() {
                 return;
             }
@@ -391,8 +368,8 @@ impl Restore {
             }
         }
     }
-    unsafe fn consume(&mut self, mut e: Entry) {
-        // SAFETY: Main-thread dispatch of a parsed ShaDa `Entry`.
+    fn consume(&mut self, mut e: Entry) {
+        // SAFETY: Main-thread dispatch of a parsed ShaDa `Entry` from `reovim_shada_read_next_item`.
         unsafe {
             match &mut e.data {
                 EntryData::Empty => std::process::abort(),
@@ -417,11 +394,12 @@ impl Restore {
             }
         }
     }
-    unsafe fn finish(&mut self, history: bool) {
-        unsafe {
-            if history {
-                for (idx, h) in self.histories.iter_mut().enumerate() {
-                    reovim_shada_hms_insert_whole_neovim_history(h);
+    fn finish(&mut self, history: bool) {
+        if history {
+            for (idx, h) in self.histories.iter_mut().enumerate() {
+                reovim_shada_hms_insert_whole_neovim_history(h);
+                // SAFETY: Main-thread history table reset and repopulation from `Merger`.
+                unsafe {
                     clr_history(idx as i32);
                     let (mut at, mut count) = (ptr::null_mut(), ptr::null_mut());
                     let a = hist_get_array_raw(idx as u8, &raw mut at, &raw mut count)
@@ -429,25 +407,28 @@ impl Restore {
                     if !a.is_null() {
                         reovim_shada_hms_to_he_array(h, a, at, count);
                     }
-                    reovim_shada_hms_dealloc(h);
                 }
+                reovim_shada_hms_dealloc(h);
             }
-            if !self.changed.is_empty() {
-                walk_windows(|w| {
-                    let h = retired::restore();
+        }
+        if !self.changed.is_empty() {
+            walk_windows(|w| {
+                let h = retired::restore();
+                // SAFETY: `walk_windows` yields live `win_T*` pointers on the main thread.
+                unsafe {
                     let b = read::<Native>(w, h.win_buf);
                     if self.changed.contains(&(b as usize)) {
                         write(w, h.change_index, read::<i32>(b, h.change_count));
                     }
-                });
-            }
+                }
+            });
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
-    // SAFETY: Caller supplies a valid ShaDa reader `fp` on the main thread.
-    unsafe {
-        let h = retired::restore();
+pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
+    let h = retired::restore();
+    // SAFETY: Main-thread read of editor globals (`oldfiles`, `p_hi`, `curwin` arglist) and history init.
+    let (mut state, wanted, history) = unsafe {
         let mut state = Restore {
             files: HashMap::new(),
             changed: HashSet::new(),
@@ -496,14 +477,9 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
         if history {
             // Each merger borrows entries until all disk records have been read.
             init_history();
-            for (idx, h) in state.histories.iter_mut().enumerate() {
-                reovim_shada_hms_init(
-                    h,
-                    idx as u8,
-                    (*crate::startup::globals_retired::p_hi.get().cast::<i64>()) as usize,
-                    true,
-                    true,
-                );
+            let p_hi = (*crate::startup::globals_retired::p_hi.get().cast::<i64>()) as usize;
+            for (idx, merger) in state.histories.iter_mut().enumerate() {
+                reovim_shada_hms_init(merger, idx as u8, p_hi, true, true);
             }
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {
@@ -513,14 +489,15 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
                 state.oldfiles,
             );
         }
-        loop {
-            let mut e = Entry::empty();
-            match reovim_shada_read_next_item(fp, &mut e, wanted, 0) {
-                Status::Success => state.consume(e),
-                Status::Malformed => continue,
-                _ => break,
-            }
+        (state, wanted, history)
+    };
+    loop {
+        let mut e = Entry::empty();
+        match reovim_shada_read_next_item(fp, &mut e, wanted, 0) {
+            Status::Success => state.consume(e),
+            Status::Malformed => continue,
+            _ => break,
         }
-        state.finish(history);
     }
+    state.finish(history);
 }

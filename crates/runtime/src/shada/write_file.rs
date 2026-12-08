@@ -54,214 +54,188 @@ enum Error {
 }
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
-fn message(e: Error) -> *const c_char {
+fn message(e: Error) -> &'static CStr {
     retired::write_message(e as i32)
 }
-unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i32) -> bool {
-    unsafe {
-        if status != 0 {
-            semsg_fmt(
-                message(if status == 1 {
-                    Error::NotShada
-                } else {
-                    Error::Write
-                })
-                .cast(),
-                &[FormatArg::Str(temp), FormatArg::Str(file)],
-            );
-            return false;
-        }
-        let Some(info) = retired::file_info(file) else {
-            semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
-            return false;
+fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
+    if status != 0 {
+        let err = if status == 1 {
+            Error::NotShada
+        } else {
+            Error::Write
         };
-        #[cfg(unix)]
-        {
-            let uid = u64::from(getuid());
-            let gid = u64::from(getgid());
-            if !info.is_writable_by_unix(uid, gid) {
-                semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
-                return false;
-            }
-            if uid == 0 && (info.uid != 0 || info.gid != gid) {
-                let err = os_fchown((*writer).fd, info.uid as u32, info.gid as u32);
-                if err != 0 {
-                    semsg_fmt(
-                        message(Error::Chown).cast(),
-                        &[
-                            FormatArg::Str(temp),
-                            FormatArg::Str(UvError(err).message_ptr()),
-                        ],
-                    );
-                    return false;
-                }
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = writer;
-            if info.directory {
-                semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
-                return false;
-            }
-        }
-        if vim_rename(temp, file) == -1 {
-            semsg_fmt(
-                message(Error::Rename).cast(),
-                &[FormatArg::Str(temp), FormatArg::Str(file)],
-            );
+        report_semsg(message(err), &[MsgArg::Str(temp), MsgArg::Str(file)]);
+        return false;
+    }
+    let Some(info) = retired::file_info(file) else {
+        report_semsg(message(Error::NotWritable), &[MsgArg::Str(file)]);
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        // SAFETY: `getuid`/`getgid` are POSIX queries with no pointer preconditions.
+        let (uid, gid) = unsafe { (u64::from(getuid()), u64::from(getgid())) };
+        if !info.is_writable_by_unix(uid, gid) {
+            report_semsg(message(Error::NotWritable), &[MsgArg::Str(file)]);
             return false;
         }
-        os_remove(temp);
-        true
+        if uid == 0 && (info.uid != 0 || info.gid != gid) {
+            // SAFETY: `writer.fd` is an open file descriptor.
+            let err = unsafe { os_fchown(writer.fd, info.uid as u32, info.gid as u32) };
+            if err != 0 {
+                report_semsg(
+                    message(Error::Chown),
+                    &[MsgArg::Str(temp), MsgArg::Str(uv_err_cstr(err))],
+                );
+                return false;
+            }
+        }
     }
+    #[cfg(not(unix))]
+    {
+        let _ = writer;
+        if info.directory {
+            report_semsg(message(Error::NotWritable), &[MsgArg::Str(file)]);
+            return false;
+        }
+    }
+    // SAFETY: `temp` and `file` are valid NUL-terminated paths on the main thread.
+    let renamed = unsafe {
+        if vim_rename(temp.as_ptr().cast(), file.as_ptr().cast()) == -1 {
+            false
+        } else {
+            os_remove(temp.as_ptr().cast());
+            true
+        }
+    };
+    if !renamed {
+        report_semsg(
+            message(Error::Rename),
+            &[MsgArg::Str(temp), MsgArg::Str(file)],
+        );
+        return false;
+    }
+    true
 }
-unsafe fn create_direct(file: *mut u8) -> Option<ShadaFile> {
+fn create_direct(file: &mut OwnedCPath) -> Option<ShadaFile> {
     // SAFETY: `file` is a valid mutable NUL-terminated path buffer on the main thread.
-    unsafe {
-        let tail = path_tail_with_sep(file);
-        if tail != file {
+    let mkdir_err: Option<(OwnedCPath, i32)> = unsafe {
+        let file_ptr = file.as_mut_ptr();
+        let tail = path_tail_with_sep(file_ptr);
+        let mut out = None;
+        if tail != file_ptr {
             let saved = *tail;
             *tail = 0;
-            if !os_isdir(file) {
+            if !os_isdir(file_ptr) {
                 let mut failed = ptr::null_mut();
-                let err = os_mkdir_recurse(file, 0o700, &raw mut failed, ptr::null_mut());
+                let err = os_mkdir_recurse(file_ptr, 0o700, &raw mut failed, ptr::null_mut());
                 if err != 0 {
-                    semsg_fmt(
-                        message(Error::MakeDir).cast(),
-                        &[
-                            FormatArg::Str(failed.cast()),
-                            FormatArg::Str(UvError(err).message_ptr()),
-                        ],
-                    );
-                    xfree(failed.cast());
-                    *tail = saved;
-                    return None;
+                    out = OwnedCPath::new(failed.cast()).map(|p| (p, err));
                 }
             }
             *tail = saved;
         }
-        match ShadaFile::open(file, 2 | 32, 0o600) {
-            Ok(fp) => Some(fp),
+        out
+    };
+    if let Some((failed, err)) = mkdir_err {
+        report_semsg(
+            message(Error::MakeDir),
+            &[MsgArg::Str(failed.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+        );
+        return None;
+    }
+    match ShadaFile::open(file.as_cstr(), 2 | 32, 0o600) {
+        Ok(fp) => Some(fp),
+        Err(err) => {
+            report_semsg(
+                message(Error::Open),
+                &[MsgArg::Str(file.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+            );
+            None
+        }
+    }
+}
+fn create_temp(temp: &mut OwnedCPath, file: &CStr) -> Option<ShadaFile> {
+    // SAFETY: `file` is a valid NUL-terminated path buffer.
+    let mode = unsafe { os_getperm(file.as_ptr().cast()) };
+    let mode = if mode < 0 {
+        0o600
+    } else {
+        (mode & 0o777) | 0o600
+    };
+    let len = temp.as_cstr().count_bytes();
+    debug_assert!(len > 0);
+    loop {
+        match ShadaFile::open(temp.as_cstr(), 16 | 8, mode) {
+            Ok(fp) => return Some(fp),
             Err(err) => {
-                semsg_fmt(
-                    message(Error::Open).cast(),
-                    &[
-                        FormatArg::Str(file),
-                        FormatArg::Str(UvError(err).message_ptr()),
-                    ],
-                );
-                None
-            }
-        }
-    }
-}
-unsafe fn create_temp(temp: *mut u8, file: *const u8) -> Option<ShadaFile> {
-    // SAFETY: `temp` and `file` are valid NUL-terminated path buffers; `temp` ends with `.tmp.a`.
-    unsafe {
-        let mode = os_getperm(file);
-        let mode = if mode < 0 {
-            0o600
-        } else {
-            (mode & 0o777) | 0o600
-        };
-        let suffix = temp.add(CStr::from_ptr(temp.cast()).count_bytes() - 1);
-        loop {
-            match ShadaFile::open(temp, 16 | 8, mode) {
-                Ok(fp) => return Some(fp),
-                Err(err) => {
-                    if err != retired::UV_EEXIST && err != retired::UV_ELOOP {
-                        semsg_fmt(
-                            message(Error::TempOpen).cast(),
-                            &[
-                                FormatArg::Str(temp),
-                                FormatArg::Str(UvError(err).message_ptr()),
-                            ],
-                        );
-                        return None;
-                    }
-                    if *suffix == b'z' {
-                        semsg_fmt(message(Error::Exhausted).cast(), &[FormatArg::Str(file)]);
-                        return None;
-                    }
-                    *suffix += 1;
-                }
-            }
-        }
-    }
-}
-pub(super) unsafe extern "C" fn reovim_shada_write_file(
-    name: *const u8,
-    force: bool,
-    part: *mut u8,
-) -> i32 {
-    // SAFETY: `name` is null or a NUL-terminated path and `part` is a scratch buffer on the main thread.
-    unsafe {
-        let Some(mut file) = OwnedCPath::new(reovim_shada_filename(name)) else {
-            return 0;
-        };
-        let mut reader: Option<ShadaFile> = None;
-        let mut temp: Option<OwnedCPath> = None;
-        if !force {
-            match ShadaFile::open(file.as_ptr(), 1, 0) {
-                Ok(fp) => {
-                    reader = Some(fp);
-                    temp =
-                        OwnedCPath::new(modname(file.as_ptr(), c".tmp.a".as_ptr().cast(), false));
-                }
-                Err(err) if err != retired::io().missing => {
-                    semsg_fmt(
-                        message(Error::Read).cast(),
-                        &[
-                            FormatArg::Str(file.as_ptr()),
-                            FormatArg::Str(UvError(err).message_ptr()),
-                        ],
+                if err != retired::UV_EEXIST && err != retired::UV_ELOOP {
+                    report_semsg(
+                        message(Error::TempOpen),
+                        &[MsgArg::Str(temp.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
                     );
+                    return None;
                 }
-                Err(_) => {}
+                // SAFETY: `len > 0`, so `len - 1` is the final non-NUL suffix byte (`.tmp.a`..`.tmp.z`).
+                let suffix = unsafe { &mut *temp.as_mut_ptr().add(len - 1) };
+                if *suffix == b'z' {
+                    report_semsg(message(Error::Exhausted), &[MsgArg::Str(file)]);
+                    return None;
+                }
+                *suffix += 1;
             }
         }
-        let writer = match temp.as_mut() {
-            Some(temp_path) => create_temp(temp_path.as_mut_ptr(), file.as_ptr()),
-            None => create_direct(file.as_mut_ptr()),
-        };
-        let Some(mut writer) = writer else {
-            return 0;
-        };
-        if *P_VERBOSE > 1 {
-            verbose_enter();
-            smsg_fmt(
-                0,
-                message(Error::Writing).cast(),
-                &[FormatArg::Str(file.as_ptr())],
-            );
-            verbose_leave();
-        }
-        let reader_ptr = if temp.is_some() {
-            reader
-                .as_mut()
-                .map_or(ptr::null_mut(), ShadaFile::as_mut_ptr)
-        } else {
-            ptr::null_mut()
-        };
-        let status = super::emit::reovim_shada_write(writer.as_mut_ptr(), reader_ptr, part);
-        drop(reader);
-        if let Some(ref temp_path) = temp
-            && !publish(
-                writer.as_mut_ptr(),
-                temp_path.as_ptr(),
-                file.as_ptr(),
-                status,
-            )
-        {
-            semsg_fmt(
-                message(Error::Retained).cast(),
-                &[
-                    FormatArg::Str(temp_path.as_ptr()),
-                    FormatArg::Str(file.as_ptr()),
-                ],
-            );
-        }
-        1
     }
+}
+pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &mut [u8]) -> i32 {
+    let Some(mut file) = reovim_shada_filename(name) else {
+        return 0;
+    };
+    let mut reader: Option<ShadaFile> = None;
+    let mut temp: Option<OwnedCPath> = None;
+    if !force {
+        match ShadaFile::open(file.as_cstr(), 1, 0) {
+            Ok(fp) => {
+                reader = Some(fp);
+                // SAFETY: `file` is a valid NUL-terminated path on the main thread.
+                temp = OwnedCPath::new(unsafe {
+                    modname(file.as_ptr(), c".tmp.a".as_ptr().cast(), false)
+                });
+            }
+            Err(err) if err != retired::io().missing => {
+                report_semsg(
+                    message(Error::Read),
+                    &[MsgArg::Str(file.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+                );
+            }
+            Err(_) => {}
+        }
+    }
+    let writer = match temp.as_mut() {
+        Some(temp_path) => create_temp(temp_path, file.as_cstr()),
+        None => create_direct(&mut file),
+    };
+    let Some(mut writer) = writer else {
+        return 0;
+    };
+    report_verbose(message(Error::Writing), &[MsgArg::Str(file.as_cstr())]);
+    let reader_ref = if temp.is_some() {
+        reader.as_mut().map(ShadaFile::as_mut)
+    } else {
+        None
+    };
+    let status = super::emit::reovim_shada_write(writer.as_mut(), reader_ref, part);
+    drop(reader);
+    if let Some(ref temp_path) = temp
+        && !publish(writer.as_ref(), temp_path.as_cstr(), file.as_cstr(), status)
+    {
+        report_semsg(
+            message(Error::Retained),
+            &[
+                MsgArg::Str(temp_path.as_cstr()),
+                MsgArg::Str(file.as_cstr()),
+            ],
+        );
+    }
+    1
 }
