@@ -83,7 +83,7 @@ static command_frame_height: SyncCell<bool> = SyncCell::new(true);
 static last_win_id: SyncCell<i32> = SyncCell::new(LOWEST_WIN_ID - 1);
 static did_initial_scroll_size_snapshot: SyncCell<bool> = SyncCell::new(false);
 
-pub(super) unsafe extern "C" fn reovim_window_frame_trace(
+pub(super) fn reovim_window_frame_trace(
     phase: i32,
     layout: i32,
     width: i32,

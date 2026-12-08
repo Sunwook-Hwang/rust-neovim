@@ -43,28 +43,29 @@ pub fn last_window(window: *mut c_void) -> bool {
         .is_none()
 }
 control!(reovim_min_rows,(tab:*mut c_void)->i32,{min_rows(tab)});
-pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
-    unsafe {
-        if (*super::host::first_win()).is_null() {
-            return 2;
-        }
-        let mut total = reovim_base::typed_refs::LiveFrame::from_raw(load(
-            tab,
-            crate::value::window::TAB_FRAME,
-        ))
-        .map_or(0, |f| frame_minimum_live::<true>(f, None))
-            + tabline_height()
-            + global_stl_height();
-        if (if tab == *super::host::current_tab() {
-            *super::host::command_height()
-        } else {
-            load::<i64>(tab, super::TAB_CH_USED)
-        }) > 0
-        {
-            total += 1;
-        }
-        total
+/// Pure Safe Rust minimum row count required to display `tab`.
+pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
+    if super::host::firstwin_live().is_none() {
+        return 2;
     }
+    let mut total = tab
+        .frame()
+        .map_or(0, |f| frame_minimum_live::<true>(f, None))
+        + tabline_height()
+        + global_stl_height();
+    let ch = if super::host::curtab_live().is_some_and(|cur| cur.raw() == tab.raw()) {
+        super::host::command_height_val()
+    } else {
+        tab.read(reovim_base::typed_refs::tab::CH_USED)
+    };
+    if ch > 0 {
+        total += 1;
+    }
+    total
+}
+pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
+    // SAFETY: Caller guarantees `tab` is a live `tabpage_T*` for the duration of this call.
+    unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }.map_or(2, min_rows_live)
 }
 control!(reovim_only_one_window,()->bool,{
  if super::host::firsttab_live().and_then(|t| t.next()).is_some() { return false; }
@@ -106,7 +107,7 @@ pub fn curwin_default_scroll() -> i64 {
     super::host::curwin_live().map_or(1, default_scroll_live)
 }
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16)});
-control!(reovim_win_locked,(window:*mut c_void)->i32,{i32::from(load::<bool>(window,crate::value::window::WIN_LOCKED))});
+control!(reovim_win_locked,(window:*mut c_void)->i32,{reovim_base::typed_refs::LiveWindow::from_raw(window).map_or(0, |w| i32::from(w.read(reovim_base::typed_refs::win::LOCKED)))});
 control!(reovim_win_setheight,(height:i32)->(),{super::frame::reovim_win_setheight_win(height,*super::host::current_win())});
 control!(reovim_win_setwidth,(width:i32)->(),{super::frame::reovim_win_setwidth_win(width,*super::host::current_win())});
 pub fn reovim_win_valid(window: *mut c_void) -> bool {
@@ -126,47 +127,42 @@ pub fn reovim_window_layout_unlock() {
     super::host::split_lock_inc(-1);
     super::host::close_lock_inc(-1);
 }
+fn log_frame_live(frame: reovim_base::typed_refs::LiveFrame<'_>) {
+    let (win_w, win_h, win_id) = frame
+        .win()
+        .map_or((-1, -1, -1), |w| (w.width(), w.height(), w.handle()));
+    retired::reovim_window_frame_trace(
+        0,
+        i32::from(frame.layout_raw()),
+        frame.width(),
+        frame.height(),
+        win_w,
+        win_h,
+        win_id,
+    );
+    let child = frame.child();
+    let next = frame.next();
+    if let Some(child_frame) = child {
+        retired::reovim_window_frame_trace(1, 0, 0, 0, 0, 0, 0);
+        log_frame_live(child_frame);
+        if next.is_some() {
+            retired::reovim_window_frame_trace(2, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    if let Some(next_frame) = next {
+        log_frame_live(next_frame);
+    }
+}
+
 pub unsafe extern "C" fn log_frame(frame: *mut c_void) {
-    unsafe {
-        // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
-        // field was NULL otherwise).
-        if !cfg!(debug_assertions) {
-            return;
-        }
-        let w = load::<*mut c_void>(frame, crate::value::window::FRAME_WIN);
-        retired::reovim_window_frame_trace(
-            0,
-            i32::from(load::<u8>(frame, crate::value::window::FRAME_LAYOUT)),
-            load(frame, crate::value::window::FRAME_WIDTH),
-            load(frame, crate::value::window::FRAME_HEIGHT),
-            if w.is_null() {
-                -1
-            } else {
-                load(w, crate::value::window::WIN_WIDTH)
-            },
-            if w.is_null() {
-                -1
-            } else {
-                load(w, crate::value::window::WIN_HEIGHT)
-            },
-            if w.is_null() {
-                -1
-            } else {
-                load(w, crate::value::window::WIN_HANDLE)
-            },
-        );
-        let child = load::<*mut c_void>(frame, crate::value::window::FRAME_CHILD);
-        let next = load::<*mut c_void>(frame, crate::value::window::FRAME_NEXT);
-        if !child.is_null() {
-            retired::reovim_window_frame_trace(1, 0, 0, 0, 0, 0, 0);
-            log_frame(child);
-            if !next.is_null() {
-                retired::reovim_window_frame_trace(2, 0, 0, 0, 0, 0, 0);
-            }
-        }
-        if !next.is_null() {
-            log_frame(next);
-        }
+    // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
+    // field was NULL otherwise).
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    // SAFETY: Caller guarantees `frame` is a live `frame_T*` for the duration of this call.
+    if let Some(live_frame) = unsafe { reovim_base::typed_refs::LiveFrame::from_raw(frame) } {
+        log_frame_live(live_frame);
     }
 }
 /// # Safety
