@@ -247,7 +247,7 @@ fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions,
             match key {
                 b"result_type" => {
                     if lua.type_at(-1) != STRING {
-                        return Err("Expected Lua string".to_owned());
+                        return Err("not a valid result_type".to_owned());
                     }
                     match DiffResultType::parse(lua.bytes_at(-1)) {
                         Some(DiffResultType::Unified) => {}
