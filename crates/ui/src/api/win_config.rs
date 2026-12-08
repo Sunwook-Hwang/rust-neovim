@@ -504,8 +504,7 @@ struct WindowBlockGuard {
 impl Drop for WindowBlockGuard {
     fn drop(&mut self) {
         if self.active {
-            // SAFETY: Paired with `reovim_window_block(true)` when this guard was constructed.
-            unsafe { crate::value::window::eval_retired::reovim_window_block(false) };
+            crate::value::window::eval_retired::reovim_window_block(false);
         }
     }
 }
@@ -1457,8 +1456,7 @@ fn open_window(bid: i32, enter: bool, o: &Options, e: &mut Error) -> i32 {
         return 0;
     }
     if c.noautocmd {
-        // SAFETY: Main-thread window block toggle paired with `WindowBlockGuard`.
-        unsafe { crate::value::window::eval_retired::reovim_window_block(true) }
+        crate::value::window::eval_retired::reovim_window_block(true);
     }
     let _block_guard = WindowBlockGuard {
         active: c.noautocmd,
