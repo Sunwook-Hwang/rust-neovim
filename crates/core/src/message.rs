@@ -299,6 +299,13 @@ struct ScrollChunk {
     text: Vec<u8>,
 }
 
+impl ScrollChunk {
+    #[inline]
+    fn bytes(&self) -> &[u8] {
+        &self.text[..self.text.len().saturating_sub(1)]
+    }
+}
+
 /// Safe Rust scrollback buffer replacing the C-ported intrusive doubly-linked
 /// `msgchunk_T` list and flexible-array manual `malloc`/`free` management.
 #[derive(Debug, Default)]
@@ -519,17 +526,16 @@ fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
     {
         return;
     }
-    // SAFETY: Main-thread message globals hold a null or valid NUL-terminated `kind` pointer and `append`/`history_added` flags.
-    unsafe {
-        let kind_ptr = host::kind()
-            .load(core::sync::atomic::Ordering::Relaxed)
-            .cast_const();
-        let kind =
-            (!kind_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(kind_ptr.cast()).to_bytes());
-        let append = host::append().load(core::sync::atomic::Ordering::Relaxed);
-        HISTORY.with(|h| h.borrow_mut().push(chunks, kind, append, temporary));
-        host::history_added().store(true, core::sync::atomic::Ordering::Relaxed);
-    }
+    let kind_ptr = host::kind()
+        .load(core::sync::atomic::Ordering::Relaxed)
+        .cast_const();
+    // SAFETY: Main-thread message globals hold a null or valid NUL-terminated `kind` pointer.
+    let kind = unsafe {
+        (!kind_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(kind_ptr.cast()).to_bytes())
+    };
+    let append = host::append().load(core::sync::atomic::Ordering::Relaxed);
+    HISTORY.with(|h| h.borrow_mut().push(chunks, kind, append, temporary));
+    host::history_added().store(true, core::sync::atomic::Ordering::Relaxed);
 }
 unsafe fn copy_highlighted_chunks(message: Highlighted) -> Vec<HistoryChunk> {
     let mut chunks = Vec::with_capacity(message.size);
@@ -563,20 +569,49 @@ fn scroll_advance_leading_newline(scroll_clear: i32, bytes: &[u8]) -> usize {
     usize::from(scroll_clear == 3 && bytes.first() == Some(&b'\n'))
 }
 
+fn add_history_bytes(bytes: &[u8], highlight: i32) {
+    let trimmed = trim_history_newlines(bytes);
+    if trimmed.is_empty() {
+        return;
+    }
+    push_history_chunks(vec![HistoryChunk::from_bytes(trimmed, highlight)], false);
+}
+
 unsafe fn add_history(text: *const u8, len: i32, highlight: i32) {
     // SAFETY: Caller passes a valid byte buffer of length `len` (or NUL-terminated when `len < 0`).
-    let trimmed = unsafe {
+    let bytes = unsafe {
         let size = if len < 0 {
             crate::garray::string_len(text)
         } else {
             len as usize
         };
-        trim_history_newlines(core::slice::from_raw_parts(text, size))
+        core::slice::from_raw_parts(text, size)
     };
-    if trimmed.is_empty() {
-        return;
+    add_history_bytes(bytes, highlight);
+}
+
+/// Views a C string pointer with an optional byte limit (`< 0` = NUL-terminated) as a byte slice.
+///
+/// # Safety
+/// If `maximum < 0`, `text` must point to a valid NUL-terminated C string.
+/// If `maximum >= 0`, `text` must be readable for `maximum` bytes or up to an earlier NUL.
+unsafe fn cstr_bounded_bytes<'a>(text: *const u8, maximum: isize) -> &'a [u8] {
+    if text.is_null() {
+        return &[];
     }
-    push_history_chunks(vec![HistoryChunk::from_bytes(trimmed, highlight)], false);
+    // SAFETY: Caller guarantees `text` is NUL-terminated or readable through `maximum` bytes.
+    unsafe {
+        if maximum < 0 {
+            core::ffi::CStr::from_ptr(text.cast()).to_bytes()
+        } else {
+            let max = maximum as usize;
+            let mut len = 0usize;
+            while len < max && *text.add(len) != 0 {
+                len += 1;
+            }
+            core::slice::from_raw_parts(text, len)
+        }
+    }
 }
 fn end_line() {
     SCROLLBACK.with(|sb| sb.borrow_mut().end_line());
@@ -621,8 +656,10 @@ macro_rules! export {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
         /// # Safety
         /// Native message storage and allocator lifetimes obey the original message contract.
-        // SAFETY: Caller upholds the C-unwind ABI and message subsystem invariants.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret { unsafe { $body } }
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller upholds the C-unwind ABI and message subsystem invariants.
+            unsafe { $body }
+        }
     };
 }
 export!(reovim_hl_msg_free,(message:Highlighted)->(), {free_highlighted(message)});
@@ -964,31 +1001,32 @@ export!(safe reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external
 export!(safe reovim_verbose_enter,()->(), {verbose_enter()});
 export!(safe reovim_verbose_leave,()->(), {verbose_leave()});
 export!(safe reovim_verbose_enter_scroll,()->(), {verbose_enter();if !has_verbose_file() {reovim_base::editor_globals::set_msg_scroll(1);}});
-export!(reovim_verbose_leave_scroll,()->(), {verbose_leave();if **host::verbose_file()==0 {*host::command_row()= *host::message_row();}});
+export!(safe reovim_verbose_leave_scroll,()->(), {verbose_leave();if !host::has_verbose_file() {host::set_command_row(host::message_row_val());}});
 
-unsafe fn puts(text: *const u8, highlight: i32, history: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        deliver(text, -1, highlight, history);
-    }
+fn puts_bytes(bytes: &[u8], highlight: i32, history: bool) {
+    deliver_bytes(bytes, highlight, history, bytes.is_empty());
 }
-unsafe fn cluster(text: *const u8, size: i32, bounded: bool) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        crate::grapheme::reovim_cluster_len(
-            text,
-            size,
-            bounded,
-            host::breaks(),
-            *host::arabic() != 0 && *host::bidi() == 0,
-        )
-    }
+
+fn cluster_slice(bytes: &[u8], bounded: bool) -> i32 {
+    let breaks = host::breaks();
+    let arabic = host::arabic_bidi_active();
+    let mut cb = |a: i32, b: i32, state: &mut i32| -> bool {
+        // SAFETY: `breaks` is the valid host grapheme-break callback with exclusive `state`.
+        unsafe { breaks(a, b, state) }
+    };
+    let len = if bounded {
+        crate::grapheme::cluster_len_slice::<true>(bytes, arabic, &mut cb)
+    } else {
+        crate::grapheme::cluster_len_slice::<false>(bytes, arabic, &mut cb)
+    };
+    len as i32
 }
+
 pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
+    let uhex = host::display_uhex();
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
-        let uhex = *host::display_flags() & host::uhex_mask() != 0;
         if byte && code >= 128 {
             crate::text::reovim_text_nonprint(buf, code, false, uhex);
             buf
@@ -1004,18 +1042,40 @@ pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
         }
     }
 }
-unsafe fn unicode_cells(text: *const u8) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+
+fn translated_copy(code: i32, byte: bool, out: &mut [u8; 16]) -> usize {
+    // SAFETY: `translated` returns a NUL-terminated buffer of at most 11 bytes on the main thread.
+    let len = unsafe {
+        let ptr = translated(code, byte);
+        let bytes = core::ffi::CStr::from_ptr(ptr.cast()).to_bytes();
+        let len = bytes.len().min(out.len() - 1);
+        out[..len].copy_from_slice(&bytes[..len]);
+        len
+    };
+    out[len] = 0;
+    len
+}
+
+fn unicode_cells_slice(bytes: &[u8]) -> i32 {
+    if bytes.first().copied().unwrap_or(0) < 128 {
+        return 1;
+    }
+    let mut tmp = [0u8; 16];
+    let n = bytes.len().min(tmp.len() - 1);
+    tmp[..n].copy_from_slice(&bytes[..n]);
+    // SAFETY: `tmp` is stack-allocated and NUL-terminated at `tmp[n]`; width tables are main-thread static.
     unsafe {
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_unicode_ptr2cells(
-            text,
+            tmp.as_ptr(),
             &widths,
             crate::options::host::unicode_property(),
         )
     }
 }
+
 unsafe fn string_cells(text: *const u8) -> i32 {
+    let arabic = host::arabic_bidi_active();
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let widths = crate::value::mbyte::retired::reovim_width_options();
@@ -1026,110 +1086,87 @@ unsafe fn string_cells(text: *const u8) -> i32 {
             &widths,
             crate::options::host::unicode_property(),
             host::breaks(),
-            *host::arabic() != 0 && *host::bidi() == 0,
+            arabic,
         ) as i32
     }
 }
-unsafe fn outtrans_len(text: *const u8, mut length: i32, highlight: i32, history: bool) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let mut result = 0;
-        let mut cursor = text;
-        let mut plain = text;
-        let saved = *host::interrupt();
-        *host::interrupt() = false;
-        if history {
-            add_history(cursor, length, highlight);
-        }
-        if reovim_base::editor_globals::msg_silent() == 0
-            && length > 0
-            && *host::message_row() >= *host::command_row()
-            && reovim_base::editor_globals::msg_col() == 0
-        {
-            reovim_base::editor_globals::set_clear_cmdline(false);
-            reovim_base::editor_globals::set_mode_displayed(false);
-        }
-        loop {
-            length -= 1;
-            if length < 0 || *host::interrupt() {
-                break;
-            }
-            let size = cluster(cursor, length + 1, true);
-            if size > 1 {
-                let code = crate::utf8::reovim_utf_ptr2char(cursor);
-                if crate::unicode::reovim_isprint(
-                    code,
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-                ) {
-                    result += unicode_cells(cursor);
-                } else {
-                    if cursor > plain {
-                        deliver(plain, cursor.offset_from(plain), highlight, history);
-                    }
-                    plain = cursor.add(size as usize);
-                    puts(
-                        translated(code, false),
-                        if highlight == 0 {
-                            host::highlights()[0]
-                        } else {
-                            highlight
-                        },
-                        false,
-                    );
-                    let widths = crate::value::mbyte::retired::reovim_width_options();
-                    result += crate::unicode::reovim_utf_char2cells(
-                        code,
-                        &widths,
-                        crate::options::host::unicode_property(),
-                    );
-                }
-                length -= size - 1;
-                cursor = cursor.add(size as usize);
+
+fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
+    let mut result = 0;
+    let mut pos = 0usize;
+    let mut plain = 0usize;
+    let saved = host::interrupt_val();
+    host::set_interrupt(false);
+    if history {
+        add_history_bytes(bytes, highlight);
+    }
+    if reovim_base::editor_globals::msg_silent() == 0
+        && !bytes.is_empty()
+        && host::message_row_val() >= host::command_row_val()
+        && reovim_base::editor_globals::msg_col() == 0
+    {
+        reovim_base::editor_globals::set_clear_cmdline(false);
+        reovim_base::editor_globals::set_mode_displayed(false);
+    }
+    let hl_or_special = if highlight == 0 {
+        host::highlights()[0]
+    } else {
+        highlight
+    };
+    while pos < bytes.len() && !host::interrupt_val() {
+        let rest = &bytes[pos..];
+        let size = cluster_slice(rest, true);
+        if size > 1 {
+            let (_, code) = crate::utf8::decode_with_length_slice(rest);
+            if host::isprint(code) {
+                result += unicode_cells_slice(rest);
             } else {
-                let part = translated(i32::from(*cursor), true);
-                if *part.add(1) != 0 {
-                    if cursor > plain {
-                        deliver(plain, cursor.offset_from(plain), highlight, history);
-                    }
-                    plain = cursor.add(1);
-                    puts(
-                        part,
-                        if highlight == 0 {
-                            host::highlights()[0]
-                        } else {
-                            highlight
-                        },
-                        false,
-                    );
-                    result += crate::garray::string_len(part) as i32;
-                } else {
-                    result += 1;
+                if pos > plain {
+                    deliver_bytes(&bytes[plain..pos], highlight, history, false);
                 }
-                cursor = cursor.add(1);
+                plain = pos + size as usize;
+                let mut trans = [0u8; 16];
+                let tlen = translated_copy(code, false, &mut trans);
+                puts_bytes(&trans[..tlen], hl_or_special, false);
+                result += host::char2cells(code);
             }
-        }
-        if (cursor > plain || plain == text) && !*host::interrupt() {
-            deliver(plain, cursor.offset_from(plain), highlight, history);
-        }
-        *host::interrupt() |= saved;
-        result
-    }
-}
-fn put_character(code: i32, highlight: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let mut buffer = [0u8; 7];
-        if code < 0 {
-            let key = code.wrapping_neg();
-            buffer[0] = 128;
-            buffer[1] = key as u8;
-            buffer[2] = (key >> 8) as u8;
+            pos += size as usize;
         } else {
-            let n = crate::unicode::reovim_utf_char2bytes(code, buffer.as_mut_ptr());
-            buffer[n as usize] = 0;
+            let mut trans = [0u8; 16];
+            let tlen = translated_copy(i32::from(bytes[pos]), true, &mut trans);
+            if tlen > 1 {
+                if pos > plain {
+                    deliver_bytes(&bytes[plain..pos], highlight, history, false);
+                }
+                plain = pos + 1;
+                puts_bytes(&trans[..tlen], hl_or_special, false);
+                result += tlen as i32;
+            } else {
+                result += 1;
+            }
+            pos += 1;
         }
-        puts(buffer.as_ptr(), highlight, false);
     }
+    if (pos > plain || plain == 0) && !host::interrupt_val() {
+        deliver_bytes(&bytes[plain..pos], highlight, history, bytes.is_empty());
+    }
+    host::set_interrupt(host::interrupt_val() | saved);
+    result
+}
+
+fn put_character(code: i32, highlight: i32) {
+    let mut buffer = [0u8; 7];
+    let n = if code < 0 {
+        let key = code.wrapping_neg();
+        buffer[0] = 128;
+        buffer[1] = key as u8;
+        buffer[2] = (key >> 8) as u8;
+        3
+    } else {
+        crate::unicode::char2bytes_slice(code, &mut buffer)
+    };
+    let len = buffer[..n].iter().position(|&b| b == 0).unwrap_or(n);
+    deliver_bytes(&buffer[..len], highlight, false, len == 0);
 }
 /// Pure Safe Rust decimal `i32` formatter into a 20-byte NUL-terminated buffer.
 /// Returns the starting index of the formatted string within `buffer`.
@@ -1152,20 +1189,11 @@ fn format_i32_cstr(number: i32, buffer: &mut [u8; 20]) -> usize {
     index
 }
 
-/// Safe internal helper to deliver a borrowed byte slice to the message output pipeline.
-#[inline]
-fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool) {
-    // SAFETY: `bytes` is a valid readable slice of `bytes.len()` bytes on the editor main thread.
-    unsafe {
-        deliver(bytes.as_ptr(), bytes.len() as isize, highlight, history);
-    }
-}
-
 fn out_number(number: i32) {
     let mut buffer = [0u8; 20];
     let index = format_i32_cstr(number, &mut buffer);
     let end = buffer.len() - 1;
-    deliver_bytes(&buffer[index..end], 0, false);
+    deliver_bytes(&buffer[index..end], 0, false, false);
 }
 #[inline]
 fn should_use_space_label(at_start: bool, cur: u8, next: u8) -> bool {
@@ -1199,15 +1227,16 @@ unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
             if *part != 0 && *part.add(1) == 0 {
                 part = translated(i32::from(*part), true);
             }
+            let part_bytes = core::ffi::CStr::from_ptr(part.cast()).to_bytes();
             let cells = string_cells(part);
             if maximum > 0 && result + cells >= maximum {
                 break;
             }
-            puts(
-                part,
+            puts_bytes(
+                part_bytes,
                 special_part_highlight(
                     cells,
-                    cluster(part, i32::MAX, false),
+                    cluster_slice(part_bytes, false),
                     host::highlights()[0],
                 ),
                 false,
@@ -1228,32 +1257,69 @@ fn plan_out_long_split(length: i32, room: i32, ext_messages: bool) -> Option<i32
     }
 }
 
-unsafe fn out_long(text: *const u8, highlight: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let length = crate::garray::string_len(text) as i32;
-        let room = host::columns_val() - reovim_base::editor_globals::msg_col();
-        let shown = if let Some(half) = plan_out_long_split(length, room, host::ui_ext_messages()) {
-            outtrans_len(text, half, highlight, false);
-            puts(c"...".as_ptr().cast(), host::highlights()[0], false);
-            half
-        } else {
-            length
-        };
-        outtrans_len(text.add((length - shown) as usize), shown, highlight, false);
-    }
+fn out_long_bytes(bytes: &[u8], highlight: i32) {
+    let length = bytes.len() as i32;
+    let room = host::columns_val() - reovim_base::editor_globals::msg_col();
+    let shown = if let Some(half) = plan_out_long_split(length, room, host::ui_ext_messages()) {
+        outtrans_bytes(&bytes[..half as usize], highlight, false);
+        puts_bytes(b"...", host::highlights()[0], false);
+        half
+    } else {
+        length
+    };
+    outtrans_bytes(&bytes[(length - shown) as usize..], highlight, false);
 }
-export!(reovim_msg_puts,(text:*const u8)->(), {puts(text,0,false)});
-export!(reovim_msg_puts_hl,(text:*const u8,highlight:i32,history:bool)->(), {puts(text,highlight,history)});
-export!(reovim_msg_puts_title,(text:*const u8)->(), {puts(text.add(usize::from(*host::ui_ext().add(4) && *text==b'\n')),host::highlights()[1],false)});
+export!(reovim_msg_puts,(text:*const u8)->(), {
+    puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), 0, false);
+});
+export!(reovim_msg_puts_hl,(text:*const u8,highlight:i32,history:bool)->(), {
+    puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight, history);
+});
+export!(reovim_msg_puts_title,(text:*const u8)->(), {
+    let offset = usize::from(host::ui_ext_messages() && *text == b'\n');
+    let bytes = core::ffi::CStr::from_ptr(text.add(offset).cast()).to_bytes();
+    puts_bytes(bytes, host::highlights()[1], false);
+});
 export!(safe reovim_msg_putchar,(code:i32)->(), {put_character(code,0)});
 export!(safe reovim_msg_putchar_hl,(code:i32,highlight:i32)->(), {put_character(code,highlight)});
 export!(safe reovim_msg_outnum,(number:i32)->(), {out_number(number)});
-export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32, {outtrans_len(text,crate::garray::string_len(text) as i32,highlight,history)});
-export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history:bool)->i32, {outtrans_len(text,length,highlight,history)});
-export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*const u8, {let n=cluster(text,i32::MAX,false);if n>1 {outtrans_len(text,n,highlight,history);text.add(n as usize)}else {puts(translated(i32::from(*text),true),highlight,history);text.add(1)}});
+export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32, {
+    outtrans_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight, history)
+});
+export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history:bool)->i32, {
+    if length < 0 {
+        let saved = host::interrupt_val();
+        host::set_interrupt(false);
+        if history {
+            add_history(text, -1, highlight);
+        }
+        if !host::interrupt_val() {
+            deliver_bytes(&[], highlight, history, *text == 0);
+        }
+        host::set_interrupt(host::interrupt_val() | saved);
+        0
+    } else {
+        let slice = core::slice::from_raw_parts(text, length as usize);
+        outtrans_bytes(slice, highlight, history)
+    }
+});
+export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*const u8, {
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    let n = cluster_slice(bytes, false);
+    if n > 1 {
+        outtrans_bytes(&bytes[..n as usize], highlight, history);
+        text.add(n as usize)
+    } else {
+        let mut trans = [0u8; 16];
+        let tlen = translated_copy(i32::from(*text), true, &mut trans);
+        puts_bytes(&trans[..tlen], highlight, history);
+        text.add(1)
+    }
+});
 export!(reovim_msg_outtrans_special,(text:*const u8,spaces:bool,maximum:i32)->i32, {out_special(text,spaces,maximum)});
-export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(), {out_long(text,highlight)});
+export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(), {
+    out_long_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight);
+});
 
 fn empty_array() -> crate::script::api_object::ApiArray {
     crate::script::api_object::ApiArray {
@@ -1398,7 +1464,7 @@ fn emit_chunk() {
 fn flush_external() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if !*host::ui_ext().add(4) {
+        if !host::ui_ext_messages() {
             host::kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
             return;
         }
@@ -1453,7 +1519,7 @@ fn flush_showmode() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let has_pending = EXT_CHUNKS.with(|cell| cell.borrow().has_pending());
-        if *host::ui_ext().add(4)
+        if host::ui_ext_messages()
             && (has_pending || host::showmode_clear().load(core::sync::atomic::Ordering::Relaxed))
         {
             host::showmode_clear().store(has_pending, core::sync::atomic::Ordering::Relaxed);
@@ -1471,15 +1537,18 @@ fn use_printf() -> bool {
         && host::ui_count_val() == 0
         && !host::ui_ext_messages()
 }
-unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool) {
-    unsafe {
-        debug_assert!(length < 0 || !(0..length as usize).any(|i| *text.add(i) == 0));
-        redirect(text, length);
-        if reovim_base::editor_globals::msg_silent() != 0 || *text == 0 {
-            if *text == 0 && *host::ui_ext().add(4) {
-                flush_external();
+fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool, empty_cstr: bool) {
+    debug_assert!(!bytes.contains(&0));
+    if !bytes.is_empty() || empty_cstr {
+        redirect_bytes(bytes);
+    }
+    if reovim_base::editor_globals::msg_silent() != 0 || (bytes.is_empty() && empty_cstr) {
+        if bytes.is_empty() && empty_cstr && host::ui_ext_messages() {
+            flush_external();
+            // SAFETY: Main-thread UI callback with static `"empty"` kind and empty payload.
+            unsafe {
                 retired::ui_call_msg_show(
-                    api_string(c"empty".as_ptr().cast()),
+                    api_string_cstr(c"empty"),
                     empty_array(),
                     false,
                     false,
@@ -1490,45 +1559,45 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool)
                         size: 0,
                     },
                 );
-                reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
             }
-            return;
+            reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
         }
-        if history {
-            add_history(text, length as i32, highlight);
-        }
-        let overflow =
-            !*host::ui_ext().add(4) && *host::scrolled() > i32::from(*host::command_height() == 0);
-        if overflow
-            && !reovim_base::editor_globals::msg_scrolled_ign()
-            && !(*text == b'\r' && *text.add(1) == 0)
-        {
-            *host::wait_return() = true;
-        }
-        reovim_base::editor_globals::set_msg_didany(true);
-        if use_printf() {
-            let column = reovim_base::editor_globals::msg_col();
-            console(text, length);
-            if reovim_base::editor_globals::headless_mode() {
-                reovim_base::editor_globals::set_msg_col(column);
-            }
-        }
-        if !use_printf()
-            || (reovim_base::editor_globals::headless_mode()
-                && !(*host::default_grid()).chars.is_null())
-        {
-            display(text, length as i32, highlight, false);
-        }
-        reovim_base::editor_globals::set_need_fileinfo(false);
+        return;
     }
+    if history {
+        add_history_bytes(bytes, highlight);
+    }
+    let overflow = !host::ui_ext_messages()
+        && host::scrolled_val() > i32::from(host::command_height_val() == 0);
+    if overflow && !reovim_base::editor_globals::msg_scrolled_ign() && bytes != b"\r" {
+        host::set_wait_return(true);
+    }
+    reovim_base::editor_globals::set_msg_didany(true);
+    if use_printf() {
+        let column = reovim_base::editor_globals::msg_col();
+        console_bytes(bytes);
+        if reovim_base::editor_globals::headless_mode() {
+            reovim_base::editor_globals::set_msg_col(column);
+        }
+    }
+    if !use_printf()
+        || (reovim_base::editor_globals::headless_mode() && host::default_grid_has_chars())
+    {
+        display_bytes(bytes, highlight, false);
+    }
+    reovim_base::editor_globals::set_need_fileinfo(false);
 }
+
 export!(reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray, {init_chunks()});
 pub extern "C-unwind" fn reovim_msg_ext_emit_chunk() {
     emit_chunk();
 }
 export!(safe reovim_msg_ext_ui_flush,()->(), {flush_external()});
 export!(safe reovim_msg_ext_flush_showmode,()->(), {flush_showmode()});
-export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {deliver(text,length,highlight,history)});
+export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {
+    let bytes = cstr_bounded_bytes(text, length);
+    deliver_bytes(bytes, highlight, history, *text == 0);
+});
 pub extern "C-unwind" fn reovim_msg_use_printf() -> i32 {
     i32::from(use_printf())
 }
@@ -1574,24 +1643,28 @@ fn redirecting() -> bool {
         || (reovim_base::editor_globals::redir_vname() != 0)
         || host::has_capture()
 }
-unsafe fn redirect(text: *const u8, maximum: isize) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+fn redirect_bytes(bytes: &[u8]) {
+    let bytes = match bytes.iter().position(|&b| b == 0) {
+        Some(i) => &bytes[..i],
+        None => bytes,
+    };
+    if host::redirect_off_val() {
+        return;
+    }
+    if host::has_verbose_file()
+        && host::verbose_stream()
+            .load(core::sync::atomic::Ordering::Relaxed)
+            .is_null()
+    {
+        verbose_open();
+    }
+    if !redirecting() {
+        return;
+    }
+    // SAFETY: Main-thread message redirection targets and C-ABI upcalls uphold Neovim invariants.
     unsafe {
-        if maximum == 0 || *host::redirect_off() {
-            return;
-        }
-        if **host::verbose_file() != 0
-            && host::verbose_stream()
-                .load(core::sync::atomic::Ordering::Relaxed)
-                .is_null()
-        {
-            verbose_open();
-        }
-        if !redirecting() {
-            return;
-        }
-        let mut cursor = text;
-        if *cursor != b'\n' && *cursor != b'\r' {
+        let first = bytes.first().copied().unwrap_or(0);
+        if first != b'\n' && first != b'\r' {
             while host::redirection_column().load(core::sync::atomic::Ordering::Relaxed)
                 < reovim_base::editor_globals::msg_col()
             {
@@ -1620,65 +1693,69 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
                 host::redirection_column().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             }
         }
-        let length = if maximum == -1 {
-            crate::garray::string_len(cursor)
-        } else {
-            maximum as usize
-        };
         if !(*host::capture()).is_null() {
-            crate::garray::reovim_ga_concat_len(*host::capture(), text, length);
+            crate::garray::reovim_ga_concat_len(*host::capture(), bytes.as_ptr(), bytes.len());
         }
         if reovim_base::editor_globals::redir_reg() != 0 {
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                 reovim_base::editor_globals::redir_reg(),
-                cursor,
-                length as isize,
+                bytes.as_ptr(),
+                bytes.len() as isize,
                 1,
             );
         }
         if reovim_base::editor_globals::redir_vname() != 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(cursor, maximum as i32);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(
+                bytes.as_ptr(),
+                bytes.len() as i32,
+            );
         }
-        while *cursor != 0 && (maximum < 0 || (cursor.offset_from(text) as i32 as isize) < maximum)
-        {
+        for &b in bytes {
             if reovim_base::editor_globals::redir_reg() == 0
-                && !(reovim_base::editor_globals::redir_vname() != 0)
+                && reovim_base::editor_globals::redir_vname() == 0
                 && (*host::capture()).is_null()
                 && !(*host::redirect_file()).is_null()
             {
-                retired::fputc((*cursor as i8) as i32, *host::redirect_file());
+                retired::fputc((b as i8) as i32, *host::redirect_file());
             }
             let verbose_fd = host::verbose_stream().load(core::sync::atomic::Ordering::Relaxed);
             if !verbose_fd.is_null() {
-                retired::fputc((*cursor as i8) as i32, verbose_fd);
+                retired::fputc((b as i8) as i32, verbose_fd);
             }
-            if *cursor == b'\r' || *cursor == b'\n' {
+            if b == b'\r' || b == b'\n' {
                 host::redirection_column().store(0, core::sync::atomic::Ordering::Relaxed);
-            } else if *cursor == b'\t' {
+            } else if b == b'\t' {
                 let col = host::redirection_column().load(core::sync::atomic::Ordering::Relaxed);
                 host::redirection_column()
                     .store(col + 8 - col % 8, core::sync::atomic::Ordering::Relaxed);
             } else {
                 host::redirection_column().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             }
-            cursor = cursor.add(1);
-        }
-        if reovim_base::editor_globals::msg_silent() != 0 {
-            reovim_base::editor_globals::set_msg_col(
-                host::redirection_column().load(core::sync::atomic::Ordering::Relaxed),
-            );
         }
     }
+    if reovim_base::editor_globals::msg_silent() != 0 {
+        reovim_base::editor_globals::set_msg_col(
+            host::redirection_column().load(core::sync::atomic::Ordering::Relaxed),
+        );
+    }
 }
-unsafe fn console(text: *const u8, maximum: isize) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+
+fn console_bytes(bytes: &[u8]) {
+    let bytes = match bytes.iter().position(|&b| b == 0) {
+        Some(i) => &bytes[..i],
+        None => bytes,
+    };
+    // SAFETY: Main-thread message subsystem state and print callback/stdio streams uphold Neovim invariants.
     unsafe {
         if (*host::print_callback()).kind != 0 {
+            let mut cstr_buf = Vec::with_capacity(bytes.len() + 1);
+            cstr_buf.extend_from_slice(bytes);
+            cstr_buf.push(0);
             let mut argument = crate::value::Value {
                 kind: 2,
                 lock: 0,
                 data: crate::value::Payload {
-                    string: text.cast_mut(),
+                    string: cstr_buf.as_mut_ptr(),
                 },
             };
             let mut result = crate::value::Value {
@@ -1696,13 +1773,15 @@ unsafe fn console(text: *const u8, maximum: isize) {
             debug_assert_eq!(cleared, 1);
             return;
         }
-        let mut cursor = text;
-        while (maximum < 0 || cursor.offset_from(text) < maximum) && *cursor != 0 {
-            let length = crate::utf8::byte_length(cursor, usize::MAX);
-            if !(reovim_base::editor_globals::silent_mode() && *host::verbose_level() == 0) {
-                let mut buffer = [0u8; 7];
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            let rest = &bytes[pos..];
+            let (length, code) = crate::utf8::decode_with_length_slice(rest);
+            let length = length.clamp(1, rest.len());
+            if !(reovim_base::editor_globals::silent_mode() && host::verbose_level_val() == 0) {
+                let mut buffer = [0u8; 8];
                 let offset = usize::from(
-                    *cursor == b'\n'
+                    rest[0] == b'\n'
                         && !reovim_base::editor_globals::info_message()
                         && !reovim_base::editor_globals::silent_mode()
                         && !reovim_base::editor_globals::headless_mode(),
@@ -1710,8 +1789,9 @@ unsafe fn console(text: *const u8, maximum: isize) {
                 if offset != 0 {
                     buffer[0] = b'\r';
                 }
-                ptr::copy_nonoverlapping(cursor, buffer.as_mut_ptr().add(offset), length);
-                buffer[offset + length] = 0;
+                let copy_len = length.min(buffer.len() - 1 - offset);
+                buffer[offset..offset + copy_len].copy_from_slice(&rest[..copy_len]);
+                buffer[offset + copy_len] = 0;
                 retired::fputs(
                     buffer.as_ptr(),
                     if reovim_base::editor_globals::info_message() {
@@ -1721,33 +1801,34 @@ unsafe fn console(text: *const u8, maximum: isize) {
                     },
                 );
             }
-            let code = crate::utf8::reovim_utf_ptr2char(cursor);
-            let width = crate::value::mbyte::retired::reovim_width_options();
-            let cells = crate::unicode::reovim_utf_char2cells(
-                code,
-                &width,
-                crate::options::host::unicode_property(),
-            );
-            if *cursor == b'\r' || *cursor == b'\n' {
+            let cells = host::char2cells(code);
+            if rest[0] == b'\r' || rest[0] == b'\n' {
                 reovim_base::editor_globals::set_msg_col(0);
                 reovim_base::editor_globals::set_msg_didout(false);
             } else {
                 reovim_base::editor_globals::set_msg_col(
-                    reovim_base::editor_globals::msg_col() + (cells),
+                    reovim_base::editor_globals::msg_col() + cells,
                 );
                 reovim_base::editor_globals::set_msg_didout(true);
             }
-            cursor = cursor.add(length);
+            pos += length;
         }
     }
 }
+
 export!(safe reovim_verbose_open,()->i32, {verbose_open()});
 export!(safe reovim_verbose_stop,()->(), {verbose_stop()});
 pub extern "C-unwind" fn reovim_redirecting() -> i32 {
     i32::from(redirecting())
 }
-export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {redirect(text,maximum)});
-export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(), {console(text,maximum)});
+export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {
+    if maximum != 0 && !host::redirect_off_val() {
+        redirect_bytes(cstr_bounded_bytes(text, maximum));
+    }
+});
+export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(), {
+    console_bytes(cstr_bounded_bytes(text, maximum));
+});
 
 fn grid_highlight() -> i32 {
     host::default_hl_msg()
@@ -1793,6 +1874,7 @@ fn use_grid() -> bool {
     host::default_grid_has_chars() && !host::ui_ext_messages()
 }
 fn validate_grid() {
+    // SAFETY: Main-thread message grid and L6 grid/UI upcalls uphold Neovim invariants.
     unsafe {
         let g = host::message_grid();
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g);
@@ -1880,6 +1962,7 @@ fn throttle() -> bool {
     use_grid() && host::redraw_flags_val() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0
 }
 fn scroll_up(may_throttle: bool, zero: bool) {
+    // SAFETY: Main-thread message grid and L6 grid upcalls uphold Neovim invariants.
     unsafe {
         let g = host::message_grid();
         if may_throttle && throttle() {
@@ -2015,7 +2098,7 @@ export!(safe reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(), {scroll_up(
 export!(safe reovim_msg_scroll_flush,()->(), {scroll_flush()});
 export!(safe reovim_msg_reset_scroll,()->(), {reset_scroll()});
 export!(reovim_msg_ui_refresh,()->(), {let g=host::message_grid();if *host::ui_ext().add(6) && !(*g).chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from((*g).handle),i64::from((*g).cols),i64::from((*g).rows));position_event(*host::position(),*host::scrolled()!=0);}});
-export!(reovim_msg_ui_flush,()->(), {let g=host::message_grid();if *host::ui_ext().add(6) && !(*g).chars.is_null() && (*g).pending_comp_index_update {position_event(*host::position(),*host::scrolled()!=0);}});
+export!(safe reovim_msg_ui_flush,()->(), {if host::ui_ext_multigrid() && host::message_grid_pending_comp_index_update() {position_event(host::position_val(),host::scrolled_val()!=0);}});
 
 fn line_flush() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -2051,49 +2134,67 @@ fn check() {
         reovim_base::editor_globals::set_redraw_cmdline(true);
     }
 }
-unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+fn string_cells_slice(bytes: &[u8]) -> i32 {
+    if bytes.iter().all(|&b| b < 128) {
+        return bytes.len() as i32;
+    }
+    let mut nul_buf = Vec::with_capacity(bytes.len() + 1);
+    nul_buf.extend_from_slice(bytes);
+    nul_buf.push(0);
+    // SAFETY: `nul_buf` is NUL-terminated; `reovim_width_options` and callbacks are main-thread static.
     unsafe {
-        let mut cursor = text;
-        let mut saved_text = text;
-        let mut saved_column = reovim_base::editor_globals::msg_col();
-        let attr = if highlight != 0 {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(highlight)
-        } else {
-            0
-        };
-        reovim_base::editor_globals::set_did_wait_return(false);
-        if *host::ui_ext().add(4) {
-            let mut len = 0;
-            while (maximum < 0 || len < maximum as usize) && *text.add(len) != 0 {
-                len += 1;
-            }
-            let slice = core::slice::from_raw_parts(text, len);
-            EXT_CHUNKS.with(|cell| cell.borrow_mut().append(attr, highlight, slice));
-            let last = slice.iter().rposition(|&b| b == b'\n');
-            if let Some(i) = last {
-                maximum -= i as i32;
-            }
-            let tail = last.map_or(text, |i| text.add(i + 1));
-            let width = crate::value::mbyte::retired::reovim_width_options();
-            let col = crate::unicode::reovim_string_cells(
-                tail,
-                maximum as usize,
-                maximum >= 0,
-                &width,
-                crate::options::host::unicode_property(),
-                host::breaks(),
-                *host::arabic() != 0 && *host::bidi() == 0,
-            ) as i32;
-            reovim_base::editor_globals::set_msg_col(
-                if last.is_some() {
-                    0
-                } else {
-                    reovim_base::editor_globals::msg_col()
-                } + col,
-            );
-            return;
+        let width = crate::value::mbyte::retired::reovim_width_options();
+        crate::unicode::reovim_string_cells(
+            nul_buf.as_ptr(),
+            bytes.len(),
+            true,
+            &width,
+            crate::options::host::unicode_property(),
+            host::breaks(),
+            host::arabic_bidi_active(),
+        ) as i32
+    }
+}
+
+enum DisplaySource<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Vec<u8>),
+}
+
+impl DisplaySource<'_> {
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::Owned(v) => v.as_slice(),
         }
+    }
+}
+
+fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
+    let bytes = match bytes.iter().position(|&b| b == 0) {
+        Some(i) => &bytes[..i],
+        None => bytes,
+    };
+    let mut saved_column = reovim_base::editor_globals::msg_col();
+    let attr = host::syn_id2attr(highlight);
+    reovim_base::editor_globals::set_did_wait_return(false);
+    if host::ui_ext_messages() {
+        EXT_CHUNKS.with(|cell| cell.borrow_mut().append(attr, highlight, bytes));
+        let last = bytes.iter().rposition(|&b| b == b'\n');
+        let tail = last.map_or(bytes, |i| &bytes[i + 1..]);
+        let col = string_cells_slice(tail);
+        reovim_base::editor_globals::set_msg_col(
+            if last.is_some() {
+                0
+            } else {
+                reovim_base::editor_globals::msg_col()
+            } + col,
+        );
+        return;
+    }
+    // SAFETY: Main-thread message grid and L6 grid/UI upcalls uphold Neovim invariants.
+    unsafe {
         let print_attr =
             crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
         validate_grid();
@@ -2101,22 +2202,30 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
             reovim_base::editor_globals::redrawing_cmdline(),
         );
         let mut pending = -1;
-        let mut confirm_buttons_buf: Vec<u8>;
+        let mut source = DisplaySource::Borrowed(bytes);
+        let mut pos = 0usize;
+        let mut saved_start = 0usize;
         loop {
-            if reovim_base::editor_globals::msg_col() >= *host::columns() {
-                if *host::more() != 0 && !recurse {
-                    store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 1);
+            if reovim_base::editor_globals::msg_col() >= host::columns_val() {
+                if host::more_val() != 0 && !recurse {
+                    let chunk = &source.as_bytes()[saved_start..pos];
+                    SCROLLBACK.with(|sb| {
+                        sb.borrow_mut()
+                            .store_bytes(chunk, highlight, saved_column, true);
+                    });
+                    saved_start = pos;
+                    saved_column = 0;
                 }
-                if *host::no_more() && reovim_base::editor_globals::lines_left() == 0 {
+                if host::no_more_val() && reovim_base::editor_globals::lines_left() == 0 {
                     break;
                 }
                 reovim_base::editor_globals::set_msg_col(0);
-                *host::message_row() += 1;
+                host::set_message_row(host::message_row_val() + 1);
                 reovim_base::editor_globals::set_msg_didout(false);
             }
-            if *host::message_row() >= *host::rows() {
-                *host::message_row() = *host::rows() - 1;
-                if *host::no_more() && reovim_base::editor_globals::lines_left() == 0 {
+            if host::message_row_val() >= host::rows_val() {
+                host::set_message_row(host::rows_val() - 1);
+                if host::no_more_val() && reovim_base::editor_globals::lines_left() == 0 {
                     break;
                 }
                 if !recurse {
@@ -2126,66 +2235,57 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                     }
                     scroll_up(true, false);
                     increment_scrolled();
-                    *host::wait_return() = true;
+                    host::set_wait_return(true);
                     reovim_base::editor_globals::set_redraw_cmdline(true);
-                    if *host::command_row() > 0 && !reovim_base::editor_globals::exmode_active() {
-                        *host::command_row() -= 1;
+                    if host::command_row_val() > 0 && !reovim_base::editor_globals::exmode_active()
+                    {
+                        host::set_command_row(host::command_row_val() - 1);
                     }
                     if reovim_base::editor_globals::lines_left() > 0 {
                         reovim_base::editor_globals::set_lines_left(
                             reovim_base::editor_globals::lines_left() - 1,
                         );
                     }
-                    if *host::more() != 0
+                    if host::more_val() != 0
                         && reovim_base::editor_globals::lines_left() == 0
-                        && *host::state() != retired::MODE_HITRETURN
-                        && !*host::no_more()
+                        && host::state_val() != retired::MODE_HITRETURN
+                        && !host::no_more_val()
                         && !reovim_base::editor_globals::exmode_active()
                     {
                         if more_prompt(0) {
-                            confirm_buttons_buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
-                            cursor = confirm_buttons_buf.as_ptr();
+                            let mut buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
+                            let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                            buf.truncate(nul);
+                            source = DisplaySource::Owned(buf);
+                            pos = 0;
+                            saved_start = 0;
                         }
-                        if *host::quit_more() {
+                        if host::quit_more_val() {
                             return;
                         }
                     }
                 }
             }
-            if !((maximum < 0
-                || (cursor.addr().wrapping_sub(text.addr()) as isize) < maximum as isize)
-                && *cursor != 0)
-            {
+            if pos >= source.as_bytes().len() {
                 break;
             }
-            if *host::message_row() != pending && (*cursor >= 0x20 || *cursor == b'\t') {
+            let cur_byte = source.as_bytes()[pos];
+            if host::message_row_val() != pending && (cur_byte >= 0x20 || cur_byte == b'\t') {
                 if pending >= 0 {
                     line_flush();
                 }
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
                     host::view(),
-                    *host::message_row(),
+                    host::message_row_val(),
                 );
-                pending = *host::message_row();
+                pending = host::message_row_val();
             }
-            if *cursor >= 0x20 {
-                let width = crate::value::mbyte::retired::reovim_width_options();
-                let mut cells = crate::unicode::reovim_unicode_ptr2cells(
-                    cursor,
-                    &width,
-                    crate::options::host::unicode_property(),
-                );
-                let len = cluster(
-                    cursor,
-                    if maximum >= 0 {
-                        maximum - (cursor.addr().wrapping_sub(text.addr()) as isize) as i32
-                    } else {
-                        0
-                    },
-                    maximum >= 0,
-                );
-                if cells > 1 && reovim_base::editor_globals::msg_col() == *host::columns() - 1 {
-                    let attr = *(*host::default_hl()).add(retired::HLF_AT as usize);
+            if cur_byte >= 0x20 {
+                let rest = &source.as_bytes()[pos..];
+                let mut cells = unicode_cells_slice(rest);
+                let len = cluster_slice(rest, true);
+                if cells > 1 && reovim_base::editor_globals::msg_col() == host::columns_val() - 1 {
+                    let attr = host::default_hl_at(retired::HLF_AT);
                     crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                         reovim_base::editor_globals::msg_col(),
                         c">".as_ptr().cast(),
@@ -2196,26 +2296,31 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                 } else {
                     crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                         reovim_base::editor_globals::msg_col(),
-                        cursor,
+                        rest.as_ptr(),
                         len,
                         print_attr,
                     );
-                    cursor = cursor.add(len as usize);
+                    pos += len as usize;
                 }
                 reovim_base::editor_globals::set_msg_didout(true);
                 reovim_base::editor_globals::set_msg_col(
-                    reovim_base::editor_globals::msg_col() + (cells),
+                    reovim_base::editor_globals::msg_col() + cells,
                 );
             } else {
-                let code = *cursor;
-                cursor = cursor.add(1);
-                match code {
+                pos += 1;
+                match cur_byte {
                     b'\n' => {
                         reovim_base::editor_globals::set_msg_didout(false);
                         reovim_base::editor_globals::set_msg_col(0);
-                        *host::message_row() += 1;
-                        if *host::more() != 0 && !recurse {
-                            store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 1);
+                        host::set_message_row(host::message_row_val() + 1);
+                        if host::more_val() != 0 && !recurse {
+                            let chunk = &source.as_bytes()[saved_start..pos];
+                            SCROLLBACK.with(|sb| {
+                                sb.borrow_mut()
+                                    .store_bytes(chunk, highlight, saved_column, true);
+                            });
+                            saved_start = pos;
+                            saved_column = 0;
                         }
                     }
                     b'\r' => reovim_base::editor_globals::set_msg_col(0),
@@ -2234,15 +2339,15 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                             print_attr,
                         );
                         reovim_base::editor_globals::set_msg_col(
-                            reovim_base::editor_globals::msg_col() + (1),
+                            reovim_base::editor_globals::msg_col() + 1,
                         );
-                        if reovim_base::editor_globals::msg_col() == *host::columns()
+                        if reovim_base::editor_globals::msg_col() == host::columns_val()
                             || reovim_base::editor_globals::msg_col() & 7 == 0
                         {
                             break;
                         }
                     },
-                    7 => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(host::shell_bell()),
+                    7 => host::beep(host::shell_bell()),
                     _ => {}
                 }
             }
@@ -2250,14 +2355,25 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         if pending >= 0 {
             line_flush();
         }
-        cursor_goto(*host::message_row(), reovim_base::editor_globals::msg_col());
-        if *host::more() != 0 && !recurse {
-            store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 0);
+        cursor_goto(
+            host::message_row_val(),
+            reovim_base::editor_globals::msg_col(),
+        );
+        if host::more_val() != 0 && !recurse {
+            let chunk = &source.as_bytes()[saved_start..pos];
+            SCROLLBACK.with(|sb| {
+                sb.borrow_mut()
+                    .store_bytes(chunk, highlight, saved_column, false);
+            });
         }
         check();
     }
 }
-export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurse:i32)->(), {display(text,maximum,highlight,recurse!=0)});
+
+export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurse:i32)->(), {
+    let bytes = cstr_bounded_bytes(text, maximum as isize);
+    display_bytes(bytes, highlight, recurse != 0);
+});
 pub extern "C-unwind" fn reovim_msg_check() {
     check()
 }
@@ -2308,53 +2424,46 @@ fn clear_eos() {
         }
     }
 }
-unsafe fn keep_message(text: *const u8, highlight: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if *host::ui_ext().add(4) {
-            return;
-        }
-        reovim_base::allocation::ops::free((*host::kept()).cast());
-        *host::kept() = if !text.is_null() && reovim_base::editor_globals::msg_silent() == 0 {
-            crate::allocation::reovim_xstrdup(text)
-        } else {
-            ptr::null_mut()
-        };
-        host::kept_more().store(false, core::sync::atomic::Ordering::Relaxed);
-        reovim_base::editor_globals::set_keep_msg_hl_id(highlight);
+fn keep_message_bytes(bytes: Option<&[u8]>, highlight: i32) {
+    if host::ui_ext_messages() {
+        return;
     }
+    let stored = (reovim_base::editor_globals::msg_silent() == 0)
+        .then_some(bytes)
+        .flatten();
+    host::set_kept(stored);
+    host::kept_more().store(false, core::sync::atomic::Ordering::Relaxed);
+    reovim_base::editor_globals::set_keep_msg_hl_id(highlight);
 }
 fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
     let (chunks, next) = SCROLLBACK.with(|sb| sb.borrow().snapshot_line(start_idx));
-    // SAFETY: Main-thread message subsystem state and NUL-terminated `chunk.text` uphold display invariants.
-    unsafe {
-        for chunk in &chunks {
-            *host::message_row() = row;
-            reovim_base::editor_globals::set_msg_col(chunk.column);
-            display(chunk.text.as_ptr(), -1, chunk.highlight, true);
-        }
+    for chunk in &chunks {
+        host::set_message_row(row);
+        reovim_base::editor_globals::set_msg_col(chunk.column);
+        display_bytes(chunk.bytes(), chunk.highlight, true);
     }
     next
 }
 export!(safe reovim_msg_clr_eos_force,()->(), {clear_eos()});
 export!(safe reovim_msg_clr_eos,()->(), {if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}});
-export!(reovim_msg_clr_cmdline,()->(), {*host::message_row()= *host::command_row();reovim_base::editor_globals::set_msg_col(0);clear_eos();});
-export!(reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(*host::command_row());reovim_base::editor_globals::set_msg_didany(false);});
-export!(reovim_msg_advance,(column:i32)->(), {if reovim_base::editor_globals::msg_silent()!=0 {reovim_base::editor_globals::set_msg_col(column);}else{let target=column.min(*host::columns()-1);loop {if reovim_base::editor_globals::msg_col()>=target {break;}put_character(32,0);}}});
-export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {keep_message(text,highlight)});
+export!(safe reovim_msg_clr_cmdline,()->(), {host::set_message_row(host::command_row_val());reovim_base::editor_globals::set_msg_col(0);clear_eos();});
+export!(safe reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(host::command_row_val());reovim_base::editor_globals::set_msg_didany(false);});
+export!(safe reovim_msg_advance,(column:i32)->(), {if reovim_base::editor_globals::msg_silent()!=0 {reovim_base::editor_globals::set_msg_col(column);}else{let target=column.min(host::columns_val()-1);loop {if reovim_base::editor_globals::msg_col()>=target {break;}put_character(32,0);}}});
+export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {
+    let bytes = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes());
+    keep_message_bytes(bytes, highlight);
+});
 
 /// Clears the pending `keep_msg` safely on the editor main thread.
 #[inline]
 pub fn clear_keep_msg() {
-    // SAFETY: Passing null clears `keep_msg` on the editor main thread.
-    unsafe { keep_message(ptr::null(), 0) };
+    keep_message_bytes(None, 0);
 }
 
 /// Sets `keep_msg` from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn set_keep_msg_cstr(text: &core::ffi::CStr, highlight: i32) {
-    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-    unsafe { keep_message(text.as_ptr().cast(), highlight) };
+    keep_message_bytes(Some(text.to_bytes()), highlight);
 }
 pub fn reovim_msg_id_exists(id: i64) -> bool {
     id > 0 && id < host::next_id().load(core::sync::atomic::Ordering::Relaxed)
@@ -2621,66 +2730,60 @@ export!(safe reovim_do_more_prompt,(typed:i32)->bool, {more_prompt(typed)});
 export!(safe reovim_msg_moremsg,(full:bool)->(), {more_message(full)});
 
 fn start() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let mut returned = false;
-        *host::message_row() = (*host::message_row()).max(*host::command_row());
+    let mut returned = false;
+    host::set_message_row(host::message_row_val().max(host::command_row_val()));
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        host::clear_kept();
+        reovim_base::editor_globals::set_need_fileinfo(false);
+    }
+    if reovim_base::editor_globals::need_highlight_changed() {
+        // SAFETY: Main-thread highlight-group change notification upcall.
+        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed() };
+    }
+    if host::need_clear_val()
+        || (host::command_height_val() == 0 && reovim_base::editor_globals::redrawing_cmdline())
+    {
+        host::set_need_clear(false);
         if reovim_base::editor_globals::msg_silent() == 0 {
-            reovim_base::allocation::ops::free((*host::kept()).cast());
-            *host::kept() = ptr::null_mut();
-            reovim_base::editor_globals::set_need_fileinfo(false);
+            clear_eos();
         }
-        if reovim_base::editor_globals::need_highlight_changed() {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-        }
-        if *host::need_clear()
-            || (*host::command_height() == 0 && reovim_base::editor_globals::redrawing_cmdline())
+    }
+    if host::command_height_val() == 0 && !host::ui_ext_messages() && host::scrolled_val() == 0 {
+        validate_grid();
+        scroll_up(false, true);
+        host::add_scrolled(1);
+        host::set_command_row(host::rows_val() - 1);
+    }
+    if reovim_base::editor_globals::msg_scroll() == 0 && reovim_base::editor_globals::full_screen()
+    {
+        host::set_message_row(host::command_row_val());
+        reovim_base::editor_globals::set_msg_col(0);
+    } else if (reovim_base::editor_globals::msg_didout() || host::command_height_val() == 0)
+        && !host::ui_ext_messages()
+    {
+        if host::command_height_val() == 0
+            && !reovim_base::editor_globals::msg_didout()
+            && use_printf()
         {
-            *host::need_clear() = false;
-            if reovim_base::editor_globals::msg_silent() == 0 {
-                clear_eos();
-            }
+            display_bytes(b"\n", 0, false);
+        } else {
+            put_character(10, 0);
         }
-        if *host::command_height() == 0 && !*host::ui_ext().add(4) && *host::scrolled() == 0 {
-            validate_grid();
-            scroll_up(false, true);
-            *host::scrolled() += 1;
-            *host::command_row() = *host::rows() - 1;
-        }
-        if reovim_base::editor_globals::msg_scroll() == 0
-            && reovim_base::editor_globals::full_screen()
-        {
-            *host::message_row() = *host::command_row();
-            reovim_base::editor_globals::set_msg_col(0);
-        } else if (reovim_base::editor_globals::msg_didout() || *host::command_height() == 0)
-            && !*host::ui_ext().add(4)
-        {
-            if *host::command_height() == 0
-                && !reovim_base::editor_globals::msg_didout()
-                && use_printf()
-            {
-                display(c"\n".as_ptr().cast(), 1, 0, false);
-            } else {
-                put_character(10, 0);
-            }
-            returned = true;
-            *host::command_row() = *host::message_row();
-        }
-        if !reovim_base::editor_globals::msg_didany()
-            || reovim_base::editor_globals::lines_left() < 0
-        {
-            reovim_base::editor_globals::set_lines_left(*host::command_row());
-            reovim_base::editor_globals::set_msg_didany(false);
-        }
-        if reovim_base::editor_globals::msg_silent() == 0 {
-            reovim_base::editor_globals::set_msg_didout(false);
-        }
-        if *host::ui_ext().add(4) {
-            flush_external();
-        }
-        if !returned {
-            redirect(c"\n".as_ptr().cast(), 1);
-        }
+        returned = true;
+        host::set_command_row(host::message_row_val());
+    }
+    if !reovim_base::editor_globals::msg_didany() || reovim_base::editor_globals::lines_left() < 0 {
+        reovim_base::editor_globals::set_lines_left(host::command_row_val());
+        reovim_base::editor_globals::set_msg_didany(false);
+    }
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        reovim_base::editor_globals::set_msg_didout(false);
+    }
+    if host::ui_ext_messages() {
+        flush_external();
+    }
+    if !returned {
+        redirect_bytes(b"\n");
     }
 }
 /// Pure Safe Rust predicate for whether `msg_end` should invoke `wait_return(0)`.
@@ -2726,44 +2829,42 @@ fn delay(milliseconds: u64, ignore: bool) {
     else {
         return;
     };
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    retired::reovim_message_delay_log(ms);
+    host::ui_flush();
+    // SAFETY: Main-thread OS sleep delay upcall.
     unsafe {
-        retired::reovim_message_delay_log(ms);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         retired::os_delay(ms, ignore);
     }
 }
 export!(safe reovim_msg_start,()->(), {start()});
 export!(safe reovim_msg_end,()->bool, {end()});
-export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;reovim_base::editor_globals::set_emsg_on_display(false);*host::command_row()= *host::message_row();reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
-export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
+export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);host::set_command_row(host::message_row_val());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
+export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (host::command_height_val()>0 || host::ui_ext_messages())});
 export!(safe reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
-export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
+export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && host::error_silent_val()==0 && !host::assert_fails_val() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
 
-unsafe fn screen_size(text: *const u8) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+fn screen_size_cstr(text: &core::ffi::CStr) -> i32 {
+    let arabic = host::arabic_bidi_active();
+    // SAFETY: `text` is a valid NUL-terminated C string; width options and callbacks are main-thread static.
     unsafe {
         let width = crate::value::mbyte::retired::reovim_width_options();
         crate::text::reovim_text_screen_size(
-            text,
+            text.as_ptr().cast(),
             i32::MAX,
             &width,
             crate::options::host::unicode_property(),
             host::breaks(),
-            *host::arabic() != 0 && *host::bidi() == 0,
+            arabic,
         )
     }
 }
-unsafe fn pointer_cells(text: *const u8) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if *text >= 128 {
-            unicode_cells(text)
-        } else {
-            i32::from(
-                *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(*text as usize) & 7,
-            )
-        }
+
+fn pointer_cells_slice(bytes: &[u8]) -> i32 {
+    let first = bytes.first().copied().unwrap_or(0);
+    if first >= 128 {
+        unicode_cells_slice(bytes)
+    } else {
+        i32::from(host::chartab_byte(first) & 7)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2915,11 +3016,9 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
             text_slice,
             room_in,
             cap,
-            |s| pointer_cells(s.as_ptr()),
-            |s| cluster(s.as_ptr(), 0, false),
-            |base, idx| {
-                crate::value::mbyte::reovim_utf_head_off(base.as_ptr(), base.as_ptr().add(idx))
-            },
+            pointer_cells_slice,
+            |s| cluster_slice(s, false),
+            |base, idx| crate::value::mbyte::utf_head_off_slice(base, idx) as i32,
         );
         if text == output.cast_const() {
             let buf = core::slice::from_raw_parts_mut(output, cap);
@@ -2930,34 +3029,46 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
         }
     }
 }
-unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if (reovim_base::editor_globals::msg_scroll() == 0
-            && !*host::wait_return()
-            && crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[0])
-            && !reovim_base::editor_globals::exmode_active()
-            && reovim_base::editor_globals::msg_silent() == 0
-            && !*host::ui_ext().add(4))
-            || force
-        {
-            let mut len = screen_size(text);
-            let room = if *host::scrolled() != 0 {
-                (*host::rows() - *host::message_row()) * *host::columns() - 1
-            } else {
-                (*host::rows() - *host::message_row() - 1) * *host::columns()
-                    + reovim_base::editor_globals::sc_col()
-                    - 1
-            };
-            if len > room && room > 0 {
-                len = (room + 2) * 18;
-                let buffer = reovim_base::allocation::ops::malloc(len as usize).cast::<u8>();
-                truncate(text, buffer, room, len);
-                return buffer;
-            }
+
+fn should_truncate_room(text: &core::ffi::CStr, force: bool) -> Option<i32> {
+    if (reovim_base::editor_globals::msg_scroll() == 0
+        && !host::wait_return_val()
+        && host::shortmess(retired::TRUNCATE_FLAGS[0])
+        && !reovim_base::editor_globals::exmode_active()
+        && reovim_base::editor_globals::msg_silent() == 0
+        && !host::ui_ext_messages())
+        || force
+    {
+        let len = screen_size_cstr(text);
+        let room = if host::scrolled_val() != 0 {
+            (host::rows_val() - host::message_row_val()) * host::columns_val() - 1
+        } else {
+            (host::rows_val() - host::message_row_val() - 1) * host::columns_val()
+                + reovim_base::editor_globals::sc_col()
+                - 1
+        };
+        if len > room && room > 0 {
+            return Some(room);
         }
-        ptr::null_mut()
     }
+    None
+}
+
+fn string_truncate_vec(text: &core::ffi::CStr, force: bool) -> Option<Vec<u8>> {
+    let room = should_truncate_room(text, force)?;
+    let cap = ((room + 2) * 18) as usize;
+    let text_bytes = text.to_bytes();
+    let mut out = vec![0u8; cap];
+    let plan = compute_truncate_plan(
+        text_bytes,
+        room,
+        cap,
+        pointer_cells_slice,
+        |s| cluster_slice(s, false),
+        |base, idx| crate::value::mbyte::utf_head_off_slice(base, idx) as i32,
+    );
+    apply_truncate_into(text_bytes, &mut out, plan);
+    Some(out)
 }
 /// Computes the leading truncation offset in `buf` when `total_cells > room`,
 /// writes `b'<'` at that offset, and returns the offset.
@@ -2982,208 +3093,189 @@ fn truncate_prefix_offset(
 }
 
 unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    if host::ui_ext_messages() {
+        return text;
+    }
+    let room = (host::rows_val() - host::command_row_val() - 1) * host::columns_val()
+        + reovim_base::editor_globals::sc_col()
+        - 1;
+    // SAFETY: Caller passes a valid mutable NUL-terminated C string.
     unsafe {
-        if *host::ui_ext().add(4) {
-            return text;
-        }
-        let room = (*host::rows() - *host::command_row() - 1) * *host::columns()
-            + reovim_base::editor_globals::sc_col()
-            - 1;
         let len = crate::garray::string_len(text);
         if room > 0
             && (force
-                || (crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[1])
+                || (host::shortmess(retired::TRUNCATE_FLAGS[1])
                     && !reovim_base::editor_globals::exmode_active()))
             && len as i32 - room > 0
         {
-            let size = screen_size(text);
+            let size = screen_size_cstr(core::ffi::CStr::from_ptr(text.cast()));
             if size <= room {
                 return text;
             }
             let buf = core::slice::from_raw_parts_mut(text, len);
-            let offset = truncate_prefix_offset(
-                buf,
-                room,
-                size,
-                |s| unicode_cells(s.as_ptr()),
-                |s| cluster(s.as_ptr(), 0, false) as usize,
-            );
+            let offset = truncate_prefix_offset(buf, room, size, unicode_cells_slice, |s| {
+                cluster_slice(s, false) as usize
+            });
             text = text.add(offset);
         }
         text
     }
 }
-unsafe fn multiline(
-    text: ApiString,
-    highlight: i32,
-    interrupt: bool,
-    history: bool,
-    clear: *mut bool,
-) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let mut cursor = text.data.cast_const();
-        let mut chunk = cursor;
-        while cursor.offset_from(text.data) < text.size as isize {
-            if interrupt && *host::interrupt() {
-                return;
-            }
-            if matches!(*cursor, b'\n' | b'\t' | b'\r' | 7) {
-                outtrans_len(chunk, cursor.offset_from(chunk) as i32, highlight, history);
-                if *cursor != b'\t' && *clear {
-                    if reovim_base::editor_globals::msg_silent() == 0 {
-                        clear_eos();
-                    }
-                    *clear = false;
-                }
-                if *cursor == 7 {
-                    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(host::shell_bell());
-                } else {
-                    put_character(i32::from(*cursor), highlight);
-                }
-                chunk = cursor.add(1);
-            }
-            cursor = cursor.add(1);
+
+fn multiline_bytes(bytes: &[u8], highlight: i32, interrupt: bool, history: bool, clear: &mut bool) {
+    let mut chunk_start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if interrupt && host::interrupt_val() {
+            return;
         }
-        if *chunk != 0 || chunk == text.data {
-            outtrans_len(
-                chunk,
-                (text.size as isize - chunk.offset_from(text.data)) as i32,
-                highlight,
-                history,
-            );
+        if matches!(b, b'\n' | b'\t' | b'\r' | 7) {
+            outtrans_bytes(&bytes[chunk_start..i], highlight, history);
+            if b != b'\t' && *clear {
+                if reovim_base::editor_globals::msg_silent() == 0 {
+                    clear_eos();
+                }
+                *clear = false;
+            }
+            if b == 7 {
+                host::beep(host::shell_bell());
+            } else {
+                put_character(i32::from(b), highlight);
+            }
+            chunk_start = i + 1;
         }
+    }
+    if chunk_start == 0 || chunk_start < bytes.len() {
+        outtrans_bytes(&bytes[chunk_start..], highlight, history);
     }
 }
-unsafe fn message(mut text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if keep && multiple {
-            std::process::abort();
-        }
-        if !reovim_base::editor_globals::emsg_on_display() && filtered(text) {
-            return true;
-        }
-        if highlight == 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_STATUSMSG, text, -1);
-        }
-        if host::message_entered().load(core::sync::atomic::Ordering::Relaxed) >= 3 {
-            return true;
-        }
-        host::message_entered().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
-            let changed = text != (*host::kept()).cast_const()
-                || (*text != b'<'
-                    && HISTORY.with(|h| {
-                        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                        h.borrow()
-                            .last_first_chunk_equals(bytes)
-                            .is_some_and(|eq| !eq)
-                    }));
-            if changed {
-                add_history(text, -1, highlight);
-            }
-        }
-        if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
-            start();
-        }
-        let buffer = string_truncate(text, false);
-        if !buffer.is_null() {
-            text = buffer;
-        }
-        let mut clear = true;
-        if multiple {
-            multiline(
-                ApiString {
-                    data: text.cast_mut(),
-                    size: crate::garray::string_len(text),
-                },
-                highlight,
-                false,
-                false,
-                &mut clear,
-            );
-        } else {
-            outtrans_len(
-                text,
-                crate::garray::string_len(text) as i32,
-                highlight,
-                false,
-            );
-        }
-        if clear && reovim_base::editor_globals::msg_silent() == 0 {
-            clear_eos();
-        }
-        let result = if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
-            end()
-        } else {
-            true
-        };
-        if keep
-            && result
-            && screen_size(text)
-                < (*host::rows() - *host::command_row() - 1) * *host::columns()
-                    + reovim_base::editor_globals::sc_col()
-        {
-            keep_message(text, 0);
-        }
-        reovim_base::editor_globals::set_need_fileinfo(false);
-        reovim_base::allocation::ops::free(buffer.cast());
-        host::message_entered().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
-        result
+
+fn message_cstr(text: &core::ffi::CStr, highlight: i32, keep: bool, multiple: bool) -> bool {
+    if keep && multiple {
+        std::process::abort();
     }
+    if !reovim_base::editor_globals::emsg_on_display() && filtered_cstr(text) {
+        return true;
+    }
+    if highlight == 0 {
+        host::v_set_cstr(retired::VV_STATUSMSG, text);
+    }
+    if host::message_entered().load(core::sync::atomic::Ordering::Relaxed) >= 3 {
+        return true;
+    }
+    host::message_entered().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
+        let bytes = text.to_bytes();
+        let changed = text.as_ptr().cast::<u8>() != host::kept_ptr()
+            || (bytes.first() != Some(&b'<')
+                && HISTORY.with(|h| {
+                    h.borrow()
+                        .last_first_chunk_equals(bytes)
+                        .is_some_and(|eq| !eq)
+                }));
+        if changed {
+            add_history_bytes(bytes, highlight);
+        }
+    }
+    if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
+        start();
+    }
+    let truncated_buf = string_truncate_vec(text, false);
+    let active: &core::ffi::CStr = truncated_buf
+        .as_deref()
+        .and_then(|b| core::ffi::CStr::from_bytes_until_nul(b).ok())
+        .unwrap_or(text);
+    let mut clear = true;
+    if multiple {
+        multiline_bytes(active.to_bytes(), highlight, false, false, &mut clear);
+    } else {
+        outtrans_bytes(active.to_bytes(), highlight, false);
+    }
+    if clear && reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
+    }
+    let result = if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
+        end()
+    } else {
+        true
+    };
+    if keep
+        && result
+        && screen_size_cstr(active)
+            < (host::rows_val() - host::command_row_val() - 1) * host::columns_val()
+                + reovim_base::editor_globals::sc_col()
+    {
+        keep_message_bytes(Some(active.to_bytes()), 0);
+    }
+    reovim_base::editor_globals::set_need_fileinfo(false);
+    host::message_entered().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    result
 }
 export!(reovim_trunc_string,(text:*const u8,output:*mut u8,room:i32,capacity:i32)->(), {truncate(text,output,room,capacity)});
-export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8, {string_truncate(text,force!=0)});
+export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8, {
+    let cstr = core::ffi::CStr::from_ptr(text.cast());
+    if let Some(room) = should_truncate_room(cstr, force != 0) {
+        let cap = (room + 2) * 18;
+        let buffer = reovim_base::allocation::ops::malloc(cap as usize).cast::<u8>();
+        truncate(text, buffer, room, cap);
+        buffer
+    } else {
+        ptr::null_mut()
+    }
+});
 export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8, {may_truncate(force,text)});
-export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(), {multiline(text,highlight,interrupt,history,clear)});
-export!(reovim_msg_keep,(text:*const u8,highlight:i32,keep:bool,multiple:bool)->bool, {message(text,highlight,keep,multiple)});
-export!(reovim_msg,(text:*const u8,highlight:i32)->bool, {message(text,highlight,false,false)});
+export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(), {
+    let bytes = if text.data.is_null() || text.size == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text.data, text.size)
+    };
+    multiline_bytes(bytes, highlight, interrupt, history, &mut *clear);
+});
+export!(reovim_msg_keep,(text:*const u8,highlight:i32,keep:bool,multiple:bool)->bool, {
+    message_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, keep, multiple)
+});
+export!(reovim_msg,(text:*const u8,highlight:i32)->bool, {
+    message_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, false, false)
+});
 
 /// Emits a message from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn msg_cstr(text: &core::ffi::CStr, highlight: i32) -> bool {
-    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-    unsafe { message(text.as_ptr().cast(), highlight, false, false) }
+    message_cstr(text, highlight, false, false)
 }
 
 /// Emits an error message (`emsg`) from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn emsg_cstr(text: &core::ffi::CStr) -> bool {
-    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-    unsafe { emsg(text.as_ptr().cast()) }
+    error_cstr(text, Some(c"emsg"), host::error_highlight(), false)
 }
-export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message(text,0,false,false);verbose_leave();i32::from(result)});
-export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history(text,-1,highlight);let text=may_truncate(force,text);reovim_base::editor_globals::set_msg_hist_off(true);let ok=message(text,highlight,false,false);reovim_base::editor_globals::set_msg_hist_off(false);if ok{text}else{ptr::null_mut()}});
+export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message_cstr(core::ffi::CStr::from_ptr(text.cast()),0,false,false);verbose_leave();i32::from(result)});
+export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history(text,-1,highlight);let text=may_truncate(force,text);reovim_base::editor_globals::set_msg_hist_off(true);let ok=message_cstr(core::ffi::CStr::from_ptr(text.cast()),highlight,false,false);reovim_base::editor_globals::set_msg_hist_off(false);if ok{text}else{ptr::null_mut()}});
 
 fn reset_source() {
     SOURCE_TRACKER.with(|s| s.borrow_mut().reset());
 }
 fn hit_return(newline: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let saved = *host::more();
-        if !newline {
-            *host::more() = 0;
-        }
-        if reovim_base::editor_globals::msg_didout() {
-            put_character(10, 0);
-        }
-        *host::more() = 0;
-        if *host::interrupt() {
-            puts(c"Interrupt: ".as_ptr().cast(), 0, false);
-        }
-        puts(
-            c"Press ENTER or type command to continue".as_ptr().cast(),
-            retired::HLF_R,
-            false,
-        );
-        if !use_printf() && reovim_base::editor_globals::msg_silent() == 0 {
-            clear_eos();
-        }
-        *host::more() = saved;
+    let saved = host::more_val();
+    if !newline {
+        host::set_more(0);
     }
+    if reovim_base::editor_globals::msg_didout() {
+        put_character(10, 0);
+    }
+    host::set_more(0);
+    if host::interrupt_val() {
+        puts_bytes(b"Interrupt: ", 0, false);
+    }
+    puts_bytes(
+        b"Press ENTER or type command to continue",
+        retired::HLF_R,
+        false,
+    );
+    if !use_printf() && reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
+    }
+    host::set_more(saved);
 }
 fn wait_return(redraw: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -3227,7 +3319,7 @@ fn wait_return(redraw: i32) {
             *host::quit_more() = false;
             *host::interrupt() = false;
         } else if reovim_base::editor_globals::exmode_active() {
-            puts(c" ".as_ptr().cast(), 0, false);
+            puts_bytes(b" ", 0, false);
             code = 13;
             *host::interrupt() = false;
         } else if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() {
@@ -3353,13 +3445,12 @@ fn wait_return(redraw: i32) {
         reovim_base::editor_globals::set_emsg_on_display(false);
         reovim_base::editor_globals::set_lines_left(-1);
         reset_source();
-        if !(*host::kept()).is_null()
-            && screen_size(*host::kept())
-                >= (*host::rows() - *host::command_row() - 1) * *host::columns()
+        if !host::kept_ptr().is_null()
+            && screen_size_cstr(core::ffi::CStr::from_ptr(host::kept_ptr().cast()))
+                >= (host::rows_val() - host::command_row_val() - 1) * host::columns_val()
                     + reovim_base::editor_globals::sc_col()
         {
-            reovim_base::allocation::ops::free((*host::kept()).cast());
-            *host::kept() = ptr::null_mut();
+            host::clear_kept();
         }
         if temporary_state == retired::MODE_SETWSIZE {
             crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
@@ -3460,10 +3551,12 @@ fn source(highlight: i32) {
             .cast::<i32>() += 1;
         if let Some(text) = error_source_bytes() {
             reovim_base::editor_globals::set_msg_scroll(1);
-            message(text.as_ptr(), highlight, false, false);
+            let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
+            message_cstr(cstr, highlight, false, false);
         }
         if let Some(text) = error_line_bytes() {
-            message(text.as_ptr(), retired::HLF_N, false, false);
+            let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
+            message_cstr(cstr, retired::HLF_N, false, false);
             let line = (*source_frame()).line;
             SOURCE_TRACKER.with(|s| s.borrow_mut().set_line(line));
         }
@@ -3493,33 +3586,36 @@ fn error_not_now() -> bool {
         && !host::debug_option_contains(b't'))
         || reovim_base::editor_globals::emsg_skip() > 0
 }
-unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+fn error_cstr(
+    text: &core::ffi::CStr,
+    kind: Option<&core::ffi::CStr>,
+    highlight: i32,
+    multiple: bool,
+) -> bool {
+    if error_not_now() {
+        return true;
+    }
+    reovim_base::editor_globals::add_called_emsg(1);
+    let severe = reovim_base::editor_globals::emsg_severe() != 0;
+    reovim_base::editor_globals::set_emsg_severe(0);
+    // SAFETY: Main-thread message subsystem state, source frame, and error upcalls uphold Neovim invariants.
     unsafe {
-        if error_not_now() {
-            return true;
-        }
-        reovim_base::editor_globals::add_called_emsg(1);
-        let severe = reovim_base::editor_globals::emsg_severe() != 0;
-        reovim_base::editor_globals::set_emsg_severe(0);
-        if reovim_base::editor_globals::emsg_off() == 0
-            || !crate::text_unicode::entry_vim_strchr(*host::debug_option(), 116).is_null()
-        {
+        if reovim_base::editor_globals::emsg_off() == 0 || host::debug_option_contains(b't') {
             let mut ignore = false;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow(
-                text,
+                text.as_ptr().cast(),
                 multiple,
                 host::multihl().load(core::sync::atomic::Ordering::Relaxed) > 1,
                 severe,
                 &raw mut ignore,
             ) {
                 if !ignore {
-                    *host::did_error() += 1;
+                    host::inc_did_error();
                 }
                 return true;
             }
-            if *host::assert_fails() && (*host::assert_message()).is_null() {
-                *host::assert_message() = crate::allocation::reovim_xstrdup(text);
+            if host::assert_fails_val() && (*host::assert_message()).is_null() {
+                *host::assert_message() = crate::allocation::reovim_xstrdup(text.as_ptr().cast());
                 reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(
                     (*source_frame()).line,
                 ));
@@ -3531,27 +3627,27 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
                     name
                 });
             }
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_ERRMSG, text, -1);
-            if *host::error_silent() != 0 {
+            host::v_set_cstr(retired::VV_ERRMSG, text);
+            if host::error_silent_val() != 0 {
                 if !reovim_base::editor_globals::emsg_noredir() {
                     start();
                     if let Some(mut buf) = error_source_bytes() {
                         if let Some(last) = buf.last_mut() {
                             *last = b'\n';
                         }
-                        redirect(buf.as_ptr(), buf.len() as isize);
+                        redirect_bytes(&buf);
                     }
                     if let Some(mut buf) = error_line_bytes() {
                         if let Some(last) = buf.last_mut() {
                             *last = b'\n';
                         }
-                        redirect(buf.as_ptr(), buf.len() as isize);
+                        redirect_bytes(&buf);
                     }
-                    redirect(text, crate::garray::string_len(text) as isize);
+                    redirect_bytes(text.to_bytes());
                 }
                 retired::reovim_message_error_log(
                     true,
-                    text,
+                    text.as_ptr().cast(),
                     (*source_frame()).name,
                     (*source_frame()).line,
                 );
@@ -3559,7 +3655,7 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
             }
             retired::reovim_message_error_log(
                 false,
-                text,
+                text.as_ptr().cast(),
                 (*source_frame()).name,
                 (*source_frame()).line,
             );
@@ -3571,79 +3667,87 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
                     reovim_base::editor_globals::global_busy() + 1,
                 );
             }
-            if *host::error_bell() != 0 {
+            if host::error_bell_val() != 0 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers(
                     retired::FLUSH_MINIMAL,
                 );
             }
-            *host::did_error() += 1;
+            host::inc_did_error();
         }
-        reovim_base::editor_globals::set_emsg_on_display(true);
-        if *host::scrolled() != 0 {
-            *host::wait_return() = true;
-        }
-        set_kind(kind);
-        reovim_base::editor_globals::set_msg_scroll(1);
-        let saved = reovim_base::editor_globals::msg_ext_skip_flush();
-        reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-        source(highlight);
-        *host::nowait() = false;
-        let result = message(text, highlight, false, multiple);
-        reovim_base::editor_globals::set_msg_ext_skip_flush(saved);
-        result
     }
+    reovim_base::editor_globals::set_emsg_on_display(true);
+    if host::scrolled_val() != 0 {
+        host::set_wait_return(true);
+    }
+    set_kind(kind.map_or(ptr::null(), |k| k.as_ptr().cast()));
+    reovim_base::editor_globals::set_msg_scroll(1);
+    let saved = reovim_base::editor_globals::msg_ext_skip_flush();
+    reovim_base::editor_globals::set_msg_ext_skip_flush(true);
+    source(highlight);
+    host::set_nowait(false);
+    let result = message_cstr(text, highlight, false, multiple);
+    reovim_base::editor_globals::set_msg_ext_skip_flush(saved);
+    result
 }
-unsafe fn internal_message(text: *const u8) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if error_not_now() {
-            return;
-        }
-        error(
-            text,
-            c"emsg".as_ptr().cast(),
-            host::error_highlight(),
-            false,
-        );
-        if retired::ABORT_INTERNAL {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_ERRMSG, text, -1);
-            put_character(10, 0);
-            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-            std::process::abort();
-        }
+
+fn internal_message_cstr(text: &core::ffi::CStr) {
+    if error_not_now() {
+        return;
+    }
+    error_cstr(text, Some(c"emsg"), host::error_highlight(), false);
+    if retired::ABORT_INTERNAL {
+        host::v_set_cstr(retired::VV_ERRMSG, text);
+        put_character(10, 0);
+        host::ui_flush();
+        std::process::abort();
     }
 }
 pub extern "C-unwind" fn reovim_emsg_not_now() -> i32 {
     i32::from(error_not_now())
 }
-export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool, {error(text,kind,highlight,multiple)});
-export!(reovim_emsg,(text:*const u8)->bool, {error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false)});
-export!(reovim_iemsg,(text:*const u8)->(), {internal_message(text)});
+export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool, {
+    let text_cstr = core::ffi::CStr::from_ptr(text.cast());
+    let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
+    error_cstr(text_cstr, kind_cstr, highlight, multiple)
+});
+export!(reovim_emsg,(text:*const u8)->bool, {
+    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(c"emsg"), host::error_highlight(), false)
+});
+export!(reovim_iemsg,(text:*const u8)->(), {
+    internal_message_cstr(core::ffi::CStr::from_ptr(text.cast()));
+});
 
 /// Emits an internal error message (`iemsg`) from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn iemsg_cstr(text: &core::ffi::CStr) {
-    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-    unsafe { internal_message(text.as_ptr().cast()) };
+    internal_message_cstr(text);
 }
-export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false);reovim_base::allocation::ops::free(text.cast());});
-export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),true);reovim_base::allocation::ops::free(text.cast());});
+export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {
+    let text = (*args).cast::<u8>();
+    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(c"emsg"), host::error_highlight(), false);
+    reovim_base::allocation::ops::free(text.cast());
+});
+export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {
+    let text = (*args).cast::<u8>();
+    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(c"emsg"), host::error_highlight(), true);
+    reovim_base::allocation::ops::free(text.cast());
+});
 
-unsafe fn filtered(text: *const u8) -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+fn filtered_cstr(text: &core::ffi::CStr) -> bool {
+    // SAFETY: Main-thread filter regex match state and NUL-terminated `text` uphold Neovim invariants.
     unsafe {
         if (*host::filter_match()).prog.is_null() {
             return false;
         }
         let matched = crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(
             host::filter_match(),
-            text,
+            text.as_ptr().cast(),
             0,
             false,
         );
-        if *host::filter_force() {
+        if host::filter_force_val() {
             matched
         } else {
             !matched
@@ -3674,17 +3778,16 @@ fn increment_scrolled() {
             let name_bytes = (!name_ptr.is_null())
                 .then(|| core::ffi::CStr::from_ptr(name_ptr.cast()).to_bytes());
             let formatted = format_scrollstart(name_bytes, (*frame).line);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                retired::VV_SCROLLSTART,
-                formatted.as_ptr(),
-                (formatted.len() - 1) as isize,
-            );
+            let cstr = core::ffi::CStr::from_bytes_until_nul(&formatted).unwrap_or(c"Unknown");
+            host::v_set_cstr(retired::VV_SCROLLSTART, cstr);
         }
         *host::scrolled() += 1;
         crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
     }
 }
-export!(reovim_message_filtered,(text:*const u8)->bool, {filtered(text)});
+export!(reovim_message_filtered,(text:*const u8)->bool, {
+    filtered_cstr(core::ffi::CStr::from_ptr(text.cast()))
+});
 export!(safe reovim_inc_msg_scrolled,()->(), {increment_scrolled()});
 
 unsafe fn copied_string(text: ApiString) -> ApiString {
@@ -3887,9 +3990,20 @@ unsafe fn multihl(
             let chunk = *chunks.items.add(i);
             host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             if err {
-                error(chunk.text.data, kind, chunk.highlight, true);
+                let text_cstr = if chunk.text.data.is_null() {
+                    c""
+                } else {
+                    core::ffi::CStr::from_ptr(chunk.text.data.cast())
+                };
+                let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
+                error_cstr(text_cstr, kind_cstr, chunk.highlight, true);
             } else {
-                multiline(chunk.text, chunk.highlight, true, false, &mut need_clear);
+                let slice = if chunk.text.data.is_null() || chunk.text.size == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(chunk.text.data, chunk.text.size)
+                };
+                multiline_bytes(slice, chunk.highlight, true, false, &mut need_clear);
             }
             debug_assert!(
                 !*host::ui_ext().add(4)
@@ -4042,9 +4156,9 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
             return;
         }
         if *(*command).arg != 0 {
-            error(
-                host::invalid_argument(),
-                c"emsg".as_ptr().cast(),
+            error_cstr(
+                core::ffi::CStr::from_ptr(host::invalid_argument().cast()),
+                Some(c"emsg"),
                 host::error_highlight(),
                 false,
             );
@@ -4068,11 +4182,7 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
                 let mut content = empty_array();
                 for chunk in &item.chunks {
                     let mut part = empty_array();
-                    let attr = if chunk.highlight != 0 {
-                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight)
-                    } else {
-                        0
-                    };
+                    let attr = host::syn_id2attr(chunk.highlight);
                     let text = ApiString {
                         data: chunk.text.as_ptr().cast_mut(),
                         size: chunk.bytes().len(),
@@ -4154,94 +4264,86 @@ export!(reovim_msg_make,(text:*const u8)->(), {
     }
 });
 
-unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if reovim_base::editor_globals::msg_silent() != 0 {
-            return;
-        }
-        let saved = reovim_base::editor_globals::msg_hist_off();
-        reovim_base::editor_globals::set_msg_hist_off(!history);
-        *crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>() += 1;
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(host::warning_index(), text, -1);
-        reovim_base::allocation::ops::free((*host::kept()).cast());
-        *host::kept() = ptr::null_mut();
-        reovim_base::editor_globals::set_keep_msg_hl_id(if highlight {
-            host::warning_highlight()
-        } else {
-            0
-        });
-        if host::kind()
-            .load(core::sync::atomic::Ordering::Relaxed)
-            .is_null()
-        {
-            set_kind(c"wmsg".as_ptr().cast());
-        }
-        if message(
-            text,
-            reovim_base::editor_globals::keep_msg_hl_id(),
-            false,
-            false,
-        ) && *host::scrolled() == 0
-        {
-            keep_message(text, reovim_base::editor_globals::keep_msg_hl_id());
-        }
-        reovim_base::editor_globals::set_msg_didout(false);
-        *host::nowait() = true;
-        reovim_base::editor_globals::set_msg_col(0);
-        *crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>() -= 1;
-        reovim_base::editor_globals::set_msg_hist_off(saved);
+fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
+    if reovim_base::editor_globals::msg_silent() != 0 {
+        return;
     }
+    let saved = reovim_base::editor_globals::msg_hist_off();
+    reovim_base::editor_globals::set_msg_hist_off(!history);
+    host::no_wait_return_add(1);
+    host::v_set_cstr(host::warning_index(), text);
+    host::clear_kept();
+    reovim_base::editor_globals::set_keep_msg_hl_id(if highlight {
+        host::warning_highlight()
+    } else {
+        0
+    });
+    if host::kind()
+        .load(core::sync::atomic::Ordering::Relaxed)
+        .is_null()
+    {
+        set_kind(c"wmsg".as_ptr().cast());
+    }
+    if message_cstr(
+        text,
+        reovim_base::editor_globals::keep_msg_hl_id(),
+        false,
+        false,
+    ) && host::scrolled_val() == 0
+    {
+        keep_message_bytes(
+            Some(text.to_bytes()),
+            reovim_base::editor_globals::keep_msg_hl_id(),
+        );
+    }
+    reovim_base::editor_globals::set_msg_didout(false);
+    host::set_nowait(true);
+    reovim_base::editor_globals::set_msg_col(0);
+    host::no_wait_return_add(-1);
+    reovim_base::editor_globals::set_msg_hist_off(saved);
 }
 fn confirm_message() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        CONFIRM.with(|c| c.borrow_mut().used += 1);
-        let text = CONFIRM.with(|c| c.borrow().text.clone());
-        if let Some(text) = text {
-            set_kind(c"confirm".as_ptr().cast());
-            puts(text.as_ptr(), retired::HLF_M, false);
-        }
-        CONFIRM.with(|c| c.borrow_mut().used -= 1);
+    CONFIRM.with(|c| c.borrow_mut().used += 1);
+    let text = CONFIRM.with(|c| c.borrow().text.clone());
+    if let Some(text) = text {
+        set_kind(c"confirm".as_ptr().cast());
+        puts_bytes(&text[..text.len().saturating_sub(1)], retired::HLF_M, false);
     }
+    CONFIRM.with(|c| c.borrow_mut().used -= 1);
 }
 fn repeat() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if *host::ui_ext().add(4) {
-            return;
-        }
-        if *host::state() == retired::MODE_ASKMORE {
-            more_message(true);
-            *host::message_row() = *host::rows() - 1;
-        } else if *host::state() & host::command_mode() != 0
-            && CONFIRM.with(|c| c.borrow().has_text())
-        {
-            confirm_message();
-            *host::message_row() = *host::rows() - 1;
-        } else if *host::state() == retired::MODE_EXTERNCMD {
+    if host::ui_ext_messages() {
+        return;
+    }
+    if host::state_val() == retired::MODE_ASKMORE {
+        more_message(true);
+        host::set_message_row(host::rows_val() - 1);
+    } else if host::state_val() & host::command_mode() != 0
+        && CONFIRM.with(|c| c.borrow().has_text())
+    {
+        confirm_message();
+        host::set_message_row(host::rows_val() - 1);
+    } else if host::state_val() == retired::MODE_EXTERNCMD {
+        // SAFETY: Main-thread UI cursor positioning upcall.
+        unsafe {
             crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto(
                 1,
-                *host::message_row(),
+                host::message_row_val(),
                 reovim_base::editor_globals::msg_col(),
             );
-        } else if *host::state() == retired::MODE_HITRETURN
-            || *host::state() == retired::MODE_SETWSIZE
-        {
-            if *host::message_row() == *host::rows() - 1 {
-                reovim_base::editor_globals::set_msg_didout(false);
-                reovim_base::editor_globals::set_msg_col(0);
-                if reovim_base::editor_globals::msg_silent() == 0 {
-                    clear_eos();
-                }
-            }
-            hit_return(false);
-            *host::message_row() = *host::rows() - 1;
         }
+    } else if host::state_val() == retired::MODE_HITRETURN
+        || host::state_val() == retired::MODE_SETWSIZE
+    {
+        if host::message_row_val() == host::rows_val() - 1 {
+            reovim_base::editor_globals::set_msg_didout(false);
+            reovim_base::editor_globals::set_msg_col(0);
+            if reovim_base::editor_globals::msg_silent() == 0 {
+                clear_eos();
+            }
+        }
+        hit_return(false);
+        host::set_message_row(host::rows_val() - 1);
     }
 }
 const fn empty_ex_command() -> crate::value::abi_types::ExCommand {
@@ -4302,22 +4404,23 @@ fn show_scroll() {
         }
     }
 }
-export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(), {warning(text,highlight,history)});
+export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(), {
+    warning_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, history);
+});
 export!(safe reovim_repeat_message,()->(), {repeat()});
 export!(safe reovim_show_sb_text,()->(), {show_scroll()});
 
-unsafe fn copy_character(text: *const u8, output: *mut u8, lower: bool) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if lower {
-            let code =
-                crate::value::mbyte::reovim_mb_tolower(crate::utf8::reovim_utf_ptr2char(text));
-            crate::unicode::reovim_utf_char2bytes(code, output)
-        } else {
-            let len = cluster(text, 0, false);
-            ptr::copy(text, output, len as usize);
-            len
-        }
+fn copy_character_slice(bytes: &[u8], out: &mut [u8], lower: bool) -> usize {
+    if lower {
+        let (_, ch) = crate::utf8::decode_with_length_slice(bytes);
+        let code = crate::value::mbyte::reovim_mb_tolower(ch);
+        crate::unicode::char2bytes_slice(code, out)
+    } else {
+        let len = (cluster_slice(bytes, false) as usize)
+            .min(bytes.len())
+            .min(out.len());
+        out[..len].copy_from_slice(&bytes[..len]);
+        len
     }
 }
 /// Pure Safe Rust measurement of `:confirm` dialog button and hotkey buffer sizes,
@@ -4425,54 +4528,48 @@ fn format_confirm_buttons_and_hotkeys(
     (formatted, hotkeys)
 }
 
-unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> Vec<u8> {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let buttons_bytes = core::ffi::CStr::from_ptr(buttons.cast()).to_bytes();
-        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        let mut hotkeys_present = [false; 30];
-        let _ = measure_dialog_buttons(
-            buttons_bytes,
-            &mut hotkeys_present,
-            retired::MB_MAXBYTES as usize,
-            |s| crate::utf8::reovim_utf_ptr2len(s.as_ptr()) as usize,
-        );
-        let (formatted_buttons, hotkeys) = format_confirm_buttons_and_hotkeys(
-            buttons_bytes,
-            default,
-            &hotkeys_present,
-            |s| crate::utf8::reovim_utf_ptr2len(s.as_ptr()) as usize,
-            |s, lower, out| {
-                let mut tmp = [0u8; 32];
-                let n = copy_character(s.as_ptr(), tmp.as_mut_ptr(), lower).max(0) as usize;
-                out.extend_from_slice(&tmp[..n.min(tmp.len())]);
-            },
-        );
-        let ext_messages = *host::ui_ext().add(4);
-        CONFIRM.with(|c| {
-            c.borrow_mut()
-                .set_dialog(text_bytes, ext_messages, formatted_buttons)
-        });
-        confirm_message();
-        hotkeys
-    }
+fn show_dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32) -> Vec<u8> {
+    let mut hotkeys_present = [false; 30];
+    let _ = measure_dialog_buttons(
+        buttons_bytes,
+        &mut hotkeys_present,
+        retired::MB_MAXBYTES as usize,
+        crate::utf8::byte_length_slice,
+    );
+    let (formatted_buttons, hotkeys) = format_confirm_buttons_and_hotkeys(
+        buttons_bytes,
+        default,
+        &hotkeys_present,
+        crate::utf8::byte_length_slice,
+        |s, lower, out| {
+            let mut tmp = [0u8; 32];
+            let n = copy_character_slice(s, &mut tmp, lower);
+            out.extend_from_slice(&tmp[..n.min(tmp.len())]);
+        },
+    );
+    let ext_messages = host::ui_ext_messages();
+    CONFIRM.with(|c| {
+        c.borrow_mut()
+            .set_dialog(text_bytes, ext_messages, formatted_buttons)
+    });
+    confirm_message();
+    hotkeys
 }
-unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: bool) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+
+fn dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32, ex_command: bool) -> i32 {
+    if reovim_base::editor_globals::silent_mode() {
+        return default;
+    }
+    let saved_silent = reovim_base::editor_globals::msg_silent();
+    let old_state = host::state_val();
+    reovim_base::editor_globals::set_msg_silent(0);
+    host::no_wait_return_add(1);
+    let hotkeys = show_dialog_bytes(text_bytes, buttons_bytes, default);
+    let result;
+    // SAFETY: Main-thread dialog input loop invokes L5 input upcalls with live prompt buffers.
     unsafe {
-        if reovim_base::editor_globals::silent_mode() {
-            return default;
-        }
-        let saved_silent = reovim_base::editor_globals::msg_silent();
-        let old_state = *host::state();
-        reovim_base::editor_globals::set_msg_silent(0);
-        *crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>() += 1;
-        let hotkeys = show_dialog(text, buttons, default);
-        let result;
         loop {
-            if *host::ui_count() == 0
+            if host::ui_count_val() == 0
                 && crate::upcalls_l5_input::reovim_upcall_l5i_os_input_available() == 0
             {
                 result = default;
@@ -4508,8 +4605,8 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
             if let Some(selected) = find_dialog_hotkey(
                 hotkeys_bytes,
                 code,
-                |s| crate::utf8::reovim_utf_ptr2char(s.as_ptr()),
-                |s| cluster(s.as_ptr(), 0, false) as usize,
+                |s| crate::utf8::decode_with_length_slice(s).1,
+                |s| cluster_slice(s, false) as usize,
             ) {
                 result = selected;
                 break;
@@ -4517,23 +4614,21 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
             reovim_base::editor_globals::set_msg_didout(false);
             reovim_base::editor_globals::set_msg_didany(false);
         }
-        CONFIRM.with(|c| c.borrow_mut().clear_text());
-        reovim_base::editor_globals::set_msg_silent(saved_silent);
-        *host::state() = old_state;
-        host::set_mouse();
-        *crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>() -= 1;
-        *host::wait_return() = false;
-        reovim_base::editor_globals::set_emsg_on_display(false);
-        *host::command_row() = *host::message_row();
-        reovim_base::editor_globals::set_msg_col(0);
-        if reovim_base::editor_globals::msg_silent() == 0 {
-            clear_eos();
-        }
-        reovim_base::editor_globals::set_lines_left(-1);
-        result
     }
+    CONFIRM.with(|c| c.borrow_mut().clear_text());
+    reovim_base::editor_globals::set_msg_silent(saved_silent);
+    host::set_state(old_state);
+    host::set_mouse();
+    host::no_wait_return_add(-1);
+    host::set_wait_return(false);
+    reovim_base::editor_globals::set_emsg_on_display(false);
+    host::set_command_row(host::message_row_val());
+    reovim_base::editor_globals::set_msg_col(0);
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
+    }
+    reovim_base::editor_globals::set_lines_left(-1);
+    result
 }
 /// Typed prompt variants for `vim_dialog_yesno*` confirmations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4575,16 +4670,34 @@ impl YesNoDialog {
     }
 }
 
-unsafe fn yesno(text: *const u8, default: i32, kind: YesNoDialog) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    let choice = unsafe { dialog(text, kind.labels().as_ptr().cast(), default, false) };
+fn yesno_bytes(text_bytes: &[u8], default: i32, kind: YesNoDialog) -> i32 {
+    let choice = dialog_bytes(text_bytes, kind.labels().to_bytes(), default, false);
     kind.map_selection(choice) as i32
 }
-export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32, {copy_character(text,output,lower)});
-export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32, {dialog(text,buttons,default,ex_command!=0)});
-export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,YesNoDialog::Binary)});
-export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,YesNoDialog::WithCancel)});
-export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,YesNoDialog::WithAllCancel)});
+export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32, {
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    let mut tmp = [0u8; 64];
+    let len = copy_character_slice(bytes, &mut tmp, lower);
+    ptr::copy_nonoverlapping(tmp.as_ptr(), output, len);
+    len as i32
+});
+export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32, {
+    dialog_bytes(
+        core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
+        core::ffi::CStr::from_ptr(buttons.cast()).to_bytes(),
+        default,
+        ex_command != 0,
+    )
+});
+export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {
+    yesno_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), default, YesNoDialog::Binary)
+});
+export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {
+    yesno_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), default, YesNoDialog::WithCancel)
+});
+export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {
+    yesno_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), default, YesNoDialog::WithAllCancel)
+});
 
 fn ascii_character(byte: u8) -> u32 {
     u32::from_ne_bytes([byte, 0, 0, 0])
@@ -4710,7 +4823,7 @@ unsafe fn schar_cslice<'a>(ptr: *const u32) -> Option<&'a [u32]> {
     }
 }
 
-unsafe fn print_line(text: *const u8, mut list: bool) {
+fn print_line_bytes(bytes: &[u8], mut list: bool) {
     use reovim_base::typed_refs::{buf, win};
     let Some(curwin) = crate::value::window::host::curwin_live() else {
         return;
@@ -4719,9 +4832,8 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
         list = true;
     }
     let chars = curwin.read(win::LIST_CHAR_STATE);
-    // SAFETY: Main-thread message subsystem state and caller-supplied NUL-terminated `text` uphold Neovim invariants.
+    // SAFETY: Main-thread message subsystem state and `ListChars` pointers uphold Neovim invariants.
     unsafe {
-        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         let leadmultispace = schar_cslice(chars.leadmultispace);
         let multispace = schar_cslice(chars.multispace);
         let bounds = if list {
@@ -4746,14 +4858,16 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
         let mut extra = 0i32;
         let mut extra_char = 0u32;
         let mut final_char = 0u32;
-        let mut extra_text: &[u8] = &[];
+        let mut extra_buf = [0u8; 16];
+        let mut extra_pos = 0usize;
+        let mut extra_len = 0usize;
         let mut highlight = 0i32;
         let mut spaces = false;
         let mut space_position = 0usize;
         let mut emitted_eol = false;
 
         loop {
-            if *host::interrupt() {
+            if host::interrupt_val() {
                 break;
             }
             let sc;
@@ -4763,9 +4877,9 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
                     sc = final_char;
                 } else if extra_char != 0 {
                     sc = extra_char;
-                } else if let Some((&first, rest)) = extra_text.split_first() {
-                    sc = ascii_character(first);
-                    extra_text = rest;
+                } else if extra_pos < extra_len {
+                    sc = ascii_character(extra_buf[extra_pos]);
+                    extra_pos += 1;
                 } else {
                     sc = 0;
                 }
@@ -4773,28 +4887,29 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
                 if emitted_eol {
                     break;
                 }
-                let cur_ptr = text.add(pos);
-                let length = cluster(cur_ptr, 0, false);
+                let rest = &bytes[pos..];
+                let length = cluster_slice(rest, false);
                 if length > 1 {
                     let clen = length as usize;
-                    col += unicode_cells(cur_ptr);
+                    col += unicode_cells_slice(rest);
                     let mut buffer = [0u8; 22];
-                    if length >= retired::MB_MAXBYTES {
+                    let buf_len = if length >= retired::MB_MAXBYTES {
                         buffer[0] = b'?';
+                        1
                     } else if chars.nbsp != 0
                         && list
-                        && matches!(crate::utf8::reovim_utf_ptr2char(cur_ptr), 160 | 0x202f)
+                        && matches!(crate::utf8::decode_with_length_slice(rest).1, 160 | 0x202f)
                     {
                         crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(
                             buffer.as_mut_ptr(),
                             chars.nbsp,
-                        );
+                        )
                     } else {
-                        let copy_len = clen.min(bytes.len().saturating_sub(pos));
-                        buffer[..copy_len].copy_from_slice(&bytes[pos..pos + copy_len]);
-                        buffer[copy_len] = 0;
-                    }
-                    puts(buffer.as_ptr(), 0, false);
+                        let copy_len = clen.min(rest.len()).min(buffer.len() - 1);
+                        buffer[..copy_len].copy_from_slice(&rest[..copy_len]);
+                        copy_len
+                    };
+                    puts_bytes(&buffer[..buf_len], 0, false);
                     pos = (pos + clen).min(bytes.len());
                     continue;
                 }
@@ -4805,17 +4920,14 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
                     pos += 1;
                 }
                 if code >= 128 {
-                    let width = crate::value::mbyte::retired::reovim_width_options();
-                    col += crate::unicode::reovim_utf_char2cells(
-                        i32::from(code),
-                        &width,
-                        crate::options::host::unicode_property(),
-                    );
+                    col += host::char2cells(i32::from(code));
                     put_character(i32::from(code), 0);
                     continue;
                 }
                 extra_char = 0;
                 final_char = 0;
+                extra_pos = 0;
+                extra_len = 0;
                 if list {
                     spaces = is_multispace_at(bytes, idx, col);
                     if !spaces {
@@ -4846,22 +4958,15 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
                     emitted_eol = true;
                     sc = chars.eol;
                     highlight = retired::HLF_AT;
-                } else if code != 0
-                    && *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(code as usize) & 7
-                        > 1
-                {
-                    extra = i32::from(
-                        *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(code as usize)
-                            & 7,
-                    ) - 1;
-                    let trans = core::ffi::CStr::from_ptr(translated(i32::from(code), true).cast())
-                        .to_bytes();
-                    if let Some((&first, rest)) = trans.split_first() {
-                        sc = ascii_character(first);
-                        extra_text = rest;
+                } else if code != 0 && host::chartab_byte(code) & 7 > 1 {
+                    extra = i32::from(host::chartab_byte(code) & 7) - 1;
+                    let tlen = translated_copy(i32::from(code), true, &mut extra_buf);
+                    if tlen > 0 {
+                        sc = ascii_character(extra_buf[0]);
+                        extra_pos = 1;
+                        extra_len = tlen;
                     } else {
                         sc = 0;
-                        extra_text = &[];
                     }
                     highlight = retired::HLF_0;
                 } else if code == b' ' {
@@ -4883,8 +4988,9 @@ unsafe fn print_line(text: *const u8, mut list: bool) {
                 break;
             }
             let mut buffer = [0u8; 32];
-            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buffer.as_mut_ptr(), sc);
-            puts(buffer.as_ptr(), highlight, false);
+            let buf_len =
+                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buffer.as_mut_ptr(), sc);
+            puts_bytes(&buffer[..buf_len], highlight, false);
             col += 1;
         }
         if reovim_base::editor_globals::msg_silent() == 0 {
@@ -4896,27 +5002,22 @@ unsafe fn home_message(name: *const u8, highlight: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let text = retired::home_replace_save(ptr::null_mut(), name);
-        outtrans_len(
-            text,
-            crate::garray::string_len(text) as i32,
-            highlight,
-            false,
-        );
+        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        outtrans_bytes(bytes, highlight, false);
         reovim_base::allocation::ops::free(text.cast());
     }
 }
-export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(), {print_line(text,list)});
+export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(), {
+    print_line_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), list);
+});
 export!(reovim_msg_home_replace,(name:*const u8)->(), {home_message(name,0)});
 export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(), {home_message(name,highlight)});
 
 fn abort_formatted() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if retired::ABORT_INTERNAL {
-            put_character(10, 0);
-            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-            std::process::abort();
-        }
+    if retired::ABORT_INTERNAL {
+        put_character(10, 0);
+        host::ui_flush();
+        std::process::abort();
     }
 }
 fn schedule_error(multiple: bool) {
@@ -4927,13 +5028,17 @@ fn schedule_error(multiple: bool) {
     }
 }
 export!(reovim_message_format,(output:*mut u8,capacity:usize,format:*const u8,context:*mut c_void)->(), {crate::format::output::reovim_vsnprintf_typval(output,capacity,format,context,ptr::null_mut());});
-export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message(host::io_buffer(),highlight,false,false))});
-export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message(host::io_buffer(),highlight,true,false))});
-export!(reovim_swmsg,(highlight:bool)->(), {warning(host::io_buffer(),highlight,true)});
-export!(reovim_semsg,()->bool, {error(host::error_buffer(),c"emsg".as_ptr().cast(),host::error_highlight(),false)});
-export!(reovim_semsgv,()->bool, {error(host::error_buffer(),c"emsg".as_ptr().cast(),host::error_highlight(),false)});
-export!(reovim_semsg_multiline,(kind:*const u8)->bool, {error(host::multiline_buffer(),kind,host::error_highlight(),true)});
-export!(reovim_siemsg,()->(), {error(host::error_buffer(),c"emsg".as_ptr().cast(),host::error_highlight(),false);abort_formatted();});
+export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,false,false))});
+export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true,false))});
+export!(reovim_swmsg,(highlight:bool)->(), {warning_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true)});
+export!(reovim_semsg,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false)});
+export!(reovim_semsgv,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false)});
+export!(reovim_semsg_multiline,(kind:*const u8)->bool, {
+    let text = core::ffi::CStr::from_ptr(host::multiline_buffer().cast());
+    let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
+    error_cstr(text, kind_cstr, host::error_highlight(), true)
+});
+export!(reovim_siemsg,()->(), {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false);abort_formatted();});
 export!(safe reovim_msg_schedule_semsg,()->(), {schedule_error(false)});
 export!(safe reovim_msg_schedule_semsg_multiline,()->(), {schedule_error(true)});
 
@@ -4985,9 +5090,9 @@ pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, i
             return;
         }
         typed_format(host::error_buffer(), host::io_capacity(), format, value);
-        error(
-            host::error_buffer(),
-            c"emsg".as_ptr().cast(),
+        error_cstr(
+            core::ffi::CStr::from_ptr(host::error_buffer().cast()),
+            Some(c"emsg"),
             host::error_highlight(),
             false,
         );
@@ -5014,25 +5119,24 @@ fn format_more_lines_message(
 }
 
 fn more_lines(n: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if reovim_base::editor_globals::global_busy() != 0
-            || !reovim_messaging()
-            || (!(*host::kept()).is_null()
-                && !host::kept_more().load(core::sync::atomic::Ordering::Relaxed))
-        {
-            return;
-        }
-        let count = n.wrapping_abs();
-        if i64::from(count) <= *host::report() {
-            return;
-        }
-        let mut buf = [0u8; retired::MSG_BUF_LEN];
-        let _ = format_more_lines_message(n, *host::interrupt(), &mut buf);
-        if message(buf.as_ptr(), 0, false, false) {
-            keep_message(buf.as_ptr(), 0);
-            host::kept_more().store(true, core::sync::atomic::Ordering::Relaxed);
-        }
+    // SAFETY: Queries main-thread messaging state.
+    let active = unsafe { reovim_messaging() };
+    if reovim_base::editor_globals::global_busy() != 0
+        || !active
+        || (host::has_kept() && !host::kept_more().load(core::sync::atomic::Ordering::Relaxed))
+    {
+        return;
+    }
+    let count = n.wrapping_abs();
+    if i64::from(count) <= host::report_val() {
+        return;
+    }
+    let mut buf = [0u8; retired::MSG_BUF_LEN];
+    let len = format_more_lines_message(n, host::interrupt_val(), &mut buf);
+    let text = core::ffi::CStr::from_bytes_until_nul(&buf[..=len]).unwrap_or(c"");
+    if message_cstr(text, 0, false, false) {
+        keep_message_bytes(Some(text.to_bytes()), 0);
+        host::kept_more().store(true, core::sync::atomic::Ordering::Relaxed);
     }
 }
 unsafe fn progress(
@@ -5203,8 +5307,23 @@ pub mod host {
     }
 
     #[inline]
+    pub(super) fn ui_ext_multigrid() -> bool {
+        read_global(ui_ext().wrapping_add(6))
+    }
+
+    #[inline]
     pub(super) fn scrolled_val() -> i32 {
         read_global(scrolled())
+    }
+
+    #[inline]
+    pub(super) fn set_scrolled(value: i32) {
+        write_global(scrolled(), value);
+    }
+
+    #[inline]
+    pub(super) fn add_scrolled(delta: i32) {
+        set_scrolled(scrolled_val() + delta);
     }
 
     #[inline]
@@ -5220,6 +5339,26 @@ pub mod host {
     #[inline]
     pub(super) fn message_row_val() -> i32 {
         read_global(message_row())
+    }
+
+    #[inline]
+    pub(super) fn set_message_row(value: i32) {
+        write_global(message_row(), value);
+    }
+
+    #[inline]
+    pub(super) fn command_row_val() -> i32 {
+        read_global(command_row())
+    }
+
+    #[inline]
+    pub(super) fn set_command_row(value: i32) {
+        write_global(command_row(), value);
+    }
+
+    #[inline]
+    pub(super) fn position_val() -> i32 {
+        read_global(position())
     }
 
     #[inline]
@@ -5253,8 +5392,143 @@ pub mod host {
     }
 
     #[inline]
+    pub(super) fn set_state(value: i32) {
+        write_global(state(), value);
+    }
+
+    #[inline]
     pub(super) fn set_wait_return(value: bool) {
         write_global(wait_return(), value);
+    }
+
+    #[inline]
+    pub(super) fn more_val() -> i32 {
+        read_global(more())
+    }
+
+    #[inline]
+    pub(super) fn set_more(value: i32) {
+        write_global(more(), value);
+    }
+
+    #[inline]
+    pub(super) fn no_more_val() -> bool {
+        read_global(no_more())
+    }
+
+    #[inline]
+    pub(super) fn quit_more_val() -> bool {
+        read_global(quit_more())
+    }
+
+    #[inline]
+    pub(super) fn interrupt_val() -> bool {
+        read_global(interrupt())
+    }
+
+    #[inline]
+    pub(super) fn set_interrupt(value: bool) {
+        write_global(interrupt(), value);
+    }
+
+    #[inline]
+    pub(super) fn redirect_off_val() -> bool {
+        read_global(redirect_off())
+    }
+
+    #[inline]
+    pub(super) fn need_clear_val() -> bool {
+        read_global(need_clear())
+    }
+
+    #[inline]
+    pub(super) fn set_need_clear(value: bool) {
+        write_global(need_clear(), value);
+    }
+
+    #[inline]
+    pub(super) fn error_silent_val() -> i32 {
+        read_global(error_silent())
+    }
+
+    #[inline]
+    pub(super) fn assert_fails_val() -> bool {
+        read_global(assert_fails())
+    }
+
+    #[inline]
+    pub(super) fn inc_did_error() {
+        write_global(did_error(), read_global(did_error()) + 1);
+    }
+
+    #[inline]
+    pub(super) fn set_nowait(value: bool) {
+        write_global(nowait(), value);
+    }
+
+    #[inline]
+    pub(super) fn error_bell_val() -> i32 {
+        read_global(error_bell())
+    }
+
+    #[inline]
+    pub(super) fn report_val() -> i64 {
+        read_global(report())
+    }
+
+    #[inline]
+    pub(super) fn verbose_level_val() -> i64 {
+        read_global(verbose_level())
+    }
+
+    #[inline]
+    pub(super) fn filter_force_val() -> bool {
+        read_global(filter_force())
+    }
+
+    #[inline]
+    pub(super) fn arabic_bidi_active() -> bool {
+        read_global(arabic()) != 0 && read_global(bidi()) == 0
+    }
+
+    #[inline]
+    pub(super) fn display_uhex() -> bool {
+        read_global(display_flags()) & uhex_mask() != 0
+    }
+
+    #[inline]
+    pub(super) fn kept_ptr() -> *const u8 {
+        read_global(kept()).cast_const()
+    }
+
+    #[inline]
+    pub(super) fn has_kept() -> bool {
+        !kept_ptr().is_null()
+    }
+
+    #[inline]
+    pub(super) fn set_kept(bytes: Option<&[u8]>) {
+        // SAFETY: Main-thread `keep_msg` owns an xmalloc'd NUL-terminated buffer (or null).
+        unsafe {
+            reovim_base::allocation::ops::free((*kept()).cast());
+            *kept() = match bytes {
+                Some(b) => crate::allocation::reovim_xmemdupz(b.as_ptr().cast(), b.len()).cast(),
+                None => core::ptr::null_mut(),
+            };
+        }
+    }
+
+    #[inline]
+    pub(super) fn clear_kept() {
+        set_kept(None);
+    }
+
+    #[inline]
+    pub(super) fn no_wait_return_add(delta: i32) {
+        let slot = crate::startup::globals_retired::no_wait_return
+            .get()
+            .cast::<i32>();
+        write_global(slot, read_global(slot) + delta);
     }
 
     #[inline]
@@ -5274,8 +5548,13 @@ pub mod host {
     }
 
     #[inline]
+    pub(super) fn default_hl_at(idx: i32) -> i32 {
+        read_global(read_global(default_hl()).wrapping_add(idx as usize))
+    }
+
+    #[inline]
     pub(super) fn default_hl_msg() -> i32 {
-        read_global(read_global(default_hl()).wrapping_add(super::retired::HLF_MSG as usize))
+        default_hl_at(super::retired::HLF_MSG)
     }
 
     #[inline]
@@ -5283,6 +5562,79 @@ pub mod host {
         let grid = default_grid();
         // SAFETY: `default_grid` is a live main-thread `ScreenGrid*`.
         !grid.is_null() && unsafe { !(*grid).chars.is_null() }
+    }
+
+    #[inline]
+    pub(super) fn message_grid_pending_comp_index_update() -> bool {
+        let grid = message_grid();
+        // SAFETY: `message_grid` is a live main-thread `ScreenGrid*`.
+        !grid.is_null() && unsafe { !(*grid).chars.is_null() && (*grid).pending_comp_index_update }
+    }
+
+    #[inline]
+    pub(super) fn shortmess(flag: i32) -> bool {
+        // SAFETY: Main-thread options lookup for `shortmess` flag.
+        unsafe { crate::options::reovim_shortmess(flag) }
+    }
+
+    #[inline]
+    pub(super) fn isprint(code: i32) -> bool {
+        // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table.
+        unsafe {
+            crate::unicode::reovim_isprint(
+                code,
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+            )
+        }
+    }
+
+    #[inline]
+    pub(super) fn syn_id2attr(highlight: i32) -> i32 {
+        if highlight == 0 {
+            return 0;
+        }
+        // SAFETY: Main-thread highlight lookup upcall (`hg_syn_id2attr`).
+        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(highlight) }
+    }
+
+    #[inline]
+    pub(super) fn chartab_byte(b: u8) -> u8 {
+        // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table.
+        let table = unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab() };
+        read_global(table.wrapping_add(b as usize))
+    }
+
+    #[inline]
+    pub(super) fn char2cells(code: i32) -> i32 {
+        // SAFETY: Main-thread width options and Unicode property callback uphold `reovim_utf_char2cells` invariants.
+        unsafe {
+            let widths = crate::value::mbyte::retired::reovim_width_options();
+            crate::unicode::reovim_utf_char2cells(
+                code,
+                &widths,
+                crate::options::host::unicode_property(),
+            )
+        }
+    }
+
+    #[inline]
+    pub(super) fn beep(kind: u32) {
+        // SAFETY: Main-thread UI beep upcall.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(kind) };
+    }
+
+    #[inline]
+    pub(super) fn ui_flush() {
+        // SAFETY: Main-thread UI flush upcall.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() };
+    }
+
+    #[inline]
+    pub(super) fn v_set_cstr(index: i32, text: &core::ffi::CStr) {
+        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+        unsafe {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(index, text.as_ptr().cast(), -1);
+        }
     }
 
     #[inline]
@@ -5504,6 +5856,7 @@ pub unsafe fn format_to_buf_safelen(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     let printed = unsafe { format_values(dst, capacity, format, args) };
     if printed < 0 {
+        // SAFETY: `capacity > 0` and caller guarantees `dst` is writable.
         unsafe { *dst = 0 };
         0
     } else {
@@ -5528,48 +5881,34 @@ fn truncated_message_slice(text: &[u8], max_cap: usize) -> &[u8] {
 }
 
 pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
-    // SAFETY: Main-thread message subsystem state and NUL-terminated local `buf` uphold Neovim invariants.
-    unsafe {
-        if error_not_now() {
-            return true;
-        }
-        let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
-        error(
-            buf.as_ptr(),
-            c"emsg".as_ptr().cast(),
-            host::error_highlight(),
-            false,
-        )
+    if error_not_now() {
+        return true;
     }
+    let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    error_cstr(cstr, Some(c"emsg"), host::error_highlight(), false)
 }
 
 pub unsafe fn siemsg_bytes(text: &[u8]) {
-    // SAFETY: Main-thread message subsystem state and NUL-terminated local `buf` uphold Neovim invariants.
-    unsafe {
-        if error_not_now() {
-            return;
-        }
-        let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
-        error(
-            buf.as_ptr(),
-            c"emsg".as_ptr().cast(),
-            host::error_highlight(),
-            false,
-        );
-        abort_formatted();
+    if error_not_now() {
+        return;
     }
+    let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    error_cstr(cstr, Some(c"emsg"), host::error_highlight(), false);
+    abort_formatted();
 }
 
 pub unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
-    // SAFETY: Main-thread message subsystem state and NUL-terminated local `buf` uphold Neovim invariants.
-    unsafe { i32::from(message(buf.as_ptr(), highlight, false, false)) }
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    i32::from(message_cstr(cstr, highlight, false, false))
 }
 
 pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
-    // SAFETY: Main-thread message subsystem state and NUL-terminated local `buf` uphold Neovim invariants.
-    unsafe { i32::from(message(buf.as_ptr(), highlight, true, false)) }
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    i32::from(message_cstr(cstr, highlight, true, false))
 }
 
 pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
@@ -5579,9 +5918,9 @@ pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
             return true;
         }
         format_values(host::error_buffer(), host::io_capacity(), format, args);
-        error(
-            host::error_buffer(),
-            c"emsg".as_ptr().cast(),
+        error_cstr(
+            core::ffi::CStr::from_ptr(host::error_buffer().cast()),
+            Some(c"emsg"),
             host::error_highlight(),
             false,
         )
@@ -5592,22 +5931,27 @@ pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) ->
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         format_values(host::io_buffer(), host::io_capacity(), format, args);
-        i32::from(message(host::io_buffer(), highlight, false, false))
+        i32::from(message_cstr(
+            core::ffi::CStr::from_ptr(host::io_buffer().cast()),
+            highlight,
+            false,
+            false,
+        ))
     }
 }
 
 pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
-    // SAFETY: Main-thread message subsystem state and NUL-terminated local `buf` uphold Neovim invariants.
-    unsafe {
-        if error_not_now() {
-            return true;
-        }
-        let slice = truncated_message_slice(text, host::multiline_capacity());
-        let mut buf = Vec::with_capacity(slice.len() + 1);
-        buf.extend_from_slice(slice);
-        buf.push(0);
-        error(buf.as_ptr(), kind, host::error_highlight(), true)
+    if error_not_now() {
+        return true;
     }
+    let slice = truncated_message_slice(text, host::multiline_capacity());
+    let mut buf = Vec::with_capacity(slice.len() + 1);
+    buf.extend_from_slice(slice);
+    buf.push(0);
+    let text_cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    // SAFETY: Caller passes a valid NUL-terminated `kind` C string (or null).
+    let kind_cstr = unsafe { (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast())) };
+    error_cstr(text_cstr, kind_cstr, host::error_highlight(), true)
 }
 
 pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[FormatArg]) -> bool {
@@ -5622,9 +5966,10 @@ pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[Fo
             format,
             args,
         );
-        error(
-            host::multiline_buffer(),
-            kind,
+        let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
+        error_cstr(
+            core::ffi::CStr::from_ptr(host::multiline_buffer().cast()),
+            kind_cstr,
             host::error_highlight(),
             true,
         )
@@ -5634,10 +5979,8 @@ pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[Fo
 #[allow(dead_code)]
 pub(crate) unsafe fn swmsg_bytes(highlight: bool, text: &[u8]) {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
-    // SAFETY: Main-thread message subsystem state and NUL-terminated local `buf` uphold Neovim invariants.
-    unsafe {
-        warning(buf.as_ptr(), highlight, true);
-    }
+    let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
+    warning_cstr(cstr, highlight, true);
 }
 
 pub(crate) unsafe fn msg_schedule_semsg_bytes(text: &[u8]) {
