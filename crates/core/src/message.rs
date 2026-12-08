@@ -2910,20 +2910,20 @@ export!(safe reovim_messaging, () -> bool, { is_messaging() });
 export!(safe reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
 export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && host::error_silent_val()==0 && !host::assert_fails_val() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
 
-fn screen_size_cstr(text: &core::ffi::CStr) -> i32 {
-    let arabic = host::arabic_bidi_active();
-    // SAFETY: `text` is a valid NUL-terminated C string; width options and callbacks are main-thread static.
-    unsafe {
-        let width = crate::value::mbyte::retired::reovim_width_options();
-        crate::text::reovim_text_screen_size(
-            text.as_ptr().cast(),
-            i32::MAX,
-            &width,
-            crate::options::host::unicode_property(),
-            host::breaks(),
-            arabic,
-        )
+fn screen_size_bytes(bytes: &[u8]) -> i32 {
+    let mut offset = 0usize;
+    let mut width = 0i32;
+    while offset < bytes.len() && bytes[offset] != 0 {
+        let rest = &bytes[offset..];
+        width = width.wrapping_add(pointer_cells_slice(rest));
+        offset += (cluster_slice(rest, false) as usize).max(1);
     }
+    width
+}
+
+#[inline]
+fn screen_size_cstr(text: &core::ffi::CStr) -> i32 {
+    screen_size_bytes(text.to_bytes())
 }
 
 fn pointer_cells_slice(bytes: &[u8]) -> i32 {
