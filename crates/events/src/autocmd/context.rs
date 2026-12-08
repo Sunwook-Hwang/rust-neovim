@@ -39,27 +39,34 @@ pub struct Deferred {
 }
 /// Address token: the only former field, `set_reference`, is the direct `set_bufref` call
 /// now; the type stays because entry points still pass `&reovim_autocmd_context_host`.
-fn is_window(win: *mut c_void) -> bool {
+fn windows_slots() -> &'static [WindowSlot] {
     // SAFETY: `WINDOWS` points to the editor-owned `aucmd_win_vec`; when `size > 0`, `items` holds `size` valid `WindowSlot`s.
-    let slots = unsafe {
-        if (*WINDOWS).size == 0 {
+    unsafe {
+        let vec = &*WINDOWS;
+        if vec.size == 0 {
             &[]
         } else {
-            core::slice::from_raw_parts((*WINDOWS).items, (*WINDOWS).size)
+            core::slice::from_raw_parts(vec.items, vec.size)
         }
-    };
-    slots.iter().any(|slot| slot.used && slot.window == win)
+    }
+}
+
+fn is_window(win: *mut c_void) -> bool {
+    windows_slots()
+        .iter()
+        .any(|slot| slot.used && slot.window == win)
 }
 /// First window in the current tab page that shows `buf`, or null (the `aucmd_prepbuf` search).
 fn window_showing(buf: *mut c_void) -> *mut c_void {
+    use reovim_base::typed_refs::{LiveWindow, WindowIter};
     // SAFETY: Walks the main-thread `firstwin` window list.
     unsafe {
-        let mut candidate = *crate::autocmd::engine::FIRST_WINDOW;
-        while !candidate.is_null() {
-            if *field::<*mut c_void>(candidate, crate::autocmd::engine::WINDOW[0]) == buf {
-                return candidate;
+        for win_ref in WindowIter::from_raw(*engine::FIRST_WINDOW) {
+            if let Some(win) = LiveWindow::from_raw(win_ref.as_ptr())
+                && win.buffer().is_some_and(|b| b.as_ptr() == buf)
+            {
+                return win.as_ptr();
             }
-            candidate = *field::<*mut c_void>(candidate, crate::autocmd::engine::WINDOW[2]);
         }
         ptr::null_mut()
     }
@@ -70,16 +77,13 @@ fn window_showing(buf: *mut c_void) -> *mut c_void {
 /// stay the same.
 pub(crate) fn autocmd_window_needed(buf: *mut c_void) -> bool {
     // SAFETY: Main thread; reads `curbuf` and `aucmd_win_vec`.
-    unsafe {
-        if buf == *super::CURRENT_BUFFER.cast_mut() || !window_showing(buf).is_null() {
-            return false;
-        }
-        let mut index = 0;
-        while index < (*WINDOWS).size && (*(*WINDOWS).items.add(index)).used {
-            index += 1;
-        }
-        index == (*WINDOWS).size || (*(*WINDOWS).items.add(index)).window.is_null()
+    if buf == unsafe { *super::CURRENT_BUFFER.cast_mut() } || !window_showing(buf).is_null() {
+        return false;
     }
+    windows_slots()
+        .iter()
+        .find(|slot| !slot.used)
+        .is_none_or(|slot| slot.window.is_null())
 }
 fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
     // SAFETY: Main thread; `buf` is a live `buf_T` and `save` is a valid `AutoCommandSave`.
@@ -95,10 +99,10 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
         let mut temporary = ptr::null_mut();
         let mut index = (*WINDOWS).size;
         if win.is_null() {
-            index = 0;
-            while index < (*WINDOWS).size && (*(*WINDOWS).items.add(index)).used {
-                index += 1;
-            }
+            index = windows_slots()
+                .iter()
+                .position(|slot| !slot.used)
+                .unwrap_or((*WINDOWS).size);
             if index == (*WINDOWS).size {
                 if (*WINDOWS).size == (*WINDOWS).capacity {
                     let cap = if (*WINDOWS).capacity == 0 {
@@ -309,17 +313,27 @@ fn restore(save: &mut AutoCommandSave) {
     }
 }
 fn all(eap: *mut c_void) {
+    use reovim_base::typed_refs::LiveBuffer;
     // SAFETY: Main thread; `eap` is a valid `exarg_T` for `:doautoall`.
     unsafe {
         let mut arg = *field::<*mut u8>(eap, ARGUMENT);
-        let modelines = reovim_state::autocmd_facade::retired::check_nomodeline(&mut arg);
+        let modelines = match reovim_base::text::strip_nomodeline_prefix(
+            CStr::from_ptr(arg.cast()).to_bytes(),
+        ) {
+            Some(offset) => {
+                arg = arg.add(offset);
+                false
+            }
+            None => true,
+        };
         let mut result = 1;
         let mut did = false;
-        let mut buf = *BUFFERS;
+        let mut cur_buf = LiveBuffer::from_raw(*BUFFERS);
         let mut save = MaybeUninit::<AutoCommandSave>::zeroed().assume_init();
         let mut reference = MaybeUninit::<BufferReference>::uninit();
-        while !buf.is_null() {
-            if !(*field::<*mut c_void>(buf, BUFFER[2])).is_null() && buf != *super::CURRENT_BUFFER {
+        while let Some(live_buf) = cur_buf {
+            let buf = live_buf.as_ptr();
+            if live_buf.is_loaded() && buf != *super::CURRENT_BUFFER {
                 prepare(&mut save, buf);
                 crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
                     reference.as_mut_ptr().cast(),
@@ -341,7 +355,7 @@ fn all(eap: *mut c_void) {
                     break;
                 }
             }
-            buf = *field::<*mut c_void>(buf, engine::BUFFER[9]);
+            cur_buf = live_buf.next();
         }
         if result != 0 {
             dispatch::reovim_autocmd_do(arg, false, &mut did);
@@ -419,10 +433,10 @@ fn deferred(argv: *mut *mut c_void) {
             let event: *mut crate::value::Dict =
                 super::retired::get_v_event(ptr::addr_of_mut!(saved_event).cast()).cast();
             let data = (*ev).data;
-            if !data.is_null() && (*data).kind == 6 {
-                let mut i = 0;
-                while i < (*data).data.dict.size {
-                    let item = *(*data).data.dict.items.add(i);
+            if !data.is_null() && (*data).kind == 6 && (*data).data.dict.size > 0 {
+                let items =
+                    core::slice::from_raw_parts((*data).data.dict.items, (*data).data.dict.size);
+                for &item in items {
                     let mut tv = Value {
                         kind: 0,
                         lock: 0,
@@ -431,12 +445,10 @@ fn deferred(argv: *mut *mut c_void) {
                     super::retired::object_to_vim(item.value, &mut tv, &mut error);
                     if error.kind != 0 {
                         super::retired::api_clear_error(&mut error);
-                        i += 1;
                         continue;
                     }
                     value::reovim_tv_dict_add_tv(event, item.key.data, item.key.size, &tv);
                     super::retired::tv_clear(&mut tv);
-                    i += 1;
                 }
             }
             value::reovim_tv_dict_set_keys_readonly(event);

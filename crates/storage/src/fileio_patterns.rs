@@ -5,9 +5,9 @@ use crate::upcalls::{
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
-    allocation::{reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
+    allocation::{reovim_xmemdupz, reovim_xstrdup},
     paths::{BACKSLASH, UNIX, WINDOWS, separator},
-    text::{length, reovim_text_chartab},
+    text::{copy_option_part_bytes, length, reovim_text_chartab, skip_to_option_part_offset},
 };
 
 /// Translates a filename wildcard pattern (`full[..limit_len]`) into a Vim regex byte string.
@@ -142,6 +142,38 @@ fn translate_pattern_bytes(
     Ok((out, has_dirs))
 }
 
+/// Translates `full[..limit_len]` into a Vim regex byte vector, invoking `on_error` on
+/// unmatched braces.
+fn translate_or_report(
+    full: &[u8],
+    limit_len: usize,
+    no_backslash: bool,
+    is_fname_char: impl Fn(u8) -> bool,
+    on_error: impl FnOnce(&'static core::ffi::CStr),
+) -> Option<(Vec<u8>, bool)> {
+    match translate_pattern_bytes(full, limit_len, cfg!(windows), no_backslash, is_fname_char) {
+        Ok(res) => Some(res),
+        Err(msg) => {
+            on_error(msg);
+            None
+        }
+    }
+}
+
+/// Copies the next comma-separated option part from `list[offset..]` into `scratch`,
+/// returning `(part_len, next_offset)` or `None` when `offset >= list.len()`.
+fn next_option_part(list: &[u8], offset: usize, scratch: &mut [u8]) -> Option<(usize, usize)> {
+    if offset >= list.len() {
+        return None;
+    }
+    let rest = &list[offset..];
+    let (part_len, consumed) = copy_option_part_bytes(rest, b",", scratch);
+    let next_offset = offset + consumed + skip_to_option_part_offset(&rest[consumed..]);
+    Some((part_len, next_offset))
+}
+
+/// # Safety
+/// Caller passes a valid NUL-terminated `p`, optional `limit` within `p`, and optional writable `dirs`.
 pub unsafe fn translate(
     p: *const u8,
     limit: *const u8,
@@ -163,27 +195,30 @@ pub unsafe fn translate(
             return reovim_xstrdup(c"^$".as_ptr().cast());
         }
         let full = slice::from_raw_parts(p, full_len);
-        match translate_pattern_bytes(full, limit_len, cfg!(windows), no_backslash != 0, |next| {
-            reovim_text_chartab(
-                i32::from(next),
-                reovim_upcall_l4e_t_chartab(),
-                0x40, /* CT_FNAME_CHAR */
-                true,
-            )
-        }) {
-            Ok((out, has_dirs)) => {
-                if !dirs.is_null() && has_dirs {
-                    *dirs = 1;
-                }
-                reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
-            }
-            Err(msg) => {
-                reovim_base::upcalls::emsg_cstr(msg.as_ptr().cast());
-                ptr::null_mut()
-            }
+        let Some((out, has_dirs)) = translate_or_report(
+            full,
+            limit_len,
+            no_backslash != 0,
+            |next| {
+                reovim_text_chartab(
+                    i32::from(next),
+                    reovim_upcall_l4e_t_chartab(),
+                    0x40, /* CT_FNAME_CHAR */
+                    true,
+                )
+            },
+            |msg| reovim_base::upcalls::emsg_cstr(msg.as_ptr().cast()),
+        ) else {
+            return ptr::null_mut();
+        };
+        if !dirs.is_null() && has_dirs {
+            *dirs = 1;
         }
+        reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
     }
 }
+/// # Safety
+/// Caller passes valid pattern/prog and NUL-terminated path pointers.
 pub unsafe fn matches(
     pat: *mut u8,
     prog: *mut *mut c_void,
@@ -199,13 +234,12 @@ pub unsafe fn matches(
         } else {
             *prog
         };
+        let ic = !p.is_null() && *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
         let ok = !p.is_null()
             && if dirs != 0 {
-                let ic = *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
                 reovim_upcall_l2_path_regexec_ic(p, ic, full)
                     || (!short.is_null() && reovim_upcall_l2_path_regexec_ic(p, ic, short))
             } else {
-                let ic = *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
                 reovim_upcall_l2_path_regexec_ic(p, ic, tail)
             };
         if prog.is_null() {
@@ -216,6 +250,8 @@ pub unsafe fn matches(
         ok
     }
 }
+/// # Safety
+/// Caller passes valid NUL-terminated option list, file paths, and writable `scratch[..cap]`.
 pub unsafe fn matches_list(
     list: *mut u8,
     short: *mut u8,
@@ -227,6 +263,11 @@ pub unsafe fn matches_list(
     unsafe {
         let tail = reovim_base::paths::path_tail_cstr(short);
         let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
+        let scratch_buf = if cap == 0 {
+            &mut []
+        } else {
+            slice::from_raw_parts_mut(scratch, cap)
+        };
         let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
         FILEPAT_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
@@ -265,41 +306,46 @@ pub unsafe fn matches_list(
             // Parts past the compiled prefix run in order like upstream `match_file_list`:
             // stop at the first match, and once a part fails, never cache it or anything
             // after it, so its error is raised again on every call.
-            let mut p = list.add(entry.pending);
-            while *p != 0 {
-                let start = p.offset_from(list) as usize;
-                reovim_base::text::copy_option_part_cstr(
-                    &mut p,
-                    scratch,
-                    cap,
-                    c",".as_ptr().cast_mut().cast(),
-                );
-                let mut dirs = 0;
-                let pat = translate(scratch, ptr::null(), &mut dirs, 0);
-                if pat.is_null() {
+            let mut offset = entry.pending;
+            while let Some((part_len, next_offset)) = next_option_part(key, offset, scratch_buf) {
+                let Some((mut pat, has_dirs)) = translate_or_report(
+                    &scratch_buf[..part_len],
+                    part_len,
+                    false,
+                    |next| {
+                        reovim_text_chartab(
+                            i32::from(next),
+                            reovim_upcall_l4e_t_chartab(),
+                            0x40, /* CT_FNAME_CHAR */
+                            true,
+                        )
+                    },
+                    |msg| reovim_base::upcalls::emsg_cstr(msg.as_ptr().cast()),
+                ) else {
                     if !entry.failed {
                         entry.failed = true;
-                        entry.pending = start;
+                        entry.pending = offset;
                     }
                     return false;
-                }
-                let dirs = i32::from(dirs);
+                };
+                pat.push(0);
+                let dirs = i32::from(has_dirs);
                 let hit = if entry.failed {
-                    matches(pat, ptr::null_mut(), full, short, tail, dirs)
+                    matches(pat.as_mut_ptr(), ptr::null_mut(), full, short, tail, dirs)
                 } else {
-                    let prog = reovim_upcall_l3_vim_regcomp(pat, 1);
+                    let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
                     if prog.is_null() {
                         entry.failed = true;
-                        entry.pending = start;
+                        entry.pending = offset;
                         false
                     } else {
                         entry.progs.push(CompiledProg { prog, dirs });
-                        entry.pending = p.offset_from(list) as usize;
+                        entry.pending = next_offset;
                         let last = entry.progs.last_mut().unwrap();
                         matches(ptr::null_mut(), &mut last.prog, full, short, tail, dirs)
                     }
                 };
-                reovim_xfree(pat.cast());
+                offset = next_offset;
                 if hit {
                     return true;
                 }

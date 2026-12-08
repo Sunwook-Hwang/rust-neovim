@@ -21,11 +21,17 @@ pub use edit::reovim_diff_mark_adjust;
 pub(crate) use retired::diff_tabs;
 pub use status::reovim_diff_redraw;
 
-use crate::allocation::{xcalloc, xfree};
+use crate::allocation::xfree;
 use crate::linematch::{File, linematch_nbuffers};
-use crate::options::{field, load};
+use crate::value::window::host::{
+    curbuf_live, curtab_live, curtab_live_mut, curwin_live, curwin_live_mut, firsttab_live,
+    firsttab_live_mut, firstwin_live,
+};
 use core::{ffi::c_void, ops::Range, ptr};
-use reovim_base::typed_refs::{FieldOffset, LiveTabpage, LiveTabpageMut, TabpageTag};
+use reovim_base::typed_refs::{
+    BufferTag, FieldOffset, LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut,
+    TabpageTag, WindowTag, win,
+};
 
 const SLOTS: usize = 8;
 type Buffers = [*mut c_void; SLOTS];
@@ -46,15 +52,6 @@ impl Block {
 }
 
 type BlockList = Vec<Block>;
-
-/// Borrow a tabpage's `BlockList` as a safe slice (empty when the C slot is null).
-///
-/// # Safety
-/// `head` must be null or point to a live `Box<BlockList>` owned by the tabpage.
-unsafe fn blocks_slice<'a>(head: *const BlockList) -> &'a [Block] {
-    // SAFETY: Caller guarantees `head` is null or a live `BlockList`.
-    unsafe { head.as_ref().map_or(&[], Vec::as_slice) }
-}
 
 /// Ensure a tabpage's `BlockList` is allocated and return a mutable reference to it.
 ///
@@ -366,7 +363,7 @@ fn buffer_slot(buffers: &Buffers, buffer: *mut c_void) -> Option<usize> {
     buffers.iter().position(|&b| b == buffer)
 }
 
-extern "C" fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32 {
+fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32 {
     buffer_slot(buffers, buffer).unwrap_or(SLOTS) as i32
 }
 
@@ -450,91 +447,99 @@ fn is_line_in_fold(spans: &[BlockSpan], slot: usize, line: i32, context: i64) ->
 fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
     // SAFETY: Caller passes live window pointers `from` and `to` and verified `tabs` offsets.
     unsafe {
-        let from_buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        let tab = *crate::value::window::host::current_tab();
-        let src = reovim_diff_buf_idx(from_buffer, &*field(tab, tabs.buffers));
+        let (Some(from_win), Some(mut to_win)) =
+            (LiveWindow::from_raw(from), LiveWindowMut::from_raw(to))
+        else {
+            return;
+        };
+        let Some(from_buf) = from_win.buffer() else {
+            return;
+        };
+        let Some(tab) = curtab_live() else {
+            return;
+        };
+        let src = reovim_diff_buf_idx(from_buf.as_ptr(), &tab.read(tabs.buffers_field()));
         if src == SLOTS as i32 {
             return;
         }
-        if load::<i32>(tab, tabs.invalid) != 0 {
+        if tab.read(tabs.invalid_field()) != 0 {
             update::reovim_ex_diffupdate(false);
         }
         // Updating the diff can rebuild the list or change the current tab.
-        let tab = *crate::value::window::host::current_tab();
-        let first = load::<*const BlockList>(tab, tabs.first);
-        let spans = collect_spans(blocks_slice(first));
-        let line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
-            .read(reovim_state::typed_refs::win::TOPLINE);
-        let to_line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
-            .field(reovim_state::typed_refs::win::TOPLINE);
-        let to_fill = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
-            .field(reovim_state::typed_refs::win::TOPFILL);
-        let to_buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        let last = reovim_state::typed_refs::BufferRef::from_raw_unchecked(to_buffer)
-            .read(reovim_state::typed_refs::buf::LINES);
-        *to_fill = 0;
+        let Some(tab) = curtab_live() else {
+            return;
+        };
+        let spans = DiffTabs::spans_from_head(tab.read(tabs.first_field()));
+        let line = from_win.read(win::TOPLINE);
+        let (to_buf_ptr, last) = {
+            let Some(to_buf) = to_win.as_ref().buffer() else {
+                return;
+            };
+            (to_buf.as_ptr(), to_buf.line_count())
+        };
+        to_win.write(win::TOPFILL, 0);
         let src_idx = src as usize;
-        if let Some(block) = spans
+        let mut new_topline = if let Some(block) = spans
             .iter()
             .find(|b| line <= b.line[src_idx] + b.count[src_idx])
         {
-            let buffers = &*field(tab, tabs.buffers);
-            let dst = reovim_diff_buf_idx(to_buffer, buffers);
+            let buffers = tab.read(tabs.buffers_field());
+            let dst = reovim_diff_buf_idx(to_buf_ptr, &buffers);
             if dst == SLOTS as i32 {
                 return;
             }
             let dst_idx = dst as usize;
-            *to_line = line + (block.line[dst_idx] - block.line[src_idx]);
+            let mut computed = line + (block.line[dst_idx] - block.line[src_idx]);
             if line >= block.line[src_idx] {
-                (*to_line, *to_fill) = calculate_topfill_and_topline_spans(
+                let topfill;
+                (computed, topfill) = calculate_topfill_and_topline_spans(
                     &spans,
-                    active_mask(buffers),
+                    active_mask(&buffers),
                     src_idx,
                     dst_idx,
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
-                        .read(reovim_state::typed_refs::win::TOPLINE),
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
-                        .read(reovim_state::typed_refs::win::TOPFILL),
+                    from_win.read(win::TOPLINE),
+                    from_win.read(win::TOPFILL),
                     retired::diff_flags() & 1 != 0,
                 );
+                to_win.write(win::TOPFILL, topfill);
             }
+            computed
         } else {
-            *to_line = last
-                - (reovim_state::typed_refs::BufferRef::from_raw_unchecked(from_buffer)
-                    .read(reovim_state::typed_refs::buf::LINES)
-                    - line);
+            let from_lines = from_win.buffer().map_or(0, |b| b.line_count());
+            last - (from_lines - line)
+        };
+        let botfill = new_topline > last;
+        to_win.write(win::BOTFILL, botfill);
+        if botfill {
+            new_topline = last;
         }
-        let botfill = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
-            .field(reovim_state::typed_refs::win::BOTFILL);
-        *botfill = *to_line > last;
-        if *botfill {
-            *to_line = last;
+        if new_topline < 1 {
+            new_topline = 1;
+            to_win.write(win::TOPFILL, 0);
         }
-        if *to_line < 1 {
-            *to_line = 1;
-            *to_fill = 0;
-        }
+        to_win.write(win::TOPLINE, new_topline);
+        let to_line_ptr = to_win.field_ptr(win::TOPLINE);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to, false);
+        let current_to_line = to_win.as_ref().read(win::TOPLINE);
         crate::value::window::eval_retired::reovim_window_folding(
             to,
-            *to_line,
-            to_line,
+            current_to_line,
+            to_line_ptr,
             ptr::null_mut(),
         );
     }
 }
 
 fn reovim_diff_check_sanity(block: &Block, buffers: &Buffers, line_count: usize) -> bool {
+    let line_count_off = FieldOffset::<BufferTag, i32>::new(line_count);
     active_slots(buffers).all(|slot| {
         let last = i64::from(block.line[slot]) + i64::from(block.count[slot]) - 1;
         // SAFETY: Every active `buffers[slot]` is a live buffer with valid `line_count` field.
-        last <= i64::from(unsafe { load::<i32>(buffers[slot], line_count) })
+        let lines = unsafe { LiveBuffer::from_raw(buffers[slot]) }
+            .map_or(0, |b| b.read(line_count_off));
+        last <= i64::from(lines)
     })
 }
 
@@ -557,12 +562,22 @@ impl DiffTabs {
         FieldOffset::new(self.invalid)
     }
 
+    fn first_field(&self) -> FieldOffset<TabpageTag, *const BlockList> {
+        FieldOffset::new(self.first)
+    }
+
+    fn spans_from_head(head: *const BlockList) -> Vec<BlockSpan> {
+        // SAFETY: `head` is null or points to a live `BlockList` owned by the tabpage.
+        let slice = unsafe { head.as_ref().map_or(&[][..], Vec::as_slice) };
+        collect_spans(slice)
+    }
+
     fn slot(&self, tab: LiveTabpage<'_>, buffer: *mut c_void) -> Option<usize> {
         buffer_slot(&tab.read(self.buffers_field()), buffer)
     }
 
     fn current_slot(&self, buffer: *mut c_void) -> Option<usize> {
-        crate::value::window::host::curtab_live().and_then(|tab| self.slot(tab, buffer))
+        curtab_live().and_then(|tab| self.slot(tab, buffer))
     }
 
     fn set_slot(&self, tab: &mut LiveTabpageMut<'_>, slot: usize, buffer: *mut c_void) {
@@ -573,24 +588,23 @@ impl DiffTabs {
     }
 
     fn current_head(&self) -> *const BlockList {
-        crate::value::window::host::curtab_live().map_or(ptr::null(), |tab| {
-            tab.read(FieldOffset::<TabpageTag, *const BlockList>::new(self.first))
-        })
+        curtab_live().map_or(ptr::null(), |tab| tab.read(self.first_field()))
     }
 
     fn updated_head(&self) -> *const BlockList {
-        // SAFETY: Current tabpage is live; `reovim_ex_diffupdate` updates diff blocks in place.
-        unsafe {
-            if load::<i32>(*crate::value::window::host::current_tab(), self.invalid) != 0 {
-                update::reovim_ex_diffupdate(false);
-            }
-            self.current_head()
+        if curtab_live().is_some_and(|tab| tab.read(self.invalid_field()) != 0) {
+            update::reovim_ex_diffupdate(false);
         }
+        self.current_head()
+    }
+
+    fn updated_spans(&self) -> Vec<BlockSpan> {
+        Self::spans_from_head(self.updated_head())
     }
 }
 
 pub(crate) fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
-    let Some(mut tab) = crate::value::window::host::curtab_live_mut() else {
+    let Some(mut tab) = curtab_live_mut() else {
         return false;
     };
     if tabs.slot(tab.as_ref(), buffer).is_some() {
@@ -608,32 +622,25 @@ pub(crate) fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool 
 fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
     // SAFETY: Caller passes a live window pointer `win` and valid `tabs` descriptor.
     unsafe {
-        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::DIFF)
-            != 0
-        {
-            return reovim_diff_buf_add(buf, tabs);
+        let Some(w) = LiveWindow::from_raw(win) else {
+            return false;
+        };
+        let Some(buf) = w.buffer() else {
+            return false;
+        };
+        let buf_ptr = buf.as_ptr();
+        if w.read(win::DIFF) != 0 {
+            return reovim_diff_buf_add(buf_ptr, tabs);
         }
-        let mut other = *crate::value::window::host::first_win();
-        while !other.is_null() {
-            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                .read(reovim_state::typed_refs::win::BUFFER)
-                == buf
-                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                    .read(reovim_state::typed_refs::win::DIFF)
-                    != 0
-            {
+        let mut other = firstwin_live();
+        while let Some(ow) = other {
+            if ow.buffer().is_some_and(|b| b.as_ptr() == buf_ptr) && ow.read(win::DIFF) != 0 {
                 return true;
             }
-            other = reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast();
+            other = ow.next();
         }
-        if let Some(mut tab) = crate::value::window::host::curtab_live_mut()
-            && let Some(slot) = tabs.slot(tab.as_ref(), buf)
+        if let Some(mut tab) = curtab_live_mut()
+            && let Some(slot) = tabs.slot(tab.as_ref(), buf_ptr)
         {
             tabs.set_slot(&mut tab, slot, ptr::null_mut());
             diff_redraw(true);
@@ -644,7 +651,7 @@ fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
 
 fn reovim_diff_buf_clear(tabs: &DiffTabs) {
     for slot in 0..SLOTS {
-        let Some(mut tab) = crate::value::window::host::curtab_live_mut() else {
+        let Some(mut tab) = curtab_live_mut() else {
             return;
         };
         if !tab.as_ref().read(tabs.buffers_field())[slot].is_null() {
@@ -661,43 +668,41 @@ pub(crate) fn reovim_diff_buf_delete(
     redraw: *mut bool,
     valid: i32,
 ) {
-    // SAFETY: Caller passes a live `buf` pointer, writable `redraw`, and valid `tabs`.
-    unsafe {
-        let mut tab = crate::value::window::host::firsttab_live_mut();
-        while let Some(mut t) = tab {
-            if let Some(slot) = tabs.slot(t.as_ref(), buf) {
-                tabs.set_slot(&mut t, slot, ptr::null_mut());
-                if t.as_ptr() == *crate::value::window::host::current_tab() {
+    let cur_tab = curtab_live().map(|t| t.as_ptr());
+    let cur_win = curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+    let mut tab = firsttab_live_mut();
+    while let Some(mut t) = tab {
+        if let Some(slot) = tabs.slot(t.as_ref(), buf) {
+            tabs.set_slot(&mut t, slot, ptr::null_mut());
+            if cur_tab == Some(t.as_ptr()) {
+                // SAFETY: Caller passes writable `redraw` and live current window for `redraw_later`.
+                unsafe {
                     *redraw = true;
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                        *crate::value::window::host::current_win(),
-                        valid,
-                    );
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur_win, valid);
                 }
             }
-            tab = t.into_next();
         }
+        tab = t.into_next();
     }
 }
 
 pub(crate) fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
-    // SAFETY: Caller passes a live `buf` pointer and valid `tabs`.
-    unsafe {
-        let mut tab = crate::value::window::host::firsttab_live_mut();
-        while let Some(mut t) = tab {
-            if tabs.slot(t.as_ref(), buf).is_some() {
-                t.write(tabs.invalid_field(), 1);
-                if t.as_ptr() == *crate::value::window::host::current_tab() {
-                    diff_redraw(true);
-                }
+    let cur_tab = curtab_live().map(|t| t.as_ptr());
+    let mut tab = firsttab_live_mut();
+    while let Some(mut t) = tab {
+        if tabs.slot(t.as_ref(), buf).is_some() {
+            t.write(tabs.invalid_field(), 1);
+            if cur_tab == Some(t.as_ptr()) {
+                // SAFETY: Redraw runs on the main thread after invalidating the live current tabpage.
+                unsafe { diff_redraw(true) };
             }
-            tab = t.into_next();
         }
+        tab = t.into_next();
     }
 }
 
 pub(crate) extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
-    let mut tab = crate::value::window::host::firsttab_live();
+    let mut tab = firsttab_live();
     while let Some(t) = tab {
         if tabs.slot(t, buffer).is_some() {
             return true;
@@ -709,120 +714,110 @@ pub(crate) extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTa
 
 fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
     use crate::value::mbyte::Position;
-    // SAFETY: Current window, buffer, and tabpage are live editor objects.
-    unsafe {
-        let cur_line = load::<Position>(
-            *crate::value::window::host::current_win(),
-            crate::value::window::host::win_cursor(),
-        )
-        .line;
-        let Some(slot) = tabs.current_slot(*crate::value::window::host::current_buf()) else {
-            return false;
-        };
-        if tabs.current_head().is_null() {
-            return false;
-        }
-        let spans = collect_spans(blocks_slice(tabs.updated_head()));
-        if spans.is_empty() {
-            return false;
-        }
-        let max_line = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
-        )
-        .read(reovim_state::typed_refs::buf::LINES);
-        let line = next_diff_line_in_spans(&spans, slot, cur_line, dir, count).min(max_line);
-        if line == cur_line {
-            return false;
-        }
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-        let cursor = field::<Position>(
-            *crate::value::window::host::current_win(),
-            crate::value::window::host::win_cursor(),
-        );
-        (*cursor).line = line;
-        (*cursor).col = 0;
-        true
+    let Some(mut cur_win) = curwin_live_mut() else {
+        return false;
+    };
+    let Some(cur_buf) = curbuf_live() else {
+        return false;
+    };
+    let cursor_off =
+        FieldOffset::<WindowTag, Position>::new(crate::value::window::host::win_cursor());
+    let mut cursor = cur_win.read(cursor_off);
+    let cur_line = cursor.line;
+    let Some(slot) = tabs.current_slot(cur_buf.as_ptr()) else {
+        return false;
+    };
+    if tabs.current_head().is_null() {
+        return false;
     }
+    let spans = tabs.updated_spans();
+    if spans.is_empty() {
+        return false;
+    }
+    let max_line = cur_buf.line_count();
+    let line = next_diff_line_in_spans(&spans, slot, cur_line, dir, count).min(max_line);
+    if line == cur_line {
+        return false;
+    }
+    // SAFETY: Main-thread cursor jump records the previous cursor mark.
+    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark() };
+    cursor.line = line;
+    cursor.col = 0;
+    cur_win.write(cursor_off, cursor);
+    true
 }
 
 fn reovim_diff_get_corresponding_line(source: *mut c_void, line: i32, tabs: &DiffTabs) -> i32 {
-    // SAFETY: Caller passes a live `source` buffer and valid `tabs`; editor globals are live.
-    unsafe {
-        let cur_buf = *crate::value::window::host::current_buf();
-        let max_line = reovim_state::typed_refs::BufferRef::from_raw_unchecked(cur_buf)
-            .read(reovim_state::typed_refs::buf::LINES);
-        let mapped = match (tabs.current_slot(source), tabs.current_slot(cur_buf)) {
-            (Some(src), Some(dst)) if !tabs.current_head().is_null() => {
-                let spans = collect_spans(blocks_slice(tabs.updated_head()));
-                let cursor = load::<crate::value::mbyte::Position>(
-                    *crate::value::window::host::current_win(),
-                    crate::value::window::host::win_cursor(),
-                )
-                .line;
-                corresponding_line_in_spans(&spans, src, dst, line, cursor)
-            }
-            _ => line,
-        };
-        mapped.min(max_line)
-    }
+    let Some(cur_buf) = curbuf_live() else {
+        return line;
+    };
+    let max_line = cur_buf.line_count();
+    let mapped = match (tabs.current_slot(source), tabs.current_slot(cur_buf.as_ptr())) {
+        (Some(src), Some(dst)) if !tabs.current_head().is_null() => {
+            let spans = tabs.updated_spans();
+            let cursor_off = FieldOffset::<WindowTag, crate::value::mbyte::Position>::new(
+                crate::value::window::host::win_cursor(),
+            );
+            let cursor = curwin_live().map_or(0, |w| w.read(cursor_off).line);
+            corresponding_line_in_spans(&spans, src, dst, line, cursor)
+        }
+        _ => line,
+    };
+    mapped.min(max_line)
 }
 
 fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 {
-    // SAFETY: Caller passes a live `target` window and valid `tabs`; editor globals are live.
-    unsafe {
-        let cur_buf = *crate::value::window::host::current_buf();
-        let Some(src) = tabs.current_slot(cur_buf) else {
+    let (Some(cur_buf), Some(dest_win)) = (
+        curbuf_live(),
+        // SAFETY: Caller passes a live `target` window pointer.
+        unsafe { LiveWindow::from_raw(target) },
+    ) else {
+        return 0;
+    };
+    let Some(src) = tabs.current_slot(cur_buf.as_ptr()) else {
+        return 0;
+    };
+    let spans = tabs.updated_spans();
+    let Some(dest_buf) = dest_win.buffer() else {
+        return 0;
+    };
+    let fallback_line = || dest_buf.line_count() - (cur_buf.line_count() - line);
+    let Some(dst) = tabs.current_slot(dest_buf.as_ptr()) else {
+        // Preserve original fallback order: if no block matches, compute from buffer lengths
+        // before checking whether `dest` is in `tabs`.
+        if spans.iter().any(|b| line <= b.line[src] + b.count[src]) {
             return 0;
-        };
-        let spans = collect_spans(blocks_slice(tabs.updated_head()));
-        let dest = reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        let Some(dst) = tabs.current_slot(dest) else {
-            // Preserve original fallback order: if no block matches, compute from buffer lengths
-            // before checking whether `dest` is in `tabs`.
-            if spans.iter().any(|b| line <= b.line[src] + b.count[src]) {
-                return 0;
-            }
-            let dest_lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(dest)
-                .read(reovim_state::typed_refs::buf::LINES);
-            let cur_lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(cur_buf)
-                .read(reovim_state::typed_refs::buf::LINES);
-            return dest_lines - (cur_lines - line);
-        };
-        if let Some(mapped) = lnum_for_win_in_spans(&spans, src, dst, line) {
-            return mapped;
         }
-        let dest_lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(dest)
-            .read(reovim_state::typed_refs::buf::LINES);
-        let cur_lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(cur_buf)
-            .read(reovim_state::typed_refs::buf::LINES);
-        dest_lines - (cur_lines - line)
-    }
+        return fallback_line();
+    };
+    lnum_for_win_in_spans(&spans, src, dst, line).unwrap_or_else(fallback_line)
 }
 
 fn reovim_diff_infold(win: *mut c_void, line: i32, context: *const i32, tabs: &DiffTabs) -> bool {
-    // SAFETY: Caller passes a live window `win`, readable `context`, and valid `tabs`.
-    unsafe {
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::DIFF)
-            == 0
-        {
-            return false;
-        }
-        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        let slots = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
-        let Some(slot) = buffer_slot(slots, buf) else {
-            return false;
-        };
-        if !slots.iter().any(|&b| !b.is_null() && b != buf) {
-            return false;
-        }
-        let spans = collect_spans(blocks_slice(tabs.updated_head()));
-        is_line_in_fold(&spans, slot, line, i64::from(*context))
+    // SAFETY: Caller passes a live window `win` and readable `context`.
+    let (w, ctx) = unsafe { (LiveWindow::from_raw(win), *context) };
+    let Some(w) = w else {
+        return false;
+    };
+    if w.read(win::DIFF) == 0 {
+        return false;
     }
+    let Some(buf) = w.buffer() else {
+        return false;
+    };
+    let Some(tab) = curtab_live() else {
+        return false;
+    };
+    let slots = tab.read(tabs.buffers_field());
+    let buf_ptr = buf.as_ptr();
+    let Some(slot) = buffer_slot(&slots, buf_ptr) else {
+        return false;
+    };
+    if !slots.iter().any(|&b| !b.is_null() && b != buf_ptr) {
+        return false;
+    }
+    let spans = tabs.updated_spans();
+    is_line_in_fold(&spans, slot, line, i64::from(ctx))
 }
 
 #[cfg(test)]

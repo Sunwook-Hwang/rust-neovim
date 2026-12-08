@@ -8,8 +8,8 @@ use crate::upcalls::{
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
     grapheme::reovim_utf_byte2len,
-    unicode::reovim_utf_char2bytes,
-    utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len_len, reovim_utf_skip_valid},
+    unicode::char2bytes_slice,
+    utf8::{byte_length_slice, reovim_utf_ptr2char, skip_valid_utf8},
 };
 
 const LATIN1: i32 = 1;
@@ -278,7 +278,7 @@ impl Decoder {
                     }
                 }
                 let mut encoded = [0u8; 6];
-                let n = reovim_utf_char2bytes(code as i32, encoded.as_mut_ptr()) as usize;
+                let n = char2bytes_slice(code as i32, &mut encoded);
                 dest = dest.sub(n);
                 ptr::copy_nonoverlapping(encoded.as_ptr(), dest, n);
             }
@@ -290,57 +290,51 @@ impl Decoder {
         }
     }
 
-    fn validate(&self, block: &mut Block, converted: bool, filesize: i64) -> bool {
-        // SAFETY: Caller provides a valid `Block` with `cursor..cursor + size` writable.
-        unsafe {
-            let base = block.cursor;
-            let mut p = base;
-            let mut incomplete = false;
-            loop {
-                let end = base.offset(block.size);
-                p = reovim_utf_skip_valid(p, end).cast_mut();
-                let left = end.offset_from(p) as i32;
-                if left == 0 {
+    fn validate_slice(
+        &self,
+        bytes: &mut [u8],
+        block: &mut Block,
+        converted: bool,
+        filesize: i64,
+    ) -> bool {
+        let mut active_len = bytes.len();
+        let mut pos = 0usize;
+        let mut incomplete = false;
+        loop {
+            pos += skip_valid_utf8(&bytes[pos..active_len]);
+            let left = active_len - pos;
+            if left == 0 {
+                break;
+            }
+            let len = byte_length_slice(&bytes[pos..active_len]);
+            if len > left && !incomplete {
+                incomplete = pos > 0 || filesize > 0;
+                if pos > 0 {
+                    block.carry_len = left as i32;
+                    block.carry[..left].copy_from_slice(&bytes[pos..active_len]);
+                    block.size -= left as isize;
                     break;
                 }
-                let len = reovim_utf_ptr2len_len(p, left);
-                if len > left && !incomplete {
-                    incomplete = p > base || filesize > 0;
-                    if p > base {
-                        block.carry_len = left;
-                        ptr::copy(p, block.carry.as_mut_ptr(), left as usize);
-                        block.size -= left as isize;
-                        break;
-                    }
-                }
-                if len > 1 && len <= left {
-                    p = p.add(len as usize);
-                    continue;
-                }
-                if self.retry && !incomplete {
-                    return true;
-                }
-                let err_line = || {
-                    let n = if p > base {
-                        p.offset_from(base) as usize
-                    } else {
-                        0
-                    };
-                    self.line_in(slice::from_raw_parts(base, n))
-                };
-                if converted && block.conv_error == 0 {
-                    block.conv_error = err_line();
-                }
-                if block.conv_error == 0 && block.illegal == 0 {
-                    block.illegal = err_line();
-                }
-                let (advance, shrink) =
-                    apply_bad_byte(slice::from_raw_parts_mut(p, left as usize), self.bad);
-                p = p.add(advance);
-                block.size -= shrink as isize;
             }
-            false
+            if len > 1 && len <= left {
+                pos += len;
+                continue;
+            }
+            if self.retry && !incomplete {
+                return true;
+            }
+            if converted && block.conv_error == 0 {
+                block.conv_error = self.line_in(&bytes[..pos]);
+            }
+            if block.conv_error == 0 && block.illegal == 0 {
+                block.illegal = self.line_in(&bytes[..pos]);
+            }
+            let (advance, shrink) = apply_bad_byte(&mut bytes[pos..active_len], self.bad);
+            pos += advance;
+            active_len -= shrink;
+            block.size -= shrink as isize;
         }
+        false
     }
 }
 
@@ -372,7 +366,12 @@ pub(crate) fn decode(
         if flags != 0 {
             reader.unicode(block, flags)
         } else if !is_binary {
-            reader.validate(block, converted, filesize)
+            let bytes = if block.size <= 0 {
+                &mut []
+            } else {
+                slice::from_raw_parts_mut(block.cursor, block.size as usize)
+            };
+            reader.validate_slice(bytes, block, converted, filesize)
         } else {
             false
         }
@@ -467,5 +466,25 @@ mod tests {
         let mut buf = *b"Xabc";
         assert_eq!(apply_bad_byte(&mut buf, i32::from(b'?')), (1, 0));
         assert_eq!(&buf, b"?abc");
+    }
+
+    #[test]
+    fn validate_slice_carries_incomplete_tail_and_replaces_illegal_bytes() {
+        let dec = Decoder {
+            lines_before: 1,
+            current_line_count: 1,
+            retry: false,
+            bad: i32::from(b'?'),
+        };
+        let mut buf = [b'a', b'\n', 0xff, b'b', 0xe2, 0x82];
+        let mut block = Block {
+            size: buf.len() as isize,
+            ..Block::default()
+        };
+        assert!(!dec.validate_slice(&mut buf, &mut block, false, 0));
+        assert_eq!(block.illegal, 2);
+        assert_eq!(block.carry_len, 2);
+        assert_eq!(&block.carry[..2], &[0xe2, 0x82]);
+        assert_eq!(&buf[..block.size as usize], b"a\n?b");
     }
 }

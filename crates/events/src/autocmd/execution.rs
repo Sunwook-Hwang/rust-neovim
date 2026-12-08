@@ -5,7 +5,6 @@ use super::{
     registry,
 };
 use crate::{
-    garray::string_len,
     script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::abi_types::{Command, Pattern},
     value::{Callback, Payload, Value, abi_types::ScriptContext},
@@ -226,7 +225,7 @@ fn match_pattern(pat: &mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u
             if tail.is_null() {
                 return false;
             }
-            let tail_bytes = core::slice::from_raw_parts(tail, string_len(tail));
+            let tail_bytes = CStr::from_ptr(tail.cast()).to_bytes();
             let pat_bytes = core::slice::from_raw_parts(pat.pattern, pat.len as usize);
             if let Some(fast_kind) = FastPatternKind::from_allow_dirs(kind) {
                 let ic = *crate::startup::globals_retired::p_fic
@@ -308,65 +307,71 @@ pub(super) fn next(apc: &mut ActiveCommand) {
     // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
     unsafe {
         let entry = stack_entry();
-        let commands = crate::autocmd::registry::COMMANDS.add(apc.event as usize);
-        debug_assert!(apc.size <= (*commands).size);
-        let mut i = apc.index;
-        while i < apc.size && !*INTERRUPTED {
-            let ac = (*commands).items.add(i);
-            let pat = (*ac).pattern;
-            if pat.is_null() {
-                i += 1;
-                continue;
-            }
-            if pat != apc.last_pattern {
-                if apc.group != -3 && apc.group != (*pat).group {
+        let found = registry::with_event_commands(apc.event, |commands| {
+            debug_assert!(apc.size <= commands.len());
+            let mut i = apc.index;
+            while i < apc.size && !*INTERRUPTED {
+                let pat = commands[i].pattern;
+                if pat.is_null() {
                     i += 1;
                     continue;
                 }
-                let matches = if (*pat).buffer == 0 {
-                    match_pattern(&mut *pat, apc.filename, apc.shortname, apc.tail)
-                } else {
-                    (*pat).buffer == apc.buffer
-                };
-                if !matches {
-                    i += 1;
-                    continue;
+                if pat != apc.last_pattern {
+                    if apc.group != -3 && apc.group != (*pat).group {
+                        i += 1;
+                        continue;
+                    }
+                    let matches = if (*pat).buffer == 0 {
+                        match_pattern(&mut *pat, apc.filename, apc.shortname, apc.tail)
+                    } else {
+                        (*pat).buffer == apc.buffer
+                    };
+                    if !matches {
+                        i += 1;
+                        continue;
+                    }
+                    if (*pat).name.is_null() {
+                        let name_bytes = event_name_bytes(apc.event);
+                        let format = super::retired::reovim_autocmd_translate(
+                            c"%s Autocommands for \"%s\"".as_ptr().cast(),
+                        );
+                        let fmt_bytes = CStr::from_ptr(format.cast()).to_bytes();
+                        let pat_bytes =
+                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+                        let size = fmt_bytes.len() + name_bytes.len() + pat_bytes.len() + 1;
+                        let mut buf = vec![0u8; size];
+                        let written =
+                            format_two_str_template(fmt_bytes, name_bytes, pat_bytes, &mut buf);
+                        NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                        (*pat).name = duplicate_bytes(&buf[..written]);
+                    }
+                    let text = (*pat).name;
+                    if *crate::autocmd::registration::VERBOSE >= 8 {
+                        super::retired::reovim_autocmd_execution_verbose(0, None);
+                        super::retired::reovim_autocmd_execution_verbose(
+                            1,
+                            super::groups::opt_cstr(text),
+                        );
+                        super::retired::reovim_autocmd_execution_verbose(2, None);
+                    }
+                    // The entry borrows the pattern's name and holds a reference
+                    // on it, so deleting the autocmd mid-fire cannot free it.
+                    let old = field::<*mut u8>(entry.cast(), STACK_NAME);
+                    (*pat).refs += 1;
+                    if !(*old).is_null() {
+                        crate::autocmd::registry::unref_pattern(apc.last_pattern);
+                    }
+                    *old = text;
+                    *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = apc;
                 }
-                if (*pat).name.is_null() {
-                    let name_bytes = event_name_bytes(apc.event);
-                    let format = super::retired::reovim_autocmd_translate(
-                        c"%s Autocommands for \"%s\"".as_ptr().cast(),
-                    );
-                    let fmt_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
-                    let pat_bytes =
-                        core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-                    let size = fmt_bytes.len() + name_bytes.len() + pat_bytes.len() + 1;
-                    let text = reovim_base::array_host::alloc(size).cast::<u8>();
-                    let out = core::slice::from_raw_parts_mut(text, size);
-                    format_two_str_template(fmt_bytes, name_bytes, pat_bytes, out);
-                    NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                    (*pat).name = text;
-                }
-                let text = (*pat).name;
-                if *crate::autocmd::registration::VERBOSE >= 8 {
-                    super::retired::reovim_autocmd_execution_verbose(0, None);
-                    let text_cstr = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
-                    super::retired::reovim_autocmd_execution_verbose(1, text_cstr);
-                    super::retired::reovim_autocmd_execution_verbose(2, None);
-                }
-                // The entry borrows the pattern's name and holds a reference
-                // on it, so deleting the autocmd mid-fire cannot free it.
-                let old = field::<*mut u8>(entry.cast(), STACK_NAME);
-                (*pat).refs += 1;
-                if !(*old).is_null() {
-                    crate::autocmd::registry::unref_pattern(apc.last_pattern);
-                }
-                *old = text;
-                *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = apc;
+                apc.last_pattern = pat;
+                apc.index = i;
+                super::retired::line_breakcheck();
+                return true;
             }
-            apc.last_pattern = pat;
-            apc.index = i;
-            super::retired::line_breakcheck();
+            false
+        });
+        if found {
             return;
         }
         release_stack_name(apc);
@@ -412,9 +417,8 @@ fn callback(ac: &CallbackSnapshot, apc: &ActiveCommand) -> bool {
                     },
                 },
             );
-            let orig_cstr =
-                (!apc.original_file.is_null()).then(|| CStr::from_ptr(apc.original_file.cast()));
-            let match_cstr = (!(*MATCHED).is_null()).then(|| CStr::from_ptr((*MATCHED).cast()));
+            let orig_cstr = super::groups::opt_cstr(apc.original_file);
+            let match_cstr = super::groups::opt_cstr(*MATCHED);
             put(c"file", string(orig_cstr));
             put(c"match", string(match_cstr));
             put(
@@ -499,55 +503,78 @@ fn script_callback(id: i32, table: crate::script::Object) -> bool {
     native::call(NativeRef(id), &NativeEvent::Autocmd(&event)).detaches()
 }
 fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
-    // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
-    unsafe {
-        let commands = crate::autocmd::registry::COMMANDS.add(apc.event as usize);
-        next(apc);
-        if apc.last_pattern.is_null() {
-            return ptr::null_mut();
-        }
-        debug_assert!(apc.index < (*commands).size);
-        let ac = (*commands).items.add(apc.index);
-        debug_assert!(!(*ac).pattern.is_null());
-        let mut oneshot = (*ac).once;
-        if *crate::autocmd::registration::VERBOSE >= 9 {
-            super::retired::reovim_autocmd_execution_verbose(3, None);
-            let text = registry::reovim_autocmd_handler_string(ac, ptr::null());
-            let text_cstr = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
-            super::retired::reovim_autocmd_execution_verbose(4, text_cstr);
-            reovim_base::array_host::free(text.cast());
-            super::retired::reovim_autocmd_execution_verbose(5, None);
-        }
-        super::retired::set_nested((*ac).nested);
-        *SCRIPT = (*ac).script;
-        apc.script = *SCRIPT;
-        let result = if !(*ac).command.is_null() {
-            duplicate(Some(CStr::from_ptr((*ac).command.cast())))
-        } else {
-            // Callback may grow the vector. Copy its live owner and reacquire the slot afterwards.
-            let copy = callback_snapshot(&*ac);
-            if oneshot {
-                (*ac).pattern = ptr::null_mut();
-            }
-            let remove = callback(&copy, apc);
-            if oneshot {
-                (*(*commands).items.add(apc.index)).pattern = copy.pattern;
-            }
-            oneshot |= remove;
-            let empty = reovim_base::array_host::alloc(1).cast::<u8>();
-            *empty = 0;
-            empty
-        };
-        if oneshot {
-            registry::release(&mut *(*commands).items.add(apc.index));
-        }
-        if apc.index < apc.size {
-            apc.index += 1;
-        } else {
-            apc.index = usize::MAX;
-        }
-        result
+    next(apc);
+    if apc.last_pattern.is_null() {
+        return ptr::null_mut();
     }
+    enum Action {
+        Command(*mut u8),
+        Callback {
+            initial_oneshot: bool,
+            copy: CallbackSnapshot,
+        },
+    }
+    // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
+    let action = unsafe {
+        registry::with_event_commands_mut(apc.event, |commands| {
+            debug_assert!(apc.index < commands.len());
+            let ac = &mut commands[apc.index];
+            debug_assert!(!ac.pattern.is_null());
+            let oneshot = ac.once;
+            if *crate::autocmd::registration::VERBOSE >= 9 {
+                super::retired::reovim_autocmd_execution_verbose(3, None);
+                let text = registry::handler_string(ac);
+                super::retired::reovim_autocmd_execution_verbose(4, super::groups::opt_cstr(text));
+                reovim_base::array_host::free(text.cast());
+                super::retired::reovim_autocmd_execution_verbose(5, None);
+            }
+            super::retired::set_nested(ac.nested);
+            *SCRIPT = ac.script;
+            apc.script = *SCRIPT;
+            if !ac.command.is_null() {
+                let cmd = duplicate(super::groups::opt_cstr(ac.command));
+                if oneshot {
+                    registry::release(ac);
+                }
+                Action::Command(cmd)
+            } else {
+                // Callback may grow the vector. Copy its live owner and reacquire the slot afterwards.
+                let copy = callback_snapshot(ac);
+                if oneshot {
+                    ac.pattern = ptr::null_mut();
+                }
+                Action::Callback {
+                    initial_oneshot: oneshot,
+                    copy,
+                }
+            }
+        })
+    };
+    let result = match action {
+        Action::Command(cmd) => cmd,
+        Action::Callback {
+            initial_oneshot,
+            copy,
+        } => {
+            let remove = callback(&copy, apc);
+            if initial_oneshot || remove {
+                registry::with_event_commands_mut(apc.event, |commands| {
+                    let ac = &mut commands[apc.index];
+                    if initial_oneshot {
+                        ac.pattern = copy.pattern;
+                    }
+                    registry::release(ac);
+                });
+            }
+            duplicate_bytes(&[])
+        }
+    };
+    if apc.index < apc.size {
+        apc.index += 1;
+    } else {
+        apc.index = usize::MAX;
+    }
+    result
 }
 fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
     // SAFETY: Main thread; `short` is a NUL-terminated path and `buf` is null or a live `buf_T`.
@@ -560,31 +587,30 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
         // BACKSLASH_IN_FILENAME: forward_slash() on a copy of the short name and on fname.
         #[cfg(windows)]
         let short = {
-            let short = duplicate((!short.is_null()).then(|| CStr::from_ptr(short.cast())));
+            let short = duplicate(super::groups::opt_cstr(short));
             super::retired::forward_slash(short);
             super::retired::forward_slash(fname);
             short
         };
-        let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
-        let mut i = 0;
-        let mut result = false;
-        while i < (*commands).size {
-            let pat = (*(*commands).items.add(i)).pattern;
-            if !pat.is_null()
-                && (if (*pat).buffer == 0 {
-                    match_pattern(&mut *pat, fname, short, tail)
-                } else {
-                    !buf.is_null() && (*pat).buffer == *field::<i32>(buf, super::BUFFER_NUMBER)
-                })
-            {
-                result = true;
-                break;
-            }
-            i += 1;
-        }
+        let target_buf = if buf.is_null() {
+            None
+        } else {
+            Some(*field::<i32>(buf, super::BUFFER_NUMBER))
+        };
+        let result = registry::with_event_commands(event, |commands| {
+            commands.iter().any(|ac| {
+                let pat = ac.pattern;
+                !pat.is_null()
+                    && if (*pat).buffer == 0 {
+                        match_pattern(&mut *pat, fname, short, tail)
+                    } else {
+                        target_buf.is_some_and(|n| (*pat).buffer == n)
+                    }
+            })
+        });
         reovim_base::array_host::free(fname.cast());
         #[cfg(windows)]
-        ((*registry::ARRAYS).free)(short.cast());
+        reovim_base::array_host::free(short.cast());
         result
     }
 }
@@ -606,11 +632,39 @@ pub fn reovim_autocmd_has_match(
 ) -> bool {
     has(event, short, buf)
 }
-export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{
- let mut pair=ApiPair{key:ApiString{data:c"sequence".as_ptr().cast_mut().cast(),size:8},value:ApiObject{kind:4,data:ApiData{string:sequence}}};
- let mut data=ApiObject{kind:6,data:ApiData{dict:ApiDict{size:1,capacity:1,items:&mut pair}}};
- super::retired::apply_autocmds_group(RESPONSE_EVENT,ptr::null_mut(),ptr::null_mut(),true,-3,ptr::null_mut(),ptr::null_mut(),&mut data);super::retired::termresponse_changed.store(true, core::sync::atomic::Ordering::Relaxed);
-});
+pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
+    let mut pair = ApiPair {
+        key: ApiString {
+            data: c"sequence".as_ptr().cast_mut().cast(),
+            size: 8,
+        },
+        value: ApiObject {
+            kind: 4,
+            data: ApiData { string: sequence },
+        },
+    };
+    let mut data = ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: ApiDict {
+                size: 1,
+                capacity: 1,
+                items: &mut pair,
+            },
+        },
+    };
+    super::dispatch::apply_group(
+        RESPONSE_EVENT,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        true,
+        -3,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        ptr::addr_of_mut!(data).cast(),
+    );
+    super::retired::termresponse_changed.store(true, core::sync::atomic::Ordering::Relaxed);
+}
 
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.

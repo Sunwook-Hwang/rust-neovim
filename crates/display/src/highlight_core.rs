@@ -5,6 +5,7 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::{self},
     maps::{self, Set},
+    options::field,
 };
 use ::core::{
     ffi::c_void,
@@ -480,7 +481,6 @@ fn read_entry(id: i32) -> Entry {
 fn attr_table_len() -> usize {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
-use crate::options::field;
 fn alloc_array(arena: Option<&mut Arena>, capacity: usize) -> ApiArray {
     let arena_ptr = arena.map_or(ptr::null_mut(), |a| a);
     // SAFETY: `arena_ptr` is null (heap fallback) or a live mutable `Arena` for `capacity` items.
@@ -530,6 +530,17 @@ fn boolean(value: bool) -> ApiObject {
     ApiObject {
         kind: 1,
         data: ApiData { boolean: value },
+    }
+}
+fn static_string(text: &'static ::core::ffi::CStr) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: ApiString {
+                data: text.as_ptr().cast_mut().cast(),
+                size: text.count_bytes(),
+            },
+        },
     }
 }
 fn string(text: *const u8) -> ApiObject {
@@ -786,7 +797,7 @@ pub unsafe extern "C" fn hl_get_attr_by_id(
         dictionary::hlattrs2dict(
             &mut dict,
             ptr::null_mut(),
-            syn_attr2entry(id as i32),
+            syn_attr2entry_safe(id as i32),
             rgb,
             false,
         );
@@ -801,6 +812,7 @@ pub unsafe extern "C" fn hl_get_ui_attr(
     final_id: i32,
     mut optional: bool,
 ) -> i32 {
+    // SAFETY: `popup_blend`/`redraw_popup` are live editor globals; `hl_ns_get_attrs` checks `ns`.
     unsafe {
         let mut attrs = empty_attrs();
         let available =
@@ -816,7 +828,7 @@ pub unsafe extern "C" fn hl_get_ui_attr(
         if optional && !available {
             return 0;
         }
-        get_attr_entry(entry(attrs, 1, index, final_id))
+        get_attr_entry_safe(entry(attrs, 1, index, final_id))
     }
 }
 #[inline]
@@ -1028,13 +1040,17 @@ pub unsafe extern "C" fn hl_get_url(index: u32) -> *const u8 {
         .unwrap_or_else(|e| e.into_inner())
         .get_ptr(index)
 }
-/// # Safety
-/// ID table is live; composite entries form the Native acyclic composition history.
-pub unsafe extern "C" fn hl_inspect_size(id: i32) -> usize {
+/// Safe implementation of `hl_inspect_size`.
+pub fn hl_inspect_size_safe(id: i32) -> usize {
     ATTR_TABLE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .inspect_size(id)
+}
+/// # Safety
+/// ID table is live; composite entries form the Native acyclic composition history.
+pub unsafe extern "C" fn hl_inspect_size(id: i32) -> usize {
+    hl_inspect_size_safe(id)
 }
 /// # Safety
 /// Array and arena have sufficient caller-owned capacity for the entry history.
@@ -1048,7 +1064,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
         let mut dict = match value.kind {
             2 => {
                 let mut d = alloc_dict(arena.as_mut(), 3);
-                put(&mut d, c"kind", string(c"syntax".as_ptr().cast()));
+                put(&mut d, c"kind", static_string(c"syntax"));
                 put(
                     &mut d,
                     c"hi_name",
@@ -1060,13 +1076,13 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
             }
             1 => {
                 let mut d = alloc_dict(arena.as_mut(), 4);
-                put(&mut d, c"kind", string(c"ui".as_ptr().cast()));
-                let name = if value.id1 == -1 {
-                    c"Normal".as_ptr().cast()
+                put(&mut d, c"kind", static_string(c"ui"));
+                let ui_name = if value.id1 == -1 {
+                    static_string(c"Normal")
                 } else {
-                    *self::names().add(value.id1 as usize)
+                    string(*self::names().add(value.id1 as usize))
                 };
-                put(&mut d, c"ui_name", string(name));
+                put(&mut d, c"ui_name", ui_name);
                 put(
                     &mut d,
                     c"hi_name",
@@ -1078,7 +1094,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
             }
             3 => {
                 let mut d = alloc_dict(arena.as_mut(), 2);
-                put(&mut d, c"kind", string(c"term".as_ptr().cast()));
+                put(&mut d, c"kind", static_string(c"term"));
                 d
             }
             4..=6 => {
@@ -1112,9 +1128,11 @@ pub fn dump_hl_inspect_stats() {
 /// # Safety
 /// Arena outlives all returned inspection dictionary storage.
 pub unsafe extern "C" fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
+    HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let size = hl_inspect_size_safe(id);
+    // SAFETY: Caller guarantees `arena` is null or a valid mutable `Arena` for `size` entries.
     unsafe {
-        HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut array = alloc_array(arena.as_mut(), hl_inspect_size(id));
+        let mut array = alloc_array(arena.as_mut(), size);
         hl_inspect_impl(&mut array, id, arena);
         array
     }

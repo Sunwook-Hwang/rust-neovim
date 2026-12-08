@@ -1,7 +1,7 @@
 //! Pattern reuse, compilation and registry insertion preserve Native service ordering.
-use super::{field, local_number, local_pattern, normalize, pattern_span, registry};
+use super::{field, local_number, normalize, registry};
 use crate::{
-    garray::{GArray, string_len},
+    garray::GArray,
     script::api_object::ApiObject,
     value::abi_types::{Command, Pattern},
     value::{Callback, CallbackPayload, abi_types::ScriptContext, mbyte::Position},
@@ -9,6 +9,7 @@ use crate::{
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
+    ops::ControlFlow,
     ptr,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -20,10 +21,21 @@ pub(super) static REGEX_EXECS: AtomicU64 = AtomicU64::new(0);
 
 const INTERNED_REGEX_MAX: usize = 512;
 
+struct CompiledRegex(*mut c_void);
+
+impl Drop for CompiledRegex {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` is an owned regex compiled by `vim_regcomp` and no longer referenced.
+            unsafe { super::retired::vim_regfree(self.0.cast()) };
+        }
+    }
+}
+
 struct InternedRegexEntry {
     pat: Box<[u8]>,
     compile_opts: (i32, bool),
-    prog: *mut c_void,
+    prog: CompiledRegex,
     allow_dirs: i8,
     refs: u32,
     last_used: u64,
@@ -60,7 +72,7 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
             .map(|i| {
                 cache[i].refs = cache[i].refs.saturating_add(1);
                 cache[i].last_used = next_intern_tick();
-                (cache[i].prog, cache[i].allow_dirs)
+                (cache[i].prog.0, cache[i].allow_dirs)
             })
     }) {
         return Some(hit);
@@ -89,7 +101,7 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
     REGEX_COMPILES.fetch_add(1, Ordering::Relaxed);
     let evicted = INTERNED_REGEX.with(|c| {
         let mut cache = c.borrow_mut();
-        let mut evicted_prog = ptr::null_mut();
+        let mut evicted_entry = None;
         if cache.len() >= INTERNED_REGEX_MAX
             && let Some((evict_idx, _)) = cache
                 .iter()
@@ -97,7 +109,7 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
                 .filter(|(_, e)| e.refs == 0)
                 .min_by_key(|(_, e)| e.last_used)
         {
-            evicted_prog = cache.remove(evict_idx).prog;
+            evicted_entry = Some(cache.remove(evict_idx));
         }
         if let Err(idx) = cache.binary_search_by(|e| {
             e.pat
@@ -110,19 +122,16 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
                 InternedRegexEntry {
                     pat: pat_slice.into(),
                     compile_opts,
-                    prog,
+                    prog: CompiledRegex(prog),
                     allow_dirs,
                     refs: 1,
                     last_used: next_intern_tick(),
                 },
             );
         }
-        evicted_prog
+        evicted_entry
     });
-    if !evicted.is_null() {
-        // SAFETY: `evicted` had `refs == 0` and was removed from `INTERNED_REGEX`.
-        unsafe { super::retired::vim_regfree(evicted.cast()) };
-    }
+    drop(evicted);
     Some((prog, allow_dirs))
 }
 
@@ -132,7 +141,7 @@ pub(super) fn release_interned_regex(prog: *mut c_void) {
     }
     INTERNED_REGEX.with(|c| {
         let mut cache = c.borrow_mut();
-        if let Some(entry) = cache.iter_mut().find(|e| e.prog == prog) {
+        if let Some(entry) = cache.iter_mut().find(|e| e.prog.0 == prog) {
             entry.refs = entry.refs.saturating_sub(1);
         }
     });
@@ -140,12 +149,7 @@ pub(super) fn release_interned_regex(prog: *mut c_void) {
 
 pub(super) fn free_interned_regexes() {
     INTERNED_REGEX.with(|c| {
-        for entry in c.borrow_mut().drain(..) {
-            if !entry.prog.is_null() {
-                // SAFETY: All autocmd patterns are torn down before process exit cleanup.
-                unsafe { super::retired::vim_regfree(entry.prog.cast()) };
-            }
-        }
+        c.borrow_mut().clear();
     });
 }
 
@@ -248,239 +252,222 @@ pub(crate) fn matches_pattern_entry(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn register(
+fn register_bytes(
     id: i64,
     event: i32,
-    mut text: *const u8,
-    mut length: i32,
+    text: &[u8],
     group: i32,
     once: bool,
     nested: bool,
-    desc: *const u8,
-    command: *const u8,
-    callback: *mut Callback,
+    desc: Option<&[u8]>,
+    command: Option<&[u8]>,
+    callback: Option<*mut Callback>,
 ) -> i32 {
+    debug_assert!(group != 0);
+    let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
+    let local = super::is_buflocal_pattern(text);
+    let mut number = 0;
+    let mut normalized = [0u8; 25];
+    let target_bytes = if local {
+        number = local_number(text);
+        normalize(&mut normalized, text, number);
+        CStr::from_bytes_until_nul(&normalized).map_or(&[][..], CStr::to_bytes)
+    } else {
+        text
+    };
+    let length = target_bytes.len() as i32;
     // SAFETY: Caller upholds the Neovim `autocmd` registration C ABI and main-thread invariants.
     unsafe {
-        debug_assert!(group != 0);
-        if length > string_len(text) as i32 {
-            return 0;
-        }
-        let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
-        let local = local_pattern(text, length);
-        let mut number = 0;
-        let mut normalized = [0u8; 25];
-        if local {
-            let pat_slice = if length > 0 {
-                core::slice::from_raw_parts(text, length as usize)
-            } else {
-                &[]
-            };
-            number = local_number(pat_slice);
-            normalize(&mut normalized, pat_slice, number);
-            text = normalized.as_ptr();
-            length = string_len(text) as i32;
-        }
-        let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
-        let target_bytes = core::slice::from_raw_parts(text, length as usize);
-        let mut pat = ptr::null_mut::<Pattern>();
-        let mut i = (*commands).size;
-        while i > 0 {
-            i -= 1;
-            pat = (*(*commands).items.add(i)).pattern;
+        registry::with_commands(event, |commands| {
+            let mut pat = ptr::null_mut::<Pattern>();
+            for ac in registry::commands_slice(commands).iter().rev() {
+                if ac.pattern.is_null() {
+                    continue;
+                }
+                let candidate = ac.pattern;
+                let pat_bytes =
+                    core::slice::from_raw_parts((*candidate).pattern, (*candidate).len as usize);
+                if matches_pattern_entry((*candidate).group, pat_bytes, findgroup, target_bytes) {
+                    pat = candidate;
+                }
+                break;
+            }
             if pat.is_null() {
-                continue;
-            }
-            let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-            if !matches_pattern_entry((*pat).group, pat_bytes, findgroup, target_bytes) {
-                pat = ptr::null_mut();
-            }
-            break;
-        }
-        if pat.is_null() {
-            if local && (number == 0 || super::retired::buflist_findnr(number).is_null()) {
-                crate::message::semsg_fmt(
-                    c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
-                    &[crate::message::FormatArg::Signed(i64::from(number))],
-                );
-                return 0;
-            }
-            pat = reovim_base::array_host::alloc(size_of::<Pattern>()).cast();
-            (*pat).name = ptr::null_mut();
-            if local {
-                (*pat).buffer = number;
-                (*pat).regex = ptr::null_mut();
-                (*pat).allow_dirs = 0;
-            } else {
-                (*pat).buffer = 0;
-                if let Some(fast_kind) = classify_fast_pattern(target_bytes) {
-                    (*pat).regex = ptr::null_mut();
-                    (*pat).allow_dirs = fast_kind as i8;
-                } else if let Some((prog, allow_dirs)) = intern_or_compile_regex(target_bytes) {
-                    (*pat).regex = prog;
-                    (*pat).allow_dirs = allow_dirs;
-                } else {
-                    reovim_base::array_host::free(pat.cast());
+                if local && (number == 0 || super::retired::buflist_findnr(number).is_null()) {
+                    crate::message::semsg_fmt(
+                        c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
+                        &[crate::message::FormatArg::Signed(i64::from(number))],
+                    );
                     return 0;
                 }
-            }
-            (*pat).refs = 0;
-            (*pat).pattern = super::execution::duplicate_bytes(target_bytes);
-            (*pat).len = length;
-            if event == EVENTS[0]
-                && (*crate::autocmd::registry::COMMANDS.add(EVENTS[0] as usize)).size == 0
-            {
-                super::retired::get_mode(MODE);
-            }
-            if (event == EVENTS[1]
-                && (*crate::autocmd::registry::COMMANDS.add(EVENTS[1] as usize)).size == 0)
-                || (event == EVENTS[2]
-                    && (*crate::autocmd::registry::COMMANDS.add(EVENTS[2] as usize)).size == 0)
-            {
-                *LAST_WINDOW = *WINDOW;
-                *LAST_CURSOR = *field::<Position>(*WINDOW, CURSOR);
-            }
-            if (event == EVENTS[3] || event == EVENTS[4])
-                && (*crate::autocmd::registry::COMMANDS.add(EVENTS[3] as usize)).size == 0
-                && (*crate::autocmd::registry::COMMANDS.add(EVENTS[4] as usize)).size == 0
-            {
-                let saved = *TAB;
-                let mut tab = *FIRST_TAB;
-                while !tab.is_null() {
-                    super::retired::unuse_tabpage(*TAB);
-                    super::retired::use_tabpage(tab);
-                    super::retired::snapshot_windows_scroll_size();
-                    tab = *field(tab, NEXT_TAB);
-                }
-                super::retired::unuse_tabpage(*TAB);
-                super::retired::use_tabpage(saved);
-            }
-            (*pat).group = resolve_group(group, crate::autocmd::groups::current_group());
-        }
-        (*pat).refs += 1;
-        if (*commands).size == (*commands).capacity {
-            let capacity = next_command_capacity((*commands).capacity);
-            (*commands).items = reovim_base::array_host::realloc(
-                (*commands).items.cast(),
-                capacity * size_of::<Command>(),
-            )
-            .cast();
-            (*commands).capacity = capacity;
-        }
-        let ac = (*commands).items.add((*commands).size);
-        (*commands).size += 1;
-        (*ac).pattern = pat;
-        (*ac).id = id;
-        if !command.is_null() {
-            (*ac).command =
-                super::execution::duplicate_bytes(CStr::from_ptr(command.cast()).to_bytes());
-            // Repeated deletion can reach callback_free after clearing command.
-            // The inactive callback must carry a defined NONE value in Rust storage.
-            (*ac).callback = Callback {
-                data: CallbackPayload {
-                    pointer: ptr::null_mut(),
-                },
-                kind: 0,
-            };
-        } else {
-            (*ac).command = ptr::null_mut();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-                ptr::addr_of_mut!((*ac).callback),
-                callback,
-            );
-        }
-        (*ac).script = *SCRIPT;
-        let stack = &*STACK;
-        let item = stack.data.add((stack.len - 1) as usize * STACK_ITEM);
-        (*ac).script.line += *field::<i32>(item.cast(), STACK_LINE);
-        super::retired::nlua_set_sctx(ptr::addr_of_mut!((*ac).script));
-        (*ac).once = once;
-        (*ac).nested = nested;
-        (*ac).desc = if desc.is_null() {
-            ptr::null_mut()
-        } else {
-            super::execution::duplicate_bytes(CStr::from_ptr(desc.cast()).to_bytes())
-        };
-        1
-    }
-}
-#[allow(clippy::too_many_arguments)]
-fn event(
-    event: i32,
-    mut text: *const u8,
-    once: bool,
-    nested: i32,
-    command: *const u8,
-    del: bool,
-    group: i32,
-) -> i32 {
-    // SAFETY: Caller upholds the Neovim `autocmd` event-modify C ABI and main-thread invariants.
-    unsafe {
-        debug_assert!(*text != 0 || del);
-        let adding = *command != 0;
-        let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
-        if *text == 0 && del {
-            registry::reovim_autocmd_delete_group_event(event, findgroup, ptr::null());
-            return 1;
-        }
-        let mut length = pattern_span(text, &mut text) as i32;
-        let mut normalized = [0u8; 25];
-        while length != 0 {
-            let end = text.add(length as usize);
-            if local_pattern(text, length) {
-                let pat_slice = if length > 0 {
-                    core::slice::from_raw_parts(text, length as usize)
+                pat = reovim_base::array_host::alloc(size_of::<Pattern>()).cast();
+                (*pat).name = ptr::null_mut();
+                if local {
+                    (*pat).buffer = number;
+                    (*pat).regex = ptr::null_mut();
+                    (*pat).allow_dirs = 0;
                 } else {
-                    &[]
-                };
-                let number = local_number(pat_slice);
-                normalize(&mut normalized, pat_slice, number);
-                text = normalized.as_ptr();
-                length = string_len(text) as i32;
-            }
-            if del {
-                debug_assert!(*text != 0);
-                let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
-                let target_bytes = core::slice::from_raw_parts(text, length as usize);
-                let mut i = 0;
-                while i < (*commands).size {
-                    let ac = (*commands).items.add(i);
-                    let pat = (*ac).pattern;
-                    if !pat.is_null() {
-                        let pat_bytes =
-                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-                        if matches_pattern_entry((*pat).group, pat_bytes, findgroup, target_bytes) {
-                            registry::release(&mut *ac);
-                        }
+                    (*pat).buffer = 0;
+                    if let Some(fast_kind) = classify_fast_pattern(target_bytes) {
+                        (*pat).regex = ptr::null_mut();
+                        (*pat).allow_dirs = fast_kind as i8;
+                    } else if let Some((prog, allow_dirs)) = intern_or_compile_regex(target_bytes) {
+                        (*pat).regex = prog;
+                        (*pat).allow_dirs = allow_dirs;
+                    } else {
+                        reovim_base::array_host::free(pat.cast());
+                        return 0;
                     }
-                    i += 1;
                 }
+                (*pat).refs = 0;
+                (*pat).pattern = super::execution::duplicate_bytes(target_bytes);
+                (*pat).len = length;
+                if event == EVENTS[0] && !registry::has_commands(EVENTS[0]) {
+                    super::retired::get_mode(MODE);
+                }
+                if (event == EVENTS[1] && !registry::has_commands(EVENTS[1]))
+                    || (event == EVENTS[2] && !registry::has_commands(EVENTS[2]))
+                {
+                    *LAST_WINDOW = *WINDOW;
+                    *LAST_CURSOR = *field::<Position>(*WINDOW, CURSOR);
+                }
+                if (event == EVENTS[3] || event == EVENTS[4])
+                    && !registry::has_commands(EVENTS[3])
+                    && !registry::has_commands(EVENTS[4])
+                {
+                    let saved = *TAB;
+                    let mut tab = *FIRST_TAB;
+                    while !tab.is_null() {
+                        super::retired::unuse_tabpage(*TAB);
+                        super::retired::use_tabpage(tab);
+                        super::retired::snapshot_windows_scroll_size();
+                        tab = *field(tab, NEXT_TAB);
+                    }
+                    super::retired::unuse_tabpage(*TAB);
+                    super::retired::use_tabpage(saved);
+                }
+                (*pat).group = resolve_group(group, crate::autocmd::groups::current_group());
             }
-            if adding {
-                let mut callback = Callback {
+            (*pat).refs += 1;
+            if commands.size == commands.capacity {
+                let capacity = next_command_capacity(commands.capacity);
+                commands.items = reovim_base::array_host::realloc(
+                    commands.items.cast(),
+                    capacity * size_of::<Command>(),
+                )
+                .cast();
+                commands.capacity = capacity;
+            }
+            let ac = &mut *commands.items.add(commands.size);
+            commands.size += 1;
+            ac.pattern = pat;
+            ac.id = id;
+            if let Some(cmd_bytes) = command {
+                ac.command = super::execution::duplicate_bytes(cmd_bytes);
+                // Repeated deletion can reach callback_free after clearing command.
+                // The inactive callback must carry a defined NONE value in Rust storage.
+                ac.callback = Callback {
                     data: CallbackPayload {
                         pointer: ptr::null_mut(),
                     },
                     kind: 0,
                 };
-                // Native deliberately ignores registration failure in this command controller.
-                register(
-                    0,
-                    event,
-                    text,
-                    length,
-                    group,
-                    once,
-                    nested != 0,
-                    ptr::null(),
-                    command,
-                    &mut callback,
+            } else if let Some(cb) = callback {
+                ac.command = ptr::null_mut();
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+                    ptr::addr_of_mut!(ac.callback),
+                    cb,
                 );
             }
-            length = pattern_span(end, &mut text) as i32;
+            ac.script = *SCRIPT;
+            let stack = &*STACK;
+            let item = stack.data.add((stack.len - 1) as usize * STACK_ITEM);
+            ac.script.line += *field::<i32>(item.cast(), STACK_LINE);
+            super::retired::nlua_set_sctx(ptr::addr_of_mut!(ac.script));
+            ac.once = once;
+            ac.nested = nested;
+            ac.desc = desc.map_or(ptr::null_mut(), super::execution::duplicate_bytes);
+            1
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn event_modify_bytes(
+    event: i32,
+    text: &[u8],
+    once: bool,
+    nested: i32,
+    command: &[u8],
+    del: bool,
+    group: i32,
+) -> i32 {
+    debug_assert!(!text.is_empty() || del);
+    let adding = !command.is_empty();
+    let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
+    if text.is_empty() && del {
+        registry::reovim_autocmd_delete_group_event(event, findgroup, ptr::null());
+        return 1;
+    }
+    let mut rest = text;
+    let mut normalized = [0u8; 25];
+    loop {
+        let (off, len) = reovim_base::text::autocmd_pattern_span_bytes(rest);
+        if len == 0 {
+            break;
         }
-        registry::cleanup();
-        1
+        let raw_pat = &rest[off..off + len];
+        rest = &rest[off + len..];
+        let target_bytes = if super::is_buflocal_pattern(raw_pat) {
+            let number = local_number(raw_pat);
+            normalize(&mut normalized, raw_pat, number);
+            CStr::from_bytes_until_nul(&normalized).map_or(&[][..], CStr::to_bytes)
+        } else {
+            raw_pat
+        };
+        if del {
+            debug_assert!(!target_bytes.is_empty());
+            registry::visit_matching_commands_mut(
+                event,
+                |pat, pat_bytes| {
+                    matches_pattern_entry(pat.group, pat_bytes, findgroup, target_bytes)
+                },
+                |ac| {
+                    registry::release(ac);
+                    ControlFlow::Continue(())
+                },
+            );
+        }
+        if adding {
+            let _ = register_bytes(
+                0,
+                event,
+                target_bytes,
+                group,
+                once,
+                nested != 0,
+                None,
+                Some(command),
+                None,
+            );
+        }
+    }
+    registry::cleanup();
+    1
+}
+
+pub(super) fn all_events_bytes(
+    text: &[u8],
+    once: bool,
+    nested: i32,
+    command: &[u8],
+    del: bool,
+    group: i32,
+) {
+    for e in 0..crate::autocmd::registry::COUNT {
+        if event_modify_bytes(e, text, once, nested, command, del, group) == 0 {
+            return;
+        }
     }
 }
 macro_rules! export {
@@ -505,17 +492,22 @@ pub(super) struct RegisterArgs {
 }
 
 pub(super) fn reovim_autocmd_register(args: RegisterArgs) -> i32 {
-    register(
+    let text_bytes = super::groups::opt_cstr(args.text).map_or(&[][..], CStr::to_bytes);
+    if args.length < 0 || (args.length as usize) > text_bytes.len() {
+        return 0;
+    }
+    let desc_bytes = super::groups::opt_cstr(args.desc).map(CStr::to_bytes);
+    let command_bytes = super::groups::opt_cstr(args.command).map(CStr::to_bytes);
+    register_bytes(
         args.id,
         args.event,
-        args.text,
-        args.length,
+        &text_bytes[..args.length as usize],
         args.group,
         args.once,
         args.nested,
-        args.desc,
-        args.command,
-        args.callback,
+        desc_bytes,
+        command_bytes,
+        (!args.callback.is_null()).then_some(args.callback),
     )
 }
 pub(super) fn reovim_autocmd_event_modify(
@@ -527,7 +519,15 @@ pub(super) fn reovim_autocmd_event_modify(
     del: bool,
     group: i32,
 ) -> i32 {
-    event(event_number, text, once, nested, command, del, group)
+    event_modify_bytes(
+        event_number,
+        super::groups::opt_cstr(text).map_or(&[][..], CStr::to_bytes),
+        once,
+        nested,
+        super::groups::opt_cstr(command).map_or(&[][..], CStr::to_bytes),
+        del,
+        group,
+    )
 }
 pub(super) fn reovim_autocmd_all_events(
     text: *const u8,
@@ -537,37 +537,58 @@ pub(super) fn reovim_autocmd_all_events(
     del: bool,
     group: i32,
 ) {
-    for e in 0..crate::autocmd::registry::COUNT {
-        if event(e, text, once, nested, command, del, group) == 0 {
-            return;
-        }
-    }
+    all_events_bytes(
+        super::groups::opt_cstr(text).map_or(&[][..], CStr::to_bytes),
+        once,
+        nested,
+        super::groups::opt_cstr(command).map_or(&[][..], CStr::to_bytes),
+        del,
+        group,
+    );
 }
 pub(super) fn reovim_autocmd_delete_event(group: i32, event_number: i32, text: *const u8) -> i32 {
-    event(
+    event_modify_bytes(
         event_number,
-        text,
+        super::groups::opt_cstr(text).map_or(&[][..], CStr::to_bytes),
         false,
         0,
-        c"".as_ptr().cast(),
+        &[],
         true,
         group,
     )
 }
 export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
-
-    let mut active=*ACTIVE;
-    while !active.is_null() {if (*active).buffer==*field::<i32>(buffer,super::BUFFER_NUMBER){(*active).buffer=0;}active=(*active).next;}
-    for e in 0..crate::autocmd::registry::COUNT {
-        let commands=crate::autocmd::registry::COMMANDS.add(e as usize);let mut i=0;
-        while i<(*commands).size {
-            let ac=(*commands).items.add(i);let pat=(*ac).pattern;
-            if !pat.is_null() && (*pat).buffer==*field::<i32>(buffer,super::BUFFER_NUMBER) {
-                registry::release(&mut *ac);
-                if *VERBOSE>=6 {super::retired::verbose_enter();crate::message::smsg_fmt(0,c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),&[crate::message::FormatArg::Str((*super::NAMES.add(e as usize)).name),crate::message::FormatArg::Signed(i64::from(*field::<i32>(buffer,super::BUFFER_NUMBER)))]);super::retired::verbose_leave();}
-            }
-            i+=1;
+    let buf_num = *field::<i32>(buffer, super::BUFFER_NUMBER);
+    let mut active = *ACTIVE;
+    while !active.is_null() {
+        if (*active).buffer == buf_num {
+            (*active).buffer = 0;
         }
+        active = (*active).next;
+    }
+    for e in 0..crate::autocmd::registry::COUNT {
+        registry::visit_matching_commands_mut(
+            e,
+            |pat, _| pat.buffer == buf_num,
+            |ac| {
+                registry::release(ac);
+                if *VERBOSE >= 6 {
+                    super::retired::verbose_enter();
+                    crate::message::smsg_fmt(
+                        0,
+                        c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),
+                        &[
+                            crate::message::FormatArg::Str(
+                                super::retired::EVENT_NAMES[e as usize].name,
+                            ),
+                            crate::message::FormatArg::Signed(i64::from(buf_num)),
+                        ],
+                    );
+                    super::retired::verbose_leave();
+                }
+                ControlFlow::Continue(())
+            },
+        );
     }
     registry::cleanup();
 });

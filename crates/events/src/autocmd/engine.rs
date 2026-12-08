@@ -7,11 +7,7 @@ use super::{
 use crate::{
     script::api_object::ApiObject, value::abi_types::SavedCall, value::abi_types::SavedRedo,
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem::MaybeUninit,
-    ptr,
-};
+use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
 /// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
@@ -52,7 +48,7 @@ pub(super) fn apply(
         };
         'run: {
             if event == super::COUNT
-                || (*crate::autocmd::registry::COMMANDS.add(event as usize)).size == 0
+                || !registry::has_commands(event)
                 || crate::autocmd::dispatch::is_blocked()
             {
                 break 'run;
@@ -72,7 +68,7 @@ pub(super) fn apply(
                 break 'run;
             }
             let mut win_ignore = false;
-            if (*super::NAMES.add(event as usize)).event <= 0 {
+            if super::retired::EVENT_NAMES[event as usize].event <= 0 {
                 if buf == *super::CURRENT_BUFFER {
                     win_ignore = super::reovim_autocmd_event_ignored(
                         event,
@@ -80,29 +76,31 @@ pub(super) fn apply(
                         ptr::null(),
                     );
                 } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
+                    use reovim_base::typed_refs::{LiveTabpage, LiveWindow, WindowIter};
                     win_ignore = true;
-                    let mut tab = *crate::autocmd::registration::FIRST_TAB;
-                    while !tab.is_null() {
-                        let mut win = if tab == *crate::autocmd::registration::TAB {
+                    let mut tab_cur =
+                        LiveTabpage::from_raw(*crate::autocmd::registration::FIRST_TAB);
+                    while let Some(tab) = tab_cur {
+                        let first_win = if tab.as_ptr() == *crate::autocmd::registration::TAB {
                             *FIRST_WINDOW
                         } else {
-                            *field::<*mut c_void>(tab, TAB_FIRST)
+                            tab.first_win().map_or(ptr::null_mut(), |w| w.as_ptr())
                         };
-                        while !win.is_null() {
-                            if *field::<*mut c_void>(win, WINDOW[0]) == buf
+                        for win_ref in WindowIter::from_raw(first_win) {
+                            if let Some(win) = LiveWindow::from_raw(win_ref.as_ptr())
+                                && win.buffer().is_some_and(|b| b.as_ptr() == buf)
                                 && !super::reovim_autocmd_event_ignored(
                                     event,
-                                    *field::<*mut u8>(win, WINDOW[1]),
+                                    *field::<*mut u8>(win.as_ptr(), WINDOW[1]),
                                     ptr::null(),
                                 )
                             {
                                 win_ignore = false;
                                 break;
                             }
-                            win = *field::<*mut c_void>(win, WINDOW[2]);
                         }
                         // Native break exits only the inner window loop; visit later tabs too.
-                        tab = *field::<*mut c_void>(tab, crate::autocmd::registration::NEXT_TAB);
+                        tab_cur = tab.next();
                     }
                 }
             }
@@ -123,21 +121,9 @@ pub(super) fn apply(
             } else {
                 *field::<i32>(buf, super::BUFFER_NUMBER)
             };
-            let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
-            let mut has_candidate = false;
-            for i in 0..(*commands).size {
-                let pat = (*(*commands).items.add(i)).pattern;
-                if pat.is_null() {
-                    continue;
-                }
-                if group != -3 && group != (*pat).group {
-                    continue;
-                }
-                if (*pat).buffer == 0 || (*pat).buffer == target_buf {
-                    has_candidate = true;
-                    break;
-                }
-            }
+            let has_candidate = registry::any_live_pattern(event, |pat, _| {
+                (group == -3 || group == pat.group) && (pat.buffer == 0 || pat.buffer == target_buf)
+            });
             if !has_candidate {
                 // Keep every observable side effect upstream `apply_autocmds_group` performs
                 // when `aucmd_next` finds no matching handler:
@@ -229,12 +215,11 @@ pub(super) fn apply(
                 }
             }
             // One allocation holds the names that live exactly as long as this fire.
-            let opt_cstr = |p: *mut u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()));
             let (pack, [original, packed_short, packed_fname]) = execution::pack_names([
-                opt_cstr(original_src),
-                opt_cstr(short_src),
+                super::groups::opt_cstr(original_src),
+                super::groups::opt_cstr(short_src),
                 if full.is_null() {
-                    opt_cstr(fname)
+                    super::groups::opt_cstr(fname)
                 } else {
                     None
                 },
@@ -285,7 +270,7 @@ pub(super) fn apply(
             let mut apc = ActiveCommand {
                 last_pattern: ptr::null_mut(),
                 index: 0,
-                size: (*crate::autocmd::registry::COMMANDS.add(event as usize)).size,
+                size: registry::event_command_count(event),
                 original_file: original,
                 filename: fname,
                 shortname: short,

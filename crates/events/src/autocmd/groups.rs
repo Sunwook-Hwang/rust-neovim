@@ -2,6 +2,7 @@
 use super::{field, parse_event, registry, white};
 use core::{
     ffi::{CStr, c_void},
+    ops::ControlFlow,
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
@@ -365,27 +366,28 @@ pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
         super::retired::reovim_autocmd_group_message(1, None);
         return;
     }
-    // SAFETY: Main-thread editor call; `COMMANDS` holds `COUNT` initialized `Commands` entries.
-    unsafe {
-        for event in 0..crate::autocmd::registry::COUNT {
-            let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
-            let mut i = 0;
-            while i < (*commands).size {
-                let ac = (*commands).items.add(i);
-                let pat = (*ac).pattern;
-                if !pat.is_null() && (*pat).group == group {
-                    if legacy {
-                        super::retired::reovim_autocmd_group_message(2, None);
-                        REGISTRY
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .mark_legacy_deleted((*pat).group, bytes);
-                        return;
-                    }
-                    registry::release(&mut *ac);
+    let mut legacy_aborted = false;
+    for event in 0..crate::autocmd::registry::COUNT {
+        let aborted = registry::visit_matching_commands_mut(
+            event,
+            |pat, _| pat.group == group,
+            |ac| {
+                if legacy {
+                    super::retired::reovim_autocmd_group_message(2, None);
+                    REGISTRY
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .mark_legacy_deleted(group, bytes);
+                    legacy_aborted = true;
+                    ControlFlow::Break(())
+                } else {
+                    registry::release(ac);
+                    ControlFlow::Continue(())
                 }
-                i += 1;
-            }
+            },
+        );
+        if aborted || legacy_aborted {
+            return;
         }
     }
     map_delete_bytes(group, name.map(CStr::to_bytes));
@@ -453,34 +455,34 @@ pub(super) fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool 
         } => (group, event, pattern, is_buffer_local),
     };
     let nul_pattern = pattern.filter(|_| !is_buffer_local).map(to_nul_box);
-    // SAFETY: `event` is within `0..super::COUNT`, and `COMMANDS` / `CURRENT_BUFFER` are valid main-thread globals.
-    unsafe {
-        let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
-        let buffer = if is_buffer_local {
-            *super::CURRENT_BUFFER
-        } else {
-            ptr::null_mut()
-        };
-        for i in 0..(*commands).size {
-            let pat = (*(*commands).items.add(i)).pattern;
-            if !pat.is_null()
-                && (group == ALL || (*pat).group == group)
-                && match (&nul_pattern, is_buffer_local) {
-                    (None, false) => true,
-                    (_, true) => {
-                        !buffer.is_null()
-                            && (*pat).buffer == *field::<i32>(buffer, super::BUFFER_NUMBER)
-                    }
-                    (Some(pat_nul), false) => {
-                        super::retired::path_fnamecmp((*pat).pattern, pat_nul.as_ptr()) == 0
-                    }
-                }
-            {
-                return true;
+    let target_buf = if is_buffer_local {
+        // SAFETY: Main-thread editor call; `CURRENT_BUFFER` and its `BUFFER_NUMBER` field are live.
+        let num = unsafe {
+            let buffer = *super::CURRENT_BUFFER;
+            if buffer.is_null() {
+                None
+            } else {
+                Some(*field::<i32>(buffer, super::BUFFER_NUMBER))
             }
+        };
+        match num {
+            Some(n) => Some(n),
+            None => return false,
         }
-        false
-    }
+    } else {
+        None
+    };
+    registry::any_live_pattern(event, |pat, _| {
+        (group == ALL || pat.group == group)
+            && match (&nul_pattern, target_buf) {
+                (None, None) => true,
+                (_, Some(buf_num)) => pat.buffer == buf_num,
+                (Some(pat_nul), None) => {
+                    // SAFETY: `pat.pattern` and `pat_nul` are valid NUL-terminated path strings.
+                    unsafe { super::retired::path_fnamecmp(pat.pattern, pat_nul.as_ptr()) == 0 }
+                }
+            }
+    })
 }
 
 pub fn reovim_autocmd_expand_group(_xp: *mut c_void, index: i32, _h: *const c_void) -> *mut u8 {

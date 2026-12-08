@@ -170,10 +170,6 @@ pub(crate) fn format_buflocal_pat(number: i32, dest: &mut [u8; 25]) {
     out.buf[out.len] = 0;
 }
 
-pub(crate) use reovim_state::autocmd_facade::retired::{
-    aucmd_span_pattern as pattern_span, aupat_is_buflocal as local_pattern,
-};
-
 fn local_number(pattern: &[u8]) -> i32 {
     match parse_buflocal_ref(pattern) {
         BuflocalRef::Current => {
@@ -289,8 +285,6 @@ crate::foundations::layout!(
 
 // Compile-time values that replaced `MetadataHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&EVENT_NAMES`
-pub(crate) const NAMES: *const EventName = (&raw const crate::autocmd::retired::EVENT_NAMES).cast();
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
 /// `&p_ei`

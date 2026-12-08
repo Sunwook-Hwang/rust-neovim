@@ -1,9 +1,6 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
-use crate::{
-    garray::string_len,
-    value::abi_types::{Command, Commands},
-};
-use core::ptr;
+use crate::value::abi_types::{Command, Commands, Pattern};
+use core::{ops::ControlFlow, ptr};
 /// Drops one reference to `pat` and frees it with its text and cached name
 /// when none remain.
 pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
@@ -92,13 +89,95 @@ pub(crate) fn compact_keeping_one_dead<T>(items: &mut [T], is_live: impl Fn(&T) 
     }
 }
 
-fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -> R {
+pub(super) fn commands_slice(commands: &Commands) -> &[Command] {
+    if commands.size == 0 {
+        &[]
+    } else {
+        // SAFETY: `commands.items` owns `commands.size` initialized `Command` slots.
+        unsafe { core::slice::from_raw_parts(commands.items, commands.size) }
+    }
+}
+
+pub(super) fn commands_slice_mut(commands: &mut Commands) -> &mut [Command] {
+    if commands.size == 0 {
+        &mut []
+    } else {
+        // SAFETY: `commands.items` owns `commands.size` initialized `Command` slots.
+        unsafe { core::slice::from_raw_parts_mut(commands.items, commands.size) }
+    }
+}
+
+pub(super) fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -> R {
     // SAFETY: Main-thread editor call; `COMMANDS` holds `COUNT` initialized `Commands` entries.
     unsafe { f(&mut *COMMANDS.add(event as usize)) }
 }
 
+pub(super) fn with_event_commands<R>(event: i32, f: impl FnOnce(&[Command]) -> R) -> R {
+    with_commands(event, |commands| f(commands_slice(commands)))
+}
+
+pub(super) fn with_event_commands_mut<R>(event: i32, f: impl FnOnce(&mut [Command]) -> R) -> R {
+    with_commands(event, |commands| f(commands_slice_mut(commands)))
+}
+
 pub(super) fn has_commands(event: i32) -> bool {
     (0..COUNT).contains(&event) && with_commands(event, |commands| commands.size != 0)
+}
+
+pub(super) fn event_command_count(event: i32) -> usize {
+    with_commands(event, |commands| commands.size)
+}
+
+pub(super) fn visit_matching_commands_mut(
+    event: i32,
+    mut matches: impl FnMut(&Pattern, &[u8]) -> bool,
+    mut action: impl FnMut(&mut Command) -> ControlFlow<()>,
+) -> bool {
+    with_event_commands_mut(event, |slice| {
+        for ac in slice {
+            if ac.pattern.is_null() {
+                continue;
+            }
+            let matched = {
+                // SAFETY: Non-null `ac.pattern` points to a live `Pattern` with `len` valid bytes.
+                let (pat, pat_bytes) = unsafe {
+                    let pat = &*ac.pattern;
+                    (
+                        pat,
+                        core::slice::from_raw_parts(pat.pattern, pat.len as usize),
+                    )
+                };
+                matches(pat, pat_bytes)
+            };
+            if matched && action(ac).is_break() {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+pub(super) fn any_live_pattern(
+    event: i32,
+    matches: impl FnMut(&Pattern, &[u8]) -> bool,
+) -> bool {
+    visit_matching_commands_mut(event, matches, |_| ControlFlow::Break(()))
+}
+
+pub(super) fn handler_string(ac: &mut Command) -> *mut u8 {
+    if ac.command.is_null() {
+        // SAFETY: `ac.callback` is an initialized `Callback` when `ac.command` is null.
+        unsafe {
+            reovim_expr::value::expression::reovim_callback_to_string(
+                ptr::addr_of_mut!(ac.callback),
+                ptr::null_mut(),
+            )
+        }
+    } else {
+        let bytes =
+            super::groups::opt_cstr(ac.command).map_or(&[][..], core::ffi::CStr::to_bytes);
+        super::execution::duplicate_bytes(bytes)
+    }
 }
 
 pub(super) fn cleanup() {
@@ -107,12 +186,10 @@ pub(super) fn cleanup() {
     }
     for event in 0..COUNT {
         with_commands(event, |commands| {
-            let len = commands.size;
-            let size = if len == 0 {
+            let slice = commands_slice_mut(commands);
+            let size = if slice.is_empty() {
                 0
             } else {
-                // SAFETY: `commands.items` owns `len` initialized `Command` slots.
-                let slice = unsafe { core::slice::from_raw_parts_mut(commands.items, len) };
                 // Dead slots own no remaining values. Only surviving slots enter
                 // the stable live prefix; this loop invokes no editor callbacks.
                 compact_live_slots(slice, |ac| !ac.pattern.is_null())
@@ -152,21 +229,15 @@ pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core
         event..(event + 1)
     };
     for ev in range {
-        with_commands(ev, |commands| {
-            let len = commands.size;
-            if len == 0 {
-                return;
-            }
-            // SAFETY: `commands.items` owns `len` initialized `Command` slots with live `pattern` pointers when non-null.
-            unsafe {
-                for ac in core::slice::from_raw_parts_mut(commands.items, len) {
-                    if !ac.pattern.is_null() && (*ac.pattern).group == group {
-                        release(ac);
-                        released = true;
-                    }
-                }
-            }
-        });
+        visit_matching_commands_mut(
+            ev,
+            |pat, _| pat.group == group,
+            |ac| {
+                release(ac);
+                released = true;
+                ControlFlow::Continue(())
+            },
+        );
     }
     if released {
         cleanup();
@@ -179,12 +250,10 @@ pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
     let compact = reovim_base::editor_globals::autocmd_busy() == 0;
     for event in 0..COUNT {
         with_commands(event, |commands| {
-            let len = commands.size;
-            if len == 0 {
+            let slice = commands_slice_mut(commands);
+            if slice.is_empty() {
                 return;
             }
-            // SAFETY: `commands.items` owns `len` initialized `Command` slots.
-            let slice = unsafe { core::slice::from_raw_parts_mut(commands.items, len) };
             for ac in slice.iter_mut() {
                 if ac.id == id {
                     release(ac);
@@ -198,26 +267,12 @@ pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
     }
     success
 }
-export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
-    if (*ac).command.is_null() {
-        reovim_expr::value::expression::reovim_callback_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
-    } else {
-        let length=string_len((*ac).command)+1;
-        let result=reovim_base::array_host::alloc(length).cast::<u8>();
-        ptr::copy_nonoverlapping((*ac).command,result,length);
-        result
-    }
-});
+export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| handler_string(&mut *ac));
 pub fn reovim_autocmd_free_all(_h: *const core::ffi::c_void) {
     for event in 0..COUNT {
         with_commands(event, |commands| {
-            let len = commands.size;
-            if len > 0 {
-                // SAFETY: `commands.items` owns `len` initialized `Command` slots.
-                let slice = unsafe { core::slice::from_raw_parts_mut(commands.items, len) };
-                for ac in slice {
-                    release(ac);
-                }
+            for ac in commands_slice_mut(commands) {
+                release(ac);
             }
             destroy(commands);
             super::retired::set_need_clean(false);

@@ -6,7 +6,7 @@
 //! `tests/autocmd_retired_autocmd_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    EventName, commands, context, dispatch, engine, execution, groups,
+    EventName, commands, context, dispatch, execution, groups,
     registration::{self, ActiveCommand},
     registry, triggers,
 };
@@ -860,8 +860,7 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
-    // SAFETY: Caller obeys the Neovim `apply_autocmds_group` C ABI.
-    unsafe { engine::reovim_autocmd_engine(event, fname, fname_io, force, group, buf, eap, data) }
+    dispatch::apply_group(event, fname, fname_io, force, group, buf, eap, data.cast())
 }
 
 /// `char *getnextac(int c, void *cookie, int indent, bool do_concat)`: the `do_cmdline`
@@ -885,8 +884,7 @@ pub unsafe extern "C-unwind" fn getnextac(
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
 pub unsafe extern "C-unwind" fn do_termresponse_autocmd(sequence: ApiString) {
-    // SAFETY: Caller obeys the Neovim `do_termresponse_autocmd` C ABI.
-    unsafe { execution::reovim_autocmd_termresponse(sequence, NO_HOST) }
+    execution::reovim_autocmd_termresponse(sequence, NO_HOST)
 }
 
 #[cfg(test)]

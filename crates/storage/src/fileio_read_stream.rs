@@ -3,6 +3,8 @@ use crate::fileio_encoding::*;
 use crate::fileio_read_block::Block;
 use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
+#[cfg(unix)]
+use crate::filesystem_descriptors::read_eintr_slice;
 use crate::filesystem_descriptors::reovim_fileio_read_eintr;
 use crate::memline::{
     ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, reovim_ml_get,
@@ -204,29 +206,22 @@ impl FastPathEncoding {
                 current.write(buf::BOM, 1);
                 current.write(buf::START_BOM, 1);
             }
-            match self.enc {
-                FastPathEnc::Unchanged => {}
-                FastPathEnc::Static(cstr) => {
-                    if stream.state.owned {
-                        reovim_xfree(stream.state.encoding.cast());
-                    }
-                    stream.state.encoding = cstr.as_ptr().cast_mut().cast();
-                    stream.state.owned = false;
-                    stream.next = self.next_cursor;
-                    stream.fio = 0;
-                    stream.state.converted = false;
-                }
+            let updated = match self.enc {
+                FastPathEnc::Unchanged => None,
+                FastPathEnc::Static(cstr) => Some((cstr.as_ptr().cast_mut().cast(), false)),
                 FastPathEnc::Owned(bytes) => {
-                    if stream.state.owned {
-                        reovim_xfree(stream.state.encoding.cast());
-                    }
-                    stream.state.encoding =
-                        reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
-                    stream.state.owned = true;
-                    stream.next = self.next_cursor;
-                    stream.fio = 0;
-                    stream.state.converted = false;
+                    Some((reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast(), true))
                 }
+            };
+            if let Some((enc_ptr, owned)) = updated {
+                if stream.state.owned {
+                    reovim_xfree(stream.state.encoding.cast());
+                }
+                stream.state.encoding = enc_ptr;
+                stream.state.owned = owned;
+                stream.next = self.next_cursor;
+                stream.fio = 0;
+                stream.state.converted = false;
             }
         }
     }
@@ -239,7 +234,10 @@ enum Action {
     Stop,
 }
 impl<'a> Stream<'a> {
+    /// # Safety
+    /// Caller constructs `Stream` on the editor main thread with a valid `Input` and live current buffer.
     pub unsafe fn new(input: &'a mut Input) -> Self {
+        // SAFETY: Upheld by caller; current buffer and global pointers are live on the main thread.
         unsafe {
             let current = BufferRef::from_raw_unchecked(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
@@ -731,7 +729,6 @@ impl<'a> Stream<'a> {
         const MIN_MMAP_BYTES: i64 = 4096;
         const PROT_READ: core::ffi::c_int = 1;
         const MAP_PRIVATE: core::ffi::c_int = 2;
-        const SEEK_SET: i32 = 0;
         const SEEK_END: i32 = 2;
 
         // SAFETY: `self.state.fd` is an open file descriptor owned by `Reader`, the current buffer
@@ -764,11 +761,11 @@ impl<'a> Stream<'a> {
             let file_size = reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_END);
             if file_size < MIN_MMAP_BYTES || file_size > i64::from(i32::MAX / 2) {
                 if file_size >= 0 {
-                    reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_SET);
+                    read_rewind(self.state.fd);
                 }
                 return false;
             }
-            if reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_SET) != 0 {
+            if !read_rewind(self.state.fd) {
                 return false;
             }
 
@@ -780,7 +777,7 @@ impl<'a> Stream<'a> {
                     return true;
                 }
                 // Reset fd offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
-                if reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_SET) != 0 {
+                if !read_rewind(self.state.fd) {
                     return false;
                 }
             }
@@ -814,7 +811,7 @@ impl<'a> Stream<'a> {
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
             let mut fmt = if was_unknown {
-                formats_copy.detect(body.as_ptr(), body.len().min(0x10000), false)
+                formats_copy.detect(&body[..body.len().min(0x10000)], false)
             } else {
                 self.state.format
             };
@@ -864,13 +861,7 @@ impl<'a> Stream<'a> {
             let probe_len = (file_size as usize).min(probe.len());
             let mut got = 0usize;
             while got < probe_len {
-                let n = reovim_fileio_read_eintr(
-                    self.state.fd,
-                    probe.as_mut_ptr().add(got).cast(),
-                    probe_len - got,
-                    read_errno_address(),
-                    EINTR,
-                );
+                let n = read_eintr_slice(self.state.fd, &mut probe[got..probe_len]);
                 if n <= 0 {
                     break;
                 }
@@ -888,7 +879,7 @@ impl<'a> Stream<'a> {
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
             let mut fmt = if was_unknown {
-                formats_copy.detect(head_body.as_ptr(), head_body.len(), false)
+                formats_copy.detect(head_body, false)
             } else {
                 self.state.format
             };
@@ -934,7 +925,10 @@ impl<'a> Stream<'a> {
         false
     }
 
+    /// # Safety
+    /// Caller runs `Stream` on the editor main thread with valid `Input` and live editor state.
     pub unsafe fn run(mut self) -> Output {
+        // SAFETY: Upheld by caller; `Stream` owns valid fd/buffer invariants across the read loop.
         unsafe {
             let mut tried_fast_path = false;
             'retry: loop {
@@ -1003,15 +997,27 @@ impl<'a> Stream<'a> {
                     let s = &mut self.state;
                     s.bytes += b.size as i64;
                     if s.format == read_lines::UNKNOWN {
-                        s.format = self.input.formats.detect(
-                            b.cursor,
-                            b.size as usize,
-                            self.input.set_options,
-                        );
+                        let detect_bytes = if b.size <= 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(b.cursor, b.size as usize)
+                        };
+                        s.format = self
+                            .input
+                            .formats
+                            .detect(detect_bytes, self.input.set_options);
                     }
+                    let start_ptr = b.start;
+                    let initial_cursor = b.cursor.offset_from(start_ptr) as usize;
+                    let scan_len = initial_cursor + b.size.max(0) as usize;
+                    let scan_buf = if scan_len == 0 {
+                        &mut []
+                    } else {
+                        core::slice::from_raw_parts_mut(start_ptr, scan_len)
+                    };
                     let mut lines = LineBlock {
-                        cursor: b.cursor,
-                        start: b.start,
+                        cursor: initial_cursor,
+                        start: 0,
                         size: b.size,
                         line: s.line,
                         skip: self.skip,
@@ -1033,9 +1039,9 @@ impl<'a> Stream<'a> {
                         },
                         rewind: read_rewind,
                     };
-                    let result = lines.scan(&input);
-                    b.cursor = lines.cursor;
-                    b.start = lines.start;
+                    let result = lines.scan(scan_buf, &input);
+                    b.cursor = start_ptr.add(lines.cursor);
+                    b.start = start_ptr.add(lines.start);
                     b.size = lines.size;
                     s.line = lines.line;
                     self.skip = lines.skip;

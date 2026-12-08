@@ -84,27 +84,37 @@ pub unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8) -> bool 
     conversion_needed(enc_flags, flags)
 }
 
+/// Splits the next comma-separated encoding prefix from `bytes`, returning
+/// `(part, advance_bytes)` or `None` when `bytes` is empty.
+fn split_next_encoding(bytes: &[u8]) -> Option<(&[u8], usize)> {
+    if bytes.is_empty() {
+        return None;
+    }
+    match bytes.iter().position(|&b| b == b',') {
+        Some(i) => Some((&bytes[..i], i + 1)),
+        None => Some((bytes, bytes.len())),
+    }
+}
+
 pub(crate) fn reovim_fileio_next_encoding(cursor: &mut *mut u8, owned: &mut bool) -> *mut u8 {
     *owned = false;
     let start = *cursor;
     // SAFETY: Caller passes a non-null `cursor` pointing into a NUL-terminated comma-separated encoding list.
     unsafe {
-        if *start == 0 {
+        let bytes = slice::from_raw_parts(start, length(start));
+        let Some((part, advance)) = split_next_encoding(bytes) else {
             *cursor = ptr::null_mut();
             return c"".as_ptr().cast_mut().cast();
-        }
-        let bytes = slice::from_raw_parts(start, length(start));
-        let name = if let Some(i) = bytes.iter().position(|&b| b == b',') {
-            let mut portion = Vec::with_capacity(i + 1);
-            portion.extend_from_slice(&bytes[..i]);
+        };
+        let name = if part.len() < bytes.len() {
+            let mut portion = Vec::with_capacity(part.len() + 1);
+            portion.extend_from_slice(part);
             portion.push(0);
-            *cursor = start.add(i + 1);
             reovim_upcall_l3_enc_canonize(portion.as_ptr())
         } else {
-            let result = reovim_upcall_l3_enc_canonize(start);
-            *cursor = start.add(bytes.len());
-            result
+            reovim_upcall_l3_enc_canonize(start)
         };
+        *cursor = start.add(advance);
         *owned = true;
         name
     }
@@ -153,5 +163,18 @@ mod tests {
         assert_eq!(detect_bom(&[0xfe, 0xff, 0, b'a'], -1), (Some(c"utf-16"), 2));
         assert_eq!(detect_bom(&[0, 0, 0xfe, 0xff], -1), (Some(c"ucs-4"), 4));
         assert_eq!(detect_bom(b"hello", -1), (None, 2));
+    }
+
+    #[test]
+    fn split_next_encoding_iterates_comma_separated_list() {
+        assert_eq!(split_next_encoding(b""), None);
+        assert_eq!(
+            split_next_encoding(b"utf-8,latin1"),
+            Some((b"utf-8".as_slice(), 6))
+        );
+        assert_eq!(
+            split_next_encoding(b"latin1"),
+            Some((b"latin1".as_slice(), 6))
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
 use super::{groups, parse_event, white};
-use crate::{garray::string_len, script::api_object::ApiString};
+use crate::script::api_object::ApiString;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -152,12 +152,10 @@ pub fn reovim_autocmd_unblock() {
         // SAFETY: Reads `v:termresponse` on the main thread and fires `TermResponse`.
         unsafe {
             let text = super::retired::reovim_autocmd_response();
-            let length = if text.is_null() { 0 } else { string_len(text) };
             // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
-            let copy = if text.is_null() {
-                ptr::null_mut()
-            } else {
-                super::execution::duplicate_bytes(core::slice::from_raw_parts(text, length))
+            let (copy, length) = match groups::opt_cstr(text).map(CStr::to_bytes) {
+                None => (ptr::null_mut(), 0),
+                Some(bytes) => (super::execution::duplicate_bytes(bytes), bytes.len()),
             };
             super::retired::do_termresponse_autocmd(ApiString {
                 data: copy,
@@ -181,14 +179,17 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
  if !did.is_null(){*did=false;}let group=groups::reovim_autocmd_argument_group(&mut arg,ptr::null());
  if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,None);return 0;}
- let mut fname=groups::reovim_autocmd_event_skip(arg,group!=-3,ptr::null());if fname.is_null(){return 0;}
- while white(*fname){fname=fname.add(1);}
- while !reovim_base::text::ends_excmd_byte(*arg as i8 as i32) && !white(*arg){
-  let (event,next)=parse_event(CStr::from_ptr(arg.cast()).to_bytes());
-  arg=arg.add(next);
+ let fname_ptr=groups::reovim_autocmd_event_skip(arg,group!=-3,ptr::null());if fname_ptr.is_null(){return 0;}
+ let fname_bytes=CStr::from_ptr(fname_ptr.cast()).to_bytes();
+ let fname_skip=fname_bytes.iter().position(|&b|!white(b)).unwrap_or(fname_bytes.len());
+ let fname=fname_ptr.add(fname_skip);
+ let mut rest=CStr::from_ptr(arg.cast()).to_bytes();
+ while let Some(&b)=rest.first()&&!reovim_base::text::ends_excmd_byte(b as i8 as i32)&&!white(b){
+  let (event,next)=parse_event(rest);
+  rest=&rest[next..];
   if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }
- if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,(!start.is_null()).then(||CStr::from_ptr(start.cast())));}
+ if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,groups::opt_cstr(start));}
  if !did.is_null(){*did = !nothing;}
  if crate::upcalls_features::reovim_upcall_feat_ex_aborting(){0}else{1}
 });

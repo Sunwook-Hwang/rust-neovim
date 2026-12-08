@@ -4,7 +4,6 @@ use crate::upcalls::{
     reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat,
     reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
-use core::slice;
 use reovim_base::sha256::{Context, reovim_sha256_update};
 
 pub const UNIX: i32 = 0;
@@ -109,10 +108,9 @@ impl Formats {
         Some(format)
     }
 
-    pub(crate) fn detect(&mut self, data: *const u8, size: usize, set: bool) -> i32 {
-        // SAFETY: Caller provides `data[..size]` readable and valid editor state for upcalls.
+    pub(crate) fn detect(&mut self, bytes: &[u8], set: bool) -> i32 {
+        // SAFETY: Valid editor state for fileformat upcalls on the main thread.
         unsafe {
-            let bytes = slice::from_raw_parts(data, size);
             let format = self
                 .detect_bytes(bytes)
                 .unwrap_or_else(|| reovim_default_fileformat());
@@ -123,10 +121,10 @@ impl Formats {
         }
     }
 }
-#[repr(C)]
+
 pub struct LineBlock {
-    pub cursor: *mut u8,
-    pub start: *mut u8,
+    pub cursor: usize,
+    pub start: usize,
     pub size: isize,
     pub line: i32,
     pub skip: i32,
@@ -152,18 +150,17 @@ pub enum ScanResult {
     Retry = 2,
 }
 impl LineBlock {
-    fn append(&mut self, input: &LineInput) -> ScanResult {
-        // SAFETY: Caller ensures `start..=cursor` lies within the live decoded block buffer and `input` callbacks/hash are valid.
+    fn append(&mut self, buf: &mut [u8], input: &LineInput) -> ScanResult {
+        if self.skip != 0 {
+            self.skip -= 1;
+            return ScanResult::Continue;
+        }
+        buf[self.cursor] = 0;
+        let mut len = (self.cursor - self.start) as i32 + 1;
+        // SAFETY: `buf[self.start..=self.cursor]` is NUL-terminated at `self.cursor`, and `input.hash`/editor state are valid.
         unsafe {
-            if self.skip != 0 {
-                self.skip -= 1;
-                return ScanResult::Continue;
-            }
-            *self.cursor = 0;
-            let line_len = self.cursor.offset_from(self.start) as usize;
-            let mut len = line_len as i32 + 1;
             if self.format == DOS {
-                if strip_dos_cr(slice::from_raw_parts_mut(self.start, line_len)) {
+                if strip_dos_cr(&mut buf[self.start..self.cursor]) {
                     len -= 1;
                 } else if self.format_error != DOS {
                     if input.try_unix && !input.stdin && (input.buffer || (input.rewind)(input.fd))
@@ -177,72 +174,67 @@ impl LineBlock {
                     self.format_error = DOS;
                 }
             }
-            if reovim_ml_append_current(self.line, self.start, len, i32::from(input.new_file)) == 0
-            {
+            let line_ptr = buf[self.start..].as_mut_ptr();
+            if reovim_ml_append_current(self.line, line_ptr, len, i32::from(input.new_file)) == 0 {
                 return ScanResult::Stop;
             }
             if !input.hash.is_null() {
-                reovim_sha256_update(input.hash, self.start, len as usize);
+                reovim_sha256_update(input.hash, line_ptr, len as usize);
             }
-            self.line += 1;
-            self.remaining -= 1;
-            if self.remaining == 0 {
-                self.start = self.cursor;
-                return ScanResult::Stop;
-            }
-            ScanResult::Continue
         }
+        self.line += 1;
+        self.remaining -= 1;
+        if self.remaining == 0 {
+            self.start = self.cursor;
+            return ScanResult::Stop;
+        }
+        ScanResult::Continue
     }
 
-    pub(crate) fn scan(&mut self, input: &LineInput) -> ScanResult {
-        // SAFETY: Caller ensures `cursor..cursor + size` is a valid writable byte range inside the block buffer.
-        unsafe {
-            if self.format == MAC {
-                while self.size > 0 {
-                    let rem_len = self.size as usize;
-                    let rem_slice = slice::from_raw_parts_mut(self.cursor, rem_len);
-                    let cr_pos = scan_mac_segment(rem_slice);
-                    let advance = cr_pos.unwrap_or(rem_len);
-                    self.cursor = self.cursor.add(advance);
-                    self.size -= advance as isize;
-                    if cr_pos.is_none() {
-                        break;
-                    }
-                    self.size -= 1;
-                    let result = self.append(input);
-                    if !matches!(result, ScanResult::Continue) {
-                        return result;
-                    }
-                    self.cursor = self.cursor.add(1);
-                    self.start = self.cursor;
+    pub(crate) fn scan(&mut self, buf: &mut [u8], input: &LineInput) -> ScanResult {
+        if self.format == MAC {
+            while self.size > 0 {
+                let rem_len = self.size as usize;
+                let cr_pos = scan_mac_segment(&mut buf[self.cursor..self.cursor + rem_len]);
+                let advance = cr_pos.unwrap_or(rem_len);
+                self.cursor += advance;
+                self.size -= advance as isize;
+                if cr_pos.is_none() {
+                    break;
                 }
-                self.size = -1;
-            } else {
-                let end = self.cursor.offset(self.size);
-                while self.cursor < end {
-                    let rem_len = end.offset_from(self.cursor) as usize;
-                    let rem_slice = slice::from_raw_parts_mut(self.cursor, rem_len);
-                    let nl_pos = memchr::memchr(b'\n', rem_slice);
-                    let scan_len = nl_pos.unwrap_or(rem_len);
-                    replace_nuls_with_newlines(&mut rem_slice[..scan_len]);
-                    self.cursor = self.cursor.add(scan_len);
-                    if nl_pos.is_none() {
-                        break;
-                    }
-                    let result = self.append(input);
-                    if !matches!(result, ScanResult::Continue) {
-                        if matches!(result, ScanResult::Stop) {
-                            self.size = -1;
-                        }
-                        return result;
-                    }
-                    self.cursor = self.cursor.add(1);
-                    self.start = self.cursor;
+                self.size -= 1;
+                let result = self.append(buf, input);
+                if !matches!(result, ScanResult::Continue) {
+                    return result;
                 }
-                self.size = -1;
+                self.cursor += 1;
+                self.start = self.cursor;
             }
-            ScanResult::Continue
+            self.size = -1;
+        } else {
+            let end = (self.cursor as isize + self.size) as usize;
+            while self.cursor < end {
+                let rem_slice = &mut buf[self.cursor..end];
+                let nl_pos = memchr::memchr(b'\n', rem_slice);
+                let scan_len = nl_pos.unwrap_or(rem_slice.len());
+                replace_nuls_with_newlines(&mut rem_slice[..scan_len]);
+                self.cursor += scan_len;
+                if nl_pos.is_none() {
+                    break;
+                }
+                let result = self.append(buf, input);
+                if !matches!(result, ScanResult::Continue) {
+                    if matches!(result, ScanResult::Stop) {
+                        self.size = -1;
+                    }
+                    return result;
+                }
+                self.cursor += 1;
+                self.start = self.cursor;
+            }
+            self.size = -1;
         }
+        ScanResult::Continue
     }
 }
 

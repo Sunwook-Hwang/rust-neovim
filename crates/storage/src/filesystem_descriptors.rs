@@ -167,6 +167,32 @@ fn write_once(fd: i32, buf: &[u8]) -> isize {
     }
 }
 
+fn write_all_eintr(fd: i32, slice: &[u8], mut is_interrupted: impl FnMut() -> bool) -> isize {
+    let mut count = 0;
+    while count < slice.len() {
+        let n = write_once(fd, &slice[count..]);
+        if n < 0 {
+            if !is_interrupted() {
+                break;
+            }
+        } else {
+            count += n as usize;
+        }
+    }
+    count as isize
+}
+
+/// Reads up to `buf.len()` bytes from `fd`, retrying on `EINTR`.
+#[cfg(unix)]
+pub(crate) fn read_eintr_slice(fd: i32, buf: &mut [u8]) -> isize {
+    loop {
+        let n = read_once(fd, buf);
+        if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return n;
+        }
+    }
+}
+
 /// # Safety
 /// Reads up to `len` bytes from `fd`, retrying on `EINTR`.
 pub unsafe extern "C" fn reovim_fileio_read_eintr(
@@ -203,18 +229,9 @@ pub unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
             core::slice::from_raw_parts(buf, len)
         }
     };
-    let mut count = 0;
-    while count < slice.len() {
-        let n = write_once(fd, &slice[count..]);
-        if n < 0 {
-            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                break;
-            }
-        } else {
-            count += n as usize;
-        }
-    }
-    count as isize
+    write_all_eintr(fd, slice, || {
+        std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+    })
 }
 
 /// # Safety
@@ -233,18 +250,7 @@ pub unsafe extern "C" fn reovim_fileio_write_eintr(
         } else {
             core::slice::from_raw_parts(buf, len)
         };
-        let mut count = 0;
-        while count < slice.len() {
-            let n = write_once(fd, &slice[count..]);
-            if n < 0 {
-                if *errno != eintr {
-                    break;
-                }
-            } else {
-                count += n as usize;
-            }
-        }
-        count as isize
+        write_all_eintr(fd, slice, || *errno == eintr)
     }
 }
 
@@ -276,16 +282,21 @@ pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *
     }
 }
 
+fn take_uv_errno(errno: &mut i32) -> i32 {
+    // SAFETY: `uv_from_sys_error` maps an integer errno to a libuv status code.
+    let error = unsafe { uv_from_sys_error(*errno) };
+    *errno = 0;
+    error
+}
+
 fn reovim_os_dup(fd: i32, errno: &mut i32) -> i32 {
     loop {
-        // SAFETY: `dup` safely returns `-1` if `fd` is invalid; `uv_from_sys_error` is a pure error-code mapping.
+        // SAFETY: `dup` safely returns `-1` if `fd` is invalid.
         let new = unsafe { dup(fd) };
         if new >= 0 {
             return new;
         }
-        // SAFETY: `uv_from_sys_error` maps an integer errno to a libuv status code.
-        let error = unsafe { uv_from_sys_error(*errno) };
-        *errno = 0;
+        let error = take_uv_errno(errno);
         if error != reovim_fs_io.interrupted {
             return error;
         }
@@ -375,10 +386,7 @@ pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
 
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
 fn retry_io(errno: &mut i32, nonblocking: bool) -> Result<bool, i32> {
-    // SAFETY: `uv_from_sys_error` maps an integer errno to a libuv status code.
-    let status = unsafe { uv_from_sys_error(*errno) };
-    *errno = 0;
-    classify_io_retry(status, nonblocking)
+    classify_io_retry(take_uv_errno(errno), nonblocking)
 }
 
 /// Reads from `fd` into `buf`, handling nonblocking/EINTR retries.

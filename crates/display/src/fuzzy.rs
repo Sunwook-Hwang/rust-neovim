@@ -78,25 +78,23 @@ trait FuzzyCharOps {
 struct EditorFuzzyEnv {
     ascii_cmp: bool,
     arabic: bool,
-    chartab: *const u64,
+    chartab: [u64; 4],
 }
 
 impl EditorFuzzyEnv {
     fn capture() -> Self {
-        // SAFETY: Main-thread editor globals `curbuf` and `cmp_flags` are initialized and live.
-        let (ascii_cmp, chartab) = unsafe {
-            let cmp_flags = *crate::startup::globals_retired::cmp_flags
+        // SAFETY: Main-thread editor global `cmp_flags` is initialized and live.
+        let cmp_flags = unsafe {
+            *crate::startup::globals_retired::cmp_flags
                 .get()
                 .cast_const()
-                .cast::<u32>();
-            let chartab = crate::value::window::host::curbuf_live()
-                .expect("live curbuf")
-                .field_ptr(reovim_state::typed_refs::buf::CHARTAB)
-                .cast::<u64>();
-            ((cmp_flags & 2) != 0, chartab)
+                .cast::<u32>()
         };
+        let chartab = crate::value::window::host::curbuf_live()
+            .expect("live curbuf")
+            .read(reovim_state::typed_refs::buf::CHARTAB);
         Self {
-            ascii_cmp,
+            ascii_cmp: (cmp_flags & 2) != 0,
             arabic: crate::value::mbyte::arabic_shaping(),
             chartab,
         }
@@ -125,8 +123,10 @@ impl FuzzyCharOps for EditorFuzzyEnv {
         if matches!(ch, 48..=57 | 65..=90 | 97..=122) {
             return true;
         }
-        // SAFETY: `self.chartab` points to `curbuf->b_chartab`, captured live for this call.
-        unsafe { crate::unicode::reovim_isword(ch, self.chartab, property()) }
+        crate::unicode::isword_with(ch, &self.chartab, |c| {
+            // SAFETY: property() returns the registered utf_class function pointer.
+            unsafe { property()(c) }
+        })
     }
     #[inline]
     fn is_upper(&self, ch: i32) -> bool {
@@ -762,10 +762,14 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         }
         let output = crate::codec::allocate(core::mem::size_of::<GArray>()).cast::<GArray>();
         crate::garray::reovim_ga_init(output, core::mem::size_of::<u32>() as i32, 10);
-        for &pos in &matches[..matched] {
-            crate::garray::reovim_ga_grow(output, 1);
-            *(*output).data.cast::<u32>().add((*output).len as usize) = pos;
-            (*output).len += 1;
+        if matched > 0 {
+            crate::garray::reovim_ga_grow(output, matched as i32);
+            let dst = core::slice::from_raw_parts_mut(
+                (*output).data.cast::<u32>().add((*output).len as usize),
+                matched,
+            );
+            dst.copy_from_slice(&matches[..matched]);
+            (*output).len += matched as i32;
         }
         output
     }
@@ -814,6 +818,7 @@ pub(super) fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Orderi
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_fuzmatch_str_free(matches: *mut StringMatch, count: i32) {
+    // SAFETY: Caller passes null or an owned `matches` array of `count` heap-allocated `StringMatch` items.
     unsafe {
         if matches.is_null() {
             return;
@@ -891,20 +896,19 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
     text: *mut *mut u8,
     score: *mut i32,
 ) -> bool {
+    // SAFETY: Caller passes a live `buffer`, valid `Position`/`length`/`text`/`score` pointers, and NUL-terminated `pattern`.
     unsafe {
         let mut current = *position;
         let mut looped = false;
         let whole = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_mode() == 3;
-        let line_count = || {
-            reovim_state::typed_refs::LiveBuffer::from_raw(buffer)
-                .map_or(0, |b| b.read(reovim_state::typed_refs::buf::LINES))
-        };
+        let line_count = reovim_state::typed_refs::LiveBuffer::from_raw(buffer)
+            .map_or(0, |b| b.line_count());
         let end = if crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buffer)
         {
             *start
         } else {
             crate::value::mbyte::Position {
-                line: line_count(),
+                line: line_count,
                 col: 0,
                 extra: 0,
             }
@@ -922,7 +926,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             {
                 break;
             }
-            if current.line >= 1 && current.line <= line_count() {
+            if current.line >= 1 && current.line <= line_count {
                 *text = crate::storage::memline::reovim_ml_get_impl(buffer, current.line, false);
                 if !whole {
                     *text = (*text).add(current.col as usize);
@@ -952,7 +956,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             }
             if direction == 1 {
                 current.line += 1;
-                if current.line > line_count() {
+                if current.line > line_count {
                     if *crate::startup::globals_retired::p_ws.get().cast::<i32>() != 0 {
                         current.line = 1;
                         looped = true;
@@ -964,7 +968,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                 current.line -= 1;
                 if current.line < 1 {
                     if *crate::startup::globals_retired::p_ws.get().cast::<i32>() != 0 {
-                        current.line = line_count();
+                        current.line = line_count;
                         looped = true;
                     } else {
                         break;
@@ -1128,6 +1132,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
     result: *mut crate::value::Value,
     positions: bool,
 ) {
+    // SAFETY: Caller passes valid Vimscript `arguments` array and writable `result` value.
     unsafe {
         use crate::value::*;
         if (*arguments).kind != 4 || (*arguments).data.list.is_null() {
@@ -1235,6 +1240,7 @@ pub unsafe extern "C" fn reovim_f_matchfuzzy(
     result: *mut crate::value::Value,
     _data: *mut c_void,
 ) {
+    // SAFETY: Caller forwards valid Vimscript builtin `arguments` and `result` pointers.
     unsafe {
         reovim_do_fuzzymatch(arguments, result, false);
     }
@@ -1246,6 +1252,7 @@ pub unsafe extern "C" fn reovim_f_matchfuzzypos(
     result: *mut crate::value::Value,
     _data: *mut c_void,
 ) {
+    // SAFETY: Caller forwards valid Vimscript builtin `arguments` and `result` pointers.
     unsafe {
         reovim_do_fuzzymatch(arguments, result, true);
     }
