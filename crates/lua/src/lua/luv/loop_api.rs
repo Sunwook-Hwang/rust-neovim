@@ -215,7 +215,7 @@ unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
         }
 
         luajit::lua_pushvalue(l, 1);
-        handle::push_handle(l, data);
+        handle::push_handle(LuvStack::from_raw(l), &*data);
         let slot = luajit::lua_touserdata(l, -1).cast::<RawHandle>();
         if slot.is_null()
             || luajit::lua_objlen(l, -1) != size_of::<RawHandle>()

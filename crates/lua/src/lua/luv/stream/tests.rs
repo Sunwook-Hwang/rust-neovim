@@ -39,9 +39,9 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
         let mut fds = [-1; 2];
         assert_eq!(legacy::make_pipe(fds.as_mut_ptr(), 0, 0), 0);
         for (fd, name) in fds.into_iter().zip([c"reader", c"writer"]) {
-            let h = handle::alloc(l, HandleKind::Pipe);
+            let h = handle::alloc(LuvStack::from_raw(l), HandleKind::Pipe);
             assert_eq!(legacy::init_pipe(loop_, h, 0), 0);
-            handle::setup(l, ctx, h, HandleKind::Pipe);
+            handle::setup(LuvStack::from_raw(l), ctx, h, HandleKind::Pipe);
             assert_eq!(legacy::open_pipe(h, fd), 0);
             s.set_field(-10002, name);
         }

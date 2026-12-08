@@ -176,7 +176,7 @@ fn start_signal(s: LuvStack, oneshot: bool) -> i32 {
     let status = unsafe {
         let h = handle::check_kind(s, 1, KIND);
         if has_cb {
-            handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 3);
+            handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 3);
         }
         uv::signal_start(h, callback, signum, oneshot)
     };

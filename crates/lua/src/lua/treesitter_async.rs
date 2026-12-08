@@ -14,7 +14,6 @@ use super::{
 use crate::allocation::xfree;
 use crate::ffi::{
     libuv,
-    luajit::{lua_gettop, lua_pushinteger, lua_pushnil, lua_toboolean, lua_tointeger, lua_type},
     treesitter::{
         BUF_ML_LINE_COUNT, BUF_NO_EOL_LNUM, BUF_P_BIN, BUF_P_EOL, BUF_P_FIXEOL, Input,
         ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_delete,
@@ -35,9 +34,52 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 const LUA_TNIL: i32 = 0;
 const LUA_TUSERDATA: i32 = 7;
 
-struct SendMutPtr(*mut c_void);
-// SAFETY: Owned `TSTree*` / `Range*` transferred exclusively between main thread and worker.
-unsafe impl Send for SendMutPtr {}
+/// RAII owner of a `TSTree*` transferred exclusively between main thread and worker.
+struct OwnedTsTree(*mut c_void);
+
+// SAFETY: Exclusively owned `TSTree*` may move across threads.
+unsafe impl Send for OwnedTsTree {}
+
+impl OwnedTsTree {
+    const fn empty() -> Self {
+        Self(ptr::null_mut())
+    }
+
+    fn is_null(&self) -> bool {
+        self.0.is_null()
+    }
+
+    fn as_ptr(&self) -> *const c_void {
+        self.0.cast_const()
+    }
+
+    fn into_raw(mut self) -> *mut c_void {
+        core::mem::replace(&mut self.0, ptr::null_mut())
+    }
+}
+
+impl Drop for OwnedTsTree {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` is an exclusively owned `TSTree*`.
+            unsafe { ts_tree_delete(self.0) };
+            self.0 = ptr::null_mut();
+        }
+    }
+}
+
+/// RAII owner of a temporary per-job `TSParser*`.
+struct OwnedTsParser(*mut c_void);
+
+impl Drop for OwnedTsParser {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by `ts_parser_new` and is uniquely owned here.
+            unsafe { ts_parser_delete(self.0) };
+            self.0 = ptr::null_mut();
+        }
+    }
+}
 
 struct SendConstPtr(*const c_void);
 // SAFETY: `TSLanguage*` is a static immutable descriptor table safe to read from any thread.
@@ -55,7 +97,7 @@ struct TsAsyncJob {
     job_id: u64,
     lang: SendConstPtr,
     ranges: Vec<Range>,
-    old_tree: SendMutPtr,
+    old_tree: OwnedTsTree,
     text: TsTextSource,
     bytes: bool,
     cancel: Arc<AtomicBool>,
@@ -63,25 +105,19 @@ struct TsAsyncJob {
 }
 
 struct TsAsyncResult {
-    tree: SendMutPtr,
-    changed: SendMutPtr,
-    changed_len: usize,
+    tree: OwnedTsTree,
+    changed: Vec<Range>,
     bytes: bool,
     was_fresh: bool,
 }
 
-impl Drop for TsAsyncResult {
-    fn drop(&mut self) {
-        // SAFETY: Any un-taken tree/changed range is exclusively owned by this result.
-        unsafe {
-            if !self.changed.0.is_null() {
-                xfree(self.changed.0);
-                self.changed.0 = ptr::null_mut();
-            }
-            if !self.tree.0.is_null() {
-                ts_tree_delete(self.tree.0);
-                self.tree.0 = ptr::null_mut();
-            }
+impl TsAsyncResult {
+    fn failed(bytes: bool, was_fresh: bool) -> Self {
+        Self {
+            tree: OwnedTsTree::empty(),
+            changed: Vec::new(),
+            bytes,
+            was_fresh,
         }
     }
 }
@@ -140,17 +176,9 @@ fn worker_tx() -> &'static mpsc::Sender<TsAsyncJob> {
     })
 }
 
-fn drop_owned_tree(tree: *mut c_void) {
-    if !tree.is_null() {
-        // SAFETY: `tree` is an exclusively owned `TSTree*` copy belonging to this async parse job.
-        unsafe { ts_tree_delete(tree) };
-    }
-}
-
 fn run_job(job: TsAsyncJob) {
-    let was_fresh = job.old_tree.0.is_null();
+    let was_fresh = job.old_tree.is_null();
     if job.cancel.load(Ordering::Acquire) {
-        drop_owned_tree(job.old_tree.0);
         return;
     }
 
@@ -162,42 +190,27 @@ fn run_job(job: TsAsyncJob) {
         } => match snap.materialize_ts_bytes(omit_last_eol) {
             Some(v) => v,
             None => {
-                drop_owned_tree(job.old_tree.0);
-                let result = TsAsyncResult {
-                    tree: SendMutPtr(ptr::null_mut()),
-                    changed: SendMutPtr(ptr::null_mut()),
-                    changed_len: 0,
-                    bytes: job.bytes,
-                    was_fresh,
-                };
-                store_and_wake(job.job_id, result, &job.cancel, job.async_raw);
+                store_and_wake(
+                    job.job_id,
+                    TsAsyncResult::failed(job.bytes, was_fresh),
+                    &job.cancel,
+                    job.async_raw,
+                );
                 return;
             }
         },
     };
 
-    // SAFETY: Dedicated per-job `TSParser`, immutable `TSLanguage`, owned `old_tree` copy,
-    // and self-contained `text` slice.
+    // SAFETY: Dedicated per-job `OwnedTsParser`, immutable `TSLanguage`, owned `old_tree` copy,
+    // and self-contained `text` slice. RAII guards free parser and trees on every exit path.
     let result = unsafe {
-        let parser = ts_parser_new();
-        if parser.is_null() || !ts_parser_set_language(parser, job.lang.0) {
-            if !parser.is_null() {
-                ts_parser_delete(parser);
-            }
-            if !job.old_tree.0.is_null() {
-                ts_tree_delete(job.old_tree.0);
-            }
-            TsAsyncResult {
-                tree: SendMutPtr(ptr::null_mut()),
-                changed: SendMutPtr(ptr::null_mut()),
-                changed_len: 0,
-                bytes: job.bytes,
-                was_fresh,
-            }
+        let parser = OwnedTsParser(ts_parser_new());
+        if parser.0.is_null() || !ts_parser_set_language(parser.0, job.lang.0) {
+            TsAsyncResult::failed(job.bytes, was_fresh)
         } else {
             if !job.ranges.is_empty() {
                 let _ = ts_parser_set_included_ranges(
-                    parser,
+                    parser.0,
                     job.ranges.as_ptr(),
                     job.ranges.len() as u32,
                 );
@@ -212,40 +225,41 @@ fn run_job(job: TsAsyncJob) {
                 payload: Arc::as_ptr(&job.cancel).cast_mut().cast(),
                 progress: async_progress_cb,
             };
-            let new_tree = ts_parser_parse_with_options(parser, job.old_tree.0, input, options);
-            ts_parser_delete(parser);
+            let new_tree = OwnedTsTree(ts_parser_parse_with_options(
+                parser.0,
+                job.old_tree.as_ptr(),
+                input,
+                options,
+            ));
+            drop(parser);
 
-            if new_tree.is_null() || job.cancel.load(Ordering::Acquire) {
-                if !new_tree.is_null() {
-                    ts_tree_delete(new_tree);
-                }
-                if !job.old_tree.0.is_null() {
-                    ts_tree_delete(job.old_tree.0);
-                }
-                if job.cancel.load(Ordering::Acquire) {
-                    return;
-                }
-                TsAsyncResult {
-                    tree: SendMutPtr(ptr::null_mut()),
-                    changed: SendMutPtr(ptr::null_mut()),
-                    changed_len: 0,
-                    bytes: job.bytes,
-                    was_fresh,
-                }
+            if job.cancel.load(Ordering::Acquire) {
+                return;
+            }
+            if new_tree.is_null() {
+                TsAsyncResult::failed(job.bytes, was_fresh)
             } else {
                 let mut changed_len = 0u32;
-                let changed = if job.old_tree.0.is_null() {
-                    ts_tree_included_ranges(new_tree, &mut changed_len)
+                let changed_ptr = if job.old_tree.is_null() {
+                    ts_tree_included_ranges(new_tree.as_ptr(), &mut changed_len)
                 } else {
-                    ts_tree_get_changed_ranges(job.old_tree.0, new_tree, &mut changed_len)
+                    ts_tree_get_changed_ranges(
+                        job.old_tree.as_ptr(),
+                        new_tree.as_ptr(),
+                        &mut changed_len,
+                    )
                 };
-                if !job.old_tree.0.is_null() {
-                    ts_tree_delete(job.old_tree.0);
+                let changed = if changed_ptr.is_null() || changed_len == 0 {
+                    Vec::new()
+                } else {
+                    slice::from_raw_parts(changed_ptr, changed_len as usize).to_vec()
+                };
+                if !changed_ptr.is_null() {
+                    xfree(changed_ptr.cast());
                 }
                 TsAsyncResult {
-                    tree: SendMutPtr(new_tree),
-                    changed: SendMutPtr(changed.cast()),
-                    changed_len: changed_len as usize,
+                    tree: new_tree,
+                    changed,
                     bytes: job.bytes,
                     was_fresh,
                 }
@@ -316,34 +330,41 @@ unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
 
 /// `vim.rvim.ts_parse_async_start(parser, old_tree, bufnr, bytes, async_handle) -> job_id | nil`
 extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
-    let state = lua.as_ptr();
-    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`; parser/tree
-    // userdata and buffer handle are validated before dereferencing.
-    unsafe {
-        let p = reovim_ts_parser_check(lua, 1);
+    let p = reovim_ts_parser_check(lua, 1);
+    let bufnr = lua.to_integer(3) as i32;
+    let bytes = lua.get_top() >= 4 && lua.to_bool(4);
+    let async_raw = if lua.get_top() >= 5 && lua.type_at(5) == LUA_TUSERDATA {
+        crate::lua::luv::raw_async_handle(lua, 5) as usize
+    } else {
+        0
+    };
+    let old_tree_slot = if lua.type_at(2) == LUA_TNIL {
+        ptr::null()
+    } else {
+        check_udata(lua, 2, TsMeta::Tree).cast::<*const c_void>()
+    };
+
+    // SAFETY: Called from Lua on the main editor thread; parser/tree userdata and buffer handle
+    // are validated before dereferencing.
+    let prepared = unsafe {
         let lang = ts_parser_language(p);
         if lang.is_null() {
-            lua_pushnil(state);
-            return 1;
+            return {
+                lua.push_nil();
+                1
+            };
         }
-        let old_tree = if lua_type(state, 2) == LUA_TNIL {
-            ptr::null()
-        } else {
-            let data =
-                check_udata(LuaStack::from_raw(state), 2, TsMeta::Tree).cast::<*const c_void>();
-            if data.is_null() { ptr::null() } else { *data }
-        };
-        let bufnr = lua_tointeger(state, 3) as i32;
         let buffer = crate::api::helpers::find_buffer(bufnr);
         if buffer.is_null() {
-            lua_pushnil(state);
-            return 1;
+            return {
+                lua.push_nil();
+                1
+            };
         }
-        let bytes = lua_gettop(state) >= 4 && lua_toboolean(state, 4) != 0;
-        let async_raw = if lua_gettop(state) >= 5 && lua_type(state, 5) == LUA_TUSERDATA {
-            crate::lua::luv::raw_async_handle(lua, 5) as usize
+        let old_tree = if old_tree_slot.is_null() {
+            ptr::null()
         } else {
-            0
+            *old_tree_slot
         };
 
         let mut rlen = 0u32;
@@ -377,38 +398,40 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
             TsTextSource::Owned(snapshot_buffer_text(buffer))
         };
         let old_copy = if old_tree.is_null() {
-            ptr::null_mut()
+            OwnedTsTree::empty()
         } else {
-            ts_tree_copy(old_tree)
+            OwnedTsTree(ts_tree_copy(old_tree))
         };
+        (lang, ranges, text, old_copy)
+    };
 
-        let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
-        let cancel = Arc::new(AtomicBool::new(false));
+    let (lang, ranges, text, old_tree) = prepared;
+    let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    IN_FLIGHT.with_borrow_mut(|m| {
+        m.insert(job_id, Arc::clone(&cancel));
+    });
+
+    let job = TsAsyncJob {
+        job_id,
+        lang: SendConstPtr(lang),
+        ranges,
+        old_tree,
+        text,
+        bytes,
+        cancel,
+        async_raw,
+    };
+    if worker_tx().send(job).is_err() {
         IN_FLIGHT.with_borrow_mut(|m| {
-            m.insert(job_id, Arc::clone(&cancel));
+            m.remove(&job_id);
         });
-
-        let job = TsAsyncJob {
-            job_id,
-            lang: SendConstPtr(lang),
-            ranges,
-            old_tree: SendMutPtr(old_copy),
-            text,
-            bytes,
-            cancel,
-            async_raw,
-        };
-        if worker_tx().send(job).is_err() {
-            IN_FLIGHT.with_borrow_mut(|m| {
-                m.remove(&job_id);
-            });
-            lua_pushnil(state);
-            return 1;
-        }
-
-        lua_pushinteger(state, job_id as isize);
-        1
+        lua.push_nil();
+        return 1;
     }
+
+    lua.push_integer(job_id as isize);
+    1
 }
 
 /// `vim.rvim.ts_parse_async_cancel(job_id)`
@@ -439,7 +462,7 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
     }
     let job_id = lua.to_integer(1) as u64;
     let maybe_res = ready_map().lock().ok().and_then(|mut m| m.remove(&job_id));
-    let Some(mut res) = maybe_res else {
+    let Some(res) = maybe_res else {
         let still_running = IN_FLIGHT.with_borrow(|m| m.contains_key(&job_id));
         lua.push_integer(if still_running { 0 } else { -1 });
         return 1;
@@ -447,36 +470,25 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
     IN_FLIGHT.with_borrow_mut(|m| {
         m.remove(&job_id);
     });
-    if res.tree.0.is_null() {
+    if res.tree.is_null() {
         lua.push_integer(-1);
         return 1;
     }
 
-    let tree = res.tree.0;
-    res.tree.0 = ptr::null_mut();
-    let changed = res.changed.0.cast::<Range>();
-    res.changed.0 = ptr::null_mut();
-    let changed_len = res.changed_len;
-    let bytes = res.bytes;
-    let was_fresh = res.was_fresh;
+    let TsAsyncResult {
+        tree,
+        changed,
+        bytes,
+        was_fresh,
+    } = res;
+    let raw_tree = tree.into_raw();
 
     lua.push_integer(1);
-    let state = lua.as_ptr();
-    // SAFETY: `state` is a live main-thread `lua_State*`; `tree` and `changed` are exclusively owned.
-    unsafe {
-        reovim_ts_push_tree(lua, tree);
-        let slice = if changed.is_null() || changed_len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(changed, changed_len)
-        };
-        push_ranges(lua, slice, bytes);
-        if !changed.is_null() {
-            xfree(changed.cast());
-        }
-        if was_fresh {
-            step_gc_for_large_tree(state, tree);
-        }
+    reovim_ts_push_tree(lua, raw_tree);
+    push_ranges(lua, &changed, bytes);
+    if was_fresh {
+        // SAFETY: `lua.as_ptr()` is a live main-thread `lua_State*` and `raw_tree` is rooted on stack.
+        unsafe { step_gc_for_large_tree(lua.as_ptr(), raw_tree) };
     }
     3
 }
@@ -523,5 +535,30 @@ pub(crate) fn register_lua(lua: LuaStack) {
     ] {
         lua.push_cclosure(func, 0);
         lua.set_field(-2, name);
+    }
+}
+
+#[cfg(test)]
+mod async_safe_tests {
+    use super::{OwnedTsTree, TsAsyncResult, translate_embedded_newlines_to_nul};
+
+    #[test]
+    fn owned_ts_tree_empty_and_failed_result_are_safe() {
+        let tree = OwnedTsTree::empty();
+        assert!(tree.is_null());
+        assert!(tree.into_raw().is_null());
+
+        let failed = TsAsyncResult::failed(true, false);
+        assert!(failed.tree.is_null());
+        assert!(failed.changed.is_empty());
+        assert!(failed.bytes);
+        assert!(!failed.was_fresh);
+    }
+
+    #[test]
+    fn translate_embedded_newlines_replaces_only_lf() {
+        let mut buf = *b"ab\ncd\n\0ef";
+        translate_embedded_newlines_to_nul(&mut buf);
+        assert_eq!(&buf, b"ab\0cd\0\0ef");
     }
 }

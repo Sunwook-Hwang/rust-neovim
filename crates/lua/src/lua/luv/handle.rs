@@ -4,7 +4,6 @@ use super::{
     CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, REFNIL, RawHandle, SafeMethod,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
-use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_handle as uv;
 use core::{
     ffi::{CStr, c_void},
@@ -62,44 +61,46 @@ pub(super) fn is_buffer_size_query(value: i32) -> bool {
 }
 
 #[inline(never)]
-pub(super) unsafe fn alloc(l: *mut State, kind: HandleKind) -> RawHandle {
-    // SAFETY: Lua owns the pointer-sized userdata; malloc provides libuv alignment.
+pub(super) unsafe fn alloc(s: LuvStack, kind: HandleKind) -> RawHandle {
+    let slot = s
+        .inner()
+        .new_userdata(size_of::<RawHandle>())
+        .cast::<RawHandle>();
+    // SAFETY: `uv::handle_size` returns the exact libuv struct size for `kind`; `slot` holds `RawHandle`.
     unsafe {
-        let slot = lua::lua_newuserdata(l, size_of::<RawHandle>()).cast::<RawHandle>();
         let h = mem::malloc(uv::handle_size(kind as i32));
         if h.is_null() {
-            lua::luaL_error(l, c"out of memory".as_ptr().cast());
+            s.raise_error("out of memory");
         }
         slot.write(h);
         h
     }
 }
 
-pub(super) unsafe fn discard_uninitialized(l: *mut State, h: RawHandle) {
+pub(super) unsafe fn discard_uninitialized(s: LuvStack, h: RawHandle) {
     // SAFETY: alloc left the matching unregistered userdata on top, with no libuv ownership.
-    unsafe {
-        mem::free(h);
-        lua::lua_settop(l, -2);
-    }
+    unsafe { mem::free(h) };
+    s.pop(1);
 }
 
 #[inline(never)]
 pub(super) unsafe fn setup(
-    l: *mut State,
+    s: LuvStack,
     ctx: *mut LuvCtx,
     h: RawHandle,
     kind: HandleKind,
 ) -> *mut HandleData {
+    s.get_registry_field(kind.metatable());
+    s.set_metatable(-2);
+    s.push_value(-1);
+    let reference = s.ref_registry();
     // SAFETY: caller passes alloc's handle and matching top userdata; context outlives all handles.
-    unsafe {
+    let data = unsafe {
         let data = mem::malloc(size_of::<HandleData>()).cast::<HandleData>();
         if data.is_null() {
-            lua::luaL_error(l, c"Can't allocate luv handle".as_ptr().cast());
+            s.inner().unref_registry(REGISTRY, reference);
+            s.raise_error("Can't allocate luv handle");
         }
-        lua::lua_getfield(l, REGISTRY, kind.metatable().as_ptr().cast());
-        lua::lua_setmetatable(l, -2);
-        lua::lua_pushvalue(l, -1);
-        let reference = lua::luaL_ref(l, REGISTRY);
         data.write(HandleData {
             reference,
             callbacks: [NOREF; 2],
@@ -108,14 +109,15 @@ pub(super) unsafe fn setup(
             extra_gc: None,
             rooted_userdata: reference,
         });
-        lua::lua_getfield(l, REGISTRY, c"LUV_HANDLES".as_ptr().cast());
-        lua::lua_pushlightuserdata(l, data.cast());
-        lua::lua_pushboolean(l, 1);
-        lua::lua_rawset(l, -3);
-        lua::lua_settop(l, -2);
         uv::set_handle_data(h, data.cast());
         data
-    }
+    };
+    s.get_registry_field(c"LUV_HANDLES");
+    s.inner().push_lightuserdata(data.cast());
+    s.push_bool(true);
+    s.raw_set(-3);
+    s.pop(1);
+    data
 }
 
 pub(super) unsafe fn data(h: RawHandle) -> *mut HandleData {
@@ -181,20 +183,12 @@ pub(super) fn check_kind(s: LuvStack, index: i32, kind: HandleKind) -> RawHandle
 }
 
 #[inline(never)]
-pub(super) unsafe fn set_callback(
-    l: *mut State,
-    data: *mut HandleData,
-    slot: CallbackSlot,
-    index: i32,
-) {
-    // SAFETY: data is live and both registry operations refer to this handle's VM.
-    unsafe {
-        LuvStack::from_raw(l).check_callable(index);
-        let id = slot as usize;
-        lua::luaL_unref(l, REGISTRY, (*data).callbacks[id]);
-        lua::lua_pushvalue(l, index);
-        (*data).callbacks[id] = lua::luaL_ref(l, REGISTRY);
-    }
+pub(super) fn set_callback(s: LuvStack, data: &mut HandleData, slot: CallbackSlot, index: i32) {
+    s.check_callable(index);
+    let id = slot as usize;
+    s.inner().unref_registry(REGISTRY, data.callbacks[id]);
+    s.push_value(index);
+    data.callbacks[id] = s.ref_registry();
 }
 
 #[inline(never)]
@@ -216,20 +210,16 @@ pub(super) unsafe fn call_callback(data: *mut HandleData, slot: CallbackSlot, na
     }
 }
 
-pub(super) unsafe fn push_handle(l: *mut State, data: *mut HandleData) {
-    // SAFETY: caller has identified the sidecar via LUV_HANDLES in this Lua registry.
-    unsafe { lua::lua_rawgeti(l, REGISTRY, (*data).reference) };
+pub(super) fn push_handle(s: LuvStack, data: &HandleData) {
+    s.raw_geti(REGISTRY, data.reference);
 }
 
-pub(super) unsafe fn unref_handle(l: *mut State, data: *mut HandleData) {
-    // SAFETY: these three references belong to this sidecar and are released after close.
-    unsafe {
-        lua::luaL_unref(l, REGISTRY, (*data).reference);
-        (*data).reference = NOREF;
-        for reference in &mut (*data).callbacks {
-            lua::luaL_unref(l, REGISTRY, *reference);
-            *reference = NOREF;
-        }
+pub(super) fn unref_handle(s: LuvStack, data: &mut HandleData) {
+    s.inner().unref_registry(REGISTRY, data.reference);
+    data.reference = NOREF;
+    for reference in &mut data.callbacks {
+        s.inner().unref_registry(REGISTRY, *reference);
+        *reference = NOREF;
     }
 }
 
@@ -239,9 +229,9 @@ pub(super) unsafe extern "C-unwind" fn close_cb(h: RawHandle) {
         let data = data(h);
         if !data.is_null() {
             if (*data).reference > 0 {
-                let l = (*(*data).ctx).state;
+                let s = LuvStack::from_raw((*(*data).ctx).state);
                 call_callback(data, CallbackSlot::Close, 0);
-                unref_handle(l, data);
+                unref_handle(s, &mut *data);
             } else {
                 free_handle(h);
             }
@@ -308,29 +298,24 @@ fn gc(s: LuvStack) -> i32 {
 }
 
 fn tostring(s: LuvStack) -> i32 {
-    // SAFETY: checked handle type has a static NUL-terminated libuv name, and %p takes the native pointer.
-    unsafe {
-        let h = check(s, 1);
-        lua::lua_pushfstring(
-            s.raw(),
-            c"uv_%s_t: %p".as_ptr().cast(),
-            uv::kind_name(uv::kind(h)),
-            h,
-        );
-    }
+    let h = check(s, 1);
+    // SAFETY: checked handle type has a static NUL-terminated libuv name.
+    let name = unsafe { CStr::from_ptr(uv::kind_name(uv::kind(h)).cast()).to_string_lossy() };
+    let formatted = format!("uv_{name}_t: {h:p}");
+    s.push_bytes(formatted.as_bytes());
     1
 }
 
 fn close(s: LuvStack) -> i32 {
     let has_cb = s.type_at(2) > 0;
+    let h = check(s, 1);
     // SAFETY: check validates the handle; libuv retains it through close_cb using its userdata root.
     unsafe {
-        let h = check(s, 1);
         if uv::handle_is_closing(h) != 0 {
-            lua::luaL_error(s.raw(), c"handle %p is already closing".as_ptr().cast(), h);
+            s.raise_error(&format!("handle {h:p} is already closing"));
         }
         if has_cb {
-            set_callback(s.raw(), data(h), CallbackSlot::Close, 2);
+            set_callback(s, &mut *data(h), CallbackSlot::Close, 2);
         }
         uv::close(h, close_cb);
     }
@@ -465,24 +450,62 @@ pub(super) unsafe extern "C" fn simple_event_cb(raw: *mut c_void) {
     }
 }
 
+/// Unified handle lifecycle: allocates userdata, runs `init(loop_, raw)`, rolls back on error,
+/// and registers `HandleData` before invoking `configure(&mut HandleData)`.
+pub(super) fn init_handle_with<F, C>(s: LuvStack, kind: HandleKind, init: F, configure: C) -> i32
+where
+    F: FnOnce(*mut c_void, RawHandle) -> i32,
+    C: FnOnce(&mut HandleData),
+{
+    // SAFETY: `s.raw()` is a live Lua state; `alloc` creates userdata and `setup` roots it on success.
+    unsafe {
+        let ctx = super::context(s.raw());
+        let raw = alloc(s, kind);
+        let ret = init((*ctx).loop_, raw);
+        if ret < 0 {
+            discard_uninitialized(s, raw);
+            return s.push_error(ret);
+        }
+        let d = setup(s, ctx, raw, kind);
+        configure(&mut *d);
+    }
+    1
+}
+
 /// Allocate and initialize a simple loop handle (`idle`, `check`, `prepare`, `timer`, `tcp`).
 pub(super) fn init_simple_handle(
     s: LuvStack,
     kind: HandleKind,
     init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
 ) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
-    unsafe {
-        let ctx = super::context(s.raw());
-        let raw = alloc(s.raw(), kind);
-        let ret = init((*ctx).loop_, raw);
-        if ret < 0 {
-            discard_uninitialized(s.raw(), raw);
-            return s.push_error(ret);
-        }
-        setup(s.raw(), ctx, raw, kind);
-    }
-    1
+    init_handle_with(
+        s,
+        kind,
+        |loop_, raw| {
+            // SAFETY: `loop_` is the live event loop and `raw` is freshly allocated for `kind`.
+            unsafe { init(loop_, raw) }
+        },
+        |_| {},
+    )
+}
+
+/// Allocate and initialize a handle taking one argument with an optional post-setup configurator.
+pub(super) fn init_handle_arg_with<T>(
+    s: LuvStack,
+    kind: HandleKind,
+    arg: T,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void, T) -> i32,
+    configure: impl FnOnce(&mut HandleData),
+) -> i32 {
+    init_handle_with(
+        s,
+        kind,
+        |loop_, raw| {
+            // SAFETY: `loop_` is the live event loop and `raw` is freshly allocated for `kind`.
+            unsafe { init(loop_, raw, arg) }
+        },
+        configure,
+    )
 }
 
 /// Allocate and initialize a handle taking one scalar argument (`poll`, `pipe`, `tcp_ex`).
@@ -492,18 +515,7 @@ pub(super) fn init_handle_arg<T>(
     arg: T,
     init: unsafe extern "C" fn(*mut c_void, *mut c_void, T) -> i32,
 ) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
-    unsafe {
-        let ctx = super::context(s.raw());
-        let raw = alloc(s.raw(), kind);
-        let ret = init((*ctx).loop_, raw, arg);
-        if ret < 0 {
-            discard_uninitialized(s.raw(), raw);
-            return s.push_error(ret);
-        }
-        setup(s.raw(), ctx, raw, kind);
-    }
-    1
+    init_handle_arg_with(s, kind, arg, init, |_| {})
 }
 
 /// Allocate and initialize a handle taking two scalar arguments (`tty`).
@@ -514,18 +526,15 @@ pub(super) fn init_handle_arg2<A, B>(
     b: B,
     init: unsafe extern "C" fn(*mut c_void, *mut c_void, A, B) -> i32,
 ) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
-    unsafe {
-        let ctx = super::context(s.raw());
-        let raw = alloc(s.raw(), kind);
-        let ret = init((*ctx).loop_, raw, a, b);
-        if ret < 0 {
-            discard_uninitialized(s.raw(), raw);
-            return s.push_error(ret);
-        }
-        setup(s.raw(), ctx, raw, kind);
-    }
-    1
+    init_handle_with(
+        s,
+        kind,
+        |loop_, raw| {
+            // SAFETY: `loop_` is the live event loop and `raw` is freshly allocated for `kind`.
+            unsafe { init(loop_, raw, a, b) }
+        },
+        |_| {},
+    )
 }
 
 /// Allocate and initialize a handle taking an integer fd/socket argument (`poll`, `socket_poll`).
@@ -547,7 +556,7 @@ pub(super) fn start_simple_handle(
     // SAFETY: `check_kind` validates the live handle before setting its callback and starting it.
     let status = unsafe {
         let raw = check_kind(s, 1, kind);
-        set_callback(s.raw(), data(raw), CallbackSlot::Event, 2);
+        set_callback(s, &mut *data(raw), CallbackSlot::Event, 2);
         start(raw, simple_event_cb)
     };
     s.push_result(status)

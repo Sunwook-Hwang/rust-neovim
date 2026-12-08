@@ -254,7 +254,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Tcp);
         if has_cb {
-            handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Close, 2);
+            handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Close, 2);
         }
         libuv::uv_tcp_close_reset(raw, Some(tcp_close_reset_cb))
     };

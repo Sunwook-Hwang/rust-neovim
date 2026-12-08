@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use crate::ffi::libuv;
 
 use super::thread_arg::{ThreadArg, capture_args, clear_pushed_userdata, push_args};
-use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, context, handle};
+use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
 
 type Payload = Mutex<Vec<ThreadArg>>;
 
@@ -44,21 +44,17 @@ unsafe extern "C" fn async_cb(raw: *mut c_void) {
 
 fn luv_new_async(s: LuvStack) -> i32 {
     s.check_type(1, 6); // LUA_TFUNCTION
-    // SAFETY: `s.raw()` is a live Lua state; `handle::alloc` and `uv_async_init` initialize the handle.
-    unsafe {
-        let ctx = context(s.raw());
-        let raw = handle::alloc(s.raw(), HandleKind::Async);
-        let ret = libuv::uv_async_init((*ctx).loop_, raw, async_cb);
-        if ret < 0 {
-            handle::discard_uninitialized(s.raw(), raw);
-            return s.push_error(ret);
-        }
-        let data = handle::setup(s.raw(), ctx, raw, HandleKind::Async);
-        (*data).extra = Box::into_raw(Box::new(Payload::default())).cast();
-        (*data).extra_gc = Some(payload_gc);
-        handle::set_callback(s.raw(), data, CallbackSlot::Event, 1);
-    }
-    1
+    handle::init_handle_arg_with(
+        s,
+        HandleKind::Async,
+        async_cb as unsafe extern "C" fn(*mut c_void),
+        libuv::uv_async_init,
+        |data| {
+            data.extra = Box::into_raw(Box::new(Payload::default())).cast();
+            data.extra_gc = Some(payload_gc);
+            handle::set_callback(s, data, CallbackSlot::Event, 1);
+        },
+    )
 }
 
 fn luv_async_send(s: LuvStack) -> i32 {

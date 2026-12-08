@@ -101,7 +101,7 @@ fn luv_poll_start(s: LuvStack) -> i32 {
     // SAFETY: `handle::check_kind` validates `uv_poll` before setting its callback and starting it.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Poll);
-        handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Event, 3);
+        handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 3);
         libuv::uv_poll_start(raw, events, poll_cb)
     };
     s.push_result(status)

@@ -32,7 +32,7 @@ unsafe extern "C-unwind" fn spawn_failed(h: RawHandle) {
     // SAFETY: uv_close has finished with the preregistered process after a failed uv_spawn.
     unsafe {
         let data = handle::data(h);
-        handle::unref_handle((*(*data).ctx).state, data);
+        handle::unref_handle(LuvStack::from_raw((*(*data).ctx).state), &mut *data);
     }
 }
 
@@ -221,11 +221,11 @@ fn spawn(s: LuvStack) -> i32 {
         if has_cb {
             s.check_callable(3);
         }
-        let process = handle::alloc(s.raw(), KIND);
+        let process = handle::alloc(s, KIND);
         uv::prepare(process);
-        let data = handle::setup(s.raw(), ctx, process, KIND);
+        let data = handle::setup(s, ctx, process, KIND);
         if has_cb {
-            handle::set_callback(s.raw(), data, CallbackSlot::Event, 3);
+            handle::set_callback(s, &mut *data, CallbackSlot::Event, 3);
         }
         let status = uv::spawn((*ctx).loop_, process, &opts);
         if status < 0 {

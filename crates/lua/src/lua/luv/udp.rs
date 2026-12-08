@@ -8,9 +8,7 @@ use core::ptr;
 use crate::ffi::{libuv, luajit};
 
 use super::tcp::{check_address, push_sockaddr, query_sockname};
-use super::{
-    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, req, stream,
-};
+use super::{CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
 
 const UDP_PARTIAL: u32 = 2;
 const UDP_MMSG_CHUNK: u32 = 8;
@@ -211,19 +209,9 @@ fn parse_udp_init_options(s: LuvStack) -> (u32, i32) {
 
 fn luv_new_udp(s: LuvStack) -> i32 {
     let (flags, mmsgs) = parse_udp_init_options(s);
-    // SAFETY: `s.raw()` is a live Lua state; `handle::alloc` and `uv_udp_init_ex` initialize the handle.
-    unsafe {
-        let ctx = context(s.raw());
-        let raw = handle::alloc(s.raw(), HandleKind::Udp);
-        let ret = libuv::uv_udp_init_ex((*ctx).loop_, raw, flags);
-        if ret < 0 {
-            handle::discard_uninitialized(s.raw(), raw);
-            return s.push_error(ret);
-        }
-        let data = handle::setup(s.raw(), ctx, raw, HandleKind::Udp);
-        (*data).extra = ptr::without_provenance_mut(mmsgs as usize);
-    }
-    1
+    handle::init_handle_arg_with(s, HandleKind::Udp, flags, libuv::uv_udp_init_ex, |data| {
+        data.extra = ptr::without_provenance_mut(mmsgs as usize);
+    })
 }
 
 fn parse_udp_open_flags(s: LuvStack, idx: i32) -> u32 {
@@ -554,7 +542,7 @@ fn luv_udp_recv_start(s: LuvStack) -> i32 {
     // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Event, 2);
+        handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 2);
         libuv::uv_udp_recv_start(raw, udp_alloc_cb, udp_recv_cb)
     };
     s.push_result(status)

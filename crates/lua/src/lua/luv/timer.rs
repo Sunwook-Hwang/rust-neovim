@@ -33,7 +33,7 @@ fn luv_timer_start(s: LuvStack) -> i32 {
     // SAFETY: `handle::check_kind` validates `uv_timer` before setting its callback and starting it.
     let ret = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Timer);
-        handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Event, 4);
+        handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 4);
         libuv::uv_timer_start(raw, handle::simple_event_cb, timeout, repeat)
     };
     s.push_result(ret)

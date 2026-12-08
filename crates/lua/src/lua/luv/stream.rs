@@ -92,7 +92,7 @@ fn listen(s: LuvStack) -> i32 {
     // SAFETY: callback registration roots the function for the lifetime of this stream.
     let status = unsafe {
         let h = check(s, 1);
-        handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 3);
+        handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 3);
         uv::listen(h, backlog, connection)
     };
     s.push_result(status)
@@ -133,7 +133,7 @@ fn read_start(s: LuvStack) -> i32 {
     // SAFETY: set_callback anchors the callable and the live stream owns its registration.
     let status = unsafe {
         let h = check(s, 1);
-        handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 2);
+        handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 2);
         uv::start_read(h, on_read)
     };
     s.push_result(status)

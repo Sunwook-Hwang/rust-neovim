@@ -69,7 +69,7 @@ fn start(s: LuvStack) -> i32 {
     let path = s.check_cstr_ptr(2);
     // SAFETY: `check_kind` validated `h` and `path` is a NUL-terminated Lua string rooted on stack.
     let status = unsafe {
-        handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 4);
+        handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 4);
         uv::fs_event_start(h, callback, path.cast(), flags)
     };
     s.push_result(status)

@@ -31,9 +31,9 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
         s.register_safe_functions(FUNCTIONS);
         handle::register_metatable(s, KIND, METHODS);
         s.set_field(-10002, c"uv");
-        let pipe = handle::alloc(l, HandleKind::Pipe);
+        let pipe = handle::alloc(LuvStack::from_raw(l), HandleKind::Pipe);
         assert_eq!(legacy::init_pipe(loop_, pipe, 0), 0);
-        handle::setup(l, ctx, pipe, HandleKind::Pipe);
+        handle::setup(LuvStack::from_raw(l), ctx, pipe, HandleKind::Pipe);
         s.set_field(-10002, c"pipe");
 
         run(&vm, br#"
