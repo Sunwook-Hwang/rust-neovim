@@ -235,15 +235,16 @@ unsafe fn contents(buffer: *mut Buffer, zero: i32, length: *mut usize) -> *mut u
         let mut used = 0usize;
         if count > 0 || zero != 0 {
             output = crate::input::allocate(count + 1).cast::<u8>();
+            let out_slice = core::slice::from_raw_parts_mut(output, count + 1);
             block = (*buffer).first.next;
             while !block.is_null() {
                 let string = ptr::addr_of!((*block).string).cast::<u8>();
                 let bytes = CStr::from_ptr(string.cast()).to_bytes();
-                ptr::copy_nonoverlapping(bytes.as_ptr(), output.add(used), bytes.len());
+                out_slice[used..used + bytes.len()].copy_from_slice(bytes);
                 used += bytes.len();
                 block = (*block).next;
             }
-            *output.add(used) = 0;
+            out_slice[used] = 0;
         }
         if !length.is_null() {
             *length = used;
@@ -292,11 +293,8 @@ unsafe fn append(buffer: *mut Buffer, string: *const u8, length: isize) {
         } else if (*buffer).index != 0 {
             let first = (*buffer).first.next;
             let bytes = ptr::addr_of_mut!((*first).string).cast::<u8>();
-            ptr::copy(
-                bytes.add((*buffer).index),
-                bytes,
-                (*first).length - (*buffer).index + 1,
-            );
+            let slice = core::slice::from_raw_parts_mut(bytes, (*first).length + 1);
+            slice.copy_within((*buffer).index..=(*first).length, 0);
             (*first).length -= (*buffer).index;
             (*buffer).space += (*buffer).index;
         }
@@ -872,6 +870,80 @@ export!(reovim_restore_typeahead,(saved:*mut SavedTypeahead)->(),h,{
     retired::with_getchar_state(|s| s.unget.restore_typeahead(old_ch, old_mod));
     free(buffer_hf::read_one());*buffer_hf::read_one()=(*saved).read_one;free(buffer_hf::read_two());*buffer_hf::read_two()=(*saved).read_two;
 });
+/// Pure Safe Rust mutable view over the parallel `typebuf` byte and `noremap` planes.
+struct TypebufPlanesMut<'a> {
+    bytes: &'a mut [u8],
+    noremap: &'a mut [u8],
+}
+
+/// Parameters for splicing an inserted byte slice into newly allocated `typebuf` planes.
+struct TypebufSpliceSpec<'a> {
+    old_bytes: &'a [u8],
+    old_noremap: &'a [u8],
+    old_offset: usize,
+    old_len: usize,
+    insert_offset: usize,
+    inserted: &'a [u8],
+    new_offset: usize,
+}
+
+impl<'a> TypebufPlanesMut<'a> {
+    fn write_bytes_at(&mut self, pos: usize, src: &[u8]) {
+        self.bytes[pos..pos + src.len()].copy_from_slice(src);
+    }
+
+    fn splice_from_old(&mut self, spec: TypebufSpliceSpec<'_>) {
+        let added = spec.inserted.len();
+        let dst_prefix = spec.new_offset;
+        let dst_insert = dst_prefix + spec.insert_offset;
+        let dst_tail = dst_insert + added;
+
+        let src_prefix = spec.old_offset;
+        let src_tail = src_prefix + spec.insert_offset;
+
+        self.bytes[dst_prefix..dst_insert].copy_from_slice(&spec.old_bytes[src_prefix..src_tail]);
+        self.bytes[dst_insert..dst_tail].copy_from_slice(spec.inserted);
+        let tail_with_nul = spec.old_len - spec.insert_offset + 1;
+        debug_assert!(tail_with_nul > 0);
+        self.bytes[dst_tail..dst_tail + tail_with_nul]
+            .copy_from_slice(&spec.old_bytes[src_tail..src_tail + tail_with_nul]);
+
+        self.noremap[dst_prefix..dst_insert]
+            .copy_from_slice(&spec.old_noremap[src_prefix..src_tail]);
+        let tail_flags = spec.old_len - spec.insert_offset;
+        self.noremap[dst_tail..dst_tail + tail_flags]
+            .copy_from_slice(&spec.old_noremap[src_tail..src_tail + tail_flags]);
+    }
+
+    fn delete_range(
+        &mut self,
+        cur_offset: &mut i32,
+        new_length: i32,
+        del_offset: i32,
+        del_len: i32,
+        max_mapping: i32,
+    ) {
+        let previous = *cur_offset + del_offset;
+        if *cur_offset > max_mapping {
+            let src = *cur_offset as usize;
+            let dst = max_mapping as usize;
+            let n = del_offset as usize;
+            self.bytes.copy_within(src..src + n, dst);
+            self.noremap.copy_within(src..src + n, dst);
+            *cur_offset = max_mapping;
+        }
+        let src_tail = (previous + del_len) as usize;
+        let dst_tail = (*cur_offset + del_offset) as usize;
+        let rem_bytes = (new_length - del_offset + 1) as usize;
+        debug_assert!(rem_bytes > 0);
+        let rem_flags = (new_length - del_offset) as usize;
+        self.bytes
+            .copy_within(src_tail..src_tail + rem_bytes, dst_tail);
+        self.noremap
+            .copy_within(src_tail..src_tail + rem_flags, dst_tail);
+    }
+}
+
 unsafe fn insert_type(
     string: *const u8,
     noremap: i32,
@@ -883,22 +955,25 @@ unsafe fn insert_type(
         initialize_type();
         change_type();
         reovim_state_no_longer_safe(c"ins_typebuf()".as_ptr().cast());
-        let added = CStr::from_ptr(string.cast()).to_bytes().len() as i32;
+        let inserted = CStr::from_ptr(string.cast()).to_bytes();
+        let added = inserted.len() as i32;
         let buffer = buffer_hf::type_buffer();
         if offset == 0 && added <= (*buffer).offset {
             (*buffer).offset -= added;
-            ptr::copy(
-                string,
-                (*buffer).bytes.add((*buffer).offset as usize),
-                added as usize,
-            );
+            let cap = (*buffer).capacity as usize;
+            let mut planes = TypebufPlanesMut {
+                bytes: core::slice::from_raw_parts_mut((*buffer).bytes, cap),
+                noremap: core::slice::from_raw_parts_mut((*buffer).noremap, cap),
+            };
+            planes.write_bytes_at((*buffer).offset as usize, inserted);
         } else if (*buffer).length == 0 && (*buffer).capacity >= added + 3 * (MAX_MAPPING + 4) {
             (*buffer).offset = ((*buffer).capacity - added - 3 * (MAX_MAPPING + 4)) / 2;
-            ptr::copy(
-                string,
-                (*buffer).bytes.add((*buffer).offset as usize),
-                added as usize,
-            );
+            let cap = (*buffer).capacity as usize;
+            let mut planes = TypebufPlanesMut {
+                bytes: core::slice::from_raw_parts_mut((*buffer).bytes, cap),
+                noremap: core::slice::from_raw_parts_mut((*buffer).noremap, cap),
+            };
+            planes.write_bytes_at((*buffer).offset as usize, inserted);
         } else {
             let new_offset = MAX_MAPPING + 4;
             let extra = added + new_offset + 4 * (MAX_MAPPING + 4);
@@ -907,41 +982,32 @@ unsafe fn insert_type(
                 host::set_cursor();
                 return 0;
             }
+            let old_cap = (*buffer).capacity as usize;
             let new_length = (*buffer).length + extra;
             let bytes = crate::input::allocate(new_length as usize).cast::<u8>();
             let flags = crate::input::allocate(new_length as usize).cast::<u8>();
             (*buffer).capacity = new_length;
-            ptr::copy(
-                (*buffer).bytes.add((*buffer).offset as usize),
-                bytes.add(new_offset as usize),
-                offset as usize,
-            );
-            ptr::copy(
-                string,
-                bytes.add((new_offset + offset) as usize),
-                added as usize,
-            );
-            let remaining = (*buffer).length - offset + 1;
-            debug_assert!(remaining > 0);
-            ptr::copy(
-                (*buffer).bytes.add(((*buffer).offset + offset) as usize),
-                bytes.add((new_offset + offset + added) as usize),
-                remaining as usize,
-            );
+            {
+                let old_bytes = core::slice::from_raw_parts((*buffer).bytes, old_cap);
+                let old_noremap = core::slice::from_raw_parts((*buffer).noremap, old_cap);
+                let mut new_planes = TypebufPlanesMut {
+                    bytes: core::slice::from_raw_parts_mut(bytes, new_length as usize),
+                    noremap: core::slice::from_raw_parts_mut(flags, new_length as usize),
+                };
+                new_planes.splice_from_old(TypebufSpliceSpec {
+                    old_bytes,
+                    old_noremap,
+                    old_offset: (*buffer).offset as usize,
+                    old_len: (*buffer).length as usize,
+                    insert_offset: offset as usize,
+                    inserted,
+                    new_offset: new_offset as usize,
+                });
+            }
             if (*buffer).bytes != buffer_hf::initial_bytes() {
                 crate::input::free((*buffer).bytes.cast());
             }
             (*buffer).bytes = bytes;
-            ptr::copy(
-                (*buffer).noremap.add((*buffer).offset as usize),
-                flags.add(new_offset as usize),
-                offset as usize,
-            );
-            ptr::copy(
-                (*buffer).noremap.add(((*buffer).offset + offset) as usize),
-                flags.add((new_offset + offset + added) as usize),
-                ((*buffer).length - offset) as usize,
-            );
             if (*buffer).noremap != buffer_hf::initial_noremap() {
                 crate::input::free((*buffer).noremap.cast());
             }
@@ -987,16 +1053,12 @@ export!(reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
     if offset==0 && (*buffer).capacity-((*buffer).offset+length)>=3*MAX_MAPPING+3 {
         (*buffer).offset+=length;
     } else {
-        let previous=(*buffer).offset+offset;
-        if (*buffer).offset>MAX_MAPPING {
-            ptr::copy((*buffer).bytes.add((*buffer).offset as usize),(*buffer).bytes.add(MAX_MAPPING as usize),offset as usize);
-            ptr::copy((*buffer).noremap.add((*buffer).offset as usize),(*buffer).noremap.add(MAX_MAPPING as usize),offset as usize);
-            (*buffer).offset=MAX_MAPPING;
-        }
-        let remaining=(*buffer).length-offset+1;
-        debug_assert!(remaining>0);
-        ptr::copy((*buffer).bytes.add((previous+length) as usize),(*buffer).bytes.add(((*buffer).offset+offset) as usize),remaining as usize);
-        ptr::copy((*buffer).noremap.add((previous+length) as usize),(*buffer).noremap.add(((*buffer).offset+offset) as usize),((*buffer).length-offset) as usize);
+        let cap = (*buffer).capacity as usize;
+        let mut planes = TypebufPlanesMut {
+            bytes: core::slice::from_raw_parts_mut((*buffer).bytes, cap),
+            noremap: core::slice::from_raw_parts_mut((*buffer).noremap, cap),
+        };
+        planes.delete_range(&mut (*buffer).offset, (*buffer).length, offset, length, MAX_MAPPING);
     }
     (*buffer).mapped = adjust_typebuf_counter((*buffer).mapped, offset, length);
     (*buffer).silent = adjust_typebuf_counter((*buffer).silent, offset, length);
@@ -1367,7 +1429,14 @@ export!(reovim_put_string_in_typebuf,(offset:i32,old_length:i32,string:*mut u8,n
     if extra<0 {reovim_del_typebuf(-extra,offset);}
     else if extra>0 && reovim_ins_typebuf(string.add(old_length as usize),0,offset,false,false)==0 {return 0;}
     let buffer=buffer_hf::type_buffer();
-    ptr::copy(string,(*buffer).bytes.add(((*buffer).offset+offset) as usize),new_length as usize);1
+    let cap = (*buffer).capacity as usize;
+    let src = core::slice::from_raw_parts(string, new_length as usize);
+    let mut planes = TypebufPlanesMut {
+        bytes: core::slice::from_raw_parts_mut((*buffer).bytes, cap),
+        noremap: core::slice::from_raw_parts_mut((*buffer).noremap, cap),
+    };
+    planes.write_bytes_at(((*buffer).offset + offset) as usize, src);
+    1
 });
 export!(reovim_at_ins_compl_key,()->bool,h,{
     let buffer=buffer_hf::type_buffer();
@@ -1921,5 +1990,45 @@ mod tests {
             esc_events,
             vec!["S:hi", "C:9", "C:22", "C:1", "C:22", "C:127"]
         );
+    }
+
+    #[test]
+    fn typebuf_planes_mut_splice_write_and_delete_preserve_nul_and_flags() {
+        let mut old_bytes = [0u8; 24];
+        let mut old_noremap = [0u8; 24];
+        // Existing content "abcdef\0" at offset 4, length 6.
+        old_bytes[4..11].copy_from_slice(b"abcdef\0");
+        old_noremap[4..10].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+
+        let mut new_bytes = [0u8; 32];
+        let mut new_noremap = [0u8; 32];
+        let mut planes = TypebufPlanesMut {
+            bytes: &mut new_bytes,
+            noremap: &mut new_noremap,
+        };
+        planes.splice_from_old(TypebufSpliceSpec {
+            old_bytes: &old_bytes,
+            old_noremap: &old_noremap,
+            old_offset: 4,
+            old_len: 6,
+            insert_offset: 2,
+            inserted: b"XY",
+            new_offset: 6,
+        });
+        assert_eq!(&planes.bytes[6..15], b"abXYcdef\0");
+        assert_eq!(&planes.noremap[6..8], &[1, 2]);
+        assert_eq!(&planes.noremap[10..14], &[3, 4, 5, 6]);
+
+        // Delete 2 bytes at offset 3 ("Yc") while rebasing offset from 6 down to max_mapping=2.
+        let mut cur_off = 6i32;
+        planes.delete_range(&mut cur_off, 6, 3, 2, 2);
+        assert_eq!(cur_off, 2);
+        assert_eq!(&planes.bytes[2..9], b"abXdef\0");
+        assert_eq!(&planes.noremap[2..4], &[1, 2]);
+        assert_eq!(&planes.noremap[5..8], &[4, 5, 6]);
+
+        // Direct write_bytes_at updates a slice in place.
+        planes.write_bytes_at(3, b"ZZ");
+        assert_eq!(&planes.bytes[2..9], b"aZZdef\0");
     }
 }
