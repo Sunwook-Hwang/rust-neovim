@@ -58,10 +58,7 @@ impl OwnedValue {
 
 impl Drop for OwnedValue {
     fn drop(&mut self) {
-        // SAFETY: `self.0` is an initialized `Value` owned by this guard.
-        unsafe {
-            crate::value::typval_retired::entry_tv_clear(&mut self.0);
-        }
+        reovim_features::safe_facade::TypvalMut::from_mut(&mut self.0).clear();
     }
 }
 
@@ -228,18 +225,18 @@ fn get_lval_blob(
     quiet: bool,
 ) -> bool {
     let len = blob.map_or(0, |b| b.array.len);
-    // SAFETY: `first`, `last`, and `lp` are valid references on the editor main thread.
+    lp.first = if empty {
+        0
+    } else {
+        safe_tv::get_number(first) as i32
+    };
+    // SAFETY: `lp` and `len` match a live `Blob` on the editor main thread.
     unsafe {
-        lp.first = if empty {
-            0
-        } else {
-            crate::value::reovim_tv_get_number_chk(first, ptr::null_mut()) as i32
-        };
         if crate::value::reovim_tv_blob_check_index(len, i64::from(lp.first), quiet) == 0 {
             return false;
         }
         if lp.range && !lp.empty_end {
-            lp.last = crate::value::reovim_tv_get_number_chk(last, ptr::null_mut()) as i32;
+            lp.last = safe_tv::get_number(last) as i32;
             if crate::value::reovim_tv_blob_check_range(
                 len,
                 i64::from(lp.first),
@@ -747,19 +744,14 @@ pub(super) unsafe fn set_var_lval(
 }
 
 pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
-    ret.data.number = -1;
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
+    ValueMut::from_value(ret).set_number(-1);
+    let mut buffer = [0u8; 65];
+    let name = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
+    // SAFETY: `name` and `ret` are valid references on the editor main thread.
     unsafe {
-        let mut buffer = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buffer.as_mut_ptr());
-        let name = if p.is_null() {
-            crate::value::host::empty().cast_mut()
-        } else {
-            p.cast_mut()
-        };
         let mut lv = OwnedLValue::new();
         let end = get_lval(
-            name,
+            name.as_ptr().cast_mut().cast(),
             ptr::null_mut(),
             lv.as_mut_ptr(),
             false,
@@ -785,9 +777,7 @@ pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
                     );
                 }
             } else if state.range {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E786: Range not allowed".as_ptr().cast(),
-                );
+                safe_tv::emit_error(c"E786: Range not allowed");
             } else if !state.key.is_null() {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     c"E716: Key not present in Dictionary: \"%s\""

@@ -76,18 +76,8 @@ pub(crate) fn reovim_get_buf_arg(tv: &mut Value) -> *mut c_void {
     reovim_base::editor_globals::add_emsg_off(-1);
     if buffer.is_null() {
         let mut numbuf = [0u8; 65];
-        // SAFETY: `tv` and `numbuf` are valid references on the editor main thread.
-        unsafe {
-            let text = crate::value::reovim_tv_get_string_buf_chk(tv, numbuf.as_mut_ptr());
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E158: Invalid buffer name: %s".as_ptr().cast(),
-                if text.is_null() {
-                    crate::value::host::empty()
-                } else {
-                    text
-                },
-            );
-        }
+        let text = safe_tv::get_string_buf(tv, &mut numbuf).unwrap_or(c"");
+        safe_tv::emit_string_error(c"E158: Invalid buffer name: %s", text);
     }
     buffer
 }

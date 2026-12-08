@@ -1,7 +1,7 @@
 //! Channel builtin argument control uses Rust value serialization and job lookup.
 use self::channel_builtins_funcs_retired::on_print;
 use super::*;
-use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef, tv_string_or_empty as string};
+use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
 
 const UNIX: bool = cfg!(unix);
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
@@ -96,67 +96,57 @@ fn init_num_ret(ret: &mut Value, is_secure: bool) -> bool {
 }
 
 fn invalid() {
-    // SAFETY: Static NUL-terminated Vimscript error message string.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_message)(
-            c"E474: Invalid argument".as_ptr().cast(),
-        );
-    }
+    safe_tv::emit_error(c"E474: Invalid argument");
 }
 
 pub(crate) fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        if !init_num_ret(ret, eval_host::secure()) {
-            return;
-        }
-        let arg0 = TypvalRef::from_ref(&args[0]);
-        let Some(chan_id) = arg0.as_number() else {
+    if !init_num_ret(ret, safe_tv::is_secure()) {
+        return;
+    }
+    let Some(chan_id) = TypvalRef::from_ref(&args[0]).as_number() else {
+        invalid();
+        return;
+    };
+    let mut part = PARTS[0];
+    if let Some(arg1) = args.get(1) {
+        let Some(stream_bytes) = TypvalRef::from_ref(arg1).as_str_bytes() else {
             invalid();
             return;
         };
-        let mut part = PARTS[0];
-        if let Some(arg1) = args.get(1) {
-            if arg1.kind != STRING {
-                invalid();
-                return;
-            }
-            let mut buf = [0u8; 65];
-            let stream = TypvalRef::from_ref(arg1).to_cstr_or_empty(&mut buf);
-            let Some(parsed) =
-                ChannelStream::parse(std::ffi::CStr::from_ptr(stream.cast()).to_bytes())
-            else {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"Invalid channel stream \"%s\"".as_ptr().cast(),
-                    stream,
-                );
-                return;
-            };
-            part = parsed.part_id();
-        }
-        let mut error = ptr::null();
-        ret.data.number = i64::from(funcs_retired::native::reovim_channel_close_native(
-            chan_id as u64,
-            part,
-            &mut error,
-        ));
-        if ret.data.number == 0 {
+        let Some(parsed) = ChannelStream::parse(stream_bytes) else {
+            safe_tv::emit_string_error(c"Invalid channel stream \"%s\"", safe_tv::get_string(arg1));
+            return;
+        };
+        part = parsed.part_id();
+    }
+    let mut error = ptr::null();
+    // SAFETY: `chan_id` and `part` are validated; `error` is a valid out-pointer on the main thread.
+    let res = unsafe {
+        let res =
+            funcs_retired::native::reovim_channel_close_native(chan_id as u64, part, &mut error);
+        if !res {
             (crate::value::typval_retired::reovim_value_message)(error);
         }
-    }
+        res
+    };
+    ValueMut::from_value(ret).set_number(i64::from(res));
 }
 
 pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+    if !init_num_ret(ret, safe_tv::is_secure()) {
+        return;
+    }
+    let Some(arg1) = args.get(1) else {
+        invalid();
+        return;
+    };
+    let Some(id_num) = TypvalRef::from_ref(&args[0]).as_number() else {
+        invalid();
+        return;
+    };
+    let id = id_num as u64;
+    // SAFETY: `id`, `arg1`, and `ret` are valid references on the editor main thread.
     unsafe {
-        if !init_num_ret(ret, eval_host::secure()) {
-            return;
-        }
-        if args.len() < 2 || args[0].kind != NUMBER {
-            invalid();
-            return;
-        }
-        let id = args[0].data.number as u64;
         let crlf = if UNIX {
             false
         } else {
@@ -164,8 +154,8 @@ pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
             !channel.is_null() && !(*chan_field::<*mut c_void>(channel, CHAN_TERM_OFFSET)).is_null()
         };
         let mut len = 0isize;
-        let input = if args[1].kind == BLOB {
-            let blob = args[1].data.blob;
+        let input = if arg1.kind == BLOB {
+            let blob = arg1.data.blob;
             len = if blob.is_null() {
                 0
             } else {
@@ -179,7 +169,7 @@ pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
                 ptr::null_mut()
             }
         } else {
-            system::reovim_system_save_string(&args[1], &mut len, false, crlf)
+            system::reovim_system_save_string(arg1, &mut len, false, crlf)
         };
         if input.is_null() {
             return;
@@ -199,16 +189,16 @@ pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+    if !init_num_ret(ret, safe_tv::is_secure()) {
+        return;
+    }
+    let Some(id) = TypvalRef::from_ref(&args[0]).as_number() else {
+        invalid();
+        return;
+    };
+    // SAFETY: `id` and `ret` are valid on the editor main thread.
     unsafe {
-        if !init_num_ret(ret, eval_host::secure()) {
-            return;
-        }
-        if args[0].kind != NUMBER {
-            invalid();
-            return;
-        }
-        let channel = system::reovim_system_find_job(args[0].data.number as u64, true);
+        let channel = system::reovim_system_find_job(id as u64, true);
         if channel.is_null() {
             return;
         }
@@ -220,49 +210,51 @@ pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+    if !init_num_ret(ret, safe_tv::is_secure()) {
+        return;
+    }
+    if args.len() < 3 {
+        invalid();
+        return;
+    }
+    let (Some(id), Some(cols), Some(rows)) = (
+        TypvalRef::from_ref(&args[0]).as_number(),
+        TypvalRef::from_ref(&args[1]).as_number(),
+        TypvalRef::from_ref(&args[2]).as_number(),
+    ) else {
+        invalid();
+        return;
+    };
+    // SAFETY: `id`, `cols`, `rows`, and `ret` are valid on the editor main thread.
     unsafe {
-        if !init_num_ret(ret, eval_host::secure()) {
-            return;
-        }
-        if args.len() < 3
-            || args[0].kind != NUMBER
-            || args[1].kind != NUMBER
-            || args[2].kind != NUMBER
-        {
-            invalid();
-            return;
-        }
-        let channel = system::reovim_system_find_job(args[0].data.number as u64, true);
+        let channel = system::reovim_system_find_job(id as u64, true);
         if channel.is_null() {
             return;
         }
         if *chan_field::<i32>(channel, CHAN_PROC_OFFSET + PROC_TYPE_OFFSET) != PTY_TYPE {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E904: channel is not a pty".as_ptr().cast(),
-            );
+            safe_tv::emit_error(c"E904: channel is not a pty");
             return;
         }
         funcs_retired::native::pty_proc_resize(
             chan_field::<c_void>(channel, CHAN_PROC_OFFSET).cast(),
-            args[1].data.number as u16,
-            args[2].data.number as u16,
+            cols as u16,
+            rows as u16,
         );
         ret.data.number = 1;
     }
 }
 
 pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+    if !init_num_ret(ret, safe_tv::is_secure()) {
+        return;
+    }
+    let Some(id) = TypvalRef::from_ref(&args[0]).as_number() else {
+        invalid();
+        return;
+    };
+    // SAFETY: `id` and `ret` are valid on the editor main thread.
     unsafe {
-        if !init_num_ret(ret, eval_host::secure()) {
-            return;
-        }
-        if args[0].kind != NUMBER {
-            invalid();
-            return;
-        }
-        let channel = system::reovim_system_find_job(args[0].data.number as u64, false);
+        let channel = system::reovim_system_find_job(id as u64, false);
         if channel.is_null() {
             return;
         }
@@ -283,31 +275,29 @@ pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        if args.len() < 2 || args[0].kind != STRING || args[1].kind != STRING {
-            invalid();
-            return;
-        }
-        if args.get(2).is_some_and(|v| v.kind != DICT) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E475: Invalid argument: %s".as_ptr().cast(),
-                c"expected dictionary".as_ptr().cast(),
-            );
-            return;
-        }
-        let mut modebuf = [0u8; 65];
-        let mut addressbuf = [0u8; 65];
-        let mode = string(&args[0], modebuf.as_mut_ptr());
-        let address = string(&args[1], addressbuf.as_mut_ptr());
-        let Some(sock_mode) = SocketMode::parse(std::ffi::CStr::from_ptr(mode.cast()).to_bytes())
-        else {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E475: Invalid argument: %s".as_ptr().cast(),
-                c"invalid mode".as_ptr().cast(),
-            );
-            return;
-        };
+    let (Some(arg0), Some(arg1)) = (args.first(), args.get(1)) else {
+        invalid();
+        return;
+    };
+    let (Some(mode_bytes), Some(_)) = (
+        TypvalRef::from_ref(arg0).as_str_bytes(),
+        TypvalRef::from_ref(arg1).as_str_bytes(),
+    ) else {
+        invalid();
+        return;
+    };
+    if args.get(2).is_some_and(|v| v.kind != DICT) {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"expected dictionary");
+        return;
+    }
+    let Some(sock_mode) = SocketMode::parse(mode_bytes) else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"invalid mode");
+        return;
+    };
+    let mut addressbuf = [0u8; 65];
+    let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
+    // SAFETY: `args`, `address`, and `ret` are valid references on the editor main thread.
+    let id = unsafe {
         let mut rpc = false;
         let mut reader = empty_callback_reader();
         if let Some(arg2) = args.get(2)
@@ -331,7 +321,7 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
         let mut error = ptr::null();
         let id = funcs_retired::native::channel_connect(
             sock_mode.is_tcp(),
-            address,
+            address.as_ptr().cast(),
             rpc,
             reader,
             50,
@@ -343,18 +333,18 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
                 error,
             );
         }
-        ret.data.number = id as i64;
-        ret.kind = NUMBER;
-    }
+        id
+    };
+    ValueMut::from_value(ret).set_number(id as i64);
 }
 
 pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
+    if args[0].kind != DICT {
+        invalid();
+        return;
+    }
     // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        if args[0].kind != DICT {
-            invalid();
-            return;
-        }
+    let id = unsafe {
         let mut reader = empty_callback_reader();
         let opts = args[0].data.dict;
         let dref = DictRef::from_ptr(opts);
@@ -387,21 +377,21 @@ pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
                 error,
             );
         }
-        ret.data.number = id as i64;
-        ret.kind = NUMBER;
-    }
+        id
+    };
+    ValueMut::from_value(ret).set_number(id as i64);
 }
 
 pub(crate) fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
+    if !init_num_ret(result, safe_tv::is_secure()) {
+        return;
+    }
+    if args[0].kind != LIST || args.get(1).is_some_and(|v| v.kind != NUMBER) {
+        channel_builtins_funcs_retired::jobwait_invalid();
+        return;
+    }
     // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        if !init_num_ret(result, eval_host::secure()) {
-            return;
-        }
-        if args[0].kind != LIST || args.get(1).is_some_and(|v| v.kind != NUMBER) {
-            channel_builtins_funcs_retired::jobwait_invalid();
-            return;
-        }
         let list = args[0].data.list;
         let initial_len = ListRef::from_ptr(list).map_or(0, |l| l.len().max(0) as usize);
         let mut jobs: Vec<*mut u8> = Vec::with_capacity(initial_len);

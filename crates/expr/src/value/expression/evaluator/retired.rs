@@ -218,7 +218,14 @@ use crate::value::abi_types::EvalFuncData as Data;
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_join(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { crate::value::expression::reovim_f_join(argvars, rettv) }
+    // SAFETY: Caller guarantees `argvars` is UNKNOWN-terminated and `rettv` is writable.
+    let (args, ret) = unsafe {
+        (
+            crate::value::expression::safe_tv::argvars_slice_mut(argvars),
+            &mut *rettv,
+        )
+    };
+    crate::value::expression::reovim_f_join(args, ret);
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
@@ -235,8 +242,14 @@ pub unsafe extern "C" fn f_list2str(argvars: *mut Value, rettv: *mut Value, _fpt
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_items(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller guarantees `argvars` and `rettv` satisfy the VimLFunc C-ABI contract.
-    unsafe { crate::value::expression::reovim_f_items(argvars, rettv) }
+    // SAFETY: Caller guarantees `argvars` is UNKNOWN-terminated and `rettv` is writable.
+    let (args, ret) = unsafe {
+        (
+            crate::value::expression::safe_tv::argvars_slice_mut(argvars),
+            &mut *rettv,
+        )
+    };
+    crate::value::expression::reovim_f_items(args, ret);
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.

@@ -180,7 +180,7 @@ pub(crate) fn check_num(v: &Value) -> bool {
 /// Safe Vimscript `tv_check_str(v)` check (emits diagnostic on invalid type).
 #[inline]
 pub(crate) fn check_str(v: &Value) -> bool {
-    if matches!(v.kind, NUMBER | BOOL | SPECIAL | STRING) {
+    if matches!(v.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING) {
         true
     } else {
         // SAFETY: `v.kind` is a valid `VarType` index into the static `str_errors` table.

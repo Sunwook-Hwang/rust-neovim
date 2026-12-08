@@ -15,7 +15,7 @@ pub struct Handler {
     return_allocated: bool,
 }
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
-use reovim_features::safe_facade::tv_string_or_empty as string;
+use reovim_features::safe_facade::TypvalRef;
 fn convert_arguments(
     args: &mut [Value],
     arena: &mut Arena,
@@ -98,74 +98,69 @@ pub(crate) fn reovim_rpc_api_info(result: &mut Value) {
 }
 
 pub(crate) fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
-    unsafe {
-        result.kind = NUMBER;
-        result.data.number = 0;
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        if args[0].kind != NUMBER || args[0].data.number < 0 {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
-            return;
-        }
-        if args.len() < 2 || args[1].kind != STRING {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Event type must be a string");
-            return;
-        }
-        let mut storage = [empty_api_object(); 20];
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
-        let array = convert_arguments(
-            args.get_mut(2..).unwrap_or(&mut []),
-            &mut arena,
-            &mut storage,
-            true,
-        );
-        let mut buffer = [0u8; 65];
-        let name = string(&args[1], buffer.as_mut_ptr());
-        let ok = funcs_retired::native::rpc_send_event(args[0].data.number as u64, name, array);
-        finish(&mut arena);
-        if !ok {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist");
-            return;
-        }
-        result.data.number = 1;
+    ValueMut::from_value(result).set_number(0);
+    if safe_tv::is_secure() {
+        return;
     }
+    let Some(chan_id) = TypvalRef::from_ref(&args[0])
+        .as_number()
+        .filter(|&n| n >= 0)
+    else {
+        rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
+        return;
+    };
+    if args.len() < 2 || args[1].kind != STRING {
+        rpc_builtins_funcs_retired::rpc_invalid(c"Event type must be a string");
+        return;
+    }
+    let (head, tail) = args.split_at_mut(2);
+    let mut buffer = [0u8; 65];
+    let name = safe_tv::get_string_buf(&head[1], &mut buffer).unwrap_or(c"");
+    let mut storage = [empty_api_object(); 20];
+    let mut arena = Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    };
+    let array = convert_arguments(tail, &mut arena, &mut storage, true);
+    // SAFETY: `chan_id`, `name`, and `array` are valid on the editor main thread.
+    let ok = unsafe {
+        funcs_retired::native::rpc_send_event(chan_id as u64, name.as_ptr().cast(), array)
+    };
+    finish(&mut arena);
+    if !ok {
+        rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist");
+        return;
+    }
+    ValueMut::from_value(result).set_number(1);
 }
 
 pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
+    ValueMut::from_value(result).set_number(0);
+    let nesting = reovim_base::editor_globals::provider_call_nesting();
+    if safe_tv::is_secure() {
+        return;
+    }
+    let Some(channel) = TypvalRef::from_ref(&args[0]).as_number().filter(|&n| n > 0) else {
+        rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
+        return;
+    };
+    if args.len() < 2 || args[1].kind != STRING {
+        rpc_builtins_funcs_retired::rpc_invalid(c"Method name must be a string");
+        return;
+    }
+    let (head, tail) = args.split_at_mut(2);
+    let mut buffer = [0u8; 65];
+    let method = safe_tv::get_string_buf(&head[1], &mut buffer).unwrap_or(c"");
+    let mut storage = [empty_api_object(); 20];
+    let mut arena = Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    };
+    let array = convert_arguments(tail, &mut arena, &mut storage, true);
+    // SAFETY: `method`, `array`, `result`, and global caller-scope state are valid on the editor main thread.
     unsafe {
-        result.kind = NUMBER;
-        result.data.number = 0;
-        let nesting = reovim_base::editor_globals::provider_call_nesting();
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        if args[0].kind != NUMBER || args[0].data.number <= 0 {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
-            return;
-        }
-        if args.len() < 2 || args[1].kind != STRING {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Method name must be a string");
-            return;
-        }
-        let mut storage = [empty_api_object(); 20];
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
-        let array = convert_arguments(
-            args.get_mut(2..).unwrap_or(&mut []),
-            &mut arena,
-            &mut storage,
-            true,
-        );
         let mut script = empty_script_context();
         let mut filename = ptr::null_mut();
         let mut pattern = ptr::null_mut();
@@ -203,12 +198,15 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let channel = args[0].data.number as u64;
-        let mut buffer = [0u8; 65];
-        let method = string(&args[1], buffer.as_mut_ptr());
+        let channel = channel as u64;
         let mut memory = ptr::null_mut();
-        let object =
-            funcs_retired::native::rpc_send_call(channel, method, array, &mut memory, &mut error);
+        let object = funcs_retired::native::rpc_send_call(
+            channel,
+            method.as_ptr().cast(),
+            array,
+            &mut memory,
+            &mut error,
+        );
         finish(&mut arena);
         if nesting != 0 {
             *current_script = script;
@@ -226,7 +224,12 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
             } else {
                 funcs_retired::native::get_client_info(channel_ptr, c"name".as_ptr().cast())
             };
-            rpc_builtins_funcs_retired::reovim_rpc_error(method, channel, name, error.message);
+            rpc_builtins_funcs_retired::reovim_rpc_error(
+                method.as_ptr().cast(),
+                channel,
+                name,
+                error.message,
+            );
         } else {
             funcs_retired::native::reovim_api_object_to_vim_native(object, result, &mut error);
         }
@@ -315,10 +318,7 @@ pub(crate) fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
     }
 }
 pub(crate) fn reovim_rpc_windowsversion(result: &mut Value, version: &core::ffi::CStr) {
-    let bytes = version.to_bytes();
-    result.kind = STRING;
-    // SAFETY: `bytes` is a valid slice on the editor main thread; `duplicate` copies `bytes.len()` bytes with NUL.
-    result.data.string = unsafe { duplicate(bytes.as_ptr(), bytes.len()) };
+    ValueMut::from_value(result).set_bytes(version.to_bytes());
 }
 
 #[path = "rpc_builtins_funcs_retired.rs"]

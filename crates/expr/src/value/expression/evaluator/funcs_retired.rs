@@ -464,18 +464,6 @@ macro_rules! builtin_wrappers {
     )*};
 }
 
-macro_rules! builtin_wrappers_no_host {
-    ($($c_name:ident => $reovim:path),+ $(,)?) => {
-        $(
-            /// # Safety
-            /// Builtin contract: `args` and `ret` are valid typval arrays.
-            #[unsafe(no_mangle)]
-            pub unsafe extern "C-unwind" fn $c_name(args: *mut Value, ret: *mut Value, _: Data) {
-                unsafe { $reovim(args, ret) }
-            }
-        )+
-    };
-}
 pub(crate) use builtin_wrappers;
 
 /// `semsg_multiline(kind, format, ...)`, formatting through the Rust message formatter.
@@ -564,13 +552,8 @@ builtin_wrappers!(@typed;
 );
 
 builtin_wrappers!(@typed;
-    f_char2nr => reovim_f_char2nr,
-    f_str2float => reovim_f_str2float,
-    f_submatch => reovim_f_submatch,
-);
-
-builtin_wrappers_no_host!(
     f_call => reovim_f_call,
+    f_char2nr => reovim_f_char2nr,
     f_dictwatcheradd => reovim_f_dictwatcheradd,
     f_dictwatcherdel => reovim_f_dictwatcherdel,
     f_escape => reovim_f_escape,
@@ -586,6 +569,8 @@ builtin_wrappers_no_host!(
     f_printf => reovim_f_printf,
     f_rand => reovim_f_rand,
     f_split => reovim_f_split,
+    f_str2float => reovim_f_str2float,
+    f_submatch => reovim_f_submatch,
     f_substitute => reovim_f_substitute,
 );
 
@@ -597,6 +582,8 @@ builtin_wrappers!(@typed;
     f_empty => crate::value::expression::reovim_f_empty,
     f_float2nr => crate::value::expression::reovim_f_float2nr,
     f_fmod => crate::value::expression::reovim_f_fmod,
+    f_index => crate::value::expression::reovim_f_index,
+    f_indexof => crate::value::expression::reovim_f_indexof,
     f_invert => crate::value::expression::reovim_f_invert,
     f_isinf => crate::value::expression::reovim_f_isinf,
     f_isnan => crate::value::expression::reovim_f_isnan,
@@ -604,17 +591,12 @@ builtin_wrappers!(@typed;
     f_nr2char => crate::value::expression::reovim_f_nr2char,
     f_or => crate::value::expression::reovim_f_or,
     f_pow => crate::value::expression::reovim_f_pow,
-    f_srand => crate::value::expression::reovim_f_srand,
     f_range => crate::value::expression::reovim_f_range,
+    f_reduce => crate::value::expression::reovim_f_reduce,
+    f_repeat => crate::value::expression::reovim_f_repeat,
+    f_srand => crate::value::expression::reovim_f_srand,
     f_type => crate::value::expression::reovim_f_type,
     f_xor => crate::value::expression::reovim_f_xor,
-);
-
-builtin_wrappers_no_host!(
-    f_index => crate::value::expression::reovim_f_index,
-    f_indexof => crate::value::expression::reovim_f_indexof,
-    f_repeat => crate::value::expression::reovim_f_repeat,
-    f_reduce => crate::value::expression::reovim_f_reduce,
 );
 
 builtin_wrappers!(@typed; f_garbagecollect => gc::reovim_f_garbagecollect);

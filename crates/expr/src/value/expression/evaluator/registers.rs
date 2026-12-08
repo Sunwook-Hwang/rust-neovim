@@ -47,25 +47,29 @@ fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
 }
 
 pub(crate) fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut expression = 0;
-        let mut as_list = false;
-        let name = getreg_get_regname(args.first());
-        if name == 0 {
+    let name = getreg_get_regname(args.first());
+    if name == 0 {
+        return;
+    }
+    let mut expression = 0;
+    let mut as_list = false;
+    if let Some(arg1) = args.get(1) {
+        let (val, error) = safe_tv::get_number_checked(arg1);
+        expression = val as i32;
+        if error {
             return;
         }
-        if let Some(arg1) = args.get(1) {
-            let mut error = false;
-            expression = crate::value::reovim_tv_get_number_chk(arg1, &mut error) as i32;
-            if !error && let Some(arg2) = args.get(2) {
-                as_list = crate::value::reovim_tv_get_number_chk(arg2, &mut error) != 0;
-            }
-            if error {
+        if let Some(arg2) = args.get(2) {
+            let (flag, error2) = safe_tv::get_number_checked(arg2);
+            as_list = flag != 0;
+            if error2 {
                 return;
             }
         }
-        let flags = if expression != 0 { GREG_EXPR_SRC } else { 0 };
+    }
+    let flags = if expression != 0 { GREG_EXPR_SRC } else { 0 };
+    // SAFETY: `ret` is a valid writable `Value` on the editor main thread.
+    unsafe {
         if as_list {
             ret.kind = LIST;
             let mut list =
@@ -76,8 +80,8 @@ pub(crate) fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
             ret.data.list = list;
             (*list).refs += 1;
         } else {
-            ret.kind = STRING;
-            ret.data.string = funcs_retired::native::get_reg_contents(name, flags).cast();
+            ValueMut::from_value(ret)
+                .set_owned_string(funcs_retired::native::get_reg_contents(name, flags).cast());
         }
     }
 }
@@ -207,10 +211,9 @@ pub(crate) fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
 }
 
 fn return_register(name: i32, ret: &mut Value) {
-    let buf = [name as u8, 0];
-    ret.kind = STRING;
-    // SAFETY: `buf` is a valid 2-byte NUL-terminated string allocated on the stack.
-    ret.data.string = unsafe { duplicate(buf.as_ptr()) };
+    let byte = name as u8;
+    let slice: &[u8] = if byte == 0 { &[] } else { &[byte] };
+    ValueMut::from_value(ret).set_bytes(slice);
 }
 
 pub(crate) fn reovim_f_reg_executing(ret: &mut Value) {
@@ -228,21 +231,20 @@ pub(crate) fn reovim_f_reg_recorded(ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
+    let mut append = false;
+    let mut width = -1;
+    let mut kind = MAUTO;
+    ValueMut::from_value(ret).set_number(1);
+    let mut namebuf = [0u8; 65];
+    let Some(name_cstr) = safe_tv::get_string_buf(&args[0], &mut namebuf) else {
+        return;
+    };
+    let mut name = name_cstr.to_bytes().first().copied().unwrap_or(0) as i8;
+    if name == 0 || name == b'@' as i8 {
+        name = b'"' as i8;
+    }
     // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        let mut append = false;
-        let mut width = -1;
-        let mut kind = MAUTO;
-        ret.data.number = 1;
-        let mut namebuf = [0u8; 65];
-        let nameptr = crate::value::reovim_tv_get_string_buf_chk(&args[0], namebuf.as_mut_ptr());
-        if nameptr.is_null() {
-            return;
-        }
-        let mut name = *nameptr as i8;
-        if name == 0 || name == b'@' as i8 {
-            name = b'"' as i8;
-        }
         let mut contents = ptr::null();
         let mut point = 0i8;
         let mut regtype_buf = [0u8; 65];
@@ -275,9 +277,9 @@ pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
                         }
                     }
                     _ => {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E475: Invalid value for argument %s".as_ptr().cast(),
-                            c"value".as_ptr().cast(),
+                        safe_tv::emit_string_error(
+                            c"E475: Invalid value for argument %s",
+                            c"value",
                         );
                         return;
                     }
@@ -298,18 +300,14 @@ pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
         let mut set_unnamed = false;
         if let Some(arg2) = args.get(2) {
             if kind != MAUTO {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E118: Too many arguments for function: %s".as_ptr().cast(),
-                    c"setreg".as_ptr().cast(),
-                );
+                safe_tv::emit_string_error(c"E118: Too many arguments for function: %s", c"setreg");
                 return;
             }
             let mut optionbuf = [0u8; 65];
-            let option = crate::value::reovim_tv_get_string_buf_chk(arg2, optionbuf.as_mut_ptr());
-            if option.is_null() {
+            let Some(option) = safe_tv::get_string_buf(arg2, &mut optionbuf) else {
                 return;
-            }
-            let bytes = core::ffi::CStr::from_ptr(option.cast()).to_bytes();
+            };
+            let bytes = option.to_bytes();
             let mut i = 0;
             while i < bytes.len() {
                 match bytes[i] {
