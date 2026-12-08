@@ -1360,7 +1360,6 @@ static reovim_ex_setting_files: SyncStrings<6> = SyncStrings([
 static reovim_ex_setting_ids: [i32; 2] = [57, 35];
 pub(super) static reovim_ex_display_ids: [i32; 6] = [432, 434, 50, 40, 20, 105];
 static reovim_ex_feature_ids: [i32; 3] = [17, 166, 165];
-pub(super) static reovim_ex_file_offsets: [usize; 6] = [40, 160, 176, 0, 168, 184];
 pub(super) static reovim_ex_file_ids: [i32; 8] = [381, 375, 148, 23, 24, 133, 1, 10];
 static reovim_directory_ids: [i32; 5] = [448, 449, 225, 226, 0];
 pub(super) static reovim_lifecycle_ids: [i32; 7] = [128, 105, 91, 47, -14845, -15101, 128];
@@ -1385,7 +1384,6 @@ static reovim_parser_ids: [i32; 40] = [
     128, 64, 64, 16, 128, 512, 256, 4096, 1024, 4, 32, 2048, 16, 8192, 1, 2, 4, 8, 2, 8, 1,
     CMD_SIZE, 1, 548, 360, 256, 2, 32, 8, 1, 0, 2147483647, 1024, 32, 12, 1, 0, -1, 1, 6,
 ];
-static reovim_editing_offsets: [usize; 10] = [8, 10417, 136, 40, 160, 10616, 788, 768, 1096, 1136];
 static reovim_editing_ids: [i32; 34] = [
     3, 532, 1, 4, 16, 79, 128, 1, 1, 40, 1, 508, 509, 291, 462, 456, 517, 1, 1, 8, 420, 519, 442,
     148, 24, 23, 4, 16, 32, 256, 457, 403, 116, 2,
@@ -2095,10 +2093,6 @@ pub(crate) mod parser_native {
 
 pub(crate) mod editing_native {
     use super::*;
-    #[inline]
-    pub(crate) fn offset(index: usize) -> usize {
-        reovim_editing_offsets[index]
-    }
     #[inline]
     pub(crate) fn id(index: usize) -> i32 {
         reovim_editing_ids[index]

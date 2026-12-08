@@ -63,10 +63,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
             reovim_not_exiting(saved);
             win_close(
                 *super::ranges::window(),
-                !super::ex_cmds_retired::buf_hide(*super::slot_offset(
-                    *super::ranges::window(),
-                    editing_native::offset(0),
-                )),
+                !super::ex_cmds_retired::buf_hide(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *super::ranges::window(),
+                    )
+                    .read(reovim_state::typed_refs::win::BUFFER),
+                ),
                 (*e).forceit != 0,
             );
         }
@@ -108,7 +110,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
         if reovim_cmd_check_more(false, (*e).forceit != 0) == 1 && only_one_window() {
             *super::buffer_commands::exiting() = true;
         }
-        let buffer = *super::slot_offset(win, editing_native::offset(0));
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let flags = if *super::buffer_commands::autowrite_all() != 0 {
             id(2)
         } else {
@@ -130,10 +133,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
             reovim_not_exiting(saved);
             win_close(
                 win,
-                !super::ex_cmds_retired::buf_hide(*super::slot_offset(
-                    win,
-                    editing_native::offset(0),
-                )) || (*e).forceit != 0,
+                !super::ex_cmds_retired::buf_hide(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::BUFFER),
+                ) || (*e).forceit != 0,
                 (*e).forceit != 0,
             );
         }
@@ -165,14 +168,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
             emsg(editing_error_text(3));
             return;
         }
-        if !*super::slot_offset::<bool>(win, editing_native::offset(1))
+        if !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::FLOATING)
             && crate::command::ex_docmd_retired::window_layout_locked(id(5))
         {
             return;
         }
-        let buffer = *super::slot_offset(win, editing_native::offset(0));
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let mut hide = super::ex_cmds_retired::bufIsChanged(buffer)
-            && *super::slot_offset::<i32>(buffer, editing_native::offset(2)) <= 1;
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::WINDOWS)
+                <= 1;
         if hide && !super::ex_cmds_retired::buf_hide(buffer) && force == 0 {
             if (*super::buffer_commands::confirm() != 0
                 || *super::buffer_commands::modifier_flags() & id(6) != 0)
@@ -244,7 +251,8 @@ pub fn reovim_do_exmode() {
                     != super::ex_docmd_retired::reovim_editing_changedtick(*super::ranges::buffer()))
                 && !reovim_base::editor_globals::ex_no_reprint()
             {
-                if *super::slot_offset::<i32>(*super::ranges::buffer(), editing_native::offset(3))
+                if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    .read(reovim_state::typed_refs::buf::MLFLAGS)
                     & id(8)
                     != 0
                 {
@@ -265,10 +273,11 @@ pub fn reovim_do_exmode() {
                 && !reovim_base::editor_globals::ex_no_reprint()
             {
                 emsg(editing_error_text(
-                    if *super::slot_offset::<i32>(
+                    if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *super::ranges::buffer(),
-                        editing_native::offset(3),
-                    ) & id(8)
+                    )
+                    .read(reovim_state::typed_refs::buf::MLFLAGS)
+                        & id(8)
                         != 0
                     {
                         1
@@ -306,7 +315,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
                 string_len((*e).arg),
                 id(10),
                 1,
-                *super::slot_offset(*super::ranges::buffer(), editing_native::offset(4)),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    .read(reovim_state::typed_refs::buf::FULL_NAME),
                 &mut file,
                 &mut search,
             );
@@ -323,7 +333,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
                         0,
                         id(10),
                         0,
-                        *super::slot_offset(*super::ranges::buffer(), editing_native::offset(4)),
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *super::ranges::buffer(),
+                        )
+                        .read(reovim_state::typed_refs::buf::FULL_NAME),
                         &mut file,
                         &mut search,
                     );
@@ -441,10 +454,11 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
             {
                 if !old.is_null() {
                     let hide = super::ex_cmds_retired::bufIsChanged(*super::ranges::buffer())
-                        && *super::slot_offset::<i32>(
+                        && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                             *super::ranges::buffer(),
-                            editing_native::offset(2),
-                        ) <= 1;
+                        )
+                        .read(reovim_state::typed_refs::buf::WINDOWS)
+                            <= 1;
                     if !hide || super::ex_cmds_retired::buf_hide(*super::ranges::buffer()) {
                         let mut cleanup = crate::ex_eval::cleanup::Cleanup::default();
                         super::ex_docmd_retired::enter_cleanup(&mut cleanup);
@@ -457,10 +471,12 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     }
                 }
             } else if reovim_base::editor_globals::readonlymode()
-                && *super::slot_offset::<i32>(*super::ranges::buffer(), editing_native::offset(2))
+                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    .read(reovim_state::typed_refs::buf::WINDOWS)
                     == 1
             {
-                *super::slot_offset::<i32>(*super::ranges::buffer(), editing_native::offset(5)) = 1;
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    .write(reovim_state::typed_refs::buf::READONLY, 1);
             }
             reovim_base::editor_globals::set_readonlymode(readonly);
         } else {
@@ -468,10 +484,12 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                 crate::command::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
             }
             let invalid =
-                *super::slot_offset::<i32>(*super::ranges::window(), editing_native::offset(6));
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
+                    .read(reovim_state::typed_refs::win::ARG_IDX_INVALID);
             super::ex_docmd_retired::check_arg_idx(*super::ranges::window());
             if invalid
-                != *super::slot_offset::<i32>(*super::ranges::window(), editing_native::offset(6))
+                != reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
+                    .read(reovim_state::typed_refs::win::ARG_IDX_INVALID)
             {
                 crate::command::ex_docmd_retired::maketitle();
             }
@@ -480,13 +498,16 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
             && *(*e).arg != 0
             && *super::ranges::window() != old
             && crate::command::ex_docmd_retired::win_valid(old)
-            && *super::slot_offset::<*mut c_void>(old, editing_native::offset(0))
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(old)
+                .read(reovim_state::typed_refs::win::BUFFER)
                 != *super::ranges::buffer()
             && *super::buffer_commands::modifier_flags() & id(29) == 0
         {
-            *super::slot_offset::<i32>(old, editing_native::offset(7)) =
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(old).write(
+                reovim_state::typed_refs::win::ALT_FNUM,
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
-                    .read(reovim_state::typed_refs::buf::NUMBER);
+                    .read(reovim_state::typed_refs::buf::NUMBER),
+            );
         }
         reovim_base::editor_globals::set_ex_no_reprint(true);
     }
@@ -526,7 +547,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
                         string_len((*e).arg),
                         id(10),
                         1,
-                        *super::slot_offset(*super::ranges::buffer(), editing_native::offset(4)),
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *super::ranges::buffer(),
+                        )
+                        .read(reovim_state::typed_refs::buf::FULL_NAME),
                         &mut file,
                         &mut search,
                     );
@@ -559,15 +583,18 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
                     );
                     if *super::ranges::window() != old
                         && crate::command::ex_docmd_retired::win_valid(old)
-                        && *super::slot_offset::<*mut c_void>(old, editing_native::offset(0))
+                        && reovim_state::typed_refs::WindowRef::from_raw_unchecked(old)
+                            .read(reovim_state::typed_refs::win::BUFFER)
                             != *super::ranges::buffer()
                         && *super::buffer_commands::modifier_flags() & id(29) == 0
                     {
-                        *super::slot_offset::<i32>(old, editing_native::offset(7)) =
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(old).write(
+                            reovim_state::typed_refs::win::ALT_FNUM,
                             reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                                 *super::ranges::buffer(),
                             )
-                            .read(reovim_state::typed_refs::buf::NUMBER);
+                            .read(reovim_state::typed_refs::buf::NUMBER),
+                        );
                     }
                 }
             } else if editing_native::split(
@@ -576,14 +603,11 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
             ) != 0
             {
                 if *(*e).arg != 0 {
-                    *super::slot_offset::<i32>(
+                    let cur = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *super::ranges::window(),
-                        editing_native::offset(8),
-                    ) = 0;
-                    *super::slot_offset::<i32>(
-                        *super::ranges::window(),
-                        editing_native::offset(9),
-                    ) = 0;
+                    );
+                    cur.write(reovim_state::typed_refs::win::SCROLLBIND, 0);
+                    cur.write(reovim_state::typed_refs::win::CURSORBIND, 0);
                 } else {
                     super::ex_docmd_retired::do_check_scrollbind(false);
                 }
