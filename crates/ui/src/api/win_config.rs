@@ -698,7 +698,7 @@ fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut 
             return;
         }
         *width = 0;
-        *chunks = extmark::reovim_api_parse_virt_text(text.data.array, e, width);
+        *chunks = extmark::parse_text(text.data.array, e, Some(width));
         *present = true;
     }
 }
@@ -1212,13 +1212,10 @@ fn output_bordertext(out: &mut Options, c: &Config, kind: BorderTextKind, a: *mu
         BorderTextKind::Title => (c.title_chunks, c.title_pos),
         BorderTextKind::Footer => (c.footer_chunks, c.footer_pos),
     };
-    // SAFETY: `chunks` is owned by `c` and `a` is a valid/null arena on the main thread.
-    let (text, pos) = unsafe {
-        (
-            array_object(extmark::reovim_api_virt_text_to_array(chunks, true, a)),
-            helpers::borrowed(BorderTextAlign::from_raw(align).as_cstr().as_ptr().cast()),
-        )
-    };
+    let text = array_object(extmark::virtual_to_array(chunks, true, a));
+    // SAFETY: `BorderTextAlign::as_cstr` returns a `'static` NUL-terminated C string.
+    let pos =
+        unsafe { helpers::borrowed(BorderTextAlign::from_raw(align).as_cstr().as_ptr().cast()) };
     match kind {
         BorderTextKind::Title => {
             out.title = text;

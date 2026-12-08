@@ -120,13 +120,10 @@ fn number(id: i32, e: &mut Error) -> i64 {
 }
 fn src2ns(source: &mut i64) -> u32 {
     if *source == 0 {
-        // SAFETY: Creating an anonymous namespace runs on the main thread.
-        *source = unsafe {
-            extmark::reovim_api_create_namespace(String {
-                data: ptr::null_mut(),
-                size: 0,
-            })
-        };
+        *source = extmark::create_namespace(String {
+            data: ptr::null_mut(),
+            size: 0,
+        });
     }
     if *source < 0 {
         (1u32 << 31) - 1
@@ -134,7 +131,7 @@ fn src2ns(source: &mut i64) -> u32 {
         *source as u32
     }
 }
-use extmark::reovim_api_clear_namespace as clear;
+use extmark::clear;
 fn highlight(
     b: i32,
     mut ns: i64,
@@ -224,7 +221,7 @@ fn virtual_text(
         }
         let ns = src2ns(&mut source);
         let mut width = 0;
-        let text = extmark::reovim_api_parse_virt_text(chunks, e, &mut width);
+        let text = extmark::parse_text(chunks, e, Some(&mut width));
         if e.kind != -1 {
             return 0;
         }
@@ -794,7 +791,7 @@ entry!(entry_nvim_exec="nvim_exec",(id:u64,src:String,output:bool,e:*mut Error)-
 entry!(entry_nvim_command_output="nvim_command_output",(id:u64,src:String,e:*mut Error)->String,command_output(id,src,&mut *e));
 entry_export!(entry_nvim_execute_lua="nvim_execute_lua",(code:String,args:Array,a:*mut Arena,e:*mut Error)->Object,lua(code,args,a,&mut *e));
 entry!(entry_nvim_buf_get_number="nvim_buf_get_number",(id:i32,e:*mut Error)->i64,number(id,&mut *e));
-entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",(b:i32,ns:i64,start:i64,end:i64,e:*mut Error)->(),clear(b,ns,start,end,e));
+entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",(b:i32,ns:i64,start:i64,end:i64,e:*mut Error)->(),clear(b,ns,start,end,&mut *e));
 entry!(entry_nvim_buf_add_highlight="nvim_buf_add_highlight",(b:i32,ns:i64,name:String,line:i64,start:i64,end:i64,e:*mut Error)->i64,highlight(b,ns,name,line,start,end,&mut *e));
 entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",(b:i32,source:i64,line:i64,chunks:Array,o:*const u8,e:*mut Error)->i64,virtual_text(b,source,line,chunks,o,&mut *e));
 entry!(entry_nvim_get_hl_by_id="nvim_get_hl_by_id",(id:i64,rgb:bool,a:*mut Arena,e:*mut Error)->Dict,hl_id(id,rgb,a,&mut *e));

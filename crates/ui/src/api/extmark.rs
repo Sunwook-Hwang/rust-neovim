@@ -16,6 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_state::typed_refs::{TabpageRef, WindowRef, tab as tab_fields, win as win_fields};
 use std::collections::{HashMap, HashSet};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -277,16 +278,18 @@ fn array(a: Array) -> Object {
         data: ApiData { array: a },
     }
 }
-unsafe fn add(a: &mut Array, o: Object) {
+fn add(a: &mut Array, o: Object) {
+    assert!(a.size < a.capacity);
+    // SAFETY: `a.items` has at least `a.capacity` writable slots and `a.size < a.capacity`.
     unsafe {
-        assert!(a.size < a.capacity);
         a.items.add(a.size).write(o);
-        a.size += 1;
     }
+    a.size += 1;
 }
-unsafe fn put(d: &mut Dict, name: &CStr, o: Object) {
+fn put(d: &mut Dict, name: &CStr, o: Object) {
+    assert!(d.size < d.capacity);
+    // SAFETY: `d.items` has at least `d.capacity` writable slots and `d.size < d.capacity`.
     unsafe {
-        assert!(d.size < d.capacity);
         d.items.add(d.size).write(crate::decoration::ApiPair {
             key: String {
                 data: name.as_ptr().cast_mut().cast(),
@@ -294,32 +297,33 @@ unsafe fn put(d: &mut Dict, name: &CStr, o: Object) {
             },
             value: o,
         });
-        d.size += 1;
     }
+    d.size += 1;
 }
-fn valid(ns: u32) -> bool {
+pub(crate) fn valid(ns: u32) -> bool {
     NAMESPACES.with(|table| table.borrow().is_valid(ns))
 }
-unsafe fn validate_namespace(ns: i64, err: *mut Error) -> bool {
-    unsafe {
-        if valid(ns as u32) {
-            true
-        } else {
-            helpers::invalid(err, c"ns_id".as_ptr().cast(), ptr::null(), ns, false);
-            false
-        }
+fn validate_namespace(ns: i64, err: &mut Error) -> bool {
+    if valid(ns as u32) {
+        true
+    } else {
+        // SAFETY: `err` is caller-owned on the main thread.
+        unsafe { helpers::invalid(err, c"ns_id".as_ptr().cast(), ptr::null(), ns, false) };
+        false
     }
 }
-unsafe fn has(set: *mut Set, key: u32) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+fn has(set: *mut Set, key: u32) -> bool {
+    // SAFETY: `set` is a live main-thread `Set` and `key` is a 4-byte stack key.
     unsafe { maps::reovim_set_has(set, ptr::addr_of!(key).cast(), 4, 0) }
 }
-unsafe fn insert(set: *mut Set, key: u32) {
+fn insert(set: *mut Set, key: u32) {
+    // SAFETY: `set` is a live main-thread `Set` and `key` is a 4-byte stack key.
     unsafe {
         maps::reovim_set_put(set, ptr::addr_of!(key).cast(), 4, 0, ptr::null_mut());
     }
 }
-unsafe fn delete(set: *mut Set, mut key: u32) {
+fn delete(set: *mut Set, mut key: u32) {
+    // SAFETY: `set` is a live main-thread `Set` and `key` is a 4-byte stack key.
     unsafe {
         maps::reovim_mh_delete(set, ptr::addr_of_mut!(key).cast(), 4, 0);
     }
@@ -356,14 +360,14 @@ fn vec_into_native_vec<T>(mut items: Vec<T>) -> NativeVec<T> {
         }
     }
 }
-unsafe fn free_all() {
+pub(crate) fn free_all() {
     NAMESPACES.with(|table| table.borrow_mut().clear());
     // SAFETY: Process-shutdown teardown of the global localscope set.
     unsafe {
         maps::reovim_set_destroy(namespace_localscope.get().cast::<crate::maps::Set>());
     }
 }
-pub unsafe fn create_namespace(name: String) -> i64 {
+pub(crate) fn create_namespace(name: String) -> i64 {
     let bytes = if name.size == 0 || name.data.is_null() {
         &[]
     } else {
@@ -377,30 +381,37 @@ pub unsafe fn create_namespace(name: String) -> i64 {
     sync_next_namespace_id(next_id);
     id
 }
-unsafe fn namespaces(arena: *mut Arena) -> Dict {
+pub(crate) fn create_anonymous_namespace() -> i32 {
+    let (id, next_id) = NAMESPACES.with(|table| {
+        let mut table = table.borrow_mut();
+        (table.create(&[]) as i32, table.next_id)
+    });
+    sync_next_namespace_id(next_id);
+    id
+}
+fn namespaces(arena: *mut Arena) -> Dict {
     NAMESPACES.with(|table| {
         let table = table.borrow();
         let entries = table.entries();
         // SAFETY: Caller passes a valid arena pointer; entries store stable NUL-terminated names.
-        unsafe {
-            let mut out = helpers::arena_dict(arena, entries.len());
-            for (name_nul, id) in entries {
-                if let Ok(cstr) = CStr::from_bytes_until_nul(name_nul) {
-                    put(&mut out, cstr, integer(i64::from(*id)));
-                }
+        let mut out = unsafe { helpers::arena_dict(arena, entries.len()) };
+        for (name_nul, id) in entries {
+            if let Ok(cstr) = CStr::from_bytes_until_nul(name_nul) {
+                put(&mut out, cstr, integer(i64::from(*id)));
             }
-            out
         }
+        out
     })
 }
-fn describe(ns: i32, unknown: *const u8) -> *const u8 {
+pub(crate) fn describe(ns: i32, unknown: *const u8) -> *const u8 {
     NAMESPACES.with(|table| table.borrow().describe_ptr(ns).unwrap_or(unknown))
 }
-pub unsafe fn virtual_to_array(
+pub(crate) fn virtual_to_array(
     vt: NativeVec<VirtChunk>,
     hl_name: bool,
     arena: *mut Arena,
 ) -> Array {
+    // SAFETY: `vt.items` holds `vt.size` initialized `VirtChunk`s and `arena` is caller-owned.
     unsafe {
         let mut out = helpers::arena_array(arena, vt.size);
         let mut i = 0;
@@ -451,13 +462,8 @@ pub unsafe fn virtual_to_array(
         out
     }
 }
-unsafe fn mark_to_array(
-    mark: Pair,
-    id: bool,
-    details: bool,
-    hl_name: bool,
-    arena: *mut Arena,
-) -> Array {
+fn mark_to_array(mark: Pair, id: bool, details: bool, hl_name: bool, arena: *mut Arena) -> Array {
+    // SAFETY: `arena` is caller-owned and `mark` holds valid marktree decoration data.
     unsafe {
         let start = mark.start;
         let mut out = helpers::arena_array(arena, 4);
@@ -504,20 +510,13 @@ unsafe fn mark_to_array(
         out
     }
 }
-unsafe fn get_one(
-    buf: i32,
-    ns: i64,
-    id: i64,
-    opts: *const GetOne,
-    arena: *mut Arena,
-    err: *mut Error,
-) -> Array {
+fn get_one(buf: i32, ns: i64, id: i64, opts: &GetOne, arena: *mut Arena, err: &mut Error) -> Array {
+    // SAFETY: Buffer lookup and extmark query run on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() || !validate_namespace(ns, err) {
             return helpers::empty_array();
         }
-        let opts = &*opts;
         let hl_name = opts.present & [1u64 << 1, 1 << 2][ONE_HL_NAME] == 0 || opts.hl_name;
         let mark = marks::extmark_from_id(b, ns as u32, id as u32);
         if mark.start.pos.row < 0 {
@@ -526,14 +525,15 @@ unsafe fn get_one(
         mark_to_array(mark, false, opts.details, hl_name, arena)
     }
 }
-unsafe fn get_index(
+fn get_index(
     b: *mut c_void,
     ns: i64,
     obj: Object,
-    row: *mut i32,
-    col: *mut i32,
-    err: *mut Error,
+    row: &mut i32,
+    col: &mut i32,
+    err: &mut Error,
 ) -> bool {
+    // SAFETY: `b` is a live buffer and `obj` holds valid API union data on the main thread.
     unsafe {
         match obj.kind {
             2 => {
@@ -604,22 +604,22 @@ unsafe fn get_index(
         }
     }
 }
-unsafe fn get_many(
+fn get_many(
     buf: i32,
     ns: i64,
     start: Object,
     end: Object,
-    opts: *const GetMany,
+    opts: &GetMany,
     arena: *mut Arena,
-    err: *mut Error,
+    err: &mut Error,
 ) -> Array {
+    let empty = helpers::empty_array();
+    // SAFETY: Buffer lookup, extmark range query, and arena array allocation run on the main thread.
     unsafe {
-        let empty = helpers::empty_array();
         let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() || (ns != -1 && !validate_namespace(ns, err)) {
             return empty;
         }
-        let opts = &*opts;
         let hl_name = opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_HL_NAME] == 0
             || opts.hl_name;
         let mut filter = 1;
@@ -714,7 +714,8 @@ unsafe fn get_many(
         out
     }
 }
-unsafe fn del(buf: i32, ns: i64, id: i64, err: *mut Error) -> bool {
+fn del(buf: i32, ns: i64, id: i64, err: &mut Error) -> bool {
+    // SAFETY: Buffer lookup and extmark deletion run on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() || !validate_namespace(ns, err) {
@@ -723,7 +724,8 @@ unsafe fn del(buf: i32, ns: i64, id: i64, err: *mut Error) -> bool {
         marks::extmark_del_id(b, ns as u32, id as u32)
     }
 }
-unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
+pub(crate) fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: &mut Error) {
+    // SAFETY: Buffer lookup and extmark range clear run on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() {
@@ -752,7 +754,8 @@ unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
         );
     }
 }
-unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
+fn provider(ns: i64, opts: &mut ProviderOptions, _err: &mut Error) {
+    // SAFETY: Decoration provider registry access and callback transfer run on the main thread.
     unsafe {
         let p = decoration::reovim_get_decor_provider(ns as i32, true);
         assert!(!p.is_null());
@@ -769,11 +772,10 @@ unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
             mem::offset_of!(Provider, spell),
             mem::offset_of!(Provider, conceal),
         ];
-        for (i, offset) in offsets.iter().enumerate() {
-            let v = ptr::addr_of_mut!((*opts).refs[i]);
-            if *v != 0 && *v != -2 {
-                p.cast::<u8>().add(*offset).cast::<i32>().write(*v);
-                *v = -2;
+        for (slot, offset) in opts.refs.iter_mut().zip(offsets) {
+            if *slot != 0 && *slot != -2 {
+                p.cast::<u8>().add(offset).cast::<i32>().write(*slot);
+                *slot = -2;
             }
         }
         (*p).state = 1;
@@ -781,7 +783,12 @@ unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
         (*p).hl_cached = false;
     }
 }
-unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeVec<VirtChunk> {
+pub(crate) fn parse_text(
+    chunks: Array,
+    err: &mut Error,
+    width: Option<&mut i32>,
+) -> NativeVec<VirtChunk> {
+    // SAFETY: `chunks` is a caller-owned API `Array` and highlight/transstr helpers run on the main thread.
     unsafe {
         let mut parsed: Vec<VirtChunk> = Vec::with_capacity(chunks.size);
         let mut w = 0i32;
@@ -818,7 +825,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                                 c"virt_text highlight".as_ptr().cast(),
                                 err,
                             );
-                            if (*err).kind != -1 {
+                            if err.kind != -1 {
                                 return false;
                             }
                             if j < a.size - 1 {
@@ -834,7 +841,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                             c"virt_text highlight".as_ptr().cast(),
                             err,
                         );
-                        if (*err).kind != -1 {
+                        if err.kind != -1 {
                             return false;
                         }
                     }
@@ -861,13 +868,14 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
             }
             return empty_native_vec();
         }
-        if !width.is_null() {
-            *width = w;
+        if let Some(out_w) = width {
+            *out_w = w;
         }
         vec_into_native_vec(parsed)
     }
 }
-unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
+fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> String {
+    // SAFETY: Buffer lookup and marktree inspection run on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
         if b.is_null() {
@@ -877,43 +885,43 @@ unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
         marktree::inspection::mt_inspect(tree, keys, dot)
     }
 }
-unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
+fn each_window(mut visit: impl FnMut(WindowRef)) {
+    // SAFETY: Tabpage and window linked-list traversal runs on the main thread.
     unsafe {
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let mut win = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
-            } else {
-                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .field(reovim_state::typed_refs::tab::FIRST)
-            };
-            while !win.is_null() {
-                visit(win);
-                win = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .field(reovim_state::typed_refs::win::NEXT);
+        let mut tab = TabpageRef::from_raw(*crate::value::window::host::first_tab());
+        while let Some(tref) = tab {
+            let mut win = WindowRef::from_raw(
+                if tref.as_ptr() == *crate::value::window::host::current_tab() {
+                    *crate::value::window::host::first_win()
+                } else {
+                    *tref.field(tab_fields::FIRST)
+                },
+            );
+            while let Some(wref) = win {
+                visit(wref);
+                win = WindowRef::from_raw(*wref.field(win_fields::NEXT));
             }
-            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .field(reovim_state::typed_refs::tab::NEXT);
+            tab = TabpageRef::from_raw(*tref.field(tab_fields::NEXT));
         }
     }
 }
-unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
+fn buffer_has_namespace(win: WindowRef, ns: u32) -> bool {
+    // SAFETY: `win` is a live window whose buffer holds an initialized extmark namespace map.
     unsafe {
-        let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .field(reovim_state::typed_refs::win::BUFFER);
+        let buf = *win.field(win_fields::BUFFER);
         let map = field::<Map>(buf, crate::extmark::NAMESPACE);
         !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
     }
 }
 use crate::cursor::viewport::reovim_changed_window_setting as changed_window;
-unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
+fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
+    if !validate_namespace(ns, err) {
+        return;
+    }
+    let ns = ns as u32;
+    let mut scoped = true;
+    // SAFETY: Window handle lookups and namespace localscope mutations run on the main thread.
     unsafe {
-        if !validate_namespace(ns, err) {
-            return;
-        }
-        let ns = ns as u32;
-        let opts = &*opts;
-        let mut scoped = true;
         if opts.present & [1u64 << 1][NS_WINS] != 0 {
             scoped = opts.wins.size > 0;
             let mut windows = HashSet::with_capacity(opts.wins.size);
@@ -926,19 +934,20 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                 windows.insert(win as usize);
             }
             each_window(|win| {
-                let wanted = windows.contains(&(win as usize));
-                let set = field::<Set>(win, 48usize);
+                let raw_win = win.as_ptr();
+                let wanted = windows.contains(&(raw_win as usize));
+                let set = field::<Set>(raw_win, 48usize);
                 let present = has(set, ns);
                 if wanted && !present {
                     insert(set, ns);
                     if buffer_has_namespace(win, ns) {
-                        changed_window(win);
+                        changed_window(raw_win);
                     }
                 }
                 if has(set, ns) && !wanted {
                     delete(set, ns);
                     if buffer_has_namespace(win, ns) {
-                        changed_window(win);
+                        changed_window(raw_win);
                     }
                 }
             });
@@ -948,72 +957,52 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
             insert(namespace_localscope.get().cast::<crate::maps::Set>(), ns);
             each_window(|win| {
                 if buffer_has_namespace(win, ns) {
-                    changed_window(win);
+                    changed_window(win.as_ptr());
                 }
             });
         } else if !scoped && present {
             delete(namespace_localscope.get().cast::<crate::maps::Set>(), ns);
             each_window(|win| {
                 if buffer_has_namespace(win, ns) {
-                    changed_window(win);
+                    changed_window(win.as_ptr());
                 }
             });
         }
     }
 }
-unsafe fn ns_get(ns: i64, arena: *mut Arena, err: *mut Error) -> NamespaceOptions {
+fn ns_get(ns: i64, arena: *mut Arena, err: &mut Error) -> NamespaceOptions {
+    let mut opts = NamespaceOptions {
+        present: [1u64 << 1][NS_WINS],
+        wins: helpers::empty_array(),
+    };
+    if !validate_namespace(ns, err)
+        || !has(
+            namespace_localscope.get().cast::<crate::maps::Set>(),
+            ns as u32,
+        )
+    {
+        return opts;
+    }
+    let mut count = 0;
+    // SAFETY: Window localscope sets and arena allocation run on the main thread.
     unsafe {
-        let mut opts = NamespaceOptions {
-            present: [1u64 << 1][NS_WINS],
-            wins: helpers::empty_array(),
-        };
-        if !validate_namespace(ns, err)
-            || !has(
-                namespace_localscope.get().cast::<crate::maps::Set>(),
-                ns as u32,
-            )
-        {
-            return opts;
-        }
-        let mut count = 0;
         each_window(|win| {
-            if has(field::<Set>(win, 48usize), ns as u32) {
+            if has(field::<Set>(win.as_ptr(), 48usize), ns as u32) {
                 count += 1;
             }
         });
         let mut wins = helpers::arena_array(arena, count);
         each_window(|win| {
-            if has(field::<Set>(win, 48usize), ns as u32) {
-                add(
-                    &mut wins,
-                    integer(
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                            .field(reovim_state::typed_refs::win::HANDLE)
-                            as i64,
-                    ),
-                );
+            if has(field::<Set>(win.as_ptr(), 48usize), ns as u32) {
+                add(&mut wins, integer(*win.field(win_fields::HANDLE) as i64));
             }
         });
         opts.wins = wins;
-        opts
     }
+    opts
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Host and arguments obey the original public extmark API ABI and ownership.
-pub(crate) unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$kernel($($arg),*)}}
-}}
-export!(reovim_api_extmark_free_all,free_all,()->());
-export!(reovim_api_create_namespace,create_namespace,(name:String)->i64);
-export!(reovim_api_virt_text_to_array,virtual_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array);
-/// # Safety
-/// Host and arguments obey the original public extmark API ABI and ownership.
-pub(crate) unsafe fn reovim_api_ns_initialized(ns: u32) -> bool {
-    valid(ns)
-}
-export!(reovim_api_clear_namespace,clear,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->());
-export!(reovim_api_parse_virt_text,parse_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>);
-unsafe fn range(err: *mut Error, name: &CStr) -> bool {
+fn range(err: &mut Error, name: &CStr) -> bool {
+    // SAFETY: `err` is caller-owned on the main thread.
     unsafe {
         helpers::invalid(
             err,
@@ -1022,8 +1011,8 @@ unsafe fn range(err: *mut Error, name: &CStr) -> bool {
             0,
             false,
         );
-        false
     }
+    false
 }
 fn inline_highlight() -> decoration::InlineHighlight {
     decoration::InlineHighlight {
@@ -1048,14 +1037,15 @@ fn sign_highlight() -> decoration::SignHighlight {
         url: ptr::null(),
     }
 }
-unsafe fn set_mark(
+fn set_mark(
     buf: i32,
     ns: i64,
     mut line: i64,
     mut col: i64,
-    opts: *mut SetOptions,
-    err: *mut Error,
+    opts: &mut SetOptions,
+    err: &mut Error,
 ) -> i64 {
+    // SAFETY: Buffer lookup, extmark option parsing, and marktree insertion run on the main thread.
     unsafe {
         let mut hl = inline_highlight();
         let mut sign = sign_highlight();
@@ -1071,7 +1061,7 @@ unsafe fn set_mark(
             if b.is_null() || !validate_namespace(ns, err) {
                 return Err(());
             }
-            let o = &mut *opts;
+            let o = opts;
             let has = |n: usize| o.present & SET_BITS[n] != 0;
             let mut id = 0;
             if has(SET_ID) {
@@ -1129,7 +1119,7 @@ unsafe fn set_mark(
                             c"hl_group item".as_ptr().cast(),
                             err,
                         );
-                        if (*err).kind != -1 {
+                        if err.kind != -1 {
                             return Err(());
                         }
                     }
@@ -1139,7 +1129,7 @@ unsafe fn set_mark(
                             c"hl_group item".as_ptr().cast(),
                             err,
                         );
-                        if (*err).kind != -1 {
+                        if err.kind != -1 {
                             return Err(());
                         }
                         if id != 0 {
@@ -1152,7 +1142,7 @@ unsafe fn set_mark(
                         c"hl_group".as_ptr().cast(),
                         err,
                     );
-                    if (*err).kind != -1 {
+                    if err.kind != -1 {
                         return Err(());
                     }
                 }
@@ -1199,8 +1189,8 @@ unsafe fn set_mark(
                 }
             }
             if has(SET_VIRT_TEXT) {
-                vt.data.text = parse_text(o.virt_text, err, &mut vt.width);
-                if (*err).kind != -1 {
+                vt.data.text = parse_text(o.virt_text, err, Some(&mut vt.width));
+                if err.kind != -1 {
                     return Err(());
                 }
             }
@@ -1292,9 +1282,9 @@ unsafe fn set_mark(
                         return Err(());
                     }
                     let mut width = 0;
-                    let text = parse_text(obj.data.array, err, &mut width);
+                    let text = parse_text(obj.data.array, err, Some(&mut width));
                     virt_lines.push(decoration::VirtLine { line: text, flags });
-                    if (*err).kind != -1 {
+                    if err.kind != -1 {
                         for line in &mut virt_lines {
                             decoration::reovim_clear_virttext(&mut line.line);
                         }
@@ -1549,9 +1539,9 @@ unsafe fn set_mark(
                     o.end_right_gravity,
                     !(!has(SET_UNDO_RESTORE) || o.undo_restore),
                     o.invalidate,
-                    err.cast(),
+                    ptr::from_mut(err).cast(),
                 );
-                if (*err).kind != -1 {
+                if err.kind != -1 {
                     decoration::reovim_decor_free(decor);
                     return Ok(0);
                 }
@@ -1575,7 +1565,8 @@ unsafe fn set_mark(
     }
 }
 
-unsafe fn text_width(p: *const u8) -> usize {
+fn text_width(p: *const u8) -> usize {
+    // SAFETY: `p` is a NUL-terminated translated string and width query runs on the main thread.
     unsafe {
         // Empty translated text has no cell or option-dependent width.
         if *p == 0 {
@@ -1594,45 +1585,41 @@ unsafe fn text_width(p: *const u8) -> usize {
         )
     }
 }
-/// # Safety
-/// Name is borrowed and namespaces are exclusively owned by the editor.
-pub use create_namespace as reovim_api_create_namespace_native;
-/// # Safety
-/// Called within the editor's namespace lifecycle.
-pub unsafe extern "C" fn reovim_api_create_anonymous_namespace_native() -> i32 {
-    let (id, next_id) = NAMESPACES.with(|table| {
-        let mut table = table.borrow_mut();
-        (table.create(&[]) as i32, table.next_id)
-    });
-    sync_next_namespace_id(next_id);
-    id
-}
-/// # Safety
-/// Namespace metadata and fallback string are borrowed.
-pub unsafe extern "C" fn reovim_api_describe_ns_native(ns: i32, unknown: *const u8) -> *const u8 {
-    describe(ns, unknown)
-}
-/// # Safety
-/// Virtual text and arena obey Native decoration ownership.
-pub use virtual_to_array as reovim_api_virt_text_to_array_native;
 
 // Retired `api/extmark.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// `reovim_api_extmark_host` from the retired `api/extmark.c`; every scalar is the
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
-macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Retains the C entry point of the retired `api/extmark.c`.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$kernel($($arg),*)}}
-}}
-macro_rules! entry_export {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Retains the C entry point of the retired `api/extmark.c`.
-#[unsafe(export_name = $c)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$kernel($($arg),*)}}
-}}
-entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,free_all,()->());
-entry_export!("nvim_create_namespace",entry_nvim_create_namespace,create_namespace,(name:String)->i64);
-entry!("nvim_get_namespaces",entry_nvim_get_namespaces,namespaces,(arena:*mut Arena)->Dict);
+macro_rules! entry {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `api/extmark.c`.
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `api/extmark.c`.
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: C API caller satisfies Neovim's `api/extmark.c` entry-point contract.
+            unsafe { $body }
+        }
+    };
+}
+macro_rules! entry_export {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `api/extmark.c`.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+}
+entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,safe,()->(),free_all());
+entry_export!("nvim_create_namespace",entry_nvim_create_namespace,safe,(name:String)->i64,create_namespace(name));
+entry!("nvim_get_namespaces",entry_nvim_get_namespaces,safe,(arena:*mut Arena)->Dict,namespaces(arena));
 /// # Safety
 /// Retains the C entry point of the retired `api/extmark.c`.
 pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *const u8 {
@@ -1643,17 +1630,17 @@ pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *cons
 pub unsafe extern "C" fn entry_ns_initialized(ns: u32) -> bool {
     valid(ns)
 }
-entry!("virt_text_to_array",entry_virt_text_to_array,virtual_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array);
-entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,get_one,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array);
-entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,get_many,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array);
-entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,set_mark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64);
-entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,del,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool);
-entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,clear,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->());
-entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,provider,(ns:i64,opts:*mut ProviderOptions,err:*mut Error)->());
-entry!("parse_virt_text",entry_parse_virt_text,parse_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>);
-entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,debug,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String);
-entry!("nvim__ns_set",entry_nvim_ns_set,ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->());
-entry!("nvim__ns_get",entry_nvim_ns_get,ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions);
+entry!("virt_text_to_array",entry_virt_text_to_array,safe,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array,virtual_to_array(vt,hl_name,arena));
+entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array,get_one(buf,ns,id,&*opts,arena,&mut *err));
+entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array,get_many(buf,ns,start,end,&*opts,arena,&mut *err));
+entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64,set_mark(buf,ns,line,col,&mut *opts,&mut *err));
+entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool,del(buf,ns,id,&mut *err));
+entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->(),clear(buf,ns,start,end,&mut *err));
+entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,(ns:i64,opts:*mut ProviderOptions,err:*mut Error)->(),provider(ns,&mut *opts,&mut *err));
+entry!("parse_virt_text",entry_parse_virt_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>,parse_text(chunks,&mut *err,width.as_mut()));
+entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String,debug(buf,keys,dot,&mut *err));
+entry!("nvim__ns_set",entry_nvim_ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->(),ns_set(ns,&*opts,&mut *err));
+entry!("nvim__ns_get",entry_nvim_ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions,ns_get(ns,arena,&mut *err));
 
 const SET_BITS: [u64; 35] = [
     super::keydict_masks::set_extmark::BIT_ID,
@@ -2049,7 +2036,7 @@ pub fn resolve_lsp_ranges(
     }
 }
 
-unsafe fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
+fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
     // SAFETY: Caller passes a live main-thread Error and valid UTF-8 highlight group name.
     unsafe {
         let obj = Object {
@@ -2450,13 +2437,11 @@ pub struct DiagSignSpec {
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        resolve_hl_group_name(name, &mut err)
-    }
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    resolve_hl_group_name(name, &mut err)
 }
 
 /// Clear extmarks in namespace `ns` for inclusive 0-based line range `[start_row, end_row]`

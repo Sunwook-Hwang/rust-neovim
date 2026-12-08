@@ -36,7 +36,7 @@ callback!(reovim_api_direct_api_metadata,()->Object,{helpers::reovim_api_api_met
 callback!(reovim_api_direct_copy_array,(value:Array,arena:*mut Arena)->Array,{helpers::reovim_api_copy_array_native(value,arena)});
 callback!(reovim_api_direct_arena_array,(arena:*mut Arena,size:usize)->Array,{helpers::reovim_api_arena_array(arena,size)});
 callback!(reovim_api_direct_arena_dict,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
-callback!(reovim_api_direct_ns_initialized,(ns:u32)->bool,{extmark::reovim_api_ns_initialized(ns)});
+callback!(reovim_api_direct_ns_initialized,safe,(ns:u32)->bool,{extmark::valid(ns)});
 callback!(reovim_api_direct_dict_check_writable,(dict:*mut VimDict,key:String,delete:bool,error:*mut Error)->*mut DictItem,{helpers::reovim_api_dict_check_writable(dict,key,delete,error)});
 callback!(reovim_api_direct_api_set_sctx,(id:u64)->ScriptContext,{helpers::reovim_api_api_set_sctx(id)});
 callback!(reovim_api_direct_remote_ui_flush_pending_data,(remote:*mut ui::RemoteUi)->(),{ui::pending(&mut *remote)});
@@ -68,7 +68,7 @@ callback!(reovim_api_indirect_reovim_mapping_dict_to_value,(dict:Dict,result:*mu
 callback!(reovim_api_indirect_reovim_option_arena_dict,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_dictionary,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_string,(arena:*mut Arena,text:String)->String,{helpers::reovim_api_arena_string(arena,text)});
-callback!(reovim_api_indirect_reovim_ui_namespace_name,(ns:u32)->*const u8,{extmark::reovim_api_describe_ns_native(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});
+callback!(reovim_api_indirect_reovim_ui_namespace_name,safe,(ns:u32)->*const u8,{extmark::describe(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});
 
 fn format_bounded_c_prefix(prefix: &[u8], text: &[u8]) -> Vec<u8> {
     let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
@@ -143,7 +143,7 @@ let mut error=Error{kind:-1,message:core::ptr::null_mut()};let _=vim::reovim_api
 callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*const u8,value:i64,error:*mut Error)->(),{let key=String{data:name.cast_mut(),size:core::ffi::CStr::from_ptr(name.cast()).to_bytes().len()};let object=Object{kind:2,data:ApiData{integer:value}};let _=helpers::reovim_api_dict_set_var(dict,key,object,false,false,core::ptr::null_mut(),error);});
 callback!(reovim_api_indirect_reovim_xdiff_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_xdiff_hunk_error,(error:*mut Error,text:*const u8)->(),{let msg=format_bounded_c_prefix(b"on_hunk: ",helpers::bytes(text));helpers::set_error(error,0,&msg)});
-callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,()->(),{extmark::reovim_api_extmark_free_all()});
+callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,safe,()->(),{extmark::free_all()});
 callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,safe,()->(),{ui::free_all()});
 
 callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut Error)->(),{ui::connect(id,address,&mut *error)});
