@@ -288,16 +288,16 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
             .get()
             .cast_const()
             .cast::<*mut u8>();
-        let mut directory_buf = vec![0u8; string_len(p_dir) + 1];
-        let directory = directory_buf.as_mut_ptr();
-        let mut parts = p_dir;
+        let dir_bytes = core::ffi::CStr::from_ptr(p_dir.cast()).to_bytes();
+        let mut directory_buf = vec![0u8; dir_bytes.len() + 1];
+        let mut rest = dir_bytes;
         let mut total = 0;
-        while *parts != 0 {
-            let length = native::copy_option_part(
-                &mut parts,
-                core::slice::from_raw_parts_mut(directory, 31000),
-                c",",
-            );
+        while !rest.is_empty() {
+            let (length, mut consumed) =
+                reovim_base::text::copy_option_part_bytes(rest, b",", &mut directory_buf);
+            consumed += reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
+            rest = &rest[consumed..];
+            let directory = directory_buf.as_mut_ptr();
             let mut names = [ptr::null_mut::<u8>(); 6];
             let local = *directory == b'.' && *directory.add(1) == 0;
             let count = if name.is_null() {
@@ -346,7 +346,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
             {
                 found = 0;
             }
-            if *parts == 0 && total + found == 0 && !filename.is_null() {
+            if rest.is_empty() && total + found == 0 && !filename.is_null() {
                 let swap = native::modname(name, c".swp".as_ptr().cast(), true);
                 if !swap.is_null() {
                     if crate::filesystem::reovim_os_path_exists(swap) {
@@ -386,7 +386,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     *output = allocation::reovim_xstrdup(
                         *files.add((ordinal - 1 + found - total) as usize),
                     );
-                    parts = c"".as_ptr().cast_mut().cast();
+                    rest = &[];
                 }
             } else if listing {
                 native::recovery_directory(CStr::from_ptr(directory.cast()), filename.is_null());

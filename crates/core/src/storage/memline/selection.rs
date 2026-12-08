@@ -49,9 +49,12 @@ pub fn select_swap(
     let buffer_name = buf_mut.read(buf::FNAME);
     // SAFETY: `buf_mut` is a live `buf_T`, `*parts` is a valid `'directory'` option cursor.
     unsafe {
-        let directory_len = string_len(*parts) + 1;
-        let mut directory_buf = vec![0u8; directory_len];
-        native::copy_option_part(parts, &mut directory_buf, c",");
+        let parts_bytes = core::ffi::CStr::from_ptr((*parts).cast()).to_bytes();
+        let mut directory_buf = vec![0u8; parts_bytes.len() + 1];
+        let (_len, mut consumed) =
+            reovim_base::text::copy_option_part_bytes(parts_bytes, b",", &mut directory_buf);
+        consumed += reovim_base::text::skip_to_option_part_offset(&parts_bytes[consumed..]);
+        *parts = (*parts).add(consumed);
         let directory = directory_buf.as_mut_ptr();
         let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
         loop {

@@ -130,23 +130,8 @@ pub(crate) use crate::fileio::retired::{
     c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
 };
 use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
-use crate::runtime_rs::uv::error::UvError;
-pub(super) fn copy_option_part(
-    option: &mut *mut u8,
-    buf: &mut [u8],
-    seps: &core::ffi::CStr,
-) -> usize {
-    // SAFETY: `*option` is a valid option cursor, `buf` is writable for `buf.len()` bytes, `seps` is NUL-terminated.
-    unsafe {
-        crate::options::copy_option_part(
-            option,
-            buf.as_mut_ptr(),
-            buf.len(),
-            seps.as_ptr().cast_mut().cast(),
-        )
-    }
-}
 use crate::paths::after_pathsep;
+use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::startup::main_retired::getout;
 use crate::storage::buffer_retired::{buf_spname, setfname};
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
@@ -325,19 +310,19 @@ pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
     })
 }
 pub(super) fn storage_error(error: StorageError<'_>) {
-    // SAFETY: Runs on the editor main thread; `LiveBuffer` guarantees a live `buf_T` for `UnableToOpen`.
-    unsafe {
-        if let Some((is_iemsg, is_emsg, text)) = error.static_message() {
-            if is_iemsg {
-                iemsg(text.as_ptr().cast());
-            } else if is_emsg {
-                emsg(text.as_ptr().cast());
-            } else {
-                msg(text.as_ptr().cast(), 0);
-            }
-            return;
+    if let Some((is_iemsg, is_emsg, text)) = error.static_message() {
+        if is_iemsg {
+            message::iemsg_cstr(text);
+        } else if is_emsg {
+            message::emsg_cstr(text);
+        } else {
+            message::msg_cstr(text, 0);
         }
-        if let StorageError::UnableToOpen(buf_ref) = error {
+        return;
+    }
+    if let StorageError::UnableToOpen(buf_ref) = error {
+        // SAFETY: Runs on the editor main thread; `LiveBuffer` guarantees a live `buf_T`.
+        unsafe {
             let special = buf_spname(buf_ref.as_ptr());
             let name = if special.is_null() {
                 buf_ref.read(buf::FNAME).cast_const()
@@ -394,12 +379,9 @@ pub(super) fn swap_event(name: Option<&core::ffi::CStr>) {
     }
 }
 pub(super) fn recovery_start() {
-    // SAFETY: Runs on the editor main thread with initialized message state.
-    unsafe {
-        msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        msg(c"Swap files found:".as_ptr().cast(), 0);
-        msg_putchar(i32::from(b'\n'));
-    }
+    message::msg_ext_set_kind_cstr(c"list_cmd");
+    message::msg_cstr(c"Swap files found:", 0);
+    message::msg_puts_hl_bytes(b"\n", 0, false);
 }
 pub(super) fn recovery_directory(name: &core::ffi::CStr, unnamed: bool) {
     // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.

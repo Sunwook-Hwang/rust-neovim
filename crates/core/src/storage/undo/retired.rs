@@ -17,16 +17,6 @@ use core::{
 use crate::ffi::libc_ext::getuid;
 pub(super) use crate::ffi::libc_ext::strftime;
 pub(super) use crate::fileio::retired::c_read_eintr as read_eintr;
-use crate::runtime_rs::uv::error::UvError;
-pub unsafe fn copy_option_part(
-    option: *mut *mut u8,
-    buf: *mut u8,
-    len: usize,
-    sep: *const u8,
-) -> usize {
-    // SAFETY: Caller passes valid option cursor, writable output buffer, and NUL-terminated separator string.
-    unsafe { crate::options::copy_option_part(option, buf, len, sep.cast_mut()) }
-}
 use crate::message::{
     reovim_give_warning as give_warning, reovim_internal_error as internal_error,
     reovim_verb_msg as verb_msg,
@@ -36,6 +26,7 @@ pub use crate::message::{
     reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
     reovim_msg_start as msg_start,
 };
+use crate::runtime_rs::uv::error::UvError;
 
 use crate::allocation::xfree;
 use crate::filesystem::attributes::{
