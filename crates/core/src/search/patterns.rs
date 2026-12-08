@@ -780,6 +780,25 @@ fn find_char_in_line(line: &[u8], query: CharSearchQuery<'_>) -> Option<i32> {
     }
     Some(col)
 }
+/// Pure Safe Rust line matcher for `search_for_exact_line`: returns the column after leading
+/// ASCII blanks along with whether the line matches `pat` (full-line or prefix).
+fn match_exact_line_bytes(
+    line_bytes: &[u8],
+    pat: &[u8],
+    ignorecase: bool,
+    adding_not_sol: bool,
+    prefix_len: usize,
+) -> (i32, bool) {
+    let col = skip_ascii_blanks(line_bytes, 0);
+    let rest = &line_bytes[col..];
+    let matched = if adding_not_sol {
+        compare(ignorecase, rest, pat) == 0
+    } else {
+        !rest.is_empty() && compare_prefix(ignorecase, rest, pat, prefix_len) == 0
+    };
+    (col as i32, matched)
+}
+
 unsafe fn search_for_exact_line(
     buf: *mut c_void,
     pos: *mut crate::value::mbyte::Position,
@@ -788,11 +807,13 @@ unsafe fn search_for_exact_line(
 ) -> i32 {
     // SAFETY: Caller passes valid `buf`, `pos`, and NUL-terminated `pat` on the main thread.
     unsafe {
-        let pat_cstr = core::ffi::CStr::from_ptr(pat.cast());
+        let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buf) else {
+            return 0;
+        };
+        let pat_bytes = core::ffi::CStr::from_ptr(pat.cast()).to_bytes();
         let mut start = 0;
         let len = crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
-        let line_count = reovim_base::typed_refs::LiveBuffer::from_raw(buf)
-            .map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES));
+        let line_count = live_buf.read(reovim_base::typed_refs::buf::LINES);
         if line_count == 0 {
             return 0;
         }
@@ -821,32 +842,25 @@ unsafe fn search_for_exact_line(
             if start == 0 {
                 start = (*pos).line;
             }
-            let line = crate::storage::memline::native::ml_get_buf(buf, (*pos).line);
-            let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-            let col = skip_ascii_blanks(line_bytes, 0);
-            (*pos).col = col as i32;
-            if crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
-                && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
-            {
-                if compare(
-                    retired::is_ignorecase(),
-                    &line_bytes[col..],
-                    pat_cstr.to_bytes(),
-                ) == 0
-                {
-                    return 1;
-                }
-            } else if !line_bytes[col..].is_empty() {
-                debug_assert!(len >= 0);
-                if compare_prefix(
-                    retired::is_ignorecase(),
-                    &line_bytes[col..],
-                    pat_cstr.to_bytes(),
-                    len as usize,
-                ) == 0
-                {
-                    return 1;
-                }
+            let adding_not_sol = crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
+                && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol();
+            debug_assert!(adding_not_sol || len >= 0);
+            let (col, matched) = crate::storage::memline::native::with_buf_line(
+                live_buf,
+                (*pos).line,
+                |line_bytes| {
+                    match_exact_line_bytes(
+                        line_bytes,
+                        pat_bytes,
+                        retired::is_ignorecase(),
+                        adding_not_sol,
+                        len.max(0) as usize,
+                    )
+                },
+            );
+            (*pos).col = col;
+            if matched {
+                return 1;
             }
         }
         0
@@ -3749,20 +3763,25 @@ fn start_select() {
 #[inline]
 fn show_count(s: &core::ffi::CStr) {
     reovim_base::editor_globals::set_msg_ext_overwrite(true);
+    crate::message::msg_ext_set_kind_cstr(c"search_count");
     // SAFETY: `s` is a valid NUL-terminated count string on the main thread.
     unsafe {
-        crate::message::reovim_msg_ext_set_kind(c"search_count".as_ptr().cast());
         crate::message::reovim_give_warning(s.as_ptr().cast_mut().cast(), false, false);
     }
 }
+fn format_invalid_arg_error(arg: &[u8]) -> Vec<u8> {
+    let prefix = b"E475: Invalid argument: ";
+    let mut msg = Vec::with_capacity(prefix.len() + arg.len() + 1);
+    msg.extend_from_slice(prefix);
+    msg.extend_from_slice(arg);
+    msg.push(0);
+    msg
+}
 #[inline]
 fn invalid_count_pos(arg: &core::ffi::CStr) {
-    // SAFETY: `arg` is a valid NUL-terminated argument string on the main thread.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_string_error)(
-            c"E475: Invalid argument: %s".as_ptr().cast(),
-            arg.as_ptr().cast(),
-        )
+    let msg = format_invalid_arg_error(arg.to_bytes());
+    if let Ok(cstr) = core::ffi::CStr::from_bytes_with_nul(&msg) {
+        crate::message::emsg_cstr(cstr);
     }
 }
 #[inline]
@@ -4537,6 +4556,26 @@ mod tests {
                 }
             ),
             Some(8)
+        );
+    }
+
+    #[test]
+    fn match_exact_line_and_invalid_arg_error_are_pure_safe_rust() {
+        assert_eq!(
+            match_exact_line_bytes(b"  hello world", b"hello", false, false, 5),
+            (2, true)
+        );
+        assert_eq!(
+            match_exact_line_bytes(b"\tHELLO", b"hello", true, true, 0),
+            (1, true)
+        );
+        assert_eq!(
+            match_exact_line_bytes(b"   ", b"", false, false, 0),
+            (3, false)
+        );
+        assert_eq!(
+            format_invalid_arg_error(b"badpos"),
+            b"E475: Invalid argument: badpos\0"
         );
     }
 }
