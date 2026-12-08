@@ -9,7 +9,7 @@
     dead_code
 )]
 
-use super::{EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, reovim_ui_log};
+use super::{EXT_COUNT, MAX_UI_COUNT, RemoteUi, reovim_ui_log};
 pub use super::{
     reovim_do_autocmd_uienter_all as do_autocmd_uienter_all, reovim_ui_active as ui_active,
     reovim_ui_add_cb as ui_add_cb, reovim_ui_busy_start as ui_busy_start,
@@ -23,7 +23,6 @@ pub use super::{
 };
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
-use crate::maps::{Map, MapHash, Set};
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
 
@@ -44,10 +43,6 @@ const LOGLVL_ERR: i32 = 4;
 /// the kernel directly instead of through an `extern` declaration of the exported symbol.
 pub(super) use crate::autocmd::retired::do_autocmd_uienter;
 use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
-use crate::foundations::map_retired::u32_key::v_ptr::{
-    map_del as map_del_uint32_t_ptr_t, map_put_ref as map_put_ref_uint32_t_ptr_t,
-    map_ref as map_ref_uint32_t_ptr_t,
-};
 use crate::startup::globals_retired::resize_events;
 
 // `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
@@ -76,40 +71,8 @@ pub(super) static uis: SyncCell<[*mut RemoteUi; MAX_UI_COUNT]> =
     SyncCell::new([ptr::null_mut(); MAX_UI_COUNT]);
 pub(super) static ui_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
 pub(super) static ui_count: SyncCell<usize> = SyncCell::new(0);
-pub(crate) static ui_event_cbs: SyncCell<Map> = SyncCell::new(Map {
-    set: Set {
-        hash: MapHash {
-            buckets: 0,
-            size: 0,
-            occupied: 0,
-            upper: 0,
-            keys: 0,
-            capacity: 0,
-            hash: ptr::null_mut(),
-        },
-        keys: ptr::null_mut(),
-    },
-    values: ptr::null_mut(),
-});
-/// Internalized UI capabilities (`bool ui_cb_ext[kUIExtCount]`, non-static in C).
-pub(crate) static ui_cb_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
 
 // Static C callbacks of retired `ui.c`.
-pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
-    unsafe {
-        let slot = map_ref_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut());
-        if slot.is_null() {
-            ptr::null_mut()
-        } else {
-            (*slot).cast()
-        }
-    }
-}
-pub(super) unsafe fn reovim_ui_callback_delete(ns: u32) {
-    unsafe {
-        map_del_uint32_t_ptr_t(ui_event_cbs.get(), ns, ptr::null_mut());
-    }
-}
 pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
     unsafe { ui_call_grid_cursor_goto(grid as i64, row as i64, column as i64) }
 }

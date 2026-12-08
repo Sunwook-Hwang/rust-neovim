@@ -224,13 +224,153 @@ impl UiRuntimeState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UiEventCallbackEntry {
+    namespace: u32,
+    reference: i32,
+    extensions: [bool; EXT_COUNT],
+    errors: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RemoveCallbackOutcome {
+    NotFound,
+    Kept,
+    Removed {
+        reference: i32,
+        excessive_errors: bool,
+    },
+}
+
+/// Safe Rust dense registry for UI event callbacks (`ui_event_cbs`) and their aggregated
+/// capability flags (`ui_cb_ext`), replacing the raw C `Map` + `xcalloc`/`xfree` storage.
+struct UiEventCallbackRegistry {
+    entries: Vec<UiEventCallbackEntry>,
+    cb_ext: [bool; EXT_COUNT],
+}
+
+impl UiEventCallbackRegistry {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            cb_ext: [false; EXT_COUNT],
+        }
+    }
+
+    fn recompute_ext(&mut self) {
+        self.cb_ext = [false; EXT_COUNT];
+        for ext in 0..GLOBAL_COUNT {
+            if self.entries.iter().any(|entry| entry.extensions[ext]) {
+                self.cb_ext[ext] = true;
+            }
+        }
+    }
+
+    /// Inserts or replaces a callback for `namespace`, returning the replaced Lua reference
+    /// (if any) so the caller can release it outside the borrow.
+    fn add(
+        &mut self,
+        namespace: u32,
+        reference: i32,
+        ext_flags: [bool; GLOBAL_COUNT],
+    ) -> Option<i32> {
+        let mut extensions = [false; EXT_COUNT];
+        extensions[..GLOBAL_COUNT].copy_from_slice(&ext_flags);
+        if extensions[4] {
+            extensions[0] = true;
+        }
+        let entry = UiEventCallbackEntry {
+            namespace,
+            reference,
+            extensions,
+            errors: 0,
+        };
+        let replaced =
+            if let Some(slot) = self.entries.iter_mut().find(|e| e.namespace == namespace) {
+                let old_ref = slot.reference;
+                *slot = entry;
+                Some(old_ref)
+            } else {
+                self.entries.push(entry);
+                None
+            };
+        self.recompute_ext();
+        replaced
+    }
+
+    /// Removes `namespace` (or increments its error count when `check_error` is true,
+    /// removing once `errors > 3`). Uses `swap_remove` to match C dense-map deletion.
+    fn remove(&mut self, namespace: u32, check_error: bool) -> RemoveCallbackOutcome {
+        let Some(pos) = self.entries.iter().position(|e| e.namespace == namespace) else {
+            return RemoveCallbackOutcome::NotFound;
+        };
+        if check_error {
+            let errors = self.entries[pos].errors.wrapping_add(1);
+            self.entries[pos].errors = errors;
+            if errors <= 3 {
+                return RemoveCallbackOutcome::Kept;
+            }
+        }
+        let removed = self.entries.swap_remove(pos);
+        self.recompute_ext();
+        RemoveCallbackOutcome::Removed {
+            reference: removed.reference,
+            excessive_errors: check_error,
+        }
+    }
+
+    fn get_at(&self, index: usize) -> Option<(u32, i32)> {
+        self.entries.get(index).map(|e| (e.namespace, e.reference))
+    }
+
+    fn drain_refs(&mut self) -> Vec<i32> {
+        let refs = self.entries.drain(..).map(|e| e.reference).collect();
+        self.cb_ext = [false; EXT_COUNT];
+        refs
+    }
+
+    fn cb_ext(&self, index: usize) -> bool {
+        self.cb_ext.get(index).copied().unwrap_or(false)
+    }
+}
+
+/// Pure Safe Rust classifier for whether a UI event can use the fast Lua dispatch path.
+fn is_fast_ui_event(name: &[u8], first_arg_kind: Option<&[u8]>) -> bool {
+    if name != b"msg_show" {
+        return false;
+    }
+    let category = first_arg_kind.unwrap_or(&[]);
+    ![
+        b"empty".as_slice(),
+        b"echo",
+        b"echomsg",
+        b"echoerr",
+        b"list_cmd",
+        b"lua_error",
+        b"lua_print",
+        b"progress",
+        b"shell_cmd",
+        b"shell_err",
+        b"shell_out",
+        b"shell_ret",
+    ]
+    .contains(&category)
+}
+
 std::thread_local! {
     static UI_STATE: RefCell<UiRuntimeState> = const { RefCell::new(UiRuntimeState::new()) };
+    static UI_EVENT_CBS: RefCell<UiEventCallbackRegistry> =
+        const { RefCell::new(UiEventCallbackRegistry::new()) };
 }
 
 #[inline]
 fn with_ui_state<R>(f: impl FnOnce(&mut UiRuntimeState) -> R) -> R {
     UI_STATE.with(|state| f(&mut state.borrow_mut()))
+}
+
+#[inline]
+fn with_ui_event_cbs<R>(f: impl FnOnce(&mut UiEventCallbackRegistry) -> R) -> R {
+    UI_EVENT_CBS.with(|reg| f(&mut reg.borrow_mut()))
 }
 
 /// Pure Safe Rust mouse option matcher for `'mouse'`.
@@ -434,13 +574,9 @@ pub unsafe fn refresh() {
         let (width, height, extensions) = negotiate_ui_dimensions_and_ext(&client_refs);
         with_ui_state(UiRuntimeState::reset_cursor_for_refresh);
         let had_messages = *ui_hf::extensions().add(4);
+        let cb_ext = with_ui_event_cbs(|reg| reg.cb_ext);
         for (i, requested) in extensions.iter().enumerate() {
-            *ui_hf::extensions().add(i) = *requested
-                | *crate::ui::retired::ui_cb_ext
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                    .add(i);
+            *ui_hf::extensions().add(i) = *requested | cb_ext[i];
             if i < GLOBAL_COUNT {
                 retired::ui_call_option_set(
                     string(
@@ -784,122 +920,66 @@ unsafe fn invoke_event(
         )
     }
 }
-pub unsafe fn update_callback_extensions() {
-    unsafe {
-        // Match the native dense-map iteration; callbacks can replace its storage.
-        let extensions = crate::ui::retired::ui_cb_ext
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            .cast_mut();
-        extensions.write_bytes(0, EXT_COUNT);
-        for ext in 0..GLOBAL_COUNT {
-            let mut i = 0;
-            while i < (*crate::ui::retired::ui_event_cbs.get()).set.hash.keys as usize {
-                let callback = *(*((&raw mut (*crate::ui::retired::ui_event_cbs.get()).values)
-                    .cast::<*mut *mut EventCallback>()))
-                .add(i);
-                if (*callback).extensions[ext] {
-                    *extensions.add(ext) = true;
-                    break;
-                }
-                i += 1;
-            }
-        }
-    }
-}
-unsafe fn free_callback(callback: *mut EventCallback) {
-    unsafe {
-        crate::upcalls::reovim_lua_free_ref((*callback).reference);
-        crate::allocation::reovim_xfree(callback.cast());
-    }
+pub fn update_callback_extensions() {
+    with_ui_event_cbs(UiEventCallbackRegistry::recompute_ext);
 }
 pub unsafe fn remove_callback(namespace: u32, check_error: bool) {
-    unsafe {
-        let callback = retired::reovim_ui_callback_get(namespace);
-        if callback.is_null() {
-            return;
-        }
-        if check_error {
-            (*callback).errors = (*callback).errors.wrapping_add(1);
-            if (*callback).errors <= 3 {
-                return;
+    match with_ui_event_cbs(|reg| reg.remove(namespace, check_error)) {
+        RemoveCallbackOutcome::NotFound | RemoveCallbackOutcome::Kept => {}
+        RemoveCallbackOutcome::Removed {
+            reference,
+            excessive_errors: too_many,
+        } => {
+            // SAFETY: Caller guarantees Lua runtime and UI state are live on the main thread.
+            unsafe {
+                crate::upcalls::reovim_lua_free_ref(reference);
+                refresh();
+                if too_many {
+                    excessive_errors(namespace);
+                }
             }
         }
-        retired::reovim_ui_callback_delete(namespace);
-        free_callback(callback);
-        update_callback_extensions();
-        refresh();
-        if check_error {
-            excessive_errors(namespace);
-        }
     }
 }
-/// # Safety
-/// Host references the native callback map and capability storage.
+/// Recomputes aggregated UI callback extension flags.
 pub use update_callback_extensions as reovim_ui_cb_update_ext;
 /// # Safety
-/// Extensions references five booleans; reference ownership transfers to the native map.
+/// Extensions references five booleans; reference ownership transfers to the callback registry.
 pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extensions: *const bool) {
+    // SAFETY: Caller guarantees `extensions` points to `GLOBAL_COUNT` readable booleans.
+    let ext_flags: [bool; GLOBAL_COUNT] = unsafe {
+        let slice = core::slice::from_raw_parts(extensions, GLOBAL_COUNT);
+        [slice[0], slice[1], slice[2], slice[3], slice[4]]
+    };
+    let old_ref = with_ui_event_cbs(|reg| reg.add(namespace, reference, ext_flags));
+    // SAFETY: Caller guarantees Lua runtime and UI state are live on the main thread.
     unsafe {
-        let callback = crate::allocation::reovim_xcalloc(1, core::mem::size_of::<EventCallback>())
-            .cast::<EventCallback>();
-        (*callback).reference = reference;
-        core::ptr::copy_nonoverlapping(
-            extensions,
-            (*callback).extensions.as_mut_ptr(),
-            GLOBAL_COUNT,
-        );
-        if (*callback).extensions[4] {
-            (*callback).extensions[0] = true;
+        if let Some(old_ref) = old_ref {
+            crate::upcalls::reovim_lua_free_ref(old_ref);
         }
-        let slot = reovim_state::foundations::map_retired::u32_key::v_ptr::map_put_ref(
-            retired::ui_event_cbs.get(),
-            namespace,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-        )
-        .cast::<*mut EventCallback>();
-        if !(*slot).is_null() {
-            free_callback(*slot);
-        }
-        *slot = callback;
-        update_callback_extensions();
         refresh();
     }
 }
 /// # Safety
-/// Host references the live native callback map and UI state.
+/// Host references the live callback registry and UI state.
 pub use remove_callback as reovim_ui_remove_cb;
 /// # Safety
 /// Event and arguments follow the native event schema and remain live during dispatch.
 pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
     unsafe {
-        let mut fast = core::ffi::CStr::from_ptr(name.cast()).to_bytes() == b"msg_show";
-        if fast {
+        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        let first_arg_kind = if name_bytes == b"msg_show" {
             // A message without a kind has a NULL string; strequal() matches no kind then.
             let data = (*args.items).data.string.data;
-            let category: &[u8] = if data.is_null() {
-                &[]
+            if data.is_null() {
+                None
             } else {
-                core::ffi::CStr::from_ptr(data.cast()).to_bytes()
-            };
-            fast = ![
-                b"empty".as_slice(),
-                b"echo",
-                b"echomsg",
-                b"echoerr",
-                b"list_cmd",
-                b"lua_error",
-                b"lua_print",
-                b"progress",
-                b"shell_cmd",
-                b"shell_err",
-                b"shell_out",
-                b"shell_ret",
-            ]
-            .contains(&category);
-        }
+                Some(core::ffi::CStr::from_ptr(data.cast()).to_bytes())
+            }
+        } else {
+            None
+        };
+        let fast = is_fast_ui_event(name_bytes, first_arg_kind);
         let expression_lock = reovim_base::editor_globals::expr_map_lock();
         let text_lock = *crate::startup::globals_retired::textlock
             .get()
@@ -910,18 +990,11 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             .cast::<i32>() = 0;
         let mut handled = false;
         let mut i = 0;
-        while i < (*crate::ui::retired::ui_event_cbs.get()).set.hash.keys as usize {
-            // Reload dense-map keys and values after each potentially reentrant Lua call.
-            let namespace = *(*((&raw mut (*crate::ui::retired::ui_event_cbs.get()).set.keys)
-                .cast::<*mut u32>()))
-            .add(i);
+        while let Some((namespace, reference)) = with_ui_event_cbs(|reg| reg.get_at(i)) {
+            // Reload dense-registry entries after each potentially reentrant Lua call.
             *crate::startup::globals_retired::ui_event_ns_id
                 .get()
                 .cast::<u32>() = namespace;
-            let reference = (**(*((&raw mut (*crate::ui::retired::ui_event_cbs.get()).values)
-                .cast::<*mut *mut EventCallback>()))
-            .add(i))
-            .reference;
             let mut error = ApiError {
                 kind: -1,
                 message: core::ptr::null_mut(),
@@ -1384,14 +1457,11 @@ pub unsafe extern "C" fn reovim_ui_log(name: *const u8) {
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
 pub unsafe extern "C" fn reovim_ui_free_all_mem() {
+    let refs = with_ui_event_cbs(UiEventCallbackRegistry::drain_refs);
+    // SAFETY: Caller invokes during shutdown while Lua runtime is still valid for ref cleanup.
     unsafe {
-        let mut index = 0;
-        while index < (*crate::ui::retired::ui_event_cbs.get()).set.hash.keys as usize {
-            let callback = *(*((&raw mut (*crate::ui::retired::ui_event_cbs.get()).values)
-                .cast::<*mut *mut EventCallback>()))
-            .add(index);
-            free_callback(callback);
-            index += 1;
+        for reference in refs {
+            crate::upcalls::reovim_lua_free_ref(reference);
         }
     }
 }
@@ -1695,5 +1765,59 @@ mod tests {
         assert_eq!(pum_first_pos(&[&u1, &u2]), Some((20.0, 8.0, 3.0, 4.0)));
         assert_eq!(pum_min_height(&[]), 0);
         assert_eq!(pum_first_pos(&[&u1]), None);
+    }
+
+    #[test]
+    fn ui_event_callback_registry_lifecycle_ext_aggregation_and_error_threshold() {
+        let mut reg = UiEventCallbackRegistry::new();
+        assert_eq!(reg.get_at(0), None);
+        assert!(!reg.cb_ext(0));
+
+        // Adding ext[4] (ext_messages) automatically implies ext[0] (ext_cmdline).
+        assert_eq!(reg.add(10, 100, [false, false, false, false, true]), None);
+        assert!(reg.cb_ext(4));
+        assert!(reg.cb_ext(0));
+        assert_eq!(reg.get_at(0), Some((10, 100)));
+
+        // Replacing same namespace returns old Lua ref and updates capabilities.
+        assert_eq!(
+            reg.add(10, 101, [false, true, false, false, false]),
+            Some(100)
+        );
+        assert!(!reg.cb_ext(4));
+        assert!(!reg.cb_ext(0));
+        assert!(reg.cb_ext(1));
+        assert_eq!(reg.get_at(0), Some((10, 101)));
+
+        // Error threshold: first 3 errors keep callback; 4th removes with excessive_errors = true.
+        assert_eq!(reg.remove(10, true), RemoveCallbackOutcome::Kept);
+        assert_eq!(reg.remove(10, true), RemoveCallbackOutcome::Kept);
+        assert_eq!(reg.remove(10, true), RemoveCallbackOutcome::Kept);
+        assert_eq!(
+            reg.remove(10, true),
+            RemoveCallbackOutcome::Removed {
+                reference: 101,
+                excessive_errors: true
+            }
+        );
+        assert!(!reg.cb_ext(1));
+        assert_eq!(reg.remove(10, false), RemoveCallbackOutcome::NotFound);
+
+        // Drain returns all refs and clears cb_ext.
+        reg.add(20, 200, [true, false, false, false, false]);
+        reg.add(30, 300, [false, false, true, false, false]);
+        assert_eq!(reg.drain_refs(), vec![200, 300]);
+        assert!(!reg.cb_ext(0));
+        assert!(!reg.cb_ext(2));
+    }
+
+    #[test]
+    fn is_fast_ui_event_filters_msg_show_categories() {
+        assert!(!is_fast_ui_event(b"grid_line", None));
+        assert!(is_fast_ui_event(b"msg_show", None));
+        assert!(is_fast_ui_event(b"msg_show", Some(b"emsg")));
+        assert!(!is_fast_ui_event(b"msg_show", Some(b"echo")));
+        assert!(!is_fast_ui_event(b"msg_show", Some(b"lua_error")));
+        assert!(!is_fast_ui_event(b"msg_show", Some(b"shell_out")));
     }
 }
