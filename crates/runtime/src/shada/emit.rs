@@ -281,7 +281,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part:
             if !fname.is_null() {
                 let entry = mark_entry(7, name, fname, fm.mark);
                 if name.is_ascii_digit() {
-                    reovim_shada_replace_numbered_mark(w.numbered.as_mut_ptr(), digit, &entry);
+                    replace_numbered_mark(&mut w.numbered, digit, entry);
                     digit += 1;
                 } else {
                     w.globals[usize::from(name - b'A')] = entry;
@@ -349,9 +349,20 @@ unsafe fn write_records(
             return 2;
         }
         if !reovim_find_shada_parameter(i32::from(b'%')).is_null() {
-            let e = reovim_shada_get_buflist(removable);
+            let (timestamp, mut items) = reovim_shada_get_buflist(removable);
+            let e = Entry {
+                kind: 9,
+                owned: false,
+                timestamp,
+                extra: ptr::null_mut(),
+                data: Data {
+                    buffers: Buffers {
+                        count: items.len(),
+                        items: items.as_mut_ptr(),
+                    },
+                },
+            };
             let status = reovim_shada_pack_entry(out, &e, 0);
-            xfree(e.data.buffers.items.cast());
             if status == 2 {
                 return 2;
             }
@@ -360,7 +371,7 @@ unsafe fn write_records(
             return 2;
         }
         if o.files > 0 {
-            w.jumps_size = reovim_shada_init_jumps(w.jumps.as_mut_ptr(), removable);
+            w.jumps_size = reovim_shada_init_jumps(&mut w.jumps, removable);
         }
         if o.history[1] {
             let highlight = !reovim_base::editor_globals::no_hlsearch()
@@ -399,7 +410,7 @@ unsafe fn write_records(
             capture_globals(w, removable, part);
         }
         if o.reg_lines != 0 {
-            reovim_shada_initialize_registers(w.registers.as_mut_ptr(), o.reg_lines);
+            reovim_shada_initialize_registers(&mut w.registers, o.reg_lines);
         }
         if o.files > 0 {
             let mut b = *crate::startup::globals_retired::firstbuf
@@ -437,7 +448,7 @@ unsafe fn write_records(
                     },
                 },
             };
-            reovim_shada_replace_numbered_mark(w.numbered.as_mut_ptr(), 0, &e);
+            replace_numbered_mark(&mut w.numbered, 0, e);
         }
         for entries in [
             &mut w.globals[..],

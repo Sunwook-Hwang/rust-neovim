@@ -5,7 +5,6 @@ use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_setpcmark as setpcmark,
 };
 use crate::{
-    allocation::xmalloc,
     os_time::reovim_os_time as os_time,
     storage::buffer::{bt_quickfix, bt_terminal},
     upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
@@ -119,29 +118,37 @@ pub(super) unsafe fn reovim_shada_find_buffer(
         buf
     }
 }
-pub(super) extern "C" fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
+pub(super) fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col
 }
-pub(super) unsafe extern "C" fn reovim_shada_marklist_insert(
-    jumps: *mut u8,
-    stride: usize,
-    len: i32,
-    mut idx: i32,
-) -> i32 {
-    unsafe {
-        if len == 100 && idx == 0 {
-            return -1;
+
+/// Shifts `list` to open a slot for inserting a mark/jump at `idx` (within capacity `list.len()`).
+/// Returns the destination index to write into, or `None` if the entry should be dropped
+/// (`idx < 0` or the list is already at capacity and `idx == 0`).
+pub(super) fn marklist_insert_slot<T: Copy>(
+    list: &mut [T],
+    len: usize,
+    idx: isize,
+) -> Option<usize> {
+    if idx < 0 {
+        return None;
+    }
+    let cap = list.len();
+    let mut pos = idx as usize;
+    if len == cap {
+        if pos == 0 {
+            return None;
         }
-        if len == 100 && idx > 0 {
-            idx -= 1;
-            if idx > 0 {
-                ptr::copy(jumps.add(stride), jumps, stride * idx as usize);
-            }
-        } else if idx >= 0 && idx < len {
-            let slot = jumps.add(idx as usize * stride);
-            ptr::copy(slot, slot.add(stride), (len - idx) as usize * stride);
+        pos -= 1;
+        if pos > 0 {
+            list.copy_within(1..=pos, 0);
         }
-        idx
+        Some(pos)
+    } else {
+        if pos < len {
+            list.copy_within(pos..len, pos + 1);
+        }
+        Some(pos)
     }
 }
 pub(super) unsafe fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) -> bool {
@@ -156,47 +163,31 @@ pub(super) unsafe fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) 
             || set.contains(&(buf as usize))
     }
 }
-pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> Entry {
+pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
+    // SAFETY: Main-thread traversal of the global `firstbuf` linked list.
     unsafe {
         let h = retired::snapshots();
         let limit = reovim_get_shada_parameter(b'%' as i32);
         let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
-        let mut count = 0;
+        let stamp = os_time();
+        let mut items = Vec::new();
         let mut buf = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<Native>();
         while !buf.is_null() {
-            if eligible(buf) && (limit < 0 || count < limit as usize) {
-                count += 1
-            }
-            buf = read(buf, h.next);
-        }
-        let stamp = os_time();
-        let items = xmalloc(count * size_of::<Buffer>()).cast::<Buffer>();
-        let mut index = 0;
-        buf = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast::<Native>();
-        while index < count && !buf.is_null() {
             if eligible(buf) {
-                items.add(index).write(Buffer {
+                if limit >= 0 && items.len() >= limit as usize {
+                    break;
+                }
+                items.push(Buffer {
                     pos: read(buf, h.cursor),
                     filename: read(buf, retired::io().fullname),
                     extra: read(buf, h.additional),
                 });
-                index += 1;
             }
             buf = read(buf, h.next);
         }
-        Entry {
-            kind: 9,
-            owned: false,
-            timestamp: stamp,
-            extra: ptr::null_mut(),
-            data: Data {
-                buffers: Buffers { count, items },
-            },
-        }
+        (stamp, items)
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_add_search_pattern(
@@ -239,7 +230,8 @@ pub(super) unsafe extern "C" fn reovim_shada_add_search_pattern(
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Entry, limit: i32) {
+pub(super) unsafe fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i32) {
+    // SAFETY: Main-thread iteration over global yank registers.
     unsafe {
         let mut iter = ptr::null();
         loop {
@@ -257,8 +249,8 @@ pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Ent
             }
             let reg = r.assume_init();
             if limit < 0 || reg.count <= limit as usize {
-                let index = (retired::snapshots().reg_index)(i32::from(name));
-                regs.add(index as usize).write(Entry {
+                let index = (retired::snapshots().reg_index)(i32::from(name)) as usize;
+                regs[index] = Entry {
                     kind: 5,
                     owned: false,
                     timestamp: reg.timestamp,
@@ -277,7 +269,7 @@ pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Ent
                             },
                         },
                     },
-                });
+                };
             }
             if iter.is_null() {
                 break;
@@ -285,22 +277,18 @@ pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Ent
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
-    marks: *mut Entry,
-    idx: usize,
-    entry: *const Entry,
-) {
+pub(super) unsafe fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut entry: Entry) {
+    // SAFETY: Caller passes an initialized numbered mark array and valid `entry` with `idx < 10`.
     unsafe {
-        reovim_shada_free_shada_entry(marks.add(9));
-        for i in idx..9 {
-            let m = &mut *marks.add(i);
+        reovim_shada_free_shada_entry(&mut marks[9]);
+        for (i, m) in marks[idx..9].iter_mut().enumerate() {
             if m.kind == 7 {
-                m.data.mark.name = b'1' + i as u8;
+                m.data.mark.name = b'1' + (idx + i) as u8;
             }
         }
-        ptr::copy(marks.add(idx), marks.add(idx + 1), 9 - idx);
-        marks.add(idx).write(*entry);
-        (*marks.add(idx)).data.mark.name = b'0' + idx as u8;
+        marks.copy_within(idx..9, idx + 1);
+        entry.data.mark.name = b'0' + idx as u8;
+        marks[idx] = entry;
     }
 }
 pub(super) unsafe fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: *mut u8) {
@@ -318,7 +306,11 @@ pub(super) unsafe fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, 
         }
     }
 }
-pub(super) unsafe fn reovim_shada_init_jumps(out: *mut Entry, set: &HashSet<usize>) -> usize {
+pub(super) unsafe fn reovim_shada_init_jumps(
+    out: &mut [Entry; 100],
+    set: &HashSet<usize>,
+) -> usize {
+    // SAFETY: Main-thread traversal of current window's jumplist.
     unsafe {
         setpcmark();
         cleanup_jumplist(
@@ -374,7 +366,7 @@ pub(super) unsafe fn reovim_shada_init_jumps(out: *mut Entry, set: &HashSet<usiz
                     }
                 };
                 if !name.is_null() {
-                    out.add(count).write(Entry {
+                    out[count] = Entry {
                         kind: 8,
                         owned: false,
                         timestamp: fm.mark.timestamp,
@@ -386,7 +378,7 @@ pub(super) unsafe fn reovim_shada_init_jumps(out: *mut Entry, set: &HashSet<usiz
                                 filename: name,
                             },
                         },
-                    });
+                    };
                     count += 1;
                 }
             }
@@ -395,5 +387,45 @@ pub(super) unsafe fn reovim_shada_init_jumps(out: *mut Entry, set: &HashSet<usiz
             }
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marklist_insert_slot_handles_open_mid_tail_and_full_eviction() {
+        let mut arr = [0i32; 4];
+        arr[0] = 10;
+        arr[1] = 20;
+        // Insert in middle (len=2, idx=1)
+        assert_eq!(marklist_insert_slot(&mut arr, 2, 1), Some(1));
+        arr[1] = 15;
+        assert_eq!(&arr[..3], &[10, 15, 20]);
+
+        // Insert at tail (len=3, idx=3)
+        assert_eq!(marklist_insert_slot(&mut arr, 3, 3), Some(3));
+        arr[3] = 30;
+        assert_eq!(&arr, &[10, 15, 20, 30]);
+
+        // Full list: idx == 0 or negative drops entry
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 0), None);
+        assert_eq!(marklist_insert_slot(&mut arr, 4, -1), None);
+
+        // Full list: idx == 1 evicts oldest slot 0
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 1), Some(0));
+        arr[0] = 12;
+        assert_eq!(&arr, &[12, 15, 20, 30]);
+
+        // Full list: idx == 3 shifts 1..=2 left into 0..2 and opens slot 2
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 3), Some(2));
+        arr[2] = 25;
+        assert_eq!(&arr, &[15, 20, 25, 30]);
+
+        // Full list: idx == 4 shifts 1..=3 left into 0..3 and opens slot 3
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 4), Some(3));
+        arr[3] = 40;
+        assert_eq!(&arr, &[20, 25, 30, 40]);
     }
 }

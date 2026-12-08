@@ -65,16 +65,17 @@ fn same_position(a: Mark, b: Mark) -> bool {
 unsafe fn same_file(a: Mark, b: Mark) -> bool {
     unsafe { CStr::from_ptr(a.filename.cast()) == CStr::from_ptr(b.filename.cast()) }
 }
-unsafe fn newer(target: *mut Entry, source: &mut Entry) {
+unsafe fn newer(target: &mut Entry, source: &mut Entry) {
+    // SAFETY: Caller supplies valid `Entry` values; `reovim_shada_free_shada_entry` frees owned fields.
     unsafe {
-        if (*target).kind != 0 {
-            if (*target).timestamp >= source.timestamp {
+        if target.kind != 0 {
+            if target.timestamp >= source.timestamp {
                 reovim_shada_free_shada_entry(source);
                 return;
             }
             reovim_shada_free_shada_entry(target);
         }
-        target.write(*source);
+        *target = *source;
     }
 }
 pub(super) fn local_index(name: u8) -> Option<usize> {
@@ -174,17 +175,12 @@ unsafe fn merge_jump(
         if i > 0 && *length == 100 {
             reovim_shada_free_shada_entry(&mut list[0]);
         }
-        i = reovim_shada_marklist_insert(
-            list.as_mut_ptr().cast(),
-            size_of::<Entry>(),
-            *length as i32,
-            i,
-        );
-        if i < 0 {
-            reovim_shada_free_shada_entry(entry);
-        } else {
-            list[i as usize] = *entry;
-            *length = (*length + 1).min(100);
+        match marklist_insert_slot(list, *length, i as isize) {
+            None => reovim_shada_free_shada_entry(entry),
+            Some(pos) => {
+                list[pos] = *entry;
+                *length = (*length + 1).min(100);
+            }
         }
     }
 }
@@ -208,12 +204,12 @@ unsafe fn merge_numbered(list: &mut [Entry; 10], entry: &mut Entry) {
                 if i == 9 {
                     reovim_shada_free_shada_entry(entry);
                 } else {
-                    reovim_shada_replace_numbered_mark(list.as_mut_ptr(), i + 1, entry);
+                    replace_numbered_mark(list, i + 1, *entry);
                 }
                 return;
             }
         }
-        reovim_shada_replace_numbered_mark(list.as_mut_ptr(), 0, entry);
+        replace_numbered_mark(list, 0, *entry);
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(

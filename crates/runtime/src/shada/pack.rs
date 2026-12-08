@@ -484,8 +484,8 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_pfreed_entry(
 pub(crate) unsafe fn reovim_shada_encode_regs() -> ApiString {
     // SAFETY: Main-thread snapshot and MessagePack encoding of editor registers.
     unsafe {
-        let mut regs: [Entry; 37] = mem::zeroed();
-        reovim_shada_initialize_registers(regs.as_mut_ptr(), -1);
+        let mut regs = [Entry::zeroed(); 37];
+        reovim_shada_initialize_registers(&mut regs, -1);
         let mut out = packer::reovim_rpc_packer_string_buffer();
         for e in &mut regs {
             if e.kind == 5 && reovim_shada_pack_pfreed_entry(&mut out, e, 0) == 2 {
@@ -502,12 +502,11 @@ pub(crate) unsafe fn reovim_shada_encode_jumps() -> ApiString {
     unsafe {
         let mut set = std::collections::HashSet::new();
         reovim_shada_find_removable_bufs(&mut set, part.as_mut_ptr());
-        let mut jumps = MaybeUninit::<[Entry; 100]>::uninit();
-        let items = jumps.as_mut_ptr().cast::<Entry>();
-        let count = reovim_shada_init_jumps(items, &set);
+        let mut jumps = [Entry::zeroed(); 100];
+        let count = reovim_shada_init_jumps(&mut jumps, &set);
         let mut out = packer::reovim_rpc_packer_string_buffer();
-        for i in 0..count {
-            if reovim_shada_pack_pfreed_entry(&mut out, items.add(i), 0) == 2 {
+        for item in &mut jumps[..count] {
+            if reovim_shada_pack_pfreed_entry(&mut out, item, 0) == 2 {
                 std::process::abort()
             }
         }
@@ -521,12 +520,23 @@ pub(crate) unsafe fn reovim_shada_encode_buflist() -> ApiString {
     unsafe {
         let mut set = std::collections::HashSet::new();
         reovim_shada_find_removable_bufs(&mut set, part.as_mut_ptr());
-        let entry = reovim_shada_get_buflist(&set);
+        let (timestamp, mut items) = reovim_shada_get_buflist(&set);
+        let entry = Entry {
+            kind: 9,
+            owned: false,
+            timestamp,
+            extra: ptr::null_mut(),
+            data: Data {
+                buffers: Buffers {
+                    count: items.len(),
+                    items: items.as_mut_ptr(),
+                },
+            },
+        };
         let mut out = packer::reovim_rpc_packer_string_buffer();
         if reovim_shada_pack_entry(&mut out, &raw const entry, 0) == 2 {
             std::process::abort()
         }
-        xfree(entry.data.buffers.items.cast());
         packer::reovim_rpc_packer_take_string(&mut out)
     }
 }

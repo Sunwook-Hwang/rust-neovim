@@ -252,12 +252,12 @@ unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, e: &mut Entry, for
         if i > 0 && count == 100 {
             free_xfmark(*list);
         }
-        i = reovim_shada_marklist_insert(list.cast(), size_of::<ExtendedMark>(), count, i);
-        if i < 0 {
+        let slice = core::slice::from_raw_parts_mut(list, 100);
+        let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) else {
             reovim_shada_free_shada_entry(e);
             return;
-        }
-        list.add(i as usize).write(fm);
+        };
+        slice[pos] = fm;
         let count = (count + 1).min(100);
         write(
             *crate::startup::globals_retired::curwin
@@ -386,9 +386,9 @@ impl Restore {
                 if i > 0 && count == 100 {
                     free_fmark(*list);
                 }
-                i = reovim_shada_marklist_insert(list.cast(), size_of::<EditorMark>(), count, i);
-                if i >= 0 {
-                    list.add(i as usize).write(fm);
+                let slice = core::slice::from_raw_parts_mut(list, 100);
+                if let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) {
+                    slice[pos] = fm;
                     write(b, layout.change_count, (count + 1).min(100));
                 } else {
                     free(fm.additional);
