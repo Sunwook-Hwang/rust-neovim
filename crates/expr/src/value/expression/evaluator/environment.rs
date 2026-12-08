@@ -124,8 +124,8 @@ pub(crate) unsafe fn reovim_f_setenv(args: *mut Value, _ret: *mut Value) {
     }
 }
 
-unsafe fn xdg_var_list(kind: i32, ret: &mut Value) {
-    // SAFETY: Caller supplies a valid writable `ret` on the editor thread.
+fn xdg_var_list(kind: i32, ret: &mut Value) {
+    // SAFETY: `ret` is a valid writable `Value` on the editor thread.
     unsafe {
         let list = crate::value::reovim_tv_list_alloc(-2);
         ret.kind = LIST;

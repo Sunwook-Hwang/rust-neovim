@@ -99,7 +99,7 @@ pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index:
     }
 }
 
-pub(crate) unsafe fn reovim_remaining_tagfiles(result: *mut Value) {
+pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
     // SAFETY: `result` is a valid writable `Value` on the editor thread.
     unsafe {
         crate::value::reovim_tv_list_alloc_ret(result, -1);
@@ -113,7 +113,7 @@ pub(crate) unsafe fn reovim_remaining_tagfiles(result: *mut Value) {
             search: ptr::null_mut(),
         };
         while funcs_retired::native::get_tagfname((&raw mut cursor).cast(), first, filename) == 1 {
-            crate::value::reovim_tv_list_append_string((*result).data.list, filename, -1);
+            crate::value::reovim_tv_list_append_string(result.data.list, filename, -1);
             first = 0;
         }
         funcs_retired::native::tagname_free((&raw mut cursor).cast());
@@ -374,12 +374,12 @@ pub(crate) fn parse_search_flags(
     })
 }
 
-pub(crate) unsafe fn reovim_remaining_search_flags(value: *const Value, flags: *mut i32) -> i32 {
-    // SAFETY: `value` is a valid `Value*` and `flags` is null or writable on the editor thread.
+pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i32>) -> i32 {
+    if value.kind == UNKNOWN {
+        return 1;
+    }
+    // SAFETY: `value` is a live `Value` and `search_wrapscan` is initialized on the editor thread.
     unsafe {
-        if (*value).kind == UNKNOWN {
-            return 1;
-        }
         let wrapscan = remaining_builtins_funcs_retired::search_wrapscan();
         let mut buffer = [0u8; 65];
         let text = crate::value::reovim_tv_get_string_buf_chk(value, buffer.as_mut_ptr());
@@ -387,12 +387,12 @@ pub(crate) unsafe fn reovim_remaining_search_flags(value: *const Value, flags: *
             return 0;
         }
         let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        match parse_search_flags(bytes, !flags.is_null()) {
+        match parse_search_flags(bytes, flags.is_some()) {
             Ok(parsed) => {
                 if let Some(ws) = parsed.wrapscan {
                     *wrapscan = ws;
                 }
-                if !flags.is_null() {
+                if let Some(flags) = flags {
                     *flags |= parsed.mask;
                 }
                 parsed.direction

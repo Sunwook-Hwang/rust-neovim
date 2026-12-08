@@ -85,7 +85,7 @@ pub(crate) unsafe fn reovim_rpc_api(args: *mut Value, result: *mut Value, handle
     }
 }
 
-pub(crate) unsafe fn reovim_rpc_api_info(result: *mut Value) {
+pub(crate) fn reovim_rpc_api_info(result: &mut Value) {
     // SAFETY: `result` is a valid writable `Value` on the editor thread.
     unsafe {
         funcs_retired::native::reovim_api_object_to_vim_native(

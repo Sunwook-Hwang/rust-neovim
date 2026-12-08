@@ -54,7 +54,9 @@ pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
 /// As every builtin.
 pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: Data) {
     // SAFETY: Caller supplies a valid writable `ret` Value on the editor thread.
-    unsafe { super::reovim_remaining_tagfiles(ret) }
+    // SAFETY: Builtin caller supplies a valid writable `ret` Value on the editor thread.
+    let ret = unsafe { &mut *ret };
+    super::reovim_remaining_tagfiles(ret);
 }
 
 funcs_retired::builtin_wrappers!(@nohost;

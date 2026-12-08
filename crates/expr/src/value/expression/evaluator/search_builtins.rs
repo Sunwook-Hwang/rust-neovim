@@ -336,8 +336,10 @@ pub(crate) unsafe fn reovim_search_common(
         let mut returned = 0;
         'search: {
             let pattern = funcs_retired::native::tv_get_string(args);
-            let direction =
-                remaining_builtins::reovim_remaining_search_flags(args.add(1), output_flags);
+            let direction = remaining_builtins::reovim_remaining_search_flags(
+                &*args.add(1),
+                output_flags.as_mut(),
+            );
             if direction == 0 {
                 break 'search;
             }
@@ -628,7 +630,7 @@ pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut P
             }
             let mut flags = 0;
             let direction =
-                remaining_builtins::reovim_remaining_search_flags(args.add(3), &mut flags);
+                remaining_builtins::reovim_remaining_search_flags(&*args.add(3), Some(&mut flags));
             if direction == 0 {
                 break 'pair;
             }

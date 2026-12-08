@@ -79,7 +79,7 @@ pub(crate) unsafe fn reovim_f_inputlist(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
+pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
     // SAFETY: Saves typeahead buffer into ga_userinput_ptr() array via L5 input downcall.
     unsafe {
         let p = garray::reovim_ga_append_via_ptr(

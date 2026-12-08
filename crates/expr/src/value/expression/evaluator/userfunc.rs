@@ -1608,7 +1608,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
             *output.add(total_len) = 0;
             *cursor = end;
         }
-        lvalue::clear_lval(lp);output
+        lvalue::clear_lval(&mut *lp);output
     }
 });
 

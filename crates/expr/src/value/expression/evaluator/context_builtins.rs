@@ -69,7 +69,7 @@ pub(crate) unsafe fn reovim_f_ctxget(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_ctxpop(_args: *mut Value, _ret: *mut Value) {
+pub(crate) fn reovim_f_ctxpop(_args: *mut Value, _ret: *mut Value) {
     // SAFETY: `ctx_restore` accepts null context target and restores from the global context stack.
     unsafe {
         if !funcs_retired::native::ctx_restore(ptr::null_mut(), *ALL) {

@@ -50,6 +50,8 @@ funcs_retired::builtin_wrappers!(@nohost;
     f_inputdialog => super::reovim_f_inputdialog,
     f_inputlist => super::reovim_f_inputlist,
     f_inputrestore => super::reovim_f_inputrestore,
-    f_inputsave => super::reovim_f_inputsave,
     f_inputsecret => super::reovim_f_inputsecret,
+);
+funcs_retired::builtin_wrappers!(@safe;
+    f_inputsave => super::reovim_f_inputsave,
 );

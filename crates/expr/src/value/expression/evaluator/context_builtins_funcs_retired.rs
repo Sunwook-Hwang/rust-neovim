@@ -22,8 +22,10 @@ pub(super) fn context_invalid_index() {
 
 funcs_retired::builtin_wrappers!(@nohost;
     f_ctxget => super::reovim_f_ctxget,
-    f_ctxpop => super::reovim_f_ctxpop,
     f_ctxpush => super::reovim_f_ctxpush,
     f_ctxset => super::reovim_f_ctxset,
     f_ctxsize => super::reovim_f_ctxsize,
+);
+funcs_retired::builtin_wrappers!(@safe;
+    f_ctxpop => super::reovim_f_ctxpop,
 );

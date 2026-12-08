@@ -87,10 +87,7 @@ impl OwnedLValue {
 
 impl Drop for OwnedLValue {
     fn drop(&mut self) {
-        // SAFETY: `self.0` is an initialized `LValue` whose heap fields are owned by this guard.
-        unsafe {
-            clear_lval(&mut self.0);
-        }
+        clear_lval(&mut self.0);
     }
 }
 
@@ -526,14 +523,14 @@ pub(super) unsafe fn get_lval(
     }
 }
 
-pub(super) unsafe fn clear_lval(lp: *mut LValue) {
-    // SAFETY: Caller guarantees `lp` points to an initialized `LValue` whose heap allocations can be freed.
+pub(super) fn clear_lval(lp: &mut LValue) {
+    // SAFETY: `lp.expanded` and `lp.key` are null or xmalloc-owned heap strings.
     unsafe {
-        crate::allocation::xfree((*lp).expanded.cast());
-        crate::allocation::xfree((*lp).key.cast());
-        (*lp).expanded = ptr::null_mut();
-        (*lp).key = ptr::null_mut();
+        crate::allocation::xfree(lp.expanded.cast());
+        crate::allocation::xfree(lp.key.cast());
     }
+    lp.expanded = ptr::null_mut();
+    lp.key = ptr::null_mut();
 }
 
 pub(super) unsafe fn set_var_lval(

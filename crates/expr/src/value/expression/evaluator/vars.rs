@@ -1069,7 +1069,7 @@ unsafe fn unletlock(
                         );
                     }
                     if (*command).skip == 0 && !error {
-                        lvalue::clear_lval(lp);
+                        lvalue::clear_lval(&mut *lp);
                     }
                     break;
                 }
@@ -1080,7 +1080,7 @@ unsafe fn unletlock(
                     error = true;
                 }
                 if (*command).skip == 0 {
-                    lvalue::clear_lval(lp);
+                    lvalue::clear_lval(&mut *lp);
                 }
             }
             arg = whitespace(end);

@@ -114,7 +114,9 @@ pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: Da
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: Data) {
-    unsafe { super::reovim_rpc_api_info(ret) }
+    // SAFETY: Builtin caller supplies a valid writable `ret` Value on the editor thread.
+    let ret = unsafe { &mut *ret };
+    super::reovim_rpc_api_info(ret);
 }
 
 /// `"windowsversion()"` function.
