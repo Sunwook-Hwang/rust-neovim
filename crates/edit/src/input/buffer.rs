@@ -414,10 +414,9 @@ fn append_char(buffer: &mut Buffer, character: i32) {
         return;
     }
     let mut bytes = [0u8; 7];
-    // SAFETY: `bytes` has capacity 7, sufficient for any UTF-8 encoded codepoint.
-    let length = unsafe { crate::unicode::reovim_utf_char2bytes(character, bytes.as_mut_ptr()) };
-    for index in 0..length {
-        append_byte(buffer, bytes[index as usize] as i32);
+    let length = crate::unicode::char2bytes_slice(character, &mut bytes);
+    for &byte in &bytes[..length] {
+        append_byte(buffer, i32::from(byte));
     }
 }
 export!(reovim_add_char_buff,(buffer:*mut Buffer,character:i32)->(),h,{append_char(&mut *buffer,character);});
