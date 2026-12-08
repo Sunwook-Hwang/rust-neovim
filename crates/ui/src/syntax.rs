@@ -814,39 +814,126 @@ unsafe fn validate_current_state() {
         );
     }
 }
-unsafe fn save_chartab(table: *mut u8) {
-    // SAFETY: `save_chartab` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        if load::<*mut u8>(
-            ((*syn_hf::runtime_state()).syn_block).cast(),
-            syn_hf::block_isk(),
-        ) == empty_option()
-        {
-            return;
-        }
-        ptr::copy(
-            field::<u8>((*syn_hf::runtime_state()).syn_buf, syn_hf::buf_chartab()),
-            table,
-            32,
-        );
-        let block = load::<*mut SynBlock>((*syn_hf::runtime_state()).syn_win, syn_hf::win_s());
-        ptr::copy(
-            field::<u8>(block.cast(), syn_hf::block_chartab()),
-            field::<u8>((*syn_hf::runtime_state()).syn_buf, syn_hf::buf_chartab()),
-            32,
-        );
+const CHARTAB_LEN: usize = 32;
+
+/// Pure Safe Rust helper that saves the current 32-byte buffer chartab and installs the
+/// syntax block's chartab in its place.
+fn swap_chartab(
+    buf_chartab: &mut [u8; CHARTAB_LEN],
+    block_chartab: &[u8; CHARTAB_LEN],
+) -> [u8; CHARTAB_LEN] {
+    let saved = *buf_chartab;
+    *buf_chartab = *block_chartab;
+    saved
+}
+
+/// Pure Safe Rust target pool length calculation for `syn_stack_alloc`.
+fn syn_stack_target_len(buf_lines: i32, screen_rows: i32) -> i32 {
+    ((buf_lines + buf_lines / 2) / 16 + screen_rows * 2).clamp(150, 1000)
+}
+
+/// Pure Safe Rust slice shift removing `patterns[index]` and adjusting `HL_SYNC` indices.
+/// Returns the new slice length (`patterns.len() - 1`).
+fn remove_pattern_at_slice(patterns: &mut [SynPattern], index: usize) -> usize {
+    debug_assert!(index < patterns.len());
+    patterns[index..].rotate_left(1);
+    let new_len = patterns.len() - 1;
+    adjust_sync_indices_on_remove(&mut patterns[..new_len], index as i32);
+    new_len
+}
+
+/// Pure Safe Rust match-offset base selection for `syn_apply_match_offset`.
+/// Returns `(line, col, char_offset)` before line clamping and character stepping.
+fn resolve_match_offset_base(
+    m: &crate::regex::MultiMatch,
+    pat: &SynPattern,
+    index: i32,
+    extra: i32,
+    is_start: bool,
+) -> (i32, i32, i32) {
+    let bit = if is_start { index + 7 } else { index };
+    let use_alt = i32::from(pat.off_flags) & (1 << bit) != 0;
+    let offset = pat.offsets[index as usize] + if use_alt { extra } else { 0 };
+    if is_start == use_alt {
+        (m.end[0].line, m.end[0].col, offset)
+    } else {
+        (m.start[0].line, m.start[0].col, offset)
     }
 }
-unsafe fn restore_chartab(table: *mut u8) {
-    // SAFETY: `restore_chartab` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        let block = load::<*mut SynBlock>((*syn_hf::runtime_state()).syn_win, syn_hf::win_s());
-        if load::<*mut u8>(block.cast(), syn_hf::block_isk()) != empty_option() {
-            ptr::copy(
-                table,
-                field::<u8>((*syn_hf::runtime_state()).syn_buf, syn_hf::buf_chartab()),
-                32,
+
+/// Pure Safe Rust character-offset stepper over a line byte slice for `syn_apply_match_offset`.
+fn step_line_by_chars(
+    line_len: usize,
+    start_col: usize,
+    char_offset: i32,
+    mut advance_at: impl FnMut(usize) -> usize,
+    mut prev_step_at: impl FnMut(usize) -> usize,
+) -> usize {
+    let mut col = start_col.min(line_len);
+    if char_offset > 0 {
+        let mut remaining = char_offset;
+        while remaining > 0 && col < line_len {
+            remaining -= 1;
+            let step = advance_at(col).max(1);
+            col = (col + step).min(line_len);
+        }
+    } else if char_offset < 0 {
+        let mut remaining = char_offset;
+        while remaining < 0 && col > 0 {
+            remaining += 1;
+            let step = prev_step_at(col).max(1);
+            col = col.saturating_sub(step);
+        }
+    }
+    col
+}
+
+/// RAII guard that installs the active window's syntax `b_chartab` onto `syn_buf` and restores
+/// the previous 32-byte buffer chartab on drop (replacing manual `MaybeUninit<[u8; 32]>` +
+/// `save_chartab`/`restore_chartab` raw `ptr::copy` pairs).
+struct ChartabGuard {
+    saved: Option<[u8; CHARTAB_LEN]>,
+}
+
+impl ChartabGuard {
+    unsafe fn install() -> Self {
+        // SAFETY: `syn_block`, `syn_win`, and `syn_buf` are live during active syntax matching.
+        unsafe {
+            if load::<*mut u8>(
+                ((*syn_hf::runtime_state()).syn_block).cast(),
+                syn_hf::block_isk(),
+            ) == empty_option()
+            {
+                return Self { saved: None };
+            }
+            let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(
+                (*syn_hf::runtime_state()).syn_buf,
+                syn_hf::buf_chartab(),
             );
+            let block = load::<*mut SynBlock>((*syn_hf::runtime_state()).syn_win, syn_hf::win_s());
+            let block_tab = &*field::<[u8; CHARTAB_LEN]>(block.cast(), syn_hf::block_chartab());
+            Self {
+                saved: Some(swap_chartab(buf_tab, block_tab)),
+            }
+        }
+    }
+}
+
+impl Drop for ChartabGuard {
+    fn drop(&mut self) {
+        if let Some(saved) = self.saved {
+            // SAFETY: `syn_win` and `syn_buf` remain live until `ChartabGuard` drops.
+            unsafe {
+                let block =
+                    load::<*mut SynBlock>((*syn_hf::runtime_state()).syn_win, syn_hf::win_s());
+                if load::<*mut u8>(block.cast(), syn_hf::block_isk()) != empty_option() {
+                    let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(
+                        (*syn_hf::runtime_state()).syn_buf,
+                        syn_hf::buf_chartab(),
+                    );
+                    *buf_tab = saved;
+                }
+            }
         }
     }
 }
@@ -1062,7 +1149,7 @@ unsafe fn syn_stack_alloc() {
             return;
         }
         len = load::<i32>((*syn_hf::runtime_state()).syn_buf, syn_hf::buf_lines());
-        len = ((len + len / 2) / 16 + *syn_hf::rows() * 2).clamp(150, 1000);
+        len = syn_stack_target_len(len, *syn_hf::rows());
         if !(*(*syn_hf::runtime_state()).syn_block)
             .state_array
             .is_null()
@@ -2062,8 +2149,7 @@ unsafe fn syn_match_linecont(line: i32) -> i32 {
             return 0;
         }
         let mut m = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
-        let mut table = mem::MaybeUninit::<[u8; 32]>::uninit();
-        save_chartab(table.as_mut_ptr().cast());
+        let chartab_guard = ChartabGuard::install();
         let match_ptr = m.as_mut_ptr();
         (*match_ptr).ic = (*(*syn_hf::runtime_state()).syn_block).linecont_ic;
         (*match_ptr).prog = (*(*syn_hf::runtime_state()).syn_block).linecont_prog.cast();
@@ -2074,7 +2160,7 @@ unsafe fn syn_match_linecont(line: i32) -> i32 {
             ptr::addr_of_mut!((*(*syn_hf::runtime_state()).syn_block).linecont_time),
         );
         (*(*syn_hf::runtime_state()).syn_block).linecont_prog = (*match_ptr).prog.cast();
-        restore_chartab(table.as_mut_ptr().cast());
+        drop(chartab_guard);
         i32::from(result)
     }
 }
@@ -2088,21 +2174,8 @@ unsafe fn syn_apply_match_offset(
 ) {
     // SAFETY: `syn_apply_match_offset` upholds native syntax pointer and host line lifetime invariants.
     unsafe {
-        let bit = if is_start { index + 7 } else { index };
-        let use_alt = i32::from(pat.off_flags) & (1 << bit) != 0;
-        let (mut column, mut offset) = if is_start == use_alt {
-            result.line = m.end[0].line;
-            (
-                m.end[0].col,
-                pat.offsets[index as usize] + if use_alt { extra } else { 0 },
-            )
-        } else {
-            result.line = m.start[0].line;
-            (
-                m.start[0].col,
-                pat.offsets[index as usize] + if use_alt { extra } else { 0 },
-            )
-        };
+        let (line, mut column, offset) = resolve_match_offset_base(m, pat, index, extra, is_start);
+        result.line = line;
         let buf = (*syn_hf::runtime_state()).syn_buf;
         let max_lines = load::<i32>(buf, syn_hf::buf_lines());
         if result.line > max_lines {
@@ -2116,19 +2189,14 @@ unsafe fn syn_apply_match_offset(
         }
         if offset != 0 {
             let base = syn_hf::line(buf, result.line);
-            let mut p = base.add(column as usize);
-            if offset > 0 {
-                while offset > 0 && *p != 0 {
-                    offset -= 1;
-                    p = p.add(syn_hf::advance(p) as usize);
-                }
-            } else {
-                while offset < 0 && base < p {
-                    offset += 1;
-                    p = p.sub(syn_hf::head_off(base, p.sub(1)) as usize + 1);
-                }
-            }
-            column = p.offset_from(base) as i32;
+            let line_len = syn_hf::line_len(buf, result.line).max(0) as usize;
+            column = step_line_by_chars(
+                line_len,
+                column.max(0) as usize,
+                offset,
+                |col| syn_hf::advance(base.add(col)) as usize,
+                |col| syn_hf::head_off(base, base.add(col - 1)) as usize + 1,
+            ) as i32;
         }
         result.col = column;
     }
@@ -2584,16 +2652,11 @@ unsafe fn syn_remove_pattern(block: *mut SynBlock, index: i32) {
             (*block).folditems -= 1;
         }
         syn_clear_pattern(block, index);
-        let pat = ga_slice_mut::<SynPattern>(&mut (*block).patterns)
-            .as_mut_ptr()
-            .add(index as usize);
-        ptr::copy(
-            pat.add(1),
-            pat,
-            ((*block).patterns.len - index - 1) as usize,
+        let new_len = remove_pattern_at_slice(
+            ga_slice_mut::<SynPattern>(&mut (*block).patterns),
+            index as usize,
         );
-        (*block).patterns.len -= 1;
-        adjust_sync_indices_on_remove(ga_slice_mut::<SynPattern>(&mut (*block).patterns), index);
+        (*block).patterns.len = new_len as i32;
     }
 }
 unsafe fn syn_clear_keyword(id: i32, table: *mut HashTable) {
@@ -3814,32 +3877,19 @@ unsafe fn syn_cmd_iskeyword(args: *mut c_void, _syncing: i32) {
             // Original prefix match accepts any argument beginning with 'clear'.
             let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
             if arg_bytes.len() >= 5 && arg_bytes[..5].eq_ignore_ascii_case(b"clear") {
-                ptr::copy(
-                    field::<u8>(*syn_hf::curbuf(), syn_hf::buf_chartab()),
-                    field::<u8>(window_block().cast(), syn_hf::block_chartab()),
-                    32,
-                );
+                let buf_tab = *field::<[u8; CHARTAB_LEN]>(*syn_hf::curbuf(), syn_hf::buf_chartab());
+                *field::<[u8; CHARTAB_LEN]>(window_block().cast(), syn_hf::block_chartab()) =
+                    buf_tab;
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
             } else {
-                let mut saved = mem::MaybeUninit::<[u8; 32]>::uninit();
-                ptr::copy(
-                    field::<u8>(*syn_hf::curbuf(), syn_hf::buf_chartab()),
-                    saved.as_mut_ptr().cast(),
-                    32,
-                );
+                let saved = *field::<[u8; CHARTAB_LEN]>(*syn_hf::curbuf(), syn_hf::buf_chartab());
                 let option = load::<*mut u8>(*syn_hf::curbuf(), syn_hf::buf_isk());
                 *field::<*mut u8>(*syn_hf::curbuf(), syn_hf::buf_isk()) = syn_hf::duplicate(arg);
                 let _ = syn_hf::init_chartab(*syn_hf::curbuf(), false);
-                ptr::copy(
-                    field::<u8>(*syn_hf::curbuf(), syn_hf::buf_chartab()),
-                    field::<u8>(window_block().cast(), syn_hf::block_chartab()),
-                    32,
-                );
-                ptr::copy(
-                    saved.as_mut_ptr().cast::<u8>(),
-                    field::<u8>(*syn_hf::curbuf(), syn_hf::buf_chartab()),
-                    32,
-                );
+                let updated = *field::<[u8; CHARTAB_LEN]>(*syn_hf::curbuf(), syn_hf::buf_chartab());
+                *field::<[u8; CHARTAB_LEN]>(window_block().cast(), syn_hf::block_chartab()) =
+                    updated;
+                *field::<[u8; CHARTAB_LEN]>(*syn_hf::curbuf(), syn_hf::buf_chartab()) = saved;
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
                 *field::<*mut u8>(window_block().cast(), syn_hf::block_isk()) =
                     load(*syn_hf::curbuf(), syn_hf::buf_isk());
@@ -4173,8 +4223,7 @@ unsafe fn find_endpos(
         (*best).start[0].col = 0;
         let mut m_storage = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
         let m = m_storage.as_mut_ptr();
-        let mut table = mem::MaybeUninit::<[u8; 32]>::uninit();
-        save_chartab(table.as_mut_ptr().cast());
+        let chartab_guard = ChartabGuard::install();
         let mut had_match = false;
         loop {
             let mut best_index = -1;
@@ -4274,7 +4323,7 @@ unsafe fn find_endpos(
         if !had_match {
             (*match_end).line = 0;
         }
-        restore_chartab(table.as_mut_ptr().cast());
+        drop(chartab_guard);
         crate::regex::reovim_unref_extmatch(*crate::regex::ext_in());
         *crate::regex::ext_in() = ptr::null_mut();
     }
@@ -6331,8 +6380,7 @@ unsafe fn syn_current_attr(
             growsize: 10,
             data: ptr::null_mut(),
         };
-        let mut chartab = mem::MaybeUninit::<[u8; 32]>::uninit();
-        save_chartab(chartab.as_mut_ptr().cast());
+        let chartab_guard = ChartabGuard::install();
         let mut cur;
         let mut zero_next = false;
         let mut external = ptr::null_mut();
@@ -6666,7 +6714,7 @@ unsafe fn syn_current_attr(
                 break;
             }
         }
-        restore_chartab(chartab.as_mut_ptr().cast());
+        drop(chartab_guard);
         (*syn_hf::runtime_state()).current_attr = 0;
         (*syn_hf::runtime_state()).current_id = 0;
         (*syn_hf::runtime_state()).current_trans_id = 0;
@@ -7737,5 +7785,63 @@ mod tests {
         assert_eq!(find_sync_region_pattern_idx(&patterns, 12), Some(2));
         assert_eq!(find_sync_region_pattern_idx(&patterns[..2], 12), Some(0));
         assert_eq!(find_sync_region_pattern_idx(&patterns, 99), None);
+    }
+
+    #[test]
+    fn chartab_swap_pattern_removal_and_match_offset_helpers() {
+        let mut buf_tab = [1u8; CHARTAB_LEN];
+        let block_tab = [9u8; CHARTAB_LEN];
+        let saved = swap_chartab(&mut buf_tab, &block_tab);
+        assert_eq!(saved, [1u8; CHARTAB_LEN]);
+        assert_eq!(buf_tab, [9u8; CHARTAB_LEN]);
+
+        assert_eq!(syn_stack_target_len(0, 24), 150);
+        assert_eq!(syn_stack_target_len(100_000, 50), 1000);
+        assert_eq!(syn_stack_target_len(2000, 50), 287);
+
+        let mk_pat = |id: i16, flags: i32, sync_idx: i32| SynPattern {
+            kind: 1,
+            syncing: false,
+            match_id: 0,
+            off_flags: 0,
+            offsets: [0; 7],
+            flags,
+            cchar: 0,
+            ic: 0,
+            sync_idx,
+            line_id: 0,
+            start_col: 0,
+            cont_list: core::ptr::null_mut(),
+            next_list: core::ptr::null_mut(),
+            syn: SpSyn {
+                inc_tag: 0,
+                id,
+                cont_in_list: core::ptr::null_mut(),
+            },
+            pattern: core::ptr::null_mut(),
+            prog: core::ptr::null_mut(),
+            time: SynTime {
+                total: 0,
+                slowest: 0,
+                count: 0,
+                matched: 0,
+            },
+        };
+        let mut pats = [
+            mk_pat(10, 0, -1),
+            mk_pat(20, HL_SYNC, 1),
+            mk_pat(30, HL_SYNC, 2),
+        ];
+        let new_len = remove_pattern_at_slice(&mut pats, 1);
+        assert_eq!(new_len, 2);
+        assert_eq!(pats[0].syn.id, 10);
+        assert_eq!(pats[1].syn.id, 30);
+        assert_eq!(pats[1].sync_idx, 1);
+
+        // Character-offset stepper handles forward, backward, multibyte steps, and clamping.
+        assert_eq!(step_line_by_chars(10, 2, 3, |_| 2, |_| 1), 8);
+        assert_eq!(step_line_by_chars(10, 8, 5, |_| 2, |_| 1), 10);
+        assert_eq!(step_line_by_chars(10, 6, -2, |_| 1, |_| 2), 2);
+        assert_eq!(step_line_by_chars(10, 1, -5, |_| 1, |_| 2), 0);
     }
 }
