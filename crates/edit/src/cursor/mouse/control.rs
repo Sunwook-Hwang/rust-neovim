@@ -71,8 +71,75 @@ pub(crate) const fn empty_operator_arguments() -> OperatorArguments {
         exclude_whitespace: false,
     }
 }
-pub unsafe fn scroll(cap: *mut Command) {
+/// Pure Safe Rust mapping from `ins_mousescroll` direction code to mouse keycode.
+fn mousescroll_key(dir: i32) -> Option<i32> {
+    match dir {
+        1 => Some(super::retired::reovim_mouse_keys[13]),
+        0 => Some(super::retired::reovim_mouse_keys[12]),
+        -1 => Some(super::retired::reovim_mouse_keys[14]),
+        -2 => Some(super::retired::reovim_mouse_keys[15]),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust target index for `reovim_move_tab_to_mouse`.
+const fn tab_move_target(tab: i32, current_tab_idx: i32) -> i32 {
+    if tab <= 0 {
+        9999
+    } else if tab < current_tab_idx {
+        tab - 1
+    } else {
+        tab
+    }
+}
+
+/// Temporarily switches `curwin`/`curbuf` to the window under the mouse pointer.
+struct MouseWindowGuard {
+    old: *mut c_void,
+}
+
+impl MouseWindowGuard {
+    fn try_select() -> Option<Self> {
+        // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
+        unsafe {
+            let old = *crate::value::window::host::current_win();
+            if reovim_base::editor_globals::mouse_row() >= 0
+                && reovim_base::editor_globals::mouse_col() >= 0
+            {
+                let (mut g, mut r, mut c) = (
+                    reovim_base::editor_globals::mouse_grid(),
+                    reovim_base::editor_globals::mouse_row(),
+                    reovim_base::editor_globals::mouse_col(),
+                );
+                let target = inner(&mut g, &mut r, &mut c);
+                if target.is_null() {
+                    return None;
+                }
+                *crate::value::window::host::current_win() = target;
+                *crate::value::window::host::current_buf() = buffer(target);
+            }
+            Some(Self { old })
+        }
+    }
+
+    fn restore(self) {
+        // SAFETY: `self.old` was captured from `curwin` in `try_select` and remains live.
+        unsafe {
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::window::host::current_win(),
+            )
+            .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
+            *crate::value::window::host::current_win() = self.old;
+            *crate::value::window::host::current_buf() = buffer(self.old);
+        }
+    }
+}
+
+/// Perform a mouse scroll command for `cap`.
+pub fn scroll(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `curwin` and scroll option globals are live.
     unsafe {
+        let cap: *mut Command = core::ptr::from_mut(cap);
         let modifiers = reovim_base::editor_globals::mod_mask();
         let state = crate::startup::globals_retired::State
             .get()
@@ -131,77 +198,42 @@ pub unsafe fn scroll(cap: *mut Command) {
         }
     }
 }
-unsafe fn select_window(old: *mut c_void) -> bool {
-    unsafe {
-        if reovim_base::editor_globals::mouse_row() >= 0
-            && reovim_base::editor_globals::mouse_col() >= 0
-        {
-            let (mut g, mut r, mut c) = (
-                reovim_base::editor_globals::mouse_grid(),
-                reovim_base::editor_globals::mouse_row(),
-                reovim_base::editor_globals::mouse_col(),
-            );
-            *crate::value::window::host::current_win() = inner(&mut g, &mut r, &mut c);
-            if (*crate::value::window::host::current_win()).is_null() {
-                *crate::value::window::host::current_win() = old;
-                return false;
-            }
-            *crate::value::window::host::current_buf() =
-                buffer(*crate::value::window::host::current_win());
-        }
-        true
-    }
-}
-unsafe fn restore(old: *mut c_void) {
-    unsafe {
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
-        *crate::value::window::host::current_win() = old;
-        *crate::value::window::host::current_buf() = buffer(old);
-    }
-}
 /// # Safety
-/// Command arguments and live mouse/editor globals obey the Native scroll contract.
-pub use scroll as reovim_do_mousescroll;
+/// `cap` must point to a valid `Command` for the duration of the scroll call.
+pub unsafe fn reovim_do_mousescroll(cap: *mut Command) {
+    // SAFETY: Caller guarantees `cap` is a valid writable `Command` pointer.
+    unsafe { scroll(&mut *cap) }
+}
 /// Handle a Normal/Visual-mode mouse scroll command, restoring the active window/buffer.
 pub fn reovim_nv_mousescroll(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `curwin` and `cap` are live for the scroll call.
-    unsafe {
-        let old = *crate::value::window::host::current_win();
-        if !select_window(old) {
-            return;
-        }
-        scroll(cap);
-        restore(old);
-    }
+    let Some(guard) = MouseWindowGuard::try_select() else {
+        return;
+    };
+    scroll(cap);
+    guard.restore();
 }
-/// # Safety
-/// Insert arrow state and command/operator scratch retain the Native invocation lifetime.
-pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32) {
-    unsafe {
-        let mut op = empty_operator_arguments();
-        let mut cap = Command {
-            operator: &mut op,
-            argument: dir,
-            character: match dir {
-                1 => super::retired::reovim_mouse_keys[13],
-                0 => super::retired::reovim_mouse_keys[12],
-                -1 => super::retired::reovim_mouse_keys[14],
-                -2 => super::retired::reovim_mouse_keys[15],
-                _ => {
-                    super::retired::reovim_mouse_invalid_direction(dir);
-                    0
-                }
-            },
-            ..Command::default()
-        };
-        let old = *crate::value::window::host::current_win();
-        if !select_window(old) {
-            return;
+/// Handle an Insert-mode mouse scroll event.
+pub fn reovim_ins_mousescroll(dir: i32) {
+    let character = match mousescroll_key(dir) {
+        Some(key) => key,
+        None => {
+            super::retired::reovim_mouse_invalid_direction(dir);
+            0
         }
-        if *crate::value::window::host::current_win() == old {
+    };
+    let mut op = empty_operator_arguments();
+    let mut cap = Command {
+        operator: &mut op,
+        argument: dir,
+        character,
+        ..Command::default()
+    };
+    let Some(guard) = MouseWindowGuard::try_select() else {
+        return;
+    };
+    // SAFETY: Single-threaded editor runtime; `curwin`, cursor, and insert arrow state are live.
+    unsafe {
+        if *crate::value::window::host::current_win() == guard.old {
             if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() {
                 return;
             }
@@ -209,7 +241,7 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32) {
         }
         let original = *position(*crate::value::window::host::current_win());
         scroll(&mut cap);
-        restore(old);
+        guard.restore();
         let now = *position(*crate::value::window::host::current_win());
         if now.line != original.line || now.col != original.col || now.extra != original.extra {
             let mut original = original;
@@ -218,9 +250,9 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32) {
         }
     }
 }
-/// # Safety
-/// Tab lifetimes may change during Native autocommands and canonical close controllers.
-pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32) {
+/// Close the clicked tab page (`999` closes the current tab page).
+pub fn reovim_mouse_tab_close(number: i32) {
+    // SAFETY: Single-threaded editor runtime; tabpage list and close controllers are live.
     unsafe {
         let tab = if number == 999 {
             *crate::value::window::host::current_tab()
@@ -241,24 +273,18 @@ pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32) {
         }
     }
 }
-/// # Safety
-/// Mouse column indexes the live tab-page click definition array.
-pub unsafe extern "C" fn reovim_move_tab_to_mouse() {
+/// Move the current tab page to the clicked tab-line column.
+pub fn reovim_move_tab_to_mouse() {
+    // SAFETY: Single-threaded editor runtime; `tab_page_click_defs` is indexed by `mouse_col`.
     unsafe {
         let tab_clicks = crate::startup::globals_retired::tab_page_click_defs
             .get()
             .cast_const()
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let n = (*(*tab_clicks).add(reovim_base::editor_globals::mouse_col() as usize)).tab;
-        crate::value::window::reovim_tabpage_move(if n <= 0 {
-            9999
-        } else if n < crate::value::window::reovim_tabpage_index(
-            *crate::value::window::host::current_tab(),
-        ) {
-            n - 1
-        } else {
-            n
-        });
+        let current_idx =
+            crate::value::window::reovim_tabpage_index(*crate::value::window::host::current_tab());
+        crate::value::window::reovim_tabpage_move(tab_move_target(n, current_idx));
     }
 }
 
@@ -313,5 +339,32 @@ mod tests {
                 && !oa.visual
                 && !oa.exclude_whitespace
         );
+    }
+
+    #[test]
+    fn mousescroll_key_and_tab_move_target_rules() {
+        assert_eq!(
+            mousescroll_key(1),
+            Some(super::retired::reovim_mouse_keys[13])
+        );
+        assert_eq!(
+            mousescroll_key(0),
+            Some(super::retired::reovim_mouse_keys[12])
+        );
+        assert_eq!(
+            mousescroll_key(-1),
+            Some(super::retired::reovim_mouse_keys[14])
+        );
+        assert_eq!(
+            mousescroll_key(-2),
+            Some(super::retired::reovim_mouse_keys[15])
+        );
+        assert_eq!(mousescroll_key(99), None);
+
+        assert_eq!(tab_move_target(0, 3), 9999);
+        assert_eq!(tab_move_target(-1, 3), 9999);
+        assert_eq!(tab_move_target(2, 3), 1);
+        assert_eq!(tab_move_target(3, 3), 3);
+        assert_eq!(tab_move_target(5, 3), 5);
     }
 }

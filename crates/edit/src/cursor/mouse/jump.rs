@@ -44,7 +44,7 @@ impl State {
     }
 }
 
-unsafe fn no_move(flags: i32) -> i32 {
+fn no_move(flags: i32) -> i32 {
     if let Some(result) = with_mouse_state(|s| s.jump.no_move_result()) {
         return result;
     }
@@ -250,7 +250,12 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     crate::value::window::control::reovim_win_enter(wp, true);
                 }
                 if *crate::value::window::host::current_win() != old {
-                    super::reovim_set_mouse_topline(*crate::value::window::host::current_win());
+                    let cur = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::value::window::host::current_win(),
+                    );
+                    let topline = cur.read(reovim_state::typed_refs::win::TOPLINE);
+                    let topfill = cur.read(reovim_state::typed_refs::win::TOPFILL);
+                    with_mouse_state(|s| s.set_topline(topline, topfill));
                 }
                 if status_offset != 0 {
                     return 2 | if *crate::value::window::host::current_win() == old {
@@ -473,7 +478,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         let (mut screen_col, mut fold_flags) = (-1, 0);
         check_grid(&mut screen_col, &mut fold_flags);
         let w = *crate::value::window::host::current_win();
-        if compose(w, &mut row, &mut col, &mut (*position(w)).line) {
+        if reovim_mouse_comp_pos(w, &mut row, &mut col, &mut (*position(w)).line) {
             reovim_base::editor_globals::set_mouse_past_bottom(true);
         }
         if flags & 2 != 0 && !*crate::value::window::host::visual_active() {

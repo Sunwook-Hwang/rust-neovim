@@ -66,7 +66,9 @@ pub unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i3
         with_mouse_state(|s| s.got_click = false);
     }
 }
-pub unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
+/// Show the popup menu at the mouse position, optionally moving the cursor first.
+pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
+    // SAFETY: Single-threaded editor runtime; mouse model, visual state, and menu upcalls are live.
     unsafe {
         let mut flags = 0;
         if core::ffi::CStr::from_ptr((*mouse_model()).cast()) == c"popup_setpos" {
@@ -145,7 +147,8 @@ pub unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
     }
 }
 use crate::storage::memline::reovim_ml_position_char as character;
-unsafe fn word_character(c: i32) -> bool {
+fn word_character(c: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf->b_chartab` is initialized.
     unsafe {
         crate::unicode::reovim_isword(
             c,
@@ -775,10 +778,12 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         *position(*crate::value::window::host::current_win()),
                         with_mouse_state(|s| s.original_cursor),
                     ) {
-                        super::word_start(position(*crate::value::window::host::current_win()));
-                        super::word_end(crate::value::window::host::visual());
+                        super::word_start(&mut *position(
+                            *crate::value::window::host::current_win(),
+                        ));
+                        super::word_end(&mut *crate::value::window::host::visual());
                     } else {
-                        super::word_start(crate::value::window::host::visual());
+                        super::word_start(&mut *crate::value::window::host::visual());
                         let p = crate::storage::memline::reovim_ml_position(position(
                             *crate::value::window::host::current_win(),
                         ));
@@ -795,7 +800,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                                     crate::value::mbyte::retired::utf_composinglike,
                                 );
                         }
-                        super::word_end(position(*crate::value::window::host::current_win()));
+                        super::word_end(&mut *position(*crate::value::window::host::current_win()));
                     }
                 }
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -841,9 +846,9 @@ pub fn reovim_nv_mouse(cap: &mut control::Command) {
         reovim_do_mouse(cap.operator, cap.character, -1, cap.count_one, false);
     }
 }
-/// # Safety
-/// Insert mode observes window validity and reacquires current state after click/arrow callbacks.
-pub unsafe extern "C" fn reovim_ins_mouse(c: i32) {
+/// Handle a mouse click/drag/release in Insert mode.
+pub fn reovim_ins_mouse(c: i32) {
+    // SAFETY: Single-threaded editor runtime; window validity and insert arrow state are live.
     unsafe {
         let old = *crate::value::window::host::current_win();
         crate::input::edit::ui::reovim_undisplay_dollar();
