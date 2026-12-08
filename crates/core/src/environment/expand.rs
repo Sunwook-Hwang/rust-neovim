@@ -1,8 +1,7 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
-use crate::os_shell::argv::escape_text;
 use crate::paths::{after_pathsep, is_pathsep};
-use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
+use crate::text::{reovim_text_chartab, reovim_text_skipwhite};
 use core::{cell::RefCell, ffi::CStr, ptr};
 
 const CT_ID_CHAR: u32 = 0x20;
@@ -74,25 +73,21 @@ unsafe fn vim_is_file_c(c: i32) -> bool {
     }
 }
 
-// A lone tilde borrows the cached home. Lookups and adjusted/escaped copies use the editor allocator.
-struct Value {
-    text: *mut u8,
-    owned: bool,
-}
-impl Drop for Value {
-    fn drop(&mut self) {
-        if self.owned {
-            unsafe { xfree(self.text.cast()) };
+/// Pure Safe Rust backslash-escaper for spaces and tabs in expanded env values.
+fn escape_spaces_tabs(bytes: &[u8]) -> Vec<u8> {
+    let extra = bytes.iter().filter(|&&b| b == b' ' || b == b'\t').count();
+    let mut out = Vec::with_capacity(bytes.len() + extra);
+    for &b in bytes {
+        if b == b' ' || b == b'\t' {
+            out.push(b'\\');
         }
+        out.push(b);
     }
-}
-impl Value {
-    fn allocated(text: *mut u8) -> Self {
-        Self { text, owned: true }
-    }
+    out
 }
 
-unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, usize)> {
+unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Vec<u8>, usize)> {
+    // SAFETY: Caller provides NUL-terminated `src` and writable `dst` of at least `max_name + 1` bytes.
     unsafe {
         if src[0] == b'$' {
             let brace = cfg!(unix) && src[1] == b'{';
@@ -115,19 +110,21 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
                 return None;
             }
             *dst.add(len) = 0;
-            return Some((
-                Value::allocated(super::runtime::reovim_vim_getenv(dst)),
-                start + len + usize::from(brace),
-            ));
+            let raw = super::runtime::reovim_vim_getenv(dst);
+            if raw.is_null() {
+                return None;
+            }
+            let bytes = CStr::from_ptr(raw.cast()).to_bytes().to_vec();
+            xfree(raw.cast());
+            return Some((bytes, start + len + usize::from(brace)));
         }
         if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
-            return Some((
-                Value {
-                    text: homedir_ptr(),
-                    owned: false,
-                },
-                1,
-            ));
+            let home = homedir_ptr();
+            if home.is_null() {
+                return None;
+            }
+            let bytes = CStr::from_ptr(home.cast()).to_bytes().to_vec();
+            return Some((bytes, 1));
         }
         #[cfg(unix)]
         {
@@ -141,10 +138,13 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
             ptr::copy_nonoverlapping(src.as_ptr(), dst, len);
             *dst.add(len) = 0;
             if len > 0 {
-                return Some((
-                    Value::allocated(super::users::reovim_os_get_userdir(dst.add(1))),
-                    len,
-                ));
+                let raw = super::users::reovim_os_get_userdir(dst.add(1));
+                if raw.is_null() {
+                    return None;
+                }
+                let bytes = CStr::from_ptr(raw.cast()).to_bytes().to_vec();
+                xfree(raw.cast());
+                return Some((bytes, len));
             }
         }
         None
@@ -152,39 +152,30 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
 }
 
 unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option<(usize, usize)> {
+    // SAFETY: Caller provides NUL-terminated `src` and writable `dst` of `room` bytes.
     unsafe {
         let (mut value, mut consumed) = lookup(src, dst, room - 1)?;
-        if value.text.is_null() || *value.text == 0 {
+        if value.is_empty() {
             return None;
         }
         #[cfg(windows)]
-        {
-            if *crate::autocmd::retired::p_ssl.get() != 0
-                && !super::strchr(value.text, i32::from(b'\\')).is_null()
-            {
-                value = Value::allocated(crate::allocation::xstrdup(value.text));
-                crate::fileio::reovim_fileio_forward_slash(value.text);
+        if *crate::autocmd::retired::p_ssl.get() != 0 {
+            for b in &mut value {
+                if *b == b'\\' {
+                    *b = b'/';
+                }
             }
         }
-        if esc
-            && CStr::from_ptr(value.text.cast())
-                .to_bytes()
-                .iter()
-                .any(|&b| b == b' ' || b == b'\t')
-        {
-            value = Value::allocated(escape_text(
-                value.text,
-                c" \t".as_ptr().cast(),
-                b'\\' as _,
-                false,
-            ));
+        if esc && value.iter().any(|&b| b == b' ' || b == b'\t') {
+            value = escape_spaces_tabs(&value);
         }
-        let len = length(value.text);
+        let len = value.len();
         // The pinned expansion reserves an extra byte beyond the terminating NUL.
         if len + (src.len() - consumed) >= room {
             return None;
         }
-        ptr::copy_nonoverlapping(value.text, dst, len + 1);
+        ptr::copy_nonoverlapping(value.as_ptr(), dst, len);
+        *dst.add(len) = 0;
         if after_pathsep(dst, dst.add(len))
             && !(cfg!(windows) && *dst.add(len - 1) == b':')
             && is_pathsep(i32::from(src[consumed]))
@@ -285,7 +276,16 @@ pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::HomeDirCache;
+    use super::{HomeDirCache, escape_spaces_tabs};
+
+    #[test]
+    fn escape_spaces_tabs_escapes_only_whitespace() {
+        assert_eq!(
+            escape_spaces_tabs(b"/Users/my dir/a\tb"),
+            b"/Users/my\\ dir/a\\\tb"
+        );
+        assert_eq!(escape_spaces_tabs(b"/plain/path"), b"/plain/path");
+    }
 
     #[test]
     fn home_dir_cache_stores_nul_terminated_path_and_clears() {

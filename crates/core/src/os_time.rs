@@ -3,9 +3,8 @@ use crate::event::loop_state::reovim_event_loop_loop_poll_events;
 use crate::runtime_rs::uv::os;
 use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
-use core::ffi::CStr;
+use core::cell::RefCell;
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
 
 const LOGLVL_ERR: i32 = 4;
 
@@ -22,11 +21,11 @@ pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
-use crate::ffi::libc_ext::strftime;
 #[cfg(windows)]
-use crate::ffi::libc_ext::{_localtime64, _time64};
+use crate::ffi::libc_ext::_localtime64;
+use crate::ffi::libc_ext::strftime;
 #[cfg(unix)]
-use crate::ffi::libc_ext::{localtime_r, strptime, time, tzset};
+use crate::ffi::libc_ext::{localtime_r, strptime, tzset};
 
 fn clamp_delay_ms(ms: u64) -> i64 {
     ms.min(i32::MAX as u64) as i64
@@ -37,22 +36,19 @@ fn remaining_delay_ms(remaining: i64, before_ns: u64, now_ns: u64) -> i64 {
 }
 
 #[cfg(unix)]
-fn tz_cache_matches(cached: &[u8], tz: &[u8]) -> bool {
-    cached == &tz[..tz.len().min(63)]
+fn update_tz_cache(cached: &mut Vec<u8>, tz: &[u8]) -> bool {
+    if cached.as_slice() == tz {
+        return false;
+    }
+    cached.clear();
+    cached.extend_from_slice(tz);
+    true
 }
 
-unsafe fn calendar_seconds() -> i64 {
-    #[cfg(unix)]
-    {
-        #[allow(clippy::unnecessary_cast)]
-        // SAFETY: `time(NULL)` reads the system wall clock without pointer dereference.
-        let raw = unsafe { time(ptr::null_mut()) } as i64;
-        raw
-    }
-    #[cfg(windows)]
-    // SAFETY: `_time64(NULL)` reads the system wall clock without pointer dereference.
-    unsafe {
-        _time64(ptr::null_mut())
+fn calendar_seconds() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
     }
 }
 
@@ -141,25 +137,22 @@ pub unsafe extern "C" fn reovim_os_sleep(ms: u64) {
 }
 
 #[cfg(unix)]
-static TZ_CACHE: SyncCell<[u8; 64]> = SyncCell::new([0; 64]);
+thread_local! {
+    static TZ_CACHE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 unsafe extern "C" fn reovim_os_localtime_r(seconds: i64, result: *mut c_void) -> *mut c_void {
+    #[cfg(unix)]
+    {
+        let tz = crate::environment::access::getenv_bytes(c"TZ").unwrap_or_default();
+        let changed = TZ_CACHE.with(|cell| update_tz_cache(&mut cell.borrow_mut(), &tz));
+        if changed {
+            // SAFETY: Main-thread timezone refresh after `TZ` environment variable changed.
+            unsafe { tzset() };
+        }
+    }
     // SAFETY: Called on the main thread with writable `tm` storage `result`.
     unsafe {
-        #[cfg(unix)]
-        {
-            let mut tz = crate::environment::reovim_os_getenv_noalloc(c"TZ".as_ptr().cast());
-            if tz.is_null() {
-                tz = c"".as_ptr().cast_mut().cast();
-            }
-            let cache = TZ_CACHE.get().cast::<u8>();
-            let old = CStr::from_ptr(cache.cast()).to_bytes();
-            let new = CStr::from_ptr(tz.cast()).to_bytes();
-            if !tz_cache_matches(old, new) {
-                tzset();
-                reovim_text_strlcpy(cache, tz, 64);
-            }
-        }
         let local = calendar_local(seconds, result);
         #[cfg(windows)]
         if !local.is_null() {
@@ -224,8 +217,7 @@ pub unsafe extern "C" fn reovim_os_strptime(
 }
 
 pub unsafe extern "C" fn reovim_os_time() -> u64 {
-    // SAFETY: Reads the system wall clock in seconds.
-    unsafe { calendar_seconds() as u64 }
+    calendar_seconds() as u64
 }
 
 pub use reovim_os_delay as entry_os_delay;
@@ -290,10 +282,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn tz_cache_matches_prefix_up_to_63_bytes() {
-        assert!(tz_cache_matches(b"UTC", b"UTC"));
-        assert!(!tz_cache_matches(b"UTC", b"Asia/Seoul"));
+    fn tz_cache_tracks_changes_without_truncation() {
+        let mut cache = Vec::new();
+        assert!(!update_tz_cache(&mut cache, b""));
+        assert!(update_tz_cache(&mut cache, b"UTC"));
+        assert!(!update_tz_cache(&mut cache, b"UTC"));
         let long = [b'A'; 80];
-        assert!(tz_cache_matches(&long[..63], &long));
+        assert!(update_tz_cache(&mut cache, &long));
+        assert!(!update_tz_cache(&mut cache, &long));
+        assert_eq!(cache.len(), 80);
     }
 }
