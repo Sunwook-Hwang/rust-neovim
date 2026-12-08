@@ -807,6 +807,16 @@ impl<'a, Tag> LiveRef<'a, Tag> {
             _life: PhantomData,
         })
     }
+
+    /// Safely borrows an inline embedded native struct at `offset` within `self`.
+    #[inline(always)]
+    pub fn sub_ref<OtherTag, T>(self, offset: FieldOffset<Tag, T>) -> LiveRef<'a, OtherTag> {
+        LiveRef {
+            raw: TypedRef::from_raw(self.field_ptr(offset).cast())
+                .expect("embedded field of live struct is non-null"),
+            _life: PhantomData,
+        }
+    }
 }
 
 impl<'a, Tag> LiveRefMut<'a, Tag> {
@@ -1131,6 +1141,23 @@ impl<'a> LiveWindow<'a> {
     #[inline(always)]
     pub fn prev(self) -> Option<LiveWindow<'a>> {
         self.read_linked(win::PREV)
+    }
+
+    #[inline(always)]
+    pub fn alist(self) -> Option<LiveAlist<'a>> {
+        self.read_linked(win::ALIST)
+    }
+}
+
+impl<'a> LiveWinInfo<'a> {
+    #[inline(always)]
+    pub fn window(self) -> Option<LiveWindow<'a>> {
+        self.read_linked(wininfo::WINDOW)
+    }
+
+    #[inline(always)]
+    pub fn mark(self) -> LiveFMark<'a> {
+        self.sub_ref(wininfo::MARK)
     }
 }
 

@@ -167,7 +167,7 @@ pub struct Exarg {
 
 // --- L6 (`screen`) ---
 
-pub const WIN_RIGHTLEFT: usize = 1008;
+pub const WIN_RIGHTLEFT: usize = reovim_base::typed_refs::win::RIGHTLEFT.offset();
 
 /// Transparent wrapper marking raw-pointer-bearing statics as `Sync` for Neovim's single-threaded
 /// main-loop globals.
@@ -419,15 +419,15 @@ pub struct Commands {
     pub capacity: usize,
     pub items: *mut Command,
 }
-pub const B_P_AI: usize = 10108;
-pub const B_P_LISP: usize = 10544;
-pub const B_P_PI: usize = 10600;
-pub const B_P_TS: usize = 10696;
+pub const B_P_AI: usize = reovim_base::typed_refs::buf::AUTOINDENT.offset();
+pub const B_P_LISP: usize = reovim_base::typed_refs::buf::LISP.offset();
+pub const B_P_PI: usize = reovim_base::typed_refs::buf::PRESERVEINDENT.offset();
+pub const B_P_TS: usize = reovim_base::typed_refs::buf::TABSTOP_VALUE.offset();
 pub const B_P_VTS_ARRAY: usize = reovim_base::window_consts::CLEANUP_B_P_VTS_ARRAY;
 
-pub const BUFFER_CHARTAB: usize = 5592;
-pub const W_VALID_CURSOR: usize = 544;
-pub const W_BOTFILL: usize = 380;
+pub const BUFFER_CHARTAB: usize = reovim_base::typed_refs::buf::CHARTAB.offset();
+pub const W_VALID_CURSOR: usize = reovim_base::typed_refs::win::VALID_CURSOR.offset();
+pub const W_BOTFILL: usize = reovim_base::typed_refs::win::BOTFILL.offset();
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -459,7 +459,7 @@ pub struct BlockDefinition {
     pub remaining_fields: [i32; 10],
 }
 
-pub const LINE_COUNT_OFFSET: usize = 8;
+pub const LINE_COUNT_OFFSET: usize = reovim_base::typed_refs::buf::LINES.offset();
 
 #[repr(C)]
 pub struct FuzzyString {

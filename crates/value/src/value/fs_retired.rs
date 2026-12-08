@@ -40,15 +40,17 @@ pub(super) use crate::filesystem::reovim_os_fileinfo_fd as os_fileinfo_fd;
 
 use crate::options::ids::{K_OPT_PATH, K_OPT_WILDIGNORECASE};
 
+#[repr(C)]
+struct OptionVarHeader {
+    _head: [u8; crate::options::OPTION_VAR],
+    var: *mut c_void,
+}
+
+const _: () = assert!(core::mem::offset_of!(OptionVarHeader, var) == crate::options::OPTION_VAR);
+
 fn option_var_ptr(opt_idx: i32) -> *mut c_void {
-    // SAFETY: `opt_idx` is a valid option ID on the editor main thread.
-    unsafe {
-        let opt = crate::options::retired::get_option(opt_idx);
-        *(opt
-            .cast::<u8>()
-            .add(crate::options::OPTION_VAR)
-            .cast::<*mut c_void>())
-    }
+    // SAFETY: `opt_idx` is a valid option ID on the editor main thread; `OptionVarHeader` matches the `vimoption_T::var` ABI offset.
+    unsafe { (*crate::options::retired::get_option(opt_idx).cast::<OptionVarHeader>()).var }
 }
 
 pub(super) fn fs_lstat(path: &core::ffi::CStr) -> Option<FileData> {
@@ -71,10 +73,12 @@ pub(super) unsafe extern "C" fn fs_stream_seek(
 ) -> i32 {
     #[cfg(unix)]
     {
+        // SAFETY: Caller passes a valid `FILE*` stream on the editor main thread.
         unsafe { fseeko(stream, offset, whence) }
     }
     #[cfg(windows)]
     {
+        // SAFETY: Caller passes a valid `FILE*` stream on the editor main thread.
         unsafe { _fseeki64(stream, offset, whence) }
     }
 }
@@ -195,6 +199,7 @@ pub unsafe extern "C" fn entry_modify_fname(
     bufp: *mut *mut u8,
     fnamelen: *mut usize,
 ) -> i32 {
+    // SAFETY: Caller satisfies the `modify_fname` C ABI pointer contract on the main thread.
     unsafe { reovim_fs_modify_fname(src, tilde_file, usedlen, fnamep, bufp, fnamelen) }
 }
 
@@ -208,6 +213,7 @@ macro_rules! eval_entry {
             rettv: *mut Value,
             _fptr: *mut c_void,
         ) {
+            // SAFETY: Caller satisfies the eval builtin `argvars`/`rettv` ABI contract on the main thread.
             unsafe { super::$kernel(argvars, rettv) }
         }
     )*};

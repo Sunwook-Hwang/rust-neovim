@@ -67,24 +67,28 @@ pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
     // SAFETY: Caller guarantees `tab` is a live `tabpage_T*` for the duration of this call.
     unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }.map_or(2, min_rows_live)
 }
-control!(reovim_only_one_window,()->bool,{
- if super::host::firsttab_live().and_then(|t| t.next()).is_some() { return false; }
- let curwin = super::host::curwin_live();
- let curbuf_is_help = eval_retired::reovim_window_help_buffer(*super::host::current_buf());
- let mut count = 0;
- for w_ref in super::host::windows_iter() {
-  let w = w_ref.as_live();
-  if let Some(b) = w.buffer() {
-   let is_aux = (eval_retired::reovim_window_help_buffer(b.as_ptr()) && !curbuf_is_help)
-    || w.is_floating()
-    || w.read(reovim_base::typed_refs::win::PREVIEW) != 0;
-   if (!is_aux || Some(w) == curwin) && !crate::value::window::eval_retired::reovim_window_aucmd(w.as_ptr()) {
-    count += 1;
-   }
-  }
- }
- count <= 1
-});
+pub fn reovim_only_one_window() -> bool {
+    if super::host::firsttab_live()
+        .and_then(reovim_base::typed_refs::LiveTabpage::next)
+        .is_some()
+    {
+        return false;
+    }
+    let curwin = super::host::curwin_live();
+    let curbuf_is_help = super::host::curbuf_live().is_some_and(super::host::is_buffer_help);
+    let mut count = 0;
+    for w in super::host::windows_live_iter() {
+        if let Some(b) = w.buffer() {
+            let is_aux = (super::host::is_buffer_help(b) && !curbuf_is_help)
+                || w.is_floating()
+                || w.read(reovim_base::typed_refs::win::PREVIEW) != 0;
+            if (!is_aux || Some(w) == curwin) && !super::host::is_window_aucmd(w) {
+                count += 1;
+            }
+        }
+    }
+    count <= 1
+}
 pub extern "C" fn reovim_prevwin_curwin() -> *mut c_void {
     if reovim_base::editor_globals::cmdwin_type() != 0
         && let Some(prev) = super::host::prevwin_live()

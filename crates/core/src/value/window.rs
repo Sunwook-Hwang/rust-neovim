@@ -3773,6 +3773,100 @@ pub mod host {
     pub fn buffers_iter() -> reovim_base::typed_refs::BufferIter {
         iter_global(first_buffer())
     }
+
+    #[inline]
+    pub fn tabpages_live_iter<'a>() -> impl Iterator<Item = reovim_base::typed_refs::LiveTabpage<'a>>
+    {
+        core::iter::successors(firsttab_live(), |t| t.next())
+    }
+
+    #[inline]
+    pub fn windows_live_iter<'a>() -> impl Iterator<Item = reovim_base::typed_refs::LiveWindow<'a>>
+    {
+        core::iter::successors(firstwin_live(), |w| w.next())
+    }
+
+    #[inline]
+    pub fn buffers_live_iter<'a>() -> impl Iterator<Item = reovim_base::typed_refs::LiveBuffer<'a>>
+    {
+        core::iter::successors(firstbuf_live(), |b| b.next())
+    }
+
+    #[inline]
+    pub fn hidden_option_val() -> bool {
+        read_global(super::HIDDEN_OPTION) != 0
+    }
+
+    #[inline]
+    pub fn command_flags_val() -> i32 {
+        read_global(super::COMMAND_FLAGS)
+    }
+
+    #[inline]
+    pub fn auto_chdir_val() -> bool {
+        read_global(super::AUTO_CHDIR_OPTION) != 0
+    }
+
+    #[inline]
+    pub fn starting_val() -> i32 {
+        read_global(super::STARTING)
+    }
+
+    #[inline]
+    pub fn modeline_lines_val() -> i64 {
+        read_global(super::MODELINE_LINES)
+    }
+
+    #[inline]
+    pub fn start_of_line_val() -> bool {
+        read_global(start_of_line()) != 0
+    }
+
+    #[inline]
+    pub fn jump_options_val() -> u32 {
+        read_global(super::JUMP_OPTIONS)
+    }
+
+    #[inline]
+    pub fn foldlevel_start_val() -> i64 {
+        read_global(super::FOLDLEVEL_START)
+    }
+
+    #[inline]
+    pub fn cmdwin_buffer_ptr() -> *mut c_void {
+        read_global(cmdwin_buffer())
+    }
+
+    #[inline]
+    pub fn is_buffer_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+        // SAFETY: `b` is a live `buf_T` on the editor main thread.
+        unsafe { super::eval_retired::reovim_window_buffer_changed(b.as_ptr()) }
+    }
+
+    #[inline]
+    pub fn is_buffer_empty(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+        // SAFETY: `b` is a live `buf_T` on the editor main thread.
+        unsafe { buffer_empty(b.as_ptr()) }
+    }
+
+    #[inline]
+    pub fn is_buffer_help(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+        // SAFETY: `b` is a live `buf_T` on the editor main thread.
+        unsafe { super::eval_retired::reovim_window_help_buffer(b.as_ptr()) }
+    }
+
+    #[inline]
+    pub fn is_window_aucmd(w: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
+        // SAFETY: `w` is a live `win_T` on the editor main thread.
+        unsafe { super::eval_retired::reovim_window_aucmd(w.as_ptr()) }
+    }
+
+    #[inline]
+    pub fn default_fmark_live<'a>() -> reovim_base::typed_refs::LiveFMark<'a> {
+        // SAFETY: `default_fmark()` returns a thread-local initialized `Mark` (`fmark_T`) pointer.
+        unsafe { reovim_base::typed_refs::LiveFMark::from_raw(default_fmark()) }
+            .expect("default fmark is non-null")
+    }
 }
 
 pub use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
