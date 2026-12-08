@@ -267,7 +267,12 @@ pub(crate) fn reovim_win_line(
             preparation.extra = true;
         }
         let mut previous_start = -2;
-        reovim_winline_inversion(win_ref, &mut *line, visual.no_invert, &mut previous_start);
+        reovim_winline_inversion(
+            win_ref.as_live(),
+            &mut *line,
+            visual.no_invert,
+            &mut previous_start,
+        );
         let mut area = AreaState::default();
         if column_rows == 0 && draw_text && !foldtext {
             let offset = position.offset_from(text) as i32;
@@ -459,30 +464,30 @@ pub(crate) fn reovim_win_line(
                 let mut off = (*line).offset;
                 let mut vcol = (*line).virtual_column;
                 let char_attr = (*line).character_attribute;
-                let linebuf_char = retired::linebuf_char();
-                let linebuf_attr = retired::linebuf_attr();
-                let linebuf_vcol = retired::linebuf_vcol();
                 let fast_limit = width - 1;
-                while col < fast_limit {
-                    if has_decor && position.offset_from(text) as i32 > (*decor).col_last {
-                        break;
+                crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
+                    while col < fast_limit {
+                        if has_decor && position.offset_from(text) as i32 > (*decor).col_last {
+                            break;
+                        }
+                        let b = *position;
+                        if !(0x20..=0x7e).contains(&b) {
+                            break;
+                        }
+                        // Next byte >= 0x80 could be a combining mark on this ASCII base.
+                        if *position.add(1) >= 0x80 {
+                            break;
+                        }
+                        let idx = off as usize;
+                        chars[idx] = super::super::ascii_cell(b);
+                        attrs[idx] = char_attr;
+                        vcols[idx] = vcol;
+                        position = position.add(1);
+                        off += 1;
+                        col += 1;
+                        vcol += 1;
                     }
-                    let b = *position;
-                    if !(0x20..=0x7e).contains(&b) {
-                        break;
-                    }
-                    // Next byte >= 0x80 could be a combining mark on this ASCII base.
-                    if *position.add(1) >= 0x80 {
-                        break;
-                    }
-                    *linebuf_char.add(off as usize) = super::super::ascii_cell(b);
-                    *linebuf_attr.add(off as usize) = char_attr;
-                    *linebuf_vcol.add(off as usize) = vcol;
-                    position = position.add(1);
-                    off += 1;
-                    col += 1;
-                    vcol += 1;
-                }
+                });
                 if col != start_col {
                     previous_column = vcol - 1;
                     (*line).column = col;

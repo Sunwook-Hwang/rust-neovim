@@ -156,6 +156,40 @@ impl<'a> LineBufPlanesMut<'a> {
         self.attrs[start..end].fill(attr);
         self.vcols[start..end].fill(-1);
     }
+
+    fn mirror_span(
+        &mut self,
+        scratch_u32: &mut [u32],
+        scratch_i32: &mut [i32],
+        first: usize,
+        last: usize,
+        width: usize,
+    ) {
+        if width == 0 || first >= last {
+            return;
+        }
+        mirror_chars_in_place(
+            &mut self.chars[..width],
+            &mut scratch_u32[..width],
+            first,
+            last,
+            width,
+        );
+        mirror_i32_in_place(
+            &mut self.attrs[..width],
+            &mut scratch_i32[..width],
+            first,
+            last,
+            width,
+        );
+        mirror_i32_in_place(
+            &mut self.vcols[..width],
+            &mut scratch_i32[..width],
+            first,
+            last,
+            width,
+        );
+    }
 }
 
 /// Borrows `Grid`'s cell planes as Safe Rust slices at the FFI boundary.
@@ -360,6 +394,19 @@ impl GridLineState {
         self.last = last;
         self.clear_to = clear_to;
         self.flags |= SLF_RIGHTLEFT;
+    }
+
+    fn mirror_planes(&mut self, first: i32, last: i32, width: i32) {
+        if width <= 0 || first < 0 || last <= first {
+            return;
+        }
+        let f = first as usize;
+        let l = last as usize;
+        let w = width as usize;
+        self.with_planes_mut(|state, mut lb| {
+            state.ensure_scratch(w);
+            lb.mirror_span(&mut state.scratch_u32, &mut state.scratch_i32, f, l, w);
+        });
     }
 
     fn take_flush(&mut self) -> Option<GridLineFlush> {
@@ -1030,6 +1077,14 @@ pub fn grid_line_cursor_goto(col: i32) {
     let (handle, row) = with_grid_line(|s| (s.grid_handle, s.row));
     crate::ui::reovim_ui_grid_cursor_goto(handle, row, col);
 }
+/// Mirrors the `[first, last)` active span of `linebuf_*` planes for right-to-left display.
+pub(crate) fn linebuf_mirror_slices(first: &mut i32, last: &mut i32, clear: &mut i32, width: i32) {
+    with_grid_line(|s| s.mirror_planes(*first, *last, width));
+    let (new_first, new_last, new_clear) = mirrored_bounds(*first, *last, *clear, width);
+    *first = new_first;
+    *last = new_last;
+    *clear = new_clear;
+}
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn linebuf_mirror(
@@ -1038,25 +1093,9 @@ pub unsafe extern "C" fn linebuf_mirror(
     clear: *mut i32,
     width: i32,
 ) {
-    // SAFETY: Line buffers (`chars`, `attrs`, `vcols`) are allocated for at least `width` entries,
-    // and `0 <= *first <= *last <= width`.
+    // SAFETY: Caller passes valid mutable `first`, `last`, and `clear` pointers within `width`.
     unsafe {
-        let f = *first as usize;
-        let l = *last as usize;
-        let w = width as usize;
-        let chars = core::slice::from_raw_parts_mut(*GridCtl.chars(), w);
-        let attrs = core::slice::from_raw_parts_mut(*GridCtl.attrs(), w);
-        let vcols = core::slice::from_raw_parts_mut(*GridCtl.vcols(), w);
-        with_grid_line(|s| {
-            s.ensure_scratch(w);
-            mirror_chars_in_place(chars, &mut s.scratch_u32[..w], f, l, w);
-            mirror_i32_in_place(attrs, &mut s.scratch_i32[..w], f, l, w);
-            mirror_i32_in_place(vcols, &mut s.scratch_i32[..w], f, l, w);
-        });
-        let (new_first, new_last, new_clear) = mirrored_bounds(*first, *last, *clear, width);
-        *first = new_first;
-        *last = new_last;
-        *clear = new_clear;
+        linebuf_mirror_slices(&mut *first, &mut *last, &mut *clear, width);
     }
 }
 /// Mirrors the active grid line buffer for right-to-left display within `width`.
@@ -1065,15 +1104,7 @@ pub fn grid_line_mirror(width: i32) {
         let Some((first, last, clear)) = s.prepare_mirror() else {
             return;
         };
-        s.with_planes_mut(|state, lb| {
-            let f = first as usize;
-            let l = last as usize;
-            let w = width as usize;
-            state.ensure_scratch(w);
-            mirror_chars_in_place(&mut lb.chars[..w], &mut state.scratch_u32[..w], f, l, w);
-            mirror_i32_in_place(&mut lb.attrs[..w], &mut state.scratch_i32[..w], f, l, w);
-            mirror_i32_in_place(&mut lb.vcols[..w], &mut state.scratch_i32[..w], f, l, w);
-        });
+        s.mirror_planes(first, last, width);
         let (new_first, new_last, new_clear) = mirrored_bounds(first, last, clear, width);
         s.finish_mirror(new_first, new_last, new_clear);
     });
@@ -2148,6 +2179,18 @@ mod tests {
             (lb.chars[0], lb.attrs[0], lb.vcols[0]),
             (ascii(b'z'), 7, -1)
         );
+
+        let mut scratch_u = [0u32; 4];
+        let mut scratch_i = [0i32; 4];
+        lb.chars
+            .copy_from_slice(&[ascii(b'a'), ascii(b'b'), ascii(b'c'), ascii(b' ')]);
+        lb.attrs.copy_from_slice(&[1, 2, 3, 0]);
+        lb.vcols.copy_from_slice(&[10, 11, 12, -1]);
+        lb.mirror_span(&mut scratch_u, &mut scratch_i, 0, 3, 4);
+        assert_eq!(lb.chars[1..4], [ascii(b'c'), ascii(b'b'), ascii(b'a')]);
+        assert_eq!(lb.attrs[1..4], [3, 2, 1]);
+        assert_eq!(lb.vcols[1..4], [12, 11, 10]);
+        assert_eq!(mirrored_bounds(0, 3, 4, 4), (0, 1, 4));
     }
 
     #[test]

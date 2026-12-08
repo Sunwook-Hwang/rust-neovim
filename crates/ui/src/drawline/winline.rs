@@ -7,7 +7,7 @@ use super::{
 use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{WindowRef, win as win_fields};
+use reovim_state::typed_refs::{LiveWindow, WindowRef, win as win_fields};
 
 // Verified offsets and constants from the retired `drawline.c` winline host table.
 const WINDOW_OLD_FIRST: usize = 172;
@@ -587,21 +587,25 @@ pub(super) fn reovim_winline_finish_row(
                 .field(reovim_state::typed_refs::win::RIGHTLEFT)
                 == 0;
         let mut draw = (*line).column - (*line).bogus_columns;
-        for i in draw..view_width {
-            *retired::linebuf_vcol().offset(((*line).offset + i - draw) as isize) =
-                (*line).virtual_column - 1;
-        }
-        if (*line).bogus_columns != 0
-            && ((*line).low_priority_attribute != 0 || (*line).line_attribute != 0)
-        {
-            let attr = combine((*line).low_priority_attribute, (*line).line_attribute);
-            while draw < view_width {
-                *retired::linebuf_char().offset((*line).offset as isize) =
-                    u32::from_ne_bytes([b' ', 0, 0, 0]);
-                *retired::linebuf_attr().offset((*line).offset as isize) = attr;
-                (*line).offset += 1;
-                draw += 1;
-            }
+        let has_bogus_attr = (*line).bogus_columns != 0
+            && ((*line).low_priority_attribute != 0 || (*line).line_attribute != 0);
+        let bogus_attr = if has_bogus_attr {
+            combine((*line).low_priority_attribute, (*line).line_attribute)
+        } else {
+            0
+        };
+        if draw < view_width {
+            crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
+                let start_off = (*line).offset as usize;
+                let len = (view_width - draw) as usize;
+                vcols[start_off..start_off + len].fill((*line).virtual_column - 1);
+                if has_bogus_attr {
+                    chars[start_off..start_off + len].fill(super::ascii_cell(b' '));
+                    attrs[start_off..start_off + len].fill(bogus_attr);
+                    (*line).offset += len as i32;
+                    draw = view_width;
+                }
+            });
         }
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
         let buffer = *win_ref.field(reovim_state::typed_refs::win::BUFFER);
@@ -1023,16 +1027,13 @@ pub(super) fn reovim_winline_highlights(
         }
     }
 }
-/// # Safety
-/// The window and line variables satisfy the Native inversion preparation contract.
 pub(super) fn reovim_winline_inversion(
-    win: WindowRef,
+    live_win: LiveWindow<'_>,
     line: &mut LineVars,
     no_invert: bool,
     previous: &mut i32,
 ) {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let win_vcol = unsafe { win.read(win_fields::VIRTUAL_COLUMN) };
+    let win_vcol = live_win.read(win_fields::VIRTUAL_COLUMN);
     let (from_col, prev) = apply_visual_inversion(
         line.from_column,
         line.to_column,
@@ -1425,6 +1426,29 @@ pub struct AreaState {
     pub saved_search_from_match: bool,
     pub extmark: i32,
 }
+/// Measures the cell width of the first cluster at a NUL-terminated pointer in O(1) time.
+///
+/// # Safety
+/// `p` must point to a valid NUL-terminated UTF-8 byte sequence.
+unsafe fn cstr_cell_prefix(p: *const u8) -> i32 {
+    // SAFETY: Caller guarantees `p` is a valid NUL-terminated UTF-8 pointer.
+    unsafe {
+        if *p < 128 {
+            return 1;
+        }
+        let mut buf = [0u8; 8];
+        let mut len = 0usize;
+        while len < buf.len() {
+            let b = *p.add(len);
+            if b == 0 {
+                break;
+            }
+            buf[len] = b;
+            len += 1;
+        }
+        super::slice_cells(&buf[..len])
+    }
+}
 unsafe fn starts_area(
     line: *mut LineVars,
     position: *const u8,
@@ -1435,11 +1459,11 @@ unsafe fn starts_area(
     unsafe {
         (*line).virtual_column == (*line).from_column
             || ((*line).virtual_column + 1 == (*line).from_column
-                && (((*line).extra_count == 0 && text_cells(position) > 1)
+                && (((*line).extra_count == 0 && cstr_cell_prefix(position) > 1)
                     || (include_extra
                         && (*line).extra_count > 0
                         && !(*line).extra_pointer.is_null()
-                        && text_cells((*line).extra_pointer) > 1)))
+                        && cstr_cell_prefix((*line).extra_pointer) > 1)))
             || (previous == previous_start
                 && previous < (*line).virtual_column
                 && (*line).virtual_column < (*line).to_column)
@@ -1714,8 +1738,6 @@ pub(super) unsafe fn kernel_character(
         out.position = out.position.wrapping_add(1);
     }
 }
-
-use super::text_cells;
 
 pub mod check;
 

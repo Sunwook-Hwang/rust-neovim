@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     decoration::{NativeVec, VirtChunk},
-    drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, decoration_state, retired, screen_host},
+    drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, decoration_state, screen_host},
     value::mbyte::Position,
 };
 use core::ptr;
@@ -42,27 +42,30 @@ pub(super) fn reovim_winline_eol_highlight(
                         .line))
                 || previous)
         {
-            if line.column >= width {
-                line.offset -= 1;
-                line.column -= 1;
-            } else {
-                *retired::linebuf_char().add(line.offset as usize) = super::super::ascii_cell(b' ');
-            }
-            if area == 0 && !has_fold {
-                crate::matches::get_search_match_hl(
-                    w,
-                    &*screen_search(),
-                    column,
-                    &mut line.character_attribute,
-                );
-            }
-            let attr = if line.cursorline_attribute != 0 {
-                combine(line.cursorline_attribute, line.character_attribute)
-            } else {
-                line.character_attribute
-            };
-            *retired::linebuf_attr().add(line.offset as usize) = attr;
-            *retired::linebuf_vcol().add(line.offset as usize) = line.virtual_column;
+            crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
+                if line.column >= width {
+                    line.offset -= 1;
+                    line.column -= 1;
+                } else {
+                    chars[line.offset as usize] = super::super::ascii_cell(b' ');
+                }
+                if area == 0 && !has_fold {
+                    crate::matches::get_search_match_hl(
+                        w,
+                        &*screen_search(),
+                        column,
+                        &mut line.character_attribute,
+                    );
+                }
+                let attr = if line.cursorline_attribute != 0 {
+                    combine(line.cursorline_attribute, line.character_attribute)
+                } else {
+                    line.character_attribute
+                };
+                let off = line.offset as usize;
+                attrs[off] = attr;
+                vcols[off] = line.virtual_column;
+            });
             line.column += 1;
             line.offset += 1;
             line.virtual_column += 1;
@@ -105,9 +108,14 @@ pub(super) fn reovim_winline_eol_finish(
                 line.column + i32::from(eol_pending && eol_offset == 0),
             );
         }
-        for i in line.column..width {
-            *retired::linebuf_vcol().add((line.offset + i - line.column) as usize) =
-                line.virtual_column + i - line.column;
+        if line.column < width {
+            crate::grid::controller::with_linebuf_mut(|_, _, vcols| {
+                let base_off = line.offset as usize;
+                for i in line.column..width {
+                    vcols[base_off + (i - line.column) as usize] =
+                        line.virtual_column + i - line.column;
+                }
+            });
         }
         let window_buffer = *w.field(reovim_state::typed_refs::win::BUFFER);
         let terminal = !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(window_buffer)
@@ -144,31 +152,34 @@ pub(super) fn reovim_winline_eol_finish(
             if base != 0 || line.line_attribute != 0 || terminal {
                 right = i32::MAX;
             }
-            while line.column < width {
-                *retired::linebuf_char().add(line.offset as usize) = super::super::ascii_cell(b' ');
-                let column = line.virtual_column - line.conceal_offset;
-                crate::drawline::reovim_advance_color_col(line, column);
-                let mut attr = base;
-                if highlight_cursor && column == virtual_cursor && line.line != (*cursor).line {
-                    attr = combine(attr, cuc);
-                } else if line.color_columns.first() == Some(&column) {
-                    attr = combine(attr, mc);
+            crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
+                while line.column < width {
+                    let off = line.offset as usize;
+                    chars[off] = super::super::ascii_cell(b' ');
+                    let column = line.virtual_column - line.conceal_offset;
+                    crate::drawline::reovim_advance_color_col(line, column);
+                    let mut attr = base;
+                    if highlight_cursor && column == virtual_cursor && line.line != (*cursor).line {
+                        attr = combine(attr, cuc);
+                    } else if line.color_columns.first() == Some(&column) {
+                        attr = combine(attr, mc);
+                    }
+                    if terminal
+                        && let Ok(idx) = usize::try_from(line.virtual_column)
+                        && let Some(&term_attr) = terminal_attrs.get(idx)
+                    {
+                        attr = combine(attr, term_attr);
+                    }
+                    attr = combine(attr, line.line_attribute);
+                    attrs[off] = attr;
+                    line.offset += 1;
+                    line.column += 1;
+                    line.virtual_column += 1;
+                    if line.virtual_column - line.conceal_offset > right {
+                        break;
+                    }
                 }
-                if terminal
-                    && let Ok(idx) = usize::try_from(line.virtual_column)
-                    && let Some(&term_attr) = terminal_attrs.get(idx)
-                {
-                    attr = combine(attr, term_attr);
-                }
-                attr = combine(attr, line.line_attribute);
-                *retired::linebuf_attr().add(line.offset as usize) = attr;
-                line.offset += 1;
-                line.column += 1;
-                line.virtual_column += 1;
-                if line.virtual_column - line.conceal_offset > right {
-                    break;
-                }
-            }
+            });
         }
         if fold_text.size > 0 {
             crate::drawline::reovim_draw_virt_text_item(

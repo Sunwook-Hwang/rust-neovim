@@ -1,22 +1,8 @@
 //! Retired `drawline.c` (REOVIM_RUST_CORE): its C entry points and native helper callbacks.
 #![allow(non_upper_case_globals)]
 use crate::screen::{FoldInfo, SpellVars};
-use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
-/// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
-pub(super) fn linebuf_char() -> *mut u32 {
-    // SAFETY: `linebuf_char` is a live main-thread global pointer.
-    unsafe { *globals::linebuf_char.get().cast_const().cast() }
-}
-pub(super) fn linebuf_attr() -> *mut i32 {
-    // SAFETY: `linebuf_attr` is a live main-thread global pointer.
-    unsafe { *globals::linebuf_attr.get().cast_const().cast() }
-}
-pub(super) fn linebuf_vcol() -> *mut i32 {
-    // SAFETY: `linebuf_vcol` is a live main-thread global pointer.
-    unsafe { *globals::linebuf_vcol.get().cast_const().cast() }
-}
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
 pub(super) use reovim_display::diff::retired::{
     diff_change_parse, diff_check_with_linestatus, diff_find_change,

@@ -6,7 +6,7 @@ use super::{
 use crate::{
     drawline::{
         ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, decoration_state,
-        grid_host, retired, screen_host,
+        grid_host, screen_host,
     },
     value::mbyte::Position,
 };
@@ -179,26 +179,30 @@ pub(super) unsafe fn kernel_paint(
             // Virtual-line chunks are painted by the enclosing row controller.
         } else if line.skip_cells <= 0 {
             let offset = line.offset as usize;
-            *retired::linebuf_char().add(offset) = out.cell;
-            *retired::linebuf_attr().add(offset) = if out.multi_attribute != 0 {
+            let wide = crate::grid::controller::schar_cells(out.cell) > 1;
+            let cell_attr = if out.multi_attribute != 0 {
                 let attr = out.multi_attribute;
                 out.multi_attribute = 0;
                 attr
             } else {
                 line.character_attribute
             };
-            *retired::linebuf_vcol().add(offset) = line.virtual_column;
-            if crate::grid::controller::schar_cells(out.cell) > 1 {
-                line.offset += 1;
-                line.column += 1;
-                *retired::linebuf_char().add(offset + 1) = 0;
-                *retired::linebuf_attr().add(offset + 1) = *retired::linebuf_attr().add(offset);
-                line.virtual_column += 1;
-                *retired::linebuf_vcol().add(offset + 1) = line.virtual_column;
-                if line.to_column == line.virtual_column {
-                    line.to_column += 1;
+            crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
+                chars[offset] = out.cell;
+                attrs[offset] = cell_attr;
+                vcols[offset] = line.virtual_column;
+                if wide {
+                    line.offset += 1;
+                    line.column += 1;
+                    chars[offset + 1] = 0;
+                    attrs[offset + 1] = cell_attr;
+                    line.virtual_column += 1;
+                    vcols[offset + 1] = line.virtual_column;
+                    if line.to_column == line.virtual_column {
+                        line.to_column += 1;
+                    }
                 }
-            }
+            });
             line.offset += 1;
             line.column += 1;
         } else if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
