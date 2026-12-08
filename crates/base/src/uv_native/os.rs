@@ -2,7 +2,6 @@
 //! replacing `libuv` OS functions.
 
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
-use core::mem::MaybeUninit;
 use core::ptr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, OnceLock};
@@ -78,6 +77,7 @@ struct Timespec {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct Timeval {
     tv_sec: i64,
     #[cfg(target_os = "macos")]
@@ -99,6 +99,7 @@ struct UvTimespec64 {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct SysRusage {
     ru_utime: Timeval,
     ru_stime: Timeval,
@@ -119,12 +120,14 @@ struct SysRusage {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct UvTimeval {
     tv_sec: c_long,
     tv_usec: c_long,
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct UvRusage {
     ru_utime: UvTimeval,
     ru_stime: UvTimeval,
@@ -166,6 +169,33 @@ struct Utsname {
 }
 
 #[cfg(target_os = "macos")]
+impl Default for Utsname {
+    fn default() -> Self {
+        Self {
+            sysname: [0; 256],
+            nodename: [0; 256],
+            release: [0; 256],
+            version: [0; 256],
+            machine: [0; 256],
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Default for Utsname {
+    fn default() -> Self {
+        Self {
+            sysname: [0; 65],
+            nodename: [0; 65],
+            release: [0; 65],
+            version: [0; 65],
+            machine: [0; 65],
+            domainname: [0; 65],
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[repr(C)]
 struct Passwd {
     pw_name: *mut c_char,
@@ -180,6 +210,24 @@ struct Passwd {
     pw_expire: i64,
 }
 
+#[cfg(target_os = "macos")]
+impl Default for Passwd {
+    fn default() -> Self {
+        Self {
+            pw_name: ptr::null_mut(),
+            pw_passwd: ptr::null_mut(),
+            pw_uid: 0,
+            pw_gid: 0,
+            pw_change: 0,
+            pw_class: ptr::null_mut(),
+            pw_gecos: ptr::null_mut(),
+            pw_dir: ptr::null_mut(),
+            pw_shell: ptr::null_mut(),
+            pw_expire: 0,
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[repr(C)]
 struct Passwd {
@@ -190,6 +238,21 @@ struct Passwd {
     pw_gecos: *mut c_char,
     pw_dir: *mut c_char,
     pw_shell: *mut c_char,
+}
+
+#[cfg(target_os = "linux")]
+impl Default for Passwd {
+    fn default() -> Self {
+        Self {
+            pw_name: ptr::null_mut(),
+            pw_passwd: ptr::null_mut(),
+            pw_uid: 0,
+            pw_gid: 0,
+            pw_gecos: ptr::null_mut(),
+            pw_dir: ptr::null_mut(),
+            pw_shell: ptr::null_mut(),
+        }
+    }
 }
 
 #[repr(C)]
@@ -364,6 +427,7 @@ pub fn uv_get_free_memory() -> u64 {
         const HOST_VM_INFO64: c_int = 4;
         const SC_PAGESIZE: c_int = 29;
         #[repr(C)]
+        #[derive(Default)]
         struct VmStat64 {
             free_count: u32,
             active_count: u32,
@@ -371,22 +435,21 @@ pub fn uv_get_free_memory() -> u64 {
             wire_count: u32,
             rest: [u64; 24],
         }
-        let mut stat = MaybeUninit::<VmStat64>::zeroed();
+        let mut stat = VmStat64::default();
         let mut count = (core::mem::size_of::<VmStat64>() / core::mem::size_of::<u32>()) as c_uint;
         // SAFETY: `stat` is large enough for `vm_statistics64_data_t`.
         unsafe {
             if host_statistics64(
                 mach_host_self(),
                 HOST_VM_INFO64,
-                stat.as_mut_ptr().cast(),
+                (&raw mut stat).cast(),
                 &mut count,
             ) != 0
             {
                 return 0;
             }
-            let s = stat.assume_init();
             let page_sz = sysconf(SC_PAGESIZE).max(0) as u64;
-            (u64::from(s.free_count) + u64::from(s.inactive_count)).saturating_mul(page_sz)
+            (u64::from(stat.free_count) + u64::from(stat.inactive_count)).saturating_mul(page_sz)
         }
     }
     #[cfg(target_os = "linux")]
@@ -474,6 +537,7 @@ pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
         // `TASK_BASIC_INFO` on LP64: `TASK_BASIC_INFO_64`, which arm64 defines as `_64_2` (18).
         const TASK_BASIC_INFO_64: c_uint = if cfg!(target_arch = "aarch64") { 18 } else { 5 };
         #[repr(C, packed(4))]
+        #[derive(Default)]
         struct TaskBasicInfo64 {
             suspend_count: i32,
             virtual_size: u64,
@@ -483,7 +547,7 @@ pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
             policy: i32,
         }
         const _: () = assert!(core::mem::size_of::<TaskBasicInfo64>() == 40);
-        let mut info = MaybeUninit::<TaskBasicInfo64>::zeroed();
+        let mut info = TaskBasicInfo64::default();
         let mut count =
             (core::mem::size_of::<TaskBasicInfo64>() / core::mem::size_of::<u32>()) as c_uint;
         // SAFETY: `info` is `task_basic_info_64_data_t` (packed to 4, 10 words) and `count` is
@@ -492,13 +556,13 @@ pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
             if task_info(
                 task_self_trap(),
                 TASK_BASIC_INFO_64,
-                info.as_mut_ptr().cast(),
+                (&raw mut info).cast(),
                 &mut count,
             ) != 0
             {
                 return -EINVAL;
             }
-            *rss = info.assume_init().resident_size as usize;
+            *rss = info.resident_size as usize;
         }
         0
     }
@@ -617,8 +681,7 @@ const UV_PATH_MAX: usize = if cfg!(any(target_os = "linux", target_os = "android
 /// `buf` must be writable for `*size` bytes.
 pub unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
     // libuv `uv_cwd`: `getcwd` straight into the caller's buffer; only when that is too small
-    // (ERANGE) query an uninitialized scratch buffer to report the required size. Nothing is
-    // zero-filled, which matters where a 4 KiB memset is slow (QEMU user-mode emulation).
+    // (ERANGE) query a scratch buffer to report the required size.
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -627,14 +690,14 @@ pub unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
         if *size == 0 {
             return -EINVAL;
         }
-        let mut scratch = core::mem::MaybeUninit::<[u8; 1 + UV_PATH_MAX]>::uninit();
+        let mut scratch = [0u8; 1 + UV_PATH_MAX];
         let mut out = buf;
         if getcwd(buf.cast(), *size).is_null() {
             let err = last_errno();
             if err != -ERANGE {
                 return err;
             }
-            out = scratch.as_mut_ptr().cast();
+            out = scratch.as_mut_ptr();
             if getcwd(out.cast(), 1 + UV_PATH_MAX).is_null() {
                 return last_errno();
             }
@@ -690,8 +753,8 @@ pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
             }
             // Some emulators report the full /proc/self/exe length even for a short buffer.
             const PATH_CAPACITY: usize = 4096;
-            let mut scratch = MaybeUninit::<[u8; PATH_CAPACITY]>::uninit();
-            let path = scratch.as_mut_ptr().cast::<u8>();
+            let mut scratch = [0u8; PATH_CAPACITY];
+            let path = scratch.as_mut_ptr();
             let n = libc_ext::readlink(
                 c"/proc/self/exe".as_ptr().cast(),
                 path.cast(),
@@ -743,7 +806,7 @@ struct PasswdRecord {
 /// Query `getpwuid_r` for the current user with dynamic buffer doubling on `ERANGE`
 /// (matching libuv's `uv__getpwuid_r`).
 fn lookup_current_passwd() -> Result<PasswdRecord, i32> {
-    let mut pwd = MaybeUninit::<Passwd>::zeroed();
+    let mut pwd = Passwd::default();
     let mut storage = Vec::new();
     let mut cap = 4096usize;
     loop {
@@ -755,7 +818,7 @@ fn lookup_current_passwd() -> Result<PasswdRecord, i32> {
             let uid = libc_ext::getuid();
             let rc = libc_ext::getpwuid_r(
                 uid,
-                pwd.as_mut_ptr().cast(),
+                (&raw mut pwd).cast(),
                 storage.as_mut_ptr().cast(),
                 storage.len(),
                 &mut res,
@@ -1021,13 +1084,12 @@ unsafe fn fill_rusage(who: c_int, out: *mut c_void) -> i32 {
     if out.is_null() {
         return -EINVAL;
     }
-    let mut sys = MaybeUninit::<SysRusage>::zeroed();
-    // SAFETY: `sys` and `out` are valid, properly aligned writable pointers.
+    let mut s = SysRusage::default();
+    // SAFETY: `s` and `out` are valid, properly aligned writable pointers.
     unsafe {
-        if libc_ext::getrusage(who, sys.as_mut_ptr().cast()) != 0 {
+        if libc_ext::getrusage(who, (&raw mut s).cast()) != 0 {
             return last_errno();
         }
-        let s = sys.assume_init();
         // macOS `getrusage` reports `ru_maxrss` in bytes; libuv normalizes to KiB.
         #[cfg(target_os = "macos")]
         let maxrss = (s.ru_maxrss as u64) / 1024;
@@ -1083,11 +1145,13 @@ pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
         }
         const THREAD_BASIC_INFO: c_uint = 3;
         #[repr(C)]
+        #[derive(Default)]
         struct MachTimeValue {
             seconds: i32,
             microseconds: i32,
         }
         #[repr(C)]
+        #[derive(Default)]
         struct ThreadBasicInfo {
             user_time: MachTimeValue,
             system_time: MachTimeValue,
@@ -1098,23 +1162,18 @@ pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
             suspend_count: i32,
             sleep_time: i32,
         }
-        let mut info = MaybeUninit::<ThreadBasicInfo>::zeroed();
+        let mut ti = ThreadBasicInfo::default();
         let mut count =
             (core::mem::size_of::<ThreadBasicInfo>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `info` matches `thread_basic_info_data_t`; `rusage` is aligned and writable.
+        // SAFETY: `ti` matches `thread_basic_info_data_t`; `rusage` is aligned and writable.
         unsafe {
             let thread = libc_ext::mach_thread_self();
-            let kr = libc_ext::thread_info(
-                thread,
-                THREAD_BASIC_INFO,
-                info.as_mut_ptr().cast(),
-                &mut count,
-            );
+            let kr =
+                libc_ext::thread_info(thread, THREAD_BASIC_INFO, (&raw mut ti).cast(), &mut count);
             let _ = libc_ext::mach_port_deallocate(libc_ext::task_self_trap(), thread);
             if kr != 0 {
                 return -EINVAL;
             }
-            let ti = info.assume_init();
             rusage.cast::<UvRusage>().write(UvRusage {
                 ru_utime: UvTimeval {
                     tv_sec: c_long::from(ti.user_time.seconds),
@@ -1170,13 +1229,13 @@ pub unsafe fn uv_os_uname(name: *mut c_void) -> i32 {
     if name.is_null() {
         return -EINVAL;
     }
-    let mut uts = MaybeUninit::<Utsname>::zeroed();
-    // SAFETY: `uts` and `name` are valid writable buffers.
-    let (u, out) = unsafe {
-        if libc_ext::uname(uts.as_mut_ptr().cast()) != 0 {
+    let mut u = Utsname::default();
+    // SAFETY: `u` and `name` are valid writable buffers.
+    let out = unsafe {
+        if libc_ext::uname((&raw mut u).cast()) != 0 {
             return last_errno();
         }
-        (uts.assume_init(), &mut *name.cast::<[[u8; 256]; 4]>())
+        &mut *name.cast::<[[u8; 256]; 4]>()
     };
     for (dst, src) in out.iter_mut().zip([
         u.sysname.as_slice(),
@@ -1365,17 +1424,16 @@ mod tests {
             assert_eq!(uv_cwd(small.as_mut_ptr(), &mut one), -ENOBUFS);
             assert!(one > 1);
 
-            let mut ru = MaybeUninit::<UvRusage>::zeroed();
-            assert_eq!(uv_getrusage(ru.as_mut_ptr().cast()), 0);
-            let ru = ru.assume_init();
+            let mut ru = UvRusage::default();
+            assert_eq!(uv_getrusage((&raw mut ru).cast()), 0);
             assert!(ru.ru_maxrss > 0);
             #[cfg(target_os = "macos")]
             assert!(ru.ru_maxrss < (rss as u64 / 1024).saturating_mul(64));
 
-            let mut tru = MaybeUninit::<UvRusage>::zeroed();
-            assert_eq!(uv_getrusage_thread(tru.as_mut_ptr().cast()), 0);
+            let mut tru = UvRusage::default();
+            assert_eq!(uv_getrusage_thread((&raw mut tru).cast()), 0);
             #[cfg(target_os = "macos")]
-            assert_eq!(tru.assume_init().ru_maxrss, 0);
+            assert_eq!(tru.ru_maxrss, 0);
         }
     }
 }

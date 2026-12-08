@@ -3,7 +3,7 @@
 use core::cmp::Ordering as CmpOrdering;
 use core::ffi::{c_int, c_void};
 use core::ptr;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -16,7 +16,7 @@ use super::callbacks::{NativeAsync, NativeCheck, NativeIdle, NativePrepare};
 use super::handle::{HANDLE_CLOSED, NativeHandleHeader};
 use super::os::uv_hrtime;
 use super::reactor::{Poller, ReadyEvent};
-use super::req::AfterWorkCb;
+use super::req::{AfterWorkCb, NativeReqHeader, NativeWorkReq};
 use super::timer::NativeTimer;
 
 const EINVAL: i32 = 22;
@@ -161,6 +161,154 @@ pub struct NativeLoop {
 }
 
 const _: () = assert!(core::mem::size_of::<NativeLoop>() <= 1072);
+
+impl NativeLoop {
+    pub const fn zeroed() -> Self {
+        Self {
+            data: ptr::null_mut(),
+            state: ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for NativeLoop {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeHandleHeader {
+    pub const fn zeroed() -> Self {
+        Self {
+            data: ptr::null_mut(),
+            loop_: ptr::null_mut(),
+            kind: 0,
+            flags: AtomicU32::new(0),
+            close_cb: None,
+        }
+    }
+}
+
+impl Default for NativeHandleHeader {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeTimer {
+    pub const fn zeroed() -> Self {
+        Self {
+            header: NativeHandleHeader::zeroed(),
+            cb: None,
+            expiry_ms: 0,
+            repeat_ms: 0,
+            start_id: 0,
+            generation: 0,
+        }
+    }
+}
+
+impl Default for NativeTimer {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeIdle {
+    pub const fn zeroed() -> Self {
+        Self {
+            header: NativeHandleHeader::zeroed(),
+            cb: None,
+        }
+    }
+}
+
+impl Default for NativeIdle {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativePrepare {
+    pub const fn zeroed() -> Self {
+        Self {
+            header: NativeHandleHeader::zeroed(),
+            cb: None,
+        }
+    }
+}
+
+impl Default for NativePrepare {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeCheck {
+    pub const fn zeroed() -> Self {
+        Self {
+            header: NativeHandleHeader::zeroed(),
+            cb: None,
+        }
+    }
+}
+
+impl Default for NativeCheck {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeAsync {
+    pub const fn zeroed() -> Self {
+        Self {
+            header: NativeHandleHeader::zeroed(),
+            cb: None,
+            pending: AtomicBool::new(false),
+            sync: Mutex::new(None),
+        }
+    }
+}
+
+impl Default for NativeAsync {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeReqHeader {
+    pub const fn zeroed() -> Self {
+        Self {
+            data: ptr::null_mut(),
+            kind: 0,
+            canceled: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Default for NativeReqHeader {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl NativeWorkReq {
+    pub const fn zeroed() -> Self {
+        Self {
+            header: NativeReqHeader::zeroed(),
+            loop_: ptr::null_mut(),
+            work_cb: None,
+            after_cb: None,
+            started: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Default for NativeWorkReq {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 
 fn create_nonblock_pipe() -> Result<(File, File), i32> {
     let mut fds = [0 as c_int; 2];
@@ -837,7 +985,7 @@ pub unsafe fn uv_run(loop_: *mut c_void, mode: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::mem::{MaybeUninit, offset_of};
+    use core::mem::offset_of;
     use core::sync::atomic::{AtomicUsize, Ordering as AOrd};
 
     use super::super::callbacks::*;
@@ -906,49 +1054,48 @@ mod tests {
             WORK_DONE.fetch_add(1, AOrd::SeqCst);
         }
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut timer = MaybeUninit::<NativeTimer>::zeroed();
-        let mut idle = MaybeUninit::<NativeIdle>::zeroed();
-        let mut prep = MaybeUninit::<NativePrepare>::zeroed();
-        let mut chk = MaybeUninit::<NativeCheck>::zeroed();
-        let mut async_h = MaybeUninit::<NativeAsync>::zeroed();
-        let mut work = MaybeUninit::<NativeWorkReq>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut timer = NativeTimer::zeroed();
+        let mut idle = NativeIdle::zeroed();
+        let mut prep = NativePrepare::zeroed();
+        let mut chk = NativeCheck::zeroed();
+        let mut async_h = NativeAsync::zeroed();
+        let mut work = NativeWorkReq::zeroed();
 
         // SAFETY: All stack handles outlive `uv_run` and `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let timer_ptr = (&raw mut timer).cast::<c_void>();
+            let idle_ptr = (&raw mut idle).cast::<c_void>();
+            let prep_ptr = (&raw mut prep).cast::<c_void>();
+            let chk_ptr = (&raw mut chk).cast::<c_void>();
+            let async_ptr = (&raw mut async_h).cast::<c_void>();
+            let work_ptr = (&raw mut work).cast::<c_void>();
+
             assert_eq!(uv_loop_init(lp_ptr), 0);
             assert_eq!(uv_loop_configure_option(lp_ptr, UV_METRICS_IDLE_TIME), 0);
             assert!(uv_backend_fd(lp_ptr) >= 0);
 
-            assert_eq!(uv_timer_init(lp_ptr, timer.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_timer_start(timer.as_mut_ptr().cast(), on_timer, 1, 2), 0);
-            assert_eq!(uv_timer_get_repeat(timer.as_ptr().cast()), 2);
+            assert_eq!(uv_timer_init(lp_ptr, timer_ptr), 0);
+            assert_eq!(uv_timer_start(timer_ptr, on_timer, 1, 2), 0);
+            assert_eq!(uv_timer_get_repeat(timer_ptr.cast_const()), 2);
 
-            assert_eq!(uv_idle_init(lp_ptr, idle.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_idle_start(idle.as_mut_ptr().cast(), on_idle), 0);
-            assert_eq!(uv_prepare_init(lp_ptr, prep.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_prepare_start(prep.as_mut_ptr().cast(), on_prepare), 0);
-            assert_eq!(uv_check_init(lp_ptr, chk.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_check_start(chk.as_mut_ptr().cast(), on_check), 0);
+            assert_eq!(uv_idle_init(lp_ptr, idle_ptr), 0);
+            assert_eq!(uv_idle_start(idle_ptr, on_idle), 0);
+            assert_eq!(uv_prepare_init(lp_ptr, prep_ptr), 0);
+            assert_eq!(uv_prepare_start(prep_ptr, on_prepare), 0);
+            assert_eq!(uv_check_init(lp_ptr, chk_ptr), 0);
+            assert_eq!(uv_check_start(chk_ptr, on_check), 0);
 
-            assert_eq!(
-                uv_async_init(lp_ptr, async_h.as_mut_ptr().cast(), on_async),
-                0
-            );
-            let async_addr = async_h.as_mut_ptr().addr();
+            assert_eq!(uv_async_init(lp_ptr, async_ptr, on_async), 0);
+            let async_addr = async_ptr.addr();
             let sender = std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 assert_eq!(uv_async_send(async_addr as *mut c_void), 0);
             });
 
             assert_eq!(
-                uv_queue_work(
-                    lp_ptr,
-                    work.as_mut_ptr().cast(),
-                    on_work,
-                    Some(on_after_work)
-                ),
+                uv_queue_work(lp_ptr, work_ptr, on_work, Some(on_after_work)),
                 0
             );
 
@@ -982,30 +1129,28 @@ mod tests {
             }
         }
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut timer = MaybeUninit::<NativeTimer>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut timer = NativeTimer::zeroed();
 
         // SAFETY: All stack handles and fds are cleaned up before return.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let timer_ptr = (&raw mut timer).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_timer_init(lp_ptr, timer.as_mut_ptr().cast()), 0);
-            assert_eq!(
-                uv_timer_start(timer.as_mut_ptr().cast(), noop_timer, 60_000, 0),
-                0
-            );
+            assert_eq!(uv_timer_init(lp_ptr, timer_ptr), 0);
+            assert_eq!(uv_timer_start(timer_ptr, noop_timer, 60_000, 0), 0);
             assert_eq!(uv_loop_alive(lp_ptr), 1);
-            assert!(uv_timer_get_due_in(timer.as_ptr().cast()) > 0);
-            assert_eq!(uv_has_ref(timer.as_ptr().cast()), 1);
+            assert!(uv_timer_get_due_in(timer_ptr.cast_const()) > 0);
+            assert_eq!(uv_has_ref(timer_ptr.cast_const()), 1);
 
             // Unreffing the sole active timer makes the loop non-alive immediately
-            uv_unref(timer.as_mut_ptr().cast());
-            assert_eq!(uv_has_ref(timer.as_ptr().cast()), 0);
+            uv_unref(timer_ptr);
+            assert_eq!(uv_has_ref(timer_ptr.cast_const()), 0);
             assert_eq!(uv_loop_alive(lp_ptr), 0);
             assert_eq!(uv_run(lp_ptr, UV_RUN_DEFAULT), 0);
 
             // Re-ref and test uv_walk + poller fd watcher readiness
-            uv_ref(timer.as_mut_ptr().cast());
+            uv_ref(timer_ptr);
             WALK_COUNT.store(0, AOrd::SeqCst);
             uv_walk(lp_ptr, on_walk, ptr::null_mut());
             assert_eq!(WALK_COUNT.load(AOrd::SeqCst), 1);
@@ -1044,7 +1189,7 @@ mod tests {
             );
             drop((rd, wr));
 
-            uv_close(timer.as_mut_ptr().cast(), None);
+            uv_close(timer_ptr, None);
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(uv_loop_close(lp_ptr), 0);
         }
@@ -1063,7 +1208,7 @@ mod tests {
         }
         unsafe extern "C-unwind" fn free_timer(h: *mut c_void) {
             CLOSED_COUNT.fetch_add(1, AOrd::SeqCst);
-            // SAFETY: `h` was allocated via `Box::into_raw(Box::new(MaybeUninit::<NativeTimer>::zeroed()))`.
+            // SAFETY: `h` was allocated via `Box::into_raw(Box::new(NativeTimer::zeroed()))`.
             unsafe { drop(Box::from_raw(h.cast::<NativeTimer>())) };
         }
         unsafe extern "C-unwind" fn free_idle(h: *mut c_void) {
@@ -1090,24 +1235,20 @@ mod tests {
         CLOSED_COUNT.store(0, AOrd::SeqCst);
         SURVIVOR_HITS.store(0, AOrd::SeqCst);
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut survivor = MaybeUninit::<NativeTimer>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut survivor = NativeTimer::zeroed();
 
         // SAFETY: All heap handles are freed in their respective `close_cb`s.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let survivor_ptr = (&raw mut survivor).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
 
-            let t_box =
-                Box::into_raw(Box::new(MaybeUninit::<NativeTimer>::zeroed())).cast::<c_void>();
-            let i_box =
-                Box::into_raw(Box::new(MaybeUninit::<NativeIdle>::zeroed())).cast::<c_void>();
-            let p_box =
-                Box::into_raw(Box::new(MaybeUninit::<NativePrepare>::zeroed())).cast::<c_void>();
-            let c_box =
-                Box::into_raw(Box::new(MaybeUninit::<NativeCheck>::zeroed())).cast::<c_void>();
-            let a_box =
-                Box::into_raw(Box::new(MaybeUninit::<NativeAsync>::zeroed())).cast::<c_void>();
+            let t_box = Box::into_raw(Box::new(NativeTimer::zeroed())).cast::<c_void>();
+            let i_box = Box::into_raw(Box::new(NativeIdle::zeroed())).cast::<c_void>();
+            let p_box = Box::into_raw(Box::new(NativePrepare::zeroed())).cast::<c_void>();
+            let c_box = Box::into_raw(Box::new(NativeCheck::zeroed())).cast::<c_void>();
+            let a_box = Box::into_raw(Box::new(NativeAsync::zeroed())).cast::<c_void>();
 
             assert_eq!(uv_timer_init(lp_ptr, t_box), 0);
             assert_eq!(uv_timer_start(t_box, noop, 5_000, 0), 0);
@@ -1130,11 +1271,8 @@ mod tests {
             assert_eq!((*lp_ptr.cast::<NativeLoop>()).timer_heap_len(), 0);
 
             // Tick 2 with a fresh timer must not touch any freed handle pointer.
-            assert_eq!(uv_timer_init(lp_ptr, survivor.as_mut_ptr().cast()), 0);
-            assert_eq!(
-                uv_timer_start(survivor.as_mut_ptr().cast(), on_survivor, 0, 0),
-                0
-            );
+            assert_eq!(uv_timer_init(lp_ptr, survivor_ptr), 0);
+            assert_eq!(uv_timer_start(survivor_ptr, on_survivor, 0, 0), 0);
             assert_eq!(uv_run(lp_ptr, UV_RUN_DEFAULT), 0);
             assert_eq!(SURVIVOR_HITS.load(AOrd::SeqCst), 1);
             assert_eq!(uv_loop_close(lp_ptr), 0);
@@ -1162,19 +1300,21 @@ mod tests {
         FIRST_HITS.store(0, AOrd::SeqCst);
         SIBLING_HITS.store(0, AOrd::SeqCst);
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut first = MaybeUninit::<NativeIdle>::zeroed();
-        let mut sibling = MaybeUninit::<NativeIdle>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut first = NativeIdle::zeroed();
+        let mut sibling = NativeIdle::zeroed();
 
         // SAFETY: Stack handles live past `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let first_ptr = (&raw mut first).cast::<c_void>();
+            let sibling_ptr = (&raw mut sibling).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_idle_init(lp_ptr, first.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_idle_init(lp_ptr, sibling.as_mut_ptr().cast()), 0);
-            uv_handle_set_data(first.as_mut_ptr().cast(), sibling.as_mut_ptr().cast());
-            assert_eq!(uv_idle_start(first.as_mut_ptr().cast(), on_first), 0);
-            assert_eq!(uv_idle_start(sibling.as_mut_ptr().cast(), on_sibling), 0);
+            assert_eq!(uv_idle_init(lp_ptr, first_ptr), 0);
+            assert_eq!(uv_idle_init(lp_ptr, sibling_ptr), 0);
+            uv_handle_set_data(first_ptr, sibling_ptr);
+            assert_eq!(uv_idle_start(first_ptr, on_first), 0);
+            assert_eq!(uv_idle_start(sibling_ptr, on_sibling), 0);
 
             assert_eq!(uv_run(lp_ptr, UV_RUN_DEFAULT), 0);
             assert_eq!(FIRST_HITS.load(AOrd::SeqCst), 1);
@@ -1213,35 +1353,35 @@ mod tests {
         AFTER_OK.store(0, AOrd::SeqCst);
         AFTER_CANCELED.store(0, AOrd::SeqCst);
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut blockers: Vec<Box<MaybeUninit<NativeWorkReq>>> = (0..8)
-            .map(|_| Box::new(MaybeUninit::<NativeWorkReq>::zeroed()))
+        let mut lp = NativeLoop::zeroed();
+        let blockers: Vec<*mut NativeWorkReq> = (0..8)
+            .map(|_| Box::into_raw(Box::new(NativeWorkReq::zeroed())))
             .collect();
-        let mut targets: Vec<Box<MaybeUninit<NativeWorkReq>>> = (0..16)
-            .map(|_| Box::new(MaybeUninit::<NativeWorkReq>::zeroed()))
+        let targets: Vec<*mut NativeWorkReq> = (0..16)
+            .map(|_| Box::into_raw(Box::new(NativeWorkReq::zeroed())))
             .collect();
 
         // SAFETY: All `NativeWorkReq` boxes stay alive until `uv_run(UV_RUN_DEFAULT)` finishes.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
 
-            for b in &mut blockers {
+            for &b in &blockers {
                 assert_eq!(
-                    uv_queue_work(lp_ptr, b.as_mut_ptr().cast(), blocking_work, Some(on_after)),
+                    uv_queue_work(lp_ptr, b.cast(), blocking_work, Some(on_after)),
                     0
                 );
             }
-            for t in &mut targets {
+            for &t in &targets {
                 assert_eq!(
-                    uv_queue_work(lp_ptr, t.as_mut_ptr().cast(), fast_work, Some(on_after)),
+                    uv_queue_work(lp_ptr, t.cast(), fast_work, Some(on_after)),
                     0
                 );
             }
 
             let mut canceled_calls = 0usize;
-            for t in &mut targets {
-                if uv_cancel(t.as_mut_ptr().cast()) == 0 {
+            for &t in &targets {
+                if uv_cancel(t.cast()) == 0 {
                     canceled_calls += 1;
                 }
             }
@@ -1256,6 +1396,13 @@ mod tests {
             assert_eq!(canceled, canceled_calls);
             assert_eq!(WORK_RAN.load(AOrd::SeqCst), ok);
             assert!(canceled_calls > 0, "expected queued targets to be canceled");
+
+            for b in blockers {
+                drop(Box::from_raw(b));
+            }
+            for t in targets {
+                drop(Box::from_raw(t));
+            }
         }
     }
 
@@ -1263,27 +1410,25 @@ mod tests {
     fn repeated_timer_start_stop_compacts_heap() {
         unsafe extern "C" fn noop(_h: *mut c_void) {}
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut timer = MaybeUninit::<NativeTimer>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut timer = NativeTimer::zeroed();
 
         // SAFETY: Stack handles live past `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let timer_ptr = (&raw mut timer).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_timer_init(lp_ptr, timer.as_mut_ptr().cast()), 0);
+            assert_eq!(uv_timer_init(lp_ptr, timer_ptr), 0);
             for _ in 0..2_000 {
-                assert_eq!(
-                    uv_timer_start(timer.as_mut_ptr().cast(), noop, 60_000, 0),
-                    0
-                );
-                assert_eq!(uv_timer_stop(timer.as_mut_ptr().cast()), 0);
+                assert_eq!(uv_timer_start(timer_ptr, noop, 60_000, 0), 0);
+                assert_eq!(uv_timer_stop(timer_ptr), 0);
             }
             assert!(
                 (*lp_ptr.cast::<NativeLoop>()).timer_heap_len() <= 128,
                 "expected compacted timer heap, got {}",
                 (*lp_ptr.cast::<NativeLoop>()).timer_heap_len()
             );
-            uv_close(timer.as_mut_ptr().cast(), None);
+            uv_close(timer_ptr, None);
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(uv_loop_close(lp_ptr), 0);
         }
@@ -1313,21 +1458,20 @@ mod tests {
         HITS.store(0, AOrd::SeqCst);
         CHECK_HITS.store(0, AOrd::SeqCst);
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut timer = MaybeUninit::<NativeTimer>::zeroed();
-        let mut chk = MaybeUninit::<NativeCheck>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut timer = NativeTimer::zeroed();
+        let mut chk = NativeCheck::zeroed();
 
         // SAFETY: Stack handles live past `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let timer_ptr = (&raw mut timer).cast::<c_void>();
+            let chk_ptr = (&raw mut chk).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_timer_init(lp_ptr, timer.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_check_init(lp_ptr, chk.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_check_start(chk.as_mut_ptr().cast(), on_check), 0);
-            assert_eq!(
-                uv_timer_start(timer.as_mut_ptr().cast(), on_zero_timer, 0, 0),
-                0
-            );
+            assert_eq!(uv_timer_init(lp_ptr, timer_ptr), 0);
+            assert_eq!(uv_check_init(lp_ptr, chk_ptr), 0);
+            assert_eq!(uv_check_start(chk_ptr, on_check), 0);
+            assert_eq!(uv_timer_start(timer_ptr, on_zero_timer, 0, 0), 0);
 
             // Iteration 1 (`UV_RUN_NOWAIT`): fires once and runs `check`, deferring the restart.
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 1);
@@ -1335,7 +1479,7 @@ mod tests {
             assert_eq!(CHECK_HITS.load(AOrd::SeqCst), 1);
 
             // Iteration 2: fires the restarted timer and closes it.
-            uv_close(chk.as_mut_ptr().cast(), None);
+            uv_close(chk_ptr, None);
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(HITS.load(AOrd::SeqCst), 2);
             assert_eq!(uv_loop_close(lp_ptr), 0);
@@ -1399,41 +1543,34 @@ mod tests {
         FREED.store(0, AOrd::SeqCst);
         SURVIVOR_HITS.store(0, AOrd::SeqCst);
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut starter = MaybeUninit::<NativeTimer>::zeroed();
-        let mut closer = MaybeUninit::<NativeTimer>::zeroed();
-        let mut survivor = MaybeUninit::<NativeTimer>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut starter = NativeTimer::zeroed();
+        let mut closer = NativeTimer::zeroed();
+        let mut survivor = NativeTimer::zeroed();
 
         // SAFETY: All stack handles live past `uv_loop_close`; heap handle freed in `free_deferred`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let starter_ptr = (&raw mut starter).cast::<c_void>();
+            let closer_ptr = (&raw mut closer).cast::<c_void>();
+            let survivor_ptr = (&raw mut survivor).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            let target =
-                Box::into_raw(Box::new(MaybeUninit::<NativeTimer>::zeroed())).cast::<c_void>();
+            let target = Box::into_raw(Box::new(NativeTimer::zeroed())).cast::<c_void>();
             assert_eq!(uv_timer_init(lp_ptr, target), 0);
-            assert_eq!(uv_timer_init(lp_ptr, starter.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_timer_init(lp_ptr, closer.as_mut_ptr().cast()), 0);
-            uv_handle_set_data(starter.as_mut_ptr().cast(), target);
-            uv_handle_set_data(closer.as_mut_ptr().cast(), target);
+            assert_eq!(uv_timer_init(lp_ptr, starter_ptr), 0);
+            assert_eq!(uv_timer_init(lp_ptr, closer_ptr), 0);
+            uv_handle_set_data(starter_ptr, target);
+            uv_handle_set_data(closer_ptr, target);
 
-            assert_eq!(
-                uv_timer_start(starter.as_mut_ptr().cast(), on_starter, 0, 0),
-                0
-            );
-            assert_eq!(
-                uv_timer_start(closer.as_mut_ptr().cast(), on_closer, 0, 0),
-                0
-            );
+            assert_eq!(uv_timer_start(starter_ptr, on_starter, 0, 0), 0);
+            assert_eq!(uv_timer_start(closer_ptr, on_closer, 0, 0), 0);
 
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(FREED.load(AOrd::SeqCst), 1);
             assert_eq!((*lp_ptr.cast::<NativeLoop>()).timer_heap_len(), 0);
 
-            assert_eq!(uv_timer_init(lp_ptr, survivor.as_mut_ptr().cast()), 0);
-            assert_eq!(
-                uv_timer_start(survivor.as_mut_ptr().cast(), on_survivor, 0, 0),
-                0
-            );
+            assert_eq!(uv_timer_init(lp_ptr, survivor_ptr), 0);
+            assert_eq!(uv_timer_start(survivor_ptr, on_survivor, 0, 0), 0);
             assert_eq!(uv_run(lp_ptr, UV_RUN_DEFAULT), 0);
             assert_eq!(SURVIVOR_HITS.load(AOrd::SeqCst), 1);
             assert_eq!(uv_loop_close(lp_ptr), 0);
@@ -1451,22 +1588,22 @@ mod tests {
 
         DONE.store(0, AOrd::SeqCst);
         for _ in 0..48 {
-            let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-            let mut reqs: Vec<Box<MaybeUninit<NativeWorkReq>>> = (0..4)
-                .map(|_| Box::new(MaybeUninit::<NativeWorkReq>::uninit()))
+            let mut lp = NativeLoop::zeroed();
+            let reqs: Vec<*mut NativeWorkReq> = (0..4)
+                .map(|_| Box::into_raw(Box::new(NativeWorkReq::zeroed())))
                 .collect();
             // SAFETY: Each loop closes only after `uv_run(UV_RUN_DEFAULT)` drains all reqs.
             unsafe {
-                let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+                let lp_ptr = (&raw mut lp).cast::<c_void>();
                 assert_eq!(uv_loop_init(lp_ptr), 0);
-                for r in &mut reqs {
-                    assert_eq!(
-                        uv_queue_work(lp_ptr, r.as_mut_ptr().cast(), work, Some(after)),
-                        0
-                    );
+                for &r in &reqs {
+                    assert_eq!(uv_queue_work(lp_ptr, r.cast(), work, Some(after)), 0);
                 }
                 assert_eq!(uv_run(lp_ptr, UV_RUN_DEFAULT), 0);
                 assert_eq!(uv_loop_close(lp_ptr), 0);
+                for r in reqs {
+                    drop(Box::from_raw(r));
+                }
             }
         }
         assert_eq!(DONE.load(AOrd::SeqCst), 48 * 4);
@@ -1491,13 +1628,13 @@ mod tests {
         HITS.store(0, AOrd::SeqCst);
         STOP_SENDERS.store(false, AOrd::Release);
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let async_box = Box::new(MaybeUninit::<NativeAsync>::zeroed());
+        let mut lp = NativeLoop::zeroed();
+        let async_box = Box::new(NativeAsync::zeroed());
         let async_ptr = Box::into_raw(async_box);
 
         // SAFETY: `async_ptr` stays live until all sender threads join after `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
             assert_eq!(uv_async_init(lp_ptr, async_ptr.cast(), on_async), 0);
 
@@ -1530,18 +1667,16 @@ mod tests {
         unsafe extern "C" fn noop_timer(_h: *mut c_void) {}
         unsafe fn noop_fd(_ctx: *mut c_void, _ev: ReadyEvent) {}
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut h = MaybeUninit::<NativeTimer>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut h = NativeTimer::zeroed();
 
         // SAFETY: Pipe fds and stack handles cleaned up before return.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let h_ptr = (&raw mut h).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_timer_init(lp_ptr, h.as_mut_ptr().cast()), 0);
-            assert_eq!(
-                uv_timer_start(h.as_mut_ptr().cast(), noop_timer, 60_000, 0),
-                0
-            );
+            assert_eq!(uv_timer_init(lp_ptr, h_ptr), 0);
+            assert_eq!(uv_timer_start(h_ptr, noop_timer, 60_000, 0), 0);
 
             let (rd, mut wr) = create_nonblock_pipe().unwrap();
             assert_eq!(wr.write(&[7u8]).unwrap(), 1);
@@ -1555,13 +1690,13 @@ mod tests {
                     false,
                     FdWatcher {
                         fd: rd.as_raw_fd(),
-                        handle: h.as_mut_ptr().cast(),
+                        handle: h_ptr,
                         cb: noop_fd,
                     },
                 )
                 .unwrap();
 
-            uv_close(h.as_mut_ptr().cast(), None);
+            uv_close(h_ptr, None);
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
 
             let mut ready = Vec::new();
@@ -1595,31 +1730,23 @@ mod tests {
         }
 
         SAW_DATA.store(0, AOrd::SeqCst);
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut uninit_req = MaybeUninit::<NativeWorkReq>::uninit();
-        let mut preset_req = MaybeUninit::<NativeWorkReq>::uninit();
+        let mut lp = NativeLoop::zeroed();
+        let mut uninit_req = NativeWorkReq::zeroed();
+        let mut preset_req = NativeWorkReq::zeroed();
 
-        // SAFETY: `uninit_req` has uninitialized `data` (never read); `preset_req` has `data` set first.
+        // SAFETY: Both `NativeWorkReq`s are valid stack allocations; `preset_req` has `data` set first.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let uninit_ptr = (&raw mut uninit_req).cast::<c_void>();
+            let preset_ptr = (&raw mut preset_req).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            uv_req_set_data(preset_req.as_mut_ptr().cast(), 0xCAFEusize as *mut c_void);
+            uv_req_set_data(preset_ptr, 0xCAFEusize as *mut c_void);
             assert_eq!(
-                uv_queue_work(
-                    lp_ptr,
-                    uninit_req.as_mut_ptr().cast(),
-                    work,
-                    Some(after_uninit)
-                ),
+                uv_queue_work(lp_ptr, uninit_ptr, work, Some(after_uninit)),
                 0
             );
             assert_eq!(
-                uv_queue_work(
-                    lp_ptr,
-                    preset_req.as_mut_ptr().cast(),
-                    work,
-                    Some(after_preset)
-                ),
+                uv_queue_work(lp_ptr, preset_ptr, work, Some(after_preset)),
                 0
             );
             assert_eq!(uv_run(lp_ptr, UV_RUN_DEFAULT), 0);
@@ -1632,17 +1759,18 @@ mod tests {
     fn timer_again_propagates_error_on_closing_handle() {
         unsafe extern "C" fn noop(_h: *mut c_void) {}
 
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut timer = MaybeUninit::<NativeTimer>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut timer = NativeTimer::zeroed();
 
         // SAFETY: Stack handles live past `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let timer_ptr = (&raw mut timer).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_timer_init(lp_ptr, timer.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_timer_start(timer.as_mut_ptr().cast(), noop, 100, 100), 0);
-            uv_close(timer.as_mut_ptr().cast(), None);
-            assert_eq!(uv_timer_again(timer.as_mut_ptr().cast()), -EINVAL);
+            assert_eq!(uv_timer_init(lp_ptr, timer_ptr), 0);
+            assert_eq!(uv_timer_start(timer_ptr, noop, 100, 100), 0);
+            uv_close(timer_ptr, None);
+            assert_eq!(uv_timer_again(timer_ptr), -EINVAL);
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(uv_loop_close(lp_ptr), 0);
         }
@@ -1675,16 +1803,17 @@ mod tests {
         }
 
         AFTER_HITS.store(0, AOrd::SeqCst);
-        let mut lp = MaybeUninit::<NativeLoop>::zeroed();
-        let mut prep = MaybeUninit::<NativePrepare>::zeroed();
+        let mut lp = NativeLoop::zeroed();
+        let mut prep = NativePrepare::zeroed();
 
         // SAFETY: Stack handles live past `uv_loop_close`.
         unsafe {
-            let lp_ptr = lp.as_mut_ptr().cast::<c_void>();
+            let lp_ptr = (&raw mut lp).cast::<c_void>();
+            let prep_ptr = (&raw mut prep).cast::<c_void>();
             assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_prepare_init(lp_ptr, prep.as_mut_ptr().cast()), 0);
-            uv_handle_set_data(prep.as_mut_ptr().cast(), lp_ptr);
-            assert_eq!(uv_prepare_start(prep.as_mut_ptr().cast(), on_prepare), 0);
+            assert_eq!(uv_prepare_init(lp_ptr, prep_ptr), 0);
+            uv_handle_set_data(prep_ptr, lp_ptr);
+            assert_eq!(uv_prepare_start(prep_ptr, on_prepare), 0);
 
             assert_eq!(uv_run(lp_ptr, UV_RUN_NOWAIT), 0);
             assert_eq!(AFTER_HITS.load(AOrd::SeqCst), 1);

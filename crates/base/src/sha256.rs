@@ -1,7 +1,6 @@
 //! Pinned SHA-256 state, byte counters and static result lifetime.
 use core::ptr;
 
-use crate::SyncCell;
 use std::sync::OnceLock;
 #[repr(C)]
 pub struct Context {
@@ -267,7 +266,7 @@ pub unsafe fn reovim_sha256_bytes(
     sha256_self_test_safe();
     let mut ctx = sha256_new();
     // SAFETY: `buffer` is readable for `length` bytes, optional `salt` for `salt_length` bytes,
-    // and `SHA_STORAGE.hex` is exclusively accessed on the native main thread.
+    // and `SHA_HEX` is a thread-local buffer not re-entrantly aliased during `write_hex`.
     unsafe {
         if length != 0 {
             sha256_update_slice(&mut ctx, core::slice::from_raw_parts(buffer, length));
@@ -276,13 +275,17 @@ pub unsafe fn reovim_sha256_bytes(
             sha256_update_slice(&mut ctx, core::slice::from_raw_parts(salt, salt_length));
         }
         let digest = sha256_finish_digest(&mut ctx);
-        let hex = &mut *SHA_HEX.get();
-        write_hex(&digest, hex);
-        hex.as_ptr()
+        SHA_HEX.with(|cell| {
+            let hex = &mut *cell.get();
+            write_hex(&digest, hex);
+            hex.as_ptr()
+        })
     }
 }
 
-static SHA_HEX: SyncCell<[u8; 65]> = SyncCell::new([0; 65]);
+thread_local! {
+    static SHA_HEX: core::cell::UnsafeCell<[u8; 65]> = const { core::cell::UnsafeCell::new([0; 65]) };
+}
 
 crate::foundations::layout!(
     reovim_foundations_codec_sha256_layout,

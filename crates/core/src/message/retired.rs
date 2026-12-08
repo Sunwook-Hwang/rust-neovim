@@ -6,7 +6,6 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
-use reovim_base::SyncCell;
 
 // Exact compile-time constants verified against Neovim C headers.
 const K_OPT_DY_FLAG_UHEX: u32 = 4;
@@ -98,8 +97,12 @@ static MESSAGE_SHOWMODE_CLEAR: AtomicBool = AtomicBool::new(false);
 static MESSAGE_MORE_ENTERED: AtomicBool = AtomicBool::new(false);
 static MESSAGE_KEEP_ENTERED: AtomicI32 = AtomicI32::new(0);
 static MESSAGE_SOURCE_RECURSIVE: AtomicBool = AtomicBool::new(false);
-static MESSAGE_ERROR_BUFFER: SyncCell<[u8; IOSIZE]> = SyncCell::new([0; IOSIZE]);
-static MESSAGE_MULTILINE_BUFFER: SyncCell<[u8; 8192]> = SyncCell::new([0; 8192]);
+thread_local! {
+    static MESSAGE_ERROR_BUFFER: core::cell::UnsafeCell<[u8; IOSIZE]> =
+        const { core::cell::UnsafeCell::new([0; IOSIZE]) };
+    static MESSAGE_MULTILINE_BUFFER: core::cell::UnsafeCell<[u8; 8192]> =
+        const { core::cell::UnsafeCell::new([0; 8192]) };
+}
 
 use crate::autocmd::dispatch::direct::has_event;
 use crate::autocmd::retired::apply_autocmds_group;
@@ -634,11 +637,11 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn error_buffer() -> *mut u8 {
-        super::MESSAGE_ERROR_BUFFER.get().cast()
+        super::MESSAGE_ERROR_BUFFER.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub fn multiline_buffer() -> *mut u8 {
-        super::MESSAGE_MULTILINE_BUFFER.get().cast()
+        super::MESSAGE_MULTILINE_BUFFER.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub fn multiline_capacity() -> usize {

@@ -9,7 +9,6 @@ use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicUsize};
-use reovim_base::SyncCell;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
 const IOSIZE: usize = 1025;
@@ -82,15 +81,24 @@ impl PatternSlot {
     }
 }
 
-static spats: SyncCell<[Pattern; 2]> = SyncCell::new([EMPTY_PATTERN, EMPTY_PATTERN]);
+thread_local! {
+    static spats: core::cell::UnsafeCell<[Pattern; 2]> =
+        const { core::cell::UnsafeCell::new([EMPTY_PATTERN, EMPTY_PATTERN]) };
+}
 static last_idx: AtomicI32 = AtomicI32::new(0);
 static LASTC: AtomicU8 = AtomicU8::new(0);
 static lastcdir: AtomicI32 = AtomicI32::new(1);
 static last_t_cmd: AtomicBool = AtomicBool::new(true);
-static lastc_bytes: SyncCell<[u8; 33]> = SyncCell::new([0; 33]);
+thread_local! {
+    static lastc_bytes: core::cell::UnsafeCell<[u8; 33]> =
+        const { core::cell::UnsafeCell::new([0; 33]) };
+}
 static lastc_bytelen: AtomicI32 = AtomicI32::new(1);
 
-static saved_spats: SyncCell<[Pattern; 2]> = SyncCell::new([ZERO_PATTERN, ZERO_PATTERN]);
+thread_local! {
+    static saved_spats: core::cell::UnsafeCell<[Pattern; 2]> =
+        const { core::cell::UnsafeCell::new([ZERO_PATTERN, ZERO_PATTERN]) };
+}
 static saved_mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static saved_mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 static saved_spats_last_idx: AtomicI32 = AtomicI32::new(0);
@@ -100,37 +108,48 @@ static mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 
 static SAVE_LEVEL: AtomicI32 = AtomicI32::new(0);
-static saved_last_search_spat: SyncCell<Pattern> = SyncCell::new(ZERO_PATTERN);
+thread_local! {
+    static saved_last_search_spat: core::cell::UnsafeCell<Pattern> =
+        const { core::cell::UnsafeCell::new(ZERO_PATTERN) };
+}
 static did_save_last_search_spat: AtomicI32 = AtomicI32::new(0);
 static saved_last_idx: AtomicI32 = AtomicI32::new(0);
 static saved_no_hlsearch: AtomicBool = AtomicBool::new(false);
 static saved_search_match_endcol: AtomicI32 = AtomicI32::new(0);
 static saved_search_match_lines: AtomicI32 = AtomicI32::new(0);
 
-static reovim_search_stat_cache: SyncCell<SearchStatCache> = SyncCell::new(SearchStatCache {
-    last: Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    },
-    stat: SearchStat {
-        current: 0,
-        count: 0,
-        exact: false,
-        incomplete: 0,
-        last_maxcount: 0,
-    },
-    changedtick: 0,
-    pattern: ptr::null_mut(),
-    pattern_len: 0,
-    buffer: ptr::null_mut(),
-});
+thread_local! {
+    static reovim_search_stat_cache: core::cell::UnsafeCell<SearchStatCache> = const {
+        core::cell::UnsafeCell::new(SearchStatCache {
+            last: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+            stat: SearchStat {
+                current: 0,
+                count: 0,
+                exact: false,
+                incomplete: 0,
+                last_maxcount: 0,
+            },
+            changedtick: 0,
+            pattern: ptr::null_mut(),
+            pattern_len: 0,
+            buffer: ptr::null_mut(),
+        })
+    };
+}
 
-static reovim_search_match_position: SyncCell<Position> = SyncCell::new(Position {
-    line: 0,
-    col: 0,
-    extra: 0,
-});
+thread_local! {
+    static reovim_search_match_position: core::cell::UnsafeCell<Position> = const {
+        core::cell::UnsafeCell::new(Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        })
+    };
+}
 
 pub(super) fn reovim_search_infercase() -> bool {
     // SAFETY: Queries completion mode on the editor main thread; `curbuf_live` validates `curbuf`.
@@ -335,13 +354,16 @@ pub(crate) fn io_buffer() -> *mut u8 {
 }
 #[inline(always)]
 pub fn patterns() -> *mut Pattern {
-    spats.get().cast()
+    spats.with(|cell| cell.get().cast())
 }
 #[inline(always)]
 fn with_spats<R>(f: impl FnOnce(&mut [Pattern; 2]) -> R) -> R {
-    // SAFETY: `spats` is main-thread editor search state with 2 initialized `Pattern` slots;
-    // closures here are leaf field reads/writes that never re-enter search state.
-    f(unsafe { &mut *spats.get() })
+    spats.with(|cell| {
+        // SAFETY: `spats` is main-thread editor search state with 2 initialized `Pattern` slots;
+        // closures here are leaf field reads/writes that never re-enter search state.
+        let slots = unsafe { &mut *cell.get() };
+        f(slots)
+    })
 }
 #[inline(always)]
 pub(super) fn pattern_slot(slot: PatternSlot) -> Pattern {
@@ -361,11 +383,11 @@ pub(super) fn clear_pattern_slots() {
 }
 #[inline(always)]
 pub fn saved_patterns() -> *mut Pattern {
-    saved_spats.get().cast()
+    saved_spats.with(|cell| cell.get().cast())
 }
 #[inline(always)]
 pub fn saved_last() -> *mut Pattern {
-    saved_last_search_spat.get()
+    saved_last_search_spat.with(|cell| cell.get())
 }
 #[inline(always)]
 pub fn last_index() -> &'static AtomicI32 {
@@ -421,7 +443,7 @@ pub fn last_char() -> &'static AtomicU8 {
 }
 #[inline(always)]
 pub fn char_bytes() -> *mut u8 {
-    lastc_bytes.get().cast()
+    lastc_bytes.with(|cell| cell.get().cast())
 }
 #[inline(always)]
 pub fn char_len() -> &'static AtomicI32 {
@@ -497,7 +519,7 @@ pub fn max_search_count() -> *const i64 {
 }
 #[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
-    reovim_search_stat_cache.get()
+    reovim_search_stat_cache.with(|cell| cell.get())
 }
 #[inline(always)]
 pub fn match_lines() -> *mut i32 {
@@ -525,7 +547,7 @@ pub fn message_scrolled() -> *const i32 {
 }
 #[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {
-    reovim_search_match_position.get()
+    reovim_search_match_position.with(|cell| cell.get())
 }
 
 macro_rules! search_entry {
