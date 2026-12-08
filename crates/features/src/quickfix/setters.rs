@@ -219,7 +219,7 @@ pub unsafe extern "C" fn reovim_qf_add_entries(
     // SAFETY: `s`, `items`, and `title` obey Neovim quickfix main-thread contracts.
     unsafe {
         let act = SetAction::from_raw(action);
-        let mut l = (*s).lists.add(index as usize);
+        let mut l = (*s).list_ptr_mut(index);
         let mut old_last = ptr::null_mut();
         let mut result = 1;
         let mut valid = false;
@@ -235,7 +235,7 @@ pub unsafe extern "C" fn reovim_qf_add_entries(
             first = true;
             super::reovim_qf_new_list(s, title);
             index = (*s).current;
-            l = (*s).lists.add(index as usize);
+            l = (*s).list_ptr_mut(index);
         } else if act == SetAction::Append {
             if (*l).count <= 0 {
                 first = true;
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn reovim_qf_add_entries(
 unsafe fn set_title(s: *mut Stack, index: i32, what: DictRef<'_>, di: *const DictItem) -> i32 {
     // SAFETY: `s` has valid list at `index`; `di` is a valid `DictItem*` in `what`.
     unsafe {
-        let l = (*s).lists.add(index as usize);
+        let l = (*s).list_ptr_mut(index);
         if TypvalRef::from_ref(&(*di).value).kind() != TypvalKind::String {
             return 0;
         }
@@ -306,7 +306,7 @@ unsafe fn set_items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -
         if tv.kind() != TypvalKind::List {
             return 0;
         }
-        let raw_title = (*(*s).lists.add(index as usize)).title;
+        let raw_title = (&*s).lists[index as usize].title;
         let mut saved_title = (!raw_title.is_null()).then(|| {
             let bytes = core::ffi::CStr::from_ptr(raw_title.cast()).to_bytes();
             let mut v = Vec::with_capacity(bytes.len() + 1);
@@ -347,7 +347,7 @@ unsafe fn set_lines(
             return 0;
         }
         if action == 114 || action == 117 {
-            super::reovim_qf_free_items((*s).lists.add(index as usize));
+            super::reovim_qf_free_items((*s).list_ptr_mut(index));
         }
         i32::from(
             control::reovim_qf_initialize(
@@ -401,7 +401,7 @@ unsafe fn set_current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
         }
         (*l).current = p;
         (*l).index = index;
-        if (*(*s).lists.add((*s).current as usize)).id == (*l).id {
+        if (&*s).lists[(*s).current as usize].id == (*l).id {
             super::buffer::reovim_qf_buffer_position_native(s, old);
         }
         1
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn reovim_qf_set_properties(
             super::reovim_qf_new_list(s, title_text);
             idx = (*s).current;
         }
-        let l = (*s).lists.add(idx as usize);
+        let l = (*s).list_ptr_mut(idx);
         let mut result = 0;
         for (key, kind) in [
             ("title", 0),

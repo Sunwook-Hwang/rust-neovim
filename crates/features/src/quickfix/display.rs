@@ -233,7 +233,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
         if s.is_null() {
             return;
         }
-        if (*s).count <= 0 || (*(*s).lists.add((*s).current as usize)).count <= 0 {
+        if (*s).count <= 0 || (&*s).lists[(*s).current as usize].count <= 0 {
             crate::message::emsg(c"E42: No Errors".as_ptr().cast());
             return;
         }
@@ -253,7 +253,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
             );
             return;
         }
-        let l = (*s).lists.add((*s).current as usize);
+        let l = (*s).current_list_ptr();
         let (first, last) = resolve_list_range(plus, first, last, (*l).index, (*l).count);
         crate::value::window::eval_retired::reovim_window_shorten_names();
         let highlights = [
@@ -313,7 +313,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
         let mut type_buf = [0u8; 32];
         let type_len =
             render::format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
-        let count = (*(*s).lists.add((*s).current as usize)).count;
+        let count = (&*s).lists[(*s).current as usize].count;
         let length = format_qf_jump_header(
             io_buf,
             index,

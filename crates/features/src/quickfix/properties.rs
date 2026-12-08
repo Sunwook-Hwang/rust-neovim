@@ -300,7 +300,7 @@ unsafe fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> 
         ) > 0
         {
             reovim_qf_export_errors(s, ptr::null_mut(), 0, 0, list);
-            super::reovim_qf_free_list((*s).lists);
+            super::reovim_qf_free_list((*s).list_ptr_mut(0));
         }
         super::reovim_qf_free_stack(s);
         out.add_list_ptr("items", list);

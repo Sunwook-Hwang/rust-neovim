@@ -201,7 +201,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
             );
         }
         if !s.is_null() {
-            let l = (*s).lists.add((*s).current as usize);
+            let l = (*s).current_list_ptr();
             if result >= 0 {
                 (*l).bump_changed();
             }

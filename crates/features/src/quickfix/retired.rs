@@ -96,8 +96,7 @@ const K_EXTMARK_NO_UNDO: i32 = 2;
 const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
-pub(super) static ql_info_actual: SyncCell<MaybeUninit<Stack>> =
-    SyncCell::new(MaybeUninit::zeroed());
+pub(super) static ql_info_actual: SyncCell<Stack> = SyncCell::new(Stack::const_empty());
 pub(super) static ql_info: SyncCell<*mut Stack> = SyncCell::new(ptr::null_mut());
 pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
 pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);

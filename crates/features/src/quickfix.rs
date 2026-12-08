@@ -21,13 +21,8 @@ pub mod retired;
 pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
-use crate::value::{self, Callback, Value};
-use core::{ffi::c_void, mem::size_of, ptr, sync::atomic::Ordering};
-#[repr(C)]
-pub struct Directory {
-    pub next: *mut Directory,
-    pub name: *mut u8,
-}
+use crate::value::{self, Callback, CallbackPayload, Value};
+use core::{ffi::c_void, ptr, sync::atomic::Ordering};
 #[repr(C)]
 pub struct Entry {
     pub next: *mut Entry,
@@ -48,7 +43,6 @@ pub struct Entry {
     pub user: Value,
     pub valid: i8,
 }
-#[repr(C)]
 pub struct List {
     pub id: u32,
     pub kind: i32,
@@ -62,24 +56,82 @@ pub struct List {
     pub title: *mut u8,
     pub context: *mut Value,
     pub callback: Callback,
-    pub directories: *mut Directory,
-    pub directory: *mut u8,
-    pub files: *mut Directory,
-    pub filename: *mut u8,
+    pub directories: Vec<Vec<u8>>,
+    pub files: Vec<Vec<u8>>,
     pub multiline: bool,
     pub ignore: bool,
     pub scan: bool,
     pub changed: i32,
 }
-#[repr(C)]
+
+impl Default for List {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: 0,
+            first: ptr::null_mut(),
+            last: ptr::null_mut(),
+            current: ptr::null_mut(),
+            count: 0,
+            index: 0,
+            none_valid: false,
+            has_user: false,
+            title: ptr::null_mut(),
+            context: ptr::null_mut(),
+            callback: Callback {
+                data: CallbackPayload {
+                    pointer: ptr::null_mut(),
+                },
+                kind: 0,
+            },
+            directories: Vec::new(),
+            files: Vec::new(),
+            multiline: false,
+            ignore: false,
+            scan: false,
+            changed: 0,
+        }
+    }
+}
+
 pub struct Stack {
     pub refs: i32,
     pub count: i32,
     pub current: i32,
     pub capacity: i32,
-    pub lists: *mut List,
+    pub lists: Vec<List>,
     pub kind: i32,
     pub buffer: i32,
+}
+
+impl Stack {
+    /// Const constructor for static global `ql_info_actual` initialization.
+    pub(crate) const fn const_empty() -> Self {
+        Self {
+            refs: 0,
+            count: 0,
+            current: 0,
+            capacity: 0,
+            lists: Vec::new(),
+            kind: 0,
+            buffer: 0,
+        }
+    }
+
+    fn with_capacity(kind: i32, n: i32) -> Self {
+        let len = n.max(0) as usize;
+        let mut lists = Vec::with_capacity(len);
+        lists.resize_with(len, List::default);
+        Self {
+            refs: i32::from(kind != 0),
+            count: 0,
+            current: 0,
+            capacity: n,
+            lists,
+            kind,
+            buffer: 0,
+        }
+    }
 }
 impl List {
     /// Returns `true` if the list contains no quickfix entries.
@@ -99,6 +151,22 @@ impl List {
     pub fn bump_changed(&mut self) {
         self.changed = self.changed.wrapping_add(1);
     }
+
+    /// Returns a NUL-terminated pointer to the current top directory on the `%D`/`%X` stack, or null.
+    #[inline]
+    pub fn current_directory_ptr(&self) -> *mut u8 {
+        self.directories
+            .last()
+            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut())
+    }
+
+    /// Returns a NUL-terminated pointer to the current top file on the `%P`/`%Q` stack, or null.
+    #[inline]
+    pub fn current_filename_ptr(&self) -> *mut u8 {
+        self.files
+            .last()
+            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut())
+    }
 }
 
 impl Stack {
@@ -110,27 +178,17 @@ impl Stack {
 
     /// Returns a slice of all allocated list slots in the stack (`0..capacity`).
     ///
-    /// Neovim allocates `capacity` zero-initialized `List` slots (`xcalloc`), so slot `0`
+    /// Neovim allocates `capacity` default-initialized `List` slots, so slot `0`
     /// remains valid storage even when `self.count == 0` (matching C `&qi->qf_lists[i]`).
     #[inline]
     pub fn slots(&self) -> &[List] {
-        if self.lists.is_null() || self.capacity <= 0 {
-            &[]
-        } else {
-            // SAFETY: `self.lists` points to `self.capacity` zero-initialized `List` slots.
-            unsafe { core::slice::from_raw_parts(self.lists, self.capacity as usize) }
-        }
+        &self.lists
     }
 
     /// Returns a mutable slice of all allocated list slots in the stack (`0..capacity`).
     #[inline]
     pub fn slots_mut(&mut self) -> &mut [List] {
-        if self.lists.is_null() || self.capacity <= 0 {
-            &mut []
-        } else {
-            // SAFETY: `self.lists` points to `self.capacity` zero-initialized `List` slots.
-            unsafe { core::slice::from_raw_parts_mut(self.lists, self.capacity as usize) }
-        }
+        &mut self.lists
     }
 
     /// Returns a slice of the active lists in the stack (`0..count`).
@@ -246,7 +304,7 @@ pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;
 #[inline(always)]
 pub(crate) fn actual() -> *mut Stack {
-    retired::ql_info_actual.get().cast()
+    retired::ql_info_actual.get()
 }
 #[inline(always)]
 pub(crate) fn global() -> *mut *mut Stack {
@@ -302,22 +360,10 @@ pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
         result
     }
 }
-unsafe fn clear_directory(slot: *mut *mut Directory) {
-    // SAFETY: `*slot` is a singly-linked list of `xmalloc`-allocated `Directory` nodes.
-    unsafe {
-        while !(*slot).is_null() {
-            let d = *slot;
-            *slot = (*d).next;
-            crate::allocation::xfree((*d).name.cast());
-            crate::allocation::xfree(d.cast());
-        }
-    }
-}
-
 /// # Safety
 /// `list` is a valid mutable `List` whose entry and directory pointers follow the quickfix contract.
 pub unsafe extern "C" fn reovim_qf_free_items(list: *mut List) {
-    // SAFETY: `list` is a live `List` whose linked entries and directory stacks are owned by quickfix.
+    // SAFETY: `list` is a live `List` whose linked entries are owned by quickfix.
     unsafe {
         let mut stop = false;
         while (*list).count != 0 && !(*list).first.is_null() {
@@ -344,10 +390,8 @@ pub unsafe extern "C" fn reovim_qf_free_items(list: *mut List) {
         (*list).index = 0;
         (*list).last = ptr::null_mut();
         (*list).none_valid = true;
-        clear_directory(&raw mut (*list).directories);
-        (*list).directory = ptr::null_mut();
-        clear_directory(&raw mut (*list).files);
-        (*list).filename = ptr::null_mut();
+        (*list).directories.clear();
+        (*list).files.clear();
         (*list).multiline = false;
         (*list).ignore = false;
         (*list).scan = false;
@@ -379,13 +423,12 @@ unsafe fn free_stack_items(stack: *mut Stack) {
 }
 
 /// # Safety
-/// `stack` is a heap-allocated `Stack` whose `lists` array and items may be freed.
+/// `stack` is a heap-allocated `Stack` whose `lists` and items may be freed.
 pub unsafe extern "C" fn reovim_qf_free_stack(stack: *mut Stack) {
-    // SAFETY: `stack` and `(*stack).lists` were allocated via `reovim_qf_alloc_stack`.
+    // SAFETY: `stack` was allocated via `Box::into_raw` in `reovim_qf_alloc_stack`.
     unsafe {
         free_stack_items(stack);
-        crate::allocation::xfree((*stack).lists.cast());
-        crate::allocation::xfree(stack.cast());
+        drop(Box::from_raw(stack));
     }
 }
 
@@ -410,16 +453,16 @@ pub unsafe extern "C" fn reovim_qf_title(list: *mut List, text: *const u8) {
 unsafe fn pop(stack: *mut Stack, adjust: bool) {
     // SAFETY: `stack` has `count >= 1` valid `List` slots in `(*stack).lists`.
     unsafe {
-        reovim_qf_free_list((*stack).lists);
-        ptr::copy(
-            (*stack).lists.add(1),
-            (*stack).lists,
-            ((*stack).count - 1) as usize,
-        );
-        ptr::write_bytes((*stack).list_ptr_mut((*stack).count - 1), 0, 1);
+        let s = &mut *stack;
+        if s.lists.is_empty() {
+            return;
+        }
+        reovim_qf_free_list(&raw mut s.lists[0]);
+        s.lists.remove(0);
+        s.lists.push(List::default());
         if adjust {
-            (*stack).count -= 1;
-            (*stack).current = adjusted_current_after_pop((*stack).current, (*stack).count);
+            s.count -= 1;
+            s.current = adjusted_current_after_pop(s.current, s.count);
         }
     }
 }
@@ -443,7 +486,7 @@ pub unsafe extern "C" fn reovim_qf_new_list(stack: *mut Stack, text: *const u8) 
             (*stack).count += 1;
         }
         let list = (*stack).current_list_ptr();
-        ptr::write_bytes(list, 0, 1);
+        *list = List::default();
         reovim_qf_title(list, text);
         (*list).kind = (*stack).kind;
         (*list).id = next_list_id();
@@ -454,27 +497,22 @@ pub unsafe extern "C" fn reovim_qf_new_list(stack: *mut Stack, text: *const u8) 
 /// # Safety
 /// `n` is a positive `'chistory'` / `'lhistory'` capacity.
 pub unsafe extern "C" fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
-    // SAFETY: Allocates zero-initialized `Stack` (when `kind != 0`) and `n` `List` slots via `xcalloc`.
-    unsafe {
-        let stack = if kind == 0 {
-            actual()
-        } else {
-            let p = crate::allocation::xcalloc(1, size_of::<Stack>()).cast::<Stack>();
-            (*p).refs += 1;
-            p
-        };
-        (*stack).kind = kind;
-        (*stack).buffer = 0;
-        (*stack).lists = crate::allocation::xcalloc(n as usize, size_of::<List>()).cast();
-        (*stack).capacity = n;
-        stack
+    if kind == 0 {
+        // SAFETY: `actual()` is the main-thread global `ql_info_actual` `Stack`.
+        unsafe {
+            let stack = actual();
+            *stack = Stack::with_capacity(0, n);
+            stack
+        }
+    } else {
+        Box::into_raw(Box::new(Stack::with_capacity(kind, n)))
     }
 }
 
 /// # Safety
 /// `stack` is an initialized `Stack` and `n` is a validated positive capacity.
 pub unsafe extern "C" fn reovim_qf_resize(stack: *mut Stack, n: i32) {
-    // SAFETY: `stack` is a valid `Stack` whose `lists` array is `xcalloc`/`xrealloc` owned.
+    // SAFETY: `stack` is a valid `Stack` on the editor main thread.
     unsafe {
         if n == (*stack).capacity {
             return;
@@ -485,16 +523,7 @@ pub unsafe extern "C" fn reovim_qf_resize(stack: *mut Stack, n: i32) {
                 pop(stack, true);
             }
         }
-        let p = crate::allocation::xrealloc((*stack).lists.cast(), size_of::<List>() * n as usize)
-            .cast::<List>();
-        if n > (*stack).capacity {
-            ptr::write_bytes(
-                p.add((*stack).capacity as usize),
-                0,
-                (n - (*stack).capacity) as usize,
-            );
-        }
-        (*stack).lists = p;
+        (*stack).lists.resize_with(n.max(0) as usize, List::default);
         (*stack).capacity = n;
         buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
     }
@@ -599,36 +628,13 @@ pub unsafe extern "C" fn reovim_qf_resize_global(n: i32) {
 #[cfg(test)]
 mod tests {
     use super::{List, Stack};
-    use crate::value::{Callback, CallbackPayload};
-    use core::ptr;
 
     fn make_list(id: u32, count: i32, none_valid: bool) -> List {
         List {
             id,
-            kind: 0,
-            first: ptr::null_mut(),
-            last: ptr::null_mut(),
-            current: ptr::null_mut(),
             count,
-            index: 0,
             none_valid,
-            has_user: false,
-            title: ptr::null_mut(),
-            context: ptr::null_mut(),
-            callback: Callback {
-                data: CallbackPayload {
-                    pointer: ptr::null_mut(),
-                },
-                kind: 0,
-            },
-            directories: ptr::null_mut(),
-            directory: ptr::null_mut(),
-            files: ptr::null_mut(),
-            filename: ptr::null_mut(),
-            multiline: false,
-            ignore: false,
-            scan: false,
-            changed: 0,
+            ..List::default()
         }
     }
 
@@ -637,6 +643,8 @@ mod tests {
         let mut empty = make_list(1, 0, false);
         assert!(empty.is_empty());
         assert!(!empty.is_valid());
+        assert!(empty.current_directory_ptr().is_null());
+        assert!(empty.current_filename_ptr().is_null());
 
         let invalid = make_list(2, 3, true);
         assert!(!invalid.is_empty());
@@ -655,32 +663,23 @@ mod tests {
 
     #[test]
     fn stack_slice_lookup_and_restore_helpers() {
-        let mut empty_stack = Stack {
-            refs: 1,
-            count: 0,
-            current: 0,
-            capacity: 0,
-            lists: ptr::null_mut(),
-            kind: 0,
-            buffer: 0,
-        };
+        let mut empty_stack = Stack::const_empty();
         assert!(empty_stack.is_empty());
         assert!(empty_stack.lists().is_empty());
         assert!(empty_stack.current_list().is_none());
         assert_eq!(empty_stack.id_index(10), None);
         assert!(!empty_stack.restore(10));
 
-        let mut storage = [
-            make_list(10, 1, false),
-            make_list(20, 0, true),
-            make_list(30, 5, false),
-        ];
         let mut stack = Stack {
             refs: 1,
             count: 3,
             current: 1,
             capacity: 3,
-            lists: storage.as_mut_ptr(),
+            lists: vec![
+                make_list(10, 1, false),
+                make_list(20, 0, true),
+                make_list(30, 5, false),
+            ],
             kind: 0,
             buffer: 0,
         };
@@ -706,17 +705,8 @@ mod tests {
         assert!(stack.get(3).is_none());
 
         // Allocated empty stack (count == 0, capacity > 0, current == 0) must still expose
-        // zeroed slot 0 for current_slot / current_list_ptr / restore(0) (Bug #47).
-        let mut zeroed_slots = [make_list(0, 0, false), make_list(0, 0, false)];
-        let mut allocated_empty = Stack {
-            refs: 1,
-            count: 0,
-            current: 0,
-            capacity: 2,
-            lists: zeroed_slots.as_mut_ptr(),
-            kind: 0,
-            buffer: 0,
-        };
+        // default slot 0 for current_slot / current_list_ptr / restore(0) (Bug #47).
+        let mut allocated_empty = Stack::with_capacity(0, 2);
         assert!(allocated_empty.is_empty());
         assert!(allocated_empty.lists().is_empty());
         assert_eq!(allocated_empty.slots().len(), 2);

@@ -1,6 +1,6 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
-    Directory, Entry, List,
+    Entry, List,
     input::State,
     parser::{self, Fields, Format},
     retired,
@@ -72,92 +72,111 @@ fn merge_multiline_metadata(
         entry.end_column = fields.end_column;
     }
 }
-unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 {
+/// Pushes `name` (NUL-terminated byte slice) onto a directory/file stack.
+///
+/// For relative directory pushes (`!is_file && !is_abs`) onto a non-empty stack, searches
+/// from top to bottom for an existing directory formed by `concat_and_check_dir(ancestor, name)`,
+/// unwinding any non-matching entries above it; if none matches, clears the stack and pushes `name`.
+fn push_path_stack_safe(
+    stack: &mut Vec<Vec<u8>>,
+    name: &[u8],
+    is_file: bool,
+    is_abs: bool,
+    mut concat_if_dir: impl FnMut(&[u8], &[u8]) -> Option<Vec<u8>>,
+) {
+    let mut owned = Vec::with_capacity(name.len() + 1);
+    owned.extend_from_slice(name);
+    owned.push(0);
+    if is_abs || stack.is_empty() || is_file {
+        stack.push(owned);
+        return;
+    }
+    for idx in (0..stack.len()).rev() {
+        if let Some(joined) = concat_if_dir(&stack[idx], &owned) {
+            stack.truncate(idx + 1);
+            stack.push(joined);
+            return;
+        }
+    }
+    stack.clear();
+    stack.push(owned);
+}
+
+/// Unwinds intermediate entries below the top of `stack` until an ancestor satisfies
+/// `exists_in_dir(ancestor, name)`. Keeps the current top entry intact and returns the index
+/// of the matched ancestor (if any).
+fn guess_dir_stack_safe(
+    stack: &mut Vec<Vec<u8>>,
+    mut exists_in_dir: impl FnMut(&[u8]) -> bool,
+) -> Option<usize> {
+    if stack.len() < 2 {
+        return None;
+    }
+    let top = stack.pop().unwrap();
+    let mut matched = None;
+    for idx in (0..stack.len()).rev() {
+        if exists_in_dir(&stack[idx]) {
+            matched = Some(idx);
+            break;
+        }
+    }
+    match matched {
+        Some(idx) => {
+            stack.truncate(idx + 1);
+            stack.push(top);
+            Some(idx)
+        }
+        None => {
+            stack.clear();
+            stack.push(top);
+            None
+        }
+    }
+}
+
+unsafe fn push_path(name: *mut u8, stack: &mut Vec<Vec<u8>>, file: bool) -> *mut u8 {
+    // SAFETY: `name` is a valid NUL-terminated C string on the editor main thread.
     unsafe {
-        let mut node =
-            crate::allocation::xmalloc(core::mem::size_of::<Directory>()).cast::<Directory>();
-        (*node).next = *slot;
-        *slot = node;
-        if crate::paths::reovim_path_abs_name(name, PATH_FLAGS) || (**slot).next.is_null() || file {
-            (**slot).name = duplicate(name);
-        } else {
-            node = (**slot).next;
-            (**slot).name = ptr::null_mut();
-            while !node.is_null() {
-                let path = crate::paths::native::concat_fnames((*node).name, name);
-                if crate::filesystem::reovim_os_isdir(path) {
-                    crate::allocation::xfree((**slot).name.cast());
-                    (**slot).name = path;
-                    break;
-                }
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let is_abs = crate::paths::reovim_path_abs_name(name, PATH_FLAGS);
+        push_path_stack_safe(stack, name_bytes, file, is_abs, |ancestor, rel| {
+            let path = crate::paths::native::concat_fnames(
+                ancestor.as_ptr().cast_mut(),
+                rel.as_ptr().cast_mut(),
+            );
+            let is_dir = crate::filesystem::reovim_os_isdir(path);
+            if is_dir {
+                let bytes = CStr::from_ptr(path.cast()).to_bytes_with_nul().to_vec();
                 crate::allocation::xfree(path.cast());
-                node = (*node).next;
+                Some(bytes)
+            } else {
+                crate::allocation::xfree(path.cast());
+                None
             }
-            while (**slot).next != node {
-                let old = (**slot).next;
-                (**slot).next = (*old).next;
-                crate::allocation::xfree((*old).name.cast());
-                crate::allocation::xfree(old.cast());
-            }
-            if node.is_null() {
-                crate::allocation::xfree((**slot).name.cast());
-                (**slot).name = duplicate(name);
-            }
-        }
-        if !(**slot).name.is_null() {
-            return (**slot).name;
-        }
-        let old = *slot;
-        *slot = (*old).next;
-        crate::allocation::xfree(old.cast());
-        ptr::null_mut()
+        });
+        stack
+            .last()
+            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut())
     }
 }
-unsafe fn pop(slot: *mut *mut Directory) -> *mut u8 {
+
+unsafe fn guess(list: &mut List, name: *mut u8) -> *mut u8 {
+    // SAFETY: `name` and entries in `list.directories` are valid NUL-terminated C strings.
     unsafe {
-        if !(*slot).is_null() {
-            let old = *slot;
-            *slot = (*old).next;
-            crate::allocation::xfree((*old).name.cast());
-            crate::allocation::xfree(old.cast());
-        }
-        if (*slot).is_null() {
-            ptr::null_mut()
-        } else {
-            (**slot).name
-        }
-    }
-}
-unsafe fn guess(list: *mut List, name: *mut u8) -> *mut u8 {
-    unsafe {
-        if (*list).directories.is_null() {
-            return ptr::null_mut();
-        }
-        let mut node = (*(*list).directories).next;
-        let mut full: *mut u8 = ptr::null_mut();
-        while !node.is_null() {
+        let matched = guess_dir_stack_safe(&mut list.directories, |ancestor| {
+            let full = crate::paths::native::concat_fnames(ancestor.as_ptr().cast_mut(), name);
+            let exists = crate::filesystem::reovim_os_path_exists(full);
             crate::allocation::xfree(full.cast());
-            full = crate::paths::native::concat_fnames((*node).name, name);
-            if crate::filesystem::reovim_os_path_exists(full) {
-                break;
-            }
-            node = (*node).next;
-        }
-        crate::allocation::xfree(full.cast());
-        while (*(*list).directories).next != node {
-            let old = (*(*list).directories).next;
-            (*(*list).directories).next = (*old).next;
-            crate::allocation::xfree((*old).name.cast());
-            crate::allocation::xfree(old.cast());
-        }
-        if node.is_null() {
-            ptr::null_mut()
-        } else {
-            (*node).name
-        }
+            exists
+        });
+        matched.map_or(ptr::null_mut(), |idx| {
+            list.directories[idx].as_ptr().cast_mut()
+        })
     }
 }
+
 unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
+    // SAFETY: `list` is a live `List`; `directory` and `name` are null or NUL-terminated C strings.
     unsafe {
         if name.is_null() || *name == 0 {
             return 0;
@@ -168,7 +187,7 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
             allocated = crate::paths::native::concat_fnames(directory, name);
             if !crate::filesystem::reovim_os_path_exists(allocated) {
                 crate::allocation::xfree(allocated.cast());
-                directory = guess(list, name);
+                directory = guess(&mut *list, name);
                 allocated = if !directory.is_null() {
                     crate::paths::native::concat_fnames(directory, name)
                 } else {
@@ -206,30 +225,31 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
     }
 }
 unsafe fn directory_prefix(code: i32, f: *mut Fields, list: *mut List) -> i32 {
+    // SAFETY: `f` and `list` are valid pointers on the editor main thread.
     unsafe {
         if code == b'D' as i32 {
             if *(*f).filename == 0 {
                 crate::message::emsg(c"E379: Missing or empty directory name".as_ptr().cast());
                 return 0;
             }
-            (*list).directory = push((*f).filename, &raw mut (*list).directories, false);
-            if (*list).directory.is_null() {
+            if push_path((*f).filename, &mut (*list).directories, false).is_null() {
                 return 0;
             }
         } else if code == b'X' as i32 {
-            (*list).directory = pop(&raw mut (*list).directories);
+            (*list).directories.pop();
         }
         1
     }
 }
 unsafe fn file_prefix(code: i32, f: *mut Fields, list: *mut List, tail: *const u8) -> i32 {
+    // SAFETY: `f`, `list`, and optional `tail` are valid pointers on the editor main thread.
     unsafe {
         (*f).valid = false;
         if *(*f).filename == 0 || crate::filesystem::reovim_os_path_exists((*f).filename) {
             if *(*f).filename != 0 && code == b'P' as i32 {
-                (*list).filename = push((*f).filename, &raw mut (*list).files, true);
+                let _ = push_path((*f).filename, &mut (*list).files, true);
             } else if code == b'Q' as i32 {
-                (*list).filename = pop(&raw mut (*list).files);
+                (*list).files.pop();
             }
             *(*f).filename = 0;
             if !tail.is_null() && *tail != 0 {
@@ -240,12 +260,14 @@ unsafe fn file_prefix(code: i32, f: *mut Fields, list: *mut List, tail: *const u
         1
     }
 }
-unsafe fn filename(list: *mut List, f: *const Fields) -> *mut u8 {
+unsafe fn filename(list: &List, f: *const Fields) -> *mut u8 {
+    // SAFETY: `f` is a valid `Fields` with a NUL-terminated `filename` buffer.
     unsafe {
-        if *(*f).filename != 0 || !(*list).directory.is_null() {
+        let cur_file = list.current_filename_ptr();
+        if *(*f).filename != 0 || !list.directories.is_empty() {
             (*f).filename
-        } else if !(*list).filename.is_null() && (*f).valid {
-            (*list).filename
+        } else if !cur_file.is_null() && (*f).valid {
+            cur_file
         } else {
             ptr::null_mut()
         }
@@ -272,7 +294,7 @@ unsafe fn multiline(code: i32, list: *mut List, f: *mut Fields) -> i32 {
                 )
             });
             if (*e).buffer == 0 {
-                (*e).buffer = fnum(list, (*list).directory, filename(list, f));
+                (*e).buffer = fnum(list, (*list).current_directory_ptr(), filename(&*list, f));
             }
         }
         if code == b'Z' as i32 {
@@ -515,8 +537,8 @@ pub(super) unsafe fn reovim_qf_process_line(
         }
         reovim_qf_add_entry(
             list,
-            (*list).directory,
-            filename(list, f),
+            (*list).current_directory_ptr(),
+            filename(&*list, f),
             (*f).module,
             (*f).buffer,
             (*f).message,
@@ -605,5 +627,35 @@ mod tests {
         assert_eq!(entry.column, 7);
         assert_eq!(entry.visual, 1);
         assert_eq!(entry.end_column, 15);
+    }
+
+    #[test]
+    fn dir_and_file_stack_push_and_guess_unwind_stale_ancestors() {
+        let mut dirs: Vec<Vec<u8>> = Vec::new();
+        push_path_stack_safe(&mut dirs, b"/root", false, true, |_, _| None);
+        assert_eq!(dirs, vec![b"/root\0".to_vec()]);
+
+        // Relative subdir found under /root
+        push_path_stack_safe(&mut dirs, b"sub", false, false, |anc, rel| {
+            if anc == b"/root\0" && rel == b"sub\0" {
+                Some(b"/root/sub\0".to_vec())
+            } else {
+                None
+            }
+        });
+        assert_eq!(dirs, vec![b"/root\0".to_vec(), b"/root/sub\0".to_vec()]);
+
+        // Push a third nested dir, then guess finds /root (index 0) and unwinds /root/sub
+        push_path_stack_safe(&mut dirs, b"/other", false, true, |_, _| None);
+        let found = guess_dir_stack_safe(&mut dirs, |anc| anc == b"/root\0");
+        assert_eq!(found, Some(0));
+        assert_eq!(dirs, vec![b"/root\0".to_vec(), b"/other\0".to_vec()]);
+
+        // File stack always pushes without directory lookup
+        let mut files: Vec<Vec<u8>> = Vec::new();
+        push_path_stack_safe(&mut files, b"a.rs", true, false, |_, _| unreachable!());
+        push_path_stack_safe(&mut files, b"b.rs", true, false, |_, _| unreachable!());
+        assert_eq!(files.pop(), Some(b"b.rs\0".to_vec()));
+        assert_eq!(files, vec![b"a.rs\0".to_vec()]);
     }
 }

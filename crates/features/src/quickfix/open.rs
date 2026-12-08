@@ -474,7 +474,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_open(e: *mut Exarg) {
             super::reovim_qf_decrement_busy();
             return;
         }
-        let l = (*s).lists.add((*s).current as usize);
+        let l = (*s).current_list_ptr();
         buffer::reovim_qf_buffer_title(l);
         let line = (*l).index;
         buffer::reovim_qf_buffer_fill(
