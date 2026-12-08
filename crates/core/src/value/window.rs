@@ -1654,26 +1654,30 @@ pub fn reovim_check_can_set_curbuf_disabled() -> bool {
 unsafe fn make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let Some(src) = reovim_base::typed_refs::LiveFrame::from_raw(fr) else {
+            return;
+        };
         let copy = crate::allocation::xcalloc(1, FRAME_SIZE);
         *out = copy;
-        *field::<u8>(copy, crate::value::window::FRAME_LAYOUT) =
-            load(fr, crate::value::window::FRAME_LAYOUT);
-        *field::<i32>(copy, crate::value::window::FRAME_WIDTH) =
-            load(fr, crate::value::window::FRAME_WIDTH);
-        *field::<i32>(copy, crate::value::window::FRAME_HEIGHT) =
-            load(fr, crate::value::window::FRAME_HEIGHT);
-        let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
-        if !next.is_null() {
-            make_snapshot_rec(next, field(copy, crate::value::window::FRAME_NEXT))
-        }
-        let child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        if !child.is_null() {
-            make_snapshot_rec(child, field(copy, crate::value::window::FRAME_CHILD))
-        }
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0
-            && load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == *host::current_win()
-        {
-            *field::<*mut c_void>(copy, crate::value::window::FRAME_WIN) = *host::current_win()
+        if let Some(mut dst) = reovim_base::typed_refs::LiveFrameMut::from_raw(copy) {
+            dst.write(reovim_base::typed_refs::frame::LAYOUT, src.layout_raw());
+            dst.set_width(src.width());
+            dst.set_height(src.height());
+            if let Some(next) = src.next() {
+                make_snapshot_rec(next.as_ptr(), field(copy, crate::value::window::FRAME_NEXT));
+            }
+            if let Some(child) = src.child() {
+                make_snapshot_rec(
+                    child.as_ptr(),
+                    field(copy, crate::value::window::FRAME_CHILD),
+                );
+            }
+            if src.layout_raw() == 0
+                && let (Some(src_win), Some(cur_win)) = (src.win(), host::curwin_live())
+                && src_win.raw() == cur_win.raw()
+            {
+                dst.write(reovim_base::typed_refs::frame::WIN, cur_win.as_ptr());
+            }
         }
     }
 }
@@ -1818,22 +1822,28 @@ pub(super) fn frame_minimum_live<const HEIGHT: bool>(
 unsafe fn win_new_height(wp: *mut c_void, height: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let Some(mut win) = reovim_base::typed_refs::LiveWindowMut::from_raw(wp) else {
+            return;
+        };
         let height = height.max(0);
-        if load::<i32>(wp, crate::value::window::WIN_HEIGHT) == height {
+        if win.read(reovim_base::typed_refs::win::HEIGHT) == height {
             return;
         }
-        *field::<i32>(wp, crate::value::window::WIN_HEIGHT) = height;
-        *field::<bool>(wp, WIN_POS_CHANGED) = true;
-        crate::value::window::frame::reovim_win_set_inner_size(wp, true)
+        win.set_height(height);
+        win.write(reovim_base::typed_refs::win::POS_CHANGED, true);
+        crate::value::window::frame::reovim_win_set_inner_size(wp, true);
     }
 }
 export!(reovim_win_new_height,win_new_height,(wp:*mut c_void,height:i32)->());
 unsafe fn win_new_width(wp: *mut c_void, width: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        *field::<i32>(wp, crate::value::window::WIN_WIDTH) = width.max(0);
-        *field::<bool>(wp, WIN_POS_CHANGED) = true;
-        crate::value::window::frame::reovim_win_set_inner_size(wp, true)
+        let Some(mut win) = reovim_base::typed_refs::LiveWindowMut::from_raw(wp) else {
+            return;
+        };
+        win.set_width(width.max(0));
+        win.write(reovim_base::typed_refs::win::POS_CHANGED, true);
+        crate::value::window::frame::reovim_win_set_inner_size(wp, true);
     }
 }
 export!(reovim_win_new_width,win_new_width,(wp:*mut c_void,width:i32)->());
@@ -2304,26 +2314,37 @@ pub extern "C" fn reovim_min_rows_for_all_tabpages() -> i32 {
 unsafe fn restore_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let (Some(live_sn), Some(mut live_fr)) = (
+            reovim_base::typed_refs::LiveFrame::from_raw(sn),
+            reovim_base::typed_refs::LiveFrameMut::from_raw(fr),
+        ) else {
+            return ptr::null_mut();
+        };
         let mut wp = ptr::null_mut();
-        let height = load::<i32>(sn, crate::value::window::FRAME_HEIGHT);
-        let width = load::<i32>(sn, crate::value::window::FRAME_WIDTH);
-        *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) = height;
-        *field::<i32>(fr, crate::value::window::FRAME_WIDTH) = width;
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
+        let height = live_sn.height();
+        let width = live_sn.width();
+        live_fr.set_height(height);
+        live_fr.set_width(width);
+        let is_leaf = live_fr.read(reovim_base::typed_refs::frame::LAYOUT) == 0;
+        let fr_next = live_fr.read(reovim_base::typed_refs::frame::NEXT);
+        let fr_child = live_fr.read(reovim_base::typed_refs::frame::CHILD);
+        if is_leaf {
             frame_new_height(fr, height, false, false, false);
             frame_new_width(fr, width, false, false);
-            wp = load(sn, crate::value::window::FRAME_WIN)
+            wp = live_sn
+                .win()
+                .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr);
         }
-        for off in [
-            crate::value::window::FRAME_NEXT,
-            crate::value::window::FRAME_CHILD,
-        ] {
-            let child = load::<*mut c_void>(sn, off);
-            if !child.is_null() {
-                let found = restore_snapshot_rec(child, load(fr, off));
-                if !found.is_null() {
-                    wp = found
-                }
+        if let Some(sn_next) = live_sn.next() {
+            let found = restore_snapshot_rec(sn_next.as_ptr(), fr_next);
+            if !found.is_null() {
+                wp = found;
+            }
+        }
+        if let Some(sn_child) = live_sn.child() {
+            let found = restore_snapshot_rec(sn_child.as_ptr(), fr_child);
+            if !found.is_null() {
+                wp = found;
             }
         }
         wp
@@ -2334,24 +2355,19 @@ unsafe fn restore_snapshot(index: i32, close: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let sn = *field::<*mut c_void>(*host::current_tab(), TAB_SNAPSHOT).offset(index as isize);
-        let fr = *host::topframe();
-        if !sn.is_null()
-            && load::<i32>(sn, crate::value::window::FRAME_WIDTH)
-                == load::<i32>(fr, crate::value::window::FRAME_WIDTH)
-            && load::<i32>(sn, crate::value::window::FRAME_HEIGHT)
-                == load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
-            && let (Some(live_sn), Some(live_fr)) = (
-                reovim_base::typed_refs::LiveFrame::from_raw(sn),
-                reovim_base::typed_refs::LiveFrame::from_raw(fr),
-            )
+        if let (Some(live_sn), Some(live_fr)) = (
+            reovim_base::typed_refs::LiveFrame::from_raw(sn),
+            host::topframe_live(),
+        ) && live_sn.width() == live_fr.width()
+            && live_sn.height() == live_fr.height()
             && check_snapshot_rec_live(live_sn, live_fr)
         {
-            let wp = restore_snapshot_rec(sn, fr);
+            let wp = restore_snapshot_rec(live_sn.as_ptr(), live_fr.as_ptr());
             win_comp_pos();
             if !wp.is_null() && close != 0 {
-                crate::value::window::frame::reovim_win_goto(wp)
+                crate::value::window::frame::reovim_win_goto(wp);
             }
-            host::redraw(ptr::null_mut())
+            host::redraw(ptr::null_mut());
         }
         clear_snapshot(*host::current_tab(), index)
     }
