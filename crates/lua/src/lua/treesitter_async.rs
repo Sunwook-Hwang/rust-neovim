@@ -15,8 +15,8 @@ use crate::allocation::xfree;
 use crate::ffi::{
     libuv,
     luajit::{
-        lua_gettop, lua_pushcclosure, lua_pushinteger, lua_pushnil, lua_setfield, lua_toboolean,
-        lua_tointeger, lua_type,
+        lua_gettop, lua_pushcclosure, lua_pushinteger, lua_pushnil, lua_toboolean, lua_tointeger,
+        lua_type,
     },
     treesitter::{
         BUF_ML_LINE_COUNT, BUF_NO_EOL_LNUM, BUF_P_BIN, BUF_P_EOL, BUF_P_FIXEOL, Input,
@@ -26,6 +26,7 @@ use crate::ffi::{
         ts_tree_get_changed_ranges, ts_tree_included_ranges,
     },
 };
+use crate::lua::stack::LuaStack;
 use core::ffi::c_void;
 use core::ptr;
 use core::slice;
@@ -416,61 +417,58 @@ unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
 }
 
 /// `vim.rvim.ts_parse_async_cancel(job_id)`
-unsafe extern "C-unwind" fn ts_parse_async_cancel(state: *mut State) -> i32 {
-    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
-    unsafe {
-        if lua_type(state, 1) == LUA_TNIL {
-            return 0;
-        }
-        let job_id = lua_tointeger(state, 1) as u64;
-        IN_FLIGHT.with_borrow_mut(|m| {
-            if let Some(cancel) = m.remove(&job_id) {
-                cancel.store(true, Ordering::Release);
-            }
-        });
-        if let Ok(mut map) = ready_map().lock() {
-            // Removing drops any already-finished `TsAsyncResult`, freeing `TSTree` and `Range*`.
-            map.remove(&job_id);
-        }
-        0
+extern "C-unwind" fn ts_parse_async_cancel(lua: LuaStack) -> i32 {
+    if lua.type_at(1) == LUA_TNIL {
+        return 0;
     }
+    let job_id = lua.to_integer(1) as u64;
+    IN_FLIGHT.with_borrow_mut(|m| {
+        if let Some(cancel) = m.remove(&job_id) {
+            cancel.store(true, Ordering::Release);
+        }
+    });
+    if let Ok(mut map) = ready_map().lock() {
+        // Removing drops any already-finished `TsAsyncResult`, freeing `TSTree` and `Range*`.
+        map.remove(&job_id);
+    }
+    0
 }
 
 /// `vim.rvim.ts_parse_async_take(job_id) -> status, tree?, changed_ranges?`
 ///
 /// `status == 0`: still running; `status == -1`: cancelled/failed; `status == 1`: ready.
-unsafe extern "C-unwind" fn ts_parse_async_take(state: *mut State) -> i32 {
-    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`; any taken
-    // `TSTree*` and `Range*` are exclusively owned and transferred or freed once.
+extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
+    if lua.type_at(1) == LUA_TNIL {
+        lua.push_integer(-1);
+        return 1;
+    }
+    let job_id = lua.to_integer(1) as u64;
+    let maybe_res = ready_map().lock().ok().and_then(|mut m| m.remove(&job_id));
+    let Some(mut res) = maybe_res else {
+        let still_running = IN_FLIGHT.with_borrow(|m| m.contains_key(&job_id));
+        lua.push_integer(if still_running { 0 } else { -1 });
+        return 1;
+    };
+    IN_FLIGHT.with_borrow_mut(|m| {
+        m.remove(&job_id);
+    });
+    if res.tree.0.is_null() {
+        lua.push_integer(-1);
+        return 1;
+    }
+
+    let tree = res.tree.0;
+    res.tree.0 = ptr::null_mut();
+    let changed = res.changed.0.cast::<Range>();
+    res.changed.0 = ptr::null_mut();
+    let changed_len = res.changed_len;
+    let bytes = res.bytes;
+    let was_fresh = res.was_fresh;
+
+    lua.push_integer(1);
+    let state = lua.as_ptr();
+    // SAFETY: `state` is a live main-thread `lua_State*`; `tree` and `changed` are exclusively owned.
     unsafe {
-        if lua_type(state, 1) == LUA_TNIL {
-            lua_pushinteger(state, -1);
-            return 1;
-        }
-        let job_id = lua_tointeger(state, 1) as u64;
-        let maybe_res = ready_map().lock().ok().and_then(|mut m| m.remove(&job_id));
-        let Some(mut res) = maybe_res else {
-            let still_running = IN_FLIGHT.with_borrow(|m| m.contains_key(&job_id));
-            lua_pushinteger(state, if still_running { 0 } else { -1 });
-            return 1;
-        };
-        IN_FLIGHT.with_borrow_mut(|m| {
-            m.remove(&job_id);
-        });
-        if res.tree.0.is_null() {
-            lua_pushinteger(state, -1);
-            return 1;
-        }
-
-        let tree = res.tree.0;
-        res.tree.0 = ptr::null_mut();
-        let changed = res.changed.0.cast::<Range>();
-        res.changed.0 = ptr::null_mut();
-        let changed_len = res.changed_len;
-        let bytes = res.bytes;
-        let was_fresh = res.was_fresh;
-
-        lua_pushinteger(state, 1);
         reovim_ts_push_tree(state, tree);
         reovim_ts_push_ranges(state, changed, changed_len, bytes);
         if !changed.is_null() {
@@ -479,58 +477,56 @@ unsafe extern "C-unwind" fn ts_parse_async_take(state: *mut State) -> i32 {
         if was_fresh {
             step_gc_for_large_tree(state, tree);
         }
-        3
     }
+    3
 }
 
 /// `vim.rvim.ts_parse_async_is_ready(job_id) -> boolean`
-unsafe extern "C-unwind" fn ts_parse_async_is_ready(state: *mut State) -> i32 {
-    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
-    unsafe {
-        let ready = if lua_type(state, 1) == LUA_TNIL {
-            true
-        } else {
-            let job_id = lua_tointeger(state, 1) as u64;
-            let in_ready = ready_map()
-                .lock()
-                .map(|m| m.contains_key(&job_id))
-                .unwrap_or(false);
-            let in_flight = IN_FLIGHT.with_borrow(|m| m.contains_key(&job_id));
-            in_ready || !in_flight
-        };
-        crate::ffi::luajit::lua_pushboolean(state, i32::from(ready));
-        1
-    }
+extern "C-unwind" fn ts_parse_async_is_ready(lua: LuaStack) -> i32 {
+    let ready = if lua.type_at(1) == LUA_TNIL {
+        true
+    } else {
+        let job_id = lua.to_integer(1) as u64;
+        let in_ready = ready_map()
+            .lock()
+            .map(|m| m.contains_key(&job_id))
+            .unwrap_or(false);
+        let in_flight = IN_FLIGHT.with_borrow(|m| m.contains_key(&job_id));
+        in_ready || !in_flight
+    };
+    lua.push_bool(ready);
+    1
 }
 
 /// `vim.rvim.ts_parse_async_pending_count() -> integer`
-unsafe extern "C-unwind" fn ts_parse_async_pending_count(state: *mut State) -> i32 {
-    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
-    unsafe {
-        let inflight = IN_FLIGHT.with_borrow(|m| m.len());
-        let ready = ready_map().lock().map(|m| m.len()).unwrap_or(0);
-        lua_pushinteger(state, (inflight + ready) as isize);
-        1
-    }
+extern "C-unwind" fn ts_parse_async_pending_count(lua: LuaStack) -> i32 {
+    let inflight = IN_FLIGHT.with_borrow(|m| m.len());
+    let ready = ready_map().lock().map(|m| m.len()).unwrap_or(0);
+    lua.push_integer((inflight + ready) as isize);
+    1
 }
 
 /// Registers `vim.rvim.ts_parse_async_*` onto the `vim.rvim` table at the top of the Lua stack.
 pub(crate) unsafe fn register_lua(state: *mut State) {
     // SAFETY: Caller has the `vim.rvim` table on top of a valid main-thread `lua_State*`.
-    unsafe {
-        lua_pushcclosure(state, ts_parse_async_start, 0);
-        lua_setfield(state, -2, c"ts_parse_async_start".as_ptr().cast());
+    let lua = unsafe { LuaStack::from_raw(state) };
+    // SAFETY: `state` is a live `lua_State*` and `ts_parse_async_start` is a valid C-unwind callback.
+    unsafe { lua_pushcclosure(state, ts_parse_async_start, 0) };
+    lua.set_field(-2, c"ts_parse_async_start");
 
-        lua_pushcclosure(state, ts_parse_async_cancel, 0);
-        lua_setfield(state, -2, c"ts_parse_async_cancel".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_parse_async_take, 0);
-        lua_setfield(state, -2, c"ts_parse_async_take".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_parse_async_is_ready, 0);
-        lua_setfield(state, -2, c"ts_parse_async_is_ready".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_parse_async_pending_count, 0);
-        lua_setfield(state, -2, c"ts_parse_async_pending_count".as_ptr().cast());
+    for &(name, func) in &[
+        (
+            c"ts_parse_async_cancel",
+            ts_parse_async_cancel as crate::lua::stack::SafeLuaFn,
+        ),
+        (c"ts_parse_async_take", ts_parse_async_take),
+        (c"ts_parse_async_is_ready", ts_parse_async_is_ready),
+        (
+            c"ts_parse_async_pending_count",
+            ts_parse_async_pending_count,
+        ),
+    ] {
+        lua.push_cclosure(func, 0);
+        lua.set_field(-2, name);
     }
 }

@@ -28,7 +28,6 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 
 use super::State;
-use crate::ffi::luajit::{lua_createtable, lua_pushcclosure, lua_pushlstring, lua_setfield};
 use crate::lua::stack::LuaStack;
 
 const CJSON_MODNAME: &[u8] = b"cjson";
@@ -1305,9 +1304,7 @@ fn encode_value(
     }
 }
 
-unsafe extern "C-unwind" fn json_encode(state: *mut State) -> i32 {
-    // SAFETY: Lua invokes `json_encode` with a live `lua_State*`.
-    let lua = unsafe { LuaStack::from_raw(state) };
+extern "C-unwind" fn json_encode(lua: LuaStack) -> i32 {
     let mut escape_slash = false;
     let mut indent_bytes: Option<Vec<u8>> = None;
     let mut sort_keys = false;
@@ -1545,9 +1542,7 @@ fn decode_value(
     }
 }
 
-unsafe extern "C-unwind" fn json_decode(state: *mut State) -> i32 {
-    // SAFETY: Lua invokes `json_decode` with a live `lua_State*`.
-    let lua = unsafe { LuaStack::from_raw(state) };
+extern "C-unwind" fn json_decode(lua: LuaStack) -> i32 {
     let mut skip_comments = false;
     let mut opts = DecodeOptions {
         luanil_object: false,
@@ -1609,27 +1604,23 @@ unsafe extern "C-unwind" fn json_decode(state: *mut State) -> i32 {
     1
 }
 
+extern "C-unwind" fn lua_cjson_new_safe(lua: LuaStack) -> i32 {
+    lua.create_table(0, 5);
+    lua.push_cclosure(json_encode, 0);
+    lua.set_field(-2, c"encode");
+    lua.push_cclosure(json_decode, 0);
+    lua.set_field(-2, c"decode");
+    lua.push_cclosure(lua_cjson_new_safe, 0);
+    lua.set_field(-2, c"new");
+    lua.set_bytes_field(c"_NAME", CJSON_MODNAME);
+    lua.set_bytes_field(c"_VERSION", CJSON_VERSION);
+    1
+}
+
 /// Entry point registered as `vim.json` (drop-in replacement for C `lua_cjson_new`).
 pub(crate) unsafe extern "C-unwind" fn lua_cjson_new(state: *mut State) -> i32 {
-    unsafe {
-        lua_createtable(state, 0, 5);
-
-        lua_pushcclosure(state, json_encode, 0);
-        lua_setfield(state, -2, c"encode".as_ptr().cast());
-
-        lua_pushcclosure(state, json_decode, 0);
-        lua_setfield(state, -2, c"decode".as_ptr().cast());
-
-        lua_pushcclosure(state, lua_cjson_new, 0);
-        lua_setfield(state, -2, c"new".as_ptr().cast());
-
-        lua_pushlstring(state, CJSON_MODNAME.as_ptr(), CJSON_MODNAME.len());
-        lua_setfield(state, -2, c"_NAME".as_ptr().cast());
-
-        lua_pushlstring(state, CJSON_VERSION.as_ptr(), CJSON_VERSION.len());
-        lua_setfield(state, -2, c"_VERSION".as_ptr().cast());
-    }
-    1
+    // SAFETY: `state` is a live `lua_State*` passed by LuaJIT for this C entry point.
+    lua_cjson_new_safe(unsafe { LuaStack::from_raw(state) })
 }
 
 #[cfg(test)]
