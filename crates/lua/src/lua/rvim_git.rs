@@ -3,7 +3,6 @@ use super::stack::LuaStack;
 use reovim_ui::primitives::git::{
     GitMarks, compute_git_marks, index_stamp, parse_blame, parse_status,
 };
-use std::ptr;
 
 /// Install the Lua-only primitive entries on the vim table at the top of the stack.
 pub(super) fn register(lua: LuaStack) {
@@ -120,15 +119,11 @@ extern "C-unwind" fn marks(lua: LuaStack) -> i32 {
     }
     let dos = lua.to_bool(4);
     let bom = lua.to_bool(5);
-    let Ok(mut result) = compute_git_marks(base, current, count as usize, dos, bom) else {
+    let Ok(result) = compute_git_marks(base, current, count as usize, dos, bom) else {
         lua.push_bool(false);
         return 1;
     };
-    lua.push_cclosure(push_marks, 0);
-    // The protected call keeps Lua allocation errors from jumping over the
-    // Rust-owned result. The callback only borrows it during this call.
-    lua.push_lightuserdata(ptr::from_mut(&mut result).cast());
-    let code = lua.pcall(1, 1, 0);
+    let code = lua.protected_with(&result, push_marks);
     drop(result);
     if code != 0 {
         return lua.rethrow_error();
@@ -136,10 +131,7 @@ extern "C-unwind" fn marks(lua: LuaStack) -> i32 {
     1
 }
 
-extern "C-unwind" fn push_marks(lua: LuaStack) -> i32 {
-    // SAFETY: Only `marks` calls this closure, passing a live `GitMarks` pointer
-    // that outlives the protected call and is borrowed only here.
-    let result = unsafe { &*lua.to_userdata(1).cast::<GitMarks>() };
+fn push_marks(lua: LuaStack, result: &GitMarks) -> i32 {
     lua.create_table(0, 2);
     lua.create_table(result.marks.len() as i32, 0);
     for (i, &(row, text, highlight)) in result.marks.iter().enumerate() {
@@ -218,13 +210,11 @@ extern "C-unwind" fn stamp(lua: LuaStack) -> i32 {
     } else {
         None
     };
-    let Some(mut result) = root.and_then(|root| index_stamp(root.as_ref(), override_file)) else {
+    let Some(result) = root.and_then(|root| index_stamp(root.as_ref(), override_file)) else {
         lua.push_nil();
         return 1;
     };
-    lua.push_cclosure(push_stamp, 0);
-    lua.push_lightuserdata(ptr::from_mut(&mut result).cast());
-    let code = lua.pcall(1, 1, 0);
+    let code = lua.protected_with(result.as_slice(), push_stamp);
     drop(result);
     if code != 0 {
         return lua.rethrow_error();
@@ -232,10 +222,7 @@ extern "C-unwind" fn stamp(lua: LuaStack) -> i32 {
     1
 }
 
-extern "C-unwind" fn push_stamp(lua: LuaStack) -> i32 {
-    // SAFETY: Only `stamp` calls this closure, passing a live `Vec<u8>` pointer.
-    // Lua copies the byte slice before the protected call returns.
-    let stamp = unsafe { &*lua.to_userdata(1).cast::<Vec<u8>>() };
+fn push_stamp(lua: LuaStack, stamp: &[u8]) -> i32 {
     lua.push_bytes(stamp);
     1
 }

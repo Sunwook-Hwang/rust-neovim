@@ -1,81 +1,75 @@
-//! Native-owned work stacks keep Lua longjmp paths free of Rust drop state.
-use crate::allocation::{self};
-use core::{
-    mem::{MaybeUninit, size_of},
-    ptr,
-};
+//! Small-buffer-optimized work stack and typed `LuaStack` FFI boundary wrapper.
+use core::ptr;
 
-pub(super) struct Stack<T: Copy> {
-    allocation: *mut T,
-    len: usize,
-    capacity: usize,
-    inline: [MaybeUninit<T>; 8],
+/// Small-buffer-optimized work stack (up to 8 inline elements before spilling to `Vec<T>`).
+/// Pure Safe Rust with automatic heap cleanup on drop.
+pub(super) enum Stack<T: Copy> {
+    Inline { data: [Option<T>; 8], len: usize },
+    Heap(Vec<T>),
 }
+
 impl<T: Copy> Stack<T> {
     pub(super) fn new() -> Self {
-        Self {
-            allocation: ptr::null_mut(),
+        Self::Inline {
+            data: [None; 8],
             len: 0,
-            capacity: 8,
-            inline: [MaybeUninit::uninit(); 8],
         }
     }
-    fn data(&mut self) -> *mut T {
-        if self.allocation.is_null() {
-            self.inline.as_mut_ptr().cast()
-        } else {
-            self.allocation
-        }
-    }
+
     pub(super) fn len(&self) -> usize {
-        self.len
-    }
-    pub(super) unsafe fn item(&mut self, index: usize) -> T {
-        unsafe {
-            debug_assert!(index < self.len);
-            *self.data().add(index)
+        match self {
+            Self::Inline { len, .. } => *len,
+            Self::Heap(v) => v.len(),
         }
     }
-    pub(super) unsafe fn set(&mut self, index: usize, value: T) {
-        unsafe {
-            debug_assert!(index < self.len);
-            ptr::write(self.data().add(index), value);
+
+    pub(super) fn item(&self, index: usize) -> T {
+        match self {
+            Self::Inline { data, len } => {
+                debug_assert!(index < *len);
+                data[index].expect("initialized inline stack slot")
+            }
+            Self::Heap(v) => v[index],
         }
     }
-    pub(super) unsafe fn push(&mut self, value: T) {
-        unsafe {
-            if self.len == self.capacity {
-                let capacity = self.capacity * 2;
-                if self.allocation.is_null() {
-                    let pointer = allocation::reovim_xmalloc(capacity * size_of::<T>()).cast::<T>();
-                    ptr::copy_nonoverlapping(self.data(), pointer, self.len);
-                    self.allocation = pointer;
+
+    pub(super) fn set(&mut self, index: usize, value: T) {
+        match self {
+            Self::Inline { data, len } => {
+                debug_assert!(index < *len);
+                data[index] = Some(value);
+            }
+            Self::Heap(v) => v[index] = value,
+        }
+    }
+
+    pub(super) fn push(&mut self, value: T) {
+        match self {
+            Self::Inline { data, len } => {
+                if *len < data.len() {
+                    data[*len] = Some(value);
+                    *len += 1;
                 } else {
-                    self.allocation = allocation::reovim_xrealloc(
-                        self.allocation.cast(),
-                        capacity * size_of::<T>(),
-                    )
-                    .cast();
+                    let mut heap = Vec::with_capacity(16);
+                    for slot in data.iter() {
+                        heap.push(slot.expect("initialized inline stack slot"));
+                    }
+                    heap.push(value);
+                    *self = Self::Heap(heap);
                 }
-                self.capacity = capacity;
             }
-            ptr::write(self.data().add(self.len), value);
-            self.len += 1;
+            Self::Heap(v) => v.push(value),
         }
     }
-    pub(super) unsafe fn pop(&mut self) -> T {
-        unsafe {
-            debug_assert!(self.len > 0);
-            self.len -= 1;
-            *self.data().add(self.len)
-        }
-    }
-    pub(super) unsafe fn destroy(&mut self) {
-        unsafe {
-            if !self.allocation.is_null() {
-                reovim_base::allocation::ops::free(self.allocation.cast());
-                self.allocation = ptr::null_mut();
+
+    pub(super) fn pop(&mut self) -> T {
+        match self {
+            Self::Inline { data, len } => {
+                debug_assert!(*len > 0);
+                *len -= 1;
+                data[*len].take().expect("initialized inline stack slot")
             }
+            Self::Heap(v) => v.pop().expect("non-empty heap stack"),
         }
     }
 }
@@ -523,6 +517,24 @@ impl LuaStack {
         }
     }
 
+    /// Runs `f(self, value)` inside a protected Lua call (`lua_pcall`) so Rust-owned values
+    /// held by the caller can be cleanly dropped before rethrowing any Lua allocation error.
+    pub(crate) fn protected_with<T: ?Sized>(self, value: &T, f: fn(LuaStack, &T) -> i32) -> i32 {
+        struct CallCtx<'a, T: ?Sized> {
+            value: &'a T,
+            f: fn(LuaStack, &T) -> i32,
+        }
+        extern "C-unwind" fn trampoline<T: ?Sized>(lua: LuaStack) -> i32 {
+            // SAFETY: Only `protected_with` invokes this trampoline with a live stack-owned `CallCtx<T>`.
+            let ctx = unsafe { &*lua.to_userdata(1).cast::<CallCtx<'_, T>>() };
+            (ctx.f)(lua, ctx.value)
+        }
+        let ctx = CallCtx { value, f };
+        self.push_cclosure(trampoline::<T>, 0);
+        self.push_lightuserdata(ptr::from_ref(&ctx).cast_mut().cast());
+        self.pcall(1, 1, 0)
+    }
+
     /// Borrows a shared `&T` stored in userdata `idx` (validated against `meta`) for the duration of `f`.
     /// Returns `None` if the userdata has already been finalized/taken.
     pub(crate) fn with_boxed_ref<T, R>(
@@ -768,5 +780,30 @@ mod tests {
     fn safe_lua_l_reg_matches_c_layout() {
         assert_eq!(size_of::<SafeLuaLReg>(), 2 * size_of::<usize>());
         assert_eq!(align_of::<SafeLuaLReg>(), align_of::<usize>());
+    }
+
+    #[test]
+    fn small_stack_handles_inline_spill_set_and_pop() {
+        let mut s = Stack::<i32>::new();
+        assert_eq!(s.len(), 0);
+        for i in 0..8 {
+            s.push(i * 10);
+        }
+        assert_eq!(s.len(), 8);
+        assert_eq!(s.item(3), 30);
+        s.set(3, 333);
+        assert_eq!(s.item(3), 333);
+        // 9th push spills to heap while preserving all 8 inline entries.
+        s.push(80);
+        s.push(90);
+        assert_eq!(s.len(), 10);
+        assert_eq!(s.item(3), 333);
+        assert_eq!(s.pop(), 90);
+        assert_eq!(s.pop(), 80);
+        for i in (0..8).rev() {
+            let expected = if i == 3 { 333 } else { i * 10 };
+            assert_eq!(s.pop(), expected);
+        }
+        assert_eq!(s.len(), 0);
     }
 }

@@ -790,7 +790,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 lua.pop(1);
             }
         }
-        stack.destroy();
+        drop(stack);
         if (*error).kind != ERROR_NONE {
             if arena.is_null() {
                 crate::api::incoming::reovim_api_direct_api_free_object(result);
@@ -1211,7 +1211,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                 lua.pop(1);
             }
         }
-        stack.destroy();
+        drop(stack);
         if !success {
             crate::value::typval_retired::entry_tv_clear(output);
             *output = Value {

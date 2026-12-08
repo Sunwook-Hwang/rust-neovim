@@ -385,7 +385,7 @@ unsafe fn encode(state: *mut State, input: Value, special: bool) -> bool {
             okay = one(state, &mut frames, child, copy_id, special);
         }
         // As in Native, failed conversion retains the active containers' copy IDs.
-        frames.destroy();
+        drop(frames);
         okay
     }
 }
