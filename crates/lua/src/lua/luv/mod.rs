@@ -272,10 +272,9 @@ fn new_metatable_stack(s: LuvStack, name: &CStr) {
 const LUA_UPVALUEINDEX_1: i32 = -10003;
 
 extern "C-unwind" fn safe_lua_trampoline(lua: crate::lua::stack::LuaStack) -> i32 {
-    let ptr = lua.to_userdata(LUA_UPVALUEINDEX_1);
-    // SAFETY: `safe_lua_trampoline` is only registered by `register_safe_functions_stack` with a
-    // `SafeLuaFn` function pointer stored in upvalue 1 (`LUA_UPVALUEINDEX_1`).
-    let func: SafeLuaFn = unsafe { core::mem::transmute::<*mut c_void, SafeLuaFn>(ptr) };
+    let Some(func) = lua.read_copy_userdata::<SafeLuaFn>(LUA_UPVALUEINDEX_1) else {
+        lua.raise_error("invalid luv function upvalue");
+    };
     func(LuvStack::from_lua(lua))
 }
 
@@ -284,7 +283,7 @@ extern "C-unwind" fn safe_lua_trampoline(lua: crate::lua::stack::LuaStack) -> i3
 fn register_safe_functions_stack(s: LuvStack, functions: &[SafeMethod]) {
     let lua = s.inner();
     for &(name, function) in functions {
-        lua.push_lightuserdata(function as *mut c_void);
+        lua.push_copy_userdata(function);
         lua.push_cclosure(safe_lua_trampoline, 1);
         lua.set_field(-2, name);
     }
@@ -367,6 +366,26 @@ mod owned_uv_storage_safe_tests {
         let mut moved = s1;
         assert_eq!(moved.as_mut_ptr(), ptr_before);
         assert_eq!(moved.byte_len(), 112);
+    }
+
+    #[test]
+    fn safe_lua_trampoline_dispatches_via_typed_copy_userdata() {
+        fn add_one(s: super::LuvStack) -> i32 {
+            let n = s.check_integer(1);
+            s.push_integer(n + 1);
+            1
+        }
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        vm.open_libs();
+        let s = super::LuvStack::from_lua(vm.stack());
+        s.create_table(0, 1);
+        super::register_safe_functions_stack(s, &[(c"add_one", add_one)]);
+        s.set_field(-10002, c"d119_mod");
+        vm.eval(
+            b"assert(d119_mod.add_one(41) == 42)",
+            c"d119_trampoline_test",
+        )
+        .expect("d119_trampoline_test");
     }
 }
 
