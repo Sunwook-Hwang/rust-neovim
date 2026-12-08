@@ -2,7 +2,6 @@
 
 use super::{LuvStack, NOREF, REGISTRY, RawReq, ReqKind, SafeMethod, context, req, stat, stream};
 use crate::{
-    ffi::luajit as lua,
     filesystem::operations::Owner,
     runtime_rs::uv::{error::UvError, fs::open_flags, luv_fs as uv, luv_stream::Buffer},
 };
@@ -64,8 +63,8 @@ unsafe fn finish_submission(
         let kind = uv::kind(raw);
         if kind != uv::kind::ACCESS && status < 0 {
             s.push_nil();
-            let error = push_error(s, raw, &*data, kind);
-            s.push_cstr(CStr::from_ptr(error.name_ptr().cast()));
+            let err_name = push_error(s, raw, &*data, kind);
+            s.push_bytes(err_name);
             if kind != uv::kind::SCANDIR {
                 release_request(s, raw, &mut *data, kind);
                 req::cleanup(s, data);
@@ -156,13 +155,14 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
 }
 
 #[inline(never)]
-unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -> UvError {
+unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -> &'static [u8] {
     // SAFETY: the completed request owns its path and the metadata roots any destination string.
     unsafe {
         use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
-        let error = UvError(uv::result(raw) as i32);
-        let name = CStr::from_ptr(error.name_ptr().cast()).to_string_lossy();
-        let message = CStr::from_ptr(error.message_ptr().cast()).to_string_lossy();
+        let (name_bytes, msg_bytes) =
+            super::constants::uv_error_name_and_desc(uv::result(raw) as i32);
+        let name = String::from_utf8_lossy(name_bytes);
+        let message = String::from_utf8_lossy(msg_bytes);
         let path = uv::path(raw);
         let path_str = if path.is_null() {
             None
@@ -181,7 +181,7 @@ unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -
             format!("{name}: {message}")
         };
         s.push_bytes(formatted.as_bytes());
-        error
+        name_bytes
     }
 }
 
@@ -641,10 +641,7 @@ fn scandir(s: LuvStack) -> i32 {
     // keeps it live for as long as Lua can advance the native iterator.
     unsafe {
         let raw = allocate(s, 2);
-        s.inner()
-            .new_userdata(size_of::<RawReq>())
-            .cast::<RawReq>()
-            .write(raw);
+        s.inner().push_copy_userdata(raw);
         s.get_registry_field(SCANDIR);
         s.set_metatable(-2);
         let data = req::data(raw);
@@ -661,26 +658,31 @@ fn scandir(s: LuvStack) -> i32 {
 }
 
 fn scandir_next(s: LuvStack) -> i32 {
-    let l = s.raw();
-    // SAFETY: both Lua metatables and the userdata size are checked before dereferencing.
-    // libuv can interpret its result as dirents only for a scandir request.
-    unsafe {
-        let wrap = lua::luaL_testudata(l, 1, SCANDIR.as_ptr().cast()).cast::<RawReq>();
-        let raw = if wrap.is_null() {
-            let raw = s.inner().check_udata(1, c"uv_req");
-            if s.obj_len(1) < native_request_size()
-                || uv::req_kind(raw) != ReqKind::Fs as i32
-                || req::data(raw).is_null()
-            {
-                s.arg_error(1, c"Expected uv_fs_t");
-            }
-            raw
-        } else {
-            if s.obj_len(1) != size_of::<RawReq>() {
-                s.arg_error(1, c"Expected uv_fs_t");
-            }
-            wrap.read()
+    let is_scandir = if s.type_at(1) == 7 && s.inner().get_metatable(1) {
+        s.get_registry_field(SCANDIR);
+        let eq = s.inner().raw_equal(-1, -2);
+        s.pop(2);
+        eq
+    } else {
+        false
+    };
+    let (raw, check_req) = if is_scandir {
+        let Some(raw) = s.inner().read_copy_userdata::<RawReq>(1) else {
+            s.arg_error(1, c"Expected uv_fs_t");
         };
+        (raw, false)
+    } else {
+        (s.inner().check_udata(1, c"uv_req"), true)
+    };
+    // SAFETY: `raw` was validated against `uv_fs_scandir` or `uv_req` metatable before inspection.
+    unsafe {
+        if check_req
+            && (s.obj_len(1) < native_request_size()
+                || uv::req_kind(raw) != ReqKind::Fs as i32
+                || req::data(raw).is_null())
+        {
+            s.arg_error(1, c"Expected uv_fs_t");
+        }
         if raw.is_null() || uv::kind(raw) != uv::kind::SCANDIR {
             return s.push_error(UvError::INVALID.0);
         }

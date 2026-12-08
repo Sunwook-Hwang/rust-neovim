@@ -2359,7 +2359,11 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::expression::evaluator
         line = line.wrapping_add(1);
     }
     LuaStack::from_raw(state).pop(1);
-    check_cursor();
+    crate::cursor::reovim_check_cursor(
+        *crate::startup::globals_retired::curwin
+            .get()
+            .cast::<*mut c_void>(),
+    );
     retired::redraw_curbuf_later(crate::lua::converter::executor::retired::UPD_NOT_VALID);
 });
 runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
@@ -2594,17 +2598,6 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
         }
     result
 });
-
-#[inline]
-pub(crate) unsafe fn check_cursor() {
-    unsafe {
-        crate::cursor::reovim_check_cursor(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-    }
-}
 
 #[path = "entry_trace.rs"]
 pub(crate) mod entry_trace;
