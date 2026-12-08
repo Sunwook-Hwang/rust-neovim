@@ -128,13 +128,9 @@ static compl_shown_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_old_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_best_matches: SyncCell<*mut *mut Match> = SyncCell::new(ptr::null_mut());
 static compl_num_bests: SyncCell<i32> = SyncCell::new(0);
-static compl_enter_selects: SyncCell<bool> = SyncCell::new(false);
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_get_longest: SyncCell<bool> = SyncCell::new(false);
-static compl_used_match: SyncCell<bool> = SyncCell::new(false);
-static compl_was_interrupted: SyncCell<bool> = SyncCell::new(false);
 static compl_interrupted: SyncCell<bool> = SyncCell::new(false);
-static compl_restarting: SyncCell<bool> = SyncCell::new(false);
 static compl_started: SyncCell<bool> = SyncCell::new(false);
 static ctrl_x_mode: SyncCell<i32> = SyncCell::new(0);
 static compl_matches: SyncCell<i32> = SyncCell::new(0);
@@ -159,12 +155,7 @@ static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
 static compl_curr_win: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_curr_buf: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_autocomplete: SyncCell<bool> = SyncCell::new(false);
-static compl_timeout_ms: SyncCell<u64> = SyncCell::new(80);
-static compl_time_slice_expired: SyncCell<bool> = SyncCell::new(false);
-static compl_from_nonkeyword: SyncCell<bool> = SyncCell::new(false);
-static compl_hi_on_autocompl_longest: SyncCell<bool> = SyncCell::new(false);
 static compl_cont_status: SyncCell<i32> = SyncCell::new(0);
-static compl_opt_refresh_always: SyncCell<bool> = SyncCell::new(false);
 static spell_bad_len: SyncCell<usize> = SyncCell::new(0);
 static compl_selected_item: SyncCell<i32> = SyncCell::new(-1);
 static compl_fuzzy_scores: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
@@ -180,9 +171,7 @@ static cpt_cb: SyncCell<*mut Callback> = SyncCell::new(ptr::null_mut());
 static cpt_cb_count: SyncCell<i32> = SyncCell::new(0);
 
 static reovim_adjusted_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static reovim_completion_recursive: SyncCell<bool> = SyncCell::new(false);
 static reovim_scan_window: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static reovim_completion_key_count: SyncCell<i32> = SyncCell::new(0);
 static reovim_completion_match_reference: SyncCell<[u8; 81]> = SyncCell::new([0; 81]);
 static reovim_completion_next_state: SyncCell<NextState> = SyncCell::new(NextState {
     source_copy: ptr::null_mut(),
@@ -198,7 +187,6 @@ static reovim_completion_next_state: SyncCell<NextState> = SyncCell::new(NextSta
     dictionary_flags: 0,
     callback: ptr::null_mut(),
 });
-static reovim_completion_next_state_cleared: SyncCell<bool> = SyncCell::new(false);
 
 // Live `insexpand.c` entry points re-exported directly without redundant wrappers.
 pub use super::{
@@ -365,10 +353,6 @@ pub mod host_retired {
         compl_autocomplete.get().cast_const()
     }
     #[inline(always)]
-    pub fn nonkeyword() -> *const bool {
-        compl_from_nonkeyword.get().cast_const()
-    }
-    #[inline(always)]
     pub fn first() -> *mut *mut Match {
         compl_first_match.get()
     }
@@ -528,10 +512,6 @@ pub mod host_retired {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub fn refresh_always() -> *mut bool {
-        compl_opt_refresh_always.get()
-    }
-    #[inline(always)]
     pub fn sources() -> *const *mut c_void {
         cpt_sources_array.get().cast_const()
     }
@@ -550,10 +530,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn shown_direction() -> *const i32 {
         compl_shows_dir.get().cast_const()
-    }
-    #[inline(always)]
-    pub fn used_match() -> *mut bool {
-        compl_used_match.get()
     }
     #[inline(always)]
     pub fn interrupted() -> *const bool {
@@ -645,10 +621,6 @@ pub mod host_retired {
             .cast::<*mut u8>()
     }
     #[inline(always)]
-    pub fn enter_selects() -> *mut bool {
-        compl_enter_selects.get()
-    }
-    #[inline(always)]
     pub fn best_count() -> *mut i32 {
         compl_num_bests.get()
     }
@@ -657,16 +629,8 @@ pub mod host_retired {
         compl_cont_mode.get()
     }
     #[inline(always)]
-    pub fn was_interrupted() -> *const bool {
-        compl_was_interrupted.get().cast_const()
-    }
-    #[inline(always)]
     pub fn completion_line() -> *const i32 {
         compl_lnum.get().cast_const()
-    }
-    #[inline(always)]
-    pub fn highlight_longest() -> *const bool {
-        compl_hi_on_autocompl_longest.get().cast_const()
     }
     #[inline(always)]
     pub fn maximum_column() -> i32 {
@@ -675,10 +639,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn mode_names() -> *const *mut u8 {
         (&raw const ctrl_x_mode_names).cast()
-    }
-    #[inline(always)]
-    pub fn event_recursive() -> *mut bool {
-        reovim_completion_recursive.get()
     }
     #[inline(always)]
     pub fn text_lock() -> *mut i32 {
@@ -754,10 +714,6 @@ pub mod host_retired {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub fn restarting() -> *mut bool {
-        compl_restarting.get()
-    }
-    #[inline(always)]
     pub fn local_autocomplete_offset() -> usize {
         10104
     }
@@ -799,18 +755,6 @@ pub mod host_retired {
             .get()
             .cast_const()
             .cast::<i64>()
-    }
-    #[inline(always)]
-    pub fn timeout() -> *mut u64 {
-        compl_timeout_ms.get()
-    }
-    #[inline(always)]
-    pub fn time_expired() -> *mut bool {
-        compl_time_slice_expired.get()
-    }
-    #[inline(always)]
-    pub fn check_key_count() -> *mut i32 {
-        reovim_completion_key_count.get()
     }
     #[inline(always)]
     pub fn pending() -> *mut i32 {
@@ -973,10 +917,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn next_state() -> *mut NextState {
         reovim_completion_next_state.get()
-    }
-    #[inline(always)]
-    pub fn next_state_cleared() -> *mut bool {
-        reovim_completion_next_state_cleared.get()
     }
     #[inline(always)]
     pub fn autocomplete_timeout() -> *const i64 {
