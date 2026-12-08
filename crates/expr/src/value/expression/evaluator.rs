@@ -1653,11 +1653,7 @@ unsafe fn eval_list(
     // SAFETY: unlinked parsed values transfer ownership only after success; failures release the partial list.
     unsafe {
         let evaluate = is_evaluating(context.as_ref());
-        let mut list = if evaluate {
-            List::alloc_new(-2)
-        } else {
-            None
-        };
+        let mut list = if evaluate { List::alloc_new(-2) } else { None };
         *arg = whitespace((*arg).add(1));
         let mut failed = false;
         while **arg != b']' && **arg != 0 {
@@ -1724,11 +1720,7 @@ unsafe fn eval_dict(
         {
             return 2;
         }
-        let mut dict = if evaluate {
-            Dict::alloc_new(0)
-        } else {
-            None
-        };
+        let mut dict = if evaluate { Dict::alloc_new(0) } else { None };
         tv.kind = UNKNOWN;
         let mut keytv = empty_value();
         *arg = whitespace((*arg).add(1));

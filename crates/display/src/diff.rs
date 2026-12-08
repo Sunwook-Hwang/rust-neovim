@@ -537,8 +537,8 @@ fn reovim_diff_check_sanity(block: &Block, buffers: &Buffers, line_count: usize)
     active_slots(buffers).all(|slot| {
         let last = i64::from(block.line[slot]) + i64::from(block.count[slot]) - 1;
         // SAFETY: Every active `buffers[slot]` is a live buffer with valid `line_count` field.
-        let lines = unsafe { LiveBuffer::from_raw(buffers[slot]) }
-            .map_or(0, |b| b.read(line_count_off));
+        let lines =
+            unsafe { LiveBuffer::from_raw(buffers[slot]) }.map_or(0, |b| b.read(line_count_off));
         last <= i64::from(lines)
     })
 }
@@ -752,7 +752,10 @@ fn reovim_diff_get_corresponding_line(source: *mut c_void, line: i32, tabs: &Dif
         return line;
     };
     let max_line = cur_buf.line_count();
-    let mapped = match (tabs.current_slot(source), tabs.current_slot(cur_buf.as_ptr())) {
+    let mapped = match (
+        tabs.current_slot(source),
+        tabs.current_slot(cur_buf.as_ptr()),
+    ) {
         (Some(src), Some(dst)) if !tabs.current_head().is_null() => {
             let spans = tabs.updated_spans();
             let cursor_off = FieldOffset::<WindowTag, crate::value::mbyte::Position>::new(

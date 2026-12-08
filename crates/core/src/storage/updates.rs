@@ -929,11 +929,21 @@ mod tests {
     fn callback_filter_matches_invariants() {
         // Unset reference (-2) never fires
         assert!(!should_fire_callback(NotifyMode::Lines, -2, true, false));
-        assert!(!should_fire_callback(NotifyMode::ChangedTick, -2, true, true));
+        assert!(!should_fire_callback(
+            NotifyMode::ChangedTick,
+            -2,
+            true,
+            true
+        ));
         // Preview suppresses lines/bytes unless cb.preview is set; ChangedTick always fires
         assert!(!should_fire_callback(NotifyMode::Lines, 5, false, true));
         assert!(should_fire_callback(NotifyMode::Lines, 5, true, true));
         assert!(should_fire_callback(NotifyMode::Lines, 5, false, false));
-        assert!(should_fire_callback(NotifyMode::ChangedTick, 5, false, true));
+        assert!(should_fire_callback(
+            NotifyMode::ChangedTick,
+            5,
+            false,
+            true
+        ));
     }
 }

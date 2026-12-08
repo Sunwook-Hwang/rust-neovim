@@ -209,9 +209,10 @@ impl FastPathEncoding {
             let updated = match self.enc {
                 FastPathEnc::Unchanged => None,
                 FastPathEnc::Static(cstr) => Some((cstr.as_ptr().cast_mut().cast(), false)),
-                FastPathEnc::Owned(bytes) => {
-                    Some((reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast(), true))
-                }
+                FastPathEnc::Owned(bytes) => Some((
+                    reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast(),
+                    true,
+                )),
             };
             if let Some((enc_ptr, owned)) = updated {
                 if stream.state.owned {

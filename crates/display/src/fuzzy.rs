@@ -901,8 +901,8 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
         let mut current = *position;
         let mut looped = false;
         let whole = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_mode() == 3;
-        let line_count = reovim_state::typed_refs::LiveBuffer::from_raw(buffer)
-            .map_or(0, |b| b.line_count());
+        let line_count =
+            reovim_state::typed_refs::LiveBuffer::from_raw(buffer).map_or(0, |b| b.line_count());
         let end = if crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buffer)
         {
             *start

@@ -857,8 +857,7 @@ fn plan_file_in_directory<'a>(
     directory: &'a [u8],
     flags: u32,
 ) -> FileInDirectoryPlan<'a> {
-    let tail_off =
-        reovim_base::paths::tail_start_offset(name, flags, |b| b.is_ascii_alphabetic());
+    let tail_off = reovim_base::paths::tail_start_offset(name, flags, |b| b.is_ascii_alphabetic());
     let tail = &name[tail_off..];
     if directory == b"." {
         return FileInDirectoryPlan::SamePath;
@@ -971,7 +970,8 @@ pub(super) fn reovim_storage_process_running(z: &ZeroBlock, name: Option<&CStr>)
         }
     }
     let pid = le4_to_long(z.pid) as i32;
-    if crate::runtime_rs::uv::os::kill(pid, 0) != Err(crate::runtime_rs::uv::error::UvError(UV_ESRCH))
+    if crate::runtime_rs::uv::os::kill(pid, 0)
+        != Err(crate::runtime_rs::uv::error::UvError(UV_ESRCH))
     {
         pid
     } else {

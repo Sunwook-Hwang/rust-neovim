@@ -4831,7 +4831,10 @@ mod heredoc_tests {
             Ok((2, 3))
         );
         assert_eq!(
-            storage[..3].iter().map(|v| v.scalar_snapshot()).collect::<Vec<_>>(),
+            storage[..3]
+                .iter()
+                .map(|v| v.scalar_snapshot())
+                .collect::<Vec<_>>(),
             vec![
                 Some(crate::value::ScalarSnapshot::Number(10)),
                 Some(crate::value::ScalarSnapshot::Number(20)),
@@ -4913,7 +4916,12 @@ mod heredoc_tests {
 
         let mut self_rec = empty_fn();
         self_rec.time_children = 10;
-        super::record_profile_call_timing(&mut self_rec, super::ProfileCaller::SameAsCallee, 25, false);
+        super::record_profile_call_timing(
+            &mut self_rec,
+            super::ProfileCaller::SameAsCallee,
+            25,
+            false,
+        );
         assert_eq!(self_rec.time_total, 35);
         assert_eq!(self_rec.time_self, 20);
         assert_eq!(self_rec.time_children, 35);

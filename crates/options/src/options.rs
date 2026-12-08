@@ -2417,7 +2417,9 @@ unsafe fn local_option_pointer(
         let object = match owner {
             LocalOptionOwner::Buffer => buffer,
             LocalOptionOwner::Window => window,
-            LocalOptionOwner::WindowSyntax => WindowRef::from_raw_unchecked(window).read(win::SYNTAX),
+            LocalOptionOwner::WindowSyntax => {
+                WindowRef::from_raw_unchecked(window).read(win::SYNTAX)
+            }
         };
         field::<c_void>(object, entry.offset)
     }
@@ -4112,9 +4114,7 @@ fn advance_set_operator_tail(text: &[u8]) -> (usize, bool) {
 }
 
 fn is_set_all_keyword(arg: &[u8], flags: i32) -> bool {
-    flags & 4 == 0
-        && arg.starts_with(b"all")
-        && !arg.get(3).is_some_and(u8::is_ascii_alphabetic)
+    flags & 4 == 0 && arg.starts_with(b"all") && !arg.get(3).is_some_and(u8::is_ascii_alphabetic)
 }
 
 export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bool,error_buffer:*mut u8,capacity:usize,error:*mut *const u8) -> (), {
@@ -4535,9 +4535,9 @@ mod optval_tests {
         parse_encoded_hex_escape, parse_option_op, parse_option_prefix, parse_rulerformat_width,
         parse_string_flags, parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes,
         remove_dup_ascii_flags, remove_dup_flags_vec, remove_key_item_bytes,
-        resolve_boolean_option_value, stropt_concat_with_comma_bytes,
-        stropt_handle_keymatch_bytes, stropt_remove_val_bytes, update_breakat_flags,
-        validate_matchpairs_with, validate_number_rule, validate_shada, values_option_index,
+        resolve_boolean_option_value, stropt_concat_with_comma_bytes, stropt_handle_keymatch_bytes,
+        stropt_remove_val_bytes, update_breakat_flags, validate_matchpairs_with,
+        validate_number_rule, validate_shada, values_option_index,
     };
 
     fn expected_bytes_equal(a: &[u8], b: &[u8]) -> bool {
@@ -4803,16 +4803,34 @@ mod optval_tests {
     #[test]
     fn safe_domain_enums_validation_and_set_parsing() {
         assert_eq!(values_option_index(super::VIEW_INDEX), super::SESSION_INDEX);
-        assert_eq!(values_option_index(super::FILEFORMATS_INDEX), super::FILEFORMAT_INDEX);
+        assert_eq!(
+            values_option_index(super::FILEFORMATS_INDEX),
+            super::FILEFORMAT_INDEX
+        );
         assert_eq!(values_option_index(0), 0);
 
-        assert_eq!(LocalOptionOwner::from_raw(1), Some(LocalOptionOwner::Buffer));
-        assert_eq!(LocalOptionOwner::from_raw(2), Some(LocalOptionOwner::Window));
-        assert_eq!(LocalOptionOwner::from_raw(3), Some(LocalOptionOwner::WindowSyntax));
+        assert_eq!(
+            LocalOptionOwner::from_raw(1),
+            Some(LocalOptionOwner::Buffer)
+        );
+        assert_eq!(
+            LocalOptionOwner::from_raw(2),
+            Some(LocalOptionOwner::Window)
+        );
+        assert_eq!(
+            LocalOptionOwner::from_raw(3),
+            Some(LocalOptionOwner::WindowSyntax)
+        );
         assert_eq!(LocalOptionOwner::from_raw(0), None);
 
-        assert_eq!(LocalOptionCondition::from_raw(0), LocalOptionCondition::Always);
-        assert_eq!(LocalOptionCondition::from_raw(4), LocalOptionCondition::NotUnsetUndoLevels);
+        assert_eq!(
+            LocalOptionCondition::from_raw(0),
+            LocalOptionCondition::Always
+        );
+        assert_eq!(
+            LocalOptionCondition::from_raw(4),
+            LocalOptionCondition::NotUnsetUndoLevels
+        );
 
         let ctx = NumberRuleContext {
             full_screen: true,
@@ -4821,30 +4839,78 @@ mod optval_tests {
             min_width: 3,
             desired_width: 20,
         };
-        let range_rule = NumberRule { kind: 1, minimum: 1, maximum: 5 };
+        let range_rule = NumberRule {
+            kind: 1,
+            minimum: 1,
+            maximum: 5,
+        };
         assert_eq!(validate_number_rule(3, &range_rule, ctx), Ok(3));
-        assert_eq!(validate_number_rule(0, &range_rule, ctx), Err(NumberRuleError::Positive));
-        assert_eq!(validate_number_rule(6, &range_rule, ctx), Err(NumberRuleError::InvalidArgument));
         assert_eq!(
-            validate_number_rule(i64::MAX, &NumberRule { kind: 0, minimum: 0, maximum: 0 }, ctx),
+            validate_number_rule(0, &range_rule, ctx),
+            Err(NumberRuleError::Positive)
+        );
+        assert_eq!(
+            validate_number_rule(6, &range_rule, ctx),
             Err(NumberRuleError::InvalidArgument)
         );
         assert_eq!(
-            validate_number_rule(0, &NumberRule { kind: 5, minimum: 0, maximum: 0 }, ctx),
+            validate_number_rule(
+                i64::MAX,
+                &NumberRule {
+                    kind: 0,
+                    minimum: 0,
+                    maximum: 0
+                },
+                ctx
+            ),
+            Err(NumberRuleError::InvalidArgument)
+        );
+        assert_eq!(
+            validate_number_rule(
+                0,
+                &NumberRule {
+                    kind: 5,
+                    minimum: 0,
+                    maximum: 0
+                },
+                ctx
+            ),
             Ok(3)
         );
         assert_eq!(
-            validate_number_rule(1, &NumberRule { kind: 8, minimum: 0, maximum: 0 }, ctx),
+            validate_number_rule(
+                1,
+                &NumberRule {
+                    kind: 8,
+                    minimum: 0,
+                    maximum: 0
+                },
+                ctx
+            ),
             Err(NumberRuleError::Height)
         );
         assert_eq!(
-            validate_number_rule(25, &NumberRule { kind: 11, minimum: 0, maximum: 0 }, ctx),
+            validate_number_rule(
+                25,
+                &NumberRule {
+                    kind: 11,
+                    minimum: 0,
+                    maximum: 0
+                },
+                ctx
+            ),
             Err(NumberRuleError::Width)
         );
 
-        assert_eq!(parse_termcode_key(b"t_kl>", true), Some(-(i32::from(b'k') + (i32::from(b'l') << 8))));
+        assert_eq!(
+            parse_termcode_key(b"t_kl>", true),
+            Some(-(i32::from(b'k') + (i32::from(b'l') << 8)))
+        );
         assert_eq!(parse_termcode_key(b"t_klx", true), Some(0));
-        assert_eq!(parse_termcode_key(b"t_kl", false), Some(-(i32::from(b'k') + (i32::from(b'l') << 8))));
+        assert_eq!(
+            parse_termcode_key(b"t_kl", false),
+            Some(-(i32::from(b'k') + (i32::from(b'l') << 8)))
+        );
         assert_eq!(parse_termcode_key(b"Esc>", true), None);
 
         assert_eq!(resolve_boolean_option_value(1, 1, i32::from(b'!'), 1), 0);

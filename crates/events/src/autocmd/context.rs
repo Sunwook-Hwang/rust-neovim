@@ -317,15 +317,15 @@ fn all(eap: *mut c_void) {
     // SAFETY: Main thread; `eap` is a valid `exarg_T` for `:doautoall`.
     unsafe {
         let mut arg = *field::<*mut u8>(eap, ARGUMENT);
-        let modelines = match reovim_base::text::strip_nomodeline_prefix(
-            CStr::from_ptr(arg.cast()).to_bytes(),
-        ) {
-            Some(offset) => {
-                arg = arg.add(offset);
-                false
-            }
-            None => true,
-        };
+        let modelines =
+            match reovim_base::text::strip_nomodeline_prefix(CStr::from_ptr(arg.cast()).to_bytes())
+            {
+                Some(offset) => {
+                    arg = arg.add(offset);
+                    false
+                }
+                None => true,
+            };
         let mut result = 1;
         let mut did = false;
         let mut cur_buf = LiveBuffer::from_raw(*BUFFERS);

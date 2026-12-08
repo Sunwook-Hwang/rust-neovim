@@ -157,10 +157,7 @@ pub(super) fn visit_matching_commands_mut(
     })
 }
 
-pub(super) fn any_live_pattern(
-    event: i32,
-    matches: impl FnMut(&Pattern, &[u8]) -> bool,
-) -> bool {
+pub(super) fn any_live_pattern(event: i32, matches: impl FnMut(&Pattern, &[u8]) -> bool) -> bool {
     visit_matching_commands_mut(event, matches, |_| ControlFlow::Break(()))
 }
 
@@ -174,8 +171,7 @@ pub(super) fn handler_string(ac: &mut Command) -> *mut u8 {
             )
         }
     } else {
-        let bytes =
-            super::groups::opt_cstr(ac.command).map_or(&[][..], core::ffi::CStr::to_bytes);
+        let bytes = super::groups::opt_cstr(ac.command).map_or(&[][..], core::ffi::CStr::to_bytes);
         super::execution::duplicate_bytes(bytes)
     }
 }
