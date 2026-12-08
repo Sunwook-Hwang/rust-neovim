@@ -1,10 +1,8 @@
 //! Write request accounting and WBuffer reference lifetime share the Stream owner.
 use super::{
-    loop_state::{read, write},
     stream::{self, LiveStream},
     stream_host,
 };
-use crate::allocation::{reovim_xfree, reovim_xmalloc};
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, mem, ptr};
 type Finalizer = unsafe extern "C" fn(*mut c_void);
@@ -16,10 +14,13 @@ pub struct Buffer {
     pub data: *mut c_void,
     callback: Option<Finalizer>,
 }
-const REQUEST_SIZE: usize = 208;
-const REQUEST_STREAM: usize = 0;
-const REQUEST_BUFFER: usize = 8;
-const REQUEST_UV: usize = 16;
+const REQUEST_UV_SIZE: usize = 192;
+#[repr(C, align(16))]
+struct WriteRequest {
+    stream: *mut c_void,
+    buffer: *mut Buffer,
+    uv_req: [mem::MaybeUninit<u8>; REQUEST_UV_SIZE],
+}
 const NO_MEMORY: i32 = -12;
 const UNKNOWN: i32 = -4094;
 pub type Host = u8;
@@ -93,23 +94,18 @@ unsafe fn set_callback(s: *mut c_void, cb: WriteCallback, data: *mut c_void) {
         }
     }
 }
-unsafe fn new_buffer(
+fn new_buffer(
     data: *mut c_void,
     size: usize,
     refcount: usize,
     callback: Option<Finalizer>,
 ) -> *mut Buffer {
-    // SAFETY: `reovim_xmalloc` allocates writable `Buffer`-sized memory.
-    unsafe {
-        let p = reovim_xmalloc(mem::size_of::<Buffer>()).cast::<Buffer>();
-        p.write(Buffer {
-            size,
-            refcount,
-            data,
-            callback,
-        });
-        p
-    }
+    Box::into_raw(Box::new(Buffer {
+        size,
+        refcount,
+        data,
+        callback,
+    }))
 }
 unsafe fn release(buffer: *mut Buffer) {
     // SAFETY: Caller passes a live `Buffer` created by `new_buffer`.
@@ -119,7 +115,7 @@ unsafe fn release(buffer: *mut Buffer) {
             if let Some(cb) = (*buffer).callback {
                 cb((*buffer).data);
             }
-            reovim_xfree(buffer.cast());
+            drop(Box::from_raw(buffer));
         }
     }
 }
@@ -191,11 +187,13 @@ unsafe fn write_buffer_inner(s: *mut c_void, buffer: *mut Buffer, allow_try_writ
             st.read_field::<usize>(stream_host::CURMEM)
                 .wrapping_add((*buffer).size),
         );
-        let request = reovim_xmalloc(REQUEST_SIZE);
-        write(request, REQUEST_STREAM, st.as_ptr());
-        write(request, REQUEST_BUFFER, buffer);
-        let uvreq = request.byte_add(REQUEST_UV);
-        legacy::set_request_data(uvreq, request);
+        let request = Box::into_raw(Box::new(WriteRequest {
+            stream: st.as_ptr(),
+            buffer,
+            uv_req: [mem::MaybeUninit::uninit(); REQUEST_UV_SIZE],
+        }));
+        let uvreq = ptr::addr_of_mut!((*request).uv_req).cast::<c_void>();
+        legacy::set_request_data(uvreq, request.cast());
         let error = legacy::write_stream(
             uvreq,
             uv,
@@ -204,7 +202,7 @@ unsafe fn write_buffer_inner(s: *mut c_void, buffer: *mut Buffer, allow_try_writ
             legacy::stream_write_complete,
         );
         if error != 0 {
-            reovim_xfree(request);
+            drop(Box::from_raw(request));
             release(buffer);
             return error;
         }
@@ -220,12 +218,11 @@ pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32)
     // SAFETY: Invoked by libuv when a `write_buffer_inner` request completes.
     unsafe {
         let sh = &*wstream_hf::stream();
-        let request = legacy::request_data(req);
-        let Some(st) = LiveStream::from_raw(read::<*mut c_void>(request, REQUEST_STREAM)) else {
-            reovim_xfree(request);
+        let request = Box::from_raw(legacy::request_data(req).cast::<WriteRequest>());
+        let Some(st) = LiveStream::from_raw(request.stream) else {
             return;
         };
-        let buffer = read::<*mut Buffer>(request, REQUEST_BUFFER);
+        let buffer = request.buffer;
         st.write_field(
             stream_host::CURMEM,
             st.read_field::<usize>(stream_host::CURMEM)
@@ -245,7 +242,6 @@ pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32)
         {
             stream::close_handle(st.as_ptr(), sh);
         }
-        reovim_xfree(request);
     }
 }
 macro_rules! export {
@@ -273,7 +269,17 @@ export!(entry "wstream_init_fd", entry_wstream_init_fd, reovim_event_wstream_wst
 export!(entry "wstream_init_stream", entry_wstream_init_stream, init_stream, (s: *mut c_void, uv: *mut c_void, maxmem: usize) -> ());
 export!(entry "wstream_init", entry_wstream_init, reovim_event_wstream_wstream_init, init, (s: *mut c_void, maxmem: usize) -> ());
 export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_wstream_wstream_set_write_cb, set_callback, (s: *mut c_void, cb: WriteCallback, data: *mut c_void) -> ());
-export!(entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
+/// Retains Neovim's C `wstream_new_buffer` entry point contract.
+#[unsafe(export_name = "wstream_new_buffer")]
+pub extern "C" fn entry_wstream_new_buffer(
+    data: *mut c_void,
+    size: usize,
+    refcount: usize,
+    callback: Option<Finalizer>,
+) -> *mut Buffer {
+    new_buffer(data, size, refcount, callback)
+}
+pub use entry_wstream_new_buffer as reovim_event_wstream_wstream_new_buffer;
 export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
 export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
 
@@ -295,5 +301,14 @@ mod tests {
         assert!(!can_try_write_fast(true, 1, false, 64));
         assert!(!can_try_write_fast(true, 0, true, 64));
         assert!(!can_try_write_fast(true, 0, false, 0));
+    }
+
+    #[test]
+    fn write_request_layout_matches_uv_inline_storage() {
+        assert_eq!(mem::size_of::<WriteRequest>(), 208);
+        assert_eq!(mem::align_of::<WriteRequest>(), 16);
+        assert_eq!(mem::offset_of!(WriteRequest, stream), 0);
+        assert_eq!(mem::offset_of!(WriteRequest, buffer), 8);
+        assert_eq!(mem::offset_of!(WriteRequest, uv_req), 16);
     }
 }
