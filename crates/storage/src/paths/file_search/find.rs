@@ -89,6 +89,42 @@ impl Pending {
     }
 }
 
+/// Removes backslashes immediately preceding spaces in a NUL-terminated buffer `bytes[..len + 1]`,
+/// returning the new NUL-free byte length.
+fn unescape_escaped_spaces(bytes: &mut [u8], mut len: usize) -> usize {
+    let mut i = 0;
+    while i < len {
+        if bytes[i] == b'\\' && bytes[i + 1] == b' ' {
+            bytes.copy_within(i + 1..=len, i);
+            len -= 1;
+        }
+        i += 1;
+    }
+    len
+}
+
+/// Returns `true` when `name` is `.`, `..`, `./...`, or `../...` under `platform`.
+fn is_dotted_path(name: &[u8], platform: u32) -> bool {
+    let sep = |c: u8| separator(c.into(), platform, false);
+    match name {
+        [b'.'] => true,
+        [b'.', c, ..] if sep(*c) => true,
+        [b'.', b'.'] => true,
+        [b'.', b'.', c, ..] if sep(*c) => true,
+        _ => false,
+    }
+}
+
+/// Returns `true` when `name` bypasses `'path'` search (absolute, dotted, or Windows rooted/drive).
+fn is_direct_path(name: &[u8], is_abs: bool, platform: u32) -> bool {
+    let sep = |c: u8| separator(c.into(), platform, false);
+    is_abs
+        || is_dotted_path(name, platform)
+        || (platform & WINDOWS != 0
+            && (name.first().is_some_and(|&c| sep(c))
+                || (name.len() >= 2 && name[0] != 0 && name[1] == b':')))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn reovim_file_search_option(
     input: *mut u8,
@@ -123,27 +159,14 @@ pub unsafe fn reovim_file_search_option(
             reovim_xfree((*file).cast());
             *file = reovim_xmemdupz(buf.cast(), n).cast();
             if flags & 32 != 0 {
-                let mut i = 0;
-                while i < n {
-                    let p = (*file).add(i);
-                    if *p == b'\\' && *p.add(1) == b' ' {
-                        ptr::copy(p.add(1), p, n - i);
-                        n -= 1;
-                    }
-                    i += 1;
-                }
+                n = unescape_escaped_spaces(slice::from_raw_parts_mut(*file, n + 1), n);
             }
             FILE_LEN.store(n, Relaxed);
         }
         let name = *file;
-        let sep = |c: u8| separator(c.into(), platform, false);
-        let dotted = *name == b'.'
-            && (*name.add(1) == 0
-                || sep(*name.add(1))
-                || (*name.add(1) == b'.' && (*name.add(2) == 0 || sep(*name.add(2)))));
-        let direct = reovim_path_abs_name(name, platform)
-            || dotted
-            || (platform & WINDOWS != 0 && (sep(*name) || (*name != 0 && *name.add(1) == b':')));
+        let name_bytes = slice::from_raw_parts(name, length(name));
+        let dotted = is_dotted_path(name_bytes, platform);
+        let direct = is_direct_path(name_bytes, reovim_path_abs_name(name, platform), platform);
         let mut result = ptr::null_mut();
         if direct {
             if first == 1 {
@@ -289,3 +312,35 @@ pub unsafe fn reovim_file_search_find_dir(
 
 // SAFETY: `FindCfg` holds immutable static callbacks and global pointers.
 unsafe impl Sync for FindCfg {}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_direct_path, is_dotted_path, unescape_escaped_spaces};
+    use crate::paths::{BACKSLASH, UNIX, WINDOWS};
+
+    #[test]
+    fn unescape_escaped_spaces_removes_only_space_escapes() {
+        let mut buf = b"foo\\ bar\\tbaz\\ \0".to_vec();
+        let len = buf.len() - 1;
+        let new_len = unescape_escaped_spaces(&mut buf, len);
+        assert_eq!(&buf[..new_len], b"foo bar\\tbaz ");
+        assert_eq!(buf[new_len], 0);
+    }
+
+    #[test]
+    fn dotted_and_direct_path_classification() {
+        assert!(is_dotted_path(b".", UNIX));
+        assert!(is_dotted_path(b"..", UNIX));
+        assert!(is_dotted_path(b"./a", UNIX));
+        assert!(is_dotted_path(b"../a", UNIX));
+        assert!(!is_dotted_path(b".hidden", UNIX));
+        assert!(!is_dotted_path(b"..hidden", UNIX));
+        assert!(is_dotted_path(b"..\\a", BACKSLASH));
+
+        assert!(is_direct_path(b"/abs", true, UNIX));
+        assert!(is_direct_path(b"./rel", false, UNIX));
+        assert!(!is_direct_path(b"rel/file", false, UNIX));
+        assert!(is_direct_path(b"C:foo", false, WINDOWS | BACKSLASH));
+        assert!(is_direct_path(b"\\root", false, WINDOWS | BACKSLASH));
+    }
+}

@@ -109,9 +109,8 @@ impl CBytes {
 pub struct StackFrame {
     pub fixed: CBytes,
     pub wild: CBytes,
-    pub names: *mut *mut u8,
-    pub count: i32,
-    pub index: i32,
+    pub names: Option<Vec<CBytes>>,
+    pub index: usize,
     pub stage: i32,
     pub level: i32,
     pub empty_star: i32,
@@ -122,21 +121,11 @@ impl StackFrame {
         Self {
             fixed: CBytes::from_bytes(fixed),
             wild: CBytes::from_bytes(wild),
-            names: core::ptr::null_mut(),
-            count: 0,
+            names: None,
             index: 0,
             stage: 0,
             level,
             empty_star,
-        }
-    }
-}
-
-impl Drop for StackFrame {
-    fn drop(&mut self) {
-        if !self.names.is_null() {
-            // SAFETY: `names` is an array of `count` heap-allocated wildcard results owned by this frame.
-            unsafe { crate::paths::wildcard::reovim_path_free_wild(self.count, self.names) };
         }
     }
 }
