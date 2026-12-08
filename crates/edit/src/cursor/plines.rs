@@ -607,6 +607,12 @@ fn tabsize_eol(win: WindowRef, n: i32) -> i32 {
             + i32::from(win.read(win::LIST) != 0 && load::<i32>(win.as_ptr(), W_P_LCS_EOL) != 0)
     }
 }
+pub(crate) fn linetabsize(win: WindowRef, n: i32) -> i32 {
+    tabsize(win, n, line(win, n), 0)
+}
+pub(crate) fn linetabsize_eol(win: WindowRef, n: i32) -> i32 {
+    tabsize_eol(win, n)
+}
 /// Checkpoint spacing (in bytes) for `vcol` on long lines (`RS-141`).
 const VCOL_CHECKPOINT_STRIDE: i32 = 256;
 

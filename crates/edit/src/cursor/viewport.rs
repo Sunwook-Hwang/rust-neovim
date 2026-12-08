@@ -601,7 +601,15 @@ pub(super) fn cursor_rows(win: WindowRef) {
 }
 viewport!(reovim_win_col_off,(w:*mut c_void)->i32,h,{col_off(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_win_col_off2,(w:*mut c_void)->i32,h,{col_off2(WindowRef::from_raw_unchecked(w))});
-viewport!(reovim_set_valid_virtcol,(w:*mut c_void,col:i32)->(),h,{let win=WindowRef::from_raw_unchecked(w);*win.field(win::VIRTUAL_COLUMN)=col;redraw_column(win);*flags(win)|=4;});
+pub(crate) fn set_valid_virtcol(win: WindowRef, col: i32) {
+    super::win_write(win, win::VIRTUAL_COLUMN, col);
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+    unsafe {
+        redraw_column(win);
+        *flags(win) |= 4;
+    }
+}
+viewport!(reovim_set_valid_virtcol,(w:*mut c_void,col:i32)->(),h,{set_valid_virtcol(WindowRef::from_raw_unchecked(w),col);});
 pub fn reovim_update_curswant() {
     if super::win_read(super::curwin(), win::SET_CURSWANT) != 0 {
         reovim_update_curswant_force();

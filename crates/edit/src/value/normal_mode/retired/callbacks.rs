@@ -700,8 +700,7 @@ pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
     option_has_byte(&globals::p_ww, c)
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { *ml_get(lnum) == 0 }
+    with_curbuf_mut(|b| crate::cursor::buf_line_len(b.raw(), lnum) == 0)
 }
 pub(in crate::value::normal_mode) fn char_len(p: &core::ffi::CStr) -> i32 {
     grapheme_cluster_len(p.to_bytes(), crate::value::mbyte::arabic_shaping())
@@ -899,8 +898,7 @@ pub(in crate::value::normal_mode) fn selectmode_has(c: i32) -> bool {
     option_has_byte(&globals::p_slm, c)
 }
 pub(in crate::value::normal_mode) fn adjust_pos(pos: &mut Pos) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and `pos` are valid.
-    unsafe { crate::value::marks::retired::entry_mark_mb_adjustpos(curbuf(), pos) }
+    with_curbuf_mut(|b| crate::value::marks::adjust_mb_pos(b.raw(), pos));
 }
 pub(in crate::value::normal_mode) fn virtual_is_active() -> bool {
     with_curwin_mut(|w| crate::input::state::reovim_virtual_active(w.raw()))

@@ -1668,26 +1668,33 @@ pub fn reovim_free_all_marks() {
 }
 use reovim_free_all_marks as free_all_marks;
 
-pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
-    // SAFETY: Caller passes live `buf_T*` `b` and valid writable `Position` pointer `p`.
-    unsafe {
-        if (*p).col > 0 || (*p).extra > 1 {
-            let s = crate::storage::memline::reovim_ml_get_buf(b, (*p).line);
-            if *s == 0 || crate::storage::memline::reovim_ml_get_length(b, (*p).line) < (*p).col {
-                (*p).col = 0;
+pub(crate) fn adjust_mb_pos(b: BufferRef, p: &mut Position) {
+    if p.col > 0 || p.extra > 1 {
+        let raw_b = b.as_ptr();
+        // SAFETY: `b` is a live `BufferRef` and `p.line` is a valid buffer line.
+        unsafe {
+            let s = crate::storage::memline::reovim_ml_get_buf(raw_b, p.line);
+            if *s == 0 || crate::storage::memline::reovim_ml_get_length(raw_b, p.line) < p.col {
+                p.col = 0;
             } else {
-                (*p).col -= crate::value::mbyte::reovim_utf_head_off(s, s.add((*p).col as usize));
+                p.col -= crate::value::mbyte::reovim_utf_head_off(s, s.add(p.col as usize));
             }
-            let text = s.add((*p).col as usize);
-            if (*p).extra == 1
+            let text = s.add(p.col as usize);
+            if p.extra == 1
                 && *text != b'\t'
                 && crate::value::mbyte::isprintc_direct(crate::utf8::reovim_utf_ptr2char(text))
                 && crate::value::mbyte::ptr2cells_direct(text) > 1
             {
-                (*p).extra = 0;
+                p.extra = 0;
             }
         }
     }
+}
+
+pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
+    // SAFETY: Caller passes live `buf_T*` `b` and valid writable `Position` pointer `p`.
+    let (buf, pos) = unsafe { (BufferRef::from_raw_unchecked(b), &mut *p) };
+    adjust_mb_pos(buf, pos);
 }
 /// # Safety
 /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.

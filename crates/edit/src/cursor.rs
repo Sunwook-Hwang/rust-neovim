@@ -360,10 +360,7 @@ fn notify_inserted_bytes(line: i32, col: i32, old_len: i32, new_len: i32) {
 
 #[inline]
 fn mark_mb_adjustpos(b: BufferRef, pos: &mut Position) {
-    // SAFETY: `BufferRef` carries a live `buf_T` pointer and `pos` is a valid `&mut Position`.
-    unsafe {
-        crate::value::marks::retired::entry_mark_mb_adjustpos(b.as_ptr(), pos);
-    }
+    crate::value::marks::adjust_mb_pos(b, pos);
 }
 
 #[inline]
@@ -374,20 +371,17 @@ fn win_ve_flags(w: WindowRef) -> u32 {
 
 #[inline]
 fn win_linetabsize(w: WindowRef, line: i32) -> i32 {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { plines::reovim_linetabsize(w.as_ptr(), line) }
+    plines::linetabsize(w, line)
 }
 
 #[inline]
 fn win_linetabsize_eol(w: WindowRef, line: i32) -> i32 {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { plines::reovim_linetabsize_eol(w.as_ptr(), line) }
+    plines::linetabsize_eol(w, line)
 }
 
 #[inline]
 fn set_valid_virtcol(w: WindowRef, wcol: i32) {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { viewport::reovim_set_valid_virtcol(w.as_ptr(), wcol) }
+    viewport::set_valid_virtcol(w, wcol);
 }
 
 #[inline]
