@@ -57,16 +57,24 @@ fn luv_timer_set_repeat(s: LuvStack) -> i32 {
     0
 }
 
-fn luv_timer_get_repeat(s: LuvStack) -> i32 {
+fn timer_u64_query(s: LuvStack, due_in: bool) -> i32 {
+    let raw = handle::check_kind(s, 1, HandleKind::Timer);
     // SAFETY: `handle::check_kind` validates `uv_timer`.
-    let repeat = unsafe { libuv::uv_timer_get_repeat(handle::check_kind(s, 1, HandleKind::Timer)) };
-    s.push_integer(repeat as isize);
+    let value = unsafe {
+        if due_in {
+            libuv::uv_timer_get_due_in(raw)
+        } else {
+            libuv::uv_timer_get_repeat(raw)
+        }
+    };
+    s.push_integer(value as isize);
     1
 }
 
+fn luv_timer_get_repeat(s: LuvStack) -> i32 {
+    timer_u64_query(s, false)
+}
+
 fn luv_timer_get_due_in(s: LuvStack) -> i32 {
-    // SAFETY: `handle::check_kind` validates `uv_timer`.
-    let due = unsafe { libuv::uv_timer_get_due_in(handle::check_kind(s, 1, HandleKind::Timer)) };
-    s.push_integer(due as isize);
-    1
+    timer_u64_query(s, true)
 }
