@@ -78,12 +78,13 @@ unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
     }
 }
 unsafe fn size(e: *const Exarg) -> usize {
+    // SAFETY: Caller passes a valid `Exarg`; `stack()` returns null or a live `Stack`.
     unsafe {
         let s = stack(e, false);
         if s.is_null() {
             0
         } else {
-            (*(*s).current_list_ptr()).count as usize
+            (*s).current_slot().map_or(0, |l| l.count as usize)
         }
     }
 }
@@ -94,21 +95,26 @@ unsafe fn valid_size(e: *const Exarg) -> usize {
         if s.is_null() {
             return 0;
         }
-        let l = &*(*s).current_list_ptr();
+        let Some(l) = (*s).current_slot() else {
+            return 0;
+        };
         let first = EntryNode::list_nodes(l).first;
         let by_file = !((*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1]);
         count_valid_entries(first, l.count, by_file, || *retired::got_int_ptr())
     }
 }
 unsafe fn index(e: *const Exarg) -> usize {
+    // SAFETY: Caller passes a valid `Exarg`; `stack()` returns null or a live `Stack`.
     unsafe {
         let s = stack(e, false);
         if s.is_null() {
             return 0;
         }
-        let l = (*s).current_list_ptr();
-        assert!((*l).index >= 0);
-        (*l).index as usize
+        let Some(l) = (*s).current_slot() else {
+            return 0;
+        };
+        assert!(l.index >= 0);
+        l.index as usize
     }
 }
 unsafe fn valid_index(e: *const Exarg) -> i32 {
@@ -118,11 +124,12 @@ unsafe fn valid_index(e: *const Exarg) -> i32 {
         if s.is_null() {
             return 1;
         }
-        let l_ptr = (*s).current_list_ptr();
-        if !l_ptr.as_ref().is_some_and(super::List::is_valid) {
+        let Some(l) = (*s).current_slot() else {
+            return 1;
+        };
+        if !l.is_valid() {
             return 1;
         }
-        let l = &*l_ptr;
         assert!(l.index >= 0);
         let first = EntryNode::list_nodes(l).first;
         let by_file = (*e).cmdidx == IDS[2] || (*e).cmdidx == IDS[3];
@@ -360,11 +367,9 @@ unsafe fn cwindow(e: *mut Exarg) {
         if s.is_null() {
             return;
         }
-        let l = (*s).current_list_ptr();
+        let l = (*s).current_slot();
         let w = properties::reovim_qf_find_window(s);
-        if s.as_ref().is_none_or(super::Stack::is_empty)
-            || !l.as_ref().is_some_and(super::List::is_valid)
-        {
+        if s.as_ref().is_none_or(super::Stack::is_empty) || !l.is_some_and(super::List::is_valid) {
             if !w.is_null() {
                 close(e);
             }

@@ -108,56 +108,106 @@ impl Stack {
         self.count <= 0
     }
 
+    /// Returns a slice of all allocated list slots in the stack (`0..capacity`).
+    ///
+    /// Neovim allocates `capacity` zero-initialized `List` slots (`xcalloc`), so slot `0`
+    /// remains valid storage even when `self.count == 0` (matching C `&qi->qf_lists[i]`).
+    #[inline]
+    pub fn slots(&self) -> &[List] {
+        if self.lists.is_null() || self.capacity <= 0 {
+            &[]
+        } else {
+            // SAFETY: `self.lists` points to `self.capacity` zero-initialized `List` slots.
+            unsafe { core::slice::from_raw_parts(self.lists, self.capacity as usize) }
+        }
+    }
+
+    /// Returns a mutable slice of all allocated list slots in the stack (`0..capacity`).
+    #[inline]
+    pub fn slots_mut(&mut self) -> &mut [List] {
+        if self.lists.is_null() || self.capacity <= 0 {
+            &mut []
+        } else {
+            // SAFETY: `self.lists` points to `self.capacity` zero-initialized `List` slots.
+            unsafe { core::slice::from_raw_parts_mut(self.lists, self.capacity as usize) }
+        }
+    }
+
     /// Returns a slice of the active lists in the stack (`0..count`).
     #[inline]
     pub fn lists(&self) -> &[List] {
-        if self.lists.is_null() || self.count <= 0 {
-            &[]
-        } else {
-            // SAFETY: `self.lists` points to at least `self.count` initialized `List` entries.
-            unsafe { core::slice::from_raw_parts(self.lists, self.count as usize) }
-        }
+        let slots = self.slots();
+        let active = (self.count.max(0) as usize).min(slots.len());
+        &slots[..active]
     }
 
     /// Returns a mutable slice of the active lists in the stack (`0..count`).
     #[inline]
     pub fn lists_mut(&mut self) -> &mut [List] {
-        if self.lists.is_null() || self.count <= 0 {
-            &mut []
-        } else {
-            // SAFETY: `self.lists` points to at least `self.count` initialized `List` entries.
-            unsafe { core::slice::from_raw_parts_mut(self.lists, self.count as usize) }
-        }
+        let active = self.count.max(0) as usize;
+        let slots = self.slots_mut();
+        let len = active.min(slots.len());
+        &mut slots[..len]
     }
 
-    /// Returns the active list at `index`, if in bounds.
+    /// Returns the allocated list slot at `index` (`0..capacity`), if in bounds.
+    #[inline]
+    pub fn slot(&self, index: usize) -> Option<&List> {
+        self.slots().get(index)
+    }
+
+    /// Returns the mutable allocated list slot at `index` (`0..capacity`), if in bounds.
+    #[inline]
+    pub fn slot_mut(&mut self, index: usize) -> Option<&mut List> {
+        self.slots_mut().get_mut(index)
+    }
+
+    /// Returns the active list at `index` (`0..count`), if in bounds.
     #[inline]
     pub fn get(&self, index: usize) -> Option<&List> {
         self.lists().get(index)
     }
 
-    /// Returns the mutable active list at `index`, if in bounds.
+    /// Returns the mutable active list at `index` (`0..count`), if in bounds.
     #[inline]
     pub fn get_mut(&mut self, index: usize) -> Option<&mut List> {
         self.lists_mut().get_mut(index)
     }
 
-    /// Returns a mutable raw pointer to the active list at `index`, or null if out of bounds.
+    /// Returns a mutable raw pointer to the allocated list slot at `index` (`0..capacity`),
+    /// matching C `&qi->qf_lists[index]`, or null if `index` is out of capacity bounds.
     #[inline]
     pub(super) fn list_ptr_mut(&mut self, index: i32) -> *mut List {
         usize::try_from(index)
             .ok()
-            .and_then(|i| self.get_mut(i))
+            .and_then(|i| self.slot_mut(i))
             .map_or(ptr::null_mut(), ptr::from_mut)
     }
 
-    /// Returns the current list, if `self.current` is in bounds of active lists.
+    /// Returns the allocated slot at `self.current` (`0..capacity`), including zeroed slot 0
+    /// on an empty stack (matching C `qf_get_curlist(qi)`).
+    #[inline]
+    pub fn current_slot(&self) -> Option<&List> {
+        usize::try_from(self.current)
+            .ok()
+            .and_then(|i| self.slot(i))
+    }
+
+    /// Returns the mutable allocated slot at `self.current` (`0..capacity`).
+    #[inline]
+    pub fn current_slot_mut(&mut self) -> Option<&mut List> {
+        usize::try_from(self.current)
+            .ok()
+            .and_then(|i| self.slot_mut(i))
+    }
+
+    /// Returns the active current list (`0..count`), or `None` if the stack is empty.
     #[inline]
     pub fn current_list(&self) -> Option<&List> {
         usize::try_from(self.current).ok().and_then(|i| self.get(i))
     }
 
-    /// Returns the mutable current list, if `self.current` is in bounds of active lists.
+    /// Returns the mutable active current list (`0..count`), or `None` if the stack is empty.
     #[inline]
     pub fn current_list_mut(&mut self) -> Option<&mut List> {
         usize::try_from(self.current)
@@ -165,11 +215,11 @@ impl Stack {
             .and_then(|i| self.get_mut(i))
     }
 
-    /// Returns a mutable raw pointer to the current list, or null if out of bounds.
+    /// Returns a mutable raw pointer to the allocated current list slot (`0..capacity`),
+    /// matching C `qf_get_curlist(qi)`, or null if `self.lists` is unallocated.
     #[inline]
     pub(super) fn current_list_ptr(&mut self) -> *mut List {
-        self.current_list_mut()
-            .map_or(ptr::null_mut(), ptr::from_mut)
+        self.list_ptr_mut(self.current)
     }
 
     /// Finds the 0-based index of the list with `id` in this stack.
@@ -181,7 +231,7 @@ impl Stack {
     /// Restores `self.current` to the list matching `id`. Returns `true` if found.
     #[inline]
     pub fn restore(&mut self, id: u32) -> bool {
-        if self.current_list().is_some_and(|list| list.id == id) {
+        if self.current_slot().is_some_and(|list| list.id == id) {
             return true;
         }
         let Some(index) = self.id_index(id) else {
@@ -625,5 +675,30 @@ mod tests {
         }
         assert_eq!(stack.get(2).map(|l| l.changed), Some(1));
         assert!(stack.get(3).is_none());
+
+        // Allocated empty stack (count == 0, capacity > 0, current == 0) must still expose
+        // zeroed slot 0 for current_slot / current_list_ptr / restore(0) (Bug #47).
+        let mut zeroed_slots = [make_list(0, 0, false), make_list(0, 0, false)];
+        let mut allocated_empty = Stack {
+            refs: 1,
+            count: 0,
+            current: 0,
+            capacity: 2,
+            lists: zeroed_slots.as_mut_ptr(),
+            kind: 0,
+            buffer: 0,
+        };
+        assert!(allocated_empty.is_empty());
+        assert!(allocated_empty.lists().is_empty());
+        assert_eq!(allocated_empty.slots().len(), 2);
+        assert!(allocated_empty.current_list().is_none());
+        assert!(allocated_empty.current_slot().is_some());
+        assert!(!allocated_empty.current_list_ptr().is_null());
+        assert!(!allocated_empty.list_ptr_mut(0).is_null());
+        assert!(!allocated_empty.list_ptr_mut(1).is_null());
+        assert!(allocated_empty.list_ptr_mut(-1).is_null());
+        assert!(allocated_empty.list_ptr_mut(2).is_null());
+        assert!(allocated_empty.restore(0));
+        assert!(!allocated_empty.restore(42));
     }
 }

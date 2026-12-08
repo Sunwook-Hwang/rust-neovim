@@ -57,7 +57,7 @@ unsafe fn goto(w: *mut c_void, n: i32) {
 }
 pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
     unsafe {
-        let n = (*(*s).current_list_ptr()).index;
+        let n = (*s).current_slot().map_or(0, |l| l.index);
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null()
             && n <= (*lines(

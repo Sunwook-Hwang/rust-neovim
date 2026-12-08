@@ -408,56 +408,6 @@ pub unsafe extern "C" fn reovim_qf_entry_present(list: *mut List, wanted: *mut E
 }
 
 /// # Safety
-/// `list`, `e`, and `index` are valid non-null pointers for the quickfix list.
-pub unsafe extern "C" fn reovim_qf_next_entry(
-    list: *mut List,
-    e: *mut Entry,
-    index: *mut i32,
-    dir: i32,
-) -> *mut Entry {
-    // SAFETY: Caller passes valid `list`, `e`, and writable `index`.
-    unsafe {
-        next_safe(&*list, EntryNode::from_ref(&*e), &mut *index, dir)
-            .map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut())
-    }
-}
-
-/// # Safety
-/// `list`, `e`, and `index` are valid non-null pointers for the quickfix list.
-pub unsafe extern "C" fn reovim_qf_previous_entry(
-    list: *mut List,
-    e: *mut Entry,
-    index: *mut i32,
-    dir: i32,
-) -> *mut Entry {
-    // SAFETY: Caller passes valid `list`, `e`, and writable `index`.
-    unsafe {
-        previous_safe(&*list, EntryNode::from_ref(&*e), &mut *index, dir)
-            .map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut())
-    }
-}
-
-/// # Safety
-/// `list` and `index` are valid non-null pointers for the quickfix list.
-pub unsafe extern "C" fn reovim_qf_nth_valid(
-    list: *mut List,
-    n: i32,
-    dir: i32,
-    index: *mut i32,
-) -> *mut Entry {
-    // SAFETY: Caller passes valid `list` and writable `index`.
-    unsafe {
-        match nth_valid_safe(&*list, n, dir, &mut *index) {
-            Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
-            Err(()) => {
-                crate::message::emsg(c"E553: No more items".as_ptr().cast());
-                ptr::null_mut()
-            }
-        }
-    }
-}
-
-/// # Safety
 /// `list` and `index` are valid non-null pointers for the quickfix list.
 pub unsafe extern "C" fn reovim_qf_nth_entry(
     list: *mut List,

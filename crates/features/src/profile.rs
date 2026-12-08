@@ -208,39 +208,7 @@ pub unsafe extern "C" fn reovim_profile_function_line_end(cookie: *mut c_void) {
     }
 }
 /// # Safety
-/// Both inputs are Native qsort pointers to valid function pointers.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_total_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        reovim_profile_cmp(
-            (**left.cast::<*const Function>()).time_total,
-            (**right.cast::<*const Function>()).time_total,
-        )
-    }
-}
-/// # Safety
-/// Both inputs are Native qsort pointers to valid function pointers.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_self_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        reovim_profile_cmp(
-            (**left.cast::<*const Function>()).time_self,
-            (**right.cast::<*const Function>()).time_self,
-        )
-    }
-}
-/// # Safety
 /// The borrowed editor wait counter and clock remain valid for the call.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: Clock) {
     unsafe {
         *wait = clock();
@@ -284,6 +252,37 @@ struct ScriptLine {
     count: i32,
     total: u64,
     own: u64,
+}
+
+impl ScriptLine {
+    /// Records one completed line execution with `elapsed` total ns and `children` ns.
+    #[inline]
+    fn record_exec(&mut self, elapsed: u64, children: u64) {
+        self.count = self.count.wrapping_add(1);
+        self.total = self.total.wrapping_add(elapsed);
+        self.own = reovim_profile_self(self.own, elapsed, children);
+    }
+}
+
+impl Script {
+    /// Resets all scalar profiling counters on this script entry (caller clears `self.lines`).
+    #[inline]
+    fn reset_counters(&mut self) {
+        self.profiling = false;
+        self.force = false;
+        self.child = 0;
+        self.nesting = 0;
+        self.count = 0;
+        self.total = 0;
+        self.own = 0;
+        self.start = 0;
+        self.children = 0;
+        self.line_start = 0;
+        self.line_children = 0;
+        self.line_wait = 0;
+        self.line_index = -1;
+        self.line_executed = 0;
+    }
 }
 unsafe fn script() -> *mut Script {
     unsafe {
@@ -412,13 +411,11 @@ pub unsafe extern "C" fn reovim_profile_script_line_end() {
                     .data
                     .cast::<ScriptLine>()
                     .add(si.line_index as usize);
-                pp.count = pp.count.wrapping_add(1);
                 si.line_start = os_hrtime().wrapping_sub(si.line_start);
                 si.line_start = si
                     .line_start
                     .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(si.line_wait));
-                pp.total = pp.total.wrapping_add(si.line_start);
-                pp.own = reovim_profile_self(pp.own, si.line_start, si.line_children);
+                pp.record_exec(si.line_start, si.line_children);
             }
             si.line_index = -1;
         }
@@ -490,21 +487,8 @@ pub unsafe extern "C" fn reovim_profile_reset() {
                 .cast::<*mut Script>()
                 .add(id as usize - 1);
             if si.profiling {
-                si.profiling = false;
-                si.force = false;
-                si.child = 0;
-                si.nesting = 0;
-                si.count = 0;
-                si.total = 0;
-                si.own = 0;
-                si.start = 0;
-                si.children = 0;
+                si.reset_counters();
                 garray::reovim_ga_clear(&mut si.lines);
-                si.line_start = 0;
-                si.line_children = 0;
-                si.line_wait = 0;
-                si.line_index = -1;
-                si.line_executed = 0;
             }
             id += 1;
         }
@@ -687,5 +671,18 @@ mod tests {
         assert_eq!(reovim_profile_cmp(10, 10), 0);
         assert_eq!(reovim_profile_cmp(10, 20), 1);
         assert_eq!(reovim_profile_cmp(20, 10), -1);
+    }
+
+    #[test]
+    fn script_line_record_exec_accumulates_count_total_and_self_time() {
+        let mut line = ScriptLine {
+            count: 0,
+            total: 0,
+            own: 0,
+        };
+        line.record_exec(100, 30);
+        assert_eq!((line.count, line.total, line.own), (1, 100, 70));
+        line.record_exec(50, 80);
+        assert_eq!((line.count, line.total, line.own), (2, 150, 70));
     }
 }

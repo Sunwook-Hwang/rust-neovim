@@ -218,13 +218,16 @@ unsafe fn errors(
         if index == -1 {
             index = (*s).current;
         }
-        if index >= (*s).count {
+        if index < 0 || index >= (*s).count {
             return 0;
         }
-        let l = (*s).list_ptr_mut(index);
-        if (*l).count <= 0 {
+        let Some(l) = (*s).get_mut(index as usize) else {
+            return 0;
+        };
+        if l.count <= 0 {
             return 0;
         }
+        let l: *mut List = l;
         if selected > (*l).count {
             return 1;
         }

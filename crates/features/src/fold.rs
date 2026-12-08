@@ -1926,15 +1926,12 @@ unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
     }
 }
 unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, offset: i32) {
+    // SAFETY: `window` and `fold` are valid live structures on the editor main thread.
     unsafe {
         if recursive {
-            for i in 0..(*fold).nested.len as usize {
-                delete_markers(
-                    window,
-                    (*fold).nested.data.cast::<Fold>().add(i),
-                    true,
-                    offset + (*fold).top,
-                );
+            let child_offset = offset + (*fold).top;
+            for child in (*fold).children_mut() {
+                delete_markers(window, child, true, child_offset);
             }
         }
         delete_marker(
