@@ -3,8 +3,8 @@
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
 use super::{leader, notify, open, views};
-use core::{ffi::c_void, mem};
-use reovim_base::typed_refs::BufferRef;
+use core::ffi::c_void;
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::message::{
     reovim_msg_clr_eos as msg_clr_eos, reovim_msg_delay as msg_delay,
@@ -41,14 +41,9 @@ fn marktree_meta_slot(kind: i32) -> usize {
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
 pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
     // SAFETY: Caller passes a live `buf_T*` whose inline `b_marktree` stores `meta_root` after `root`.
-    unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buffer) else {
-            return 0;
-        };
-        let tree = buf_ref.as_ptr().cast::<u8>().add(views::B_MARKTREE);
-        let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
-        *meta.add(marktree_meta_slot(kind))
-    }
+    unsafe { LiveBuffer::from_raw(buffer) }.map_or(0, |b| {
+        b.read(buf::MARKTREE_META_ROOT)[marktree_meta_slot(kind)]
+    })
 }
 pub(super) unsafe extern "C-unwind" fn readonly_warning() {
     // `_()` is the identity: the build has no working libintl.

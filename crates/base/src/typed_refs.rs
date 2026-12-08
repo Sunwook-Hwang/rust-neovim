@@ -1972,6 +1972,9 @@ pub mod buf {
     pub const MAPPED_CTRL_C: FieldOffset<BufferTag, i32> = FieldOffset::new(12496);
     /// `offsetof(buf_T, b_marktree)` (`MarkTree[1]`)
     pub const MARKTREE: FieldOffset<BufferTag, c_void> = FieldOffset::new(12504);
+    /// `offsetof(buf_T, b_marktree[0].meta_root)` (`[u32; 2]`)
+    pub const MARKTREE_META_ROOT: FieldOffset<BufferTag, [u32; 2]> =
+        FieldOffset::new(12504 + core::mem::size_of::<*const c_void>());
     /// `offsetof(buf_T, b_prev_line_count)` (`int`)
     pub const PREV_LINE_COUNT: FieldOffset<BufferTag, i32> = FieldOffset::new(12648);
     /// `offsetof(buf_T, update_need_codepoints)` (`bool`)
@@ -3355,6 +3358,7 @@ mod tests {
         assert_aligned(buf::BUFTYPE);
         assert_aligned(buf::INFERCASE);
         assert_aligned(buf::MATCHPAIRS);
+        assert_aligned(buf::MARKTREE_META_ROOT);
         assert_aligned(win::RLCMD);
         assert_aligned(win::SIDESCROLLOFF);
         assert_aligned(buf::CHANGED_INVALID);

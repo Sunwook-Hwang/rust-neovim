@@ -3,10 +3,7 @@
 //! tables (`NavigationHost`, `WordListHost`), and their static callbacks now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{
-    characters::{self, OFF_B_P_SPL, OFF_W_S},
-    commands, dictionary, language, lookup, suggest_command, suggest_drive,
-};
+use super::{characters, commands, dictionary, language, lookup, suggest_command, suggest_drive};
 use crate::{
     environment::home::home_replace_c,
     fileio::retired::c_buf_reload as buf_reload,
@@ -31,7 +28,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{LiveBuffer, WindowRef, buf};
+use reovim_base::typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win};
 
 macro_rules! global_ptr {
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
@@ -375,15 +372,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
 pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
     // SAFETY: Caller passes a live `win_T*` whose `w_s` points to its `synblock_T` with `b_p_spl`.
     unsafe {
-        let Some(win_ref) = WindowRef::from_raw(window) else {
+        let Some(win_ref) = LiveWindow::from_raw(window) else {
             return ptr::null();
         };
-        let syn = *win_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(OFF_W_S)
-            .cast::<*mut c_void>();
-        *syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*const u8>()
+        LiveSynBlock::from_raw(win_ref.read(win::SYNTAX)).map_or(ptr::null(), |syn| {
+            syn.read(synblock::SPELL_LANGUAGE).cast_const()
+        })
     }
 }
 

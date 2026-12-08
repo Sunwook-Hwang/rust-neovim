@@ -27,12 +27,6 @@ const LOOP_EVENTS_OFFSET: usize = 1072;
 pub(super) const ALIST_ID_OFFSET: usize = 28;
 pub(super) const AENTRY_SIZE: usize = 16;
 
-const WIN_W_CURSOR_LNUM: usize = 136;
-
-pub(super) const BUF_HANDLE: usize = 0;
-pub(super) const BUF_B_NEXT: usize = 120;
-pub(super) const BUF_B_FFNAME: usize = 160;
-
 const MEMFILE_MF_FNAME: usize = 0;
 
 pub(super) const VV_PROGNAME: c_int = 27;
@@ -353,12 +347,10 @@ pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
     }
 }
 
-pub(super) unsafe fn startup_cursor() -> *mut c_int {
-    // SAFETY: `curwin` is initialized during startup and `WIN_W_CURSOR_LNUM` is its cursor line offset.
-    unsafe {
-        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
-        curwin.add(WIN_W_CURSOR_LNUM).cast()
-    }
+pub(super) fn startup_cursor() -> *mut c_int {
+    crate::value::window::host::curwin_live_mut().map_or(ptr::null_mut(), |w| {
+        w.field_ptr(win::CURSOR).cast::<c_int>()
+    })
 }
 
 pub(super) unsafe fn startup_set_errorfile(name: *mut c_char) {
