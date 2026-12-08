@@ -33,14 +33,16 @@ pub(crate) unsafe fn character_prepare(
     }
 }
 #[inline]
-pub(crate) unsafe fn has_event() -> bool {
+pub(crate) fn has_event() -> bool {
+    // SAFETY: Single-threaded editor runtime; `recording_events` and autocommand table are live.
     unsafe {
         crate::autocmd::dispatch::reovim_autocmd_has_event(super::reg_hf::recording_events()[2])
     }
 }
 pub(crate) use crate::value::operators::reovim_get_op_char as operation_character;
 #[inline]
-pub(crate) unsafe fn autocommands() {
+pub(crate) fn autocommands() {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and autocommand dispatch are live.
     unsafe {
         crate::autocmd::dispatch::reovim_autocmd_apply(
             super::reg_hf::recording_events()[2],
@@ -53,7 +55,8 @@ pub(crate) unsafe fn autocommands() {
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 #[inline]
-pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
+pub(crate) fn yank_message(lines: usize, motion: i32, name: i32) {
+    // SAFETY: Single-threaded editor runtime; `IObuff`, static format strings, and message output are live.
     unsafe {
         let mut suffix = [0u8; 100];
         if name != 0 {
@@ -87,7 +90,8 @@ pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
 }
 pub(crate) use crate::message::reovim_msg_ext_set_kind as message_kind;
 #[inline]
-pub(crate) unsafe fn title() {
+pub(crate) fn title() {
+    // SAFETY: Single-threaded editor runtime; title string is static NUL-terminated.
     unsafe {
         crate::message::reovim_msg_puts_title((crate::input::prompt::prompt_hf::translate)(
             c"\nType Name Content".as_ptr().cast(),
@@ -105,17 +109,20 @@ pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
         crate::value::window::reovim_buflist_name_nr(0, name, &mut line) != 0
     }
 }
-unsafe fn buf() -> *mut u8 {
+fn buf() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.
     unsafe { *super::reg_hf::current_buffer() as *mut u8 }
 }
-unsafe fn op_start() -> *mut Position {
+fn op_start() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_OP_START` is `b_op_start`.
     unsafe {
         buf()
             .add(crate::input::register::retired::BUF_OP_START)
             .cast()
     }
 }
-unsafe fn op_end() -> *mut Position {
+fn op_end() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_OP_END` is `b_op_end`.
     unsafe {
         buf()
             .add(crate::input::register::retired::BUF_OP_END)

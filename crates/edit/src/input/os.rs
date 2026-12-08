@@ -468,7 +468,8 @@ pub(crate) mod os_hf {
     pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_may_close as stream_close;
     pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_stop as stream_stop;
     #[inline(always)]
-    pub(crate) unsafe fn apply_event(event: i32) {
+    pub(crate) fn apply_event(event: i32) {
+        // SAFETY: Single-threaded editor runtime; `curbuf` and autocommand dispatch are live.
         unsafe {
             crate::autocmd::dispatch::reovim_autocmd_apply(
                 event,
@@ -483,7 +484,8 @@ pub(crate) mod os_hf {
     pub(crate) use crate::event::loop_state::reovim_event_loop_loop_poll_events as poll;
     pub(crate) use crate::os_time::entry_os_hrtime as clock;
     #[inline(always)]
-    pub(crate) unsafe fn profile_start() {
+    pub(crate) fn profile_start() {
+        // SAFETY: Single-threaded editor runtime; profile input timer slot is live.
         unsafe {
             crate::profile::reovim_profile_input_start(
                 profile_input_wait(),
@@ -492,7 +494,8 @@ pub(crate) mod os_hf {
         }
     }
     #[inline(always)]
-    pub(crate) unsafe fn profile_end() {
+    pub(crate) fn profile_end() {
+        // SAFETY: Single-threaded editor runtime; profile wait timer slots are live.
         unsafe {
             crate::profile::reovim_profile_input_end(
                 profile_input_wait(),
@@ -504,29 +507,31 @@ pub(crate) mod os_hf {
 }
 
 macro_rules! export {
+    (safe $name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
+        pub fn $name($($arg:$ty),*)->$ret {
+            // SAFETY: Single-threaded editor runtime; input loop, streams, and globals are live.
+            unsafe {$body}
+        }
+    };
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
         /// # Safety
         /// Storage, streams and arguments obey the pinned native input contract.
-        pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
-    }
+        pub unsafe fn $name($($arg:$ty),*)->$ret {
+            // SAFETY: Caller upholds the enclosing unsafe fn and native input contract.
+            unsafe {$body}
+        }
+    };
 }
-macro_rules! export_c {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
-        /// # Safety
-        /// Storage, streams and arguments obey the pinned native input contract.
-        pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
-    }
-}
-export!(reovim_input_start,()->(),_h,{
+export!(safe reovim_input_start,()->(),_h,{
     if !*os_hf::stream_closed() {return;}reovim_base::editor_globals::set_used_stdin(true);os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start(os_hf::stream());
 });
-export!(reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
+export!(safe reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
 
 pub(crate) use reovim_input_stop as stop;
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
     let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
 });
-export!(reovim_create_cursorhold_event,(events_enabled:bool)->(),_h,{
+export!(safe reovim_create_cursorhold_event,(events_enabled:bool)->(),_h,{
     debug_assert!(!events_enabled || super::state::queue_empty(*crate::input::state::state_hf::events()));retired::reovim_os_queue_hold();
 });
 pub fn reovim_reset_cursorhold_wait(change: i32) {
@@ -543,20 +548,25 @@ export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*crate::input::buffe
 pub fn reovim_input_blocking() -> bool {
     with_os_state(|s| s.blocking)
 }
-export!(reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut())==1});
+export!(safe reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut())==1});
 pub fn reovim_os_isatty(descriptor: i32) -> bool {
     retired::reovim_os_is_terminal(descriptor)
 }
-export!(reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
-unsafe fn breakcheck(threshold: i32) {
+export!(safe reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
+fn breakcheck(threshold: i32) {
     if with_os_state(|s| s.record_breakcheck(threshold)) {
-        // SAFETY: Caller upholds editor-thread polling contract.
-        unsafe { reovim_os_breakcheck() };
+        reovim_os_breakcheck();
     }
 }
-export!(reovim_line_breakcheck,()->(),h,{breakcheck(1000);});
-export!(reovim_fast_breakcheck,()->(),h,{breakcheck(10000);});
-export!(reovim_veryfast_breakcheck,()->(),h,{breakcheck(100000);});
+pub fn reovim_line_breakcheck() {
+    breakcheck(1000);
+}
+pub fn reovim_fast_breakcheck() {
+    breakcheck(10000);
+}
+pub fn reovim_veryfast_breakcheck() {
+    breakcheck(100000);
+}
 /// # Safety
 /// Caller passes `data` readable for `size` bytes (or `size == 0`).
 pub unsafe fn reovim_input_enqueue_raw(data: *const u8, size: usize) {
@@ -588,7 +598,7 @@ export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->us
     }
     let consumed=text.offset_from(keys.data) as usize;reovim_process_ctrl_c();consumed
 });
-export_c!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
+export!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
     let (mask, should_skip) = MOUSE_CLICKS_STATE.with_borrow_mut(|clicks| {
         clicks.record_click(code, grid, row, column, os_hf::clock(), *os_hf::mouse_time())
     });
@@ -639,7 +649,7 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
     }
     size
 });
-export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column:i32)->(),h,{
+export!(safe reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column:i32)->(),h,{
     let mut skip = false;
     let modifier = modifier | reovim_check_multiclick(code, grid, row, column, &mut skip);
     if skip {
@@ -702,7 +712,7 @@ export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_d
     reovim_input_enqueue_raw(bytes, count);
     count
 });
-export_c!(reovim_process_ctrl_c,()->(),h,{
+export!(safe reovim_process_ctrl_c,()->(),h,{
     if !reovim_base::editor_globals::ctrl_c_interrupts() {return;}
     let key_bytes=os_hf::key_bytes();
     let mod_ctrl = crate::input::buffer::buffer_hf::modifier_flags()[2] as u8;
@@ -710,14 +720,14 @@ export_c!(reovim_process_ctrl_c,()->(),h,{
         *crate::input::state::state_hf::interrupted().cast_mut() = true;
     }
 });
-export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
+export!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
     if maximum <= 0 {
         return 0;
     }
     let dst = core::slice::from_raw_parts_mut(bytes, maximum as usize);
     with_os_state(|s| push_event_key_slice(&mut s.event_index, dst, os_hf::event_key()) as i32)
 });
-export!(reovim_read_error_exit,()->!,_h,{
+export!(safe reovim_read_error_exit,()->!,_h,{
     if reovim_base::editor_globals::silent_mode() {retired::getout(0);}
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
     crate::event::lifecycle::leave::reovim_preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
