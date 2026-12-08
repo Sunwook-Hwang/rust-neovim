@@ -16,7 +16,7 @@ use core::{
     ptr, slice,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
+use reovim_base::allocation::reovim_xfree;
 use reovim_base::garray::GArray;
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::text::{halve_with, length, reovim_text_strlcat, reovim_text_strlcpy};
@@ -126,6 +126,23 @@ impl SimpleGlob<'_> {
     }
 }
 
+/// Returns `true` when a directory entry name should be skipped under Neovim's dot-file rules.
+#[inline]
+fn should_skip_dot_entry(name: &[u8], starts_dot: bool, flags: i32) -> bool {
+    name.first() == Some(&b'.')
+        && !starts_dot
+        && (flags & DODOT == 0 || name == b"." || name == b"..")
+}
+
+/// Returns `true` when ASCII case-insensitive matching could fold to a non-ASCII Unicode codepoint
+/// (`k`/`K` -> Kelvin U+212A, `s`/`S` -> long s U+017F).
+#[inline]
+fn has_unicode_ic_fold(bytes: &[u8], ic: bool) -> bool {
+    ic && bytes
+        .iter()
+        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
+}
+
 struct Expansion {
     gap: *mut GArray,
     flags: i32,
@@ -214,7 +231,8 @@ impl Expansion {
             }
 
             let cap = length(path) + MAXPATHL;
-            let buf: *mut u8 = reovim_xmalloc(cap).cast();
+            let mut buf_vec = vec![0u8; cap];
+            let buf = buf_vec.as_mut_ptr();
             let (start, end, tail) = self.component(path, offset, buf);
             let component = buf.add(start);
             let size = end - start;
@@ -228,11 +246,7 @@ impl Expansion {
             let mut simple_buf = [0u8; 256];
             let simple_glob = if !starstar && size <= simple_buf.len() {
                 simple_buf[..size].copy_from_slice(slice::from_raw_parts(component, size));
-                let has_unicode_ic_fold = ic
-                    && simple_buf[..size]
-                        .iter()
-                        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'));
-                if has_unicode_ic_fold {
+                if has_unicode_ic_fold(&simple_buf[..size], ic) {
                     None
                 } else {
                     parse_simple_ascii_glob(&simple_buf[..size])
@@ -246,7 +260,6 @@ impl Expansion {
                 let pat =
                     crate::fileio_patterns::translate(component, buf.add(end), ptr::null_mut(), 0);
                 if pat.is_null() {
-                    reovim_xfree(buf.cast());
                     return 0;
                 }
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
@@ -258,7 +271,6 @@ impl Expansion {
                 (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(117).cast::<i32>()) -= silent;
                 reovim_xfree(pat.cast());
                 if p.is_null() && self.flags & NOTWILD == 0 {
-                    reovim_xfree(buf.cast());
                     return 0;
                 }
                 p
@@ -277,12 +289,8 @@ impl Expansion {
             };
             let mut lazy_prog_failed = false;
             let mut handle_entry = |name_bytes: &[u8], known_dir: Option<bool>| {
-                if name_bytes.is_empty() {
-                    return;
-                }
-                if name_bytes[0] == b'.'
-                    && !starts_dot
-                    && (self.flags & DODOT == 0 || name_bytes == b"." || name_bytes == b"..")
+                if name_bytes.is_empty()
+                    || should_skip_dot_entry(name_bytes, starts_dot, self.flags)
                 {
                     return;
                 }
@@ -427,8 +435,9 @@ impl Expansion {
             }
             #[cfg(not(unix))]
             if os_file_is_readable(dirpath) {
-                let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>());
-                if os_scandir(dir, dirpath) {
+                let mut dir = core::mem::MaybeUninit::<DirectoryStorage>::uninit();
+                let dir_ptr = dir.as_mut_ptr().cast();
+                if os_scandir(dir_ptr, dirpath) {
                     scandir_next_with_dots(ptr::null_mut());
                     while !(crate::startup::globals_retired::got_int
                         .get()
@@ -436,18 +445,16 @@ impl Expansion {
                         .cast::<bool>())
                     .read_volatile()
                     {
-                        let name = scandir_next_with_dots(dir);
+                        let name = scandir_next_with_dots(dir_ptr);
                         if name.is_null() {
                             break;
                         }
                         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
                         handle_entry(name_bytes, None);
                     }
-                    os_closedir(dir);
+                    os_closedir(dir_ptr);
                 }
-                reovim_xfree(dir);
             }
-            reovim_xfree(buf.cast());
             if !prog.is_null() {
                 crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
             }
@@ -475,6 +482,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand(
     flags: i32,
     platform: u32,
 ) -> usize {
+    // SAFETY: Caller passes a valid `GArray` and NUL-terminated `path`.
     unsafe {
         Expansion {
             gap,
@@ -482,5 +490,38 @@ pub unsafe extern "C-unwind" fn reovim_path_expand(
             platform,
         }
         .do_path_expand(path, 0, false)
+    }
+}
+
+#[cfg(test)]
+mod tree_safe_tests {
+    use super::{DODOT, has_unicode_ic_fold, parse_simple_ascii_glob, should_skip_dot_entry};
+
+    #[test]
+    fn simple_ascii_glob_and_dot_filters_cover_edge_cases() {
+        let g = parse_simple_ascii_glob(b"*.rs").expect("suffix glob");
+        assert_eq!(g.matches(b"main.rs", false), Some(true));
+        assert_eq!(g.matches(b"main.RS", false), Some(false));
+        assert_eq!(g.matches(b"main.RS", true), Some(true));
+        assert_eq!(g.matches(b"main.txt", false), Some(false));
+
+        let pre = parse_simple_ascii_glob(b"foo*").expect("prefix glob");
+        assert_eq!(pre.matches(b"foobar", false), Some(true));
+        assert_eq!(pre.matches("fooé".as_bytes(), false), None);
+
+        assert!(parse_simple_ascii_glob(b"a*b*c").is_none());
+        assert!(parse_simple_ascii_glob(b"foo?").is_none());
+
+        assert!(should_skip_dot_entry(b".hidden", false, 0));
+        assert!(!should_skip_dot_entry(b".hidden", false, DODOT));
+        assert!(should_skip_dot_entry(b".", false, DODOT));
+        assert!(should_skip_dot_entry(b"..", false, DODOT));
+        assert!(!should_skip_dot_entry(b".hidden", true, 0));
+        assert!(!should_skip_dot_entry(b"visible", false, 0));
+
+        assert!(has_unicode_ic_fold(b"make", true));
+        assert!(has_unicode_ic_fold(b"test", true));
+        assert!(!has_unicode_ic_fold(b"make", false));
+        assert!(!has_unicode_ic_fold(b"abcd", true));
     }
 }

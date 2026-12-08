@@ -4,7 +4,7 @@ use super::retired::entry_path_fix_case;
 use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath};
 use super::{BACKSLASH, UNIX, WINDOWS, absolute, reovim_path_append, with_url};
 use core::{ptr, slice};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
+use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
 use reovim_base::text::{length, reovim_text_strlcpy};
 
 // All buffers have cap writable bytes. OS callbacks and owned return values
@@ -26,11 +26,9 @@ pub unsafe extern "C" fn reovim_path_full_directory(
             }
             // On ENOBUFS os_dirname formats an error using libuv's updated
             // length. Keep its diagnostic within the caller's actual buffer.
-            let scratch = reovim_xmalloc(MAXPATHL).cast::<u8>();
-            *scratch = 0;
-            let ok = os_dirname(scratch, cap);
-            reovim_text_strlcpy(buf, scratch, cap);
-            reovim_xfree(scratch.cast());
+            let mut scratch = vec![0u8; MAXPATHL];
+            let ok = os_dirname(scratch.as_mut_ptr(), cap);
+            reovim_text_strlcpy(buf, scratch.as_ptr(), cap);
             return ok;
         }
         if !os_realpath(directory, buf, cap).is_null() {
@@ -40,12 +38,11 @@ pub unsafe extern "C" fn reovim_path_full_directory(
             return 0;
         }
 
-        let cwd = reovim_xmalloc(MAXPATHL).cast();
-        let ok = os_dirname(cwd, MAXPATHL);
+        let mut cwd = vec![0u8; MAXPATHL];
+        let ok = os_dirname(cwd.as_mut_ptr(), MAXPATHL);
         if ok != 0 {
-            reovim_text_strlcpy(buf, cwd, cap);
+            reovim_text_strlcpy(buf, cwd.as_ptr(), cap);
         }
-        reovim_xfree(cwd.cast());
         if ok == 0 {
             return 0;
         }
@@ -89,10 +86,10 @@ unsafe fn path_to_absolute(
             let ok = if prefix == 0 {
                 reovim_path_full_directory(c"".as_ptr().cast(), buf, cap, flags)
             } else {
-                let directory = reovim_xmemdupz(name.cast(), prefix);
-                let ok = reovim_path_full_directory(directory.cast(), buf, cap, flags);
-                reovim_xfree(directory);
-                ok
+                let mut directory = Vec::with_capacity(prefix + 1);
+                directory.extend_from_slice(&bytes[..prefix]);
+                directory.push(0);
+                reovim_path_full_directory(directory.as_ptr(), buf, cap, flags)
             };
             if ok == 0 {
                 return 0;
@@ -210,5 +207,18 @@ mod tests {
             assert_eq!(&path[..directory_prefix(path.as_bytes(), true)], expected);
         }
         assert_eq!(directory_prefix(br"C:\dir\leaf", false), 0);
+    }
+
+    #[test]
+    fn needs_full_name_fix_handles_relative_dotdot_and_url() {
+        use super::{BACKSLASH, WINDOWS, needs_full_name_fix};
+        assert!(needs_full_name_fix(b"rel/path", false, false, 0));
+        assert!(!needs_full_name_fix(b"mailto:a@b", false, true, 0));
+        assert!(needs_full_name_fix(b"http://x", false, true, 0));
+        assert!(needs_full_name_fix(b"/a/../b", true, false, 0));
+        assert!(needs_full_name_fix(b"/a//b", true, false, 0));
+        assert!(needs_full_name_fix(br"a\\b", true, false, BACKSLASH));
+        assert!(needs_full_name_fix(b"/root", true, false, WINDOWS));
+        assert!(!needs_full_name_fix(b"/clean/path", true, false, 0));
     }
 }

@@ -61,13 +61,13 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
         } else {
             local
         };
-        let cwd = reovim_xmalloc(MAXPATHL).cast();
-        os_dirname(cwd, MAXPATHL);
+        let mut cwd = vec![0u8; MAXPATHL];
+        os_dirname(cwd.as_mut_ptr(), MAXPATHL);
         let mut dirs = MaybeUninit::<GArray>::uninit();
         reovim_ga_init(dirs.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
         let mut dirs = dirs.assume_init();
         reovim_path_expand_option(
-            cwd,
+            cwd.as_mut_ptr(),
             option,
             &mut dirs,
             file,
@@ -75,7 +75,6 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
             isalpha,
             core::ptr::null(),
         );
-        reovim_xfree(cwd.cast());
         if dirs.len == 0 {
             return 0;
         }
@@ -111,12 +110,18 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         }
         let wig = option_str(K_OPT_WILDIGNORE);
         if *wig != 0 {
-            let scratch = reovim_xmalloc(MAXPATHL).cast::<u8>();
+            let mut scratch = vec![0u8; MAXPATHL];
             let mut i = 0;
             while i < *num_files {
                 let slot = (*files).add(i as usize);
                 let full = reovim_path_save_full_name(*slot, false, platform);
-                if crate::fileio_patterns::matches_list(wig, *slot, full, scratch, MAXPATHL) {
+                if crate::fileio_patterns::matches_list(
+                    wig,
+                    *slot,
+                    full,
+                    scratch.as_mut_ptr(),
+                    MAXPATHL,
+                ) {
                     reovim_xfree((*slot).cast());
                     *num_files -= 1;
                     ptr::copy(slot.add(1), slot, (*num_files - i) as usize);
@@ -125,7 +130,6 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
                 }
                 reovim_xfree(full.cast());
             }
-            reovim_xfree(scratch.cast());
         }
         if *num_files > 1
             && !(crate::startup::globals_retired::got_int
@@ -136,12 +140,10 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         {
             let mut primary = 0;
             let su = option_str(K_OPT_SUFFIXES);
-            for i in 0..*num_files as usize {
-                let name = *(*files).add(i);
-                if !reovim_path_match_suffix(name, su, platform) {
-                    let dest = (*files).add(primary);
-                    ptr::copy(dest, dest.add(1), i - primary);
-                    *dest = name;
+            let list = slice::from_raw_parts_mut(*files, *num_files as usize);
+            for i in 0..list.len() {
+                if !reovim_path_match_suffix(list[i], su, platform) {
+                    list[primary..=i].rotate_right(1);
                     primary += 1;
                 }
             }
@@ -224,12 +226,11 @@ pub unsafe extern "C" fn reovim_path_guess_executable(
         if !paths.is_null() && !absolute(name, platform) && cap != 0 {
             let bytes = slice::from_raw_parts(name, length(name));
             if bytes.first() == Some(&b'.') || bytes.contains(&*PATHSEP_STR) {
-                let cwd = reovim_xmalloc(MAXPATHL).cast();
-                if os_dirname(cwd, MAXPATHL) == 0 {
-                    *cwd = 0;
+                let mut cwd = vec![0u8; MAXPATHL];
+                if os_dirname(cwd.as_mut_ptr(), MAXPATHL) == 0 {
+                    cwd[0] = 0;
                 }
-                reovim_text_strlcpy(buf, cwd, cap);
-                reovim_xfree(cwd.cast());
+                reovim_text_strlcpy(buf, cwd.as_ptr(), cap);
                 reovim_text_strlcat(buf, PATHSEP_STR, cap);
                 reovim_text_strlcat(buf, name, cap);
                 reovim_xfree(paths.cast());
