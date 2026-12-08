@@ -196,7 +196,7 @@ pub(super) fn reovim_runtime_search_path_get_cached() -> SearchPath {
     main_snapshot()
 }
 
-pub(super) fn reovim_did_set_runtimepackpath() -> *const u8 {
+pub(crate) fn reovim_did_set_runtimepackpath() -> *const u8 {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).valid = false;
     ptr::null()
 }

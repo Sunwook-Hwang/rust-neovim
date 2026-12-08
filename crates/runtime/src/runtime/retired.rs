@@ -585,14 +585,23 @@ pub(crate) fn expand_runtime_cmd(
     }
 }
 
+pub(crate) fn f_getscriptinfo(argvars: *const Value, rettv: *mut Value) {
+    // SAFETY: Builtin function entry point with valid `argvars` and `rettv`.
+    unsafe { script_info::reovim_f_getscriptinfo(&*argvars, &mut *rettv) }
+}
+
+pub(crate) fn f_getstacktrace(rettv: *mut Value) {
+    // SAFETY: Builtin function entry point with valid `rettv`.
+    unsafe { super::reovim_f_getstacktrace(&mut *rettv) }
+}
+
 #[unsafe(export_name = "f_getscriptinfo")]
 pub unsafe extern "C-unwind" fn c_f_getscriptinfo(
     argvars: *const Value,
     rettv: *mut Value,
     _fptr: *mut c_void,
 ) {
-    // SAFETY: Builtin function entry point with valid `argvars` and `rettv`.
-    unsafe { script_info::reovim_f_getscriptinfo(&*argvars, &mut *rettv) }
+    f_getscriptinfo(argvars, rettv);
 }
 
 #[unsafe(export_name = "f_getstacktrace")]
@@ -601,8 +610,7 @@ pub unsafe extern "C" fn c_f_getstacktrace(
     rettv: *mut Value,
     _fptr: *mut c_void,
 ) {
-    // SAFETY: Builtin function entry point with valid `rettv`.
-    unsafe { super::reovim_f_getstacktrace(&mut *rettv) }
+    f_getstacktrace(rettv);
 }
 
 pub(crate) fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {

@@ -325,60 +325,33 @@ fn map_delete_bytes(id: i32, name: Option<&[u8]>) {
         .map_delete(id, name);
 }
 
-/// # Safety
-/// `text` must be null or a valid NUL-terminated C string.
-pub unsafe fn reovim_autocmd_group_map_delete(id: i32, text: *const u8, _h: *const c_void) {
-    let name = if text.is_null() {
+fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
+    if text.is_null() {
         None
     } else {
-        // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-        Some(unsafe { CStr::from_ptr(text.cast()).to_bytes() })
-    };
-    map_delete_bytes(id, name);
+        // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
+        Some(unsafe { CStr::from_ptr(text.cast()) })
+    }
 }
 
 pub fn reovim_autocmd_deleted_group(_h: *const c_void) -> *mut u8 {
     deleted()
 }
 
-/// # Safety
-/// `text` must be null or a valid NUL-terminated C string.
-pub unsafe fn reovim_autocmd_group_add(text: *const u8, _h: *const c_void) -> i32 {
-    let bytes = if text.is_null() {
-        &[][..]
-    } else {
-        // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-        unsafe { CStr::from_ptr(text.cast()).to_bytes() }
-    };
-    add_bytes(bytes)
+pub(super) fn reovim_autocmd_group_add(text: *const u8, _h: *const c_void) -> i32 {
+    add_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes))
 }
 
-/// # Safety
-/// `text` must be null or a valid NUL-terminated C string.
-pub unsafe fn reovim_autocmd_group_find(text: *const u8, _h: *const c_void) -> i32 {
-    let bytes = if text.is_null() {
-        &[][..]
-    } else {
-        // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-        unsafe { CStr::from_ptr(text.cast()).to_bytes() }
-    };
-    find_bytes(bytes)
+pub(super) fn reovim_autocmd_group_find(text: *const u8, _h: *const c_void) -> i32 {
+    find_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes))
 }
 
 pub fn reovim_autocmd_group_name(group: i32, _h: *const c_void) -> *mut u8 {
     name(group)
 }
 
-/// # Safety
-/// `text` must be null or a valid NUL-terminated C string.
-pub unsafe fn reovim_autocmd_group_exists(text: *const u8, _h: *const c_void) -> bool {
-    let bytes = if text.is_null() {
-        &[][..]
-    } else {
-        // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-        unsafe { CStr::from_ptr(text.cast()).to_bytes() }
-    };
-    find_bytes(bytes) > 0
+pub(super) fn reovim_autocmd_group_exists(text: *const u8, _h: *const c_void) -> bool {
+    find_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes)) > 0
 }
 
 pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
@@ -419,21 +392,11 @@ pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
     registry::cleanup();
 }
 
-/// # Safety
-/// `text` must be null or a valid NUL-terminated C string on the main thread.
-pub unsafe fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *const c_void) {
-    let name = if text.is_null() {
-        None
-    } else {
-        // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-        Some(unsafe { CStr::from_ptr(text.cast()) })
-    };
-    delete_group(name, legacy);
+pub(super) fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *const c_void) {
+    delete_group(opt_cstr(text), legacy);
 }
 
-/// # Safety
-/// `input` must point to a valid NUL-terminated C string pointer.
-pub unsafe fn reovim_autocmd_argument_group(input: *mut *mut u8, _h: *const c_void) -> i32 {
+pub(super) fn reovim_autocmd_argument_group(input: *mut *mut u8, _h: *const c_void) -> i32 {
     // SAFETY: Caller guarantees `*input` is a valid NUL-terminated C string.
     unsafe {
         let start = *input;
@@ -452,9 +415,7 @@ pub unsafe fn reovim_autocmd_argument_group(input: *mut *mut u8, _h: *const c_vo
     }
 }
 
-/// # Safety
-/// `input` must be a valid NUL-terminated C string on the main thread.
-pub unsafe fn reovim_autocmd_event_skip(
+pub(super) fn reovim_autocmd_event_skip(
     input: *mut u8,
     have_group: bool,
     _h: *const c_void,
@@ -479,11 +440,8 @@ pub unsafe fn reovim_autocmd_event_skip(
     }
 }
 
-/// # Safety
-/// `text` must be a valid NUL-terminated C string on the main thread.
-pub unsafe fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool {
-    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string on the main thread.
-    let bytes = unsafe { CStr::from_ptr(text.cast()).to_bytes() };
+pub(super) fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool {
+    let bytes = opt_cstr(text).map_or(&[][..], CStr::to_bytes);
     let (group, event, pattern, is_buffer_local) = match parse_exists_query(bytes, find_bytes) {
         ExistsQuery::GroupOnlyExists => return true,
         ExistsQuery::UnknownEvent => return false,
@@ -495,8 +453,7 @@ pub unsafe fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool 
         } => (group, event, pattern, is_buffer_local),
     };
     let nul_pattern = pattern.filter(|_| !is_buffer_local).map(to_nul_box);
-    // SAFETY: `event` is within `0..super::COUNT`, and `COMMANDS` / `CURRENT_BUFFER` are valid
-    // editor-owned main-thread structures.
+    // SAFETY: `event` is within `0..super::COUNT`, and `COMMANDS` / `CURRENT_BUFFER` are valid main-thread globals.
     unsafe {
         let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
         let buffer = if is_buffer_local {

@@ -36,7 +36,7 @@ use crate::message::retired::msg::{
 };
 pub(super) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 #[cfg(windows)]
-pub(super) unsafe fn forward_slash(name: *mut u8) {
+pub(super) fn forward_slash(name: *mut u8) {
     // SAFETY: Caller passes a valid mutable NUL-terminated path pointer.
     let slice = unsafe {
         let len = reovim_base::text::length(name);
@@ -791,16 +791,31 @@ entry_fn!(
     autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32,
     registration::reovim_autocmd_delete_event(group, event, pat)
 );
+entry_fn!(
+    augroup_add(name: *const u8) -> i32,
+    groups::reovim_autocmd_group_add(name, NO_HOST)
+);
+entry_fn!(
+    augroup_del(name: *const u8, stupid_legacy_mode: bool) -> (),
+    groups::reovim_autocmd_group_delete(name, stupid_legacy_mode, NO_HOST)
+);
+entry_fn!(
+    augroup_find(name: *const u8) -> i32,
+    groups::reovim_autocmd_group_find(name, NO_HOST)
+);
+entry_fn!(
+    augroup_exists(name: *const u8) -> bool,
+    groups::reovim_autocmd_group_exists(name, NO_HOST)
+);
+entry_fn!(
+    au_exists(arg: *const u8) -> bool,
+    groups::reovim_autocmd_exists(arg, NO_HOST)
+);
 
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
     autocmd_free_all_mem() -> () = commands::reovim_autocmd_queue_free[NO_HOST];
     aubuflocal_remove(buf: *mut c_void) -> () = registration::reovim_autocmd_remove_buffer[NO_HOST];
-    augroup_add(name: *const u8) -> i32 = groups::reovim_autocmd_group_add[NO_HOST];
-    augroup_del(name: *const u8, stupid_legacy_mode: bool) -> () =
-        groups::reovim_autocmd_group_delete[NO_HOST];
-    augroup_find(name: *const u8) -> i32 = groups::reovim_autocmd_group_find[NO_HOST];
-    augroup_exists(name: *const u8) -> bool = groups::reovim_autocmd_group_exists[NO_HOST];
     do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
@@ -815,7 +830,6 @@ entries! {
     apply_autocmds_retval(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
                           retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
-    au_exists(arg: *const u8) -> bool = groups::reovim_autocmd_exists[NO_HOST];
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
         super::reovim_autocmd_normalize[NO_HOST];
