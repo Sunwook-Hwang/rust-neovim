@@ -150,7 +150,7 @@ pub unsafe extern "C" fn lookup(name: *const u8, len: usize) -> i32 {
         for (i, c) in upper.iter_mut().take(len).enumerate() {
             *c = (*name.add(i)).to_ascii_uppercase();
         }
-        host::lookup_name(upper.as_ptr())
+        host::lookup_name(&upper[..len])
     }
 }
 /// # Safety
@@ -227,7 +227,8 @@ pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
         (*g).cleared = true;
         crate::text::reovim_text_upper((*g).uppercase_name, name, len, false);
         let id = (*host::groups()).len;
-        host::put_name((*g).uppercase_name, id);
+        let upper_bytes = core::slice::from_raw_parts((*g).uppercase_name, len);
+        host::put_name(upper_bytes, id);
         id
     }
 }
@@ -472,7 +473,8 @@ pub unsafe extern "C" fn reovim_coloridx_to_name(
             ColorIndexTarget::Fg => c"fg".as_ptr().cast(),
             ColorIndexTarget::Bg => c"bg".as_ptr().cast(),
             ColorIndexTarget::Hex => {
-                host::format_hex(hex, value);
+                let encoded = host::format_hex_bytes(value);
+                ptr::copy_nonoverlapping(encoded.as_ptr(), hex, encoded.len());
                 hex
             }
             ColorIndexTarget::Invalid => std::process::abort(),
@@ -737,7 +739,8 @@ pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: 
                 if !(0..=0xffffff).contains(&color) {
                     return ptr::null();
                 }
-                host::format_hex(host::color_scratch(), color);
+                let encoded = host::format_hex_bytes(color);
+                ptr::copy_nonoverlapping(encoded.as_ptr(), host::color_scratch(), encoded.len());
                 return host::color_scratch();
             }
             let (index, value) = match query.channel {
@@ -764,7 +767,9 @@ pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: 
             if color < 0 {
                 return ptr::null();
             }
-            host::format_number(host::color_scratch(), color);
+            let mut scratch = [0u8; 20];
+            let len = host::format_number_bytes(color, &mut scratch);
+            ptr::copy_nonoverlapping(scratch.as_ptr(), host::color_scratch(), len);
             return host::color_scratch();
         }
         ptr::null()
@@ -1805,7 +1810,9 @@ pub unsafe extern "C" fn list_argument(
         let mut buffer = [0u8; 100];
         let mut value = buffer.as_ptr();
         if kind == 3 {
-            host::format_number(buffer.as_mut_ptr(), integer.wrapping_sub(1));
+            let mut scratch = [0u8; 20];
+            let len = host::format_number_bytes(integer.wrapping_sub(1), &mut scratch);
+            buffer[..len].copy_from_slice(&scratch[..len]);
         } else if kind == 2 {
             value = text;
         } else {
@@ -2442,7 +2449,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                     }
                     b"BLEND" => {
                         (*group(index)).blend = if &argument[..argument_length] != b"NONE" {
-                            host::parse_long(arg) as i32
+                            host::parse_long(&argument[..argument_length]) as i32
                         } else {
                             -1
                         };

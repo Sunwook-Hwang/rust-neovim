@@ -84,12 +84,20 @@ pub mod channel_hf {
     use crate::value::Callback;
     use core::ffi::c_void;
     #[inline(always)]
-    pub(crate) fn next_id() -> *mut u64 {
-        retired::NEXT_CHAN_ID.get()
+    pub(crate) fn next_id() -> u64 {
+        retired::next_chan_id()
     }
     #[inline(always)]
-    pub(crate) fn did_stdio() -> *mut bool {
-        retired::DID_STDIO.get()
+    pub(crate) fn set_next_id(v: u64) {
+        retired::set_next_chan_id(v);
+    }
+    #[inline(always)]
+    pub(crate) fn did_stdio() -> bool {
+        retired::did_stdio()
+    }
+    #[inline(always)]
+    pub(crate) fn set_did_stdio(v: bool) {
+        retired::set_did_stdio(v);
     }
     #[cfg(feature = "exitfree")]
     #[inline(always)]
@@ -266,8 +274,8 @@ pub(crate) unsafe fn alloc(kind: i32) -> Channel {
     // SAFETY: Main thread; allocates a zeroed `Channel` of `CHANNEL_SIZE` bytes and registers it.
     unsafe {
         let ch = reovim_xcalloc(1, CHANNEL_SIZE);
-        let (id, next) = alloc_channel_id(kind, *channel_hf::next_id());
-        *channel_hf::next_id() = next;
+        let (id, next) = alloc_channel_id(kind, channel_hf::next_id());
+        channel_hf::set_next_id(next);
         assert!(id <= i64::MAX as u64);
         write(ch, ID, id);
         write(
@@ -344,8 +352,9 @@ unsafe extern "C" fn free_event(argv: *mut *mut c_void) {
 unsafe fn destroy_early(ch: Channel) {
     // SAFETY: `ch` was just allocated by `alloc` on the main thread and failed initialization.
     unsafe {
-        *channel_hf::next_id() = (*channel_hf::next_id()).wrapping_sub(1);
-        if read::<u64>(ch, ID) != *channel_hf::next_id() {
+        let prev = channel_hf::next_id().wrapping_sub(1);
+        channel_hf::set_next_id(prev);
+        if read::<u64>(ch, ID) != prev {
             std::process::abort()
         }
         remove(read(ch, ID));
@@ -365,7 +374,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
         let mut ignored = ptr::null();
         let err = if error.is_null() { &mut ignored } else { error };
         if ch.is_null() {
-            if id < *channel_hf::next_id() {
+            if id < channel_hf::next_id() {
                 return true;
             }
             *err = channel_hf::errors()[0];
@@ -1331,11 +1340,11 @@ pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const 
             *error = c"can only be opened in headless mode".as_ptr().cast();
             return 0;
         }
-        if *channel_hf::did_stdio() {
+        if channel_hf::did_stdio() {
             *error = c"channel was already open".as_ptr().cast();
             return 0;
         }
-        *channel_hf::did_stdio() = true;
+        channel_hf::set_did_stdio(true);
         let ch = alloc(2);
         let mut input = 0;
         let mut output = 1;

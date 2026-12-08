@@ -3057,7 +3057,7 @@ static reovim_highlight_command_error_texts: [SyncConstPtr; 14] = [
 
 // Internal helpers previously owned by `highlight_group.c`.
 
-fn format_hex_bytes(color: i32) -> [u8; 8] {
+pub(crate) fn format_hex_bytes(color: i32) -> [u8; 8] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let v = color as u32;
     [
@@ -3072,7 +3072,7 @@ fn format_hex_bytes(color: i32) -> [u8; 8] {
     ]
 }
 
-fn format_number_bytes(color: i32, out: &mut [u8; 20]) -> usize {
+pub(crate) fn format_number_bytes(color: i32, out: &mut [u8; 20]) -> usize {
     let mut digits = [0u8; 16];
     let mut len = 0usize;
     let negative = color < 0;
@@ -3099,7 +3099,7 @@ fn format_number_bytes(color: i32, out: &mut [u8; 20]) -> usize {
     pos + 1
 }
 
-fn parse_leading_long(bytes: &[u8]) -> c_long {
+pub(crate) fn parse_leading_long(bytes: &[u8]) -> c_long {
     let mut i = 0;
     while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
         i += 1;
@@ -3147,41 +3147,14 @@ fn parse_leading_long(bytes: &[u8]) -> c_long {
     }
 }
 
-fn lookup_uname_slice(name: &[u8]) -> i32 {
+pub(crate) fn lookup_uname_slice(name: &[u8]) -> i32 {
     HIGHLIGHT_UNAMES.with(|map| map.borrow().get(name).copied().unwrap_or(0))
 }
 
-fn put_uname_slice(name: &[u8], id: i32) {
+pub(crate) fn put_uname_slice(name: &[u8], id: i32) {
     HIGHLIGHT_UNAMES.with(|map| {
         map.borrow_mut().insert(Box::from(name), id);
     });
-}
-
-pub(crate) unsafe fn reovim_highlight_lookup(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
-    let bytes = unsafe { CStr::from_ptr(name.cast()) }.to_bytes();
-    lookup_uname_slice(bytes)
-}
-
-pub(crate) unsafe fn reovim_highlight_put(name: *const u8, id: i32) {
-    // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
-    let bytes = unsafe { CStr::from_ptr(name.cast()) }.to_bytes();
-    put_uname_slice(bytes, id);
-}
-
-pub(crate) unsafe fn reovim_highlight_format_hex(buffer: *mut u8, color: i32) {
-    let encoded = format_hex_bytes(color);
-    // SAFETY: Caller provides at least 8 writable bytes for `#rrggbb\0`.
-    let out = unsafe { slice::from_raw_parts_mut(buffer, encoded.len()) };
-    out.copy_from_slice(&encoded);
-}
-
-pub(crate) unsafe fn reovim_highlight_format_number(buffer: *mut u8, color: i32) {
-    let mut scratch = [0u8; 20];
-    let len = format_number_bytes(color, &mut scratch);
-    // SAFETY: Caller provides at least 20 writable bytes for decimal i32 plus NUL.
-    let out = unsafe { slice::from_raw_parts_mut(buffer, len) };
-    out.copy_from_slice(&scratch[..len]);
 }
 
 pub(crate) unsafe fn reovim_highlight_source_line() -> i32 {
@@ -3236,12 +3209,6 @@ pub(crate) unsafe fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
     unsafe { c_source_runtime_vim_lua(pattern.cast(), DIP_START + DIP_OPT) }
 }
 
-pub(crate) unsafe fn reovim_highlight_parse_long(arg: *const u8) -> c_long {
-    // SAFETY: Caller passes a valid NUL-terminated string.
-    let bytes = unsafe { CStr::from_ptr(arg.cast()) }.to_bytes();
-    parse_leading_long(bytes)
-}
-
 pub(crate) unsafe fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
     // SAFETY: Caller passes a valid `ApiString` highlight group name.
     unsafe { ui_call_hl_group_set(name, i64::from(attribute)) };
@@ -3253,10 +3220,10 @@ pub(super) mod host_fns {
     use super::*;
 
     pub(crate) use super::{
+        format_hex_bytes, format_number_bytes, lookup_uname_slice as lookup_name,
+        parse_leading_long as parse_long, put_uname_slice as put_name,
         reovim_highlight_colors_autocmd as colors_autocmd,
-        reovim_highlight_format_hex as format_hex, reovim_highlight_format_number as format_number,
-        reovim_highlight_group_event as group_event, reovim_highlight_lookup as lookup_name,
-        reovim_highlight_parse_long as parse_long, reovim_highlight_put as put_name,
+        reovim_highlight_group_event as group_event,
         reovim_highlight_source_colors as source_colors,
         reovim_highlight_source_line as source_line,
         reovim_highlight_sourcing_named as sourcing_named,

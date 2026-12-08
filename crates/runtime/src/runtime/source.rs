@@ -50,27 +50,28 @@ pub(crate) unsafe fn reovim_ex_runtime(e: *mut Exarg) {
 
 pub(super) unsafe fn reovim_set_context_in_runtime_cmd(
     mut arg: *mut u8,
-    flags: *mut i32,
+    flags: &core::sync::atomic::AtomicI32,
     context: *mut i32,
     context_id: i32,
     pattern: *mut *mut u8,
 ) {
-    // SAFETY: `arg` is a NUL-terminated C string and `flags`/`context`/`pattern` are valid out-pointers.
+    // SAFETY: `arg` is a NUL-terminated C string and `context`/`pattern` are valid out-pointers.
     unsafe {
         let p = reovim_text_skiptowhite(arg);
-        *flags = if *p == 0 {
+        let parsed = if *p == 0 {
             0
         } else {
             let len = p.offset_from(arg) as usize;
             reovim_get_runtime_cmd_flags(&mut arg, len)
         };
+        flags.store(parsed, core::sync::atomic::Ordering::Relaxed);
         loop {
             let next = reovim_text_skip_escaped(arg);
             if *next == 0 {
                 break;
             }
-            if *flags == 0 {
-                *flags = ALL;
+            if flags.load(core::sync::atomic::Ordering::Relaxed) == 0 {
+                flags.store(ALL, core::sync::atomic::Ordering::Relaxed);
             }
             arg = reovim_text_skipwhite(next);
         }

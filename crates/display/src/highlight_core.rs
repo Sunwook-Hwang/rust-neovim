@@ -334,10 +334,46 @@ pub mod dictionary;
 pub mod namespace;
 pub mod retired;
 pub use reovim_state::highlight::core::{ColorItem, ColorKey, Entry};
-#[inline(always)]
-pub(crate) fn urls() -> *mut Set {
-    retired::urls.get()
+/// Safe Rust URL interner backing `hl_add_url` / `hl_get_url`.
+/// Each interned URL is stored as a heap-allocated `CString` so `*const u8` pointers
+/// remain valid across `Vec` reallocations until `clear()`.
+struct UrlInterner {
+    by_bytes: HashMap<Box<[u8]>, u32>,
+    entries: Vec<std::ffi::CString>,
 }
+
+impl UrlInterner {
+    fn new() -> Self {
+        Self {
+            by_bytes: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    fn intern(&mut self, bytes: &[u8]) -> u32 {
+        if let Some(&idx) = self.by_bytes.get(bytes) {
+            return idx;
+        }
+        let idx = self.entries.len() as u32;
+        let cstr = std::ffi::CString::new(bytes).expect("URL CStr contains no interior NUL");
+        self.entries.push(cstr);
+        self.by_bytes.insert(bytes.into(), idx);
+        idx
+    }
+
+    fn get_ptr(&self, index: u32) -> *const u8 {
+        self.entries
+            .get(index as usize)
+            .map_or(ptr::null(), |s| s.as_ptr().cast())
+    }
+
+    fn clear(&mut self) {
+        self.by_bytes.clear();
+        self.entries.clear();
+    }
+}
+
+static URL_TABLE: LazyLock<Mutex<UrlInterner>> = LazyLock::new(|| Mutex::new(UrlInterner::new()));
 #[inline(always)]
 pub fn attributes() -> *mut i32 {
     crate::startup::globals_retired::highlight_attr.get().cast()
@@ -543,20 +579,14 @@ pub unsafe extern "C" fn clear_hl_tables(reinit: bool) {
             .unwrap_or_else(|e| e.into_inner())
             .clear_colors();
     }
-    // SAFETY: Main-thread cleanup of the shared URL set and editor highlight invalidation hooks.
-    unsafe {
-        for i in 0..(*self::urls()).hash.keys {
-            let text = *(*self::urls()).keys.cast::<*mut u8>().add(i as usize);
-            allocation::reovim_xfree(text.cast());
-        }
-        if reinit {
-            maps::reovim_mh_clear(ptr::addr_of_mut!((*self::urls()).hash));
+    URL_TABLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    if reinit {
+        // SAFETY: Main-thread highlight invalidation hooks and `last_attributes` reset.
+        unsafe {
             ptr::write_bytes(self::last_attributes(), 0xff, retired::HLF_COUNT as usize);
             crate::highlight_group::retired::highlight_attr_set_all();
             crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
             crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
-        } else {
-            maps::reovim_set_destroy(self::urls());
         }
     }
 }
@@ -913,21 +943,16 @@ pub unsafe extern "C" fn hl_get_underline() -> i32 {
 /// # Safety
 /// URL is NUL-terminated; host owns the URL set and attribute caches.
 pub unsafe extern "C" fn hl_add_url(id: i32, url: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated URL C string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(url.cast()) }.to_bytes();
+    let index = URL_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .intern(bytes);
+    let mut attrs = empty_attrs();
+    attrs.url = index as i32;
+    // SAFETY: Main-thread attribute cache insertion and combination.
     unsafe {
-        let mut status = 0;
-        let index = maps::reovim_mh_put(
-            self::urls(),
-            ptr::addr_of!(url).cast(),
-            mem::size_of::<*const u8>(),
-            2,
-            &mut status,
-        );
-        if status != 0 {
-            *(*self::urls()).keys.cast::<*mut u8>().add(index as usize) =
-                allocation::reovim_xstrdup(url);
-        }
-        let mut attrs = empty_attrs();
-        attrs.url = index as i32;
         let added = get_attr_entry(entry(attrs, 1, 0, 0));
         hl_combine_attr(id, added)
     }
@@ -935,10 +960,10 @@ pub unsafe extern "C" fn hl_add_url(id: i32, url: *const u8) -> i32 {
 /// # Safety
 /// Index is a live URL-table entry.
 pub unsafe extern "C" fn hl_get_url(index: u32) -> *const u8 {
-    unsafe {
-        debug_assert!(!(*self::urls()).keys.is_null());
-        *(*self::urls()).keys.cast::<*const u8>().add(index as usize)
-    }
+    URL_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_ptr(index)
 }
 /// # Safety
 /// ID table is live; composite entries form the Native acyclic composition history.
@@ -1190,5 +1215,24 @@ mod cache_tests {
         assert_eq!(blended.hl_blend, 30);
         base.hl_blend = 10;
         assert!(apply_winblend_attrs(base, 30).is_none());
+    }
+
+    #[test]
+    fn url_interner_dedups_preserves_addresses_and_clears() {
+        let mut urls = UrlInterner::new();
+        let i0 = urls.intern(b"https://example.com");
+        let i1 = urls.intern(b"https://neovim.io");
+        assert_eq!(i0, 0);
+        assert_eq!(i1, 1);
+        assert_eq!(urls.intern(b"https://example.com"), 0);
+        let p0 = urls.get_ptr(i0);
+        assert!(!p0.is_null());
+        for k in 0..32 {
+            let _ = urls.intern(format!("https://example.com/{k}").as_bytes());
+        }
+        assert_eq!(urls.get_ptr(i0), p0);
+        assert!(urls.get_ptr(999).is_null());
+        urls.clear();
+        assert!(urls.get_ptr(0).is_null());
     }
 }

@@ -57,7 +57,6 @@ pub(super) struct Layout {
     pub(super) source_cmd: i32,
     pub(super) source_pre: i32,
     pub(super) source_post: i32,
-    pub(super) sequence: *mut i32,
     pub(super) range_is_lua: unsafe fn(*const c_void) -> bool,
     pub(super) message: unsafe fn(i32, *const u8),
     pub(super) time_message: unsafe fn(*const u8, *mut u64),
@@ -325,11 +324,11 @@ pub(crate) unsafe fn reovim_do_source_ext(
         let saved_context = *crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>();
-        *h.sequence += 1;
+        let seq = super::retired::next_current_sid_seq();
         (*crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>())
-        .sequence = *h.sequence;
+        .sequence = seq;
         let mut item = ptr::null_mut();
         if sid > 0 {
             item = script(sid);

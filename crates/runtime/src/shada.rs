@@ -1,5 +1,4 @@
 //! ShaDa file selection, reads and MessagePack entry framing.
-use reovim_base::SyncCell;
 mod emit;
 mod history;
 mod merge;
@@ -228,16 +227,21 @@ pub(crate) unsafe fn reovim_get_shada_parameter(kind: i32) -> i32 {
         parse_shada_parameter_int(bytes, kind)
     }
 }
-static DEFAULT_FILE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static DEFAULT_FILE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 unsafe fn reovim_shada_get_default_file() -> *const u8 {
-    // SAFETY: Main-thread lazy initialization of `DEFAULT_FILE`.
-    unsafe {
-        if (*DEFAULT_FILE.get()).is_null() {
-            let dir = stdpaths_user_state_subpath(c"shada".as_ptr().cast(), 0, false);
-            *DEFAULT_FILE.get() = concat_fnames_realloc(dir, c"main.shada".as_ptr().cast(), true);
-        }
-        *DEFAULT_FILE.get()
-    }
+    DEFAULT_FILE
+        .get_or_init(|| {
+            // SAFETY: Main-thread lookup of user state subpath; `concat_fnames_realloc` returns an owned NUL-terminated path.
+            unsafe {
+                let dir = stdpaths_user_state_subpath(c"shada".as_ptr().cast(), 0, false);
+                let raw = concat_fnames_realloc(dir, c"main.shada".as_ptr().cast(), true);
+                let owned = CStr::from_ptr(raw.cast()).to_owned();
+                xfree(raw.cast());
+                owned
+            }
+        })
+        .as_ptr()
+        .cast()
 }
 unsafe fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
     // SAFETY: `name` is null or a NUL-terminated C string; globals are read on the main thread.

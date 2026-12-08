@@ -6,8 +6,10 @@ use crate::{
     options::{field, load},
     value::abi_types::ScriptContext,
 };
-use core::ffi::c_void;
-use reovim_base::SyncCell;
+use core::{
+    ffi::c_void,
+    sync::atomic::{AtomicI32, Ordering},
+};
 
 #[repr(C)]
 pub(super) struct Layout {
@@ -39,11 +41,10 @@ pub(super) unsafe fn name(id: i32) -> *mut u8 {
 }
 
 pub(crate) unsafe fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
-    static LAST_ID: SyncCell<i32> = SyncCell::new(0);
-    // SAFETY: Main-thread mutation of `script_items` and `LAST_ID`; `sid_out` is null or valid.
+    static LAST_ID: AtomicI32 = AtomicI32::new(0);
+    let id = LAST_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    // SAFETY: Main-thread mutation of `script_items`; `sid_out` is null or valid.
     unsafe {
-        *LAST_ID.get() += 1;
-        let id = *LAST_ID.get();
         if !sid_out.is_null() {
             sid_out.write(id);
         }

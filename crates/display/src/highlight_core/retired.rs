@@ -5,12 +5,11 @@
 //! (checked by `tests/render_retired_highlight_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs, Set,
+    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs,
     dictionary::{self, KeyHighlight, KeyTerm},
     namespace,
 };
 use ::core::ffi::c_void;
-use reovim_base::SyncCell;
 
 // C globals and host tables the original initializers named, and the generated C
 // functions the static callbacks called; other modules spell some of them with other
@@ -39,10 +38,6 @@ pub(super) const WINDOW_OFFSETS: [usize; 13] = [
 /// fg foreground bg background sp special blend link link_global cterm ctermfg ctermbg
 /// fallback.
 pub use reovim_state::highlight::core::retired::MASKS;
-
-// File-scope URL set shared with `crates/ui/src/tui/` (`SET_INIT` is all zero).
-// SAFETY: `Set` is a C-layout POD struct whose all-zero bit pattern is `SET_INIT`.
-pub(super) static urls: SyncCell<Set> = SyncCell::new(unsafe { ::core::mem::zeroed() });
 
 /// The static C callbacks `reovim_hl_cterm_definition`, `reovim_hl_define`,
 /// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three

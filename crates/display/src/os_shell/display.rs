@@ -11,7 +11,7 @@ use crate::{
     value::mbyte::retired::utf8len_tab_zero,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use std::sync::Mutex;
 
 const STDOUT_FILENO: i32 = 1;
 const STDERR_FILENO: i32 = 2;
@@ -149,16 +149,23 @@ impl<const N: usize> RingTail<N> {
     }
 }
 
-static THROTTLE: SyncCell<ThrottleState> = SyncCell::new(ThrottleState::new());
-static SAVED_TAIL: SyncCell<RingTail<CHUNK>> = SyncCell::new(RingTail::new());
+static THROTTLE: Mutex<ThrottleState> = Mutex::new(ThrottleState::new());
+static SAVED_TAIL: Mutex<RingTail<CHUNK>> = Mutex::new(RingTail::new());
 
 pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> bool {
-    // SAFETY: Main-thread exclusive access to `THROTTLE`; `reovim_msg_*` and `reovim_os_hrtime` are live.
-    unsafe {
-        match (*THROTTLE.get()).decide(size, || reovim_os_hrtime()) {
-            ThrottleDecision::PassThrough => false,
-            ThrottleDecision::Throttle => true,
-            ThrottleDecision::Pulse { first, dots } => {
+    let decision = THROTTLE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .decide(size, || {
+            // SAFETY: `reovim_os_hrtime` reads monotonic OS time.
+            unsafe { reovim_os_hrtime() }
+        });
+    match decision {
+        ThrottleDecision::PassThrough => false,
+        ThrottleDecision::Throttle => true,
+        ThrottleDecision::Pulse { first, dots } => {
+            // SAFETY: Main-thread message output and UI flush.
+            unsafe {
                 if first {
                     message::reovim_msg_puts(c"...\n".as_ptr().cast());
                 }
@@ -166,31 +173,48 @@ pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> 
                 message::reovim_msg_puts(dots.as_ptr());
                 message::reovim_msg_putchar(13);
                 crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-                true
             }
+            true
         }
     }
 }
 pub(super) unsafe extern "C" fn reovim_out_data_ring(data: *const u8, size: usize) {
-    // SAFETY: Main-thread exclusive access to `SAVED_TAIL`; when `data` is non-null it is readable for `size` bytes.
-    unsafe {
-        let tail = &mut *SAVED_TAIL.get();
-        if data.is_null() {
-            if size == 0 {
-                tail.clear();
-            } else {
-                debug_assert_eq!(size, usize::MAX);
+    if data.is_null() {
+        if size == 0 {
+            SAVED_TAIL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
+        } else {
+            debug_assert_eq!(size, usize::MAX);
+            let mut snapshot = {
+                let mut guard = SAVED_TAIL
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                core::mem::replace(&mut *guard, RingTail::new())
+            };
+            // SAFETY: `snapshot` is an owned local buffer; `append_to_screen` reads `snapshot.buf[..snapshot.len]`.
+            unsafe {
                 reovim_out_data_append_to_screen(
-                    tail.buf.as_ptr(),
-                    &raw mut tail.len,
+                    snapshot.buf.as_ptr(),
+                    &raw mut snapshot.len,
                     STDOUT_FILENO,
                     true,
                 );
             }
-        } else if size != 0 {
-            let bytes = core::slice::from_raw_parts(data, size);
-            tail.push(bytes);
+            if snapshot.len > 0 {
+                *SAVED_TAIL
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
+            }
         }
+    } else if size != 0 {
+        // SAFETY: Caller passes readable `data[..size]`.
+        let bytes = unsafe { core::slice::from_raw_parts(data, size) };
+        SAVED_TAIL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(bytes);
     }
 }
 unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {

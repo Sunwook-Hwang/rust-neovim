@@ -27,8 +27,8 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
+    sync::atomic::{AtomicI32, Ordering},
 };
-use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
@@ -95,8 +95,13 @@ struct SourceCookie {
 
 pub use crate::value::abi_types::{exestack, script_items};
 
-static LAST_CURRENT_SID_SEQ: SyncCell<i32> = SyncCell::new(0);
-static RUNTIME_EXPAND_FLAGS: SyncCell<i32> = SyncCell::new(0);
+static LAST_CURRENT_SID_SEQ: AtomicI32 = AtomicI32::new(0);
+static RUNTIME_EXPAND_FLAGS: AtomicI32 = AtomicI32::new(0);
+
+#[inline]
+pub(super) fn next_current_sid_seq() -> i32 {
+    LAST_CURRENT_SID_SEQ.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 unsafe fn source_command_error(kind: i32, filename: *const u8) {
     // SAFETY: Caller invokes on the main thread with a valid NUL-terminated `filename` when `kind == 2`.
@@ -538,7 +543,6 @@ pub(super) fn engine_host() -> &'static EngineLayout {
         source_cmd: EVENT_SOURCECMD,
         source_pre: EVENT_SOURCEPRE,
         source_post: EVENT_SOURCEPOST,
-        sequence: LAST_CURRENT_SID_SEQ.get(),
         range_is_lua: source_range_is_lua,
         message: source_message,
         time_message: source_time_message,
@@ -562,7 +566,12 @@ pub(crate) unsafe fn expand_runtime_cmd(
 ) -> i32 {
     // SAFETY: Main-thread completion call with valid pattern and output pointers.
     unsafe {
-        complete::reovim_expand_runtime_cmd(pat, *RUNTIME_EXPAND_FLAGS.get(), num_matches, matches)
+        complete::reovim_expand_runtime_cmd(
+            pat,
+            RUNTIME_EXPAND_FLAGS.load(Ordering::Relaxed),
+            num_matches,
+            matches,
+        )
     }
 }
 
@@ -593,7 +602,7 @@ pub(crate) unsafe fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8)
         let xp_pattern = xp.byte_add(EXPAND_XP_PATTERN_OFF).cast::<*mut u8>();
         source::reovim_set_context_in_runtime_cmd(
             arg.cast_mut(),
-            RUNTIME_EXPAND_FLAGS.get(),
+            &RUNTIME_EXPAND_FLAGS,
             xp_context,
             EXPAND_RUNTIME,
             xp_pattern,
