@@ -1,7 +1,7 @@
 //! Tag callback option and exit cleanup share existing Rust callback/stack owners.
 use crate::{options::OptionSet, value::Callback};
 use core::ptr;
-pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
+pub(crate) fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
         let global = super::retired::tfu_cb_ptr();
@@ -15,7 +15,7 @@ pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
         }
     }
 }
-pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
+pub(crate) fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
     // SAFETY: Caller passes a live `OptionSet*` with valid buffer/string fields on the main thread.
     unsafe {
         let buffer = (*args).buffer;

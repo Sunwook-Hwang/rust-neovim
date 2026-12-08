@@ -59,13 +59,13 @@ fn split_stopdir_in_place(buf: &mut [u8]) -> Option<usize> {
     }
 }
 #[inline]
-unsafe fn shift(p: *mut u8) {
+fn shift(p: *mut u8) {
     // SAFETY: Caller supplies a NUL-terminated buffer with at least 1 spare trailing byte.
     unsafe {
         ptr::copy(p, p.add(1), crate::text::length(p) + 1);
     }
 }
-pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
+pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
     // SAFETY: Caller passes valid `NameState*` and `MAX_PATH`-sized `buf` on the editor main thread.
     unsafe {
         if first != 0 {

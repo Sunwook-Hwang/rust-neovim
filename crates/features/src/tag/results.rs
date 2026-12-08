@@ -116,7 +116,7 @@ fn duplicate(field: Option<&[u8]>) {
         crate::message::reovim_verbose_leave();
     }
 }
-pub(crate) unsafe fn reovim_tag_expand(
+pub(crate) fn reovim_tag_expand(
     names: bool,
     pat: *mut u8,
     count: *mut i32,
@@ -160,7 +160,7 @@ pub(crate) unsafe fn reovim_tag_expand(
         result
     }
 }
-unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 {
+fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 {
     // SAFETY: Caller guarantees `d` is valid, `key` is NUL-terminated, and `start..end` is readable.
     unsafe {
         if !value::reovim_tv_dict_find(d, key, -1).is_null() {
@@ -189,7 +189,7 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) 
         value::reovim_tv_dict_add_str_len(d, key, crate::text::length(key), buf.as_ptr(), -1)
     }
 }
-pub(crate) unsafe fn reovim_tag_get_results(
+pub(crate) fn reovim_tag_get_results(
     list: *mut List,
     pat: *mut u8,
     filename: *mut u8,

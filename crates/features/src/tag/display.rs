@@ -6,7 +6,7 @@ pub(super) const BUFFER_NUMBER: usize = 0;
 const PRIORITY_MASK: usize = 7;
 const COMMAND_SIZE: i32 = 1024;
 #[inline]
-pub unsafe fn translate(text: *const u8) -> *const u8 {
+pub(crate) fn translate(text: *const u8) -> *const u8 {
     text
 }
 #[derive(Debug, Clone, Copy)]
@@ -135,7 +135,8 @@ fn format_tag_display_row(dst: &mut [u8], row: TagDisplayRow<'_>) -> usize {
     w.finish()
 }
 
-unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
+fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
+    // SAFETY: `name` is null or NUL-terminated and main-thread IO buffer is initialized.
     unsafe {
         let cap = crate::message::host::io_capacity();
         let io = super::retired::iobuff_ptr();
@@ -215,7 +216,7 @@ pub(crate) fn reovim_tag_show_stack() {
     }
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as cells;
-pub(crate) unsafe fn reovim_tag_print_matches(
+pub(crate) fn reovim_tag_print_matches(
     new_tag: bool,
     use_stack: bool,
     count: i32,
@@ -438,7 +439,7 @@ fn parse_tag_location_command(raw_cmd: &[u8], max_cmd_size: usize) -> TagLocatio
     TagLocationTarget::Pattern(out)
 }
 
-pub(crate) unsafe fn reovim_tag_location_list(
+pub(crate) fn reovim_tag_location_list(
     tag: *const u8,
     count: i32,
     matches: *mut *mut u8,

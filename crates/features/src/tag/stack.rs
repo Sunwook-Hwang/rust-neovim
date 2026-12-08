@@ -34,7 +34,7 @@ impl<'a> TagStack<'a> {
     /// `w` must point to a valid, exclusively accessible `win_T` for `'a` whose
     /// `WINDOW_STACK`, `WINDOW_LENGTH`, and `WINDOW_INDEX` fields are disjoint.
     #[inline]
-    unsafe fn from_window(w: *mut c_void) -> Self {
+    fn from_window(w: *mut c_void) -> Self {
         let base = w.cast::<u8>();
         // SAFETY: The three window offsets are distinct fields of `win_T`.
         unsafe {
@@ -147,7 +147,7 @@ const BUFNR_HASH: usize = key_hash(b"bufnr");
 const MATCHNR_HASH: usize = key_hash(b"matchnr");
 const USER_DATA_HASH: usize = key_hash(b"user_data");
 
-pub(crate) unsafe fn reovim_tag_stack_free(item: *mut Entry) {
+pub(crate) fn reovim_tag_stack_free(item: *mut Entry) {
     // SAFETY: Caller passes a valid `Entry` pointer whose `name`/`user` are owned allocations or NULL.
     unsafe {
         crate::allocation::xfree((*item).name.cast());
@@ -189,7 +189,7 @@ fn details(e: &Entry, out: &mut DictMut<'_>) {
     }
 }
 
-pub(crate) unsafe fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
+pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
     // SAFETY: `w` is a valid `win_T*` and `out_ptr` is a valid mutable `Dict*`.
     unsafe {
         let stack = TagStack::from_window(w);
@@ -207,7 +207,7 @@ pub(crate) unsafe fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
     }
 }
 
-unsafe fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
+fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
     // SAFETY: `list`, when non-null, is a valid `list_T` on the editor main thread.
     unsafe {
         let num_buf = super::retired::dict_number_buffer_ptr();
@@ -269,7 +269,7 @@ unsafe fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
     }
 }
 
-pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) -> i32 {
+pub(crate) fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) -> i32 {
     // SAFETY: `w` and `d` obey the `settagstack()` main-thread contract.
     unsafe {
         if super::retired::tfu_in_use() {

@@ -102,7 +102,7 @@ fn compare_ascii_nocase(left: &[u8], right: &[u8], count: usize) -> i32 {
     0
 }
 
-unsafe fn parse_line(line: *mut u8, t: *mut Pointers) -> i32 {
+fn parse_line(line: *mut u8, t: *mut Pointers) -> i32 {
     // SAFETY: `line` is a NUL-terminated tag line buffer and `t` is a live `Pointers` struct.
     unsafe {
         (*t).name = line;
@@ -117,7 +117,8 @@ unsafe fn parse_line(line: *mut u8, t: *mut Pointers) -> i32 {
         1
     }
 }
-unsafe fn extra(position: *mut *mut u8) -> i32 {
+fn extra(position: *mut *mut u8) -> i32 {
+    // SAFETY: `position` points to a readable NUL-terminated extra-fields pointer inside a tag line.
     unsafe {
         let mut p = *position;
         let mut first = *p;
@@ -242,7 +243,8 @@ fn parse_extra_fields(rest: &[u8]) -> TagExtraFields {
     fields
 }
 
-unsafe fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
+fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
+    // SAFETY: `line` is a packed tag match record and `t` is a writable `Pointers` struct.
     unsafe {
         (*t).tag_filename = line.add(1);
         line = line.add(length((*t).tag_filename) + 2);
@@ -281,14 +283,14 @@ unsafe fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
         result
     }
 }
-unsafe fn static_tag(t: *const Pointers) -> bool {
+fn static_tag(t: *const Pointers) -> bool {
     // SAFETY: `(*t).command` is a valid NUL-terminated C string from a parsed tag line.
     unsafe {
         let command = core::ffi::CStr::from_ptr((*t).command.cast()).to_bytes();
         is_static_tag_command(command)
     }
 }
-unsafe fn compare(left: *const u8, right: *const u8, count: usize) -> i32 {
+fn compare(left: *const u8, right: *const u8, count: usize) -> i32 {
     // SAFETY: `left` and `right` are valid NUL-terminated C strings.
     unsafe {
         let l = core::ffi::CStr::from_ptr(left.cast()).to_bytes();
@@ -296,7 +298,8 @@ unsafe fn compare(left: *const u8, right: *const u8, count: usize) -> i32 {
         compare_ascii_nocase(l, r, count)
     }
 }
-unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
+fn prepare(p: *mut Pattern, has_regex: bool) {
+    // SAFETY: `p` is a live `Pattern` struct with a valid NUL-terminated `pattern` pointer.
     unsafe {
         (*p).head = (*p).pattern;
         (*p).head_len = (*p).len;
@@ -337,7 +340,8 @@ unsafe fn prepare(p: *mut Pattern, has_regex: bool) {
         };
     }
 }
-unsafe fn packed_len(line: *const u8) -> usize {
+fn packed_len(line: *const u8) -> usize {
+    // SAFETY: `line` is a packed NUL-delimited tag match record.
     unsafe {
         let p = line.add(length(line.add(1)) + 2);
         p.offset_from(line) as usize + length(p)

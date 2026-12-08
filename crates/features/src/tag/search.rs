@@ -4,7 +4,7 @@ use core::{ffi::c_void, ptr};
 const BUFFER_TAG_CASE: usize = 10872;
 const BUFFER_TAGFUNC: usize = 10328;
 const MANY: i32 = 300;
-unsafe fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
+fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
     // SAFETY: Caller passes valid `pat`/`filename` pointers on the editor main thread.
     unsafe {
         if s.flags & 256 != 0
@@ -30,7 +30,7 @@ unsafe fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
 /// # Safety
 /// Pattern/result pointers and Native expansion frame retain caller ownership.
 #[allow(clippy::too_many_arguments)] // Mirrors the Native entry and caller-owned expansion frame.
-pub(crate) unsafe fn reovim_tag_find(
+pub(crate) fn reovim_tag_find(
     pat: *mut u8,
     count: *mut i32,
     output: *mut *mut *mut u8,

@@ -37,29 +37,25 @@ pub mod upcall_exports {
         tag::resources::reovim_tag_option_reference(copy_id)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_buflocal_tfu_callback")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_buflocal_tfu_callback(
-        buf: *mut c_void,
-    ) {
-        // SAFETY: Caller passes valid `buf_T*`.
-        unsafe { tag::resources::reovim_tag_option_local(buf) }
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_buflocal_tfu_callback(buf: *mut c_void) {
+        tag::resources::reovim_tag_option_local(buf);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_do_tag")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tag(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_do_tag(
         tag_name: *mut u8,
         kind: i32,
         count: i32,
         forceit: i32,
         verbose: bool,
     ) {
-        // SAFETY: Caller obeys `do_tag` C ABI contract.
-        unsafe { tr::do_tag(tag_name, kind, count, forceit, verbose) }
+        tr::do_tag(tag_name, kind, count, forceit, verbose);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_freematch")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {
         tag::files::reovim_tag_free_match();
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_find_tags")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_find_tags(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_find_tags(
         pat: *mut u8,
         num_matches: *mut i32,
         matchesp: *mut *mut *mut u8,
@@ -67,63 +63,55 @@ pub mod upcall_exports {
         mincount: i32,
         buf_ffname: *mut u8,
     ) -> i32 {
-        // SAFETY: Caller obeys `find_tags` C ABI contract.
-        unsafe { tr::find_tags(pat, num_matches, matchesp, flags, mincount, buf_ffname) }
+        tr::find_tags(pat, num_matches, matchesp, flags, mincount, buf_ffname)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagfname")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagfname(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagfname(
         tnp: *mut c_void,
         first: i32,
         buf: *mut u8,
     ) -> i32 {
-        // SAFETY: Caller passes valid `tagname_T*` and output buffer.
-        unsafe { tag::enumerate::reovim_tag_next_filename(tnp.cast(), first, buf) }
+        tag::enumerate::reovim_tag_next_filename(tnp.cast(), first, buf)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_tagname_free")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void) {
-        // SAFETY: Caller passes valid `tagname_T*`.
-        unsafe { tag::files::reovim_tag_free_name(tnp.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void) {
+        tag::files::reovim_tag_free_name(tnp.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_tagstack_clear_entry")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagstack_clear_entry(item: *mut c_void) {
-        // SAFETY: Caller passes valid `taggy_T*`.
-        unsafe { tag::stack::reovim_tag_stack_free(item.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_tagstack_clear_entry(item: *mut c_void) {
+        tag::stack::reovim_tag_stack_free(item.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_expand_tags")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_expand_tags(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_expand_tags(
         tagnames: bool,
         pat: *mut u8,
         num_file: *mut i32,
         file: *mut *mut *mut u8,
     ) -> i32 {
-        // SAFETY: Caller obeys `expand_tags` C ABI contract.
-        unsafe { tr::expand_tags(tagnames, pat, num_file, file) }
+        tr::expand_tags(tagnames, pat, num_file, file)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tags")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
         list: *mut crate::value::List,
         pat: *mut u8,
         buf_fname: *mut u8,
     ) -> i32 {
-        // SAFETY: Caller passes valid `list_T*` and C strings.
-        unsafe { tr::get_tags(list, pat, buf_fname) }
+        tr::get_tags(list, pat, buf_fname)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagstack")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
         wp: *mut c_void,
         retdict: *mut c_void,
     ) {
-        // SAFETY: Caller passes valid `win_T*` and `dict_T*`.
-        unsafe { tag::stack::reovim_tag_stack_get(wp, retdict.cast()) }
+        tag::stack::reovim_tag_stack_get(wp, retdict.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_tagstack")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_tagstack(
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_tagstack(
         wp: *mut c_void,
         dict: *const c_void,
         action: i32,
     ) -> i32 {
-        // SAFETY: Caller passes valid `win_T*` and `const dict_T*`.
-        unsafe { tag::stack::reovim_tag_stack_set(wp, dict.cast(), action) }
+        tag::stack::reovim_tag_stack_set(wp, dict.cast(), action)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_do_tags")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_eap: *mut c_void) {

@@ -105,7 +105,8 @@ fn format_tag_lookup_message(dst: &mut [u8], kind: TagLookupMessage, name: Optio
     pos
 }
 
-unsafe fn formatted(code: i32, name: *const u8) {
+fn formatted(code: i32, name: *const u8) {
+    // SAFETY: `name` is null or NUL-terminated and main-thread IO buffer is initialized.
     unsafe {
         let cap = crate::message::host::io_capacity();
         if cap == 0 {
@@ -213,7 +214,7 @@ fn swap_message(name: Option<&[u8]>) -> usize {
 use crate::allocation::reovim_xstrdup as duplicate;
 /// # Safety
 /// The single editor thread owns cache/stack records;recursive callbacks retain the Native live-state contract.
-pub(crate) unsafe fn reovim_tag_control(
+pub(crate) fn reovim_tag_control(
     tag: *mut u8,
     mut kind: i32,
     count: i32,

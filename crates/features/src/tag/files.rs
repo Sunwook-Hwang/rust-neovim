@@ -34,7 +34,8 @@ fn adjust_slashes_bytes(path: &mut [u8], normal: u8) {
         }
     }
 }
-pub(super) unsafe fn adjust_slashes(path: *mut u8) {
+pub(super) fn adjust_slashes(path: *mut u8) {
+    // SAFETY: `path` is a valid mutable NUL-terminated path string on the editor main thread.
     unsafe {
         if crate::paths::reovim_path_with_url(path) != 0 {
             return;
@@ -45,12 +46,13 @@ pub(super) unsafe fn adjust_slashes(path: *mut u8) {
     }
 }
 use crate::allocation::reovim_xstrdup as duplicate;
-pub(super) unsafe fn expand(
+pub(super) fn expand(
     mut filename: *mut u8,
     tag_file: *mut u8,
     expand: bool,
     frame: *mut c_void,
 ) -> *mut u8 {
+    // SAFETY: `filename`, `tag_file`, and `frame` are valid main-thread tag/expand pointers.
     unsafe {
         let mut expanded = ptr::null_mut();
         if expand
@@ -92,13 +94,14 @@ pub(super) unsafe fn expand(
         result
     }
 }
-pub(crate) unsafe fn reovim_tag_current_file(
+pub(crate) fn reovim_tag_current_file(
     filename: *mut u8,
     end: *mut u8,
     tag_file: *mut u8,
     buffer_file: *mut u8,
     frame: *mut c_void,
 ) -> i32 {
+    // SAFETY: `filename..=end`, `tag_file`, `buffer_file`, and `frame` are valid main-thread pointers.
     unsafe {
         if buffer_file.is_null() {
             return 0;
@@ -112,7 +115,8 @@ pub(crate) unsafe fn reovim_tag_current_file(
         result
     }
 }
-pub(crate) unsafe fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_void) -> *mut u8 {
+pub(crate) fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_void) -> *mut u8 {
+    // SAFETY: `tag` and `frame` are valid main-thread tag/expand pointers.
     unsafe {
         let saved = *(*tag).filename_end;
         *(*tag).filename_end = 0;
@@ -124,7 +128,7 @@ pub(crate) unsafe fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_
 pub(crate) fn reovim_tag_free_match() {
     super::retired::clear_tag_match_name();
 }
-pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
+pub(crate) fn reovim_tag_free_name(name: *mut NameState) {
     // SAFETY: Caller owns `name` on the editor main thread.
     unsafe {
         crate::regex::free((*name).tags.cast());

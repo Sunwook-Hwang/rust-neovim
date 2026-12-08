@@ -59,7 +59,8 @@ impl TagFieldKey {
     }
 }
 #[inline]
-unsafe fn copy_string(out: *mut u8, source: *const u8) -> *mut u8 {
+fn copy_string(out: *mut u8, source: *const u8) -> *mut u8 {
+    // SAFETY: `source` is NUL-terminated and `out` has capacity for `strlen(source) + 1` bytes.
     unsafe {
         let n = crate::text::length(source);
         ptr::copy_nonoverlapping(source, out, n + 1);
@@ -68,7 +69,7 @@ unsafe fn copy_string(out: *mut u8, source: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
-pub(crate) unsafe fn reovim_tag_function(
+pub(crate) fn reovim_tag_function(
     pat: *mut u8,
     ga: *mut GArray,
     count: *mut i32,

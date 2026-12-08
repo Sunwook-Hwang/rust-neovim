@@ -344,7 +344,7 @@ fn load_cached_tag_bytes(path_bytes: &[u8]) -> Option<Arc<[u8]>> {
     Some(data)
 }
 
-pub(super) unsafe fn open_tag_reader(filename: *const u8) -> Option<TagReader> {
+pub(super) fn open_tag_reader(filename: *const u8) -> Option<TagReader> {
     if filename.is_null() {
         return None;
     }

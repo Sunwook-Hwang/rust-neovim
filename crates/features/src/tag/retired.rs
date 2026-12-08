@@ -250,12 +250,9 @@ pub(super) fn tfu_cb_ptr() -> *mut Callback {
 // All 14 non-static C entry points of the retired `tag.c`.
 
 /// `const char *did_set_tagfunc(optset_T *args)`
-///
-/// # Safety
-/// `args` is a live option-set descriptor.
 #[unsafe(export_name = "did_set_tagfunc")]
-pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const u8 {
-    unsafe { reovim_tag_option_set(args) }
+pub extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const u8 {
+    reovim_tag_option_set(args)
 }
 
 /// `void free_tagfunc_option(void)`
@@ -269,28 +266,13 @@ pub(crate) extern "C" fn free_tagfunc_option() {
 }
 
 /// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`
-///
-/// # Safety
-/// `tag` is a NUL-terminated tag string and editor state is live.
-pub unsafe extern "C-unwind" fn do_tag(
-    tag: *mut u8,
-    kind: i32,
-    count: i32,
-    forceit: i32,
-    verbose: bool,
-) {
+pub(crate) fn do_tag(tag: *mut u8, kind: i32, count: i32, forceit: i32, verbose: bool) {
     let mut frame = Expand::empty();
-    // SAFETY: Caller satisfies `do_tag` contract; `frame` provides aligned `expand_T` scratch storage.
-    unsafe {
-        reovim_tag_control(tag, kind, count, forceit, verbose, (&raw mut frame).cast());
-    }
+    reovim_tag_control(tag, kind, count, forceit, verbose, (&raw mut frame).cast());
 }
 
 /// `int find_tags(char *pat, int *num_matches, char ***matchesp, int flags, int mincount, char *buf_ffname)`
-///
-/// # Safety
-/// Arguments follow the C `find_tags` contract.
-pub unsafe extern "C-unwind" fn find_tags(
+pub(crate) fn find_tags(
     pat: *mut u8,
     num_matches: *mut i32,
     matchesp: *mut *mut *mut u8,
@@ -299,43 +281,32 @@ pub unsafe extern "C-unwind" fn find_tags(
     buf_ffname: *mut u8,
 ) -> i32 {
     let mut frame = Expand::empty();
-    // SAFETY: Caller satisfies `find_tags` contract; `frame` provides aligned `expand_T` scratch storage.
-    unsafe {
-        reovim_tag_find(
-            pat,
-            num_matches,
-            matchesp,
-            flags,
-            mincount,
-            buf_ffname,
-            (&raw mut frame).cast(),
-        )
-    }
+    reovim_tag_find(
+        pat,
+        num_matches,
+        matchesp,
+        flags,
+        mincount,
+        buf_ffname,
+        (&raw mut frame).cast(),
+    )
 }
 
 /// `int expand_tags(bool tagnames, char *pat, int *num_file, char ***file)`
-///
-/// # Safety
-/// Arguments follow the C `expand_tags` contract.
-pub unsafe extern "C-unwind" fn expand_tags(
+pub(crate) fn expand_tags(
     tagnames: bool,
     pat: *mut u8,
     num_file: *mut i32,
     file: *mut *mut *mut u8,
 ) -> i32 {
     let mut frame = Expand::empty();
-    // SAFETY: Caller satisfies `expand_tags` contract; `frame` provides aligned `expand_T` scratch storage.
-    unsafe { reovim_tag_expand(tagnames, pat, num_file, file, (&raw mut frame).cast()) }
+    reovim_tag_expand(tagnames, pat, num_file, file, (&raw mut frame).cast())
 }
 
 /// `int get_tags(list_T *list, char *pat, char *buf_fname)`
-///
-/// # Safety
-/// Arguments follow the C `get_tags` contract.
-pub unsafe extern "C-unwind" fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
+pub(crate) fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
     let mut frame = Expand::empty();
-    // SAFETY: Caller satisfies `get_tags` contract; `frame` provides aligned `expand_T` scratch storage.
-    unsafe { reovim_tag_get_results(list, pat, buf_fname, (&raw mut frame).cast()) }
+    reovim_tag_get_results(list, pat, buf_fname, (&raw mut frame).cast())
 }
 
 #[cfg(test)]

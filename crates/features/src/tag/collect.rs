@@ -69,7 +69,8 @@ fn format_position_error(dst: &mut [u8], offset: i64) -> usize {
     pos
 }
 
-unsafe fn format_error(kind: i32, filename: *const u8) {
+fn format_error(kind: i32, filename: *const u8) {
+    // SAFETY: `filename` is a valid NUL-terminated tag filename on the editor main thread.
     unsafe {
         if crate::message::reovim_emsg_not_now() != 0 {
             return;
@@ -192,7 +193,7 @@ fn searching(filename: Option<&[u8]>) {
         crate::message::reovim_verbose_leave();
     }
 }
-unsafe fn add(
+fn add(
     s: &mut State,
     t: &mut Pointers,
     a: &mut MatchArgs,
@@ -299,7 +300,7 @@ unsafe fn add(
         }
     }
 }
-unsafe fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
+fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
     // SAFETY: Caller passes valid `State`, `MatchArgs`, optional `buffer_file`, and `frame`.
     unsafe {
         let mut tag = Pointers::default();
@@ -372,7 +373,7 @@ unsafe fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mu
         }
     }
 }
-pub(crate) unsafe fn reovim_tag_in_file(
+pub(crate) fn reovim_tag_in_file(
     s: &mut State,
     flags: i32,
     buffer_file: *mut u8,

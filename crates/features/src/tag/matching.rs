@@ -56,7 +56,7 @@ fn unpack_tag_record_in_place(record: &mut [u8]) {
 }
 
 #[inline]
-unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
+fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
     // SAFETY: Caller guarantees `a` and `b` are readable for at least `n` bytes or NUL-terminated.
     unsafe {
         crate::text_unicode::reovim_text_utf_compare(
@@ -162,7 +162,7 @@ pub(crate) fn reovim_tag_parse_candidate(
         if status == 0 { 2 } else { 1 }
     }
 }
-pub(crate) unsafe fn reovim_tag_match_candidate(
+pub(crate) fn reovim_tag_match_candidate(
     s: &mut State,
     t: *mut Pointers,
     a: &mut MatchArgs,
@@ -212,7 +212,7 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
         matched
     }
 }
-pub(crate) unsafe fn reovim_tag_copy_matches(s: &mut State, out: *mut *mut *mut u8) -> i32 {
+pub(crate) fn reovim_tag_copy_matches(s: &mut State, out: *mut *mut *mut u8) -> i32 {
     // SAFETY: Caller guarantees `out` is valid and match records are NUL-terminated.
     unsafe {
         let names = s.flags & 2 != 0;

@@ -9,7 +9,8 @@ pub(super) const FOLD_TAG: u32 = 128;
 const VALID_REDRAW: i32 = 10;
 const BUFREAD_EVENT: i32 = 12;
 use crate::options::field as slot;
-unsafe fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
+fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
+    // SAFETY: `p` points to a readable `len`-byte search pattern on the editor main thread.
     unsafe {
         crate::search::patterns::reovim_do_search(
             ptr::null_mut(),
@@ -47,7 +48,7 @@ fn format_tag_guess_pattern(dst: &mut [u8], name: &[u8], fallback: bool) -> usiz
 
 /// # Safety
 /// Packed match bytes and canonical live globals obey Native ownership and recursive callback lifetimes.
-pub(crate) unsafe fn reovim_tag_jump(
+pub(crate) fn reovim_tag_jump(
     source: *const u8,
     force: i32,
     keep_help: bool,
