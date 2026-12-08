@@ -64,27 +64,6 @@ pub(crate) fn decode_map_parts(length: isize) -> Option<(Value, &'static mut Lis
 }
 
 /// # Safety
-/// Output, input value and msgpack type data follow Native decoder ownership.
-pub unsafe extern "C" fn reovim_decode_special(output: *mut Value, kind: i32, value: Value) {
-    let Some(dict) = Dict::alloc_new(1) else {
-        return;
-    };
-    if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
-        dict.add_list(b"_TYPE", type_list);
-    }
-    // SAFETY: `output` is writable and `value` transfers its existing ownership into `_VAL`.
-    unsafe {
-        let value_item = reovim_tv_dict_item_alloc_len(b"_VAL".as_ptr(), 4);
-        (*value_item).value = value;
-        reovim_tv_dict_add(dict, value_item);
-        *output = Value {
-            kind: DICT,
-            lock: 0,
-            data: Payload { dict },
-        };
-    }
-}
-/// # Safety
 /// Native decoder output is uninitialized and length obeys list allocation limits.
 pub unsafe extern "C" fn reovim_decode_map(output: *mut Value, length: isize) -> *mut List {
     // SAFETY: Caller guarantees `output` is a valid writable `Value`.
@@ -165,15 +144,7 @@ pub mod json;
 #[path = "decode/msgpack.rs"]
 pub mod msgpack;
 
-pub unsafe fn decode_string(
-    text: *const u8,
-    length: usize,
-    force_blob: bool,
-    allocated: bool,
-) -> Value {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_decode_string(text, length, force_blob, allocated) }
-}
+pub use self::reovim_decode_string as decode_string;
 
 #[cfg(test)]
 mod tests {

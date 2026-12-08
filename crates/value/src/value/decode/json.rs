@@ -473,13 +473,6 @@ pub(crate) fn decode_positive(out: &mut Value, number: u64) {
     }
 }
 
-/// # Safety
-/// Output is writable and the msgpack type table remains alive.
-pub unsafe extern "C" fn reovim_decode_positive(output: *mut Value, number: u64) {
-    // SAFETY: Caller guarantees `output` is writable and msgpack type tables are initialized.
-    let out = unsafe { &mut *output };
-    decode_positive(out, number);
-}
 crate::foundations::layout!(reovim_json_layout,JsonValue{special,comma,colon,value},Container{index,special,start,value},NativeVec<JsonValue>{size,capacity,items},NativeVec<Container>{size,capacity,items});
 
 #[derive(Debug, PartialEq, Eq)]
