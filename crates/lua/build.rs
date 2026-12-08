@@ -68,6 +68,11 @@ fn main() {
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let state_src = manifest_dir.join("../core/src");
     let ui_lib_rs = manifest_dir.join("../ui/src/lib.rs");
+    println!("cargo:rerun-if-changed={}", ui_lib_rs.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir.join("../ui/src/api/vim.rs").display()
+    );
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan_with_extra(
         &state_src,
         &[ui_lib_rs.as_path()],

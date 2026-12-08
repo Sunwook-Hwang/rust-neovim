@@ -310,6 +310,9 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                 }
             } else if trimmed.starts_with("pub unsafe extern \"")
                 || trimmed.starts_with("pub(crate) unsafe extern \"")
+                || (is_api_mod
+                    && (trimmed.starts_with("pub fn nvim_")
+                        || trimmed.starts_with("pub unsafe fn nvim_")))
             {
                 let (has_cfg, exp_name) = scan_preceding_attrs(&lines, i);
                 if !has_cfg {
@@ -571,13 +574,21 @@ fn try_parse_pub_const_static<'a>(
 }
 
 fn parse_fn_header(header: &str, mod_path: &str) -> Option<FnSymbol> {
-    let rest = header
-        .trim()
+    let trimmed = header.trim();
+    let (abi, after_abi) = if let Some(rest) = trimmed
         .strip_prefix("pub(crate) unsafe extern \"")
-        .or_else(|| header.trim().strip_prefix("pub unsafe extern \""))?;
-    let q_end = rest.find('"')?;
-    let abi = rest[..q_end].to_owned();
-    let after_abi = rest[q_end + 1..].trim_start().strip_prefix("fn ")?;
+        .or_else(|| trimmed.strip_prefix("pub unsafe extern \""))
+    {
+        let q_end = rest.find('"')?;
+        let abi = rest[..q_end].to_owned();
+        let after_abi = rest[q_end + 1..].trim_start().strip_prefix("fn ")?;
+        (abi, after_abi)
+    } else {
+        let after_abi = trimmed
+            .strip_prefix("pub unsafe fn ")
+            .or_else(|| trimmed.strip_prefix("pub fn "))?;
+        ("Rust".to_owned(), after_abi)
+    };
     let lparen = after_abi.find('(')?;
     let rust_name = after_abi[..lparen].trim().to_owned();
     if rust_name.is_empty()
