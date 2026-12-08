@@ -3,11 +3,7 @@
 use super::stack::{LuaStack, Stack};
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
-use crate::ffi::luajit::{
-    lua_checkstack, lua_createtable, lua_gettop, lua_next, lua_pushboolean, lua_pushinteger,
-    lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawseti,
-    lua_settop, lua_toboolean, lua_tolstring, lua_tonumber, lua_type,
-};
+use crate::ffi::luajit::lua_type;
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
 use crate::value::{self, Payload, Value};
