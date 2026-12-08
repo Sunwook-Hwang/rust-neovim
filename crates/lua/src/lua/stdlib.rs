@@ -236,7 +236,6 @@ pub(super) fn utflen_prefix_slice(text: &[u8], limit: usize) -> (usize, usize) {
     (count, count + extra)
 }
 
-#[unsafe(export_name = "nlua_str_utfindex")]
 pub(crate) extern "C-unwind" fn reovim_lua_std_utfindex(lua: LuaStack) -> i32 {
     let text = lua.check_lstring(1);
     let len = text.len();
@@ -320,7 +319,6 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_utfstart(lua: LuaStack) -> i32 {
 pub(crate) extern "C-unwind" fn reovim_lua_std_utfend(lua: LuaStack) -> i32 {
     utf_bounds_safe(lua, true)
 }
-#[unsafe(export_name = "nlua_str_byteindex")]
 pub(crate) extern "C-unwind" fn reovim_lua_std_byteindex(lua: LuaStack) -> i32 {
     let text = lua.check_lstring(1);
     let index = lua.check_integer(2);

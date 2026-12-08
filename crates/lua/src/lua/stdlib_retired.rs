@@ -59,18 +59,29 @@ pub(super) use super::{
 
 // Exported C entry points of the retired file.
 macro_rules! entry {
-    ($name:literal, $port:ident, $target:ident) => {
+    ($name:literal, $port:ident, |$state:ident| $body:expr) => {
         /// # Safety
         /// Retains the original `lua/stdlib.c` entry point contract.
         #[unsafe(export_name = $name)]
-        pub unsafe extern "C-unwind" fn $port(state: *mut State) -> i32 {
-            unsafe { $target(state) }
+        pub unsafe extern "C-unwind" fn $port($state: *mut State) -> i32 {
+            // SAFETY: Caller passes a live `lua_State*` matching the C ABI.
+            unsafe { $body }
         }
     };
 }
-entry!("nlua_regex", entry_nlua_regex, reovim_lua_std_regex);
-entry!("nlua_setvar", entry_nlua_setvar, reovim_lua_std_setvar);
-entry!("nlua_getvar", entry_nlua_getvar, reovim_lua_std_getvar);
+entry!("nlua_str_utfindex", entry_nlua_str_utfindex, |s| {
+    reovim_lua_std_utfindex(LuaStack::from_raw(s))
+});
+entry!("nlua_str_byteindex", entry_nlua_str_byteindex, |s| {
+    reovim_lua_std_byteindex(LuaStack::from_raw(s))
+});
+entry!("nlua_regex", entry_nlua_regex, |s| reovim_lua_std_regex(s));
+entry!("nlua_setvar", entry_nlua_setvar, |s| reovim_lua_std_setvar(
+    s
+));
+entry!("nlua_getvar", entry_nlua_getvar, |s| reovim_lua_std_getvar(
+    s
+));
 
 /// `void nlua_push_errstr(lua_State *L, const char *fmt, ...)`: like `luaL_error`, but
 /// allows cleanup.
