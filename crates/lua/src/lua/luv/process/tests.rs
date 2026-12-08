@@ -2,7 +2,7 @@ use super::*;
 use crate::lua::luv::{
     REGISTRY,
     handle::tests::{event_pcall, run},
-    set_loop,
+    set_loop_stack,
 };
 use crate::lua::stack::OwnedLuaState;
 use crate::runtime_rs::uv::{legacy, luv_handle};
@@ -18,7 +18,7 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
         let mut storage = vec![0u128; luv_handle::loop_size().div_ceil(size_of::<u128>())];
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
-        set_loop(l, loop_);
+        set_loop_stack(s, loop_);
         let ctx = context(s);
         (*ctx).event_pcall = Some(event_pcall);
 

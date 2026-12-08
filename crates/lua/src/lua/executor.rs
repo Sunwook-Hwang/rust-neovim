@@ -1859,12 +1859,15 @@ runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:b
     lua_setfield(state, -2, c"_empty_dict_mt".as_ptr().cast());
     if !standalone {
         if thread {
-            { retired::luv_set_callback(state, Some(retired::nlua_luv_thread_cb_cfpcall)); retired::luv_set_thread(state, Some(retired::nlua_luv_thread_cfpcall)); retired::luv_set_cthread(state, Some(retired::nlua_luv_thread_cfcpcall)); }
+            retired::luv_set_callback(lua, Some(retired::nlua_luv_thread_cb_cfpcall));
+            retired::luv_set_thread(lua, Some(retired::nlua_luv_thread_cfpcall));
+            retired::luv_set_cthread(lua, Some(retired::nlua_luv_thread_cfcpcall));
         } else {
-            { retired::luv_set_loop(state, retired::main_loop_at(retired::LOOP_UV)); retired::luv_set_callback(state, Some(retired::nlua_fast_cfpcall)); }
+            retired::luv_set_loop(lua, retired::main_loop_at(retired::LOOP_UV));
+            retired::luv_set_callback(lua, Some(retired::nlua_fast_cfpcall));
         }
     }
-    retired::luaopen_luv(state);
+    retired::luaopen_luv(lua);
     lua_pushvalue(state, -1);
     lua_setfield(state, -3, c"uv".as_ptr().cast());
     lua_pushvalue(state, -1);

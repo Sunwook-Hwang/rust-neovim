@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 use crate::ffi::{libc_ext, libuv, luajit};
 use crate::lua::converter::State;
@@ -532,10 +532,58 @@ fn luv_thread_setname(s: LuvStack) -> i32 {
     s.push_result(status)
 }
 
-// Conservative opaque buffer large enough for `uv_sem_t` on macOS/Linux/Windows.
-// Heap-boxed so cross-thread userdata byte copies share the exact same `uv_sem_t` pointer.
-#[repr(C, align(8))]
-struct SemStorage([u8; 64]);
+/// Pure Safe Rust counting semaphore backing `uv.new_sem` / `uv_sem_t`.
+/// Stored via `LuaStack::push_boxed` so cross-thread userdata byte copies share the same
+/// heap-allocated `RustSem` (`Send + Sync` via `Mutex<u32>` + `Condvar`).
+pub(super) struct RustSem {
+    count: Mutex<u32>,
+    cv: Condvar,
+}
+
+impl RustSem {
+    pub(super) fn new(initial: u32) -> Self {
+        Self {
+            count: Mutex::new(initial),
+            cv: Condvar::new(),
+        }
+    }
+
+    pub(super) fn post(&self) {
+        let mut guard = self
+            .count
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = guard.saturating_add(1);
+        self.cv.notify_one();
+    }
+
+    pub(super) fn wait(&self) {
+        let mut guard = self
+            .count
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *guard == 0 {
+            guard = self
+                .cv
+                .wait(guard)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *guard -= 1;
+    }
+
+    pub(super) fn try_wait(&self) -> bool {
+        let mut guard = self
+            .count
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *guard > 0 {
+            *guard -= 1;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 fn luv_new_sem(s: LuvStack) -> i32 {
     let val = if s.get_top() >= 1 && s.type_at(1) > 0 {
@@ -546,74 +594,58 @@ fn luv_new_sem(s: LuvStack) -> i32 {
     let Ok(initial) = validate_sem_initial_value(val) else {
         s.arg_error(1, c"value must be >= 0");
     };
-    // SAFETY: `SemStorage` is heap-boxed and owned by the new `uv_sem` userdata.
-    unsafe {
-        let storage = Box::into_raw(Box::new(SemStorage([0u8; 64])));
-        let ret = native_thread::uv_sem_init(storage.cast(), initial);
-        if ret < 0 {
-            let _ = Box::from_raw(storage);
-            return s.push_error(ret);
-        }
-        let ud = s
-            .inner()
-            .new_userdata(size_of::<*mut SemStorage>())
-            .cast::<*mut SemStorage>();
-        ud.write(storage);
-    }
-    s.get_registry_field(SEM_MT);
-    s.set_metatable(-2);
+    s.inner().push_boxed(RustSem::new(initial), SEM_MT);
     1
 }
 
 fn luv_sem_gc(s: LuvStack) -> i32 {
-    let ud = s.inner().check_udata(1, SEM_MT).cast::<*mut SemStorage>();
-    // SAFETY: `check_udata` validated `uv_sem` userdata at index 1.
-    unsafe {
-        if !(*ud).is_null() {
-            native_thread::uv_sem_destroy((*ud).cast());
-            let _ = Box::from_raw(*ud);
-            *ud = ptr::null_mut();
-        }
-    }
-    0
-}
-
-fn sem_void_op(s: LuvStack, op: unsafe fn(*mut c_void)) -> i32 {
-    let ud = s.inner().check_udata(1, SEM_MT).cast::<*mut SemStorage>();
-    // SAFETY: `check_udata` validated `uv_sem` userdata at index 1.
-    unsafe {
-        if !(*ud).is_null() {
-            op((*ud).cast());
-        }
-    }
+    let _ = s.inner().take_boxed::<RustSem>(1, SEM_MT);
     0
 }
 
 fn luv_sem_post(s: LuvStack) -> i32 {
-    sem_void_op(s, native_thread::uv_sem_post)
+    s.inner()
+        .with_boxed_ref::<RustSem, _>(1, SEM_MT, RustSem::post);
+    0
 }
 
 fn luv_sem_wait(s: LuvStack) -> i32 {
-    sem_void_op(s, native_thread::uv_sem_wait)
+    s.inner()
+        .with_boxed_ref::<RustSem, _>(1, SEM_MT, RustSem::wait);
+    0
 }
 
 fn luv_sem_trywait(s: LuvStack) -> i32 {
-    let ud = s.inner().check_udata(1, SEM_MT).cast::<*mut SemStorage>();
-    // SAFETY: `check_udata` validated `uv_sem` userdata at index 1.
-    let ret = unsafe {
-        if (*ud).is_null() {
-            -libc::EINVAL
-        } else {
-            native_thread::uv_sem_trywait((*ud).cast())
-        }
-    };
-    s.push_bool(ret == 0);
+    let acquired = s
+        .inner()
+        .with_boxed_ref::<RustSem, _>(1, SEM_MT, RustSem::try_wait)
+        .unwrap_or(false);
+    s.push_bool(acquired);
     1
 }
 
 #[cfg(test)]
 mod thread_safe_tests {
-    use super::{validate_cpumask_size, validate_sem_initial_value};
+    use super::{RustSem, validate_cpumask_size, validate_sem_initial_value};
+    use std::sync::Arc;
+
+    #[test]
+    fn rust_sem_post_wait_and_trywait_contract() {
+        let sem = Arc::new(RustSem::new(1));
+        assert!(sem.try_wait());
+        assert!(!sem.try_wait());
+        sem.post();
+        assert!(sem.try_wait());
+        assert!(!sem.try_wait());
+
+        let sem_child = Arc::clone(&sem);
+        let handle = std::thread::spawn(move || {
+            sem_child.post();
+        });
+        sem.wait();
+        handle.join().expect("thread join");
+        assert!(!sem.try_wait());
+    }
 
     #[test]
     fn validate_cpumask_size_enforces_default_floor() {

@@ -36,16 +36,11 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 /// Register loop and metrics module functions.
 ///
 fn luv_loop_close(s: LuvStack) -> i32 {
-    let l = s.raw();
-    // SAFETY: `l` is a valid Lua state; `context(l)` returns its `LuvCtx`.
-    let status = unsafe {
-        let ctx = context(s);
-        let status = libuv::uv_loop_close((*ctx).loop_);
-        if status >= 0 {
-            super::set_loop(l, ptr::null_mut());
-        }
-        status
-    };
+    // SAFETY: `s` wraps a valid Lua state; `context(s)` returns its `LuvCtx`.
+    let status = unsafe { libuv::uv_loop_close((*context(s)).loop_) };
+    if status >= 0 {
+        super::set_loop_stack(s, ptr::null_mut());
+    }
     s.push_result(status)
 }
 
@@ -124,8 +119,7 @@ pub const fn loop_mode_name(mode: i32) -> Option<&'static CStr> {
 }
 
 fn luv_loop_mode(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    let mode = unsafe { (*context(s)).mode };
+    let mode = super::with_ctx(s, |ctx| ctx.mode);
     match loop_mode_name(mode) {
         Some(name) => s.push_cstr(name),
         None => s.push_nil(),

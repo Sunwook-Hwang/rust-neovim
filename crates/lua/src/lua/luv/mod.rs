@@ -160,18 +160,32 @@ fn context(s: LuvStack) -> *mut LuvCtx {
     ctx
 }
 
-/// Set the editor's borrowed loop before opening the module.
-///
-/// # Safety
-/// `l` is live. A non-null `loop_` is initialized and outlives its use by this VM.
-pub(super) unsafe fn set_loop(l: *mut State, loop_: *mut c_void) {
-    // SAFETY: The registry owns a live context for this VM.
-    unsafe {
-        let context = context(LuvStack::from_raw(l));
-        (*context).loop_ = loop_;
-        (*context).state = l;
-        (*context).mode = -1;
-    }
+/// Borrow the VM's registry-owned `LuvCtx` mutably without exposing raw `*mut LuvCtx` dereferences.
+fn with_ctx_mut<R>(s: LuvStack, f: impl FnOnce(&mut LuvCtx) -> R) -> R {
+    let ctx = context(s);
+    // SAFETY: `context(s)` returns the live registry-owned `LuvCtx` for this single-threaded Lua VM.
+    let ctx_ref = unsafe { &mut *ctx };
+    f(ctx_ref)
+}
+
+/// Borrow the VM's registry-owned `LuvCtx` immutably.
+fn with_ctx<R>(s: LuvStack, f: impl FnOnce(&LuvCtx) -> R) -> R {
+    with_ctx_mut(s, |c| f(c))
+}
+
+/// Set the editor's borrowed loop on a live `LuaStack` before opening the module.
+pub(in crate::lua) fn set_loop(lua: crate::lua::stack::LuaStack, loop_: *mut c_void) {
+    set_loop_stack(LuvStack::from_lua(lua), loop_);
+}
+
+/// Set the editor's borrowed loop on a live `LuvStack`.
+fn set_loop_stack(s: LuvStack, loop_: *mut c_void) {
+    let state = s.raw();
+    with_ctx_mut(s, |ctx| {
+        ctx.loop_ = loop_;
+        ctx.state = state;
+        ctx.mode = -1;
+    });
 }
 
 /// Push a metatable with the name supplied by luv's Lua 5.1 compatibility layer.

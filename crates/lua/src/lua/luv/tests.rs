@@ -37,20 +37,21 @@ fn context_is_stack_neutral_and_shared_by_coroutines() {
     let s = LuvStack::from_lua(vm.stack());
     s.push_integer(17);
     let initial_height = s.get_top();
-    // SAFETY: `vm` owns a live Lua state whose registry holds `LuvCtx`.
-    unsafe {
-        let l = s.raw();
-        let ctx = context(s);
-        assert!(!ctx.is_null());
-        assert!(ptr::eq(context(s), ctx));
-        assert_eq!(s.get_top(), initial_height);
-        assert!((*ctx).loop_.is_null());
-        assert!((*ctx).event_pcall.is_none());
+    let l = s.raw();
+    let ctx = context(s);
+    assert!(!ctx.is_null());
+    assert!(ptr::eq(context(s), ctx));
+    assert_eq!(s.get_top(), initial_height);
+    with_ctx(s, |c| {
+        assert!(c.loop_.is_null());
+        assert!(c.event_pcall.is_none());
+    });
 
-        set_loop(l, ptr::null_mut());
-        assert!(ptr::eq((*ctx).state, l));
-        assert_eq!((*ctx).mode, -1);
-    }
+    set_loop_stack(s, ptr::null_mut());
+    with_ctx(s, |c| {
+        assert!(ptr::eq(c.state, l));
+        assert_eq!(c.mode, -1);
+    });
 
     s.inner().push_value(LUA_GLOBALSINDEX);
     s.register_safe_functions(&[(c"get_context", push_context)]);
@@ -82,12 +83,9 @@ fn isolated_module_drains_its_loop_and_does_not_own_a_borrowed_loop() {
         let borrower = OwnedLuaState::new();
         borrower.open_libs();
         let borrower_s = LuvStack::from_lua(borrower.stack());
-        // SAFETY: `owner` outlives `borrower`, which is dropped at the end of this block.
-        unsafe {
-            let loop_ = (*context(owner_s)).loop_;
-            assert!(!loop_.is_null());
-            set_loop(borrower_s.raw(), loop_);
-        }
+        let loop_ = with_ctx(owner_s, |c| c.loop_);
+        assert!(!loop_.is_null());
+        set_loop_stack(borrower_s, loop_);
         assert_eq!(module::open_common_stack(borrower_s), 1);
         borrower_s.set_field(LUA_GLOBALSINDEX, c"native_uv");
         run_chunk(&borrower, b"assert(native_uv._loop == nil)");

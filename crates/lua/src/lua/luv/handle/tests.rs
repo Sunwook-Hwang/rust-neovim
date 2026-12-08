@@ -1,7 +1,7 @@
 use super::*;
 use crate::ffi::luajit as lua;
 use crate::lua::converter::State;
-use crate::lua::luv::{context, set_loop};
+use crate::lua::luv::{context, set_loop_stack};
 use crate::lua::stack::OwnedLuaState;
 use crate::runtime_rs::uv::legacy;
 
@@ -34,13 +34,12 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
     let vm = OwnedLuaState::new();
     vm.open_libs();
     let s = LuvStack::from_lua(vm.stack());
-    let l = s.raw();
     // SAFETY: the test owns one Lua VM and loop, and finishes all closes before releasing either.
     unsafe {
         let mut storage = vec![0u128; uv::loop_size().div_ceil(size_of::<u128>())];
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
-        set_loop(l, loop_);
+        set_loop_stack(s, loop_);
         let ctx = context(s);
         (*ctx).event_pcall = Some(event_pcall);
 

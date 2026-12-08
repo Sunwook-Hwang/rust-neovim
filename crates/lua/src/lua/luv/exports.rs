@@ -1,11 +1,11 @@
 //! The existing Lua module entry point and luv hooks.
 
-use super::{LuvStack, State, module};
+use super::{LuvStack, module};
+use crate::lua::stack::LuaStack;
 
 #[unsafe(no_mangle)]
-pub(in crate::lua) unsafe extern "C-unwind" fn luaopen_luv(l: *mut State) -> i32 {
-    // SAFETY: The caller supplies a live Lua state and its luv registry.
-    module::open_common_stack(unsafe { LuvStack::from_raw(l) })
+pub(in crate::lua) extern "C-unwind" fn luaopen_luv(lua: LuaStack) -> i32 {
+    module::open_common_stack(LuvStack::from_lua(lua))
 }
 
 pub(in crate::lua) use super::hooks::{

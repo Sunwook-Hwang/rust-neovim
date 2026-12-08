@@ -523,6 +523,27 @@ impl LuaStack {
         }
     }
 
+    /// Borrows a shared `&T` stored in userdata `idx` (validated against `meta`) for the duration of `f`.
+    /// Returns `None` if the userdata has already been finalized/taken.
+    pub(crate) fn with_boxed_ref<T, R>(
+        self,
+        idx: i32,
+        meta: &core::ffi::CStr,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        let ud = self.check_udata(idx, meta).cast::<*mut T>();
+        // SAFETY: `check_udata` guarantees `ud` points to a userdata created by `push_boxed::<T>`
+        // with matching metatable `meta`; when non-null the `Box<T>` is live for this call.
+        let val = unsafe {
+            let ptr = *ud;
+            if ptr.is_null() {
+                return None;
+            }
+            &*ptr
+        };
+        Some(f(val))
+    }
+
     /// Borrows the `T` stored in userdata `idx` (validated against `meta`) for the duration of `f`.
     /// Returns `None` if the userdata has already been finalized/taken.
     pub(crate) fn with_boxed_mut<T, R>(

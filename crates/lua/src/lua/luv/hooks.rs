@@ -1,6 +1,6 @@
 //! Protected Lua calls and worker VM hooks for the native binding.
 
-use super::{CfCpcall, CfPcall, FUNCTION, LuaFn, LuvCtx, NIL, STRING, State, context, lua};
+use super::{CfCpcall, CfPcall, FUNCTION, LuaFn, LuvStack, NIL, STRING, State, lua, with_ctx_mut};
 use crate::lua::stack::LuaStack;
 use core::ffi::c_void;
 use std::sync::Mutex;
@@ -93,28 +93,24 @@ unsafe extern "C-unwind" fn acquire_default_vm() -> *mut State {
     vm.into_raw()
 }
 
-pub(in crate::lua) unsafe fn set_callback(l: *mut State, pcall: Option<CfPcall>) {
-    // SAFETY: The caller supplies a live Lua state; its registry owns the context.
-    unsafe { (*context(super::LuvStack::from_raw(l))).event_pcall = pcall };
+pub(in crate::lua) fn set_callback(lua: LuaStack, pcall: Option<CfPcall>) {
+    with_ctx_mut(LuvStack::from_lua(lua), |ctx| ctx.event_pcall = pcall);
 }
 
-pub(in crate::lua) unsafe fn set_thread(l: *mut State, pcall: Option<CfPcall>) {
-    // SAFETY: The caller supplies a live Lua state; its registry owns the context.
-    unsafe { (*context(super::LuvStack::from_raw(l))).thread_pcall = pcall };
+pub(in crate::lua) fn set_thread(lua: LuaStack, pcall: Option<CfPcall>) {
+    with_ctx_mut(LuvStack::from_lua(lua), |ctx| ctx.thread_pcall = pcall);
 }
 
-pub(in crate::lua) unsafe fn set_cthread(l: *mut State, pcall: Option<CfCpcall>) {
-    // SAFETY: The caller supplies a live Lua state; its registry owns the context.
-    unsafe { (*context(super::LuvStack::from_raw(l))).thread_cpcall = pcall };
+pub(in crate::lua) fn set_cthread(lua: LuaStack, pcall: Option<CfCpcall>) {
+    with_ctx_mut(LuvStack::from_lua(lua), |ctx| ctx.thread_cpcall = pcall);
 }
 
-pub(super) unsafe fn install_defaults(ctx: *mut LuvCtx) {
-    // SAFETY: ctx remains live in its Lua registry. These writes make no Lua calls.
-    unsafe {
-        (*ctx).event_pcall.get_or_insert(protected_call);
-        (*ctx).thread_pcall.get_or_insert(protected_call);
-        (*ctx).thread_cpcall.get_or_insert(protected_c_call);
-    }
+pub(super) fn install_defaults(s: LuvStack) {
+    with_ctx_mut(s, |ctx| {
+        ctx.event_pcall.get_or_insert(protected_call);
+        ctx.thread_pcall.get_or_insert(protected_call);
+        ctx.thread_cpcall.get_or_insert(protected_c_call);
+    });
 }
 
 extern "C-unwind" fn traceback(lua: LuaStack) -> i32 {

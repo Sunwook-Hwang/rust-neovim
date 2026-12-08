@@ -2,7 +2,7 @@
 
 use super::{
     HandleKind, LuvStack, REGISTRY, context, fs, fs_event, fs_poll, handle, hooks, pipe, process,
-    req, set_loop, signal, stream, tty,
+    req, signal, stream, tty,
 };
 use crate::runtime_rs::uv::{error::UvError, luv_handle, luv_loop};
 use core::{
@@ -37,13 +37,11 @@ fn loop_gc(s: LuvStack) -> i32 {
 
 /// Open the native luv module on a live `LuvStack`.
 pub(super) fn open_common_stack(s: LuvStack) -> i32 {
-    let l = s.raw();
     s.create_table(0, 48);
-    // SAFETY: `s` wraps a live Lua state with its own registry; the native loop is initialized
-    // before it can be used or collected.
-    unsafe {
-        let ctx = context(s);
-        if (*ctx).loop_.is_null() {
+    if super::with_ctx(s, |ctx| ctx.loop_.is_null()) {
+        // SAFETY: `s` wraps a live Lua state with its own registry; the native loop is initialized
+        // before it can be used or collected.
+        let loop_ = unsafe {
             let loop_ = s.inner().new_userdata(luv_loop::size());
             let status = luv_loop::init(loop_);
             if status < 0 {
@@ -52,14 +50,15 @@ pub(super) fn open_common_stack(s: LuvStack) -> i32 {
                 let msg = CStr::from_ptr(error.message_ptr().cast()).to_string_lossy();
                 s.raise_error(&format!("{name}: {msg}\n"));
             }
-            s.new_metatable(c"uv_loop.meta");
-            s.register_safe_functions(&[(c"__gc", loop_gc)]);
-            s.set_metatable(-2);
-            s.set_field(-2, c"_loop");
-            set_loop(l, loop_);
-        }
-        hooks::install_defaults(ctx);
+            loop_
+        };
+        s.new_metatable(c"uv_loop.meta");
+        s.register_safe_functions(&[(c"__gc", loop_gc)]);
+        s.set_metatable(-2);
+        s.set_field(-2, c"_loop");
+        super::set_loop_stack(s, loop_);
     }
+    hooks::install_defaults(s);
 
     for class in [c"uv_handle", c"uv_stream"] {
         s.create_table(0, 0);
