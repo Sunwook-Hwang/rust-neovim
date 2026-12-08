@@ -16,6 +16,26 @@ pub struct Pointers {
     pub user_data_end: *mut u8,
     pub line: i32,
 }
+
+impl Default for Pointers {
+    fn default() -> Self {
+        Self {
+            name: ptr::null_mut(),
+            name_end: ptr::null_mut(),
+            filename: ptr::null_mut(),
+            filename_end: ptr::null_mut(),
+            command: ptr::null_mut(),
+            command_end: ptr::null_mut(),
+            tag_filename: ptr::null_mut(),
+            kind: ptr::null_mut(),
+            kind_end: ptr::null_mut(),
+            user_data: ptr::null_mut(),
+            user_data_end: ptr::null_mut(),
+            line: 0,
+        }
+    }
+}
+
 #[repr(C)]
 pub struct Pattern {
     pub pattern: *mut u8,
@@ -23,6 +43,24 @@ pub struct Pattern {
     pub head: *mut u8,
     pub head_len: i32,
     pub matched: Match,
+}
+
+impl Pattern {
+    pub(crate) fn new(pattern: *mut u8, len: i32) -> Self {
+        Self {
+            pattern,
+            len,
+            head: ptr::null_mut(),
+            head_len: 0,
+            matched: Match {
+                prog: ptr::null_mut(),
+                start: [ptr::null_mut(); 10],
+                end: [ptr::null_mut(); 10],
+                col: 0,
+                ic: false,
+            },
+        }
+    }
 }
 use crate::ffi::libc_ext::strstr;
 use crate::garray::string_len as length;

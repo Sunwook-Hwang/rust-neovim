@@ -1,6 +1,9 @@
 //! Tag file enumeration snapshots options while retaining file-search callback ownership.
 use super::files::NameState;
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 const BUFFER_TAGS: usize = 10856;
 pub(super) const BUFFER_FILENAME: usize = 160;
 const RUNTIME_FLAGS: i32 = 1;
@@ -12,16 +15,19 @@ unsafe extern "C" fn found_cb(
 ) -> bool {
     // SAFETY: Caller passes `count` valid NUL-terminated strings in `names`.
     unsafe {
-        let array = super::retired::tag_fnames.get();
+        let fnames = &mut *super::retired::tag_fnames.get();
         for i in 0..count {
-            let copy = crate::allocation::reovim_xstrdup(*names.add(i as usize));
+            let src = CStr::from_ptr((*names.add(i as usize)).cast()).to_bytes();
+            let mut copy = Vec::with_capacity(src.len() + 1);
+            copy.extend_from_slice(src);
+            copy.push(0);
             if crate::paths::native::backslash_filenames() {
-                super::files::adjust_slashes(copy);
+                super::files::adjust_slashes(copy.as_mut_ptr());
             }
-            super::retired::simplify_filename(copy);
-            crate::garray::reovim_ga_grow(array, 1);
-            *(*array).data.cast::<*mut u8>().add((*array).len as usize) = copy;
-            (*array).len += 1;
+            super::retired::simplify_filename(copy.as_mut_ptr());
+            let new_len = CStr::from_ptr(copy.as_ptr().cast()).to_bytes().len();
+            copy.truncate(new_len + 1);
+            fnames.push(copy);
             if !all {
                 break;
             }
@@ -61,8 +67,8 @@ unsafe fn shift(p: *mut u8) {
     }
 }
 pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
+    // SAFETY: Caller passes valid `NameState*` and `MAX_PATH`-sized `buf` on the editor main thread.
     unsafe {
-        let names = super::retired::tag_fnames.get();
         if first != 0 {
             n.write_bytes(0, 1);
         }
@@ -72,8 +78,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             .cast::<bool>()
         {
             if first != 0 {
-                crate::garray::reovim_ga_clear_strings(names);
-                crate::garray::reovim_ga_init(names, mem::size_of::<*mut u8>() as i32, 10);
+                (*super::retired::tag_fnames.get()).clear();
                 crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                     c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
                     RUNTIME_FLAGS,
@@ -81,8 +86,10 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     ptr::null_mut(),
                 );
             }
-            if (*n).help_index >= (*names).len {
-                if (*n).help_index > (*names).len || **super::retired::p_hf_ptr() == 0 {
+            let names = &*super::retired::tag_fnames.get();
+            let count = names.len() as i32;
+            if (*n).help_index >= count {
+                if (*n).help_index > count || **super::retired::p_hf_ptr() == 0 {
                     return 0;
                 }
                 (*n).help_index += 1;
@@ -97,22 +104,17 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     super::files::adjust_slashes(buf);
                 }
                 super::retired::simplify_filename(buf);
-                let buf_bytes = core::ffi::CStr::from_ptr(buf.cast()).to_bytes();
-                let mut i = 0;
-                while i < (*names).len {
-                    let existing = *(*names).data.cast::<*mut u8>().add(i as usize);
-                    if core::ffi::CStr::from_ptr(existing.cast()).to_bytes() == buf_bytes {
-                        return 0;
-                    }
-                    i += 1;
+                let buf_bytes = CStr::from_ptr(buf.cast()).to_bytes();
+                if names
+                    .iter()
+                    .any(|entry| entry.strip_suffix(&[0]).unwrap_or(entry) == buf_bytes)
+                {
+                    return 0;
                 }
             } else {
-                let src = *(*names)
-                    .data
-                    .cast::<*mut u8>()
-                    .add((*n).help_index as usize);
+                let src = &names[(*n).help_index as usize];
                 (*n).help_index += 1;
-                crate::text::reovim_text_strlcpy(buf, src, super::files::MAX_PATH);
+                crate::text::reovim_text_strlcpy(buf, src.as_ptr(), super::files::MAX_PATH);
             }
             return 1;
         }

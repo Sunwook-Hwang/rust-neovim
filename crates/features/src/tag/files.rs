@@ -9,6 +9,17 @@ pub struct NameState {
     pub help_index: i32,
     pub context: *mut c_void,
 }
+impl Default for NameState {
+    fn default() -> Self {
+        Self {
+            tags: ptr::null_mut(),
+            next: ptr::null_mut(),
+            initialized: 0,
+            help_index: 0,
+            context: ptr::null_mut(),
+        }
+    }
+}
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 pub(super) const BUFFER_HELP: usize = 11170;
 pub(super) const MAX_PATH: usize = 4096;
@@ -117,11 +128,12 @@ pub(crate) unsafe fn reovim_tag_free_match() {
     }
 }
 pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
+    // SAFETY: Caller owns `name` on the editor main thread.
     unsafe {
         crate::regex::free((*name).tags.cast());
         crate::paths::file_search::vim_findfile_cleanup((*name).context.cast());
         (*name).context = ptr::null_mut();
-        crate::garray::reovim_ga_clear_strings(super::retired::tag_fnames.get());
+        (*super::retired::tag_fnames.get()).clear();
     }
 }
 

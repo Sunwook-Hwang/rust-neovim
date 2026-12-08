@@ -69,7 +69,7 @@ fn format_position_error(dst: &mut [u8], offset: i64) -> usize {
     pos
 }
 
-unsafe fn format_error(kind: i32, filename: *mut u8) {
+unsafe fn format_error(kind: i32, filename: *const u8) {
     unsafe {
         if crate::message::reovim_emsg_not_now() != 0 {
             return;
@@ -178,7 +178,7 @@ fn tag_match_bucket(static_tag: bool, current: bool, ic_mismatch: bool, regexp: 
     bucket
 }
 
-unsafe fn searching(filename: *mut u8) {
+unsafe fn searching(filename: *const u8) {
     // SAFETY: `filename` is null or NUL-terminated; message IO buffer is valid on main thread.
     unsafe {
         crate::message::reovim_verbose_enter();
@@ -194,18 +194,19 @@ unsafe fn searching(filename: *mut u8) {
     }
 }
 unsafe fn add(
-    s: *mut State,
+    s: &mut State,
     t: *mut Pointers,
-    a: *mut MatchArgs,
+    a: &mut MatchArgs,
     buffer_file: *mut u8,
     hash: *mut usize,
     frame: *mut c_void,
 ) {
+    // SAFETY: Caller passes valid `Pointers*`, optional `buffer_file`, and `frame` on the main thread.
     unsafe {
         let current = super::files::reovim_tag_current_file(
             (*t).filename,
             (*t).filename_end,
-            (*s).filename,
+            s.filename.as_mut_ptr(),
             buffer_file,
             frame,
         ) != 0;
@@ -213,29 +214,29 @@ unsafe fn add(
         let bucket = tag_match_bucket(
             static_tag,
             current,
-            (*(*s).pattern).matched.ic && !(*a).exact_case,
-            (*a).regexp,
+            s.pattern.matched.ic && !a.exact_case,
+            a.regexp,
         );
         let record;
-        if (*s).help_only {
+        if s.help_only {
             *(*t).name_end = 0;
             let len = (*t).name_end.offset_from((*t).name) as usize;
             let size = len + 15;
             record = crate::regex::alloc(size).cast::<u8>();
             ptr::copy_nonoverlapping((*t).name, record, len + 1);
             *record.add(len) = b'@';
-            let lang = ptr::addr_of!((*s).language).cast::<u8>();
+            let lang = s.language.as_ptr();
             ptr::copy_nonoverlapping(lang, record.add(len + 1), crate::text::length(lang) + 1);
             let rank = crate::upcalls_l4_eval::reovim_upcall_l4e_help_heuristic(
                 (*t).name,
-                if (*a).regexp { (*a).offset } else { 0 },
-                !(*a).exact_case,
-            ) + (*s).priority;
+                if a.regexp { a.offset } else { 0 },
+                !a.exact_case,
+            ) + s.priority;
             let rank_dst = core::slice::from_raw_parts_mut(record.add(len + 4), size - (len + 4));
             format_help_rank(rank_dst, rank);
             *(*t).name_end = b'\t';
-        } else if (*s).flags & 2 != 0 {
-            if (*s).search_pattern {
+        } else if s.flags & 2 != 0 {
+            if s.search_pattern {
                 let command = (*t).command;
                 let mut end = command;
                 if *end == b'/' {
@@ -252,34 +253,33 @@ unsafe fn add(
                 } else {
                     record = ptr::null_mut();
                 }
-                (*s).search_pattern = false;
+                s.search_pattern = false;
             } else {
                 let len = (*t).name_end.offset_from((*t).name) as usize;
                 record = crate::regex::alloc(len + 2).cast();
                 ptr::copy_nonoverlapping((*t).name, record, len);
                 *record.add(len) = 0;
                 if *super::retired::state_ptr() & 16 != 0 {
-                    (*s).search_pattern = *super::retired::p_sft_ptr() != 0;
+                    s.search_pattern = *super::retired::p_sft_ptr() != 0;
                 }
             }
         } else {
-            let prefix = crate::text::length((*s).filename);
-            let line_len = crate::text::length((*s).line);
+            let prefix = crate::text::length(s.filename.as_ptr());
+            let line_len = crate::text::length(s.line.as_ptr());
             let len = prefix + line_len + 3;
             record = crate::regex::alloc(len + 2).cast::<u8>();
             *record = (bucket + 1) as u8;
-            ptr::copy_nonoverlapping((*s).filename, record.add(1), prefix + 1);
+            ptr::copy_nonoverlapping(s.filename.as_ptr(), record.add(1), prefix + 1);
             if crate::paths::native::backslash_filenames() {
                 super::files::adjust_slashes(record.add(1));
             }
             *record.add(prefix + 1) = 2;
-            let line = (*s).line;
-            ptr::copy_nonoverlapping(line, record.add(prefix + 2), line_len + 1);
+            ptr::copy_nonoverlapping(s.line.as_ptr(), record.add(prefix + 2), line_len + 1);
         }
         if !record.is_null() {
             let key_len = crate::text::length(record);
             *hash = crate::reovim_hash_hash_len(record, key_len);
-            let table = ptr::addr_of_mut!((*s).tables[bucket]);
+            let table = &raw mut s.tables[bucket];
             let item = crate::hashtab::reovim_hash_lookup_host(
                 (*table).array,
                 (*table).mask,
@@ -289,42 +289,43 @@ unsafe fn add(
             );
             if (*item).key.is_null() || (*item).key == crate::hashtab::removed() {
                 crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash);
-                let array = ptr::addr_of_mut!((*s).arrays[bucket]);
+                let array = &raw mut s.arrays[bucket];
                 crate::garray::reovim_ga_grow(array, 1);
                 *(*array).data.cast::<*mut u8>().add((*array).len as usize) = record;
                 (*array).len += 1;
-                (*s).count += 1;
+                s.count += 1;
             } else {
                 crate::regex::free(record.cast());
             }
         }
     }
 }
-unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
+unsafe fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
+    // SAFETY: Caller passes valid `State`, `MatchArgs`, optional `buffer_file`, and `frame`.
     unsafe {
-        let mut tag = mem::MaybeUninit::<Pointers>::uninit();
-        let mut info: SearchInfo = mem::zeroed();
+        let mut tag = Pointers::default();
+        let mut info = SearchInfo::default();
         let mut hash = 0;
         loop {
-            if (*s).state == 2 || (*s).state == 3 {
+            if s.state == 2 || s.state == 3 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
             }
-            if (*s).flags & 64 != 0 {
+            if s.flags & 64 != 0 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
             }
             if ptr::read_volatile(super::retired::got_int_ptr())
                 || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
             {
-                (*s).stop = true;
+                s.stop = true;
                 break;
             }
-            if (*s).minimum == 300 && (*s).count >= 300 {
-                (*s).stop = true;
+            if s.minimum == 300 && s.count >= 300 {
+                s.stop = true;
                 break;
             }
-            if !(*s).search_pattern {
+            if !s.search_pattern {
                 let status = super::stream::reovim_tag_next_line(s, &mut info);
                 if status == 3 {
                     continue;
@@ -333,30 +334,26 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
                     break;
                 }
             }
-            if (*s).conversion.kind != 0 {
+            if s.conversion.kind != 0 {
                 super::stream::reovim_tag_convert_line(s);
             }
-            if (*s).state == 0
-                && !super::stream::reovim_tag_stream_start(
-                    s,
-                    ptr::addr_of_mut!((*a).sorted_case),
-                    &mut info,
-                )
+            if s.state == 0
+                && !super::stream::reovim_tag_stream_start(s, &mut a.sorted_case, &mut info)
             {
                 continue;
             }
-            if *(*s).line.offset(((*s).line_size - 2) as isize) != 0 {
-                (*s).line_size *= 2;
-                crate::regex::free((*s).line.cast());
-                (*s).line = crate::regex::alloc((*s).line_size as usize).cast();
-                if (*s).state == 4 || (*s).state == 1 {
-                    let _ = super::stream::seek_file((*s).file, info.current, 0);
+            if s.line.len() >= 2 && s.line[s.line.len() - 2] != 0 {
+                let new_len = s.line.len() * 2;
+                s.line.resize(new_len, 0);
+                if (s.state == 4 || s.state == 1)
+                    && let Some(file) = s.file.as_mut()
+                {
+                    let _ = file.seek(info.current, 0);
                 }
                 info.current = 0;
                 continue;
             }
-            let result =
-                super::matching::reovim_tag_parse_candidate(s, tag.as_mut_ptr(), a, &mut info);
+            let result = super::matching::reovim_tag_parse_candidate(s, &raw mut tag, a, &mut info);
             if result == 4 {
                 continue;
             }
@@ -364,30 +361,30 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 break;
             }
             if result == 2 {
-                format_error(0, (*s).filename);
-                let offset = super::stream::tell_file((*s).file);
+                format_error(0, s.filename.as_ptr());
+                let offset = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
                 position_error(offset);
-                (*s).stop = true;
+                s.stop = true;
                 return;
             }
-            if super::matching::reovim_tag_match_candidate(s, tag.as_mut_ptr(), a) {
-                add(s, tag.as_mut_ptr(), a, buffer_file, &mut hash, frame);
+            if super::matching::reovim_tag_match_candidate(s, &raw mut tag, a) {
+                add(s, &raw mut tag, a, buffer_file, &mut hash, frame);
             }
         }
     }
 }
 pub(crate) unsafe fn reovim_tag_in_file(
-    s: *mut State,
+    s: &mut State,
     flags: i32,
     buffer_file: *mut u8,
     frame: *mut c_void,
 ) {
+    // SAFETY: Caller passes valid `State`, optional `buffer_file`, and `frame` on the editor main thread.
     unsafe {
-        let mut args = mem::MaybeUninit::<MatchArgs>::uninit();
-        (*s).conversion.kind = 0;
-        (*s).sorted = 0;
-        (*s).file = ptr::null_mut();
-        super::stream::reovim_tag_matchargs(args.as_mut_ptr(), (*s).flags);
+        let mut args = MatchArgs::for_flags(s.flags);
+        s.conversion.kind = 0;
+        s.sorted = 0;
+        s.file = None;
         if *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
@@ -396,34 +393,31 @@ pub(crate) unsafe fn reovim_tag_in_file(
         {
             return;
         }
-        (*s).file = super::stream::open_tag_reader((*s).filename);
-        if (*s).file.is_null() {
+        s.file = super::stream::open_tag_reader(s.filename.as_ptr());
+        if s.file.is_none() {
             return;
         }
         if *super::retired::p_verbose_ptr() >= 5 {
-            searching((*s).filename);
+            searching(s.filename.as_ptr());
         }
-        (*s).opened = true;
-        (*s).state = 0;
-        all(s, args.as_mut_ptr(), buffer_file, frame);
-        if !(*s).file.is_null() {
-            super::stream::close_tag_reader((*s).file);
-            (*s).file = ptr::null_mut();
-        }
-        if (*s).conversion.kind != 0 {
+        s.opened = true;
+        s.state = 0;
+        all(s, &mut args, buffer_file, frame);
+        s.file = None;
+        if s.conversion.kind != 0 {
             crate::value::mbyte::reovim_convert_setup_ext(
-                ptr::addr_of_mut!((*s).conversion).cast(),
+                ptr::addr_of_mut!(s.conversion).cast(),
                 ptr::null_mut(),
                 true,
                 ptr::null_mut(),
                 true,
             );
         }
-        if (*args.as_ptr()).sort_error {
-            format_error(1, (*s).filename);
+        if args.sort_error {
+            format_error(1, s.filename.as_ptr());
         }
-        if (*s).count >= (*s).minimum {
-            (*s).stop = true;
+        if s.count >= s.minimum {
+            s.stop = true;
         }
         let _ = flags;
     }

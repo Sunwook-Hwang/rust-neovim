@@ -70,35 +70,36 @@ unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
     }
 }
 pub(crate) unsafe fn reovim_tag_parse_candidate(
-    s: *mut State,
+    s: &mut State,
     t: *mut Pointers,
-    a: *mut MatchArgs,
-    i: *mut SearchInfo,
+    a: &mut MatchArgs,
+    i: &mut SearchInfo,
 ) -> i32 {
-    // SAFETY: Caller guarantees `s`, `t`, `a`, `i`, and the tag line/pattern buffers are valid.
+    // SAFETY: Caller guarantees `t` and the tag line/pattern buffers are valid.
     unsafe {
-        let pattern = (*s).pattern;
+        let pattern = &raw mut s.pattern;
+        let line_ptr = s.line.as_mut_ptr();
         let status;
         if (*pattern).head_len != 0 {
             t.write_bytes(0, 1);
-            (*t).name = (*s).line;
-            (*t).name_end = crate::text_unicode::entry_vim_strchr((*s).line, i32::from(b'\t'));
+            (*t).name = line_ptr;
+            (*t).name_end = crate::text_unicode::entry_vim_strchr(line_ptr, i32::from(b'\t'));
             if (*t).name_end.is_null() {
                 return 2;
             }
             let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
             let mut n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
-            if (*s).flags & 4 != 0 && (*pattern).head_len < n {
+            if s.flags & 4 != 0 && (*pattern).head_len < n {
                 n = (*pattern).head_len;
-            } else if (*s).state == 1 && (*pattern).head_len != n {
+            } else if s.state == 1 && (*pattern).head_len != n {
                 return 4;
             }
-            if (*s).state == 2 {
-                let c = initial_sort_char(*(*t).name, (*a).sorted_case);
-                if c < (*i).low_char || c > (*i).high_char {
-                    (*a).sort_error = true;
+            if s.state == 2 {
+                let c = initial_sort_char(*(*t).name, a.sorted_case);
+                if c < i.low_char || c > i.high_char {
+                    a.sort_error = true;
                 }
-                let mut cmp = if (*a).sorted_case {
+                let mut cmp = if a.sorted_case {
                     super::compare((*t).name, (*pattern).head, n as usize)
                 } else {
                     let name_slice = core::slice::from_raw_parts((*t).name, n as usize);
@@ -110,34 +111,35 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                     cmp = n.cmp(&(*pattern).head_len) as i32;
                 }
                 if cmp == 0 {
-                    (*s).state = 3;
-                    (*i).matched = (*i).current;
+                    s.state = 3;
+                    i.matched = i.current;
                     return 4;
                 }
                 if cmp < 0 {
-                    (*i).current = super::stream::tell_file((*s).file);
-                    if (*i).current < (*i).high {
-                        (*i).low = (*i).current;
-                        (*i).low_char = initial_sort_char(*(*t).name, (*a).sorted_case);
+                    i.current = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
+                    if i.current < i.high {
+                        i.low = i.current;
+                        i.low_char = initial_sort_char(*(*t).name, a.sorted_case);
                         return 4;
                     }
                 }
-                if cmp > 0 && (*i).current != (*i).high {
-                    (*i).high = (*i).current;
-                    (*i).high_char = initial_sort_char(*(*t).name, (*a).sorted_case);
+                if cmp > 0 && i.current != i.high {
+                    i.high = i.current;
+                    i.high_char = initial_sort_char(*(*t).name, a.sorted_case);
                     return 4;
                 }
                 return 3;
-            } else if (*s).state == 3 {
+            } else if s.state == 3 {
                 if folded((*t).name, (*pattern).head, n as usize) != 0 {
-                    (*s).state = 4;
+                    s.state = 4;
                 } else {
-                    (*i).current = (*i).used;
+                    i.current = i.used;
                 }
                 return 4;
-            } else if (*s).state == 4 {
+            } else if s.state == 4 {
                 if folded((*t).name, (*pattern).head, n as usize) != 0 {
-                    return if super::stream::tell_file((*s).file) > (*i).matched {
+                    return if s.file.as_ref().map_or(0, super::stream::TagReader::tell) > i.matched
+                    {
                         3
                     } else {
                         4
@@ -156,19 +158,19 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                 status = 1;
             }
         } else {
-            status = super::parse_line((*s).line, t);
+            status = super::parse_line(line_ptr, t);
         }
         if status == 0 { 2 } else { 1 }
     }
 }
 pub(crate) unsafe fn reovim_tag_match_candidate(
-    s: *mut State,
+    s: &mut State,
     t: *mut Pointers,
-    a: *mut MatchArgs,
+    a: &mut MatchArgs,
 ) -> bool {
-    // SAFETY: Caller guarantees `s`, `t`, `a`, and tag name/pattern buffers are valid.
+    // SAFETY: Caller guarantees `t` and tag name/pattern buffers are valid.
     unsafe {
-        let pattern = (*s).pattern;
+        let pattern = &raw mut s.pattern;
         let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
         let n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
         let mut matched = false;
@@ -178,13 +180,13 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
             if (*pattern).matched.ic {
                 matched = folded((*t).name, (*pattern).pattern, n as usize) == 0;
                 if matched {
-                    (*a).exact_case = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
+                    a.exact_case = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
                 }
             } else {
                 matched = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
             }
         }
-        (*a).regexp = false;
+        a.regexp = false;
         if !matched && !(*pattern).matched.prog.is_null() {
             let saved = *(*t).name_end;
             *(*t).name_end = 0;
@@ -194,10 +196,10 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
                 0,
             );
             if matched {
-                (*a).offset = (*pattern).matched.start[0].offset_from((*t).name) as i32;
+                a.offset = (*pattern).matched.start[0].offset_from((*t).name) as i32;
                 if (*pattern).matched.ic {
                     (*pattern).matched.ic = false;
-                    (*a).exact_case = crate::regex::boundaries::reovim_regex_exec(
+                    a.exact_case = crate::regex::boundaries::reovim_regex_exec(
                         ptr::addr_of_mut!((*pattern).matched),
                         (*t).name,
                         0,
@@ -206,28 +208,25 @@ pub(crate) unsafe fn reovim_tag_match_candidate(
                 }
             }
             *(*t).name_end = saved;
-            (*a).regexp = true;
+            a.regexp = true;
         }
         matched
     }
 }
-pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `s` and `out` are valid and match records are NUL-terminated.
+pub(crate) unsafe fn reovim_tag_copy_matches(s: &mut State, out: *mut *mut *mut u8) -> i32 {
+    // SAFETY: Caller guarantees `out` is valid and match records are NUL-terminated.
     unsafe {
-        let names = (*s).flags & 2 != 0;
-        let results = if (*s).count > 0 {
-            crate::regex::alloc((*s).count as usize * mem::size_of::<*mut u8>()).cast::<*mut u8>()
+        let names = s.flags & 2 != 0;
+        let results = if s.count > 0 {
+            crate::regex::alloc(s.count as usize * mem::size_of::<*mut u8>()).cast::<*mut u8>()
         } else {
             ptr::null_mut()
         };
-        (*s).count = 0;
+        s.count = 0;
         for bucket in 0..16 {
             let mut index = 0;
-            while index < (*s).arrays[bucket].len {
-                let record = *(*s).arrays[bucket]
-                    .data
-                    .cast::<*mut u8>()
-                    .add(index as usize);
+            while index < s.arrays[bucket].len {
+                let record = *s.arrays[bucket].data.cast::<*mut u8>().add(index as usize);
                 if results.is_null() {
                     crate::regex::free(record.cast());
                 } else {
@@ -236,16 +235,16 @@ pub(crate) unsafe fn reovim_tag_copy_matches(s: *mut State, out: *mut *mut *mut 
                         let slice = core::slice::from_raw_parts_mut(record, rest_len + 1);
                         unpack_tag_record_in_place(slice);
                     }
-                    *results.add((*s).count as usize) = record;
-                    (*s).count += 1;
+                    *results.add(s.count as usize) = record;
+                    s.count += 1;
                 }
                 index += 1;
             }
-            crate::garray::clear(ptr::addr_of_mut!((*s).arrays[bucket]));
-            crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*s).tables[bucket]));
+            crate::garray::clear(&raw mut s.arrays[bucket]);
+            crate::hashtab::reovim_hash_clear(&raw mut s.tables[bucket]);
         }
         *out = results;
-        (*s).count
+        s.count
     }
 }
 

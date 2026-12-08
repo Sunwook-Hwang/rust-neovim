@@ -14,7 +14,6 @@ pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
 };
 use crate::{
-    garray::GArray,
     options::OptionSet,
     startup::globals_retired,
     value::{
@@ -79,13 +78,7 @@ pub(super) static MT_NAMES: [&CStr; 8] = [
 
 pub(super) static nofile_fname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 pub(super) static tagmatchname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-pub(super) static tag_fnames: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 0,
-    data: ptr::null_mut(),
-});
+pub(super) static tag_fnames: SyncCell<Vec<Vec<u8>>> = SyncCell::new(Vec::new());
 pub(super) static ptag_entry: SyncCell<Entry> = SyncCell::new(Entry {
     name: ptr::null_mut(),
     mark: Mark {

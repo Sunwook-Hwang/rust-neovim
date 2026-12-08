@@ -20,7 +20,20 @@ pub struct Conversion {
     pub descriptor: *mut c_void,
     pub fail: bool,
 }
+
+impl Default for Conversion {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            factor: 0,
+            descriptor: ptr::null_mut(),
+            fail: false,
+        }
+    }
+}
+
 #[repr(C)]
+#[derive(Default)]
 pub struct SearchInfo {
     pub low: i64,
     pub high: i64,
@@ -30,6 +43,7 @@ pub struct SearchInfo {
     pub low_char: i32,
     pub high_char: i32,
 }
+
 #[repr(C)]
 pub struct MatchArgs {
     pub offset: i32,
@@ -39,15 +53,28 @@ pub struct MatchArgs {
     pub sorted_case: bool,
     pub sort_error: bool,
 }
-#[repr(C)]
+
+impl MatchArgs {
+    #[inline]
+    pub(crate) const fn for_flags(flags: i32) -> Self {
+        Self {
+            offset: 0,
+            regexp: false,
+            exact_case: false,
+            has_regexp: flags & 4 != 0,
+            sorted_case: false,
+            sort_error: false,
+        }
+    }
+}
+
 pub struct State {
     pub state: i32,
     pub stop: bool,
-    pub pattern: *mut Pattern,
-    pub line: *mut u8,
-    pub line_size: i32,
-    pub filename: *mut u8,
-    pub file: *mut c_void,
+    pub pattern: Pattern,
+    pub line: Vec<u8>,
+    pub filename: Vec<u8>,
+    pub file: Option<TagReader>,
     pub flags: i32,
     pub sorted: i32,
     pub search_pattern: bool,
@@ -64,9 +91,81 @@ pub struct State {
     pub arrays: [GArray; 16],
     pub tables: [HashTable; 16],
 }
+
+impl State {
+    /// Creates an initialized tag search state with owned `filename`, `line`, and `pattern`.
+    /// Caller must call `init_tables()` once `State` is pinned at its stack location before hashing.
+    pub(crate) fn new(pattern: *mut u8, pattern_len: i32, flags: i32, minimum: i32) -> Self {
+        let arrays = core::array::from_fn(|_| GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: mem::size_of::<*mut u8>() as i32,
+            growsize: 100,
+            data: ptr::null_mut(),
+        });
+        let tables = core::array::from_fn(|_| HashTable {
+            mask: 0,
+            used: 0,
+            filled: 0,
+            changed: 0,
+            locked: 0,
+            array: ptr::null_mut(),
+            smallarray: core::array::from_fn(|_| crate::hashtab::HashItem {
+                hash: 0,
+                key: ptr::null_mut(),
+            }),
+        });
+        Self {
+            state: 0,
+            stop: false,
+            pattern: Pattern::new(pattern, pattern_len),
+            line: vec![0u8; LINE_SIZE],
+            filename: vec![0u8; MAX_PATH + 1],
+            file: None,
+            flags,
+            sorted: 0,
+            search_pattern: false,
+            help_only: flags & 1 != 0,
+            opened: false,
+            minimum,
+            linear: false,
+            conversion: Conversion::default(),
+            language: [0; 3],
+            priority: 0,
+            language_find: ptr::null_mut(),
+            text: false,
+            count: 0,
+            arrays,
+            tables,
+        }
+    }
+
+    /// Initializes the self-referential embedded `HashTable` arrays at `self`'s final address.
+    pub(crate) fn init_tables(&mut self) {
+        // SAFETY: `self.tables[i]` is valid and will not move while hashes are inserted.
+        unsafe {
+            for table in &mut self.tables {
+                crate::hashtab::reovim_hash_init(table);
+            }
+        }
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        if !self.pattern.matched.prog.is_null() {
+            // SAFETY: `self.pattern.matched.prog` was allocated by `super::prepare` and is freed once.
+            unsafe {
+                crate::regex::boundaries::reovim_regex_free_program(self.pattern.matched.prog);
+            }
+            self.pattern.matched.prog = ptr::null_mut();
+        }
+    }
+}
+
 pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
-const LINE_SIZE: i32 = 512;
+const LINE_SIZE: usize = 512;
 use std::cell::RefCell;
 use std::ffi::CStr;
 use std::io::Read as _;
@@ -111,9 +210,62 @@ struct CachedTagFile {
     data: Arc<[u8]>,
 }
 
-struct TagReader {
+pub struct TagReader {
     data: Arc<[u8]>,
     pos: usize,
+}
+
+impl TagReader {
+    pub(super) fn open(path_bytes: &[u8]) -> Option<Self> {
+        if path_bytes.is_empty() {
+            return None;
+        }
+        let data = load_cached_tag_bytes(path_bytes)?;
+        Some(Self { data, pos: 0 })
+    }
+
+    #[inline]
+    pub(super) fn seek(&mut self, offset: i64, origin: i32) -> i32 {
+        let target = match origin {
+            0 => offset,
+            2 => self.data.len() as i64 + offset,
+            _ => self.pos as i64 + offset,
+        };
+        self.pos = target.clamp(0, self.data.len() as i64) as usize;
+        0
+    }
+
+    #[inline]
+    pub(super) fn tell(&self) -> i64 {
+        self.pos as i64
+    }
+
+    #[inline]
+    pub(super) fn rewind(&mut self) {
+        self.pos = 0;
+    }
+
+    #[inline]
+    pub(super) fn read_line(&mut self, buf: &mut [u8]) -> bool {
+        debug_assert!(!buf.is_empty());
+        if self.pos >= self.data.len() {
+            return true;
+        }
+        if buf.len() > 1 {
+            buf[buf.len() - 2] = 0;
+        }
+        let avail = &self.data[self.pos..];
+        let line_end = match avail.iter().position(|&b| b == b'\n') {
+            Some(p) => p + 1,
+            None => avail.len(),
+        };
+        let max_copy = buf.len().saturating_sub(1);
+        let copy_len = line_end.min(max_copy);
+        buf[..copy_len].copy_from_slice(&avail[..copy_len]);
+        buf[copy_len] = 0;
+        self.pos += line_end;
+        false
+    }
 }
 
 thread_local! {
@@ -192,71 +344,13 @@ fn load_cached_tag_bytes(path_bytes: &[u8]) -> Option<Arc<[u8]>> {
     Some(data)
 }
 
-pub(super) unsafe fn open_tag_reader(filename: *const u8) -> *mut c_void {
+pub(super) unsafe fn open_tag_reader(filename: *const u8) -> Option<TagReader> {
     if filename.is_null() {
-        return ptr::null_mut();
+        return None;
     }
     // SAFETY: Caller passes a NUL-terminated path string.
     let path_bytes = unsafe { CStr::from_ptr(filename.cast()).to_bytes() };
-    if path_bytes.is_empty() {
-        return ptr::null_mut();
-    }
-    let Some(data) = load_cached_tag_bytes(path_bytes) else {
-        return ptr::null_mut();
-    };
-    Box::into_raw(Box::new(TagReader { data, pos: 0 })).cast()
-}
-
-pub(super) unsafe fn close_tag_reader(fp: *mut c_void) {
-    if !fp.is_null() {
-        // SAFETY: `fp` was created by `open_tag_reader`.
-        unsafe { drop(Box::from_raw(fp.cast::<TagReader>())) };
-    }
-}
-
-#[inline]
-pub(super) unsafe fn seek_file(fp: *mut c_void, offset: i64, origin: i32) -> i32 {
-    // SAFETY: `fp` is a live `TagReader` from `open_tag_reader`.
-    let r = unsafe { &mut *fp.cast::<TagReader>() };
-    let target = match origin {
-        0 => offset,
-        2 => r.data.len() as i64 + offset,
-        _ => r.pos as i64 + offset,
-    };
-    r.pos = target.clamp(0, r.data.len() as i64) as usize;
-    0
-}
-
-#[inline]
-pub(super) unsafe fn tell_file(fp: *mut c_void) -> i64 {
-    // SAFETY: `fp` is a live `TagReader` from `open_tag_reader`.
-    unsafe { (*fp.cast::<TagReader>()).pos as i64 }
-}
-
-#[inline]
-unsafe fn read_line(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
-    debug_assert!(size > 0);
-    // SAFETY: `fp` is a live `TagReader` and `buf` is writable for `size` bytes.
-    unsafe {
-        let r = &mut *fp.cast::<TagReader>();
-        if r.pos >= r.data.len() {
-            return true;
-        }
-        if size > 1 {
-            *buf.add(size as usize - 2) = 0;
-        }
-        let avail = &r.data[r.pos..];
-        let line_end = match avail.iter().position(|&b| b == b'\n') {
-            Some(p) => p + 1,
-            None => avail.len(),
-        };
-        let max_copy = (size as usize).saturating_sub(1);
-        let copy_len = line_end.min(max_copy);
-        ptr::copy_nonoverlapping(avail.as_ptr(), buf, copy_len);
-        *buf.add(copy_len) = 0;
-        r.pos += line_end;
-        false
-    }
+    TagReader::open(path_bytes)
 }
 /// Pure Safe Rust help-file language extraction (`tags-xx` -> `[b'x', b'x', 0]`, else `b"en\0"`).
 #[inline]
@@ -341,69 +435,24 @@ pub(crate) fn is_tag_header_or_meta_line(line: &[u8]) -> bool {
     prefix <= b"!_TAG_".as_slice()
         || (line.first() == Some(&b'!') && line.get(1).is_some_and(u8::is_ascii_lowercase))
 }
-pub(crate) unsafe fn reovim_tag_state_init(
-    s: *mut State,
-    pattern: *mut u8,
-    flags: i32,
-    minimum: i32,
-) {
+pub(crate) unsafe fn reovim_tag_help_init(s: &mut State) -> bool {
+    // SAFETY: `s.filename` holds a NUL-terminated path and global option pointers are initialized.
     unsafe {
-        (*s).filename = crate::regex::alloc(MAX_PATH + 1).cast();
-        (*s).file = ptr::null_mut();
-        (*s).pattern = crate::regex::alloc(mem::size_of::<Pattern>()).cast();
-        (*(*s).pattern).pattern = pattern;
-        (*(*s).pattern).len = crate::text::length(pattern) as i32;
-        (*(*s).pattern).matched.prog = ptr::null_mut();
-        (*s).flags = flags;
-        (*s).sorted = 0;
-        (*s).language_find = ptr::null_mut();
-        (*s).text = false;
-        (*s).opened = false;
-        (*s).help_only = flags & 1 != 0;
-        (*s).search_pattern = false;
-        (*s).language[0] = 0;
-        (*s).priority = 0;
-        (*s).minimum = minimum;
-        (*s).line_size = LINE_SIZE;
-        (*s).line = crate::regex::alloc(LINE_SIZE as usize).cast();
-        (*s).count = 0;
-        (*s).stop = false;
-        for i in 0..16 {
-            crate::garray::reovim_ga_init(
-                ptr::addr_of_mut!((*s).arrays[i]),
-                mem::size_of::<*mut u8>() as i32,
-                100,
-            );
-            crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*s).tables[i]));
-        }
-    }
-}
-pub(crate) unsafe fn reovim_tag_state_free(s: *mut State) {
-    unsafe {
-        crate::regex::free((*s).filename.cast());
-        crate::regex::free((*s).line.cast());
-        crate::regex::boundaries::reovim_regex_free_program((*(*s).pattern).matched.prog);
-        crate::regex::free((*s).pattern.cast());
-    }
-}
-pub(crate) unsafe fn reovim_tag_help_init(s: *mut State) -> bool {
-    // SAFETY: `s` is a valid `State*` with initialized `filename` and live global option pointers.
-    unsafe {
-        let name_bytes = if (*s).text {
+        let name_bytes = if s.text {
             &[][..]
         } else {
-            CStr::from_ptr((*s).filename.cast()).to_bytes()
+            CStr::from_ptr(s.filename.as_ptr().cast()).to_bytes()
         };
-        (*s).language = extract_help_lang_bytes(name_bytes, (*s).text);
-        let lang = [(*s).language[0], (*s).language[1]];
-        let wanted = (*s).language_find;
+        s.language = extract_help_lang_bytes(name_bytes, s.text);
+        let lang = [s.language[0], s.language[1]];
+        let wanted = s.language_find;
         if !wanted.is_null() {
             let wanted_bytes = CStr::from_ptr(wanted.cast()).to_bytes();
             if !lang.eq_ignore_ascii_case(wanted_bytes) {
                 return false;
             }
         }
-        let buf_name = if (*s).flags & 128 != 0 && wanted.is_null() {
+        let buf_name = if s.flags & 128 != 0 && wanted.is_null() {
             let buffer_name = *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_NAME)
@@ -417,24 +466,23 @@ pub(crate) unsafe fn reovim_tag_help_init(s: *mut State) -> bool {
             None
         };
         let helplang = CStr::from_ptr((*super::retired::p_hlg_ptr()).cast()).to_bytes();
-        (*s).priority = compute_help_lang_priority(&lang, helplang, buf_name);
+        s.priority = compute_help_lang_priority(&lang, helplang, buf_name);
         true
     }
 }
 pub(crate) unsafe fn reovim_tag_stream_start(
-    s: *mut State,
-    sort_case: *mut bool,
-    info: *mut SearchInfo,
+    s: &mut State,
+    sort_case: &mut bool,
+    info: &mut SearchInfo,
 ) -> bool {
-    // SAFETY: `s` is a valid `State*` with a NUL-terminated `line` buffer.
+    // SAFETY: `s.line` is NUL-terminated and global option pointers are initialized.
     unsafe {
-        let line = (*s).line;
-        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
+        let line_bytes = CStr::from_ptr(s.line.as_ptr().cast()).to_bytes();
         if is_tag_header_or_meta_line(line_bytes) {
             return match parse_tag_header_bytes(line_bytes) {
                 TagHeader::NotHeader => true,
                 TagHeader::Sorted(v) => {
-                    (*s).sorted = v;
+                    s.sorted = v;
                     false
                 }
                 TagHeader::Encoding(enc) => {
@@ -442,7 +490,7 @@ pub(crate) unsafe fn reovim_tag_stream_start(
                     enc_cstr.extend_from_slice(enc);
                     enc_cstr.push(0);
                     crate::value::mbyte::reovim_convert_setup_ext(
-                        ptr::addr_of_mut!((*s).conversion).cast(),
+                        ptr::addr_of_mut!(s.conversion).cast(),
                         enc_cstr.as_mut_ptr(),
                         true,
                         *super::retired::p_enc_ptr(),
@@ -453,94 +501,91 @@ pub(crate) unsafe fn reovim_tag_stream_start(
                 TagHeader::Other => false,
             };
         }
-        (*s).state = if (*s).linear {
+        s.state = if s.linear {
             1
         } else {
-            match (*s).sorted {
+            match s.sorted {
                 0 | 49 => 2,
                 50 => {
                     *sort_case = true;
-                    (*(*s).pattern).matched.ic =
-                        *super::retired::p_ic_ptr() != 0 || (*s).flags & 8 == 0;
+                    s.pattern.matched.ic = *super::retired::p_ic_ptr() != 0 || s.flags & 8 == 0;
                     2
                 }
                 _ => 1,
             }
         };
-        if (*s).state == 2 && (*(*s).pattern).matched.ic && !*sort_case {
-            (*s).linear = true;
-            (*s).state = 1;
+        if s.state == 2 && s.pattern.matched.ic && !*sort_case {
+            s.linear = true;
+            s.state = 1;
         }
-        if (*s).state == 2 {
-            if seek_file((*s).file, 0, 2) != 0 {
-                (*s).state = 1;
+        if s.state == 2 {
+            let Some(file) = s.file.as_mut() else {
+                s.state = 1;
+                return false;
+            };
+            if file.seek(0, 2) != 0 {
+                s.state = 1;
             } else {
-                let size = tell_file((*s).file);
-                let _ = seek_file((*s).file, 0, 0);
-                (*info).low = 0;
-                (*info).low_char = 0;
-                (*info).high = size;
-                (*info).current = 0;
-                (*info).high_char = 255;
+                let size = file.tell();
+                let _ = file.seek(0, 0);
+                info.low = 0;
+                info.low_char = 0;
+                info.high = size;
+                info.current = 0;
+                info.high_char = 255;
             }
             return false;
         }
         true
     }
 }
-pub(crate) unsafe fn reovim_tag_matchargs(a: *mut MatchArgs, flags: i32) {
-    unsafe {
-        (*a).offset = 0;
-        (*a).regexp = false;
-        (*a).exact_case = false;
-        (*a).has_regexp = flags & 4 != 0;
-        (*a).sorted_case = false;
-        (*a).sort_error = false;
-    }
-}
-pub(crate) unsafe fn reovim_tag_next_line(s: *mut State, i: *mut SearchInfo) -> i32 {
-    unsafe {
-        if (*s).state == 2 {
-            let offset = (*i).low + ((*i).high - (*i).low) / 2;
-            if offset == (*i).current {
-                return 2;
-            }
-            (*i).current = offset;
-        } else if (*s).state == 3 {
-            (*i).current -= ((*s).line_size * 2) as i64;
-            if (*i).current < 0 {
-                (*i).current = 0;
-                (*(*s).file.cast::<TagReader>()).pos = 0;
-                (*s).state = 4;
-            }
+pub(crate) unsafe fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
+    let Some(file) = s.file.as_mut() else {
+        return 2;
+    };
+    if s.state == 2 {
+        let offset = i.low + (i.high - i.low) / 2;
+        if offset == i.current {
+            return 2;
         }
-        let mut eof;
-        if (*s).state == 2 || (*s).state == 3 {
-            (*i).used = (*i).current;
-            let _ = seek_file((*s).file, (*i).current, 0);
-            eof = read_line((*s).line, (*s).line_size, (*s).file);
-            if !eof && (*i).current != 0 {
-                (*i).current = tell_file((*s).file);
-                if (*i).current == (*i).high {
-                    let _ = seek_file((*s).file, (*i).low, 0);
-                    (*i).current = (*i).low;
+        i.current = offset;
+    } else if s.state == 3 {
+        i.current -= (s.line.len() * 2) as i64;
+        if i.current < 0 {
+            i.current = 0;
+            file.rewind();
+            s.state = 4;
+        }
+    }
+    let mut eof;
+    // SAFETY: `s.line` is NUL-terminated after every `file.read_line` call.
+    unsafe {
+        if s.state == 2 || s.state == 3 {
+            i.used = i.current;
+            let _ = file.seek(i.current, 0);
+            eof = file.read_line(&mut s.line);
+            if !eof && i.current != 0 {
+                i.current = file.tell();
+                if i.current == i.high {
+                    let _ = file.seek(i.low, 0);
+                    i.current = i.low;
                 }
-                eof = read_line((*s).line, (*s).line_size, (*s).file);
+                eof = file.read_line(&mut s.line);
             }
-            while !eof && crate::text::reovim_text_blank((*s).line) {
-                (*i).current = tell_file((*s).file);
-                eof = read_line((*s).line, (*s).line_size, (*s).file);
+            while !eof && crate::text::reovim_text_blank(s.line.as_ptr()) {
+                i.current = file.tell();
+                eof = file.read_line(&mut s.line);
             }
             if eof {
-                (*s).state = 3;
-                (*i).matched = tell_file((*s).file);
-                (*i).current = (*i).used;
+                s.state = 3;
+                i.matched = file.tell();
+                i.current = i.used;
                 return 3;
             }
         } else {
             loop {
-                eof = read_line((*s).line, (*s).line_size, (*s).file);
-                if eof || !crate::text::reovim_text_blank((*s).line) {
+                eof = file.read_line(&mut s.line);
+                if eof || !crate::text::reovim_text_blank(s.line.as_ptr()) {
                     break;
                 }
             }
@@ -548,29 +593,28 @@ pub(crate) unsafe fn reovim_tag_next_line(s: *mut State, i: *mut SearchInfo) -> 
                 return 2;
             }
         }
-        1
     }
+    1
 }
-pub(crate) unsafe fn reovim_tag_convert_line(s: *mut State) {
+pub(crate) unsafe fn reovim_tag_convert_line(s: &mut State) {
+    // SAFETY: `s.conversion` and NUL-terminated `s.line` are valid on the editor main thread.
     unsafe {
         let result = crate::value::mbyte::reovim_string_convert_ext(
-            ptr::addr_of_mut!((*s).conversion).cast(),
-            (*s).line,
+            ptr::addr_of_mut!(s.conversion).cast(),
+            s.line.as_mut_ptr(),
             ptr::null_mut(),
             ptr::null_mut(),
         );
         if result.is_null() {
             return;
         }
-        let len = (crate::text::length(result) as i32) + 1;
-        if len > (*s).line_size {
-            crate::regex::free((*s).line.cast());
-            (*s).line = result;
-            (*s).line_size = len;
-        } else {
-            ptr::copy_nonoverlapping(result, (*s).line, len as usize);
-            crate::regex::free(result.cast());
+        let len = crate::text::length(result) + 1;
+        let converted = core::slice::from_raw_parts(result, len);
+        if len > s.line.len() {
+            s.line.resize(len, 0);
         }
+        s.line[..len].copy_from_slice(converted);
+        crate::regex::free(result.cast());
     }
 }
 
@@ -615,5 +659,36 @@ mod tag_stream_safe_tests {
             TagHeader::Other
         );
         assert_eq!(parse_tag_header_bytes(b"foo\tbar"), TagHeader::NotHeader);
+    }
+
+    #[test]
+    fn tag_reader_reads_seeks_and_rewinds_safely() {
+        let mut reader = super::TagReader {
+            data: std::sync::Arc::from(&b"alpha\tfile.c\t1\nbeta\tfile.c\t2"[..]),
+            pos: 0,
+        };
+        let mut buf = vec![0u8; 32];
+        assert!(!reader.read_line(&mut buf));
+        assert_eq!(&buf[..15], b"alpha\tfile.c\t1\n");
+        assert_eq!(buf[15], 0);
+        assert_eq!(reader.tell(), 15);
+
+        assert!(!reader.read_line(&mut buf));
+        assert_eq!(&buf[..13], b"beta\tfile.c\t2");
+        assert_eq!(buf[13], 0);
+        assert!(reader.read_line(&mut buf));
+
+        assert_eq!(reader.seek(0, 2), 0);
+        assert_eq!(reader.tell(), 28);
+        reader.rewind();
+        assert_eq!(reader.tell(), 0);
+        assert_eq!(reader.seek(-5, 0), 0);
+        assert_eq!(reader.tell(), 0);
+
+        let args = super::MatchArgs::for_flags(4);
+        assert!(args.has_regexp);
+        assert!(!args.sort_error);
+        let info = super::SearchInfo::default();
+        assert_eq!((info.low, info.high, info.current), (0, 0, 0));
     }
 }

@@ -55,7 +55,7 @@ pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_tag_free_all() {
     unsafe {
-        crate::garray::reovim_ga_clear_strings(super::retired::tag_fnames.get());
+        (*super::retired::tag_fnames.get()).clear();
         if !(*super::retired::curwin_ptr()).is_null() {
             super::controller::free_cache();
         }

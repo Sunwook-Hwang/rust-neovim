@@ -1,12 +1,13 @@
 //! Top-level tag search owns rounds and restoration; file scanning stays in Rust.
 use super::{files::NameState, stream::State};
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 const BUFFER_TAG_CASE: usize = 10872;
 const BUFFER_TAGFUNC: usize = 10328;
 const MANY: i32 = 300;
-unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
+unsafe fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
+    // SAFETY: Caller passes valid `pat`/`filename` pointers on the editor main thread.
     unsafe {
-        if (*s).flags & 256 != 0
+        if s.flags & 256 != 0
             || *super::retired::tfu_in_use.get()
             || **(*super::retired::curbuf_ptr())
                 .cast::<u8>()
@@ -19,9 +20,9 @@ unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
         *super::retired::tfu_in_use.get() = true;
         let result = super::function::reovim_tag_function(
             pat,
-            ptr::addr_of_mut!((*s).arrays).cast(),
-            ptr::addr_of_mut!((*s).count),
-            (*s).flags,
+            s.arrays.as_mut_ptr(),
+            &raw mut s.count,
+            s.flags,
             filename,
         );
         *super::retired::tfu_in_use.get() = false;
@@ -71,54 +72,56 @@ pub(crate) unsafe fn reovim_tag_find(
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>();
-        let mut state = MaybeUninit::<State>::uninit();
-        let s = state.as_mut_ptr();
-        super::stream::reovim_tag_state_init(s, pat, flags, minimum);
-        if (*s).help_only {
+        let pat_len = crate::text::length(pat) as i32;
+        let mut s = State::new(pat, pat_len, flags, minimum);
+        s.init_tables();
+        if s.help_only {
             *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(super::files::BUFFER_HELP)
                 .cast::<bool>() = true;
         }
-        let mut saved_pat = ptr::null_mut();
+        let mut saved_pat: Option<Vec<u8>> = None;
         if *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>()
-            && (*(*s).pattern).len > 3
+            && s.pattern.len > 3
         {
-            let len = (*(*s).pattern).len as usize;
+            let len = s.pattern.len as usize;
             if *pat.add(len - 3) == b'@'
                 && (*pat.add(len - 2)).is_ascii_alphabetic()
                 && (*pat.add(len - 1)).is_ascii_alphabetic()
             {
                 let size = len - 3;
-                saved_pat = crate::regex::alloc(size + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(pat, saved_pat, size);
-                *saved_pat.add(size) = 0;
-                (*s).language_find = pat.add(len - 2);
-                (*(*s).pattern).pattern = saved_pat;
-                (*(*s).pattern).len -= 3;
+                let mut buf = Vec::with_capacity(size + 1);
+                buf.extend_from_slice(core::slice::from_raw_parts(pat, size));
+                buf.push(0);
+                let ptr = buf.as_mut_ptr();
+                saved_pat = Some(buf);
+                s.language_find = pat.add(len - 2);
+                s.pattern.pattern = ptr;
+                s.pattern.len -= 3;
             }
         }
         if *super::retired::p_tl_ptr() != 0
-            && i64::from((*(*s).pattern).len) > *super::retired::p_tl_ptr()
+            && i64::from(s.pattern.len) > *super::retired::p_tl_ptr()
         {
-            (*(*s).pattern).len = *super::retired::p_tl_ptr() as i32;
+            s.pattern.len = *super::retired::p_tl_ptr() as i32;
         }
         let saved_errors = reovim_base::editor_globals::emsg_off();
         reovim_base::editor_globals::set_emsg_off(1);
-        super::prepare((*s).pattern, flags & 4 != 0);
+        super::prepare(&raw mut s.pattern, flags & 4 != 0);
         reovim_base::editor_globals::set_emsg_off(saved_errors);
         let result = (|| {
-            if flags & 4 != 0 && (*(*s).pattern).matched.prog.is_null() {
+            if flags & 4 != 0 && s.pattern.matched.prog.is_null() {
                 return 0;
             }
-            let callback = apply(s, pat, filename);
+            let callback = apply(&mut s, pat, filename);
             if callback != 2 {
                 return callback;
             }
-            if flags & 128 != 0 && (*s).language_find.is_null() {
+            if flags & 128 != 0 && s.language_find.is_null() {
                 let name = *(*super::retired::curbuf_ptr())
                     .cast::<u8>()
                     .add(super::stream::BUFFER_NAME)
@@ -132,58 +135,60 @@ pub(crate) unsafe fn reovim_tag_find(
                             usize::MAX,
                         ) == 0
                     {
-                        (*s).text = true;
+                        s.text = true;
                     }
                 }
             }
             let all = minimum == i32::MAX || minimum == MANY;
             let noic = flags & 8 != 0;
-            (*(*s).pattern).matched.ic = (*super::retired::p_ic_ptr() != 0 || !noic)
-                && (all || (*(*s).pattern).head_len == 0 || *super::retired::p_tbs_ptr() == 0);
+            s.pattern.matched.ic = (*super::retired::p_ic_ptr() != 0 || !noic)
+                && (all || s.pattern.head_len == 0 || *super::retired::p_tbs_ptr() == 0);
             let mut result = 0;
             for round in 1..=2 {
-                (*s).linear = (*(*s).pattern).head_len == 0
-                    || *super::retired::p_tbs_ptr() == 0
-                    || round == 2;
-                let mut name = MaybeUninit::<NameState>::uninit();
-                let n = name.as_mut_ptr();
+                s.linear =
+                    s.pattern.head_len == 0 || *super::retired::p_tbs_ptr() == 0 || round == 2;
+                let mut name = NameState::default();
                 let mut first = 1;
-                while super::enumerate::reovim_tag_next_filename(n, first, (*s).filename) == 1 {
-                    super::collect::reovim_tag_in_file(s, flags, filename, frame);
-                    if (*s).stop {
+                while super::enumerate::reovim_tag_next_filename(
+                    &raw mut name,
+                    first,
+                    s.filename.as_mut_ptr(),
+                ) == 1
+                {
+                    super::collect::reovim_tag_in_file(&mut s, flags, filename, frame);
+                    if s.stop {
                         result = 1;
                         break;
                     }
                     first = 0;
                 }
-                super::files::reovim_tag_free_name(n);
-                if (*s).stop
-                    || (*s).linear
+                super::files::reovim_tag_free_name(&raw mut name);
+                if s.stop
+                    || s.linear
                     || (*super::retired::p_ic_ptr() == 0 && noic)
-                    || (*(*s).pattern).matched.ic
+                    || s.pattern.matched.ic
                 {
                     break;
                 }
-                (*(*s).pattern).matched.ic = true;
+                s.pattern.matched.ic = true;
             }
-            if !(*s).stop {
-                if !(*s).opened && flags & 32 != 0 {
+            if !s.stop {
+                if !s.opened && flags & 32 != 0 {
                     crate::message::reovim_emsg(c"E433: No tags file".as_ptr().cast());
                 }
                 result = 1;
             }
             result
         })();
-        super::stream::reovim_tag_state_free(s);
         if result == 0 {
-            (*s).count = 0;
+            s.count = 0;
         }
-        *count = super::matching::reovim_tag_copy_matches(s, output);
+        *count = super::matching::reovim_tag_copy_matches(&mut s, output);
         *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(super::files::BUFFER_HELP)
             .cast::<bool>() = saved_help;
-        crate::regex::free(saved_pat.cast());
+        drop(saved_pat);
         *super::retired::p_ic_ptr() = saved_ic;
         result
     }
