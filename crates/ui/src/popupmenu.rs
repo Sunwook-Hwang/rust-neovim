@@ -1906,14 +1906,130 @@ unsafe fn valid_window(window: *mut c_void) -> bool {
         )
     }
 }
+/// Computes the popupmenu first visible item index after selecting `selected`,
+/// applying context margins (`min(height / 2, 3)`) and clamping to `size - height`.
+fn compute_selected_first(mut first: i32, selected: i32, height: i32, size: i32) -> i32 {
+    let context = (height / 2).min(3);
+    let scroll = selected - height;
+    if first > selected - 4 {
+        if first > selected - 2 {
+            first -= height - 2;
+            if first < 0 {
+                first = 0;
+            } else if first > selected {
+                first = selected;
+            }
+        } else {
+            first = selected;
+        }
+    } else if first < scroll + 5 {
+        first = if first < scroll + 3 {
+            (first + height - 2).max(scroll + 1)
+        } else {
+            scroll + 1
+        };
+    }
+    if height > 2 {
+        if first > selected - context {
+            first = (selected - context).max(0);
+        } else if first < selected + context - height + 1 {
+            first = selected + context - height + 1;
+        }
+    }
+    first.min(size - height)
+}
+
+/// Computes `(thumb_pos, thumb_height)` for a popupmenu scrollbar with `size > height`.
+fn compute_pum_scrollbar_thumb(first: i32, height: i32, size: i32) -> (i32, i32) {
+    let range = size - height;
+    let thumb_height = (height * height / size).max(1);
+    let thumb_pos = (first * (height - thumb_height) + range / 2) / range;
+    (thumb_pos, thumb_height)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PumGridMetrics {
+    grid_width: i32,
+    col_off: i32,
+    extra_space: bool,
+}
+
+/// Computes initial popupmenu grid width, column offset, and leading-space flag before border/scrollbar.
+fn compute_pum_grid_metrics(
+    pum_col: i32,
+    pum_width: i32,
+    rightleft: bool,
+    win_end: i32,
+) -> PumGridMetrics {
+    let mut grid_width = pum_width;
+    let mut col_off = 0;
+    let mut extra_space = false;
+    if rightleft {
+        col_off = pum_width - 1;
+        if pum_col < win_end - 1 {
+            grid_width += 1;
+            extra_space = true;
+        }
+    } else if pum_col > 0 {
+        grid_width += 1;
+        col_off = 1;
+        extra_space = true;
+    }
+    PumGridMetrics {
+        grid_width,
+        col_off,
+        extra_space,
+    }
+}
+
+/// Applies shadow border highlight group IDs to the 8-slot border highlight array.
+fn apply_shadow_border_hl_ids(ids: &mut [i32; 8], through: i32, blend: i32) {
+    ids[2] = through;
+    ids[3] = blend;
+    ids[4] = blend;
+    ids[5] = blend;
+    ids[6] = through;
+}
+
+/// Computes `(new_width, new_col)` for the floating popupmenu info window, or `None` when
+/// fewer than 10 columns are available on either side of the popupmenu.
+fn compute_info_popup_placement(
+    pum_col: i32,
+    pum_width: i32,
+    border_or_sb: i32,
+    screen_cols: i32,
+    desired_width: i32,
+) -> Option<(i32, i32)> {
+    let col = pum_col + pum_width + 1 + border_or_sb;
+    let right = screen_cols - col;
+    let left = pum_col - 2;
+    let available = right.max(left);
+    if available < 10 {
+        return None;
+    }
+    let placement = if right > desired_width {
+        (desired_width, col - 1)
+    } else if left > desired_width {
+        (desired_width, pum_col - desired_width - 1)
+    } else {
+        (
+            available,
+            if right > left {
+                col - 1
+            } else {
+                pum_col - available - 1
+            },
+        )
+    };
+    Some(placement)
+}
+
 unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool {
     unsafe {
         let s = pum_state();
         let mut resized = false;
-        let context = ((*s).height / 2).min(3);
         let previous = (*s).selected;
         (*s).selected = selected;
-        let scroll = selected - (*s).height;
         let flags = crate::input::complete::tail::reovim_get_cot_flags();
         let floating = flags & PREVIEW_FLAGS[1] != 0;
         if floating && (selected < 0 || (*(*s).array.add(selected as usize)).info.is_null()) {
@@ -1934,32 +2050,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
         }
         let selected = (*s).selected;
         if selected >= 0 && selected < (*s).size {
-            if (*s).first > selected - 4 {
-                if (*s).first > selected - 2 {
-                    (*s).first -= (*s).height - 2;
-                    if (*s).first < 0 {
-                        (*s).first = 0;
-                    } else if (*s).first > selected {
-                        (*s).first = selected;
-                    }
-                } else {
-                    (*s).first = selected;
-                }
-            } else if (*s).first < scroll + 5 {
-                (*s).first = if (*s).first < scroll + 3 {
-                    ((*s).first + (*s).height - 2).max(scroll + 1)
-                } else {
-                    scroll + 1
-                };
-            }
-            if (*s).height > 2 {
-                if (*s).first > selected - context {
-                    (*s).first = (selected - context).max(0);
-                } else if (*s).first < selected + context - (*s).height + 1 {
-                    (*s).first = selected + context - (*s).height + 1;
-                }
-            }
-            (*s).first = (*s).first.min((*s).size - (*s).height);
+            (*s).first = compute_selected_first((*s).first, selected, (*s).height, (*s).size);
             if !(*(*s).array.add((*s).selected as usize)).info.is_null()
                 && *globals_retired::Rows.get().cast_const().cast::<i32>() > 10
                 && repeat <= 1
@@ -2274,28 +2365,20 @@ unsafe fn redraw(config: *mut c_void) {
         let mut row = 0;
         let mut thumb_pos = 0;
         let mut thumb_height = 1;
-        let mut grid_width = (*s).width;
-        let mut col_off = 0;
-        let mut extra_space = false;
-        if (*s).rightleft {
-            col_off = (*s).width - 1;
-            let end = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+        let win_end = if (*s).rightleft {
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-            )
-            .read(reovim_state::typed_refs::win::COL)
-                + reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                )
-                .read(reovim_state::typed_refs::win::WIDTH);
-            if (*s).col < end - 1 {
-                grid_width += 1;
-                extra_space = true;
-            }
-        } else if (*s).col > 0 {
-            grid_width += 1;
-            col_off = 1;
-            extra_space = true;
-        }
+            );
+            win_ref.read(reovim_state::typed_refs::win::COL)
+                + win_ref.read(reovim_state::typed_refs::win::WIDTH)
+        } else {
+            0
+        };
+        let PumGridMetrics {
+            mut grid_width,
+            mut col_off,
+            extra_space,
+        } = compute_pum_grid_metrics((*s).col, (*s).width, (*s).rightleft, win_end);
         let base = config.cast::<u8>();
         core::ptr::write_bytes(base, 0, 480);
         base.add(4).cast::<i32>().write(-1);
@@ -2344,38 +2427,29 @@ unsafe fn redraw(config: *mut c_void) {
                     c"PmenuShadowThrough".as_ptr().cast(),
                     18,
                 );
-                let ids = config
+                let ids = &mut *config
                     .cast::<u8>()
                     .add(crate::value::window::CONFIG_BORDER_HL)
-                    .cast::<i32>();
-                for (i, id) in [
-                    (2, through),
-                    (3, blend),
-                    (4, blend),
-                    (5, blend),
-                    (6, through),
-                ] {
-                    ids.add(i).write(id);
-                }
+                    .cast::<[i32; 8]>();
+                apply_shadow_border_hl_ids(ids, through, blend);
             }
-            let ids = config
+            let ids = &*config
                 .cast::<u8>()
                 .add(crate::value::window::CONFIG_BORDER_HL)
-                .cast::<i32>();
-            let attrs = config.cast::<u8>().add(BORDER_ATTRIBUTES).cast::<i32>();
-            for i in 0..8 {
-                let mut attr = (*crate::highlight::core::active_attributes())
-                    .add(highlights[8] as usize)
-                    .read();
-                if ids.add(i).read() != 0 {
-                    attr = crate::highlight::core::hl_get_ui_attr(
-                        -1,
-                        highlights[8],
-                        ids.add(i).read(),
-                        false,
-                    );
-                }
-                attrs.add(i).write(attr);
+                .cast::<[i32; 8]>();
+            let attrs = &mut *config
+                .cast::<u8>()
+                .add(BORDER_ATTRIBUTES)
+                .cast::<[i32; 8]>();
+            let base_border_attr = (*crate::highlight::core::active_attributes())
+                .add(highlights[8] as usize)
+                .read();
+            for (&id, attr_slot) in ids.iter().zip(attrs.iter_mut()) {
+                *attr_slot = if id != 0 {
+                    crate::highlight::core::hl_get_ui_attr(-1, highlights[8], id, false)
+                } else {
+                    base_border_attr
+                };
             }
             crate::options::host::clear_error(&mut error);
             if (*s).scrollbar != 0 {
@@ -2383,7 +2457,7 @@ unsafe fn redraw(config: *mut c_void) {
                     crate::value::window::CONFIG_BORDER_CHARS
                         + 3 * crate::value::window::CONFIG_BORDER_CHAR_SIZE,
                 ));
-                border_attr = attrs.add(3).read();
+                border_attr = attrs[3];
             }
         }
         let shadow = load::<bool>(config, BORDER_SHADOW);
@@ -2466,8 +2540,8 @@ unsafe fn redraw(config: *mut c_void) {
         }
         (*s).first = (*s).first.min(range);
         if (*s).scrollbar != 0 {
-            thumb_height = ((*s).height * (*s).height / (*s).size).max(1);
-            thumb_pos = ((*s).first * ((*s).height - thumb_height) + range / 2) / range;
+            (thumb_pos, thumb_height) =
+                compute_pum_scrollbar_thumb((*s).first, (*s).height, (*s).size);
         }
         for i in 0..(*s).height {
             let index = i + (*s).first;
@@ -2750,30 +2824,18 @@ unsafe fn adjust_info(window: *mut c_void, width: i32, scratch: *mut c_void) -> 
     unsafe {
         let config = window.cast::<u8>().add(crate::value::window::WIN_CONFIG);
         let state = pum_state();
-        let col = (*state).col + (*state).width + 1 + border_width().max((*state).scrollbar);
-        let right = *globals_retired::Columns.get().cast_const().cast::<i32>() - col;
-        let left = (*state).col - 2;
-        let available = right.max(left);
-        if available < 10 {
+        let Some((new_width, new_col)) = compute_info_popup_placement(
+            (*state).col,
+            (*state).width,
+            border_width().max((*state).scrollbar),
+            *globals_retired::Columns.get().cast_const().cast::<i32>(),
+            width,
+        ) else {
             config
                 .add(crate::value::window::CONFIG_HIDE)
                 .cast::<bool>()
                 .write(true);
             return false;
-        }
-        let (new_width, new_col) = if right > width {
-            (width, col - 1)
-        } else if left > width {
-            (width, (*state).col - width - 1)
-        } else {
-            (
-                available,
-                if right > left {
-                    col - 1
-                } else {
-                    (*state).col - available - 1
-                },
-            )
         };
         config
             .add(crate::value::window::CONFIG_WIDTH)
@@ -3186,5 +3248,71 @@ mod tests {
         assert_eq!(collect(b"abc\n"), vec![&b"abc"[..]]);
         assert_eq!(collect(b"\n"), vec![&b""[..]]);
         assert_eq!(collect(b"a\n\nb\n"), vec![&b"a"[..], &b""[..], &b"b"[..]]);
+    }
+
+    #[test]
+    fn pum_selection_scroll_scrollbar_grid_metrics_and_info_placement() {
+        // Scroll down with context margin (height=10 -> context=3, size=30).
+        assert_eq!(compute_selected_first(0, 0, 10, 30), 0);
+        assert_eq!(compute_selected_first(0, 8, 10, 30), 5);
+        assert_eq!(compute_selected_first(0, 29, 10, 30), 20);
+        // Scroll up toward top clamps to 0.
+        assert_eq!(compute_selected_first(15, 2, 10, 30), 0);
+        // Small popup (height=2) skips context margin adjustment.
+        assert_eq!(compute_selected_first(0, 1, 2, 5), 0);
+
+        // Scrollbar thumb height and position.
+        assert_eq!(compute_pum_scrollbar_thumb(0, 10, 20), (0, 5));
+        assert_eq!(compute_pum_scrollbar_thumb(10, 10, 20), (5, 5));
+        assert_eq!(compute_pum_scrollbar_thumb(0, 2, 100), (0, 1));
+
+        // Grid metrics for LTR and RTL.
+        assert_eq!(
+            compute_pum_grid_metrics(0, 20, false, 80),
+            PumGridMetrics {
+                grid_width: 20,
+                col_off: 0,
+                extra_space: false,
+            }
+        );
+        assert_eq!(
+            compute_pum_grid_metrics(5, 20, false, 80),
+            PumGridMetrics {
+                grid_width: 21,
+                col_off: 1,
+                extra_space: true,
+            }
+        );
+        assert_eq!(
+            compute_pum_grid_metrics(50, 20, true, 80),
+            PumGridMetrics {
+                grid_width: 21,
+                col_off: 19,
+                extra_space: true,
+            }
+        );
+
+        let mut ids = [0i32; 8];
+        apply_shadow_border_hl_ids(&mut ids, 11, 22);
+        assert_eq!(ids, [0, 0, 11, 22, 22, 22, 11, 0]);
+
+        // Info popup placement: fits right, fits left, clamps to wider side, or hides (< 10).
+        assert_eq!(
+            compute_info_popup_placement(10, 20, 1, 80, 30),
+            Some((30, 31))
+        );
+        assert_eq!(
+            compute_info_popup_placement(50, 20, 1, 80, 30),
+            Some((30, 19))
+        );
+        assert_eq!(
+            compute_info_popup_placement(20, 20, 1, 60, 40),
+            Some((18, 1))
+        );
+        assert_eq!(
+            compute_info_popup_placement(15, 20, 1, 60, 40),
+            Some((23, 36))
+        );
+        assert_eq!(compute_info_popup_placement(5, 20, 1, 30, 15), None);
     }
 }
