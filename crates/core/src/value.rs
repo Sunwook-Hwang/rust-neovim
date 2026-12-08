@@ -472,11 +472,33 @@ pub struct DictMut<'a> {
 }
 
 impl<'a> DictMut<'a> {
-    /// Allocates a new empty Vimscript dictionary on the editor main thread.
+    #[inline]
+    fn alloc_with_refs(refs: i32) -> Option<Self> {
+        // SAFETY: Editor main-thread allocator returns a fresh live `Dict`; initializing `refs` matches the caller's ownership contract.
+        unsafe {
+            let ptr = dict_alloc();
+            if ptr.is_null() {
+                return None;
+            }
+            if refs != 0 {
+                (*ptr).refs = refs;
+            }
+            Self::from_raw(ptr)
+        }
+    }
+
+    /// Allocates a new empty Vimscript dictionary (`refs == 0`) on the editor main thread.
+    /// Intended for dicts immediately attached to a parent list/dict (which increments `refs`).
     #[inline]
     pub fn alloc() -> Option<Self> {
-        // SAFETY: Editor main-thread allocator returns a fresh live `Dict`.
-        unsafe { Self::from_raw(dict_alloc()) }
+        Self::alloc_with_refs(0)
+    }
+
+    /// Allocates a new owned Vimscript dictionary (`refs == 1`) on the editor main thread.
+    /// Intended for callers returning a standalone `*mut Dict` that will later be `dict_unref`'d.
+    #[inline]
+    pub fn alloc_owned() -> Option<Self> {
+        Self::alloc_with_refs(1)
     }
 
     /// Wraps a non-null raw `*mut Dict` at an FFI boundary.
