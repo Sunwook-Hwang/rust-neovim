@@ -216,6 +216,37 @@ pub fn fill_repeated_bytes(src: &[u8], count: usize, dst: &mut [u8]) {
     }
 }
 
+/// Pure Safe Rust byte-length calculation for `repeat(blob, count)`.
+#[inline]
+pub fn repeat_blob_byte_len(src_len: usize, count: i64) -> Option<i32> {
+    if src_len == 0 || count <= 0 {
+        return None;
+    }
+    let slen = src_len as i32;
+    let len = i64::from(slen).wrapping_mul(count) as i32;
+    (len > 0).then_some(len)
+}
+
+/// Pure Safe Rust start-index normalizer for `indexof(list, expr[, {startidx}])`.
+#[inline]
+pub fn resolve_indexof_list_start(len: i32, start: i64) -> Option<i32> {
+    if start == 0 {
+        Some(0)
+    } else {
+        resolve_list_start_index(len, start as i32)
+    }
+}
+
+/// Extracts a numeric byte value from a `filter()`/`map()`/`mapnew()` callback result on a `Blob`.
+#[inline]
+pub fn filter_map_blob_byte(v: &Value) -> Option<i64> {
+    match v.scalar_snapshot() {
+        Some(crate::value::ScalarSnapshot::Number(n)) => Some(n),
+        Some(crate::value::ScalarSnapshot::Bool(b)) => Some(i64::from(b)),
+        _ => None,
+    }
+}
+
 /// Pure Safe Rust validator for `extend()`/`extendnew()` dictionary action strings.
 #[inline]
 pub fn is_valid_dict_extend_action(action: &[u8]) -> bool {
@@ -1865,31 +1896,32 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             // SAFETY: `args[0].kind == BLOB`; `dest` is freshly allocated and populated within `len`.
             unsafe {
                 let dest = blob_alloc_ret(ret);
-                if src.is_empty() || n <= 0 {
+                let Some(len) = repeat_blob_byte_len(src.len(), n) else {
                     return;
-                }
-                let slen = src.len() as i32;
-                let len = i64::from(slen).wrapping_mul(n) as i32;
-                if len <= 0 {
-                    return;
-                }
+                };
                 garray::grow(ptr::addr_of_mut!((*dest).array), len);
                 (*dest).array.len = len;
                 if src.iter().all(|&b| b == 0) {
                     return;
                 }
-                for i in 0..n {
-                    blob_set_range(
-                        dest,
-                        i64::from((i as i32).wrapping_mul(slen)),
-                        i64::from(
-                            (i as i32)
-                                .wrapping_add(1)
-                                .wrapping_mul(slen)
-                                .wrapping_sub(1),
-                        ),
-                        &args[0],
-                    );
+                let count = n as usize;
+                if src.len().checked_mul(count) == Some(len as usize) {
+                    fill_repeated_bytes(src, count, blob_bytes_mut(&mut *dest));
+                } else {
+                    let slen = src.len() as i32;
+                    for i in 0..n {
+                        blob_set_range(
+                            dest,
+                            i64::from((i as i32).wrapping_mul(slen)),
+                            i64::from(
+                                (i as i32)
+                                    .wrapping_add(1)
+                                    .wrapping_mul(slen)
+                                    .wrapping_sub(1),
+                            ),
+                            &args[0],
+                        );
+                    }
                 }
             }
         }
@@ -2498,34 +2530,35 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
     // SAFETY: retains dictionary during callbacks; `key` is NUL-terminated; queue iteration saves `next` before callbacks.
     unsafe {
         let key_cstr = CStr::from_ptr(key.cast());
-        let key_copy = duplicate_bytes(key_cstr.to_bytes());
-        let data = dict_alloc();
-        (*data).refs += 1;
+        let Some(mut owned_data) = crate::value::DictMut::alloc_owned() else {
+            return;
+        };
+        let data = owned_data.as_ptr();
+        if let Some(mut data_mut) = reovim_features::safe_facade::DictMut::from_mut_ptr(data) {
+            if let Some(nv) = new_value.as_ref() {
+                data_mut.add_tv("new", nv);
+            }
+            if let Some(ov) = old_value.as_ref()
+                && ov.kind != UNKNOWN
+            {
+                data_mut.add_tv("old", ov);
+            }
+        }
+        let mut key_val = empty_value();
+        ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
         let mut args = [
             Value {
                 kind: DICT,
                 lock: 0,
                 data: Payload { dict: d },
             },
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string: key_copy },
-            },
+            key_val,
             Value {
                 kind: DICT,
                 lock: 0,
                 data: Payload { dict: data },
             },
         ];
-        if let Some(nv) = new_value.as_ref() {
-            dict_add_tv(data, c"new".as_ptr().cast(), 3, nv);
-        }
-        if let Some(ov) = old_value.as_ref()
-            && ov.kind != UNKNOWN
-        {
-            dict_add_tv(data, c"old".as_ptr().cast(), 3, ov);
-        }
         (*d).refs += 1;
         let head = ptr::addr_of_mut!((*d).watchers);
         let mut node = (*head).next;
@@ -2820,22 +2853,23 @@ fn filter_map_list_mode<const MODE: i32>(
     ret: &mut Value,
 ) {
     if MODE == 2 {
-        ret.kind = LIST;
-        ret.data.list = ptr::null_mut();
+        *ret = Value::from_scalar(crate::value::ScalarSnapshot::NullContainer(LIST), 0);
     }
     if is_null_container(list_val, LIST)
         || (MODE == 0 && check_lock_msg(list_lock_val(list_val), Some(message)))
     {
         return;
     }
+    let dest = if MODE == 2 {
+        ValueMut::from_value(ret)
+            .alloc_list(-1)
+            .map_or(ptr::null_mut(), |mut l| l.as_ptr())
+    } else {
+        ptr::null_mut()
+    };
     // SAFETY: preserves list lock across callbacks; item links are reread after callbacks/removals.
     unsafe {
         let l = list_val.data.list;
-        let dest = if MODE == 2 {
-            list_alloc_ret(ret, -1)
-        } else {
-            ptr::null_mut()
-        };
         let prev = (*l).lock;
         if prev == 0 {
             (*l).lock = 1;
@@ -2881,8 +2915,7 @@ fn filter_map_dict_mode<const MODE: i32>(
     ret: &mut Value,
 ) {
     if MODE == 2 {
-        ret.kind = DICT;
-        ret.data.dict = ptr::null_mut();
+        *ret = Value::from_scalar(crate::value::ScalarSnapshot::NullContainer(DICT), 0);
     }
     if is_null_container(dict_val, DICT)
         || (MODE == 0 && check_lock_msg(dict_lock_val(dict_val), Some(message)))
@@ -2969,8 +3002,7 @@ fn filter_map_blob_mode<const MODE: i32>(
     ret: &mut Value,
 ) {
     if MODE == 2 {
-        ret.kind = BLOB;
-        ret.data.blob = ptr::null_mut();
+        *ret = Value::from_scalar(crate::value::ScalarSnapshot::NullContainer(BLOB), 0);
     }
     if is_null_container(blob_val, BLOB) {
         return;
@@ -2990,8 +3022,8 @@ fn filter_map_blob_mode<const MODE: i32>(
     };
     let dest_val;
     let dest = if MODE == 2 {
-        // SAFETY: `blob_val` is a non-null `BLOB` and `ret` is writable.
-        unsafe { blob_copy(blob_val.data.blob, ret) };
+        let mut src_copy = *blob_val;
+        safe_tv::deep_copy_into(&mut src_copy, ret, false, false);
         dest_val = *ret;
         &dest_val
     } else {
@@ -3011,14 +3043,10 @@ fn filter_map_blob_mode<const MODE: i32>(
             break;
         }
         if MODE != 3 {
-            let n = match newtv.scalar_snapshot() {
-                Some(crate::value::ScalarSnapshot::Number(n)) => n,
-                Some(crate::value::ScalarSnapshot::Bool(b)) => i64::from(b),
-                _ => {
-                    clear_val(&mut newtv);
-                    safe_tv::emit_error(c"E978: Invalid operation for Blob");
-                    break;
-                }
+            let Some(n) = filter_map_blob_byte(&newtv) else {
+                clear_val(&mut newtv);
+                safe_tv::emit_error(c"E978: Invalid operation for Blob");
+                break;
             };
             if MODE != 0 {
                 if n != val {
@@ -3155,40 +3183,29 @@ fn indexof_list(e: &ExpressionFrame, list_val: &Value, start: i64, expr: &mut Va
     if is_null_container(list_val, LIST) {
         return -1;
     }
-    // SAFETY: borrows each node's value until callback returns, then follows live `next` link.
-    unsafe {
-        let l = list_val.data.list;
-        let mut idx = 0i64;
-        let mut item = first(l);
-        if start != 0 {
-            match resolve_list_start_index(list_len(l), start as i32) {
-                Some(n) => {
-                    idx = i64::from(n);
-                    item = list_find(l, n);
-                }
-                None => {
-                    idx = -1;
-                    item = ptr::null_mut();
-                }
-            }
+    let len = safe_tv::value_len(list_val).unwrap_or(0) as i32;
+    let Some(start_idx) = resolve_indexof_list_start(len, start) else {
+        return -1;
+    };
+    let Some(iter) = ListIter::from_index(list_val, start_idx) else {
+        return -1;
+    };
+    let mut idx = i64::from(start_idx);
+    let before = reovim_base::editor_globals::called_emsg();
+    for item_val in iter {
+        e.set_var_number(0, idx);
+        e.set_var_copy(1, item_val);
+        let found = indexof_eval_expr(e, expr) != 0;
+        e.clear_var(1);
+        if found {
+            return idx;
         }
-        let before = reovim_base::editor_globals::called_emsg();
-        while !item.is_null() {
-            e.set_var_number(0, idx);
-            e.set_var_copy(1, &(*item).value);
-            let found = indexof_eval_expr(e, expr) != 0;
-            e.clear_var(1);
-            if found {
-                return idx;
-            }
-            if reovim_base::editor_globals::called_emsg() != before {
-                return -1;
-            }
-            item = (*item).next;
-            idx = idx.wrapping_add(1);
+        if reovim_base::editor_globals::called_emsg() != before {
+            return -1;
         }
-        -1
+        idx = idx.wrapping_add(1);
     }
+    -1
 }
 pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
@@ -3258,43 +3275,51 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
         index += 1;
     }
 }
-fn reduce_list(args: &mut [Value], ret: &mut Value) {
-    let before = reovim_base::editor_globals::called_emsg();
-    // SAFETY: fixed list lock (`2`) prevents mutation during callbacks; accumulator ownership moves through `argv[0]`.
+fn with_locked_list(list_val: &Value, f: impl FnOnce()) {
+    let Some(l) = TypvalRef::from_ref(list_val).as_list_ptr() else {
+        return;
+    };
+    // SAFETY: `as_list_ptr()` returned a live `List`; fixed lock (`2`) prevents mutation across `f`.
     unsafe {
-        let l = args[0].data.list;
-        let mut item = first(l);
-        if args.get(2).is_none_or(|v| v.kind == UNKNOWN) {
-            if list_len(l) == 0 {
-                safe_tv::emit_string_error(
-                    c"E998: Reduce of an empty %s with no initial value",
-                    c"List",
-                );
-                return;
-            }
-            copy_temporary(&(*item).value, ret);
-            item = (*item).next;
-        } else {
-            copy_temporary(&args[2], ret);
-        }
-        if l.is_null() {
-            return;
-        }
         let prev = (*l).lock;
         (*l).lock = 2;
-        let expr = &mut args[1];
-        while !item.is_null() {
-            let mut argv = [*ret, (*item).value, empty_value()];
+        f();
+        (*l).lock = prev;
+    }
+}
+fn reduce_list(args: &mut [Value], ret: &mut Value) {
+    let before = reovim_base::editor_globals::called_emsg();
+    let (list_arg, rest) = args.split_at_mut(1);
+    let list_val = &list_arg[0];
+    let skip = if rest.get(1).is_none_or(|v| v.kind == UNKNOWN) {
+        let Some(first_val) = ListIter::from_val(list_val).next() else {
+            safe_tv::emit_string_error(
+                c"E998: Reduce of an empty %s with no initial value",
+                c"List",
+            );
+            return;
+        };
+        copy_temporary(first_val, ret);
+        1usize
+    } else {
+        copy_temporary(&rest[1], ret);
+        0usize
+    };
+    if is_null_container(list_val, LIST) {
+        return;
+    }
+    let expr = &mut rest[0];
+    with_locked_list(list_val, || {
+        for item_val in ListIter::from_val(list_val).skip(skip) {
+            let mut argv = [*ret, *item_val, empty_value()];
             ret.kind = UNKNOWN;
             let ok = eval_expr(expr, true, &mut argv, ret);
             clear_val(&mut argv[0]);
             if !ok || reovim_base::editor_globals::called_emsg() != before {
                 break;
             }
-            item = (*item).next;
         }
-        (*l).lock = prev;
-    }
+    });
 }
 fn reduce_string(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
@@ -3342,16 +3367,15 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let missing_func = match args[1].kind {
         FUNC | STRING => safe_tv::is_empty(&args[1]),
-        PARTIAL => {
-            // SAFETY: `args[1].kind == PARTIAL` guarantees `data.pointer` is active.
-            unsafe {
-                let p =
-                    crate::value::expression::evaluator::retired::hosts::expression_partial_name(
-                        args[1].data.pointer,
-                    );
-                p.is_null() || *p == 0
-            }
-        }
+        PARTIAL => TypvalRef::from_ref(&args[1])
+            .as_partial_ptr()
+            .is_none_or(|ptr| {
+                // SAFETY: `as_partial_ptr()` returned a non-null `Partial` pointer from a `PARTIAL` `Value`.
+                unsafe {
+                    let p = crate::value::expression::evaluator::retired::hosts::expression_partial_name(ptr);
+                    p.is_null() || *p == 0
+                }
+            }),
         _ => safe_tv::get_string_buf(&args[1], &mut buf).is_none_or(CStr::is_empty),
     };
     if missing_func {
@@ -4004,6 +4028,54 @@ mod safe_helper_tests {
                 1
             )),
             0
+        );
+    }
+
+    #[test]
+    fn repeat_blob_len_indexof_start_and_filter_map_blob_byte_helpers() {
+        use super::{
+            STRING, Value, filter_map_blob_byte, repeat_blob_byte_len, resolve_indexof_list_start,
+        };
+        assert_eq!(repeat_blob_byte_len(0, 5), None);
+        assert_eq!(repeat_blob_byte_len(3, 0), None);
+        assert_eq!(repeat_blob_byte_len(3, -2), None);
+        assert_eq!(repeat_blob_byte_len(3, 4), Some(12));
+
+        assert_eq!(resolve_indexof_list_start(0, 0), Some(0));
+        assert_eq!(resolve_indexof_list_start(0, 1), None);
+        assert_eq!(resolve_indexof_list_start(5, 0), Some(0));
+        assert_eq!(resolve_indexof_list_start(5, 2), Some(2));
+        assert_eq!(resolve_indexof_list_start(5, -2), Some(3));
+        assert_eq!(resolve_indexof_list_start(5, -6), None);
+        assert_eq!(resolve_indexof_list_start(5, 5), None);
+
+        assert_eq!(
+            filter_map_blob_byte(&Value::from_scalar(
+                crate::value::ScalarSnapshot::Number(255),
+                0
+            )),
+            Some(255)
+        );
+        assert_eq!(
+            filter_map_blob_byte(&Value::from_scalar(
+                crate::value::ScalarSnapshot::Bool(1),
+                0
+            )),
+            Some(1)
+        );
+        assert_eq!(
+            filter_map_blob_byte(&Value::from_scalar(
+                crate::value::ScalarSnapshot::NullContainer(STRING),
+                0
+            )),
+            None
+        );
+        assert_eq!(
+            filter_map_blob_byte(&Value::from_scalar(
+                crate::value::ScalarSnapshot::Unknown,
+                0
+            )),
+            None
         );
     }
 }
