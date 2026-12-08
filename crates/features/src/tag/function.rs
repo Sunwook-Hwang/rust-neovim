@@ -58,14 +58,39 @@ impl TagFieldKey {
         }
     }
 }
-#[inline]
-fn copy_string(out: *mut u8, source: *const u8) -> *mut u8 {
-    // SAFETY: `source` is NUL-terminated and `out` has capacity for `strlen(source) + 1` bytes.
-    unsafe {
-        let n = crate::text::length(source);
-        ptr::copy_nonoverlapping(source, out, n + 1);
-        out.add(n)
+/// Pure Safe Rust builder for a NUL-terminated internal tag record from tagfunc fields.
+fn build_tag_record(
+    name: &[u8],
+    filename: &[u8],
+    cmd: &[u8],
+    kind: Option<&[u8]>,
+    extras: &[(&[u8], &[u8])],
+) -> Vec<u8> {
+    let has_extra = kind.is_some() || !extras.is_empty();
+    let mut buf = Vec::with_capacity(
+        2 + name.len() + 1 + filename.len() + 1 + cmd.len() + if has_extra { 2 } else { 0 } + 1,
+    );
+    buf.extend_from_slice(&[3, 2]);
+    buf.extend_from_slice(name);
+    buf.push(b'\t');
+    buf.extend_from_slice(filename);
+    buf.push(b'\t');
+    buf.extend_from_slice(cmd);
+    if has_extra {
+        buf.extend_from_slice(b";\"");
+        if let Some(k) = kind {
+            buf.push(b'\t');
+            buf.extend_from_slice(k);
+        }
+        for &(key, val) in extras {
+            buf.push(b'\t');
+            buf.extend_from_slice(key);
+            buf.push(b':');
+            buf.extend_from_slice(val);
+        }
     }
+    buf.push(0);
+    buf
 }
 /// # Safety
 /// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
@@ -174,79 +199,38 @@ pub(crate) fn reovim_tag_function(
                 break;
             }
             let d = (*tv).data.dict;
-            let mut size = 2;
-            let mut fields = [ptr::null_mut::<u8>(); 4];
-            let mut extra = false;
+            let mut fields: [Option<&[u8]>; 4] = [None; 4];
+            let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
             value::each_dict(d, |_, di| {
                 let tv = ptr::addr_of_mut!((*di).value);
                 if (*tv).kind != 2 || (*tv).data.string.is_null() {
                     return true;
                 }
-                let string = (*tv).data.string;
+                let val_bytes = core::ffi::CStr::from_ptr((*tv).data.string.cast()).to_bytes();
                 let key = value::dict_key(di);
-                if !names_only {
-                    size += crate::text::length(string) + 1;
-                }
                 let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
                 let kind = TagFieldKey::from_bytes(key_bytes);
                 if let Some(slot) = kind.slot() {
-                    fields[slot] = string;
-                }
-                if !names_only && matches!(kind, TagFieldKey::Extra | TagFieldKey::Kind) {
-                    extra = true;
-                }
-                if !names_only && kind == TagFieldKey::Extra {
-                    size += key_bytes.len() + 1;
+                    fields[slot] = Some(val_bytes);
+                } else if !names_only {
+                    extras.push((key_bytes, val_bytes));
                 }
                 true
             });
-            if fields[..3].iter().any(|p| p.is_null()) {
+            let (Some(name), Some(fname), Some(cmd)) = (fields[0], fields[1], fields[2]) else {
                 invalid();
                 break;
-            }
-            if extra {
-                size += 2;
-            }
+            };
             let record;
             if names_only {
-                let size = crate::text::length(fields[0]) + 1;
+                let size = name.len() + 1;
                 record = crate::allocation::xmalloc(size).cast::<u8>();
-                ptr::copy_nonoverlapping(fields[0], record, size);
+                ptr::copy_nonoverlapping(name.as_ptr(), record, name.len());
+                *record.add(name.len()) = 0;
             } else {
-                record = crate::allocation::xmalloc(size + 2).cast::<u8>();
-                *record = 3;
-                *record.add(1) = 2;
-                let mut out = copy_string(record.add(2), fields[0]);
-                *out = b'\t';
-                out = copy_string(out.add(1), fields[1]);
-                *out = b'\t';
-                out = copy_string(out.add(1), fields[2]);
-                if extra {
-                    *out = b';';
-                    *out.add(1) = b'"';
-                    *out.add(2) = 0;
-                    out = out.add(2);
-                    if !fields[3].is_null() {
-                        *out = b'\t';
-                        out = copy_string(out.add(1), fields[3]);
-                    }
-                    value::each_dict(d, |_, di| {
-                        let tv = ptr::addr_of_mut!((*di).value);
-                        if (*tv).kind != 2 || (*tv).data.string.is_null() {
-                            return true;
-                        }
-                        let key = value::dict_key(di);
-                        let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
-                        if TagFieldKey::from_bytes(key_bytes) != TagFieldKey::Extra {
-                            return true;
-                        }
-                        *out = b'\t';
-                        out = copy_string(out.add(1), key);
-                        *out = b':';
-                        out = copy_string(out.add(1), (*tv).data.string);
-                        true
-                    });
-                }
+                let built = build_tag_record(name, fname, cmd, fields[3], &extras);
+                record = crate::allocation::xmalloc(built.len()).cast::<u8>();
+                ptr::copy_nonoverlapping(built.as_ptr(), record, built.len());
             }
             crate::garray::reovim_ga_grow(ga, 1);
             *(*ga).data.cast::<*mut u8>().add((*ga).len as usize) = record;
@@ -262,7 +246,7 @@ pub(crate) fn reovim_tag_function(
 
 #[cfg(test)]
 mod tag_field_key_tests {
-    use super::TagFieldKey;
+    use super::{TagFieldKey, build_tag_record};
 
     #[test]
     fn classifies_known_and_extra_tag_keys() {
@@ -278,5 +262,17 @@ mod tag_field_key_tests {
         assert_eq!(TagFieldKey::from_bytes(b"line"), TagFieldKey::Extra);
         assert_eq!(TagFieldKey::from_bytes(b""), TagFieldKey::Extra);
         assert_eq!(TagFieldKey::Extra.slot(), None);
+    }
+
+    #[test]
+    fn build_tag_record_formats_basic_and_extra_fields() {
+        assert_eq!(
+            build_tag_record(b"foo", b"a.c", b"/^foo/", None, &[]),
+            b"\x03\x02foo\ta.c\t/^foo/\0"
+        );
+        assert_eq!(
+            build_tag_record(b"foo", b"a.c", b"42", Some(b"f"), &[(b"line", b"42")]),
+            b"\x03\x02foo\ta.c\t42;\"\tf\tline:42\0"
+        );
     }
 }

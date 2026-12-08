@@ -58,11 +58,16 @@ fn split_stopdir_in_place(buf: &mut [u8]) -> Option<usize> {
         None
     }
 }
-#[inline]
-fn shift(p: *mut u8) {
-    // SAFETY: Caller supplies a NUL-terminated buffer with at least 1 spare trailing byte.
-    unsafe {
-        ptr::copy(p, p.add(1), crate::text::length(p) + 1);
+/// Shifts the NUL-terminated string in `buf` one byte to the right,
+/// inserting a leading NUL byte at `buf[0]`.
+fn shift_right_one(buf: &mut [u8]) {
+    let len = buf
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(buf.len().saturating_sub(1));
+    if len + 1 < buf.len() {
+        buf.copy_within(0..=len, 1);
+        buf[0] = 0;
     }
 }
 pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
@@ -155,18 +160,18 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
                     .to_bytes_with_nul()
                     .len();
                 let buf_slice = core::slice::from_raw_parts_mut(buf, buf_len);
-                let mut stop = match split_stopdir_in_place(buf_slice) {
-                    Some(off) => buf.add(off),
+                let stop = match split_stopdir_in_place(buf_slice) {
+                    Some(off) => {
+                        let full = core::slice::from_raw_parts_mut(buf, super::files::MAX_PATH);
+                        shift_right_one(&mut full[off..]);
+                        buf.add(off + 1)
+                    }
                     None => ptr::null_mut(),
                 };
-                let mut filename = crate::paths::path_tail(buf);
-                if !stop.is_null() {
-                    shift(stop);
-                    stop = stop.add(1);
-                }
-                shift(filename);
-                *filename = 0;
-                filename = filename.add(1);
+                let tail_off = crate::paths::path_tail(buf).offset_from(buf) as usize;
+                let full = core::slice::from_raw_parts_mut(buf, super::files::MAX_PATH);
+                shift_right_one(&mut full[tail_off..]);
+                let filename = buf.add(tail_off + 1);
                 let relative = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *super::retired::curbuf_ptr(),
                 )
@@ -197,7 +202,7 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
 
 #[cfg(test)]
 mod stopdir_tests {
-    use super::split_stopdir_in_place;
+    use super::{shift_right_one, split_stopdir_in_place};
 
     #[test]
     fn split_stopdir_unescapes_semicolons_and_splits_on_unescaped() {
@@ -210,5 +215,12 @@ mod stopdir_tests {
         let mut no_semi = b"tags\\;file\0".to_vec();
         assert_eq!(split_stopdir_in_place(&mut no_semi), None);
         assert_eq!(&no_semi[..10], b"tags;file\0");
+    }
+
+    #[test]
+    fn shift_right_one_inserts_leading_nul_and_preserves_string() {
+        let mut buf = *b"tags\0\0";
+        shift_right_one(&mut buf);
+        assert_eq!(&buf, b"\0tags\0");
     }
 }
