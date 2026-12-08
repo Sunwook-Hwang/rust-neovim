@@ -419,10 +419,7 @@ pub mod host_fns {
             2 => emit_emsg(c"E814: Cannot close window, only autocmd window would remain"),
             3 => emit_emsg(c"E5601: Cannot close window, only floating window would remain"),
             _ => {
-                // SAFETY: Static NUL-terminated CStr on the editor main thread.
-                unsafe {
-                    crate::message::reovim_internal_error(c"win_close_othertab()".as_ptr().cast());
-                }
+                crate::message::iemsg_cstr(c"win_close_othertab()");
             }
         }
     }
@@ -517,20 +514,15 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn list_message_kind() {
-        // SAFETY: Static NUL-terminated CStr on the editor main thread.
-        unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()) };
+        crate::message::msg_ext_set_kind_cstr(c"list_cmd");
     }
     #[inline]
     pub(crate) fn list_message_newline() {
-        // SAFETY: Emits newline character on the editor main thread.
-        unsafe { crate::message::msg_putchar(b'\n' as i32) };
+        crate::message::msg_putchar_safe(b'\n' as i32);
     }
     #[inline]
     pub(crate) fn list_message_output(text: &CStr) {
-        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-        unsafe {
-            crate::message::reovim_msg_outtrans(text.as_ptr().cast_mut().cast(), 0, false);
-        }
+        crate::message::msg_outtrans_bytes(text.to_bytes(), 0, false);
     }
     #[inline]
     pub(crate) fn switch_buffer_error(kind: i32, count: i32, fnum: i32, fname: &str) {
@@ -584,23 +576,16 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn write_damage_warning() {
-        // SAFETY: Static NUL-terminated literals passed to editor message subsystem on the main thread.
-        unsafe {
-            crate::message::reovim_msg_puts_hl(
-                c"\nWARNING: Original file may be lost or damaged\n"
-                    .as_ptr()
-                    .cast(),
-                HLF_E,
-                true,
-            );
-            crate::message::reovim_msg_puts_hl(
-                c"don't quit the editor until the file is successfully written!"
-                    .as_ptr()
-                    .cast(),
-                HLF_E,
-                true,
-            );
-        }
+        crate::message::msg_puts_hl_bytes(
+            b"\nWARNING: Original file may be lost or damaged\n",
+            HLF_E,
+            true,
+        );
+        crate::message::msg_puts_hl_bytes(
+            b"don't quit the editor until the file is successfully written!",
+            HLF_E,
+            true,
+        );
     }
     #[inline]
     pub(crate) fn confirm_changed_write() -> i32 {
@@ -1774,8 +1759,7 @@ pub mod host_fns {
             *crate::message::host::error_silent() == 0 && !*crate::message::host::assert_fails()
         };
         if should_delay {
-            // SAFETY: Main-thread message delay after W14 warning.
-            unsafe { crate::message::reovim_msg_delay(3001, true) };
+            crate::message::msg_delay(3001, true);
         }
     }
 }

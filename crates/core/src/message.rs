@@ -1269,6 +1269,21 @@ fn out_long_bytes(bytes: &[u8], highlight: i32) {
     };
     outtrans_bytes(&bytes[(length - shown) as usize..], highlight, false);
 }
+pub(crate) fn msg_puts_hl_bytes(bytes: &[u8], highlight: i32, history: bool) {
+    puts_bytes(bytes, highlight, history);
+}
+pub(crate) fn msg_outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
+    outtrans_bytes(bytes, highlight, history)
+}
+pub(crate) fn msg_ext_set_kind_cstr(kind: &core::ffi::CStr) {
+    set_kind(kind.as_ptr().cast());
+}
+pub(crate) fn msg_putchar_safe(code: i32) {
+    put_character(code, 0);
+}
+pub(crate) fn msg_delay(milliseconds: u64, ignore: bool) {
+    delay(milliseconds, ignore);
+}
 export!(reovim_msg_puts,(text:*const u8)->(), {
     puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), 0, false);
 });
