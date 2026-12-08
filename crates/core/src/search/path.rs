@@ -45,6 +45,22 @@ unsafe fn cursor() -> *mut crate::value::mbyte::Position {
             .cast()
     }
 }
+/// Pure Safe Rust builder for NUL-terminated path-search regex patterns, optionally
+/// wrapped in `\<...\>` word boundaries and stopping at the first embedded NUL.
+fn build_path_pattern(bytes: &[u8], whole: bool) -> Vec<u8> {
+    let prefix = bytes.split(|&b| b == 0).next().unwrap_or(&[]);
+    let mut out = Vec::with_capacity(prefix.len() + if whole { 5 } else { 1 });
+    if whole {
+        out.extend_from_slice(b"\\<");
+    }
+    out.extend_from_slice(prefix);
+    if whole {
+        out.extend_from_slice(b"\\>");
+    }
+    out.push(0);
+    out
+}
+
 /// # Safety
 /// Host offsets and services refer to the pinned editor, and pattern has len accessible bytes.
 #[allow(clippy::too_many_arguments)]
@@ -64,7 +80,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 ) {
     // SAFETY: Caller upholds the `# Safety` contract for editor state and `pattern[..len]`.
     unsafe {
-        let file_line = crate::allocation::xmalloc(LINE_SIZE).cast::<u8>();
+        let mut file_line_buf = vec![0u8; LINE_SIZE];
+        let file_line = file_line_buf.as_mut_ptr();
         let mut matched: Match = core::mem::zeroed();
         let mut include: Match = core::mem::zeroed();
         let mut define: Match = core::mem::zeroed();
@@ -73,29 +90,18 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 && kind != 2
                 && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
             {
-                let pat = crate::allocation::xmalloc(len + 5).cast::<u8>();
-                let mut n = 0;
-                if whole {
-                    *pat = b'\\';
-                    *pat.add(1) = b'<';
-                    n = 2;
-                }
-                let mut used = 0;
-                while used < len && *pattern.add(used) != 0 {
-                    *pat.add(n) = *pattern.add(used);
-                    used += 1;
-                    n += 1;
-                }
-                if whole {
-                    *pat.add(n) = b'\\';
-                    *pat.add(n + 1) = b'>';
-                    n += 2;
-                }
-                *pat.add(n) = 0;
-                matched.ic =
-                    ignorecase_opt(pat, *retired::ignorecase(), *retired::smartcase()) != 0;
-                matched.prog = reovim_vim_regcomp(pat, i32::from(super::magic_set()));
-                crate::allocation::xfree(pat.cast());
+                let pat_slice = if len == 0 || pattern.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(pattern, len)
+                };
+                let mut pat = build_path_pattern(pat_slice, whole);
+                matched.ic = ignorecase_opt(
+                    pat.as_mut_ptr(),
+                    *retired::ignorecase(),
+                    *retired::smartcase(),
+                ) != 0;
+                matched.prog = reovim_vim_regcomp(pat.as_mut_ptr(), i32::from(super::magic_set()));
                 if matched.prog.is_null() {
                     break 'compile;
                 }
@@ -670,10 +676,23 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 super::retired::reovim_path_ui(17, ptr::null_mut());
             }
         }
-        crate::allocation::xfree(file_line.cast());
         crate::regex::entry_vim_regfree(matched.prog);
         crate::regex::entry_vim_regfree(include.prog);
         crate::regex::entry_vim_regfree(define.prog);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_path_pattern;
+
+    #[test]
+    fn build_path_pattern_wraps_whole_words_and_stops_at_nul() {
+        assert_eq!(build_path_pattern(b"foo", false), b"foo\0");
+        assert_eq!(build_path_pattern(b"foo", true), b"\\<foo\\>\0");
+        assert_eq!(build_path_pattern(b"foo\0bar", true), b"\\<foo\\>\0");
+        assert_eq!(build_path_pattern(b"", false), b"\0");
+        assert_eq!(build_path_pattern(b"", true), b"\\<\\>\0");
     }
 }
 

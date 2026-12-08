@@ -31,7 +31,8 @@ pub unsafe fn select_swap(
         let mut buf_mut = LiveBufferMut::from_raw(buffer).expect("live buffer");
         let buffer_name = buf_mut.read(buf::FNAME);
         let directory_len = string_len(*parts) + 1;
-        let directory = allocation::reovim_xmalloc(directory_len).cast::<u8>();
+        let mut directory_buf = vec![0u8; directory_len];
+        let directory = directory_buf.as_mut_ptr();
         native::copy_option_part(parts, directory, directory_len, c",".as_ptr().cast());
         let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
         loop {
@@ -212,7 +213,6 @@ pub unsafe fn select_swap(
         } else if !*found_directory && **parts == 0 {
             native::make_directory(directory);
         }
-        allocation::reovim_xfree(directory.cast());
         name
     }
 }
