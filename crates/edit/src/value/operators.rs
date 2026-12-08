@@ -245,8 +245,7 @@ fn del_bytes(count: i32, fixpos: bool, use_delcombine: bool) {
 
 #[inline]
 fn smsg_bytes_safe(attr: i32, bytes: &[u8]) {
-    // SAFETY: `smsg_bytes` formats a message on the main editor thread.
-    unsafe { crate::message::smsg_bytes(attr, bytes) };
+    crate::message::smsg_bytes(attr, bytes);
 }
 
 fn emsg_cstr(msg: &core::ffi::CStr) {
