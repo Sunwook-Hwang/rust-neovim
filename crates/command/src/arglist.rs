@@ -230,23 +230,21 @@ pub mod retired {
         unsafe { crate::paths::native::adjust_slashes(p) }
     }
 
-    fn lock_error() {
+    fn emit_emsg(msg: &'static core::ffi::CStr) {
         // SAFETY: Static NUL-terminated error string on the editor main thread.
-        unsafe {
-            crate::message::emsg(
-                c"E1156: Cannot change the argument list recursively"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+        unsafe { crate::message::emsg(msg.as_ptr().cast()) };
+    }
+
+    fn lock_error() {
+        emit_emsg(c"E1156: Cannot change the argument list recursively");
     }
 
     unsafe extern "C" fn no_match(pattern: *const u8) {
-        // SAFETY: `pattern` is null or a valid NUL-terminated string on the editor main thread.
-        unsafe {
-            if pattern.is_null() {
-                crate::message::emsg(c"E479: No match".as_ptr().cast());
-            } else {
+        if pattern.is_null() {
+            emit_emsg(c"E479: No match");
+        } else {
+            // SAFETY: `pattern` is a valid NUL-terminated string on the editor main thread.
+            unsafe {
                 crate::message::semsg_fmt(
                     c"E480: No match: %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(pattern)],
@@ -265,8 +263,7 @@ pub mod retired {
             c"E16: Invalid range",
         ];
         let msg = ERRORS.get(which as usize).copied().unwrap_or(ERRORS[4]);
-        // SAFETY: Static NUL-terminated error string on the editor main thread.
-        unsafe { crate::message::emsg(msg.as_ptr().cast()) };
+        emit_emsg(msg);
     }
 
     fn all_error(command_window: bool) {
@@ -275,8 +272,7 @@ pub mod retired {
         } else {
             c"E1159: Cannot split a window when closing the buffer"
         };
-        // SAFETY: Static NUL-terminated error string on the editor main thread.
-        unsafe { crate::message::emsg(msg.as_ptr().cast()) };
+        emit_emsg(msg);
     }
 
     static STATE_HOST: OnceLock<Host> = OnceLock::new();

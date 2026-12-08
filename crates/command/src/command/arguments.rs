@@ -204,17 +204,8 @@ pub unsafe extern "C" fn reovim_cmd_one_letter(p: *const u8, index: *mut i32) ->
         }
     }
 }
-/// # Safety
-/// Host IDs are the five Native expression command IDs.
 pub extern "C" fn reovim_cmd_has_expr_args(id: i32) -> bool {
-    unsafe {
-        let ids = self::ids();
-        id == *ids.add(6)
-            || id == *ids.add(7)
-            || id == *ids.add(8)
-            || id == *ids.add(9)
-            || id == *ids.add(10)
-    }
+    super::ex_docmd_retired::reovim_ex_argument_ids[6..=10].contains(&id)
 }
 /// # Safety
 /// Input is writable through NUL; compose implements the existing Native Unicode policy.
