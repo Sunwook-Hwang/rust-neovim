@@ -89,12 +89,9 @@ impl EditorFuzzyEnv {
                 .get()
                 .cast_const()
                 .cast::<u32>();
-            let curbuf = *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>();
-            let chartab = reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf)
-                .field(reovim_state::typed_refs::buf::CHARTAB)
+            let chartab = crate::value::window::host::curbuf_live()
+                .expect("live curbuf")
+                .field_ptr(reovim_state::typed_refs::buf::CHARTAB)
                 .cast::<u64>();
             ((cmp_flags & 2) != 0, chartab)
         };
@@ -899,18 +896,10 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
         let mut looped = false;
         let whole = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_mode() == 3;
         let line_count = || {
-            ptr::read_unaligned(
-                buffer
-                    .cast::<u8>()
-                    .add(crate::value::abi_types::LINE_COUNT_OFFSET)
-                    .cast::<i32>(),
-            )
+            reovim_state::typed_refs::LiveBuffer::from_raw(buffer)
+                .map_or(0, |b| b.read(reovim_state::typed_refs::buf::LINES))
         };
-        let end = if buffer
-            == *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
+        let end = if crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buffer)
         {
             *start
         } else {

@@ -34,11 +34,10 @@ use reovim_base::{
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
 
-const BUF_ML_LINE_COUNT: usize = 8;
 const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 const UTF8PROC_CASEFOLD: i32 = 1024;
-const OFF_W_CURSOR: usize = 136;
+const OFF_W_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 
 const KEEP: i32 = 1;
 const COUNT: i32 = 2;
@@ -63,7 +62,10 @@ pub(crate) fn buffer() -> *mut c_void {
 }
 fn line_count() -> i32 {
     // SAFETY: `buffer()` is a live buffer pointer on the main editor thread.
-    unsafe { *field(buffer(), BUF_ML_LINE_COUNT) }
+    unsafe {
+        reovim_base::typed_refs::LiveBuffer::from_raw(buffer())
+            .map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES))
+    }
 }
 use crate::spell_suggest_list::win_langs as languages;
 fn entry(index: i32) -> *mut Language {

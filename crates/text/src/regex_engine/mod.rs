@@ -739,9 +739,9 @@ pub struct AChar {
 }
 
 /// `offsetof(win_T, w_cursor)`.
-pub const WINDOW_CURSOR: usize = 136;
+pub const WINDOW_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 /// `offsetof(win_T, w_buffer)`.
-pub const WINDOW_BUFFER: usize = 8;
+pub const WINDOW_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
 
 #[inline(always)]
 pub fn grapheme_break() -> grapheme::Break {

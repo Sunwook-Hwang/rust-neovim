@@ -41,35 +41,31 @@ fn split_output_lines(data: &mut [u8], binary: bool) -> (Vec<(usize, usize)>, us
     (lines, start)
 }
 pub(super) fn reovim_read_input(out: &mut NativeVec<u8>) {
-    // SAFETY: `current_buf()` points to a live `buf_T` and `out` is a valid `NativeVec<u8>` out-buffer.
+    use reovim_state::typed_refs::buf;
+    let cur = crate::value::window::host::curbuf_live().expect("live curbuf");
+    // SAFETY: `cur` is a live `buf_T` and `out` is a valid `NativeVec<u8>` out-buffer.
     unsafe {
-        let buf = *crate::value::window::host::current_buf();
         window::reovim_read_buffer_into(
-            buf,
-            buf.byte_add(crate::storage::undo::retired::B_OP_START)
-                .cast::<i32>()
-                .read(),
-            buf.byte_add(crate::storage::undo::retired::B_OP_END)
-                .cast::<i32>()
-                .read(),
+            cur.as_ptr(),
+            cur.read(buf::OP_START).line,
+            cur.read(buf::OP_END).line,
             (out as *mut NativeVec<u8>).cast(),
         );
     }
 }
 fn append(line: &mut [u8], explicit_len: bool) -> i32 {
+    use reovim_state::typed_refs::win;
     let len = if explicit_len { line.len() as i32 } else { 0 };
-    // SAFETY: `current_win()` points to a live `win_T`, `win::CURSOR` starts with `i32` line, and `line` is valid for `ml_append_current`.
+    let mut curwin = crate::value::window::host::curwin_live_mut().expect("live curwin");
+    let mut pos = curwin.read(win::CURSOR);
+    let before = pos.line;
+    pos.line = before + 1;
+    curwin.write(win::CURSOR, pos);
+    // SAFETY: `line` is valid for `ml_append_current` on the main editor thread.
     unsafe {
-        let lnum = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::CURSOR)
-        .cast::<i32>();
-        let before = *lnum;
-        *lnum = before + 1;
         memline::reovim_ml_append_current(before, line.as_mut_ptr(), len, 0);
-        *lnum
     }
+    pos.line
 }
 pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
     let size = data.len();
