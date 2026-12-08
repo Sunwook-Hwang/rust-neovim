@@ -1,22 +1,27 @@
 //! Ex Normal execution, saved typeahead and debugger state on Native-owned storage.
 use super::{
-    arguments::reovim_cmd_check_nextcmd,
+    arguments::check_nextcmd_offset,
     ex_docmd_retired::normal_native as native,
-    filename::filename_error_text,
+    filename::filename_error_cstr,
     lifecycle::reovim_cmd_expression_locked,
     lines::{Getter, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
-    operations::{Operator, cursor},
+    operations::Operator,
     ranges::Exarg,
 };
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
     allocation::reovim_xfree,
-    message::{FormatArg, emsg, smsg_fmt},
+    message::{FormatArg, emsg_cstr, smsg_fmt},
     os_shell::utfc_ptr2len,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
     value::abi_types::SavedTypeahead,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use native::id;
+use reovim_state::typed_refs::{LiveExarg, buf, exarg, win};
 
 /// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
 /// continuation byte equal to `special` (`K_SPECIAL`), inserts `[esc1, esc2]` after it.
@@ -72,6 +77,137 @@ pub(crate) fn format_uncaught_exception(val: &[u8], max_bytes: usize) -> Vec<u8>
     out.extend_from_slice(&val[..val_take]);
     out.push(0);
     out
+}
+
+/// Resolves the register byte for `:@` (defaults to `b'@'` when empty).
+pub(crate) fn resolve_at_register(arg: &[u8]) -> i32 {
+    i32::from(arg.first().copied().filter(|&b| b != 0).unwrap_or(b'@'))
+}
+
+/// Returns whether a `cpoptions` byte slice contains `flag`.
+pub(crate) fn cpoptions_has_flag(cpo: &[u8], flag: u8) -> bool {
+    cpo.contains(&flag)
+}
+
+/// Parsed `:wincmd` argument in Safe Rust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WincmdParse {
+    /// `g` or `<C-G>` without a following command byte.
+    MissingSubcommand,
+    Parsed {
+        cmd: i32,
+        extra: i32,
+        nextcmd_offset: Option<usize>,
+        trailing_invalid: bool,
+    },
+}
+
+/// Parses a `:wincmd` argument slice without raw pointer arithmetic.
+pub(crate) fn parse_wincmd_arg(arg: &[u8]) -> WincmdParse {
+    let first = arg.first().copied().unwrap_or(0);
+    let (extra, rest_offset) = if matches!(first, b'g' | 7) {
+        let Some(&second) = arg.get(1).filter(|&&b| b != 0) else {
+            return WincmdParse::MissingSubcommand;
+        };
+        (i32::from(second), 2)
+    } else {
+        (0, 1.min(arg.len()))
+    };
+    let rest = &arg[rest_offset..];
+    let nextcmd_offset = check_nextcmd_offset(rest).map(|off| rest_offset + off);
+    let trimmed_start = rest
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(rest.len());
+    let trailing_invalid =
+        !matches!(rest.get(trimmed_start), None | Some(b'"')) && nextcmd_offset.is_none();
+    WincmdParse::Parsed {
+        cmd: i32::from(first as i8),
+        extra,
+        nextcmd_offset,
+        trailing_invalid,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProfileCmdKind {
+    Else,
+    TryOrCatch,
+    Finally,
+    EndBlock,
+    Other,
+}
+
+impl ProfileCmdKind {
+    fn from_cmdidx(cmdidx: i32) -> Self {
+        if cmdidx == id(11) {
+            Self::Else
+        } else if cmdidx == id(14) || cmdidx == id(15) {
+            Self::TryOrCatch
+        } else if cmdidx == id(17) {
+            Self::Finally
+        } else if (18..22).any(|i| cmdidx == id(i)) {
+            Self::EndBlock
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Pure Safe Rust predicate deciding whether an Ex command line should be profiled given
+/// the current `ConditionalStack` and exception-aborting state.
+pub(crate) fn should_profile_command(
+    cmdidx: i32,
+    ex_skip: bool,
+    cstack: &crate::ex_eval::cleanup::ConditionalStack,
+    exc_aborting: bool,
+) -> bool {
+    let index = cstack.index;
+    let flag_at = |i: i32| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|u| cstack.flags.get(u))
+            .copied()
+            .unwrap_or(0)
+    };
+    let outer_active =
+        !ex_skip || index == 0 || (index > 0 && (flag_at(index - 1) & id(10)) != 0);
+    if !outer_active {
+        return false;
+    }
+    let skip = match ProfileCmdKind::from_cmdidx(cmdidx) {
+        ProfileCmdKind::Else => {
+            !exc_aborting
+                && !(index >= 0 && (flag_at(index) & id(12)) != 0 && (flag_at(index) & id(13)) == 0)
+        }
+        ProfileCmdKind::TryOrCatch => {
+            exc_aborting || !(index >= 0 && (flag_at(index) & (id(10) | id(16))) == 0)
+        }
+        ProfileCmdKind::Finally => false,
+        ProfileCmdKind::EndBlock => exc_aborting,
+        ProfileCmdKind::Other => ex_skip,
+    };
+    !skip
+}
+
+#[inline]
+fn current_cursor_line() -> i32 {
+    crate::value::window::host::curwin_live()
+        .expect("curwin is non-null")
+        .read(win::CURSOR)
+        .line
+}
+
+#[inline]
+fn set_cursor_position(line: i32, reset_col: bool) -> *mut c_void {
+    let mut cw = crate::value::window::host::curwin_live_mut().expect("curwin is non-null");
+    let mut pos = cw.read(win::CURSOR);
+    pos.line = line;
+    if reset_col {
+        pos.col = 0;
+    }
+    cw.write(win::CURSOR, pos);
+    cw.as_ptr()
 }
 #[repr(C)]
 pub struct SavedState {
@@ -165,8 +301,6 @@ impl Default for DebugState {
         }
     }
 }
-use super::ranges::cur_window as win;
-use native::id;
 pub(crate) extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
     // SAFETY: `saved` is aligned storage; active editor globals are initialized on the main thread.
     unsafe {
@@ -188,23 +322,24 @@ pub(crate) extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
 pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
     // SAFETY: `saved` came from `reovim_save_current_state` on the editor main thread.
     unsafe {
-        native::restore_typeahead(ptr::addr_of_mut!((*saved).typeahead));
-        reovim_base::editor_globals::set_msg_scroll((*saved).scroll);
+        let saved = &mut *saved;
+        native::restore_typeahead(&raw mut saved.typeahead);
+        reovim_base::editor_globals::set_msg_scroll(saved.scroll);
         if reovim_base::editor_globals::force_restart_edit() != 0 {
             reovim_base::editor_globals::set_force_restart_edit(0);
         } else {
-            reovim_base::editor_globals::set_restart_edit((*saved).restart);
+            reovim_base::editor_globals::set_restart_edit(saved.restart);
         }
-        *native::finish() = (*saved).finish;
-        reovim_base::editor_globals::set_opcount((*saved).count);
-        reovim_base::editor_globals::set_reg_executing((*saved).register);
+        *native::finish() = saved.finish;
+        reovim_base::editor_globals::set_opcount(saved.count);
+        reovim_base::editor_globals::set_reg_executing(saved.register);
         reovim_base::editor_globals::set_pending_end_reg_executing(i32::from(
-            (*saved).pending_register,
+            saved.pending_register,
         ));
         reovim_base::editor_globals::set_msg_didout(
-            reovim_base::editor_globals::msg_didout() | (*saved).did_out,
+            reovim_base::editor_globals::msg_didout() | saved.did_out,
         );
-        *native::state() = (*saved).state;
+        *native::state() = saved.state;
         super::ex_docmd_retired::ui_cursor_shape();
     }
 }
@@ -243,36 +378,36 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
 pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
     // SAFETY: `saved` came from `reovim_save_debug` on the editor main thread.
     unsafe {
+        let saved = &*saved;
         *ex_life::suppress() = false;
-        *ex_exc::try_level() = (*saved).try_level;
-        *ex_exc::force_abort() = (*saved).force_abort != 0;
-        *ex_life::caught() = (*saved).caught.cast();
-        super::ex_docmd_retired::v_exception((*saved).exception);
-        super::ex_docmd_retired::v_throwpoint((*saved).throwpoint);
-        *ex_exc::errors() = (*saved).errors;
-        *ex_exc::interrupted().cast_mut() = (*saved).interrupted != 0;
-        *ex_exc::thrown() = (*saved).thrown;
-        reovim_base::editor_globals::set_need_rethrow((*saved).rethrow != 0);
-        *native::check_stack() = (*saved).check_stack != 0;
-        *ex_exc::current() = (*saved).current;
+        *ex_exc::try_level() = saved.try_level;
+        *ex_exc::force_abort() = saved.force_abort != 0;
+        *ex_life::caught() = saved.caught.cast();
+        super::ex_docmd_retired::v_exception(saved.exception);
+        super::ex_docmd_retired::v_throwpoint(saved.throwpoint);
+        *ex_exc::errors() = saved.errors;
+        *ex_exc::interrupted().cast_mut() = saved.interrupted != 0;
+        *ex_exc::thrown() = saved.thrown;
+        reovim_base::editor_globals::set_need_rethrow(saved.rethrow != 0);
+        *native::check_stack() = saved.check_stack != 0;
+        *ex_exc::current() = saved.current;
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
+        let ex = LiveExarg::from_raw(e.cast()).expect("Exarg pointer is non-null");
         let old_len = (*native::type_buffer()).length;
-        (*cursor()).line = (*e).line2;
-        crate::value::window::host::check_cursor_col(win());
-        let register = if *(*e).arg == 0 {
-            i32::from(b'@')
+        let wp = set_cursor_position(ex.read(exarg::LAST_LINE), false);
+        crate::value::window::host::check_cursor_col(wp);
+        let register = resolve_at_register(ex.read_cstr_bytes(exarg::ARGUMENT));
+        let cpo_ptr = *crate::command::ex_docmd_retired::filename_native::cpoptions();
+        let cpo_bytes = if cpo_ptr.is_null() {
+            &[][..]
         } else {
-            i32::from(*(*e).arg)
+            CStr::from_ptr(cpo_ptr.cast()).to_bytes()
         };
-        let cpo = *crate::command::ex_docmd_retired::filename_native::cpoptions();
-        let option = !cpo.is_null()
-            && core::ffi::CStr::from_ptr(cpo.cast())
-                .to_bytes()
-                .contains(&(id(0) as u8));
+        let option = cpoptions_has_flag(cpo_bytes, id(0) as u8);
         if super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) == 0 {
             super::ex_docmd_retired::beep_flush();
             return;
@@ -328,48 +463,45 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if !reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
-            .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null()
-            && *native::state() & id(2) != 0
-        {
-            emsg(
-                c"Can't re-enter normal mode from terminal mode"
-                    .as_ptr()
-                    .cast(),
-            );
+        let in_terminal = crate::value::window::host::curbuf_live()
+            .is_some_and(|b| !b.read(buf::TERMINAL).is_null());
+        if in_terminal && *native::state() & id(2) != 0 {
+            emsg_cstr(c"Can't re-enter normal mode from terminal mode");
             return;
         }
         if reovim_cmd_expression_locked() {
-            emsg(filename_error_text(14));
+            emsg_cstr(filename_error_cstr(14));
             return;
         }
         if i64::from(reovim_base::editor_globals::ex_normal_busy()) >= *native::maximum_depth() {
-            emsg(filename_error_text(15));
+            emsg_cstr(filename_error_cstr(15));
             return;
         }
-        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let ex = &mut *e;
+        let arg_bytes = if ex.arg.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(ex.arg.cast()).to_bytes()
+        };
         let mut escaped_arg =
             escape_normal_arg(arg_bytes, id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
+                // `arg_bytes` is a prefix of a NUL-terminated C string, so every `tail` slice
+                // remains NUL-terminated for `utfc_ptr2len`.
                 utfc_ptr2len(tail.as_ptr()) as usize
             });
         reovim_base::editor_globals::add_ex_normal_busy(1);
         let mut saved = SavedState::default();
         if reovim_save_current_state(&raw mut saved) {
+            let remap = if ex.forceit != 0 { id(6) } else { id(7) };
             loop {
-                if (*e).addr_count != 0 {
-                    (*cursor()).line = (*e).line1;
-                    (*e).line1 += 1;
-                    (*cursor()).col = 0;
-                    super::ex_docmd_retired::check_cursor_moved(win());
+                if ex.addr_count != 0 {
+                    let wp = set_cursor_position(ex.line1, true);
+                    ex.line1 += 1;
+                    super::ex_docmd_retired::check_cursor_moved(wp);
                 }
-                let cmd_ptr = escaped_arg.as_mut().map_or((*e).arg, Vec::as_mut_ptr);
-                reovim_execute_normal_command(
-                    cmd_ptr,
-                    if (*e).forceit != 0 { id(6) } else { id(7) },
-                    false,
-                );
-                if (*e).addr_count <= 0 || (*e).line1 > (*e).line2 || *ex_exc::interrupted() {
+                let cmd_ptr = escaped_arg.as_mut().map_or(ex.arg, Vec::as_mut_ptr);
+                reovim_execute_normal_command(cmd_ptr, remap, false);
+                if ex.addr_count <= 0 || ex.line1 > ex.line2 || *ex_exc::interrupted() {
                     break;
                 }
             }
@@ -384,88 +516,90 @@ pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let mut extra = 0;
-        let p = if matches!(*(*e).arg, b'g' | 7) {
-            if *(*e).arg.add(1) == 0 {
-                emsg(filename_error_text(13));
-                return;
-            }
-            extra = i32::from(*(*e).arg.add(1));
-            (*e).arg.add(2)
+        let ex = &mut *e;
+        let arg_ptr = ex.arg;
+        let arg_bytes = if arg_ptr.is_null() {
+            &[][..]
         } else {
-            (*e).arg.add(1)
+            CStr::from_ptr(arg_ptr.cast()).to_bytes()
         };
-        (*e).nextcmd = reovim_cmd_check_nextcmd(p);
-        let p = crate::text::reovim_text_skipwhite(p);
-        if *p != 0 && *p != b'"' && (*e).nextcmd.is_null() {
-            emsg(filename_error_text(13));
-        } else if (*e).skip == 0 {
-            *native::postponed_flags() = *native::modifier_split();
-            reovim_base::editor_globals::set_postponed_split_tab(*native::modifier_tab());
-            super::ex_docmd_retired::do_window(
-                i32::from(*(*e).arg as i8),
-                if (*e).addr_count > 0 { (*e).line2 } else { 0 },
+        match parse_wincmd_arg(arg_bytes) {
+            WincmdParse::MissingSubcommand => {
+                emsg_cstr(filename_error_cstr(13));
+            }
+            WincmdParse::Parsed {
+                cmd,
                 extra,
-            );
-            *native::postponed_flags() = 0;
-            reovim_base::editor_globals::set_postponed_split_tab(0);
+                nextcmd_offset,
+                trailing_invalid,
+            } => {
+                ex.nextcmd = nextcmd_offset.map_or(ptr::null_mut(), |off| arg_ptr.add(off));
+                if trailing_invalid {
+                    emsg_cstr(filename_error_cstr(13));
+                } else if ex.skip == 0 {
+                    *native::postponed_flags() = *native::modifier_split();
+                    reovim_base::editor_globals::set_postponed_split_tab(*native::modifier_tab());
+                    super::ex_docmd_retired::do_window(
+                        cmd,
+                        if ex.addr_count > 0 { ex.line2 } else { 0 },
+                        extra,
+                    );
+                    *native::postponed_flags() = 0;
+                    reovim_base::editor_globals::set_postponed_split_tab(0);
+                }
+            }
         }
     }
 }
 /// # Safety
 /// Scrollbind iteration follows live Native window lists and refreshes current-window options across callbacks.
 pub extern "C" fn reovim_ex_syncbind() {
+    let old_line = current_cursor_line();
     // SAFETY: Main-thread `curwin` and `firstwin` lists are initialized.
     unsafe {
-        let old = (*cursor()).line;
         crate::command::ex_docmd_retired::setpcmark();
         let mut top = 1;
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-            .read(reovim_state::typed_refs::win::SCROLLBIND)
-            != 0
+        if let Some(cw) = crate::value::window::host::curwin_live()
+            && cw.read(win::SCROLLBIND) != 0
         {
-            top = super::ex_docmd_retired::get_vtopline(win());
-            let mut w = *super::ranges::first_window();
-            while !w.is_null() {
-                let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-                let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
-                if win_ref.read(reovim_state::typed_refs::win::SCROLLBIND) != 0 && !b.is_null() {
+            top = super::ex_docmd_retired::get_vtopline(cw.as_ptr());
+            for w in crate::value::window::host::windows_live_iter() {
+                if w.read(win::SCROLLBIND) != 0
+                    && let Some(b) = w.buffer()
+                {
                     let y = super::ex_docmd_retired::plines_m_win_fill(
-                        w,
+                        w.as_ptr(),
                         1,
-                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                            .read(reovim_state::typed_refs::buf::LINES),
-                    ) - super::ex_docmd_retired::get_scrolloff_value(win()) as i32;
+                        b.line_count(),
+                    ) - super::ex_docmd_retired::get_scrolloff_value(cw.as_ptr()) as i32;
                     top = top.min(y);
                 }
-                w = win_ref.read(reovim_state::typed_refs::win::NEXT);
             }
             top = top.max(1);
         }
-        let mut w = *super::ranges::first_window();
-        while !w.is_null() {
-            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-            if win_ref.read(reovim_state::typed_refs::win::SCROLLBIND) != 0 {
-                let y = top - super::ex_docmd_retired::get_vtopline(w);
+        let mut next_win = crate::value::window::host::firstwin_live_mut();
+        while let Some(mut w) = next_win {
+            if w.read(win::SCROLLBIND) != 0 {
+                let wp = w.as_ptr();
+                let y = top - super::ex_docmd_retired::get_vtopline(wp);
                 if y > 0 {
-                    super::ex_docmd_retired::scrollup(w, y, true);
+                    super::ex_docmd_retired::scrollup(wp, y, true);
                 } else {
-                    super::ex_docmd_retired::scrolldown(w, -y, 1);
+                    super::ex_docmd_retired::scrolldown(wp, -y, 1);
                 }
-                win_ref.write(reovim_state::typed_refs::win::SCROLLBIND_POS, top);
-                redraw_later(w, id(8));
-                super::ex_docmd_retired::cursor_correct(w);
-                win_ref.write(reovim_state::typed_refs::win::REDR_STATUS, true);
+                w.write(win::SCROLLBIND_POS, top);
+                redraw_later(wp, id(8));
+                super::ex_docmd_retired::cursor_correct(wp);
+                w.set_redr_status(true);
             }
-            w = win_ref.read(reovim_state::typed_refs::win::NEXT);
+            next_win = w.into_next();
         }
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-            .read(reovim_state::typed_refs::win::SCROLLBIND)
-            != 0
+        if crate::value::window::host::curwin_live()
+            .is_some_and(|w| w.read(win::SCROLLBIND) != 0)
         {
             reovim_base::editor_globals::set_did_syncbind(true);
             super::ex_docmd_retired::checkpcmark();
-            if old != (*cursor()).line {
+            if old_line != current_cursor_line() {
                 super::ex_docmd_retired::ins_typebuf(
                     c"\x0f".as_ptr().cast_mut().cast(),
                     id(6),
@@ -508,37 +642,31 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
     getter: Option<Getter>,
     cookie: *mut c_void,
 ) {
+    if reovim_base::editor_globals::do_profiling() != id(9) {
+        return;
+    }
     // SAFETY: `e` and `stack` are valid `Exarg` / `ConditionalStack` pointers on the main thread.
     unsafe {
+        let ex = &*e;
         let cstack = &*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
-        let index = cstack.index;
-        let active = |i: i32| cstack.flags[i as usize];
-        if reovim_base::editor_globals::do_profiling() == id(9)
-            && ((*e).skip == 0 || index == 0 || (index > 0 && active(index - 1) & id(10) != 0))
-        {
-            let mut skip = *ex_exc::errors() != 0 || *ex_exc::interrupted() || *ex_exc::thrown();
-            if (*e).cmdidx == id(11) {
-                skip = !skip
-                    && !(index >= 0 && active(index) & id(12) != 0 && active(index) & id(13) == 0);
-            } else if (*e).cmdidx == id(14) || (*e).cmdidx == id(15) {
-                skip = skip || !(index >= 0 && active(index) & (id(10) | id(16)) == 0);
-            } else if (*e).cmdidx == id(17) {
-                skip = false;
-            } else if !(18..22).any(|i| (*e).cmdidx == id(i)) {
-                skip = (*e).skip != 0;
-            }
-            if !skip {
-                let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
-                if reovim_cmd_getline_equal(getter, cookie, native::function_getter()) {
-                    super::ex_docmd_retired::func_line_exec(reovim_cmd_getline_cookie(
-                        getter, cookie,
-                    ));
-                } else if reovim_cmd_getline_equal(getter, cookie, native::source_getter()) {
-                    super::ex_docmd_retired::script_line_exec();
-                }
+        let exc_aborting = *ex_exc::errors() != 0 || *ex_exc::interrupted() || *ex_exc::thrown();
+        if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
+            let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
+            if reovim_cmd_getline_equal(getter, cookie, native::function_getter()) {
+                super::ex_docmd_retired::func_line_exec(reovim_cmd_getline_cookie(
+                    getter, cookie,
+                ));
+            } else if reovim_cmd_getline_equal(getter, cookie, native::source_getter()) {
+                super::ex_docmd_retired::script_line_exec();
             }
         }
     }
+}
+
+enum ThrownPayload {
+    Text(Vec<u8>),
+    Messages(*mut crate::ex_eval::Message),
+    Empty,
 }
 
 /// # Safety
@@ -546,58 +674,56 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
 pub extern "C-unwind" fn reovim_handle_did_throw() {
     // SAFETY: Main-thread exception globals and stack state are initialized and non-null on throw.
     unsafe {
-        assert!(!(*ex_exc::current()).is_null());
-        let mut text: Option<Vec<u8>> = None;
-        let mut messages = ptr::null_mut();
-        let exception = (*ex_exc::current()).cast::<crate::ex_eval::lifecycle::Exception>();
-        match (*exception).kind {
+        let current_ptr = *ex_exc::current();
+        assert!(!current_ptr.is_null());
+        let exception = &mut *current_ptr.cast::<crate::ex_eval::lifecycle::Exception>();
+        let payload = match exception.kind {
             0 => {
-                let val_bytes = if (*exception).value.is_null() {
+                let val_bytes = if exception.value.is_null() {
                     &[][..]
                 } else {
-                    core::ffi::CStr::from_ptr((*exception).value.cast()).to_bytes()
+                    CStr::from_ptr(exception.value.cast()).to_bytes()
                 };
-                text = Some(format_uncaught_exception(
+                ThrownPayload::Text(format_uncaught_exception(
                     val_bytes,
                     crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1,
-                ));
+                ))
             }
             1 => {
-                messages = (*exception).messages;
-                (*exception).messages = ptr::null_mut();
+                let msgs = exception.messages;
+                exception.messages = ptr::null_mut();
+                ThrownPayload::Messages(msgs)
             }
-            _ => {}
-        }
-        crate::runtime::reovim_estack_push(
-            id(22),
-            (*exception).throw_name,
-            (*exception).throw_line,
-        );
+            _ => ThrownPayload::Empty,
+        };
+        crate::runtime::reovim_estack_push(id(22), exception.throw_name, exception.throw_line);
         let stack_len = (*super::ex_docmd_retired::line_native::stack()).len;
-        (*(*ex_exc::current()).cast::<crate::ex_eval::lifecycle::Exception>()).throw_name =
-            ptr::null_mut();
+        exception.throw_name = ptr::null_mut();
         crate::ex_eval::lifecycle::reovim_discard_current_exception();
         if *ex_exc::silent() == 0 {
             *ex_life::suppress() = true;
             *ex_exc::force_abort() = true;
         }
-        if !messages.is_null() {
-            loop {
-                let next = (*messages).next;
-                super::ex_docmd_retired::reovim_normal_command_multiline(
-                    (*messages).message,
-                    (*messages).multiline,
-                );
-                reovim_xfree((*messages).message.cast());
-                reovim_xfree((*messages).source.cast());
-                reovim_xfree(messages.cast());
-                messages = next;
-                if messages.is_null() {
-                    break;
+        match payload {
+            ThrownPayload::Messages(mut messages) => {
+                while !messages.is_null() {
+                    let next = (*messages).next;
+                    super::ex_docmd_retired::reovim_normal_command_multiline(
+                        (*messages).message,
+                        (*messages).multiline,
+                    );
+                    reovim_xfree((*messages).message.cast());
+                    reovim_xfree((*messages).source.cast());
+                    reovim_xfree(messages.cast());
+                    messages = next;
                 }
             }
-        } else if let Some(msg) = text {
-            emsg(msg.as_ptr());
+            ThrownPayload::Text(msg) => {
+                if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
+                    emsg_cstr(cstr);
+                }
+            }
+            ThrownPayload::Empty => {}
         }
         reovim_xfree(
             crate::command::ex_docmd_retired::filename_native::sourcing_name()
@@ -611,7 +737,11 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape_normal_arg, format_uncaught_exception};
+    use super::{
+        WincmdParse, cpoptions_has_flag, escape_normal_arg, format_uncaught_exception, id,
+        parse_wincmd_arg, resolve_at_register, should_profile_command,
+    };
+    use crate::ex_eval::cleanup::ConditionalStack;
 
     #[test]
     fn escape_normal_arg_zero_allocs_plain_and_escapes_continuation_special() {
@@ -645,5 +775,90 @@ mod tests {
             format_uncaught_exception(b"abcdef", 30),
             b"E605: Exception not caught: ab\0"
         );
+    }
+
+    #[test]
+    fn resolve_at_register_and_cpoptions_flag() {
+        assert_eq!(resolve_at_register(b""), i32::from(b'@'));
+        assert_eq!(resolve_at_register(b"\0x"), i32::from(b'@'));
+        assert_eq!(resolve_at_register(b"a"), i32::from(b'a'));
+        assert!(cpoptions_has_flag(b"aABceFs", b'e'));
+        assert!(!cpoptions_has_flag(b"aABcFs", b'e'));
+    }
+
+    #[test]
+    fn parse_wincmd_arg_handles_subcommands_comments_and_nextcmd() {
+        assert_eq!(parse_wincmd_arg(b"g"), WincmdParse::MissingSubcommand);
+        assert_eq!(parse_wincmd_arg(b"\x07"), WincmdParse::MissingSubcommand);
+        assert_eq!(
+            parse_wincmd_arg(b"gv"),
+            WincmdParse::Parsed {
+                cmd: i32::from(b'g'),
+                extra: i32::from(b'v'),
+                nextcmd_offset: None,
+                trailing_invalid: false,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b"\x07f  | echo"),
+            WincmdParse::Parsed {
+                cmd: 7,
+                extra: i32::from(b'f'),
+                nextcmd_offset: Some(5),
+                trailing_invalid: false,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b"j  \" comment"),
+            WincmdParse::Parsed {
+                cmd: i32::from(b'j'),
+                extra: 0,
+                nextcmd_offset: None,
+                trailing_invalid: false,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b"j  extra"),
+            WincmdParse::Parsed {
+                cmd: i32::from(b'j'),
+                extra: 0,
+                nextcmd_offset: None,
+                trailing_invalid: true,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b""),
+            WincmdParse::Parsed {
+                cmd: 0,
+                extra: 0,
+                nextcmd_offset: None,
+                trailing_invalid: false,
+            }
+        );
+    }
+
+    #[test]
+    fn should_profile_command_evaluates_cstack_and_exceptions() {
+        let mut cstack = ConditionalStack::default();
+        // Empty cstack (index = -1): outer gate blocks skipped commands, allows unskipped `Other`.
+        assert!(!should_profile_command(999, true, &cstack, false));
+        assert!(should_profile_command(999, false, &cstack, false));
+
+        // `finally` always profiles when outer gate passes.
+        assert!(should_profile_command(id(17), false, &cstack, true));
+
+        // `else` (`id(11)`) at index 0 with CSF_TRUE (`id(12)`) and without CSF_ELSE (`id(13)`).
+        cstack.index = 0;
+        cstack.flags[0] = id(12);
+        assert!(should_profile_command(id(11), true, &cstack, false));
+
+        // `try` (`id(14)`) requires no CSF_ACTIVE|CSF_TRY (`id(10)|id(16)`) and no aborting exc.
+        cstack.flags[0] = 0;
+        assert!(should_profile_command(id(14), false, &cstack, false));
+        assert!(!should_profile_command(id(14), false, &cstack, true));
+
+        // `endtry` (`id(18)`) skips only when an exception/error/interrupt is aborting.
+        assert!(should_profile_command(id(18), false, &cstack, false));
+        assert!(!should_profile_command(id(18), false, &cstack, true));
     }
 }

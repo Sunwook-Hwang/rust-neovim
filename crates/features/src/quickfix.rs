@@ -22,7 +22,12 @@ pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
 use crate::value::{self, Callback, CallbackPayload, Value};
-use core::{ffi::c_void, ptr, sync::atomic::Ordering};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+    sync::atomic::Ordering,
+};
+use reovim_state::typed_refs::{FieldOffset, LiveWindowMut, WindowTag, win};
 #[repr(C)]
 pub struct Entry {
     pub next: *mut Entry,
@@ -150,6 +155,36 @@ impl List {
     #[inline]
     pub fn bump_changed(&mut self) {
         self.changed = self.changed.wrapping_add(1);
+    }
+
+    /// Resets item-level list state after linked entries have been freed.
+    #[inline]
+    pub fn reset_items_state(&mut self) {
+        self.first = ptr::null_mut();
+        self.current = ptr::null_mut();
+        self.index = 0;
+        self.last = ptr::null_mut();
+        self.none_valid = true;
+        self.directories.clear();
+        self.files.clear();
+        self.multiline = false;
+        self.ignore = false;
+        self.scan = false;
+    }
+
+    /// Frees all items, title, context, and callback owned by this quickfix list.
+    pub(crate) fn clear(&mut self) {
+        // SAFETY: `self` is a live `List` whose owned items, title, context, and callback follow the quickfix lifetime contract.
+        unsafe {
+            reovim_qf_free_items(&raw mut *self);
+            crate::allocation::xfree(self.title.cast());
+            value::reovim_tv_free(self.context);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut self.callback);
+        }
+        self.title = ptr::null_mut();
+        self.context = ptr::null_mut();
+        self.id = 0;
+        self.changed = 0;
     }
 
     /// Returns a NUL-terminated pointer to the current top directory on the `%D`/`%X` stack, or null.
@@ -298,7 +333,110 @@ impl Stack {
         self.current = index as i32;
         true
     }
+
+    /// Frees all active lists in this stack.
+    pub(crate) fn clear_lists(&mut self) {
+        for list in self.lists_mut() {
+            list.clear();
+        }
+    }
+
+    /// Rotates slot `0` to the end as a fresh default `List`, optionally adjusting `count` and `current`.
+    fn rotate_oldest_slot(&mut self, adjust: bool) {
+        if self.lists.is_empty() {
+            return;
+        }
+        self.lists.remove(0);
+        self.lists.push(List::default());
+        if adjust {
+            self.count -= 1;
+            self.current = adjusted_current_after_pop(self.current, self.count);
+        }
+    }
+
+    /// Frees the oldest list slot and rotates it to the end of the stack.
+    fn pop(&mut self, adjust: bool) {
+        if let Some(oldest) = self.lists.first_mut() {
+            oldest.clear();
+        }
+        self.rotate_oldest_slot(adjust);
+    }
+
+    /// Truncates trailing lists after `current`, evicts the oldest slot if full,
+    /// and prepares the next `List` slot for population.
+    fn prepare_new_list(&mut self) -> Option<&mut List> {
+        while self.count > self.current + 1 {
+            let last_idx = self.count - 1;
+            self.count = last_idx;
+            if let Some(list) = usize::try_from(last_idx)
+                .ok()
+                .and_then(|i| self.slot_mut(i))
+            {
+                list.clear();
+            }
+        }
+        if self.count == self.capacity {
+            self.pop(false);
+            self.current = self.count - 1;
+        } else {
+            self.current = self.count;
+            self.count += 1;
+        }
+        let kind = self.kind;
+        let list = self.current_slot_mut()?;
+        *list = List::default();
+        list.kind = kind;
+        list.id = next_list_id();
+        list.has_user = false;
+        Some(list)
+    }
+
+    /// Resizes the history capacity to `n`, popping excess oldest lists if shrinking below `count`.
+    /// Returns `true` if the capacity changed.
+    pub(crate) fn resize(&mut self, n: i32) -> bool {
+        if n == self.capacity {
+            return false;
+        }
+        if n < self.capacity && n < self.count {
+            let remove = self.count - n;
+            for _ in 0..remove {
+                self.pop(true);
+            }
+        }
+        self.lists.resize_with(n.max(0) as usize, List::default);
+        self.capacity = n;
+        true
+    }
 }
+
+/// Discriminant for quickfix, window-local location, and temporary scratch stacks.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StackKind {
+    Global = 0,
+    Location = 1,
+    Scratch = 2,
+}
+
+impl StackKind {
+    /// Converts a raw integer stack kind discriminant into [`StackKind`].
+    #[inline]
+    pub(crate) const fn from_raw(kind: i32) -> Option<Self> {
+        match kind {
+            0 => Some(Self::Global),
+            1 => Some(Self::Location),
+            2 => Some(Self::Scratch),
+            _ => None,
+        }
+    }
+}
+
+enum FreeTarget<'a> {
+    Global(&'a mut Stack),
+    Window(LiveWindowMut<'a>),
+}
+
+const WIN_LLIST: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(OFF_WIN_LL);
 
 pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;
@@ -343,157 +481,119 @@ fn adjusted_current_after_pop(current: i32, new_count: i32) -> i32 {
     }
 }
 pub(super) fn try_shorten_fname(path: *mut u8) -> *mut u8 {
+    if path.is_null() {
+        return path;
+    }
+    let mut dir = [0u8; 4096];
     // SAFETY: `path` is a NUL-terminated path pointer and `dir` is a 4096-byte scratch buffer.
     unsafe {
-        let mut dir = [0u8; 4096];
-        let mut result = path;
         if crate::paths::native::cwd(dir.as_mut_ptr(), dir.len()) != 0 {
             let suffix = crate::paths::native::shorten(path, dir.as_mut_ptr());
-            if !suffix.is_null() && *suffix != 0 {
-                result = suffix;
+            if !suffix.is_null() && !CStr::from_ptr(suffix.cast()).is_empty() {
+                return suffix;
             }
         }
-        result
     }
+    path
 }
 /// # Safety
 /// `list` is a valid mutable `List` whose entry and directory pointers follow the quickfix contract.
 pub unsafe extern "C" fn reovim_qf_free_items(list: *mut List) {
+    if list.is_null() {
+        return;
+    }
     // SAFETY: `list` is a live `List` whose linked entries are owned by quickfix.
-    unsafe {
+    let list = unsafe {
+        let list = &mut *list;
         let mut stop = false;
-        while (*list).count != 0 && !(*list).first.is_null() {
-            let e = (*list).first;
+        while list.count != 0 && !list.first.is_null() {
+            let e = list.first;
             let next = (*e).next;
             if !stop {
-                crate::allocation::xfree((*e).filename.cast());
-                crate::allocation::xfree((*e).module.cast());
-                crate::allocation::xfree((*e).text.cast());
-                crate::allocation::xfree((*e).pattern.cast());
+                for ptr in [(*e).filename, (*e).module, (*e).text, (*e).pattern] {
+                    crate::allocation::xfree(ptr.cast());
+                }
                 value::clear_value(&raw mut (*e).user);
                 stop = e == next;
                 crate::allocation::xfree(e.cast());
                 if stop {
-                    (*list).count = 1;
+                    list.count = 1;
                 } else {
-                    (*list).first = next;
+                    list.first = next;
                 }
             }
-            (*list).count -= 1;
+            list.count -= 1;
         }
-        (*list).first = ptr::null_mut();
-        (*list).current = ptr::null_mut();
-        (*list).index = 0;
-        (*list).last = ptr::null_mut();
-        (*list).none_valid = true;
-        (*list).directories.clear();
-        (*list).files.clear();
-        (*list).multiline = false;
-        (*list).ignore = false;
-        (*list).scan = false;
-    }
+        list
+    };
+    list.reset_items_state();
 }
 
 /// # Safety
 /// `list` is a valid mutable `List` whose owned title, context, callback, and items may be freed.
 pub unsafe extern "C" fn reovim_qf_free_list(list: *mut List) {
-    // SAFETY: `list` is a live `List` whose owned fields follow the quickfix lifetime contract.
-    unsafe {
-        reovim_qf_free_items(list);
-        crate::allocation::xfree((*list).title.cast());
-        (*list).title = ptr::null_mut();
-        value::reovim_tv_free((*list).context);
-        (*list).context = ptr::null_mut();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*list).callback);
-        (*list).id = 0;
-        (*list).changed = 0;
-    }
-}
-fn free_stack_items(stack: *mut Stack) {
-    // SAFETY: `stack` is a valid mutable `Stack` whose active lists are initialized.
-    unsafe {
-        for list in (*stack).lists_mut() {
-            reovim_qf_free_list(list);
-        }
+    // SAFETY: `list` is null or a live `List` whose owned fields follow the quickfix lifetime contract.
+    if let Some(list) = unsafe { list.as_mut() } {
+        list.clear();
     }
 }
 
 /// # Safety
 /// `stack` is a heap-allocated `Stack` whose `lists` and items may be freed.
 pub unsafe extern "C" fn reovim_qf_free_stack(stack: *mut Stack) {
-    // SAFETY: `stack` was allocated via `Box::into_raw` in `reovim_qf_alloc_stack`.
-    unsafe {
-        free_stack_items(stack);
-        drop(Box::from_raw(stack));
+    if stack.is_null() {
+        return;
     }
+    // SAFETY: `stack` was allocated via `Box::into_raw` in `reovim_qf_alloc_stack`.
+    let mut stack = unsafe { Box::from_raw(stack) };
+    stack.clear_lists();
 }
 
 /// # Safety
 /// `list` is a valid `List` and `text` is either null or a NUL-terminated string.
 pub unsafe extern "C" fn reovim_qf_title(list: *mut List, text: *const u8) {
-    // SAFETY: `list` is a valid `List`; when `text` is non-null it is NUL-terminated.
+    if list.is_null() {
+        return;
+    }
+    // SAFETY: `list` is a live `List`; when `text` is non-null it is NUL-terminated.
     unsafe {
-        crate::allocation::xfree((*list).title.cast());
-        (*list).title = ptr::null_mut();
+        let list = &mut *list;
+        crate::allocation::xfree(list.title.cast());
+        list.title = ptr::null_mut();
         if text.is_null() {
             return;
         }
-        let len = crate::text::length(text) + 1;
+        let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let len = bytes.len() + 1;
         let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        *p.add(len) = 0;
-        (*list).title = p;
         // The length includes the source terminator; keep the extra allocated NUL.
-        ptr::copy_nonoverlapping(text, p, len);
-    }
-}
-fn pop(stack: *mut Stack, adjust: bool) {
-    // SAFETY: `stack` has `count >= 1` valid `List` slots in `(*stack).lists`.
-    unsafe {
-        let s = &mut *stack;
-        if s.lists.is_empty() {
-            return;
-        }
-        reovim_qf_free_list(&raw mut s.lists[0]);
-        s.lists.remove(0);
-        s.lists.push(List::default());
-        if adjust {
-            s.count -= 1;
-            s.current = adjusted_current_after_pop(s.current, s.count);
-        }
+        let buf = core::slice::from_raw_parts_mut(p, len + 1);
+        buf[..bytes.len()].copy_from_slice(bytes);
+        buf[bytes.len()] = 0;
+        buf[len] = 0;
+        list.title = p;
     }
 }
 
 /// # Safety
 /// `stack` is an initialized `Stack` and `text` is either null or a NUL-terminated title.
 pub unsafe extern "C" fn reovim_qf_new_list(stack: *mut Stack, text: *const u8) {
-    // SAFETY: `stack` is a live `Stack` with `capacity >= 1` allocated `List` slots.
+    // SAFETY: `stack` is a live `Stack` with `capacity >= 1` allocated `List` slots,
+    // and `text` is null or a NUL-terminated title string.
     unsafe {
-        while (*stack).count > (*stack).current + 1 {
-            let last_idx = (*stack).count - 1;
-            let list_ptr = (*stack).list_ptr_mut(last_idx);
-            (*stack).count = last_idx;
-            reovim_qf_free_list(list_ptr);
+        let Some(stack) = stack.as_mut() else {
+            return;
+        };
+        if let Some(list) = stack.prepare_new_list() {
+            reovim_qf_title(list, text);
         }
-        if (*stack).count == (*stack).capacity {
-            pop(stack, false);
-            (*stack).current = (*stack).count - 1;
-        } else {
-            (*stack).current = (*stack).count;
-            (*stack).count += 1;
-        }
-        let list = (*stack).current_list_ptr();
-        *list = List::default();
-        reovim_qf_title(list, text);
-        (*list).kind = (*stack).kind;
-        (*list).id = next_list_id();
-        (*list).has_user = false;
     }
 }
 
 /// # Safety
 /// `n` is a positive `'chistory'` / `'lhistory'` capacity.
 pub fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
-    if kind == 0 {
+    if StackKind::from_raw(kind) == Some(StackKind::Global) {
         // SAFETY: `actual()` is the main-thread global `ql_info_actual` `Stack`.
         unsafe {
             let stack = actual();
@@ -506,31 +606,25 @@ pub fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
 }
 
 pub(crate) fn reovim_qf_resize(stack: *mut Stack, n: i32) {
-    // SAFETY: `stack` is a valid `Stack` on the editor main thread.
-    unsafe {
-        if n == (*stack).capacity {
-            return;
-        }
-        if n < (*stack).capacity && n < (*stack).count {
-            let remove = (*stack).count - n;
-            for _ in 0..remove {
-                pop(stack, true);
-            }
-        }
-        (*stack).lists.resize_with(n.max(0) as usize, List::default);
-        (*stack).capacity = n;
+    // SAFETY: `stack` is null or a live `Stack` on the editor main thread.
+    let Some(stack_ref) = (unsafe { stack.as_mut() }) else {
+        return;
+    };
+    if stack_ref.resize(n) {
         buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
     }
 }
 
 pub(crate) fn reovim_qf_free_location(slot: *mut *mut Stack) {
+    if slot.is_null() {
+        return;
+    }
     // SAFETY: `slot` is a valid pointer to a nullable `*mut Stack` owned by a window or delete queue.
     unsafe {
-        let stack = *slot;
+        let stack = core::mem::replace(&mut *slot, ptr::null_mut());
         if stack.is_null() {
             return;
         }
-        *slot = ptr::null_mut();
         if busy_count() > 0 {
             retired::push_delete_queue(stack);
             return;
@@ -560,17 +654,21 @@ pub extern "C" fn reovim_qf_decrement_busy() {
 /// # Safety
 /// `window` is either null (to free the global quickfix stack items) or a valid `win_T` pointer.
 pub(crate) fn reovim_qf_free_all(window: *mut c_void) {
-    // SAFETY: `window` is null or a live `win_T` with `w_llist`/`w_llist_ref` at known offsets.
-    unsafe {
-        let stack = *global();
-        if window.is_null() {
-            if !stack.is_null() {
-                free_stack_items(stack);
-            }
+    // SAFETY: `window` is null (targeting the live global stack) or a live writable `win_T`.
+    let target = unsafe {
+        if let Some(win) = LiveWindowMut::from_raw(window) {
+            Some(FreeTarget::Window(win))
         } else {
-            reovim_qf_free_location(window.cast::<u8>().add(OFF_WIN_LL).cast());
-            reovim_qf_free_location(window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
+            retired::global_stack_ptr().as_mut().map(FreeTarget::Global)
         }
+    };
+    match target {
+        Some(FreeTarget::Window(win)) => {
+            reovim_qf_free_location(win.field_ptr(WIN_LLIST).cast());
+            reovim_qf_free_location(win.field_ptr(win::LLIST_REF).cast());
+        }
+        Some(FreeTarget::Global(stack)) => stack.clear_lists(),
+        None => {}
     }
 }
 
@@ -598,7 +696,7 @@ pub extern "C" fn reovim_qf_resize_global(n: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{List, Stack};
+    use super::{List, Stack, StackKind};
 
     fn make_list(id: u32, count: i32, none_valid: bool) -> List {
         List {
@@ -697,5 +795,52 @@ mod tests {
         assert_eq!(super::adjusted_current_after_pop(0, 3), 2);
         assert_eq!(super::adjusted_current_after_pop(1, 3), 0);
         assert_eq!(super::adjusted_current_after_pop(2, 3), 1);
+    }
+
+    #[test]
+    fn stack_kind_list_reset_and_slot_rotation_are_safe() {
+        assert_eq!(StackKind::from_raw(0), Some(StackKind::Global));
+        assert_eq!(StackKind::from_raw(1), Some(StackKind::Location));
+        assert_eq!(StackKind::from_raw(2), Some(StackKind::Scratch));
+        assert_eq!(StackKind::from_raw(99), None);
+
+        let mut list = List {
+            id: 7,
+            index: 3,
+            none_valid: false,
+            directories: vec![b"dir".to_vec()],
+            files: vec![b"file".to_vec()],
+            multiline: true,
+            ignore: true,
+            scan: true,
+            ..List::default()
+        };
+        list.reset_items_state();
+        assert_eq!(list.index, 0);
+        assert!(list.none_valid);
+        assert!(list.directories.is_empty());
+        assert!(list.files.is_empty());
+        assert!(!list.multiline);
+        assert!(!list.ignore);
+        assert!(!list.scan);
+
+        let mut stack = Stack {
+            refs: 1,
+            count: 3,
+            current: 0,
+            capacity: 3,
+            lists: vec![
+                make_list(10, 1, false),
+                make_list(20, 1, false),
+                make_list(30, 1, false),
+            ],
+            kind: 0,
+            buffer: 0,
+        };
+        stack.rotate_oldest_slot(true);
+        assert_eq!(stack.count, 2);
+        assert_eq!(stack.current, 1);
+        assert_eq!(stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(), [20, 30]);
+        assert_eq!(stack.slots().get(2).map(|l| l.id), Some(0));
     }
 }

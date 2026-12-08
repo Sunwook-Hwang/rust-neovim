@@ -1,12 +1,8 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
 pub use crate::value::abi_types::Replacement;
-use crate::{
-    allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
-    garray::string_len,
-    text::reovim_text_skiptowhite,
-};
-use core::{ptr, slice};
+use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
+use core::{ffi::CStr, ptr, slice};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -18,6 +14,28 @@ pub struct Flags {
     pub do_list: bool,
     pub do_number: bool,
     pub do_ic: i32,
+}
+
+/// Ignore-case override specified by `:substitute` flags (`i` / `I`).
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SubIgnoreCase {
+    #[default]
+    Default = 0,
+    Ignore = 1,
+    NoIgnore = 2,
+}
+
+impl Flags {
+    /// Reset flags to defaults for a fresh `:substitute` invocation.
+    pub(crate) fn reset(&mut self, global_default: bool) {
+        *self = Self {
+            do_all: global_default,
+            do_error: true,
+            do_ic: SubIgnoreCase::Default as i32,
+            ..Self::default()
+        };
+    }
 }
 
 /// Format `fmt` into `out`, replacing the first `%s` with `value` and `%%` with `%`,
@@ -126,14 +144,7 @@ pub(crate) fn parse_sub_flags(
     if cmd.first() == Some(&b'&') {
         i = 1;
     } else {
-        flags.do_all = global_default;
-        flags.do_ask = false;
-        flags.do_error = true;
-        flags.do_print = false;
-        flags.do_list = false;
-        flags.do_count = false;
-        flags.do_number = false;
-        flags.do_ic = 0;
+        flags.reset(global_default);
     }
     while i < cmd.len() {
         match cmd[i] {
@@ -151,8 +162,8 @@ pub(crate) fn parse_sub_flags(
                 flags.do_print = true;
                 flags.do_list = true;
             }
-            b'i' => flags.do_ic = 1,
-            b'I' => flags.do_ic = 2,
+            b'i' => flags.do_ic = SubIgnoreCase::Ignore as i32,
+            b'I' => flags.do_ic = SubIgnoreCase::NoIgnore as i32,
             _ => break,
         }
         i += 1;
@@ -205,78 +216,205 @@ pub(crate) fn find_filter_pipe_offset(cmd: &[u8], rem_bs: impl Fn(&[u8]) -> bool
     None
 }
 
-/// Pure Safe Rust shell filter command builder (`reovim_filter_command`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_filter_command_bytes(
-    cmd: &[u8],
-    input: Option<&[u8]>,
-    output: Option<&[u8]>,
-    shell_tail: &[u8],
-    shell_redir: &[u8],
-    pipe_offset: Option<usize>,
-    do_in: bool,
-    is_unix: bool,
-) -> Vec<u8> {
-    let fish = is_unix && shell_tail.starts_with(b"fish");
-    let pwsh = shell_tail.starts_with(b"pwsh") || shell_tail.starts_with(b"powershell");
-    let mut out = Vec::with_capacity(cmd.len() + 32);
-    if pwsh {
-        if let Some(inp) = input {
-            out.extend_from_slice(b"& { Get-Content ");
-            out.extend_from_slice(inp);
-            out.extend_from_slice(b" | & ");
-            out.extend_from_slice(cmd);
-            out.extend_from_slice(b" }");
-        } else if do_in {
-            out.extend_from_slice(b" $input | ");
-            out.extend_from_slice(cmd);
-        } else {
-            out.extend_from_slice(cmd);
-        }
-    } else if is_unix {
-        if input.is_some() || output.is_some() {
-            if fish {
-                out.extend_from_slice(b"begin; ");
-                out.extend_from_slice(cmd);
-                out.extend_from_slice(b"; end");
+/// Target shell dialect for filter command formatting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FilterShell {
+    Powershell,
+    UnixFish,
+    UnixBourne,
+    NonUnix,
+}
+
+impl FilterShell {
+    pub(crate) fn detect(shell_tail: &[u8], is_unix: bool) -> Self {
+        if shell_tail.starts_with(b"pwsh") || shell_tail.starts_with(b"powershell") {
+            Self::Powershell
+        } else if is_unix {
+            if shell_tail.starts_with(b"fish") {
+                Self::UnixFish
             } else {
-                out.push(b'(');
-                out.extend_from_slice(cmd);
-                out.push(b')');
+                Self::UnixBourne
             }
         } else {
-            out.extend_from_slice(cmd);
+            Self::NonUnix
         }
-        if let Some(inp) = input {
-            out.extend_from_slice(b" < ");
-            out.extend_from_slice(inp);
-        }
-    } else if let Some(inp) = input {
-        let head = pipe_offset.map_or(cmd, |off| &cmd[..off]);
-        out.extend_from_slice(head);
-        out.extend_from_slice(b" < ");
-        out.extend_from_slice(inp);
-        if let Some(off) = pipe_offset {
-            out.push(b' ');
-            out.extend_from_slice(&cmd[off..]);
-        }
-    } else {
-        out.extend_from_slice(cmd);
     }
-    if let Some(out_path) = output {
-        let mut redir_buf = vec![0u8; shell_redir.len() + out_path.len() + 8];
-        let redir_len = format_percent_s_slice(&mut redir_buf, shell_redir, out_path);
-        if has_percent_s(shell_redir) {
+}
+
+/// Pure Safe Rust specification for building a shell filter command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FilterCommandSpec<'a> {
+    pub shell: FilterShell,
+    pub cmd: &'a [u8],
+    pub input: Option<&'a [u8]>,
+    pub output: Option<&'a [u8]>,
+    pub shell_redir: &'a [u8],
+    pub pipe_offset: Option<usize>,
+    pub do_in: bool,
+}
+
+/// Pure Safe Rust shell filter command builder (`reovim_filter_command`).
+pub(crate) fn build_filter_command_bytes(spec: FilterCommandSpec<'_>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(spec.cmd.len() + 32);
+    match spec.shell {
+        FilterShell::Powershell => {
+            if let Some(inp) = spec.input {
+                out.extend_from_slice(b"& { Get-Content ");
+                out.extend_from_slice(inp);
+                out.extend_from_slice(b" | & ");
+                out.extend_from_slice(spec.cmd);
+                out.extend_from_slice(b" }");
+            } else if spec.do_in {
+                out.extend_from_slice(b" $input | ");
+                out.extend_from_slice(spec.cmd);
+            } else {
+                out.extend_from_slice(spec.cmd);
+            }
+        }
+        FilterShell::UnixFish | FilterShell::UnixBourne => {
+            if spec.input.is_some() || spec.output.is_some() {
+                if spec.shell == FilterShell::UnixFish {
+                    out.extend_from_slice(b"begin; ");
+                    out.extend_from_slice(spec.cmd);
+                    out.extend_from_slice(b"; end");
+                } else {
+                    out.push(b'(');
+                    out.extend_from_slice(spec.cmd);
+                    out.push(b')');
+                }
+            } else {
+                out.extend_from_slice(spec.cmd);
+            }
+            if let Some(inp) = spec.input {
+                out.extend_from_slice(b" < ");
+                out.extend_from_slice(inp);
+            }
+        }
+        FilterShell::NonUnix => {
+            if let Some(inp) = spec.input {
+                let head = spec.pipe_offset.map_or(spec.cmd, |off| &spec.cmd[..off]);
+                out.extend_from_slice(head);
+                out.extend_from_slice(b" < ");
+                out.extend_from_slice(inp);
+                if let Some(off) = spec.pipe_offset {
+                    out.push(b' ');
+                    out.extend_from_slice(&spec.cmd[off..]);
+                }
+            } else {
+                out.extend_from_slice(spec.cmd);
+            }
+        }
+    }
+    if let Some(out_path) = spec.output {
+        let mut redir_buf = vec![0u8; spec.shell_redir.len() + out_path.len() + 8];
+        let redir_len = format_percent_s_slice(&mut redir_buf, spec.shell_redir, out_path);
+        if has_percent_s(spec.shell_redir) {
             out.push(b' ');
             out.extend_from_slice(&redir_buf[..redir_len]);
         } else {
             out.push(b' ');
-            out.extend_from_slice(shell_redir);
+            out.extend_from_slice(spec.shell_redir);
             out.push(b' ');
             out.extend_from_slice(out_path);
         }
     }
     out
+}
+
+const SUB_GROW_SLACK: i32 = 50;
+
+/// Growth decision for an `xcalloc`-managed `:substitute` replacement buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubGrowPlan {
+    Init { new_capacity: i32 },
+    Keep { write_offset: usize },
+    Realloc {
+        write_offset: usize,
+        previous_capacity: usize,
+        new_capacity: i32,
+    },
+}
+
+pub(crate) fn plan_sub_buffer_growth(
+    current_len: Option<usize>,
+    current_capacity: i32,
+    needed: i32,
+) -> SubGrowPlan {
+    let Some(len) = current_len else {
+        return SubGrowPlan::Init {
+            new_capacity: needed + SUB_GROW_SLACK,
+        };
+    };
+    let total_needed = needed + len as i32;
+    if total_needed > current_capacity {
+        SubGrowPlan::Realloc {
+            write_offset: len,
+            previous_capacity: current_capacity as usize,
+            new_capacity: total_needed + SUB_GROW_SLACK,
+        }
+    } else {
+        SubGrowPlan::Keep { write_offset: len }
+    }
+}
+
+/// Outcome of scanning a `:substitute` replacement string up to its closing delimiter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubSkipOutcome {
+    /// Found an unescaped `delimiter` at `delim_offset`; trailing flags start at `next_offset`.
+    Delimited {
+        delim_offset: usize,
+        next_offset: usize,
+    },
+    /// Reached end of command before finding an unescaped closing `delimiter`.
+    Unterminated { end_offset: usize },
+}
+
+pub(crate) fn scan_sub_replacement(
+    bytes: &[u8],
+    delimiter: i32,
+    mut cluster_len: impl FnMut(&[u8]) -> usize,
+) -> SubSkipOutcome {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if i32::from(bytes[i] as i8) == delimiter {
+            return SubSkipOutcome::Delimited {
+                delim_offset: i,
+                next_offset: i + 1,
+            };
+        }
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 1;
+        }
+        let step = cluster_len(&bytes[i..]).max(1);
+        i = (i + step).min(bytes.len());
+    }
+    SubSkipOutcome::Unterminated { end_offset: i }
+}
+
+/// Span of an un-delimited `:vimgrep` identifier word before whitespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IdentWordSpan {
+    pub word_end: usize,
+    pub next_offset: usize,
+    pub has_trailing_space: bool,
+}
+
+pub(crate) fn scan_vimgrep_ident_word(bytes: &[u8], terminate: bool) -> IdentWordSpan {
+    let word_end = bytes
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    let has_trailing_space = word_end < bytes.len();
+    let next_offset = if terminate && has_trailing_space {
+        word_end + 1
+    } else {
+        word_end
+    };
+    IdentWordSpan {
+        word_end,
+        next_offset,
+        has_trailing_space,
+    }
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
@@ -300,25 +438,35 @@ pub(crate) fn reovim_sub_set(sub: Replacement) {
 }
 /// # Safety
 /// Capacity and needed_len satisfy Native signed-size preconditions; allocation is writable.
-pub(crate) fn reovim_sub_grow(start: *mut *mut u8, capacity: *mut i32, mut needed: i32) -> *mut u8 {
+pub(crate) fn reovim_sub_grow(start: *mut *mut u8, capacity: *mut i32, needed: i32) -> *mut u8 {
     // SAFETY: `start` and `capacity` are valid writable out-pointers for an `xcalloc`-managed buffer.
     unsafe {
-        if (*start).is_null() {
-            *capacity = needed + 50;
-            *start = reovim_xcalloc(1, *capacity as usize).cast();
-            **start = 0;
-            *start
-        } else {
-            let len = string_len(*start);
-            needed += len as i32;
-            if needed > *capacity {
-                let previous = *capacity as usize;
-                *capacity = needed + 50;
-                let added = *capacity as usize - previous;
-                *start = reovim_xrealloc((*start).cast(), *capacity as usize).cast();
-                ptr::write_bytes((*start).add(previous), 0, added);
+        let current_len =
+            (!(*start).is_null()).then(|| CStr::from_ptr((*start).cast()).count_bytes());
+        match plan_sub_buffer_growth(current_len, *capacity, needed) {
+            SubGrowPlan::Init { new_capacity } => {
+                *capacity = new_capacity;
+                let buf = reovim_xcalloc(1, new_capacity as usize).cast::<u8>();
+                *buf = 0;
+                *start = buf;
+                buf
             }
-            (*start).add(len)
+            SubGrowPlan::Keep { write_offset } => (*start).add(write_offset),
+            SubGrowPlan::Realloc {
+                write_offset,
+                previous_capacity,
+                new_capacity,
+            } => {
+                *capacity = new_capacity;
+                let grown = reovim_xrealloc((*start).cast(), new_capacity as usize).cast::<u8>();
+                slice::from_raw_parts_mut(
+                    grown.add(previous_capacity),
+                    new_capacity as usize - previous_capacity,
+                )
+                .fill(0);
+                *start = grown;
+                grown.add(write_offset)
+            }
         }
     }
 }
@@ -327,8 +475,7 @@ pub(crate) fn reovim_sub_grow(start: *mut *mut u8, capacity: *mut i32, mut neede
 pub(crate) fn reovim_sub_flags(cmd: *mut u8, f: *mut Flags, pattern: *mut i32) -> *mut u8 {
     // SAFETY: `cmd` is NUL-terminated, `f` and `pattern` are valid writable pointers.
     unsafe {
-        let len = string_len(cmd);
-        let cmd_bytes = slice::from_raw_parts(cmd, len);
+        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
         let (consumed, pat) =
             parse_sub_flags(cmd_bytes, &mut *f, *native::global_default() != 0, id(0));
         if let Some(p) = pat {
@@ -341,18 +488,9 @@ fn is_valid_sub_delimiter(c: i32) -> bool {
     !u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic())
 }
 
-/// # Safety
-/// Delimiter follows Native ctype input requirements (unsigned byte or EOF).
 pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
     if !is_valid_sub_delimiter(c) {
-        // SAFETY: `emsg` takes a static NUL-terminated error string.
-        unsafe {
-            crate::message::emsg(
-                c"E146: Regular expressions can't be delimited by letters"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+        crate::message::emsg_cstr(c"E146: Regular expressions can't be delimited by letters");
         0
     } else {
         1
@@ -360,20 +498,23 @@ pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
 }
 /// # Safety
 /// Replacement is writable through NUL and the composed-character service preserves Native stepping.
-pub(crate) fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) -> *mut u8 {
+pub(crate) fn reovim_sub_skip(p: *mut u8, delimiter: i32) -> *mut u8 {
     // SAFETY: `p` is a writable NUL-terminated C string.
     unsafe {
-        while *p != 0 {
-            if i32::from(*p as i8) == delimiter {
-                *p = 0;
-                return p.add(1);
+        let len = CStr::from_ptr(p.cast()).count_bytes();
+        let bytes = slice::from_raw_parts(p, len);
+        match scan_sub_replacement(bytes, delimiter, |rest| {
+            crate::os_shell::utfc_ptr2len(rest.as_ptr()) as usize
+        }) {
+            SubSkipOutcome::Delimited {
+                delim_offset,
+                next_offset,
+            } => {
+                *p.add(delim_offset) = 0;
+                p.add(next_offset)
             }
-            if *p == b'\\' && *p.add(1) != 0 {
-                p = p.add(1);
-            }
-            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
+            SubSkipOutcome::Unterminated { end_offset } => p.add(end_offset),
         }
-        p
     }
 }
 /// # Safety
@@ -386,14 +527,15 @@ pub(crate) fn reovim_vimgrep_pattern(
     // SAFETY: `p` is a writable NUL-terminated C string; `subject`/`flags` are null or writable.
     unsafe {
         if super::ex_cmds_retired::vim_isIDc(i32::from(*p)) {
+            let len = CStr::from_ptr(p.cast()).count_bytes();
+            let span = scan_vimgrep_ident_word(slice::from_raw_parts(p, len), !subject.is_null());
             if !subject.is_null() {
                 *subject = p;
+                if span.has_trailing_space {
+                    *p.add(span.word_end) = 0;
+                }
             }
-            p = reovim_text_skiptowhite(p);
-            if !subject.is_null() && *p != 0 {
-                *p = 0;
-                p = p.add(1);
-            }
+            p = p.add(span.next_offset);
         } else {
             if !subject.is_null() {
                 *subject = p.add(1);
@@ -414,7 +556,7 @@ pub(crate) fn reovim_vimgrep_pattern(
                 *p = 0;
             }
             p = p.add(1);
-            let tail = slice::from_raw_parts(p, string_len(p));
+            let tail = CStr::from_ptr(p.cast()).to_bytes();
             let (consumed, mask) = parse_vimgrep_flags(tail, id(1), id(2), id(3));
             if !flags.is_null() {
                 *flags |= mask;
@@ -422,18 +564,6 @@ pub(crate) fn reovim_vimgrep_pattern(
             p = p.add(consumed);
         }
         p
-    }
-}
-/// # Safety
-/// Shell command is terminated and rem_backslash observes current Native option state.
-pub(crate) fn reovim_filter_pipe(cmd: *const u8) -> *mut u8 {
-    // SAFETY: `cmd` is a valid NUL-terminated C string.
-    unsafe {
-        let bytes = slice::from_raw_parts(cmd, string_len(cmd));
-        find_filter_pipe_offset(bytes, |rest| {
-            super::ex_cmds_retired::rem_backslash(rest.as_ptr())
-        })
-        .map_or(ptr::null_mut(), |off| cmd.add(off).cast_mut())
     }
 }
 /// # Safety
@@ -447,24 +577,21 @@ pub(crate) fn reovim_filter_append_redir(
     // SAFETY: `buf` has `len` writable bytes; `opt` and `name` are NUL-terminated C strings.
     unsafe {
         let out = slice::from_raw_parts_mut(buf, len);
-        let opt_bytes = slice::from_raw_parts(opt, string_len(opt));
-        let name_bytes = slice::from_raw_parts(name, string_len(name));
+        let opt_bytes = CStr::from_ptr(opt.cast()).to_bytes();
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         append_redir_slice(out, opt_bytes, name_bytes);
     }
 }
 
 pub(crate) use reovim_filter_append_redir as append_redir;
-/// # Safety
-/// Previous command global and error service retain Native contracts.
 pub(crate) fn reovim_filter_has_previous() -> i32 {
     // SAFETY: Main-thread previous-filter global is initialized.
-    unsafe {
-        if (*native::previous()).is_null() {
-            crate::message::emsg(c"E34: No previous command".as_ptr().cast());
-            0
-        } else {
-            1
-        }
+    let has_previous = unsafe { !(*native::previous()).is_null() };
+    if has_previous {
+        1
+    } else {
+        crate::message::emsg_cstr(c"E34: No previous command");
+        0
     }
 }
 /// # Safety
@@ -479,37 +606,28 @@ pub(crate) fn reovim_filter_command(
     unsafe {
         let tail_ptr =
             super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut());
-        let shell_tail = slice::from_raw_parts(tail_ptr, string_len(tail_ptr));
-        let cmd_bytes = slice::from_raw_parts(cmd, string_len(cmd));
-        let input_bytes = if input.is_null() {
-            None
-        } else {
-            Some(slice::from_raw_parts(input, string_len(input)))
-        };
-        let output_bytes = if output.is_null() {
-            None
-        } else {
-            Some(slice::from_raw_parts(output, string_len(output)))
-        };
-        let redir_ptr = *native::shell_redir();
-        let shell_redir = slice::from_raw_parts(redir_ptr, string_len(redir_ptr));
-        let pipe_offset = if !cfg!(unix) && **native::shell_quote() == 0 {
+        let shell_tail = CStr::from_ptr(tail_ptr.cast()).to_bytes();
+        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
+        let input_bytes = (!input.is_null()).then(|| CStr::from_ptr(input.cast()).to_bytes());
+        let output_bytes = (!output.is_null()).then(|| CStr::from_ptr(output.cast()).to_bytes());
+        let shell_redir = CStr::from_ptr((*native::shell_redir()).cast()).to_bytes();
+        let shell = FilterShell::detect(shell_tail, cfg!(unix));
+        let pipe_offset = if matches!(shell, FilterShell::NonUnix) && **native::shell_quote() == 0 {
             find_filter_pipe_offset(cmd_bytes, |rest| {
                 super::ex_cmds_retired::rem_backslash(rest.as_ptr())
             })
         } else {
             None
         };
-        let built = build_filter_command_bytes(
-            cmd_bytes,
-            input_bytes,
-            output_bytes,
-            shell_tail,
+        let built = build_filter_command_bytes(FilterCommandSpec {
+            shell,
+            cmd: cmd_bytes,
+            input: input_bytes,
+            output: output_bytes,
             shell_redir,
             pipe_offset,
             do_in,
-            cfg!(unix),
-        );
+        });
         let buf = reovim_xmalloc(built.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(built.as_ptr(), buf, built.len());
         *buf.add(built.len()) = 0;
@@ -636,43 +754,130 @@ mod tests {
         assert_eq!(find_filter_pipe_offset(b"sort", rem_bs), None);
 
         assert_eq!(
-            build_filter_command_bytes(
-                b"sort",
-                Some(b"in.tmp"),
-                Some(b"out.tmp"),
-                b"sh",
-                b">%s 2>&1",
-                None,
-                false,
-                true,
-            ),
+            build_filter_command_bytes(FilterCommandSpec {
+                shell: FilterShell::detect(b"sh", true),
+                cmd: b"sort",
+                input: Some(b"in.tmp"),
+                output: Some(b"out.tmp"),
+                shell_redir: b">%s 2>&1",
+                pipe_offset: None,
+                do_in: false,
+            }),
             b"(sort) < in.tmp >out.tmp 2>&1"
         );
         assert_eq!(
-            build_filter_command_bytes(
-                b"sort",
-                Some(b"in.tmp"),
-                None,
-                b"fish",
-                b">",
-                None,
-                false,
-                true,
-            ),
+            build_filter_command_bytes(FilterCommandSpec {
+                shell: FilterShell::detect(b"fish", true),
+                cmd: b"sort",
+                input: Some(b"in.tmp"),
+                output: None,
+                shell_redir: b">",
+                pipe_offset: None,
+                do_in: false,
+            }),
             b"begin; sort; end < in.tmp"
         );
         assert_eq!(
-            build_filter_command_bytes(
-                b"sort",
-                Some(b"in.tmp"),
-                None,
-                b"pwsh",
-                b">",
-                None,
-                false,
-                true,
-            ),
+            build_filter_command_bytes(FilterCommandSpec {
+                shell: FilterShell::detect(b"pwsh", true),
+                cmd: b"sort",
+                input: Some(b"in.tmp"),
+                output: None,
+                shell_redir: b">",
+                pipe_offset: None,
+                do_in: false,
+            }),
             b"& { Get-Content in.tmp | & sort }"
+        );
+        assert_eq!(
+            build_filter_command_bytes(FilterCommandSpec {
+                shell: FilterShell::detect(b"cmd.exe", false),
+                cmd: b"sort | findstr x",
+                input: Some(b"in.tmp"),
+                output: None,
+                shell_redir: b">",
+                pipe_offset: Some(5),
+                do_in: false,
+            }),
+            b"sort  < in.tmp | findstr x"
+        );
+    }
+
+    #[test]
+    fn scan_sub_replacement_handles_escapes_multibyte_and_unterminated() {
+        let utf8_len = |s: &[u8]| {
+            s.first().map_or(0, |&b| {
+                if b < 0x80 {
+                    1
+                } else if b & 0xE0 == 0xC0 {
+                    2
+                } else {
+                    1
+                }
+            })
+        };
+        assert_eq!(
+            scan_sub_replacement(b"a\\/b/g", i32::from(b'/'), utf8_len),
+            SubSkipOutcome::Delimited {
+                delim_offset: 4,
+                next_offset: 5,
+            }
+        );
+        assert_eq!(
+            scan_sub_replacement(b"a\\\xc3\xa9/g", i32::from(b'/'), utf8_len),
+            SubSkipOutcome::Delimited {
+                delim_offset: 4,
+                next_offset: 5,
+            }
+        );
+        assert_eq!(
+            scan_sub_replacement(b"foo\\", i32::from(b'/'), utf8_len),
+            SubSkipOutcome::Unterminated { end_offset: 4 }
+        );
+    }
+
+    #[test]
+    fn scan_vimgrep_ident_word_and_sub_buffer_growth_plan() {
+        assert_eq!(
+            scan_vimgrep_ident_word(b"needle rest", true),
+            IdentWordSpan {
+                word_end: 6,
+                next_offset: 7,
+                has_trailing_space: true,
+            }
+        );
+        assert_eq!(
+            scan_vimgrep_ident_word(b"needle rest", false),
+            IdentWordSpan {
+                word_end: 6,
+                next_offset: 6,
+                has_trailing_space: true,
+            }
+        );
+        assert_eq!(
+            scan_vimgrep_ident_word(b"needle", true),
+            IdentWordSpan {
+                word_end: 6,
+                next_offset: 6,
+                has_trailing_space: false,
+            }
+        );
+
+        assert_eq!(
+            plan_sub_buffer_growth(None, 0, 12),
+            SubGrowPlan::Init { new_capacity: 62 }
+        );
+        assert_eq!(
+            plan_sub_buffer_growth(Some(10), 62, 20),
+            SubGrowPlan::Keep { write_offset: 10 }
+        );
+        assert_eq!(
+            plan_sub_buffer_growth(Some(10), 25, 20),
+            SubGrowPlan::Realloc {
+                write_offset: 10,
+                previous_capacity: 25,
+                new_capacity: 80,
+            }
         );
     }
 }
