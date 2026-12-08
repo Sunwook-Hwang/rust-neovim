@@ -6,9 +6,11 @@ use crate::{
     storage::change,
 };
 
-pub(super) unsafe fn nv_replace(cap: *mut Command) {
+pub fn reovim_nv_replace(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and cursor/buffer/redo globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         if checkclearop(&mut *oa) {
             return;
         }
@@ -17,13 +19,13 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
             return;
         }
         let mut literal = 0;
-        if matches!((*cap).next, 22 | 17) {
-            (*cap).next = crate::value::normal_mode::retired::callbacks::literal();
-            if (*cap).next <= 127 {
+        if matches!(cap.next, 22 | 17) {
+            cap.next = crate::value::normal_mode::retired::callbacks::literal();
+            if cap.next <= 127 {
                 literal = CTRL_V;
             }
         }
-        let c = (*cap).next;
+        let c = cap.next;
         if c < 0 {
             clearopbeep(&mut *oa);
             return;
@@ -31,16 +33,16 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
         if *crate::value::normal_mode::host::visual_active() {
             *crate::value::normal_mode::host::got_int() = false;
             if literal != 0 {
-                (*cap).next = match c {
+                cap.next = match c {
                     13 => -1,
                     10 => -2,
                     _ => c,
                 };
             }
-            nv_operator(cap.cast());
+            nv_operator(cap);
             return;
         }
-        let count = (*cap).count_one;
+        let count = cap.count_one;
         if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
             if !crate::value::normal_mode::retired::callbacks::save_cursor() {
                 return;
@@ -88,15 +90,15 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
             change::reovim_change_delete_characters(count, 0);
             crate::value::normal_mode::retired::stuffcharReadbuff(13);
             crate::value::normal_mode::retired::stuffcharReadbuff(27);
-            invoke_edit(cap.cast(), 1, i32::from(b'r'), 0);
+            invoke_edit(cap, 1, i32::from(b'r'), 0);
         } else {
             prep_redo((*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
             *field::<Position>(*crate::value::normal_mode::host::current_buf(), 7704_usize) =
                 *cursor();
             let state = *crate::value::normal_mode::host::state();
-            if (*cap).composing_length > 0 {
+            if cap.composing_length > 0 {
                 crate::value::normal_mode::retired::AppendToRedobuff(
-                    (&raw const (*cap).composing).cast(),
+                    (&raw const cap.composing).cast(),
                 );
             } else {
                 crate::value::normal_mode::retired::AppendCharToRedobuff(c);
@@ -111,10 +113,10 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
                     } else {
                         (*cursor()).col += 1;
                     }
-                } else if (*cap).composing_length != 0 {
+                } else if cap.composing_length != 0 {
                     change::reovim_change_insert_character_bytes(
-                        (&raw mut (*cap).composing).cast(),
-                        (*cap).composing_length as usize,
+                        (&raw mut cap.composing).cast(),
+                        cap.composing_length as usize,
                     );
                 } else {
                     change::reovim_change_insert_character(c);
@@ -131,4 +133,4 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
         crate::value::normal_mode::retired::foldUpdateAfterInsert();
     }
 }
-export!(reovim_nv_replace,nv_replace,(cap:*mut Command)->());
+pub(super) use reovim_nv_replace as nv_replace;

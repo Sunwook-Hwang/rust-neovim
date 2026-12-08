@@ -93,20 +93,22 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
     }
 }
 
-unsafe fn nv_brackets(cap: *mut Command) {
+pub fn reovim_nv_brackets(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and editor buffer/window/mark globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         (*oa).motion = MT_CHAR_WISE;
         (*oa).inclusive = false;
         let old = *cursor();
         (*cursor()).extra = 0;
-        let backwards = (*cap).character == i32::from(b'[');
+        let backwards = cap.character == i32::from(b'[');
         let direction = if backwards { BACKWARD } else { FORWARD };
-        let code = (*cap).next;
+        let code = cap.next;
         let key = u8::try_from(code).unwrap_or(0);
-        let count = (*cap).count_one;
+        let count = cap.count_one;
         match key {
-            b'f' => ex_commands::nv_gotofile(&mut *cap),
+            b'f' => ex_commands::nv_gotofile(cap),
             b'i' | b'I' | 9 | b'd' | b'D' | 4 => {
                 let mut word = ptr::null_mut();
                 let len = ident::find_ident_under_cursor(&mut word, 1, ptr::null_mut());
@@ -129,7 +131,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                         0,
                         len,
                         true,
-                        (*cap).count == 0 && !key.is_ascii_uppercase(),
+                        cap.count == 0 && !key.is_ascii_uppercase(),
                         if key & 15 == 4 { 2 } else { 1 },
                         count,
                         action,
@@ -141,16 +143,16 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     set_curswant_later(true);
                 }
             }
-            b'{' | b'(' if backwards => nv_bracket_block(&mut *cap, old),
-            b'}' | b')' if !backwards => nv_bracket_block(&mut *cap, old),
-            b'*' | b'/' | b'#' | b'm' | b'M' => nv_bracket_block(&mut *cap, old),
+            b'{' | b'(' if backwards => nv_bracket_block(cap, old),
+            b'}' | b')' if !backwards => nv_bracket_block(cap, old),
+            b'*' | b'/' | b'#' | b'm' | b'M' => nv_bracket_block(cap, old),
             b'[' | b']' => {
-                let flag = if code == (*cap).character { b'{' } else { b'}' };
+                let flag = if code == cap.character { b'{' } else { b'}' };
                 set_curswant_later(true);
-                let both = (*oa).operation != OP_NOP && (*cap).argument == FORWARD && flag == b'{';
+                let both = (*oa).operation != OP_NOP && cap.argument == FORWARD && flag == b'{';
                 if !crate::value::textobject::reovim_findpar(
                     &raw mut (*oa).inclusive,
-                    (*cap).argument,
+                    cap.argument,
                     count,
                     i32::from(flag),
                     both,
@@ -165,7 +167,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     }
                 }
             }
-            b'p' | b'P' => visual_commands::nv_put_opt(&mut *cap, true),
+            b'p' | b'P' => visual_commands::nv_put_opt(cap, true),
             b'\'' | b'`' => {
                 use crate::value::marks;
                 let beginning = key == b'\'';
@@ -185,7 +187,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     }
                     mark = next;
                 }
-                nv_mark_move_to(cap.cast(), 2 | i32::from(beginning), mark.cast());
+                nv_mark_move_to(cap, 2 | i32::from(beginning), mark.cast());
             }
             b'z' | b'c' => {
                 let moved = if key == b'z' {
@@ -234,7 +236,6 @@ unsafe fn nv_brackets(cap: *mut Command) {
         }
     }
 }
-export!(reovim_nv_brackets,nv_brackets,(cap:*mut Command)->());
 
 pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
     // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
@@ -260,7 +261,7 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
         let mut word = ptr::null_mut();
         let mut len = 0;
         if *crate::value::normal_mode::host::visual_active()
-            && !visual_commands::get_visual_text(cap, &mut word, &mut len)
+            && !visual_commands::get_visual_text(Some(cap), &mut word, &mut len)
         {
             return 0;
         }

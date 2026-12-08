@@ -165,9 +165,9 @@ unsafe fn restore(old: *mut c_void) {
 /// # Safety
 /// Command arguments and live mouse/editor globals obey the Native scroll contract.
 pub use scroll as reovim_do_mousescroll;
-/// # Safety
-/// Current window/buffer are restored in the same order as the Native controller.
-pub unsafe extern "C" fn reovim_nv_mousescroll(cap: *mut Command) {
+/// Handle a Normal/Visual-mode mouse scroll command, restoring the active window/buffer.
+pub fn reovim_nv_mousescroll(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `curwin` and `cap` are live for the scroll call.
     unsafe {
         let old = *crate::value::window::host::current_win();
         if !select_window(old) {

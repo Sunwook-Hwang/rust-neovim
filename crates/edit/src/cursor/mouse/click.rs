@@ -829,17 +829,11 @@ pub use click as reovim_call_click_def_func;
 /// # Safety
 /// Position and menu/editor state obey the original synchronous popup contract.
 pub use popup as reovim_do_popup;
-/// # Safety
-/// Command/operator arguments retain their Native invocation lifetime.
-pub unsafe extern "C" fn reovim_nv_mouse(cap: *mut control::Command) {
+/// Handle a Normal/Visual-mode mouse command.
+pub fn reovim_nv_mouse(cap: &mut control::Command) {
+    // SAFETY: Normal-mode `Command::operator` points to a live `OperatorArguments`.
     unsafe {
-        reovim_do_mouse(
-            (*cap).operator,
-            (*cap).character,
-            -1,
-            (*cap).count_one,
-            false,
-        );
+        reovim_do_mouse(cap.operator, cap.character, -1, cap.count_one, false);
     }
 }
 /// # Safety

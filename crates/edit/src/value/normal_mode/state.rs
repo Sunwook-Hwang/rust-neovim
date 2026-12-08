@@ -218,7 +218,7 @@ fn normal_handle_special_visual_command(s: &mut NormalState) -> bool {
         if *crate::value::normal_mode::host::start_selection_keys() {
             let flags = (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags;
             if flags & NV_SS != 0 {
-                unshift_special(&raw mut s.ca);
+                unshift_special(&mut s.ca);
                 refresh_index(s);
                 if s.idx < 0 {
                     clearopbeep(&mut s.oa);
@@ -527,7 +527,9 @@ fn normal_redraw() {
     }
 }
 
-unsafe fn normal_check(state: *mut VimState) -> i32 {
+/// # Safety
+/// `state` is the `VimState` header of a live `NormalState`.
+pub unsafe fn reovim_normal_check(state: *mut VimState) -> i32 {
     // SAFETY: `state` is the `VimState` header of a live `NormalState` owned by `normal_enter`.
     unsafe {
         let s = &mut *state.cast::<NormalState>();
@@ -592,4 +594,3 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
         1
     }
 }
-export!(reovim_normal_check,normal_check,(state:*mut VimState)->i32);

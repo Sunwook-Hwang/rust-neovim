@@ -5,14 +5,15 @@ use crate::{
     fold,
 };
 
-pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
+pub fn reovim_nv_g_cmd(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and key/window/visual/operator globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
-        let raw = cap.cast();
-        let key = (*cap).next;
+        let oa = cap.operator;
+        let key = cap.next;
         // Normalize only for dispatch. Helpers still see the original keypad key.
         let dispatch = if key == *crate::value::normal_mode::host::keys().add(K_BS) {
-            (*cap).next = 8;
+            cap.next = 8;
             8
         } else if key == *crate::value::normal_mode::host::keys().add(K_UP) {
             i32::from(b'k')
@@ -33,32 +34,32 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
         match k {
             Some(1 | 24) => {
                 if *crate::value::normal_mode::host::visual_active() {
-                    (*cap).argument = 1;
-                    (*cap).character = key;
-                    (*cap).next = 0;
-                    nv_addsub(raw);
+                    cap.argument = 1;
+                    cap.character = key;
+                    cap.next = 0;
+                    nv_addsub(cap);
                 } else {
                     clearopbeep(&mut *oa);
                 }
             }
             Some(b'R') => {
-                (*cap).argument = 1;
-                nv_replace_mode(raw);
+                cap.argument = 1;
+                nv_replace_mode(cap);
             }
-            Some(b'r') => nv_vreplace(raw),
+            Some(b'r') => nv_vreplace(cap),
             Some(b'&') => {
                 crate::value::normal_mode::retired::do_cmdline_cmd(c"%s//~/&".as_ptr().cast());
             }
-            Some(b'v') => nv_gv_cmd(raw),
+            Some(b'v') => nv_gv_cmd(cap),
             Some(b'V') => reovim_base::editor_globals::set_visual_reselect(0),
             Some(b'h' | b'H' | 8) => {
-                (*cap).character = (*cap).next + i32::from(b'v' - b'h');
-                (*cap).argument = 1;
+                cap.character = cap.next + i32::from(b'v' - b'h');
+                cap.argument = 1;
                 visual_commands::nv_visual(cap);
             }
             Some(b'n' | b'N') => {
                 if crate::search::patterns::reovim_current_search(
-                    (*cap).count_one,
+                    cap.count_one,
                     key == i32::from(b'n'),
                 ) == 0
                 {
@@ -76,7 +77,7 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                     screen_motion::nv_screengo(
                         &mut *oa,
                         if down { FORWARD } else { BACKWARD },
-                        (*cap).count_one,
+                        cap.count_one,
                         false,
                     )
                 } else {
@@ -86,13 +87,13 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                     } else {
                         crate::value::normal_mode::retired::callbacks::cursor_up_cb
                     };
-                    step((*cap).count_one, (*oa).operation == OP_NOP)
+                    step(cap.count_one, (*oa).operation == OP_NOP)
                 };
                 if !moved {
                     clearopbeep(&mut *oa);
                 }
             }
-            Some(b'J') => nv_join(raw),
+            Some(b'J') => nv_join(cap),
             Some(b'^' | b'0' | b'm') => screen_motion::nv_g_home_m_cmd(cap),
             Some(b'M') => {
                 (*oa).motion = MT_CHAR_WISE;
@@ -101,7 +102,7 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                     *crate::value::normal_mode::host::current_win(),
                     (*cursor()).line,
                 );
-                let count = (*cap).count;
+                let count = cap.count;
                 crate::value::normal_mode::retired::callbacks::col_advance(
                     if (1..=100).contains(&count) {
                         length.wrapping_mul(count) / 100
@@ -111,15 +112,15 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                 );
                 set_curswant_later(true);
             }
-            Some(b'_') => nv_g_underscore_cmd(raw),
-            Some(b'$') => screen_motion::nv_g_dollar_cmd(&mut *cap),
+            Some(b'_') => nv_g_underscore_cmd(cap),
+            Some(b'$') => screen_motion::nv_g_dollar_cmd(cap),
             Some(b'*' | b'#' | 0xa3 | 29 | b']') => ident::nv_ident(cap),
             Some(b'e' | b'E') => {
                 (*oa).motion = MT_CHAR_WISE;
                 set_curswant_later(true);
                 (*oa).inclusive = true;
                 if crate::value::textobject::reovim_bckend_word(
-                    (*cap).count_one,
+                    cap.count_one,
                     key == i32::from(b'E'),
                     false,
                 ) == 0
@@ -128,27 +129,27 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                 }
             }
             Some(7) => crate::value::operators::reovim_cursor_pos_info(ptr::null_mut()),
-            Some(b'i') => nv_gi_cmd(raw),
+            Some(b'i') => nv_gi_cmd(cap),
             Some(b'I') => {
                 crate::value::normal_mode::retired::beginline(0);
                 if !checkclearopq(&mut *oa) {
-                    invoke_edit(raw, 0, i32::from(b'g'), 0);
+                    invoke_edit(cap, 0, i32::from(b'g'), 0);
                 }
             }
-            Some(b'f' | b'F') => ex_commands::nv_gotofile(&mut *cap),
+            Some(b'f' | b'F') => ex_commands::nv_gotofile(cap),
             Some(b'\'' | b'`') => {
                 if k == Some(b'\'') {
-                    (*cap).argument = 1;
+                    cap.argument = 1;
                 }
-                nv_gomark(raw);
+                nv_gomark(cap);
             }
             Some(b's') => crate::command::lifecycle::reovim_cmd_sleep(
-                i64::from((*cap).count_one.wrapping_mul(1000)),
+                i64::from(cap.count_one.wrapping_mul(1000)),
                 false,
             ),
             Some(b'a') => crate::value::normal_mode::retired::callbacks::ascii_info(),
             Some(b'8') => {
-                if (*cap).count == 8 {
+                if cap.count == 8 {
                     crate::value::mbyte::reovim_utf_find_illegal();
                 } else {
                     crate::value::mbyte::reovim_show_utf8();
@@ -156,20 +157,20 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
             }
             Some(b'<') => crate::message::reovim_show_sb_text(),
             Some(b'g') => {
-                (*cap).argument = 0;
-                nv_goto(raw);
+                cap.argument = 0;
+                nv_goto(cap);
             }
             Some(b'q' | b'w' | b'~' | b'u' | b'U' | b'?' | b'@') => {
                 if matches!(k, Some(b'q' | b'w')) {
                     (*oa).cursor_start = *cursor();
                 }
-                nv_operator(raw);
+                nv_operator(cap);
             }
-            Some(b'd' | b'D') => ident::nv_gd(&mut *oa, key, (*cap).count),
-            Some(b'p' | b'P') => nv_put(raw),
+            Some(b'd' | b'D') => ident::nv_gd(&mut *oa, key, cap.count),
+            Some(b'p' | b'P') => nv_put(cap),
             Some(b'o') => {
                 (*oa).inclusive = false;
-                crate::value::normal_mode::retired::goto_byte((*cap).count);
+                crate::value::normal_mode::retired::goto_byte(cap.count);
             }
             Some(b'Q') => {
                 if !state::check_text_locked(Some(&mut *oa)) && !checkclearopq(&mut *oa) {
@@ -178,16 +179,16 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
             }
             Some(b',' | b';') => {
                 if k == Some(b';') {
-                    (*cap).count_one = -(*cap).count_one;
+                    cap.count_one = -cap.count_one;
                 }
-                nv_pcmark(raw);
+                nv_pcmark(cap);
             }
             Some(b't' | b'T') => {
                 if !checkclearop(&mut *oa) {
                     crate::value::normal_mode::retired::goto_tabpage(if k == Some(b't') {
-                        (*cap).count
+                        cap.count
                     } else {
-                        -(*cap).count_one
+                        -cap.count_one
                     });
                 }
             }
@@ -201,9 +202,9 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                 if !checkclearopq(&mut *oa) {
                     crate::value::normal_mode::retired::callbacks::undo_timeline(
                         if k == Some(b'-') {
-                            -(*cap).count_one
+                            -cap.count_one
                         } else {
-                            (*cap).count_one
+                            cap.count_one
                         },
                     );
                 }
@@ -221,7 +222,7 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
                         oa,
                         key,
                         BACKWARD,
-                        (*cap).count_one,
+                        cap.count_one,
                         false,
                     );
                 } else {
@@ -231,11 +232,13 @@ pub(super) unsafe fn nv_g_cmd(cap: *mut Command) {
         }
     }
 }
-export!(reovim_nv_g_cmd,nv_g_cmd,(cap:*mut Command)->());
+pub(super) use reovim_nv_g_cmd as nv_g_cmd;
 
-unsafe fn nv_zet(cap: *mut Command) {
+pub fn reovim_nv_zet(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and fold/window/cursor globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         let old_enabled = load::<i32>(
             *crate::value::normal_mode::host::current_win(),
             crate::fold::host::enabled(),
@@ -247,11 +250,11 @@ unsafe fn nv_zet(cap: *mut Command) {
         let siso = crate::options::lifecycle::reovim_get_sidescrolloff_value(
             *crate::value::normal_mode::host::current_win(),
         );
-        let mut code = (*cap).next;
-        if (48..=57).contains(&code) && !ex_commands::nv_z_get_count(&mut *cap, &mut code) {
+        let mut code = cap.next;
+        if (48..=57).contains(&code) && !ex_commands::nv_z_get_count(cap, &mut code) {
             return;
         }
-        let original = u8::try_from((*cap).next).ok();
+        let original = u8::try_from(cap.next).ok();
         if !matches!(original, Some(b'f' | b'F' | b'j' | b'k'))
             && !(*crate::value::normal_mode::host::visual_active()
                 && matches!(original, Some(b'd' | b'c' | b'C' | b'o' | b'O')))
@@ -263,11 +266,11 @@ unsafe fn nv_zet(cap: *mut Command) {
         if matches!(
             key,
             Some(b'+' | 13 | 10 | b't' | b'.' | b'z' | b'^' | b'-' | b'b')
-        ) && (*cap).count != 0
-            && (*cap).count != (*cursor()).line
+        ) && cap.count != 0
+            && cap.count != (*cursor()).line
         {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor()).line = (*cap).count.min(line_count());
+            (*cursor()).line = cap.count.min(line_count());
             crate::value::normal_mode::retired::callbacks::check_col();
         }
         let win = || *crate::value::normal_mode::host::current_win();
@@ -282,7 +285,7 @@ unsafe fn nv_zet(cap: *mut Command) {
                 ptr::null_mut(),
             )
         };
-        let count = (*cap).count_one;
+        let count = cap.count_one;
         let dispatch = if code == super::KEYPAD_ENTER as i32 {
             Some(13)
         } else if code == *crate::value::normal_mode::host::keys().add(K_LEFT) {
@@ -294,14 +297,14 @@ unsafe fn nv_zet(cap: *mut Command) {
         };
         match dispatch {
             Some(b'+' | 10 | 13 | b't' | b'.' | b'z' | b'^' | b'-' | b'b') => {
-                if key == Some(b'+') && (*cap).count == 0 {
+                if key == Some(b'+') && cap.count == 0 {
                     viewport::reovim_validate_botline_win(win());
                     (*cursor()).line =
                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                             .read(reovim_state::typed_refs::win::BOTLINE)
                             .min(line_count());
                 } else if key == Some(b'^') {
-                    if (*cap).count != 0 {
+                    if cap.count != 0 {
                         viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true);
                         (*cursor()).line =
                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
@@ -331,7 +334,7 @@ unsafe fn nv_zet(cap: *mut Command) {
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
                 if matches!(key, Some(b'H' | b'L')) {
-                    (*cap).count_one = count.wrapping_mul(
+                    cap.count_one = count.wrapping_mul(
                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                             .read(reovim_state::typed_refs::win::VIEW_WIDTH)
                             / 2,
@@ -343,7 +346,7 @@ unsafe fn nv_zet(cap: *mut Command) {
                 {
                     let left = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
                         .read(reovim_state::typed_refs::win::LEFTCOL);
-                    let dist = (*cap).count_one;
+                    let dist = cap.count_one;
                     let next = if matches!(dispatch, Some(b'H' | b'h')) {
                         if dist > left {
                             0
@@ -395,15 +398,15 @@ unsafe fn nv_zet(cap: *mut Command) {
                     }
                 }
             }
-            Some(b'P' | b'p') => nv_put(cap.cast()),
-            Some(b'y') => nv_operator(cap.cast()),
+            Some(b'P' | b'p') => nv_put(cap),
+            Some(b'y') => nv_operator(cap),
             Some(b'F' | b'f') => {
                 if crate::value::normal_mode::retired::foldManualAllowed(true) != 0 {
-                    (*cap).next = i32::from(b'f');
-                    nv_operator(cap.cast());
+                    cap.next = i32::from(b'f');
+                    nv_operator(cap);
                     *enabled() = 1;
                     if key == Some(b'F') && (*oa).operation == 19 {
-                        nv_operator(cap.cast());
+                        nv_operator(cap);
                         *crate::value::normal_mode::host::finish_op() = true;
                     }
                 } else {
@@ -413,7 +416,7 @@ unsafe fn nv_zet(cap: *mut Command) {
             Some(b'd' | b'D') => {
                 if crate::value::normal_mode::retired::foldManualAllowed(false) != 0 {
                     if *crate::value::normal_mode::host::visual_active() {
-                        nv_operator(cap.cast());
+                        nv_operator(cap);
                     } else {
                         crate::value::normal_mode::retired::deleteFold(
                             win(),
@@ -449,7 +452,7 @@ unsafe fn nv_zet(cap: *mut Command) {
                 let close = matches!(key, Some(b'c' | b'C')) || (toggle && !folded());
                 let recurse = matches!(key, Some(b'A' | b'C' | b'O'));
                 if !toggle && *crate::value::normal_mode::host::visual_active() {
-                    nv_operator(cap.cast());
+                    nv_operator(cap);
                 } else {
                     match (close, recurse) {
                         (true, true) => fold::reovim_fold_close_recursive(pos()),
@@ -505,13 +508,13 @@ unsafe fn nv_zet(cap: *mut Command) {
                 }
             }
             Some(b'u' | b'g' | b'w' | b'G' | b'W') => {
-                if brackets::nv_zg_zw(&mut *cap, code) == 0 {
+                if brackets::nv_zg_zw(cap, code) == 0 {
                     return;
                 }
             }
             Some(b'=') => {
                 if !checkclearop(&mut *oa) {
-                    crate::value::normal_mode::retired::spell_suggest((*cap).count);
+                    crate::value::normal_mode::retired::spell_suggest(cap.count);
                 }
             }
             _ => clearopbeep(&mut *oa),
@@ -545,4 +548,3 @@ unsafe fn nv_zet(cap: *mut Command) {
         }
     }
 }
-export!(reovim_nv_zet,nv_zet,(cap:*mut Command)->());

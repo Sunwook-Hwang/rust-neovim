@@ -340,7 +340,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
             let flags = (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags;
             if flags & NV_SS != 0 {
                 start_selection();
-                unshift_special(&raw mut s.ca);
+                unshift_special(&mut s.ca);
                 refresh_index(s);
             } else if flags & NV_SSS != 0
                 && reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT != 0
@@ -353,12 +353,14 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         }
         let command = &*crate::value::normal_mode::host::commands().add(s.idx as usize);
         s.ca.argument = i32::from(command.argument);
-        (command.handler)(&raw mut s.ca);
+        (command.handler)(&mut s.ca);
         true
     }
 }
 
-pub(super) unsafe fn normal_execute(state: *mut VimState, key: i32) -> i32 {
+/// # Safety
+/// `state` is the `VimState` header of a live `NormalState`.
+pub unsafe fn reovim_normal_execute(state: *mut VimState, key: i32) -> i32 {
     // SAFETY: `state` is the `VimState` header of a live `NormalState`.
     unsafe {
         let s = &mut *state.cast::<NormalState>();
@@ -434,4 +436,4 @@ pub(super) unsafe fn normal_execute(state: *mut VimState, key: i32) -> i32 {
         1
     }
 }
-export!(reovim_normal_execute,normal_execute,(state:*mut VimState,key:i32)->i32);
+pub(super) use reovim_normal_execute as normal_execute;

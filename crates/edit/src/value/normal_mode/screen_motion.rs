@@ -121,10 +121,12 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
 }
 pub(super) use reovim_nv_screengo as nv_screengo;
 
-pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
+pub fn reovim_nv_g_home_m_cmd(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and `curwin`/cursor globals are initialized.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         (*oa).motion = 0;
         (*oa).inclusive = false;
         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -160,7 +162,7 @@ pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
             col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::LEFTCOL);
         }
-        if (*cap).next == i32::from(b'm') {
+        if cap.next == i32::from(b'm') {
             col += (first
                 + if wrap && col > 0 {
                     vp::reovim_win_col_off2(w)
@@ -170,7 +172,7 @@ pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
                 / 2;
         }
         crate::value::normal_mode::retired::callbacks::col_advance(col);
-        if (*cap).next == i32::from(b'^') {
+        if cap.next == i32::from(b'^') {
             while matches!(crate::value::normal_mode::retired::gchar_cursor(), 9 | 32)
                 && crate::value::normal_mode::retired::callbacks::one_right()
             {}
@@ -189,7 +191,7 @@ pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
         vp::reovim_adjust_skipcol();
     }
 }
-export!(reovim_nv_g_home_m_cmd,nv_g_home_m_cmd,(cap:*mut Command)->());
+pub(super) use reovim_nv_g_home_m_cmd as nv_g_home_m_cmd;
 
 pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
@@ -264,10 +266,12 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
     }
 }
 
-unsafe fn nv_scroll(cap: *mut Command) {
+pub fn reovim_nv_scroll(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and `curwin`/cursor globals are initialized.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         (*oa).motion = 1;
         crate::value::normal_mode::retired::setpcmark();
         let pos = cursor();
@@ -283,8 +287,8 @@ unsafe fn nv_scroll(cap: *mut Command) {
         let hidden =
             |row| crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, row, true);
         let fold = |n, a, b| crate::fold::reovim_fold_has(w, n, a, b);
-        let count = (*cap).count_one - 1;
-        if (*cap).character == i32::from(b'L') {
+        let count = cap.count_one - 1;
+        if cap.character == i32::from(b'L') {
             vp::reovim_validate_botline_win(w);
             (*pos).line = bottom() - 1;
             if count >= (*pos).line {
@@ -303,7 +307,7 @@ unsafe fn nv_scroll(cap: *mut Command) {
             }
         } else {
             let mut n = count;
-            if (*cap).character == i32::from(b'M') {
+            if cap.character == i32::from(b'M') {
                 let height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .read(reovim_state::typed_refs::win::VIEW_HEIGHT);
                 let mut used = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -355,4 +359,3 @@ unsafe fn nv_scroll(cap: *mut Command) {
         crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
     }
 }
-export!(reovim_nv_scroll,nv_scroll,(cap:*mut Command)->());

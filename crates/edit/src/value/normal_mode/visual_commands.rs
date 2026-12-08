@@ -13,20 +13,22 @@ const PUT_LINE_SPLIT: i32 = 16;
 const PUT_LINE_FORWARD: i32 = 32;
 const PUT_BLOCK_INNER: i32 = 64;
 
-pub(super) unsafe fn nv_visual(cap: *mut Command) {
+pub fn reovim_nv_visual(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and visual/cursor/window globals are initialized.
     unsafe {
-        if (*cap).character == CTRL_Q {
-            (*cap).character = CTRL_V;
+        if cap.character == CTRL_Q {
+            cap.character = CTRL_V;
         }
-        let oa = (*cap).operator;
-        let mode = (*cap).character;
+        let oa = cap.operator;
+        let mode = cap.character;
         if (*oa).operation != OP_NOP {
             (*oa).force = mode;
             reovim_base::editor_globals::set_motion_force(mode);
             *crate::value::normal_mode::host::finish_op() = false;
             return;
         }
-        *crate::value::normal_mode::host::visual_select() = (*cap).argument != 0;
+        *crate::value::normal_mode::host::visual_select() = cap.argument != 0;
         if *crate::value::normal_mode::host::visual_active() {
             if reovim_base::editor_globals::visual_mode() == mode {
                 end_visual_mode();
@@ -38,11 +40,11 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             crate::value::normal_mode::retired::callbacks::redraw_inverted();
             return;
         }
-        if (*cap).count > 0 && reovim_base::editor_globals::resel_visual_mode() != 0 {
+        if cap.count > 0 && reovim_base::editor_globals::resel_visual_mode() != 0 {
             *crate::value::normal_mode::host::visual() = *cursor();
             *crate::value::normal_mode::host::visual_active() = true;
             reovim_base::editor_globals::set_visual_reselect(1);
-            if (*cap).argument == 0 {
+            if cap.argument == 0 {
                 may_start_select(i32::from(b'c'));
             }
             crate::value::normal_mode::retired::setmouse();
@@ -55,7 +57,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             {
                 reovim_base::editor_globals::set_redraw_cmdline(true);
             }
-            let count = (*cap).count;
+            let count = cap.count;
             let lines = reovim_base::editor_globals::resel_visual_line_count();
             if reovim_base::editor_globals::resel_visual_mode() != i32::from(b'v') || lines > 1 {
                 (*cursor()).line = (*cursor())
@@ -101,47 +103,49 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             }
             crate::value::normal_mode::retired::callbacks::redraw_inverted();
         } else {
-            if (*cap).argument == 0 {
+            if cap.argument == 0 {
                 may_start_select(i32::from(b'c'));
             }
             n_start_visual_mode(mode);
             if reovim_base::editor_globals::visual_mode() != i32::from(b'V')
                 && **crate::value::normal_mode::host::selection() == b'e'
             {
-                (*cap).count_one += 1;
+                cap.count_one += 1;
             } else {
                 reovim_base::editor_globals::set_visual_select_exclu_adj(0);
             }
-            if (*cap).count > 0 {
-                (*cap).count_one -= 1;
-                if (*cap).count_one > 0 {
+            if cap.count > 0 {
+                cap.count_one -= 1;
+                if cap.count_one > 0 {
                     if reovim_base::editor_globals::visual_mode() == i32::from(b'v')
                         || reovim_base::editor_globals::visual_mode() == CTRL_V
                     {
-                        nv_right(cap.cast());
+                        nv_right(cap);
                     } else if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
-                        nv_down(cap.cast());
+                        nv_down(cap);
                     }
                 }
             }
         }
     }
 }
-export!(reovim_nv_visual,nv_visual,(cap:*mut Command)->());
+pub(super) use reovim_nv_visual as nv_visual;
 
-pub(super) unsafe fn get_visual_text(
-    cap: *mut Command,
-    out: *mut *mut u8,
-    length: *mut usize,
+pub fn reovim_get_visual_text(
+    cap: Option<&mut Command>,
+    out: &mut *mut u8,
+    length: &mut usize,
 ) -> bool {
+    // SAFETY: Single-threaded editor runtime; visual/cursor/buffer globals are initialized
+    // and any `Some(cap)` carries a live `OperatorArguments` pointer.
     unsafe {
         if reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
             unadjust_for_sel();
         }
         let cur = cursor();
         if (*crate::value::normal_mode::host::visual()).line != (*cur).line {
-            if !cap.is_null() {
-                clearopbeep(&mut *(*cap).operator);
+            if let Some(cap) = cap {
+                clearopbeep(&mut *cap.operator);
             }
             return false;
         }
@@ -172,7 +176,7 @@ pub(super) unsafe fn get_visual_text(
         true
     }
 }
-export!(reovim_get_visual_text,get_visual_text,(cap:*mut Command,out:*mut *mut u8,length:*mut usize)->bool);
+pub(super) use reovim_get_visual_text as get_visual_text;
 
 pub(super) fn nv_object(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`

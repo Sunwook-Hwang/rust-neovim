@@ -36,7 +36,9 @@ fn is_eval_item(bytes: &[u8], idx: usize, col: &mut i32, nesting: &mut i32, dir:
     arrow
 }
 
-unsafe fn find_ident_at_pos(
+/// # Safety
+/// `win` is a live window, `text` is writable, and `textcol` is null or writable.
+pub unsafe fn reovim_find_ident_at_pos(
     win: *mut c_void,
     lnum: i32,
     start: i32,
@@ -160,9 +162,11 @@ unsafe fn find_ident_at_pos(
         col as usize
     }
 }
-export!(reovim_find_ident_at_pos,find_ident_at_pos,(win:*mut c_void,lnum:i32,start:i32,text:*mut *mut u8,textcol:*mut i32,flags:i32) -> usize);
+use reovim_find_ident_at_pos as find_ident_at_pos;
 
-pub(super) unsafe fn find_ident_under_cursor(
+/// # Safety
+/// `text` is writable and `offset` is null or writable.
+pub unsafe fn reovim_find_ident_under_cursor(
     text: *mut *mut u8,
     flags: i32,
     offset: *mut i32,
@@ -188,7 +192,7 @@ pub(super) unsafe fn find_ident_under_cursor(
         len
     }
 }
-export!(reovim_find_ident_under_cursor,find_ident_under_cursor,(text:*mut *mut u8,flags:i32,offset:*mut i32) -> usize);
+pub(super) use reovim_find_ident_under_cursor as find_ident_under_cursor;
 
 /// Pure Safe Rust check that byte `offset` in `line` is not inside a C-style
 /// string literal or comment (`/* ... */` or `//`).
@@ -230,7 +234,6 @@ unsafe fn is_ident(line: *const u8, offset: i32) -> bool {
     let bytes = unsafe { core::slice::from_raw_parts(line, offset as usize) };
     is_ident_bytes(bytes, offset as usize)
 }
-export!(reovim_is_ident,is_ident,(line:*const u8,offset:i32) -> bool);
 
 pub fn reovim_do_nv_ident(first: i32, second: i32) {
     let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
@@ -240,13 +243,12 @@ pub fn reovim_do_nv_ident(first: i32, second: i32) {
         next: second,
         ..Command::default()
     };
-    // SAFETY: `cmd` and `cmd.operator` are valid stack locals for the duration of `nv_ident`.
-    unsafe {
-        nv_ident(&mut cmd);
-    }
+    nv_ident(&mut cmd);
 }
 
-unsafe fn find_decl(
+/// # Safety
+/// `word` points to at least `len` readable bytes.
+pub unsafe fn reovim_find_decl(
     word: *mut u8,
     len: usize,
     local: bool,
@@ -369,7 +371,7 @@ unsafe fn find_decl(
         found
     }
 }
-export!(reovim_find_decl,find_decl,(word:*mut u8,len:usize,local:bool,this_block:bool,flags:i32)->bool);
+use reovim_find_decl as find_decl;
 
 pub(super) fn nv_gd(oa: &mut OperatorArguments, next: i32, this_block: i32) {
     // SAFETY: Single-threaded editor runtime; cursor, fold, and search globals are live.
@@ -442,11 +444,13 @@ unsafe fn keyword_prefix(
     }
 }
 
-pub(super) unsafe fn nv_ident(cap: *mut Command) {
+pub fn reovim_nv_ident(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
+    // and cursor/buffer/visual/cmdline globals are initialized.
     unsafe {
         use core::ffi::CStr;
-        let g = (*cap).character == i32::from(b'g');
-        let key = if g { (*cap).next } else { (*cap).character };
+        let g = cap.character == i32::from(b'g');
+        let key = if g { cap.next } else { cap.character };
         let key = if key == 0xa3 { i32::from(b'#') } else { key };
         let forward = key == i32::from(b'*');
         let searching = forward || key == i32::from(b'#');
@@ -455,11 +459,11 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
         let mut len = 0;
         if keyword || matches!(key, 93 | 29) {
             if *crate::value::normal_mode::host::visual_active()
-                && !visual_commands::get_visual_text(cap, &mut p, &mut len)
+                && !visual_commands::get_visual_text(Some(cap), &mut p, &mut len)
             {
                 return;
             }
-            if checkclearopq(&mut *(*cap).operator) {
+            if checkclearopq(&mut *cap.operator) {
                 return;
             }
         }
@@ -472,7 +476,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
                 &mut offset,
             );
             if len == 0 {
-                clearop(&mut *(*cap).operator);
+                clearop(&mut *cap.operator);
                 return;
             }
         }
@@ -513,7 +517,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             }
             reovim_base::editor_globals::set_no_smartcase(true);
         } else if keyword {
-            let Some(offset) = keyword_prefix((*cap).count, &kp, help, ex, &bytes, &mut command)
+            let Some(offset) = keyword_prefix(cap.count, &kp, help, ex, &bytes, &mut command)
             else {
                 return;
             };
@@ -531,10 +535,10 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             command.extend_from_slice(b"help! ");
         } else if g {
             command.extend_from_slice(b"tjump ");
-        } else if (*cap).count == 0 {
+        } else if cap.count == 0 {
             command.extend_from_slice(b"tag ");
         } else {
-            command.extend_from_slice(format!(":{}tag ", (*cap).count).as_bytes());
+            command.extend_from_slice(format!(":{}tag ", cap.count).as_bytes());
         }
         if keyword && bang && !selected {
             command.truncate(5);
@@ -610,7 +614,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             crate::input::reovim_init_history();
             crate::search::patterns::history(command.as_mut_ptr(), n);
             normal_search(
-                cap.cast(),
+                cap,
                 i32::from(if forward { b'/' } else { b'?' }),
                 command.as_mut_ptr().cast(),
                 n,
@@ -629,4 +633,4 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
         }
     }
 }
-export!(reovim_nv_ident,nv_ident,(cap:*mut Command)->());
+pub(super) use reovim_nv_ident as nv_ident;

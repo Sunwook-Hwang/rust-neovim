@@ -69,8 +69,8 @@ entry!("is_mouse_key",entry_is_mouse_key,(c:i32)->bool,super::reovim_is_mouse_ke
 entry!("reset_dragwin",entry_reset_dragwin,()->(),super::reovim_reset_dragwin());
 entry!("jump_to_mouse",entry_jump_to_mouse,(flags:i32,inclusive:*mut bool,which_button:i32)->i32,
     jump::reovim_jump_to_mouse(flags,inclusive,which_button));
-entry!("nv_mousescroll",entry_nv_mousescroll,(cap:*mut control::Command)->(),control::reovim_nv_mousescroll(cap));
-entry!("nv_mouse",entry_nv_mouse,(cap:*mut control::Command)->(),click::reovim_nv_mouse(cap));
+entry!("nv_mousescroll",entry_nv_mousescroll,(cap:*mut control::Command)->(),control::reovim_nv_mousescroll(&mut *cap));
+entry!("nv_mouse",entry_nv_mouse,(cap:*mut control::Command)->(),click::reovim_nv_mouse(&mut *cap));
 entry!("mouse_comp_pos",entry_mouse_comp_pos,(w:Window,row:*mut i32,col:*mut i32,lnum:*mut i32)->bool,
     super::reovim_mouse_comp_pos(w,row,col,lnum));
 entry!("mouse_find_win_inner",entry_mouse_find_win_inner,(grid:*mut i32,row:*mut i32,col:*mut i32)->Window,
