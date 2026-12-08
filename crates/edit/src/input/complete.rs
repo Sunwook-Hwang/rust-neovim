@@ -708,7 +708,6 @@ impl ByteArena {
         })
     }
 
-    #[cfg(test)]
     fn get_cstr(&self, ptr: *const u8) -> Option<&[u8]> {
         if ptr.is_null() {
             return None;
@@ -800,30 +799,34 @@ impl MatchArena {
         self.bytes.owns_ptr(ptr)
     }
 
-    #[cfg(test)]
-    fn get_match(&self, ptr: *const Match) -> Option<&Match> {
+    fn locate(&self, ptr: *const Match) -> Option<(usize, usize)> {
         if ptr.is_null() {
             return None;
         }
         let addr = ptr as usize;
         let stride = core::mem::size_of::<Match>();
-        for chunk in &self.chunks {
+        for (chunk_idx, chunk) in self.chunks.iter().enumerate() {
             let start = chunk.as_ptr() as usize;
             let end = start + chunk.len() * stride;
             if addr >= start && addr < end && (addr - start).is_multiple_of(stride) {
-                return chunk.get((addr - start) / stride);
+                return Some((chunk_idx, (addr - start) / stride));
             }
         }
         None
     }
 
+    fn get_match(&self, ptr: *const Match) -> Option<&Match> {
+        let (chunk_idx, slot_idx) = self.locate(ptr)?;
+        self.chunks.get(chunk_idx)?.get(slot_idx)
+    }
+
+    fn get_match_mut(&mut self, ptr: *const Match) -> Option<&mut Match> {
+        let (chunk_idx, slot_idx) = self.locate(ptr)?;
+        self.chunks.get_mut(chunk_idx)?.get_mut(slot_idx)
+    }
+
     fn owns_match(&self, ptr: *const Match) -> bool {
-        let addr = ptr as usize;
-        self.chunks.iter().any(|chunk| {
-            let start = chunk.as_ptr() as usize;
-            let end = start + chunk.len() * core::mem::size_of::<Match>();
-            addr >= start && addr < end
-        })
+        self.locate(ptr).is_some()
     }
 
     fn clear(&mut self) {
@@ -862,7 +865,7 @@ impl MatchArena {
 
 #[derive(Clone, Copy)]
 struct MatchSortItem {
-    entry: *mut Match,
+    entry: LiveMatch,
     score: i32,
     orig_idx: u32,
 }
@@ -1005,14 +1008,21 @@ impl LiveMatch {
 
     #[inline]
     fn get(self) -> Match {
-        // SAFETY: `LiveMatch` points to a live `Match` node in the completion list on the main thread.
-        unsafe { self.0.as_ptr().read() }
+        MATCH_ARENA.with_borrow(|arena| {
+            *arena
+                .get_match(self.0.as_ptr())
+                .expect("LiveMatch must belong to MATCH_ARENA")
+        })
     }
 
     #[inline]
     fn update(self, f: impl FnOnce(&mut Match)) {
-        // SAFETY: Main-thread completion state; `f` mutates this `Match` without aliasing any `&Match`.
-        unsafe { f(&mut *self.0.as_ptr()) }
+        MATCH_ARENA.with_borrow_mut(|arena| {
+            let slot = arena
+                .get_match_mut(self.0.as_ptr())
+                .expect("LiveMatch must belong to MATCH_ARENA");
+            f(slot);
+        });
     }
 
     #[inline]
@@ -1041,24 +1051,27 @@ impl LiveMatch {
     }
 
     #[inline]
-    fn cstr_slot<'a>(self, slot: MatchCstrSlot) -> &'a [u8] {
-        let ptr = match slot {
-            MatchCstrSlot::Filename => self.get().filename,
-            MatchCstrSlot::Display(idx) => self.get().display[idx],
-        };
-        // SAFETY: `Match::filename` and `Match::display[idx]` in `LiveMatch` are either null
-        // or NUL-terminated strings in `ByteArena` / `xmalloc`.
-        unsafe { cstr_bytes_opt(ptr).unwrap_or(&[]) }
+    fn with_cstr_slot<R>(self, slot: MatchCstrSlot, f: impl FnOnce(&[u8]) -> R) -> R {
+        MATCH_ARENA.with_borrow(|arena| {
+            let m = arena
+                .get_match(self.0.as_ptr())
+                .expect("LiveMatch must belong to MATCH_ARENA");
+            let ptr = match slot {
+                MatchCstrSlot::Filename => m.filename,
+                MatchCstrSlot::Display(idx) => m.display[idx],
+            };
+            f(arena.bytes.get_cstr(ptr).unwrap_or(&[]))
+        })
     }
 
     #[inline]
-    fn filename_cstr_bytes<'a>(self) -> &'a [u8] {
-        self.cstr_slot(MatchCstrSlot::Filename)
+    fn with_filename_bytes<R>(self, f: impl FnOnce(&[u8]) -> R) -> R {
+        self.with_cstr_slot(MatchCstrSlot::Filename, f)
     }
 
     #[inline]
-    fn display_bytes<'a>(self, idx: usize) -> &'a [u8] {
-        self.cstr_slot(MatchCstrSlot::Display(idx))
+    fn with_display_bytes<R>(self, idx: usize, f: impl FnOnce(&[u8]) -> R) -> R {
+        self.with_cstr_slot(MatchCstrSlot::Display(idx), f)
     }
 
     #[inline]
@@ -1451,7 +1464,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn has_changed_event() -> bool {
-        // SAFETY: `reovim_autocmd_has_event` reads global autocmd tables on the editor thread.
+        // SAFETY: `completion_events()[0]` is a valid event ID in the single-threaded editor runtime.
         unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0]) }
     }
 
@@ -2084,7 +2097,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn allow_backspace(kind: i32) -> bool {
-        // SAFETY: Main-thread options runtime is live.
+        // SAFETY: Single-threaded editor runtime; option state is initialized.
         unsafe { crate::options::reovim_can_bs(kind) }
     }
 
@@ -2178,8 +2191,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn clear_tv(tv: &mut Value) {
-        // SAFETY: `tv` is an initialized Vimscript `Value`.
-        unsafe { crate::value::typval_retired::entry_tv_clear(tv) }
+        reovim_features::safe_facade::TypvalMut::from_mut(tv).clear();
     }
 
     #[inline]
@@ -3449,31 +3461,16 @@ fn ins_compl_key2count(key: i32) -> i32 {
     }
 }
 
-fn ins_compl_item_free(entry: *mut Match) {
-    let Some(m_ref) = LiveMatch::from_ptr(entry) else {
-        return;
-    };
-    let mut m = m_ref.get();
-    if match_arena_owns(entry) {
-        if m.user_data.kind != 0 {
-            host::clear_tv(&mut m.user_data);
-        }
-        m.user_data.kind = 0;
-        m.text = retired::EMPTY_STRING;
-        m.filename = ptr::null_mut();
-        m.display = [ptr::null_mut(); 4];
-        m_ref.update(|slot| *slot = m);
-        return;
+fn ins_compl_item_free(entry: LiveMatch) {
+    let mut m = entry.get();
+    if m.user_data.kind != 0 {
+        host::clear_tv(&mut m.user_data);
     }
-    host::xfree(m.text.data.cast());
-    if m.flags & 2 != 0 {
-        host::xfree(m.filename.cast());
-    }
-    for text in m.display {
-        host::xfree(text.cast());
-    }
-    host::clear_tv(&mut m.user_data);
-    host::xfree(entry.cast());
+    m.user_data.kind = 0;
+    m.text = retired::EMPTY_STRING;
+    m.filename = ptr::null_mut();
+    m.display = [ptr::null_mut(); 4];
+    entry.update(|slot| *slot = m);
 }
 
 fn ins_compl_make_cyclic() -> i32 {
@@ -3504,15 +3501,11 @@ fn get_cpt_sources_count() -> i32 {
 
 fn populate_match_dict(dict: *mut Dict, entry: LiveMatch, include_match: Option<bool>) {
     let m = entry.get();
-    let pairs = [
-        (c"word", api_bytes(m.text)),
-        (c"abbr", entry.display_bytes(0)),
-        (c"menu", entry.display_bytes(2)),
-        (c"kind", entry.display_bytes(1)),
-        (c"info", entry.display_bytes(3)),
-    ];
-    for (key, bytes) in pairs {
-        host::dict_set(dict, key, host::DictField::Bytes(bytes));
+    host::dict_set(dict, c"word", host::DictField::Bytes(api_bytes(m.text)));
+    for (slot_idx, key) in [(0usize, c"abbr"), (2, c"menu"), (1, c"kind"), (3, c"info")] {
+        entry.with_display_bytes(slot_idx, |bytes| {
+            host::dict_set(dict, key, host::DictField::Bytes(bytes));
+        });
     }
     if let Some(in_array) = include_match {
         host::dict_set(dict, c"match", host::DictField::Bool(in_array));
@@ -3560,19 +3553,7 @@ fn ins_compl_free() {
     ins_compl_del_pum();
     compl_state(CompleteRuntimeState::release_popup_items);
     host::clear_popup();
-    // Every match allocated by `ins_compl_add` lives in `MATCH_ARENA`; clear in O(1).
-    // Only walk the list if an external caller injected a non-arena head node.
-    if !match_arena_owns(first.as_ptr()) {
-        let mut cur = Some(first);
-        while let Some(node) = cur {
-            let next = node.next();
-            ins_compl_item_free(node.as_ptr());
-            if next.is_none() || next == Some(first) {
-                break;
-            }
-            cur = next;
-        }
-    }
+    debug_assert!(match_arena_owns(first.as_ptr()));
     match_arena_clear();
     set_compl_first_match(ptr::null_mut());
     set_compl_curr_match(ptr::null_mut());
@@ -3654,20 +3635,13 @@ fn ins_compl_set_original_text(bytes: &[u8]) {
     } else {
         return;
     };
-    if match_arena_owns(entry.as_ptr()) {
-        let copy = match_arena_alloc_cstr(bytes);
-        entry.update(|m| {
-            m.text = ApiString {
-                data: copy,
-                size: bytes.len(),
-            }
-        });
-        return;
-    }
-    let mut old = entry.get().text;
-    clear_string(&mut old);
-    let next = alloc_api_string(bytes);
-    entry.update(|m| m.text = next);
+    let copy = match_arena_alloc_cstr(bytes);
+    entry.update(|m| {
+        m.text = ApiString {
+            data: copy,
+            size: bytes.len(),
+        }
+    });
 }
 
 fn ins_compl_update_sequence_numbers() {
@@ -3744,8 +3718,9 @@ pub unsafe fn reovim_clear_cpt_callbacks(callbacks: *mut *mut Callback, count: i
         if arr.is_null() {
             return;
         }
-        for index in 0..count.max(0) as usize {
-            host::clear_callback(arr.add(index));
+        let slice = core::slice::from_raw_parts_mut(arr, count.max(0) as usize);
+        for cb in slice {
+            host::clear_callback(cb);
         }
         host::xfree(arr.cast());
         *callbacks = ptr::null_mut();
@@ -4467,17 +4442,20 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     LAST_PUM_FILTER.with_borrow_mut(|last| *last = None);
     let text_ptr = match_arena_alloc_cstr(text);
     let current = curr_match();
-    let filename_ptr = match (filename, current) {
-        (Some(fname), Some(cur))
-            if !cur.get().filename.is_null() && cur.filename_cstr_bytes() == fname =>
-        {
-            cur.get().filename
+    let filename_ptr = if let Some(fname) = filename {
+        let reused = current.and_then(|cur| {
+            let cur_fn = cur.get().filename;
+            (!cur_fn.is_null() && cur.with_filename_bytes(|b| b == fname)).then_some(cur_fn)
+        });
+        match reused {
+            Some(ptr) => ptr,
+            None => {
+                flags |= 2;
+                match_arena_alloc_cstr(fname)
+            }
         }
-        (Some(fname), _) => {
-            flags |= 2;
-            match_arena_alloc_cstr(fname)
-        }
-        (None, _) => ptr::null_mut(),
+    } else {
+        ptr::null_mut()
     };
     let mut display_ptrs = [ptr::null_mut(); 4];
     for (slot, maybe_bytes) in display_ptrs.iter_mut().zip(display) {
@@ -5116,7 +5094,7 @@ fn trigger_complete_changed_event(current: i32) {
 
 use crate::cursor::load as field;
 
-fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
+fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> Option<BufferRef> {
     let cur_buf = curbuf();
     let cur_win = curwin();
     if flag == b'w' as i32 {
@@ -5142,24 +5120,22 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
             let win_buf = lw.buffer();
             let scanned = win_buf.is_some_and(|b| b.read(host::buf_scanned()));
             if next_win == cur_win || (!scanned && lw.read(host::win_preview_scan())) {
-                return win_buf.map_or(ptr::null_mut(), |b| b.as_ptr());
+                return win_buf.map(|b| b.raw());
             }
         }
-        return ptr::null_mut();
+        return None;
     }
-    let mut cur = buffer;
+    let mut cur = BufferRef::from_raw(buffer);
     loop {
-        let next = BufferRef::from_raw(cur)
+        let next = cur
             .and_then(|b| host::live_ref(b).next())
             .or_else(|| host::all_buffers().next())
-            .map_or(ptr::null_mut(), |b| b.as_ptr());
+            .map(|b| b.raw());
         cur = next;
-        if cur == cur_buf.as_ptr() {
-            break;
+        let bref = cur?;
+        if bref == cur_buf {
+            return Some(bref);
         }
-        let Some(bref) = BufferRef::from_raw(cur) else {
-            break;
-        };
         let lb = host::live_ref(bref);
         let listed = lb.read(buf::LISTED) != 0;
         let memline_null = lb.read(host::buf_memline()).is_null();
@@ -5169,10 +5145,9 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
             !listed || memline_null != (flag == b'u' as i32)
         };
         if !skip && !lb.read(host::buf_scanned()) {
-            break;
+            return Some(bref);
         }
     }
-    cur
 }
 
 fn get_next_bufname_token() {
@@ -5404,7 +5379,7 @@ fn sort_compl_match_list(order: MatchSortOrder) {
                 has_min_score = true;
             }
             buf.push(MatchSortItem {
-                entry: node.as_ptr(),
+                entry: node,
                 score,
                 orig_idx: idx,
             });
@@ -5432,36 +5407,31 @@ fn sort_compl_match_list(order: MatchSortOrder) {
             MatchSortOrder::Nearest => {
                 MATCH_SORT_SCRATCH.with_borrow_mut(|scratch| {
                     bottom_up_merge_sort(buf, scratch, |a, b| {
-                        match (LiveMatch::from_ptr(a.entry), LiveMatch::from_ptr(b.entry)) {
-                            (Some(ma), Some(mb)) => compare_match_nodes(order, ma, mb),
-                            _ => 0,
-                        }
+                        compare_match_nodes(order, a.entry, b.entry)
                     });
                 });
             }
         }
         for i in 0..buf.len() {
-            let Some(node) = LiveMatch::from_ptr(buf[i].entry) else {
-                continue;
-            };
+            let node = buf[i].entry;
             let prev = if i == 0 {
                 if forward { Some(first) } else { None }
             } else {
-                LiveMatch::from_ptr(buf[i - 1].entry)
+                Some(buf[i - 1].entry)
             };
             let next = if i + 1 == buf.len() {
                 if forward { None } else { Some(last) }
             } else {
-                LiveMatch::from_ptr(buf[i + 1].entry)
+                Some(buf[i + 1].entry)
             };
             node.set_previous(prev);
             node.set_next(next);
         }
         if forward {
-            first.set_next(LiveMatch::from_ptr(buf[0].entry));
+            first.set_next(Some(buf[0].entry));
         } else {
-            set_compl_first_match(buf[0].entry);
-            last.set_previous(LiveMatch::from_ptr(buf[buf.len() - 1].entry));
+            set_compl_first_match(buf[0].entry.as_ptr());
+            last.set_previous(Some(buf[buf.len() - 1].entry));
         }
     });
     ins_compl_make_cyclic();
@@ -5895,7 +5865,7 @@ fn remove_old_matches() {
                     n.set_previous(Some(prev));
                 }
             }
-            ins_compl_item_free(node.as_ptr());
+            ins_compl_item_free(node);
         }
         current = next;
     }
@@ -7460,19 +7430,20 @@ fn ins_compl_show_filename() {
     let Some(shown) = shown_match() else {
         return;
     };
-    let filename = shown.filename_cstr_bytes();
-    let start = truncate_filename_start(
-        filename,
-        space,
-        host::ptr2cells_slice,
-        advance_cluster_unbounded,
-    );
-    if !compl_state(|s| s.autocomplete.get()) {
-        let _guard = MsgHistOffGuard::enter();
-        host::show_filename_message(lead.to_bytes(), start > 0, &filename[start..]);
-        drop(_guard);
-        reovim_base::editor_globals::set_redraw_cmdline(false);
-    }
+    shown.with_filename_bytes(|filename| {
+        let start = truncate_filename_start(
+            filename,
+            space,
+            host::ptr2cells_slice,
+            advance_cluster_unbounded,
+        );
+        if !compl_state(|s| s.autocomplete.get()) {
+            let _guard = MsgHistOffGuard::enter();
+            host::show_filename_message(lead.to_bytes(), start > 0, &filename[start..]);
+            drop(_guard);
+            reovim_base::editor_globals::set_redraw_cmdline(false);
+        }
+    });
 }
 
 fn spell_back_to_badword() {
@@ -8661,15 +8632,15 @@ fn process_next_cpt_value(
         mode = 0;
     } else if !skip && !expired && matches!(source, b'b' | b'u' | b'w' | b'U') {
         let next_buf = ins_compl_next_buf(state.get().buffer, i32::from(source));
-        state.update(|ns| ns.buffer = next_buf);
-        if next_buf == cur.as_ptr() {
+        state.update(|ns| ns.buffer = next_buf.map_or(ptr::null_mut(), |b| b.as_ptr()));
+        if next_buf == Some(cur) {
             let mut scratch = [0u8; 512];
             let (_, consumed) = crate::text::copy_option_part_bytes(&rem_bytes, b",", &mut scratch);
             compl_state(|s| s.advance_next_source(consumed));
             *advance = may_advance_cpt_index(&rem_bytes[consumed..]);
             state.update(|ns| ns.found_all = true);
             result = 2;
-        } else if let Some(bref) = BufferRef::from_raw(next_buf) {
+        } else if let Some(bref) = next_buf {
             let lb = host::live_ref(bref);
             if !lb.read(host::buf_memline()).is_null() {
                 compl_state(|s| s.started.set(true));
@@ -9900,22 +9871,44 @@ mod arena_tests {
         }
         assert!(arena.chunks.len() >= 2, "expected multiple match chunks");
 
-        // Positive owns_match across chunks + intact contents.
+        // Positive owns_match / get_match / get_match_mut across chunks + intact contents.
         for &(m, expected_score) in &ptrs {
             assert!(arena.owns_match(m));
             assert_eq!(arena.get_match(m).unwrap().score, expected_score);
+            arena.get_match_mut(m).unwrap().score = expected_score + 1;
+            assert_eq!(arena.get_match(m).unwrap().score, expected_score + 1);
         }
 
-        // Negative owns_match cases: null and stack-allocated Match.
+        // Negative owns_match / get_match_mut cases: null and stack-allocated Match.
         assert!(!arena.owns_match(ptr::null()));
+        assert!(arena.get_match_mut(ptr::null()).is_none());
         let stack_match = dummy_match(ptr::null_mut(), 0, 99);
         assert!(!arena.owns_match(&raw const stack_match));
+        assert!(arena.get_match_mut(&raw const stack_match).is_none());
 
         arena.clear_with(|_| {});
         assert_eq!(arena.chunks.len(), 1);
         assert_eq!(arena.chunks[0].len(), 0);
         // Previously owned pointers are no longer owned after clear().
         assert!(!arena.owns_match(ptrs[0].0));
+    }
+
+    #[test]
+    fn live_match_reads_and_mutates_arena_entries_without_unsafe() {
+        match_arena_clear();
+        let fname = match_arena_alloc_cstr(b"src/lib.rs");
+        let abbr = match_arena_alloc_cstr(b"foo()");
+        let mut item = dummy_match(match_arena_alloc_cstr(b"foo"), 3, 7);
+        item.filename = fname;
+        item.display[0] = abbr;
+        let lm = match_arena_alloc_match(item);
+        assert_eq!(lm.get().score, 7);
+        lm.update(|m| m.score = 42);
+        assert_eq!(lm.get().score, 42);
+        lm.with_filename_bytes(|b| assert_eq!(b, b"src/lib.rs"));
+        lm.with_display_bytes(0, |b| assert_eq!(b, b"foo()"));
+        lm.with_display_bytes(1, |b| assert!(b.is_empty()));
+        match_arena_clear();
     }
 
     #[test]

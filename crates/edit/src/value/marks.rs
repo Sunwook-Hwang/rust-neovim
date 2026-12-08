@@ -53,12 +53,6 @@ impl Drop for OwnedMarkName<'_> {
     }
 }
 
-const MARKHOST_BUF_NAMED: usize = 384;
-const MARKHOST_BUF_LAST_CURSOR: usize = 1464;
-const MARKHOST_BUF_LAST_INSERT: usize = 1504;
-const MARKHOST_BUF_PROMPT: usize = 11224;
-const MARKHOST_BUF_OP_START: usize = 7704;
-const MARKHOST_BUF_OP_END: usize = 7728;
 const MARKHOST_BUF_VISUAL_START: usize = 1424;
 const MARKHOST_BUF_VISUAL_END: usize = 1436;
 const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
@@ -70,6 +64,22 @@ const JUMPLIST_CAPACITY: usize = 100;
 const CHANGELIST_CAPACITY: usize = 100;
 const TAGSTACK_CAPACITY: usize = 20;
 const GLOBAL_MARKS_COUNT: usize = 36;
+const EVENT_MARKSET: i32 = 82;
+const CMDMOD_KEEPJUMPS: i32 = 0x400;
+const CMDMOD_LOCKMARKS: i32 = 0x800;
+const JOP_STACK: u32 = 1;
+const MARK_LINE_HL_ATTR: i32 = 4;
+const MARK_GET_NO_RESOLVE: i32 = 2;
+const FMOVE_FIRST_NONBLANK: i32 = 1;
+const FMOVE_SET_PCMARK: i32 = 2;
+const FMOVE_RESTORE_VIEW: i32 = 8;
+const FMOVE_NO_PCMARK: i32 = 16;
+const FMOVE_OK: i32 = 1;
+const FMOVE_FAILED: i32 = 2;
+const FMOVE_BUF_CHANGED: i32 = 4;
+const FMOVE_COL_CHANGED: i32 = 8;
+const FMOVE_LINE_CHANGED: i32 = 16;
+const FMOVE_CURSOR_CHANGED: i32 = 32;
 
 const BUF_LAST_CURSOR: FieldOffset<BufferTag, Mark> = FieldOffset::new(buf::LAST_CURSOR.offset());
 const BUF_LAST_INSERT: FieldOffset<BufferTag, Mark> = FieldOffset::new(buf::LAST_INSERT.offset());
@@ -218,8 +228,7 @@ fn global_mark_write(idx: usize, m: ExtendedMark) {
 #[inline]
 fn global_mark_ptr(idx: usize) -> *mut ExtendedMark {
     assert!(idx < GLOBAL_MARKS_COUNT);
-    // SAFETY: `idx < 36` is bounds-checked and `namedfm` is a live static `[ExtendedMark; 36]`.
-    unsafe { host::global_marks().add(idx) }
+    host::global_marks().wrapping_add(idx)
 }
 
 #[inline]
@@ -459,17 +468,29 @@ fn less(a: Position, b: Position) -> bool {
 fn same(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
 }
+#[inline]
+const fn zero_pos() -> Position {
+    Position {
+        line: 0,
+        col: 0,
+        extra: 0,
+    }
+}
+
 fn empty_mark(timestamp: u64) -> Mark {
     Mark {
-        position: Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        },
+        position: zero_pos(),
         number: 0,
         timestamp,
         view: default_view(),
         additional: ptr::null_mut(),
+    }
+}
+
+fn empty_extended_mark() -> ExtendedMark {
+    ExtendedMark {
+        mark: empty_mark(0),
+        name: ptr::null_mut(),
     }
 }
 pub fn reovim_free_fmark(m: Mark) {
@@ -513,16 +534,19 @@ fn pos_to_scratch_mark(num: i32, p: Position) -> *mut Mark {
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_pos_to_mark(b: *mut c_void, m: *mut Mark, p: Position) -> *mut Mark {
-    // SAFETY: Caller supplies a live `buf_T*` `b` and null or valid writable `*mut Mark` `m`.
-    unsafe {
-        let num = BufferRef::from_raw(b).map_or(0, |br| br.as_live().number());
-        if m.is_null() {
-            pos_to_scratch_mark(num, p)
-        } else {
-            (*m).number = num;
-            (*m).position = p;
-            m
-        }
+    // SAFETY: Caller supplies null or a live `buf_T*` `b` and null or valid writable `*mut Mark` `m`.
+    let (num, target) = unsafe {
+        (
+            BufferRef::from_raw(b).map_or(0, |br| br.as_live().number()),
+            m.as_mut(),
+        )
+    };
+    if let Some(mark) = target {
+        mark.number = num;
+        mark.position = p;
+        mark
+    } else {
+        pos_to_scratch_mark(num, p)
     }
 }
 fn api_string(s: &[u8]) -> ApiString {
@@ -537,7 +561,7 @@ fn api_string(s: &[u8]) -> ApiString {
 }
 fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
     // SAFETY: Single-threaded editor runtime; autocmd event table is initialized.
-    if !unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(82) } {
+    if !unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(EVENT_MARKSET) } {
         return;
     }
     let mut name = [c as u8, 0];
@@ -586,7 +610,7 @@ fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
     // SAFETY: `name`, `b`, and `obj` are valid for the duration of the synchronous defer call.
     unsafe {
         crate::autocmd::context::reovim_autocmd_defer(
-            82,
+            EVENT_MARKSET,
             name.as_mut_ptr(),
             ptr::null_mut(),
             -3,
@@ -607,10 +631,10 @@ fn update_buf_mark(
     b.write(offset, make_mark(p, num, view));
 }
 fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, view: View) -> i32 {
-    if c < 0 {
+    let Ok(key) = u8::try_from(c) else {
         return 0;
-    }
-    if c == i32::from(b'\'') || c == i32::from(b'`') {
+    };
+    if matches!(key, b'\'' | b'`') {
         if p_is_curwin_cursor {
             setpcmark();
             if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
@@ -627,13 +651,13 @@ fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, v
     };
     let b_raw = b.raw();
     let buf_num = b.as_ref().number();
-    match c {
-        34 => update_buf_mark(&mut b, BUF_LAST_CURSOR, pos, buf_num, view),
-        91 => b.write(buf::OP_START, pos),
-        93 => b.write(buf::OP_END, pos),
-        60 | 62 => {
+    match key {
+        b'"' => update_buf_mark(&mut b, BUF_LAST_CURSOR, pos, buf_num, view),
+        b'[' => b.write(buf::OP_START, pos),
+        b']' => b.write(buf::OP_END, pos),
+        b'<' | b'>' => {
             b.write(
-                if c == 60 {
+                if key == b'<' {
                     BUF_VISUAL_START
                 } else {
                     BUF_VISUAL_END
@@ -644,21 +668,21 @@ fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, v
                 b.write(BUF_VISUAL_MODE, i32::from(b'v'));
             }
         }
-        58 if is_prompt_buf(b.as_ref()) => {
+        b':' if is_prompt_buf(b.as_ref()) => {
             update_buf_mark(&mut b, BUF_PROMPT_MARK, pos, buf_num, view);
             return 1;
         }
-        97..=122 => {
+        b'a'..=b'z' => {
             update_buf_mark(
                 &mut b,
-                buf_named_mark_offset((c - 97) as usize),
+                buf_named_mark_offset(usize::from(key - b'a')),
                 pos,
                 num,
                 view,
             );
         }
-        65..=90 | 48..=57 => {
-            let Some(index) = u8::try_from(c).ok().and_then(global_mark_index) else {
+        b'A'..=b'Z' | b'0'..=b'9' => {
+            let Some(index) = global_mark_index(key) else {
                 return 0;
             };
             let prev = global_mark_read(index);
@@ -673,7 +697,7 @@ fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, v
         }
         _ => return 0,
     }
-    do_markset_autocmd(c as i8, pos, b_raw);
+    do_markset_autocmd(key as i8, pos, b_raw);
     1
 }
 /// # Safety
@@ -916,7 +940,7 @@ use reovim_mark_forget_file as mark_forget_file;
 pub fn reovim_setpcmark() {
     if reovim_base::editor_globals::global_busy() != 0
         || reovim_base::editor_globals::listcmd_busy()
-        || command_flags() & 0x400 != 0
+        || command_flags() & CMDMOD_KEEPJUMPS != 0
     {
         return;
     }
@@ -930,7 +954,7 @@ pub fn reovim_setpcmark() {
         p.line = 1;
     }
     w.write(win::PCMARK, p);
-    let stack_mode = jump_flags() & 1 != 0;
+    let stack_mode = jump_flags() & JOP_STACK != 0;
     let slot = with_window_jumplist_mut(&mut w, |items, len, idx| {
         jumplist_push_slot(items, len, idx, stack_mode, free_extended)
     });
@@ -991,7 +1015,7 @@ fn cleanup_jumplist_live(w: &mut LiveWindowMut<'_>, loadfiles: bool) {
             }
         }
     }
-    let stack_mode = jump_flags() & 1 != 0;
+    let stack_mode = jump_flags() & JOP_STACK != 0;
     let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     let cur_line = w.as_ref().read(win::CURSOR).line;
     with_window_jumplist_mut(w, |items, len, idx| {
@@ -1100,19 +1124,22 @@ pub fn reovim_mark_get_visual(b: BufferRef, name: i32) -> *mut Mark {
 use reovim_mark_get_visual as mark_get_visual;
 
 fn find_motion_mark(name: i32) -> bool {
-    match name {
-        123 | 125 => {
+    let Ok(key) = u8::try_from(name) else {
+        return false;
+    };
+    match key {
+        b'{' | b'}' => {
             let mut inclusive = false;
             crate::value::textobject::find_paragraph(
                 &mut inclusive,
-                if name == 125 { 1 } else { -1 },
+                if key == b'}' { 1 } else { -1 },
                 1,
                 0,
                 false,
             )
         }
-        40 | 41 => {
-            crate::value::textobject_retired::findsent(if name == 41 { 1 } else { -1 }, 1) != 0
+        b'(' | b')' => {
+            crate::value::textobject_retired::findsent(if key == b')' { 1 } else { -1 }, 1) != 0
         }
         _ => false,
     }
@@ -1141,6 +1168,9 @@ pub fn reovim_mark_get_motion(b: BufferRef, w: WindowRef, name: i32) -> *mut Mar
 use reovim_mark_get_motion as mark_get_motion;
 
 pub fn reovim_mark_get_local(b: BufferRef, w: WindowRef, name: i32) -> *mut Mark {
+    let Ok(key) = u8::try_from(name) else {
+        return ptr::null_mut();
+    };
     let (mut live_b, live_w) = (buf_live_mut(b), win_live_mut(w));
     let buf_num = live_b.as_ref().number();
     let set_buf_mark_number = |lb: &mut LiveBufferMut<'_>, off: FieldOffset<BufferTag, Mark>| {
@@ -1149,26 +1179,49 @@ pub fn reovim_mark_get_local(b: BufferRef, w: WindowRef, name: i32) -> *mut Mark
         lb.write(off, mk);
         lb.field_ptr(off)
     };
-    match name {
-        97..=122 => set_buf_mark_number(&mut live_b, buf_named_mark_offset((name - 97) as usize)),
-        91 | 93 => {
-            let pos = live_b.as_ref().read(if name == 91 {
+    match key {
+        b'a'..=b'z' => {
+            set_buf_mark_number(&mut live_b, buf_named_mark_offset(usize::from(key - b'a')))
+        }
+        b'[' | b']' => {
+            let pos = live_b.as_ref().read(if key == b'[' {
                 buf::OP_START
             } else {
                 buf::OP_END
             });
             pos_to_scratch_mark(buf_num, pos)
         }
-        60 | 62 => reovim_mark_get_visual(b, name),
-        39 | 96 => pos_to_scratch_mark(buf_num, live_w.as_ref().read(win::PCMARK)),
-        34 => set_buf_mark_number(&mut live_b, BUF_LAST_CURSOR),
-        94 => set_buf_mark_number(&mut live_b, BUF_LAST_INSERT),
-        46 => set_buf_mark_number(&mut live_b, BUF_LAST_CHANGE),
-        58 if is_prompt_buf(live_b.as_ref()) => set_buf_mark_number(&mut live_b, BUF_PROMPT_MARK),
+        b'<' | b'>' => reovim_mark_get_visual(b, name),
+        b'\'' | b'`' => pos_to_scratch_mark(buf_num, live_w.as_ref().read(win::PCMARK)),
+        b'"' => set_buf_mark_number(&mut live_b, BUF_LAST_CURSOR),
+        b'^' => set_buf_mark_number(&mut live_b, BUF_LAST_INSERT),
+        b'.' => set_buf_mark_number(&mut live_b, BUF_LAST_CHANGE),
+        b':' if is_prompt_buf(live_b.as_ref()) => set_buf_mark_number(&mut live_b, BUF_PROMPT_MARK),
         _ => reovim_mark_get_motion(b, w, name),
     }
 }
 use reovim_mark_get_local as mark_get_local;
+
+fn mark_get_live(b: BufferRef, w: Option<WindowRef>, flags: i32, name: i32) -> *mut Mark {
+    let Ok(key) = u8::try_from(name) else {
+        return ptr::null_mut();
+    };
+    let buf_num = buf_live_mut(b).as_ref().number();
+    if let Some(index) = global_mark_index(key) {
+        let ptr = mark_get_global(flags != MARK_GET_NO_RESOLVE, name);
+        if flags == 0 && global_mark_read(index).mark.number != buf_num {
+            return pos_to_scratch_mark(buf_num, zero_pos());
+        }
+        return ptr.cast::<Mark>();
+    }
+    if (1..126).contains(&name)
+        && let Some(win) = w
+    {
+        mark_get_local(b, win, name)
+    } else {
+        ptr::null_mut()
+    }
+}
 
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
@@ -1179,37 +1232,18 @@ pub unsafe fn reovim_mark_get(
     flags: i32,
     name: i32,
 ) -> *mut Mark {
-    // SAFETY: Caller passes valid `buf_T*` `b`, `win_T*` `w`, and null or writable `*mut Mark` `out`.
-    unsafe {
-        let live_b = BufferRef::from_raw_unchecked(b).as_live();
-        let m = if (65..=90).contains(&name) || (48..=57).contains(&name) {
-            let x = mark_get_global(flags != 2, name);
-            if flags == 0 && (*x).mark.number != live_b.number() {
-                return pos_to_scratch_mark(
-                    live_b.number(),
-                    Position {
-                        line: 0,
-                        col: 0,
-                        extra: 0,
-                    },
-                );
-            }
-            &raw mut (*x).mark
-        } else if name > 0 && name < 126 {
-            mark_get_local(
-                BufferRef::from_raw_unchecked(b),
-                WindowRef::from_raw_unchecked(w),
-                name,
-            )
-        } else {
-            ptr::null_mut()
-        };
-        if !out.is_null() && !m.is_null() {
+    let Some(b_ref) = BufferRef::from_raw(b) else {
+        return ptr::null_mut();
+    };
+    let m = mark_get_live(b_ref, WindowRef::from_raw(w), flags, name);
+    if !out.is_null() && !m.is_null() {
+        // SAFETY: `m` and `out` are non-null valid `Mark` pointers on the main editor thread.
+        unsafe {
             ptr::copy(m, out, 1);
-            out
-        } else {
-            m
         }
+        out
+    } else {
+        m
     }
 }
 use reovim_mark_get as mark_get;
@@ -1252,6 +1286,14 @@ fn validate_mark_position(
     Ok(())
 }
 
+fn validate_buf_line_bounds(line: i32, buf_lines: Option<i32>) -> Result<(), MarkCheckError> {
+    if buf_lines.is_some_and(|max| line > max) {
+        Err(MarkCheckError::PastEnd)
+    } else {
+        Ok(())
+    }
+}
+
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_mark_check_line_bounds(
@@ -1261,10 +1303,9 @@ pub unsafe fn reovim_mark_check_line_bounds(
 ) -> bool {
     // SAFETY: Caller passes null or live `buf_T*` `b`, readable `*const Mark` `m`, and writable `error`.
     unsafe {
-        if let Some(live_b) = LiveBuffer::from_raw(b)
-            && (*m).position.line > live_b.line_count()
-        {
-            *error = MarkCheckError::PastEnd.as_ptr();
+        let buf_lines = LiveBuffer::from_raw(b).map(LiveBuffer::line_count);
+        if let Err(err) = validate_buf_line_bounds((*m).position.line, buf_lines) {
+            *error = err.as_ptr();
             return false;
         }
         true
@@ -1365,23 +1406,23 @@ pub(crate) fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
         if let Some(err) = maybe_err {
             emit_mark_check_error(err);
         }
-        return 2;
+        return FMOVE_FAILED;
     }
     let moved_copy = mark.expect("validated non-None mark");
-    let mut result = 1;
+    let mut result = FMOVE_OK;
     let cur_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     if moved_copy.number != cur_num {
-        result |= switch_to_mark_buf(&moved_copy, flags & 16 == 0);
-        if result & 2 != 0 {
+        result |= switch_to_mark_buf(&moved_copy, flags & FMOVE_NO_PCMARK == 0);
+        if result & FMOVE_FAILED != 0 {
             return result;
         }
         if crate::value::window::host::curbuf_live()
             .is_some_and(|b| moved_copy.position.line > b.line_count())
         {
             emit_mark_check_error(MarkCheckError::PastEnd);
-            return result | 2;
+            return result | FMOVE_FAILED;
         }
-    } else if flags & 2 != 0 {
+    } else if flags & FMOVE_SET_PCMARK != 0 {
         setpcmark();
     }
     let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
@@ -1390,19 +1431,19 @@ pub(crate) fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
     let prev = curwin.read(win::CURSOR);
     let pos = moved_copy.position;
     curwin.write(win::CURSOR, pos);
-    if flags & 1 != 0 {
+    if flags & FMOVE_FIRST_NONBLANK != 0 {
         crate::input::edit::motion::reovim_beginline(5);
     }
     if prev.line != pos.line {
-        result |= 16 | 32;
+        result |= FMOVE_LINE_CHANGED | FMOVE_CURSOR_CHANGED;
     }
     if prev.col != pos.col {
-        result |= 8 | 32;
+        result |= FMOVE_COL_CHANGED | FMOVE_CURSOR_CHANGED;
     }
-    if flags & 8 != 0 {
+    if flags & FMOVE_RESTORE_VIEW != 0 {
         mark_view_restore(Some(&moved_copy));
     }
-    if result & (4 | 32) != 0
+    if result & (FMOVE_BUF_CHANGED | FMOVE_CURSOR_CHANGED) != 0
         && let Some(cw) = crate::value::window::host::curwin_live()
     {
         crate::cursor::check_cursor_lnum(cw.raw());
@@ -1590,13 +1631,7 @@ fn next_jumplist_entry(
         })
     };
     let Some(idx) = idx.filter(|&i| i < len) else {
-        return (
-            ExtendedMark {
-                mark: empty_mark(0),
-                name: ptr::null_mut(),
-            },
-            ptr::null(),
-        );
+        return (empty_extended_mark(), ptr::null());
     };
     let entry = w.read(win_jumplist_entry_offset(idx));
     let next = if idx + 1 < len {
@@ -1917,32 +1952,21 @@ fn add_mark(l: &mut ListMut<'_>, name: &CStr, p: &Position, num: i32, fname: Opt
     i32::from(ok_pos && ok_strs)
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
-    // SAFETY: Caller passes valid live `buf_T*` `b` and writable `List*` `l`.
-    let (live_b, Some(mut list)) = (unsafe {
-        (
-            BufferRef::from_raw_unchecked(b).as_live(),
-            ListMut::from_raw(l),
-        )
-    }) else {
-        return;
-    };
+fn get_buf_local_marks_live(live_b: LiveBuffer<'_>, list: &mut ListMut<'_>) {
     let num = live_b.number();
     let mut name = [b'\'', b' ', 0];
     for i in 0..26 {
         name[1] = b'a' + i as u8;
         let label = CStr::from_bytes_with_nul(&name).unwrap_or(c"");
         let pos = live_b.read(buf_named_mark_pos_offset(i));
-        add_mark(&mut list, label, &pos, num, None);
+        add_mark(list, label, &pos, num, None);
     }
     if let (Some(cw), Some(cb)) = (
         crate::value::window::host::curwin_live(),
         crate::value::window::host::curbuf_live(),
     ) {
         let pcmark = cw.read(win::PCMARK);
-        add_mark(&mut list, c"''", &pcmark, cb.number(), None);
+        add_mark(list, c"''", &pcmark, cb.number(), None);
     }
     for (key, off) in [
         (b'"', BUF_LAST_CURSOR_POS),
@@ -1956,18 +1980,26 @@ pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
         name[1] = key;
         let label = CStr::from_bytes_with_nul(&name).unwrap_or(c"");
         let pos = live_b.read(off);
-        add_mark(&mut list, label, &pos, num, None);
+        add_mark(list, label, &pos, num, None);
     }
 }
-use reovim_get_buf_local_marks as get_buf_local_marks;
 
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_get_global_marks(l: *mut List) {
+pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
+    let Some(b_ref) = BufferRef::from_raw(b) else {
+        return;
+    };
+    let live_b = buf_live_mut(b_ref);
     // SAFETY: Caller passes a valid writable `List*` `l`.
     let Some(mut list) = (unsafe { ListMut::from_raw(l) }) else {
         return;
     };
+    get_buf_local_marks_live(live_b.as_ref(), &mut list);
+}
+use reovim_get_buf_local_marks as get_buf_local_marks;
+
+fn get_global_marks_live(list: &mut ListMut<'_>) {
     let mut name = [b'\'', b' ', 0];
     for i in 0..GLOBAL_MARKS_COUNT {
         let m = global_mark_read(i);
@@ -1980,7 +2012,7 @@ pub unsafe fn reovim_get_global_marks(l: *mut List) {
             name[1] = global_mark_char(i).unwrap_or(0);
             let label = CStr::from_bytes_with_nul(&name).unwrap_or(c"");
             add_mark(
-                &mut list,
+                list,
                 label,
                 &m.mark.position,
                 m.mark.number,
@@ -1988,6 +2020,16 @@ pub unsafe fn reovim_get_global_marks(l: *mut List) {
             );
         }
     }
+}
+
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_get_global_marks(l: *mut List) {
+    // SAFETY: Caller passes a valid writable `List*` `l`.
+    let Some(mut list) = (unsafe { ListMut::from_raw(l) }) else {
+        return;
+    };
+    get_global_marks_live(&mut list);
 }
 use reovim_get_global_marks as get_global_marks;
 
@@ -2164,11 +2206,11 @@ fn show_one_mark(
         if mark_title_ensure_printed() {
             msg_puts_title_cstr(c"\nmark line  col file/text");
         }
-        msg_putchar(10);
+        msg_putchar(i32::from(b'\n'));
         if !got_int() {
             self::retired::emit_mark_row(self::retired::MarkRowKind::Mark, c as u8, 0, *p);
             if let Some(s) = name_cstr {
-                msg_outtrans(s, if current { 4 } else { 0 }, false);
+                msg_outtrans(s, if current { MARK_LINE_HL_ATTR } else { 0 }, false);
             }
         }
     }
@@ -2198,10 +2240,76 @@ fn global_mark_char(idx: usize) -> Option<u8> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpecialMark {
+    LastCursor,
+    LastInsert,
+    LastChange,
+    OpStart,
+    OpEnd,
+    VisualStart,
+    VisualEnd,
+}
+
+impl SpecialMark {
+    const fn from_byte(c: u8) -> Option<Self> {
+        match c {
+            b'"' => Some(Self::LastCursor),
+            b'^' => Some(Self::LastInsert),
+            b'.' => Some(Self::LastChange),
+            b'[' => Some(Self::OpStart),
+            b']' => Some(Self::OpEnd),
+            b'<' => Some(Self::VisualStart),
+            b'>' => Some(Self::VisualEnd),
+            _ => None,
+        }
+    }
+
+    const fn key(self) -> u8 {
+        match self {
+            Self::LastCursor => b'"',
+            Self::LastInsert => b'^',
+            Self::LastChange => b'.',
+            Self::OpStart => b'[',
+            Self::OpEnd => b']',
+            Self::VisualStart => b'<',
+            Self::VisualEnd => b'>',
+        }
+    }
+
+    fn clear_in_buf(self, b: &mut LiveBufferMut<'_>, time: u64) -> bool {
+        let full_off = match self {
+            Self::LastCursor => Some(BUF_LAST_CURSOR),
+            Self::LastInsert => Some(BUF_LAST_INSERT),
+            Self::LastChange => Some(BUF_LAST_CHANGE),
+            _ => None,
+        };
+        if let Some(off) = full_off {
+            let mut m = b.as_ref().read(off);
+            let was_set = m.position.line != 0;
+            clear_mark(&mut m, time);
+            b.write(off, m);
+            return was_set;
+        }
+        let pos_off = match self {
+            Self::OpStart => buf::OP_START,
+            Self::OpEnd => buf::OP_END,
+            Self::VisualStart => BUF_VISUAL_START,
+            Self::VisualEnd => BUF_VISUAL_END,
+            _ => unreachable!("full mark offsets handled above"),
+        };
+        let mut p = b.as_ref().read(pos_off);
+        let was_set = p.line != 0;
+        p.line = 0;
+        b.write(pos_off, p);
+        was_set
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DelmarkAction {
     LowerRange(u8, u8),
     GlobalRange(u8, u8),
-    Special { key: u8, offset: usize, full: bool },
+    Special(SpecialMark),
     Skip,
 }
 
@@ -2239,32 +2347,19 @@ fn parse_delmark_token(input: &[u8]) -> Result<(DelmarkAction, usize), ()> {
         };
         return Ok((action, consumed));
     }
-    let (offset, full) = match c {
-        b'"' => (MARKHOST_BUF_LAST_CURSOR, true),
-        b'^' => (MARKHOST_BUF_LAST_INSERT, true),
-        b'.' => (buf::LAST_CHANGE.offset(), true),
-        b'[' => (MARKHOST_BUF_OP_START, false),
-        b']' => (MARKHOST_BUF_OP_END, false),
-        b'<' => (MARKHOST_BUF_VISUAL_START, false),
-        b'>' => (MARKHOST_BUF_VISUAL_END, false),
-        b':' | b' ' => return Ok((DelmarkAction::Skip, 1)),
-        _ => return Err(()),
-    };
-    Ok((
-        DelmarkAction::Special {
-            key: c,
-            offset,
-            full,
-        },
-        1,
-    ))
+    if matches!(c, b':' | b' ') {
+        return Ok((DelmarkAction::Skip, 1));
+    }
+    SpecialMark::from_byte(c)
+        .map(|mark| (DelmarkAction::Special(mark), 1))
+        .ok_or(())
 }
 
 fn ex_marks_live(arg: Option<&CStr>) {
     msg_ext_set_list_cmd();
     if let Some(cw) = crate::value::window::host::curwin_live() {
         let pcmark = cw.read(win::PCMARK);
-        show_one_mark(39, arg, Some(&pcmark), None, true);
+        show_one_mark(i32::from(b'\''), arg, Some(&pcmark), None, true);
     }
     let Some(cb) = crate::value::window::host::curbuf_live() else {
         show_one_mark(-1, arg, None, None, false);
@@ -2273,7 +2368,7 @@ fn ex_marks_live(arg: Option<&CStr>) {
     let cur_num = cb.number();
     for i in 0..26 {
         let pos = cb.read(buf_named_mark_pos_offset(i));
-        show_one_mark(i as i32 + 97, arg, Some(&pos), None, true);
+        show_one_mark(i as i32 + i32::from(b'a'), arg, Some(&pos), None, true);
     }
     for i in 0..GLOBAL_MARKS_COUNT {
         let m = global_mark_read(i);
@@ -2293,18 +2388,18 @@ fn ex_marks_live(arg: Option<&CStr>) {
         }
     }
     for (key, off) in [
-        (34, BUF_LAST_CURSOR_POS),
-        (91, buf::OP_START),
-        (93, buf::OP_END),
-        (94, BUF_LAST_INSERT_POS),
-        (46, BUF_LAST_CHANGE_POS),
+        (b'"', BUF_LAST_CURSOR_POS),
+        (b'[', buf::OP_START),
+        (b']', buf::OP_END),
+        (b'^', BUF_LAST_INSERT_POS),
+        (b'.', BUF_LAST_CHANGE_POS),
     ] {
         let pos = cb.read(off);
-        show_one_mark(key, arg, Some(&pos), None, true);
+        show_one_mark(i32::from(key), arg, Some(&pos), None, true);
     }
     if is_prompt_buf(cb) {
         let pos = cb.read(BUF_PROMPT_POS);
-        show_one_mark(58, arg, Some(&pos), None, true);
+        show_one_mark(i32::from(b':'), arg, Some(&pos), None, true);
     }
     let start = cb.read(BUF_VISUAL_START);
     let end = cb.read(BUF_VISUAL_END);
@@ -2313,8 +2408,8 @@ fn ex_marks_live(arg: Option<&CStr>) {
     } else {
         (end, start)
     };
-    show_one_mark(60, arg, Some(&first_pos), None, true);
-    show_one_mark(62, arg, Some(&second_pos), None, true);
+    show_one_mark(i32::from(b'<'), arg, Some(&first_pos), None, true);
+    show_one_mark(i32::from(b'>'), arg, Some(&second_pos), None, true);
     show_one_mark(-1, arg, None, None, false);
 }
 
@@ -2332,11 +2427,7 @@ fn ex_delmarks_live(arg_cstr: &CStr, force: bool) {
         return;
     };
     let cb_raw = cb.raw();
-    let pos = Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    };
+    let pos = zero_pos();
     let arg_bytes = arg_cstr.to_bytes();
     if arg_bytes.is_empty() && force {
         for i in 0..26 {
@@ -2380,7 +2471,7 @@ fn ex_delmarks_live(arg_cstr: &CStr, force: bool) {
         match action {
             DelmarkAction::LowerRange(from, to) => {
                 for key in from..=to {
-                    let off = buf_named_mark_offset((key - b'a') as usize);
+                    let off = buf_named_mark_offset(usize::from(key - b'a'));
                     let mut m = cb.as_ref().read(off);
                     if m.position.line != 0 {
                         do_markset_autocmd(key as i8, pos, cb_raw);
@@ -2409,27 +2500,9 @@ fn ex_delmarks_live(arg_cstr: &CStr, force: bool) {
                     global_mark_write(index, m);
                 }
             }
-            DelmarkAction::Special {
-                key,
-                offset: field_off,
-                full,
-            } => {
-                if full {
-                    let off: FieldOffset<BufferTag, Mark> = FieldOffset::new(field_off);
-                    let mut m = cb.as_ref().read(off);
-                    if m.position.line != 0 {
-                        do_markset_autocmd(key as i8, pos, cb_raw);
-                    }
-                    clear_mark(&mut m, time);
-                    cb.write(off, m);
-                } else {
-                    let off: FieldOffset<BufferTag, Position> = FieldOffset::new(field_off);
-                    let mut p = cb.as_ref().read(off);
-                    if p.line != 0 {
-                        do_markset_autocmd(key as i8, pos, cb_raw);
-                    }
-                    p.line = 0;
-                    cb.write(off, p);
+            DelmarkAction::Special(special) => {
+                if special.clear_in_buf(&mut cb, time) {
+                    do_markset_autocmd(special.key() as i8, pos, cb_raw);
                 }
             }
             DelmarkAction::Skip => {}
@@ -2457,9 +2530,13 @@ pub fn reovim_ex_jumps() {
     msg_ext_set_list_cmd();
     msg_puts_title_cstr(c"\n jump line  col file/text");
     let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-    let len = cw.read(win::JUMPLIST_LEN);
-    let mut i = 0;
-    while i < len && !got_int() {
+    let len = cw
+        .read(win::JUMPLIST_LEN)
+        .clamp(0, JUMPLIST_CAPACITY as i32);
+    for i in 0..len {
+        if got_int() {
+            break;
+        }
         let m = cw.read(win_jumplist_entry_offset(i as usize));
         if m.mark.position.line != 0 {
             let idx = cw.read(win::JUMPLIST_IDX);
@@ -2468,14 +2545,12 @@ pub fn reovim_ex_jumps() {
                 name = OwnedMarkName::Borrowed(c"-invalid-");
             }
             let Some(name_cstr) = name.as_cstr() else {
-                i += 1;
                 continue;
             };
             if msg_filtered(Some(name_cstr)) {
-                i += 1;
                 continue;
             }
-            msg_putchar(10);
+            msg_putchar(i32::from(b'\n'));
             if got_int() {
                 break;
             }
@@ -2488,12 +2563,15 @@ pub fn reovim_ex_jumps() {
             );
             msg_outtrans(
                 name_cstr,
-                if m.mark.number == cur_buf_num { 4 } else { 0 },
+                if m.mark.number == cur_buf_num {
+                    MARK_LINE_HL_ATTR
+                } else {
+                    0
+                },
                 false,
             );
             crate::input::os::reovim_os_breakcheck();
         }
-        i += 1;
     }
     if cw.read(win::JUMPLIST_IDX) == cw.read(win::JUMPLIST_LEN) {
         msg_puts_cstr(c"\n>");
@@ -2513,11 +2591,13 @@ pub fn reovim_ex_changes() {
     let count = cb
         .read(buf::CHANGE_COUNT)
         .clamp(0, CHANGELIST_CAPACITY as i32);
-    let mut i = 0;
-    while i < count && !got_int() {
+    for i in 0..count {
+        if got_int() {
+            break;
+        }
         let p = cb.read(buf_change_mark_pos_offset(i as usize));
         if p.line != 0 {
-            msg_putchar(10);
+            msg_putchar(i32::from(b'\n'));
             if got_int() {
                 break;
             }
@@ -2530,11 +2610,10 @@ pub fn reovim_ex_changes() {
             );
             let name = OwnedMarkName::OwnedBytes(mark_line_bytes(&p, 17));
             if let Some(name_cstr) = name.as_cstr() {
-                msg_outtrans(name_cstr, 4, false);
+                msg_outtrans(name_cstr, MARK_LINE_HL_ATTR, false);
             }
             crate::input::os::reovim_os_breakcheck();
         }
-        i += 1;
     }
     if cw.read(win::CHANGELIST_INDEX) == cb.read(buf::CHANGE_COUNT) {
         msg_puts_cstr(c"\n>");
@@ -2670,6 +2749,20 @@ struct MarkAdjustParams {
     op: i32,
 }
 
+fn visit_matching_global_marks(
+    num: i32,
+    range: core::ops::Range<usize>,
+    mut f: impl FnMut(&mut Position),
+) {
+    for i in range {
+        let mut m = global_mark_read(i);
+        if m.mark.number == num {
+            f(&mut m.mark.position);
+            global_mark_write(i, m);
+        }
+    }
+}
+
 fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams) {
     let MarkAdjustParams {
         first,
@@ -2694,23 +2787,14 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     };
     let api = mode == 1;
     let term = mode == 2;
-    let lockmarks = command_flags() & 0x800 != 0;
+    let lockmarks = command_flags() & CMDMOD_LOCKMARKS != 0;
     if !lockmarks {
         for i in 0..26 {
             shift_buf_pos::<false>(&mut live_b, buf_named_mark_pos_offset(i), shift);
-            let mut m = global_mark_read(i);
-            if m.mark.number == num {
-                shift.line::<true>(&mut m.mark.position.line);
-                global_mark_write(i, m);
-            }
         }
-        for i in 26..GLOBAL_MARKS_COUNT {
-            let mut m = global_mark_read(i);
-            if m.mark.number == num {
-                shift.line::<true>(&mut m.mark.position.line);
-                global_mark_write(i, m);
-            }
-        }
+        visit_matching_global_marks(num, 0..GLOBAL_MARKS_COUNT, |pos| {
+            shift.line::<true>(&mut pos.line);
+        });
         shift_buf_pos::<false>(&mut live_b, BUF_LAST_INSERT_POS, shift);
         shift_buf_pos::<false>(&mut live_b, BUF_LAST_CHANGE_POS, shift);
         let mut last_cur = live_b.as_ref().read(BUF_LAST_CURSOR_POS);
@@ -2901,7 +2985,7 @@ pub fn reovim_mark_col_adjust(
     col_amount: i32,
     spaces: i32,
 ) {
-    if (col_amount == 0 && line_amount == 0) || command_flags() & 0x800 != 0 {
+    if (col_amount == 0 && line_amount == 0) || command_flags() & CMDMOD_LOCKMARKS != 0 {
         return;
     }
     let shift = ColumnShift {
@@ -2920,7 +3004,7 @@ use reovim_mark_col_adjust as mark_col_adjust;
 /// Same result as `mark_col_adjust(first + k, 0, -k, ..)` for every k, because each mark is
 /// matched on its original line only.
 pub(crate) fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
-    if command_flags() & 0x800 != 0 {
+    if command_flags() & CMDMOD_LOCKMARKS != 0 {
         return;
     }
     for_each_col_mark(|p| {
@@ -2972,19 +3056,8 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     let num = b.as_ref().number();
     for i in 0..26 {
         visit_buf_pos(&mut b, buf_named_mark_pos_offset(i), &mut f);
-        let mut m = global_mark_read(i);
-        if m.mark.number == num {
-            f(&mut m.mark.position);
-            global_mark_write(i, m);
-        }
     }
-    for i in 26..GLOBAL_MARKS_COUNT {
-        let mut m = global_mark_read(i);
-        if m.mark.number == num {
-            f(&mut m.mark.position);
-            global_mark_write(i, m);
-        }
-    }
+    visit_matching_global_marks(num, 0..GLOBAL_MARKS_COUNT, &mut f);
     for off in [BUF_LAST_INSERT_POS, BUF_LAST_CHANGE_POS] {
         visit_buf_pos(&mut b, off, &mut f);
     }
@@ -3168,11 +3241,13 @@ pub mod direct {
         reovim_mark_set_global(name as c_char, m, update)
     }
 
+    /// # Safety
+    /// Caller guarantees `b` is null or a valid live `buf_T*` on the main editor thread.
     pub unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
-        // SAFETY: Caller obeys the `reovim_mark_set_local` C-ABI contract.
-        unsafe {
-            reovim_mark_set_local(name as c_char, BufferRef::from_raw_unchecked(b), m, update)
-        }
+        let Some(buf) = BufferRef::from_raw(b) else {
+            return false;
+        };
+        reovim_mark_set_local(name as c_char, buf, m, update)
     }
 }
 
@@ -3223,25 +3298,11 @@ mod tests {
         );
         assert_eq!(
             parse_delmark_token(b"\"x"),
-            Ok((
-                DelmarkAction::Special {
-                    key: b'"',
-                    offset: MARKHOST_BUF_LAST_CURSOR,
-                    full: true,
-                },
-                1,
-            ))
+            Ok((DelmarkAction::Special(SpecialMark::LastCursor), 1))
         );
         assert_eq!(
             parse_delmark_token(b"["),
-            Ok((
-                DelmarkAction::Special {
-                    key: b'[',
-                    offset: MARKHOST_BUF_OP_START,
-                    full: false,
-                },
-                1,
-            ))
+            Ok((DelmarkAction::Special(SpecialMark::OpStart), 1))
         );
         assert_eq!(parse_delmark_token(b" "), Ok((DelmarkAction::Skip, 1)));
         assert_eq!(parse_delmark_token(b":"), Ok((DelmarkAction::Skip, 1)));
@@ -3252,6 +3313,29 @@ mod tests {
         assert_eq!(parse_delmark_token(b"a-"), Err(()));
         assert_eq!(parse_delmark_token(b"!"), Err(()));
         assert_eq!(parse_delmark_token(b""), Err(()));
+
+        for (byte, expected) in [
+            (b'"', SpecialMark::LastCursor),
+            (b'^', SpecialMark::LastInsert),
+            (b'.', SpecialMark::LastChange),
+            (b'[', SpecialMark::OpStart),
+            (b']', SpecialMark::OpEnd),
+            (b'<', SpecialMark::VisualStart),
+            (b'>', SpecialMark::VisualEnd),
+        ] {
+            assert_eq!(SpecialMark::from_byte(byte), Some(expected));
+            assert_eq!(expected.key(), byte);
+        }
+        assert_eq!(SpecialMark::from_byte(b'a'), None);
+        assert_eq!(validate_buf_line_bounds(5, Some(10)), Ok(()));
+        assert_eq!(
+            validate_buf_line_bounds(11, Some(10)),
+            Err(MarkCheckError::PastEnd)
+        );
+        assert_eq!(validate_buf_line_bounds(11, None), Ok(()));
+        let empty = empty_extended_mark();
+        assert_eq!(empty.mark.position.line, 0);
+        assert!(empty.name.is_null());
     }
 
     #[test]

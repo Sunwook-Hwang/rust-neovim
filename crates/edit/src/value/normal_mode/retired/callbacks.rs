@@ -179,6 +179,91 @@ const fn exit_hint_message(any_changed: bool) -> &'static CStr {
     }
 }
 
+/// Classification of a Vim mark name into global, buffer-local, or invalid scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkScope {
+    Global,
+    Local,
+    Invalid,
+}
+
+/// Pure Safe Rust classification of a mark character (`'A'..='Z'` / `'0'..='9'` global,
+/// remaining ASCII `1..b'~'` local, anything else invalid).
+const fn classify_mark_scope(name: i32) -> MarkScope {
+    if (b'A' as i32 <= name && name <= b'Z' as i32) || (b'0' as i32 <= name && name <= b'9' as i32)
+    {
+        MarkScope::Global
+    } else if name > 0 && name < b'~' as i32 {
+        MarkScope::Local
+    } else {
+        MarkScope::Invalid
+    }
+}
+
+/// Pure Safe Rust predicate for whether `'hlsearch'` is actively highlighting.
+const fn hlsearch_active(p_hls: i32, no_hlsearch: bool) -> bool {
+    p_hls != 0 && !no_hlsearch
+}
+
+/// Pure Safe Rust predicate for whether a buffer permits insertion.
+const fn can_insert_in_buffer(modifiable: bool, is_terminal: bool) -> bool {
+    modifiable || is_terminal
+}
+
+/// Pure Safe Rust predicate for whether search count messages should be shown.
+fn should_show_search_count(messaging: bool, msg_silent: i32, shm_bytes: &[u8]) -> bool {
+    messaging && msg_silent == 0 && !option_contains_byte(shm_bytes, SHM_SEARCHCOUNT)
+}
+
+/// Pure Safe Rust predicate for whether visual start/cursor line tracking needs invalidation.
+const fn should_invalidate_visual_lnums(redraw_type: i32) -> bool {
+    redraw_type < UPD_INVERTED
+}
+
+/// Pure Safe Rust builder for the `msg_showcmd` UI array payload.
+fn build_showcmd_content(
+    command: &CStr,
+    chunk: &mut [ApiObject; 3],
+    content: &mut [ApiObject; 1],
+) -> ApiArray {
+    let zero = ApiObject {
+        kind: OBJECT_INTEGER,
+        data: ApiData { integer: 0 },
+    };
+    *chunk = [zero; 3];
+    *content = [zero; 1];
+    let bytes = command.to_bytes();
+    let size = if bytes.is_empty() {
+        0
+    } else {
+        chunk[1] = ApiObject {
+            kind: OBJECT_STRING,
+            data: ApiData {
+                string: ApiString {
+                    data: command.as_ptr().cast_mut().cast(),
+                    size: bytes.len(),
+                },
+            },
+        };
+        content[0] = ApiObject {
+            kind: OBJECT_ARRAY,
+            data: ApiData {
+                array: ApiArray {
+                    size: chunk.len(),
+                    capacity: chunk.len(),
+                    items: chunk.as_mut_ptr(),
+                },
+            },
+        };
+        1
+    };
+    ApiArray {
+        size,
+        capacity: content.len(),
+        items: content.as_mut_ptr(),
+    }
+}
+
 pub(in crate::value::normal_mode) fn read_global<T: Copy, const N: usize>(
     slot: &reovim_base::SyncCell<globals::Align8<N>>,
 ) -> T {
@@ -232,11 +317,25 @@ fn emsg_cstr(msg: &CStr) {
     }
 }
 
+pub(in crate::value::normal_mode) fn with_curwin<R>(
+    f: impl FnOnce(reovim_state::typed_refs::LiveWindow<'_>) -> R,
+) -> R {
+    let live = crate::value::window::host::curwin_live().expect("curwin is live");
+    f(live)
+}
+
 pub(in crate::value::normal_mode) fn with_curwin_mut<R>(
     f: impl FnOnce(&mut reovim_state::typed_refs::LiveWindowMut<'_>) -> R,
 ) -> R {
     let mut live = crate::value::window::host::curwin_live_mut().expect("curwin is live");
     f(&mut live)
+}
+
+pub(in crate::value::normal_mode) fn with_curbuf<R>(
+    f: impl FnOnce(reovim_state::typed_refs::LiveBuffer<'_>) -> R,
+) -> R {
+    let live = crate::value::window::host::curbuf_live().expect("curbuf is live");
+    f(live)
 }
 
 pub(in crate::value::normal_mode) fn with_curbuf_mut<R>(
@@ -247,7 +346,7 @@ pub(in crate::value::normal_mode) fn with_curbuf_mut<R>(
 }
 
 pub(in crate::value::normal_mode) fn cursor_pos() -> Pos {
-    with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::CURSOR))
+    with_curwin(|w| w.read(reovim_state::typed_refs::win::CURSOR))
 }
 
 pub(in crate::value::normal_mode) fn visual_pos() -> Pos {
@@ -275,9 +374,16 @@ pub(in crate::value::normal_mode) fn fold_range(lnum: i32) -> (i32, i32) {
 }
 
 pub(in crate::value::normal_mode) fn redraw_curbuf(kind: i32) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` redraw state is live.
-    unsafe {
-        redraw_curbuf_later(kind);
+    let Some(buf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let buf_ptr = buf.as_ptr();
+    let mut win_opt = crate::value::window::host::firstwin_live_mut();
+    while let Some(w) = win_opt {
+        if w.read(reovim_state::typed_refs::win::BUFFER) == buf_ptr {
+            crate::cursor::win_redraw(w.raw(), kind);
+        }
+        win_opt = w.into_next();
     }
 }
 
@@ -425,16 +531,13 @@ fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
 }
 
 fn curwin_ve_flags() -> u32 {
-    let win_flags = with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::VIRTUAL_FLAGS));
+    let win_flags = with_curwin(|w| w.read(reovim_state::typed_refs::win::VIRTUAL_FLAGS));
     resolve_ve_flags(win_flags, read_global::<u32, _>(&globals::ve_flags))
 }
 
 fn curbuf_is_prompt() -> bool {
-    with_curbuf_mut(|b| {
-        crate::storage::buffer::buffer_type_live(
-            b.as_ref(),
-            crate::storage::buffer::BufferTypeKind::Prompt,
-        )
+    with_curbuf(|b| {
+        crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
     })
 }
 
@@ -467,7 +570,7 @@ pub(in crate::value::normal_mode) fn show_mode() -> i32 {
     unsafe { showmode() }
 }
 pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
-    // SAFETY: Single-threaded editor runtime; current buffer and message state are initialized.
+    // SAFETY: Single-threaded editor runtime; current buffer/window state is valid.
     unsafe {
         crate::value::window::reovim_fileinfo(fullname, 0, true);
     }
@@ -491,7 +594,7 @@ pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     redraw_curwin(UPD_CLEAR);
 }
 pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
-    // SAFETY: Single-threaded editor runtime; buffer list and current window are initialized.
+    // SAFETY: Single-threaded editor runtime; buffer list state is initialized.
     let _ = unsafe { crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0) };
 }
 pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
@@ -531,9 +634,9 @@ pub(in crate::value::normal_mode) fn key_typed() -> bool {
     read_global::<bool, _>(&globals::KeyTyped)
 }
 pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
-    with_curbuf_mut(|b| {
+    with_curbuf(|b| {
         crate::storage::buffer::buffer_type_live(
-            b.as_ref(),
+            b,
             crate::storage::buffer::BufferTypeKind::Quickfix,
         )
     })
@@ -585,15 +688,13 @@ pub(in crate::value::normal_mode) fn search(
     i
 }
 pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
-    if read_global::<i32, _>(&globals::p_hls) == 0 || reovim_base::editor_globals::no_hlsearch() {
+    if !hlsearch_active(
+        read_global::<i32, _>(&globals::p_hls),
+        reovim_base::editor_globals::no_hlsearch(),
+    ) {
         return;
     }
-    let (hl_lc, hl_l) = with_curwin_mut(|w| {
-        (
-            win_hl_attr(w.as_ref(), HLF_LC),
-            win_hl_attr(w.as_ref(), HLF_L),
-        )
-    });
+    let (hl_lc, hl_l) = with_curwin(|w| (win_hl_attr(w, HLF_LC), win_hl_attr(w, HLF_L)));
     if hl_lc != hl_l {
         redraw_curwin(UPD_SOME_VALID);
     }
@@ -619,7 +720,7 @@ pub(in crate::value::normal_mode) fn find_sent(dir: i32, count: i32) -> bool {
     findsent(dir, count) != 0
 }
 pub(in crate::value::normal_mode) fn modifiable() -> bool {
-    with_curbuf_mut(|b| b.as_ref().modifiable() != 0)
+    with_curbuf(|b| b.modifiable() != 0)
 }
 pub(in crate::value::normal_mode) fn emsg_modifiable() {
     let msg = CStr::from_bytes_until_nul(&globals::e_modifiable.0).unwrap_or(c"");
@@ -635,15 +736,13 @@ pub(in crate::value::normal_mode) fn jop_view() -> bool {
     (read_global::<u32, _>(&globals::jop_flags) & OPT_JOP_FLAG_VIEW) != 0
 }
 pub(in crate::value::normal_mode) fn get_mark(name: i32) -> *mut c_void {
-    if (65..=90).contains(&name) || (48..=57).contains(&name) {
-        crate::value::marks::reovim_mark_get_global(true, name).cast()
-    } else if name > 0 && name < 126 {
-        with_curbuf_mut(|b| {
+    match classify_mark_scope(name) {
+        MarkScope::Global => crate::value::marks::reovim_mark_get_global(true, name).cast(),
+        MarkScope::Local => with_curbuf_mut(|b| {
             with_curwin_mut(|w| crate::value::marks::reovim_mark_get_local(b.raw(), w.raw(), name))
         })
-        .cast()
-    } else {
-        ptr::null_mut()
+        .cast(),
+        MarkScope::Invalid => ptr::null_mut(),
     }
 }
 pub(in crate::value::normal_mode) fn changelist(count: i32) -> *mut c_void {
@@ -656,7 +755,7 @@ pub(in crate::value::normal_mode) fn jumplist(count: i32) -> *mut c_void {
     with_curwin_mut(|w| crate::value::marks::reovim_get_jumplist(w.raw(), count)).cast()
 }
 pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
-    let change_count = with_curbuf_mut(|b| b.read(reovim_state::typed_refs::buf::CHANGE_COUNT));
+    let change_count = with_curbuf(|b| b.read(reovim_state::typed_refs::buf::CHANGE_COUNT));
     emsg_cstr(changelist_error_message(change_count, count1));
 }
 pub(in crate::value::normal_mode) fn suspend() {
@@ -691,7 +790,7 @@ pub(in crate::value::normal_mode) fn read_select_register() {
         };
     }
     drop(_no_mapping);
-    let reg = if reg == i32::from(b'"') { 0 } else { reg };
+    let reg = normalize_select_register(reg, true);
     let valid = valid_yank_reg(reg, true);
     reovim_base::editor_globals::set_visual_select_reg(normalize_select_register(reg, valid));
 }
@@ -727,7 +826,7 @@ pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
     option_has_byte(&globals::p_ww, c)
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
-    with_curbuf_mut(|b| crate::cursor::buf_line_len(b.raw(), lnum) == 0)
+    with_curbuf(|b| crate::cursor::buf_line_len(b.raw(), lnum) == 0)
 }
 pub(in crate::value::normal_mode) fn char_len(p: &core::ffi::CStr) -> i32 {
     grapheme_cluster_len(p.to_bytes(), crate::value::mbyte::arabic_shaping())
@@ -743,7 +842,7 @@ pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
         return false;
     }
     let cursor_line = cursor_pos().line;
-    let prompt_line = with_curbuf_mut(|b| b.read(reovim_state::typed_refs::buf::PROMPT_START_LINE));
+    let prompt_line = with_curbuf(|b| b.read(reovim_state::typed_refs::buf::PROMPT_START_LINE));
     cursor_line < prompt_line
 }
 pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {
@@ -846,9 +945,8 @@ pub(in crate::value::normal_mode) fn clear_line() {
     }
 }
 pub(in crate::value::normal_mode) fn lines_changed(lnum: i32, col: i32, lnume: i32) {
-    if let Some(buf) = crate::value::window::host::curbuf_live() {
-        // SAFETY: Single-threaded editor runtime; `buf` is a live buffer reference and line range is valid.
-        unsafe { changed_lines(buf.as_ptr(), lnum, col, lnume, 0, true) }
+    if crate::value::window::host::curbuf_live().is_some() {
+        crate::value::operators::retired::reovim_ops_changed_lines_col(lnum, col, lnume);
     }
 }
 pub(in crate::value::normal_mode) fn exit_hint() {
@@ -868,8 +966,11 @@ pub(in crate::value::normal_mode) fn beep_esc() {
     unsafe { vim_beep(BO_FLAG_ESC) }
 }
 pub(in crate::value::normal_mode) fn can_insert() -> bool {
-    with_curbuf_mut(|b| {
-        b.as_ref().modifiable() != 0 || !b.read(reovim_state::typed_refs::buf::TERMINAL).is_null()
+    with_curbuf(|b| {
+        can_insert_in_buffer(
+            b.modifiable() != 0,
+            !b.read(reovim_state::typed_refs::buf::TERMINAL).is_null(),
+        )
     })
 }
 pub(in crate::value::normal_mode) fn ve_block() -> bool {
@@ -889,7 +990,7 @@ pub(in crate::value::normal_mode) fn visual_start_redraw() {
     // Only need to redraw this line, unless still need to redraw an old
     // Visual area (when 'lazyredraw' is set).
     with_curwin_mut(|w| {
-        if w.read(reovim_state::typed_refs::win::REDRAW_TYPE) < UPD_INVERTED {
+        if should_invalidate_visual_lnums(w.read(reovim_state::typed_refs::win::REDRAW_TYPE)) {
             let lnum = w.read(reovim_state::typed_refs::win::CURSOR).line;
             w.write(reovim_state::typed_refs::win::OLD_CURSOR_LNUM, lnum);
             w.write(reovim_state::typed_refs::win::OLD_VISUAL_LNUM, lnum);
@@ -956,35 +1057,8 @@ pub(in crate::value::normal_mode) fn showcmd_message(command: &CStr) {
     };
     let mut chunk = [zero; 3];
     let mut content = [zero; 1];
-    let mut size = 0;
-    let bytes = command.to_bytes();
-    if !bytes.is_empty() {
-        chunk[1] = ApiObject {
-            kind: OBJECT_STRING,
-            data: ApiData {
-                string: ApiString {
-                    data: command.as_ptr().cast_mut().cast(),
-                    size: bytes.len(),
-                },
-            },
-        };
-        let chunk = ApiArray {
-            size: 3,
-            capacity: 3,
-            items: chunk.as_mut_ptr(),
-        };
-        content[0] = ApiObject {
-            kind: OBJECT_ARRAY,
-            data: ApiData { array: chunk },
-        };
-        size = 1;
-    }
-    let content_array = ApiArray {
-        size,
-        capacity: 1,
-        items: content.as_mut_ptr(),
-    };
-    // SAFETY: Single-threaded editor runtime; `content_array` borrows live stack buffers for the call.
+    let content_array = build_showcmd_content(command, &mut chunk, &mut content);
+    // SAFETY: Single-threaded editor runtime; `content_array` borrows live stack buffers (`chunk`, `content`) for the call.
     unsafe { ui_call_msg_showcmd(content_array) };
 }
 pub(in crate::value::normal_mode) fn ident_missing(string: bool) {
@@ -1015,8 +1089,9 @@ pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> b
 pub(in crate::value::normal_mode) fn show_search_count() -> bool {
     // SAFETY: Single-threaded editor runtime; messaging state is initialized.
     let messaging = unsafe { crate::message::reovim_messaging() };
-    let short = option_has_byte(&globals::p_shm, SHM_SEARCHCOUNT);
-    messaging && reovim_base::editor_globals::msg_silent() == 0 && !short
+    with_option_bytes(&globals::p_shm, |shm| {
+        should_show_search_count(messaging, reovim_base::editor_globals::msg_silent(), shm)
+    })
 }
 pub(in crate::value::normal_mode) fn keyword_terminal_map() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -1056,10 +1131,13 @@ pub(in crate::value::normal_mode) fn fold_erase_error() {
 #[cfg(test)]
 mod callbacks_safe_tests {
     use super::{
-        Pos, SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, adjust_langmap_ascii,
-        changelist_error_message, compute_vcols_bounds, exit_hint_message, grapheme_cluster_len,
-        langmap_should_adjust, lookup_hl_attr, normalize_select_register, option_contains_byte,
-        order_pos_pair, resolve_ve_flags, vim_var_str_args,
+        ApiData, ApiObject, MarkScope, OBJECT_ARRAY, OBJECT_INTEGER, OBJECT_STRING, Pos,
+        SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, UPD_INVERTED, UPD_VALID,
+        adjust_langmap_ascii, build_showcmd_content, can_insert_in_buffer,
+        changelist_error_message, classify_mark_scope, compute_vcols_bounds, exit_hint_message,
+        grapheme_cluster_len, hlsearch_active, langmap_should_adjust, lookup_hl_attr,
+        normalize_select_register, option_contains_byte, order_pos_pair, resolve_ve_flags,
+        should_invalidate_visual_lnums, should_show_search_count, vim_var_str_args,
     };
 
     #[test]
@@ -1217,5 +1295,50 @@ mod callbacks_safe_tests {
         assert_eq!(lookup_hl_attr(&attrs, -1), 0);
         assert_eq!(lookup_hl_attr(&attrs, 3), 0);
         assert_eq!(lookup_hl_attr(&[], 0), 0);
+
+        assert_eq!(classify_mark_scope(b'A' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'Z' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'0' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'9' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'a' as i32), MarkScope::Local);
+        assert_eq!(classify_mark_scope(b'\'' as i32), MarkScope::Local);
+        assert_eq!(classify_mark_scope(0), MarkScope::Invalid);
+        assert_eq!(classify_mark_scope(-1), MarkScope::Invalid);
+        assert_eq!(classify_mark_scope(b'~' as i32), MarkScope::Invalid);
+        assert_eq!(classify_mark_scope(127), MarkScope::Invalid);
+
+        assert!(hlsearch_active(1, false));
+        assert!(!hlsearch_active(0, false));
+        assert!(!hlsearch_active(1, true));
+
+        assert!(can_insert_in_buffer(true, false));
+        assert!(can_insert_in_buffer(false, true));
+        assert!(!can_insert_in_buffer(false, false));
+
+        assert!(should_show_search_count(true, 0, b"filnxtToO"));
+        assert!(!should_show_search_count(true, 0, b"filnxtToOS"));
+        assert!(!should_show_search_count(false, 0, b""));
+        assert!(!should_show_search_count(true, 1, b""));
+
+        assert!(should_invalidate_visual_lnums(UPD_VALID));
+        assert!(!should_invalidate_visual_lnums(UPD_INVERTED));
+
+        let zero = ApiObject {
+            kind: OBJECT_INTEGER,
+            data: ApiData { integer: 0 },
+        };
+        let mut chunk = [zero; 3];
+        let mut content = [zero; 1];
+        let empty = build_showcmd_content(c"", &mut chunk, &mut content);
+        assert_eq!(empty.size, 0);
+        assert_eq!(empty.capacity, 1);
+
+        let non_empty = build_showcmd_content(c"dd", &mut chunk, &mut content);
+        assert_eq!(non_empty.size, 1);
+        assert_eq!(non_empty.capacity, 1);
+        assert_eq!(chunk[0].kind, OBJECT_INTEGER);
+        assert_eq!(chunk[1].kind, OBJECT_STRING);
+        assert_eq!(chunk[2].kind, OBJECT_INTEGER);
+        assert_eq!(content[0].kind, OBJECT_ARRAY);
     }
 }
