@@ -91,10 +91,11 @@ thread_local! {
 pub(super) fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
     SLOT_FRAMES.with(|f| {
         f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
-            // SAFETY: `slots` stays registered only while its `try_run` frame owns the
-            // array; zeroed slots are UNKNOWN, which marking skips.
-            (0..expr::MAX_LOCALS)
-                .any(|i| unsafe { gc::reovim_gc_item(&*slots.add(i), id, None, None) })
+            (0..expr::MAX_LOCALS).any(|i| {
+                // SAFETY: `slots` stays registered only while its `try_run` frame owns the
+                // array; zeroed slots are UNKNOWN, which marking skips.
+                unsafe { gc::reovim_gc_item(&*slots.add(i), id, None, None) }
+            })
         })
     })
 }
