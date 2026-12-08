@@ -6,36 +6,77 @@ pub(crate) const MP_MAP: i32 = 6;
 pub(crate) const MP_EXT: i32 = 7;
 
 #[inline]
-pub fn msgpack_type_list(kind: usize) -> *const List {
+fn msgpack_type_list_mut(kind: usize) -> Option<&'static mut List> {
     // SAFETY: `eval_msgpack_type_lists` is initialized on the main thread before decoding.
     unsafe {
         (*json::retired::eval_msgpack_type_lists.get())
             .get(kind)
             .copied()
             .unwrap_or(ptr::null())
+            .cast_mut()
+            .as_mut()
     }
+}
+
+#[inline]
+pub fn msgpack_type_list(kind: usize) -> *const List {
+    msgpack_type_list_mut(kind)
+        .as_deref()
+        .map_or(ptr::null(), ptr::from_ref)
+}
+
+pub(crate) fn decode_special_list_with(
+    out: &mut Value,
+    kind: i32,
+    len: isize,
+    fill: impl FnOnce(&mut List),
+) {
+    let Some(dict) = Dict::alloc_new(1) else {
+        return;
+    };
+    if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
+        dict.add_list(b"_TYPE", type_list);
+    }
+    if let Some(list) = List::alloc_new(len) {
+        fill(list);
+        dict.add_list(b"_VAL", list);
+    }
+    *out = Value {
+        kind: DICT,
+        lock: 0,
+        data: Payload { dict },
+    };
+}
+
+pub(crate) fn decode_map_parts(length: isize) -> Option<(Value, &'static mut List)> {
+    let dict = Dict::alloc_new(1)?;
+    if let Some(type_list) = msgpack_type_list_mut(MP_MAP as usize) {
+        dict.add_list(b"_TYPE", type_list);
+    }
+    let list = List::alloc_new(length)?;
+    dict.add_list(b"_VAL", list);
+    let value = Value {
+        kind: DICT,
+        lock: 0,
+        data: Payload { dict },
+    };
+    Some((value, list))
 }
 
 /// # Safety
 /// Output, input value and msgpack type data follow Native decoder ownership.
 pub unsafe extern "C" fn reovim_decode_special(output: *mut Value, kind: i32, value: Value) {
+    let Some(dict) = Dict::alloc_new(1) else {
+        return;
+    };
+    if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
+        dict.add_list(b"_TYPE", type_list);
+    }
+    // SAFETY: `output` is writable and `value` transfers its existing ownership into `_VAL`.
     unsafe {
-        let dict = reovim_tv_dict_alloc();
-        let type_item = reovim_tv_dict_item_alloc_len(c"_TYPE".as_ptr().cast(), 5);
-        let list = (*json::retired::eval_msgpack_type_lists.get())[kind as usize];
-        (*type_item).value = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload {
-                list: list.cast_mut(),
-            },
-        };
-        (*(list.cast_mut())).refs += 1;
-        reovim_tv_dict_add(dict, type_item);
-        let value_item = reovim_tv_dict_item_alloc_len(c"_VAL".as_ptr().cast(), 4);
+        let value_item = reovim_tv_dict_item_alloc_len(b"_VAL".as_ptr(), 4);
         (*value_item).value = value;
         reovim_tv_dict_add(dict, value_item);
-        (*dict).refs += 1;
         *output = Value {
             kind: DICT,
             lock: 0,
@@ -46,23 +87,55 @@ pub unsafe extern "C" fn reovim_decode_special(output: *mut Value, kind: i32, va
 /// # Safety
 /// Native decoder output is uninitialized and length obeys list allocation limits.
 pub unsafe extern "C" fn reovim_decode_map(output: *mut Value, length: isize) -> *mut List {
-    unsafe {
-        let list = reovim_tv_list_alloc(length);
-        (*list).refs += 1;
-        reovim_decode_special(
-            output,
-            MP_MAP,
-            Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list },
-            },
-        );
-        list
-    }
+    // SAFETY: Caller guarantees `output` is a valid writable `Value`.
+    let out = unsafe { &mut *output };
+    let Some((value, list)) = decode_map_parts(length) else {
+        return ptr::null_mut();
+    };
+    *out = value;
+    ptr::from_mut(list)
 }
 fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
     force_blob || bytes.is_some_and(|slice| slice.contains(&0))
+}
+
+pub(crate) fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
+    let mut result = Value::unknown();
+    if should_decode_as_blob(bytes, force_blob) {
+        let b = result.alloc_blob();
+        if let Some(slice) = bytes
+            && !slice.is_empty()
+        {
+            b.array.data = duplicate_bytes(slice);
+            b.array.len = slice.len() as i32;
+            b.array.maxlen = slice.len() as i32;
+        }
+    } else {
+        match bytes {
+            Some(slice) => result.set_bytes(slice),
+            None => result.set_empty_string(),
+        }
+    }
+    result
+}
+
+pub(crate) fn decode_allocated_bytes(
+    text: *mut u8,
+    bytes: Option<&[u8]>,
+    force_blob: bool,
+) -> Value {
+    let mut result = Value::unknown();
+    if should_decode_as_blob(bytes, force_blob) {
+        let b = result.alloc_blob();
+        if let Some(slice) = bytes {
+            b.array.data = text;
+            b.array.len = slice.len() as i32;
+            b.array.maxlen = slice.len() as i32;
+        }
+    } else {
+        result.set_owned_string(text);
+    }
+    result
 }
 
 /// # Safety
@@ -73,39 +146,16 @@ pub unsafe extern "C" fn reovim_decode_string(
     force_blob: bool,
     allocated: bool,
 ) -> Value {
-    // SAFETY: Caller guarantees `text` is either null or readable for `length` bytes, and ownership matches `allocated`.
-    unsafe {
-        let bytes = (!text.is_null()).then(|| core::slice::from_raw_parts(text, length));
-        if should_decode_as_blob(bytes, force_blob) {
-            let mut result = Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
-            let b = reovim_tv_blob_alloc_ret(&mut result);
-            if allocated {
-                (*b).array.data = text.cast_mut();
-                (*b).array.len = length as i32;
-                (*b).array.maxlen = length as i32;
-            } else {
-                garray::reovim_ga_concat_len(ptr::addr_of_mut!((*b).array), text, length);
-            }
-            result
-        } else {
-            let data = if text.is_null() || allocated {
-                text.cast_mut()
-            } else {
-                let p = crate::allocation::xmalloc(length + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(text, p, length);
-                *p.add(length) = 0;
-                p
-            };
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string: data },
-            }
-        }
+    let bytes = if text.is_null() {
+        None
+    } else {
+        // SAFETY: Caller guarantees `text` is readable for `length` bytes.
+        Some(unsafe { core::slice::from_raw_parts(text, length) })
+    };
+    if allocated {
+        decode_allocated_bytes(text.cast_mut(), bytes, force_blob)
+    } else {
+        decode_bytes(bytes, force_blob)
     }
 }
 
