@@ -234,17 +234,13 @@ pub mod host_fns {
         value: Option<&[u8]>,
     ) {
         let old = target.read(field);
-        // SAFETY: `old` is a live Vim string option owned by `target`; `empty_option()` returns
-        // the shared empty sentinel and `reovim_xmemdupz` allocates a NUL-terminated copy.
-        let next = unsafe {
+        // SAFETY: `old` is a live Vim string option owned by `target`.
+        unsafe {
             free_string_option(old);
-            match value {
-                Some(bytes) => {
-                    crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len())
-                        .cast::<u8>()
-                }
-                None => super::host::empty_option(),
-            }
+        }
+        let next = match value {
+            Some(bytes) => crate::value::duplicate_bytes(bytes),
+            None => super::host::empty_option(),
         };
         target.write(field, next);
     }
@@ -1294,11 +1290,14 @@ pub mod host_fns {
     pub(crate) use crate::options::strings::reovim_free_string_option as free_string_option;
     #[inline]
     pub(crate) fn write_bytes_native(fd: i32, buf: &[u8]) -> i32 {
-        // SAFETY: `buf` is a readable slice of `buf.len()` bytes.
-        unsafe {
-            crate::filesystem::descriptors::write_eintr(fd, buf.as_ptr().cast_mut(), buf.len())
-                as i32
+        let mut written = 0usize;
+        while written < buf.len() {
+            match crate::runtime_rs::uv::fs::write(fd, &buf[written..], -1) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => written += n,
+            }
         }
+        written as i32
     }
     #[inline]
     pub(crate) fn delete_buffer_diff(buffer: reovim_base::typed_refs::LiveBuffer<'_>) {
@@ -1898,5 +1897,36 @@ mod tests {
             fileinfo_lines_text(3, 10, 30, false),
             "line 3 of 10 --30%-- col "
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_bytes_native_writes_slice_and_handles_empty_or_bad_fd() {
+        use std::io::{Read, Seek};
+        use std::os::unix::io::AsRawFd;
+
+        let path = std::env::temp_dir().join(format!(
+            "rvim_direct_write_test_{}.tmp",
+            std::process::id()
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("create temp test file");
+        let fd = file.as_raw_fd();
+
+        assert_eq!(super::host_fns::write_bytes_native(fd, b""), 0);
+        assert_eq!(super::host_fns::write_bytes_native(fd, b"hello world"), 11);
+        assert_eq!(super::host_fns::write_bytes_native(-1, b"fail"), 0);
+
+        file.rewind().expect("rewind temp test file");
+        let mut content = Vec::new();
+        file.read_to_end(&mut content).expect("read temp test file");
+        assert_eq!(content, b"hello world");
+        drop(file);
+        let _ = std::fs::remove_file(&path);
     }
 }

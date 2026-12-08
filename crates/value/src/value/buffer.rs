@@ -1,6 +1,8 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
+use reovim_base::typed_refs::{
+    LiveBuffer, LiveBufferMut, LiveWinInfo, LiveWindow, LiveWindowMut, buf, win,
+};
 pub mod retired;
 pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
 #[inline(always)]
@@ -55,18 +57,12 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     if let Some(found) = retired::native_find_name(&name_cstr) {
         return Some(found);
     }
-    let mut cur = crate::value::window::host::firstbuf_live();
-    while let Some(buf) = cur {
+    crate::value::window::host::buffers_live_iter().find(|&buf| {
         let s_bytes = buf.read_cstr_bytes(buf::SFNAME);
-        if !buf.read(buf::SFNAME).is_null() && s_bytes == target_bytes {
-            let is_url = reovim_base::paths::with_url_bytes(s_bytes) != 0;
-            if is_url || retired::native_nofilename(buf) {
-                return Some(buf);
-            }
-        }
-        cur = buf.next();
-    }
-    None
+        !buf.read(buf::SFNAME).is_null()
+            && s_bytes == target_bytes
+            && (reovim_base::paths::with_url_bytes(s_bytes) != 0 || retired::native_nofilename(buf))
+    })
 }
 
 fn find_win_for_curbuf() {
@@ -78,12 +74,13 @@ fn find_win_for_curbuf() {
     if n == 0 || items.is_null() {
         return;
     }
-    // SAFETY: `b_wininfo` holds `n` initialized `wininfo_T*` entries whose first field is `wi_win`.
+    // SAFETY: `b_wininfo` holds `n` initialized `wininfo_T*` entries on the editor main thread.
     unsafe {
-        for &info in core::slice::from_raw_parts(items, n) {
-            let w = *info.cast::<*mut c_void>();
-            if LiveWindow::from_raw(w).and_then(LiveWindow::buffer) == Some(cur_buf) {
-                *current_win() = w;
+        for &raw_info in core::slice::from_raw_parts(items, n) {
+            if let Some(win) = LiveWinInfo::from_raw(raw_info).and_then(LiveWinInfo::window)
+                && win.buffer() == Some(cur_buf)
+            {
+                *current_win() = win.as_ptr();
                 break;
             }
         }
@@ -264,8 +261,7 @@ fn buf_win_common(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, get_nr: bool) {
 }
 fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
     let cur_tab = crate::value::window::host::curtab_live();
-    let mut tab = crate::value::window::host::firsttab_live();
-    while let Some(live_tab) = tab {
+    for live_tab in crate::value::window::host::tabpages_live_iter() {
         let mut win = if Some(live_tab) == cur_tab {
             crate::value::window::host::firstwin_live()
         } else {
@@ -275,7 +271,6 @@ fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
             visit(live_win);
             win = live_win.next();
         }
-        tab = live_tab.next();
     }
 }
 fn get_buffer_info_windows_live(
@@ -383,8 +378,7 @@ fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         loaded: flags[1],
         modified: flags[2],
     };
-    let mut cur = first;
-    while let Some(buf) = cur {
+    for buf in crate::value::window::host::buffers_live_iter() {
         let is_listed = buf.read(buf::LISTED) != 0;
         let is_loaded = buf.is_loaded();
         let is_changed = buf.read(buf::CHANGED) != 0;
@@ -394,7 +388,6 @@ fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         {
             list.append_dict(d);
         }
-        cur = buf.next();
     }
 }
 fn get_buffer_lines_live(
@@ -813,8 +806,7 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 let right = target_ref.str_bytes(&mut nbuf).unwrap_or(b"");
                 let new = concatenate_bytes(left, right);
                 (*target).clear();
-                (*target).kind = STRING;
-                (*target).data.string = new;
+                (*target).set_owned_string(new);
             }
         }
         let mut ok = false;

@@ -7,7 +7,6 @@ use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
 use core::{ffi::c_void, ptr};
 
-pub(super) use crate::autocmd::block_autocmds;
 use crate::autocmd::unblock_autocmds;
 use crate::upcalls_l2::{
     reovim_upcall_l2_buf_has_signs as buf_has_signs,
@@ -20,12 +19,10 @@ pub(super) use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_u_savesub as u_savesub, reovim_upcall_l2s_undo_sync as u_sync,
 };
 use crate::upcalls_l2_storage::{
-    reovim_upcall_l2s_bt_nofilename as bt_nofilename, reovim_upcall_l2s_bt_prompt as bt_prompt,
     reovim_upcall_l2s_buf_ensure_loaded as buf_ensure_loaded,
-    reovim_upcall_l2s_buf_is_changed as bufIsChanged, reovim_upcall_l2s_buflist_add as buflist_add,
+    reovim_upcall_l2s_buflist_add as buflist_add,
     reovim_upcall_l2s_buflist_findlnum as buflist_findlnum,
     reovim_upcall_l2s_buflist_findname_exp as buflist_findname_exp,
-    reovim_upcall_l2s_buflist_findnr as buflist_findnr,
     reovim_upcall_l2s_buflist_new as buflist_new, reovim_upcall_l2s_bufref_valid as bufref_valid,
     reovim_upcall_l2s_changed_lines as changed_lines,
     reovim_upcall_l2s_ml_delete_current as ml_delete_flags,
@@ -42,7 +39,6 @@ use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_e_tv_get_lnum as tv_get_lnum,
     reovim_upcall_l4e_e_tv_get_lnum_buf as tv_get_lnum_buf,
 };
-use crate::value::window::eval_retired::win_has_winnr;
 
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).
 const ML_DEL_MESSAGE: i32 = 1;
@@ -56,8 +52,9 @@ pub(super) fn did_emsg_count() -> i32 {
     unsafe { *super::did_emsg() }
 }
 pub(super) fn native_find_nr(n: i32) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    // SAFETY: Looks up buffer by number on the editor main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buflist_findnr(n)) }
+    let raw = crate::value::window::reovim_buflist_findnr(n);
+    // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(raw) }
 }
 pub(super) fn native_find_name(
     s: &core::ffi::CStr,
@@ -72,9 +69,17 @@ pub(super) fn native_find_name(
 pub(super) fn native_url(s: &core::ffi::CStr) -> bool {
     reovim_base::paths::with_url_bytes(s.to_bytes()) != 0
 }
+/// Pure Safe Rust `'buftype'` predicate for buffers without a filename (`nofile`, `acwrite`, `prompt`, or terminal).
+#[inline]
+fn buftype_has_no_filename(bt: &[u8], has_terminal: bool) -> bool {
+    has_terminal
+        || matches!(bt.first(), Some(b'a' | b'p'))
+        || (bt.first() == Some(&b'n') && bt.get(2) == Some(&b'f'))
+}
 pub(super) fn native_nofilename(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread.
-    unsafe { bt_nofilename(b.as_ptr()) }
+    let bt = b.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
+    let has_terminal = !b.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
+    buftype_has_no_filename(bt, has_terminal)
 }
 pub(super) fn native_prep(a: &mut super::CobAco, b: reovim_base::typed_refs::LiveBuffer<'_>) {
     // SAFETY: `a` is 8-byte-aligned 56-byte autocmd save storage and `b` is a live `buf_T`.
@@ -137,8 +142,7 @@ pub(super) fn native_find_lnum(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i3
     unsafe { buflist_findlnum(b.as_ptr()) }
 }
 pub(super) fn native_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread.
-    unsafe { bufIsChanged(b.as_ptr()) }
+    crate::value::window::host::is_buffer_changed(b)
 }
 pub(super) fn native_changedtick(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i64 {
     b.changedtick()
@@ -227,8 +231,7 @@ pub(super) fn native_add(name: Option<&core::ffi::CStr>, flags: i32) -> i32 {
     unsafe { buflist_add(ptr, flags) }
 }
 pub(super) fn native_prompt(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
-    unsafe { bt_prompt(buffer.as_ptr()) }
+    crate::storage::buffer::buffer_type_live(buffer, crate::storage::buffer::BufferTypeKind::Prompt)
 }
 pub(super) fn native_set_ref(
     r: &mut crate::value::window::BufferRef,
@@ -414,4 +417,21 @@ pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
     // SAFETY: `avar` follows the `find_buffer` argument contract.
     let val = unsafe { super::ValueRef::from_raw(avar) };
     super::find_buffer_live(val).map_or(ptr::null_mut(), |b| b.as_ptr())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::buftype_has_no_filename;
+
+    #[test]
+    fn buftype_has_no_filename_covers_buftypes_and_terminal() {
+        assert!(!buftype_has_no_filename(b"", false));
+        assert!(buftype_has_no_filename(b"", true));
+        assert!(buftype_has_no_filename(b"acwrite", false));
+        assert!(buftype_has_no_filename(b"prompt", false));
+        assert!(buftype_has_no_filename(b"nofile", false));
+        assert!(!buftype_has_no_filename(b"nowrite", false));
+        assert!(!buftype_has_no_filename(b"n", false));
+        assert!(!buftype_has_no_filename(b"quickfix", false));
+    }
 }

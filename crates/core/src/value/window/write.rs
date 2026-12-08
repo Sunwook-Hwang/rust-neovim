@@ -713,6 +713,7 @@ fn get_fileinfo(
     filename: Option<&CStr>,
     overwriting: bool,
     force: bool,
+    cpo_warn_readonly: bool,
     previous_info: &mut crate::filesystem::Stat,
     permissions: &mut i32,
     device: &mut bool,
@@ -736,15 +737,9 @@ fn get_fileinfo(
     if !*device && !*new_file {
         *readonly = !filename.is_some_and(super::host::file_is_writable);
         if !force && *readonly {
-            // SAFETY: `buffer_cpoptions` returns a live NUL-terminated `cpo` option string on the main thread.
-            let cpoption = unsafe {
-                CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'W')
-            };
             error.set_numbered(
-                if cpoption { "E504" } else { "E505" },
-                super::host::write_readonly_message(cpoption),
+                if cpo_warn_readonly { "E504" } else { "E505" },
+                super::host::write_readonly_message(cpo_warn_readonly),
             );
             return 0;
         }
@@ -811,117 +806,113 @@ fn buf_write_do_autocmds(
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
     let mut buffer = live_buf.as_ptr();
+    let old_count = live_buf.line_count();
+    let saved_scroll = reovim_base::editor_globals::msg_scroll();
+    let empty_memline = !live_buf.is_loaded();
+    let name = *short_name;
+    let full_alias = *full_name == live_buf.read(buf::FULL_NAME);
+    let short_alias = name == live_buf.read(buf::SFNAME);
+    let filename_full_alias = *filename == live_buf.read(buf::FULL_NAME);
+    let filename_short_alias = *filename == live_buf.read(buf::SFNAME);
+    let reference = BufferRef {
+        buffer,
+        number: live_buf.number(),
+        free_count: super::host::buffer_free_count_val(),
+    };
     // SAFETY: `live_buf` is a live `buf_T`, `short_name_cstr` is a valid C string, and editor globals are accessed on the main thread.
     unsafe {
-        let old_count = live_buf.read(buf::LINES);
-        let saved_scroll = reovim_base::editor_globals::msg_scroll();
-        let empty_memline = live_buf.read(buf::MEMFILE).is_null();
-        let name = *short_name;
-        let full_alias = *full_name == live_buf.read(buf::FULL_NAME);
-        let short_alias = name == live_buf.read(buf::SFNAME);
-        let filename_full_alias = *filename == live_buf.read(buf::FULL_NAME);
-        let filename_short_alias = *filename == live_buf.read(buf::SFNAME);
-        let mut context = [0usize; 16];
-        crate::value::window::eval_retired::reovim_buffer_prep_buffer(
-            context.as_mut_ptr().cast(),
-            buffer,
-        );
-        let reference = BufferRef {
-            buffer,
-            number: live_buf.read(buf::NUMBER),
-            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
-        };
-        let mut did_command = false;
-        let mut nofile_error = false;
         let name_cstr = short_name_cstr;
-        if append {
-            did_command = super::host::write_event(
-                super::EVENT_FILEAPPENDCMD,
-                name_cstr,
-                name_cstr,
-                super::host::curbuf_live(),
-                live_args,
-            );
-            if !did_command {
-                if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live) {
-                    nofile_error = true;
-                } else {
-                    super::host::write_event(
-                        super::EVENT_FILEAPPENDPRE,
-                        name_cstr,
-                        name_cstr,
-                        super::host::curbuf_live(),
-                        live_args,
-                    );
-                }
-            }
-        } else if filtering {
-            super::host::write_event(
-                super::EVENT_FILTERWRITEPRE,
-                None,
-                name_cstr,
-                super::host::curbuf_live(),
-                live_args,
-            );
-        } else if reset_changed && whole {
-            let was_changed =
-                super::host::curbuf_live().is_some_and(super::host::is_buffer_changed);
-            did_command = super::host::write_event(
-                super::EVENT_BUFWRITECMD,
-                name_cstr,
-                name_cstr,
-                super::host::curbuf_live(),
-                live_args,
-            );
-            if did_command {
-                if was_changed
-                    && !super::host::curbuf_live().is_some_and(super::host::is_buffer_changed)
-                {
-                    super::host::write_undo_unchanged(*super::host::current_buf());
-                    super::host::write_undo_save_number(*super::host::current_buf());
-                }
-            } else if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live) {
-                nofile_error = true;
-            } else {
-                super::host::write_event(
-                    super::EVENT_BUFWRITEPRE,
+        let (did_command, nofile_error) = super::host::with_aucmd_buf(live_buf, || {
+            let mut did_command = false;
+            let mut nofile_error = false;
+            if append {
+                did_command = super::host::write_event(
+                    super::EVENT_FILEAPPENDCMD,
                     name_cstr,
                     name_cstr,
                     super::host::curbuf_live(),
                     live_args,
                 );
-            }
-        } else {
-            did_command = super::host::write_event(
-                super::EVENT_FILEWRITECMD,
-                name_cstr,
-                name_cstr,
-                super::host::curbuf_live(),
-                live_args,
-            );
-            if !did_command {
-                if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live) {
+                if !did_command {
+                    if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live) {
+                        nofile_error = true;
+                    } else {
+                        super::host::write_event(
+                            super::EVENT_FILEAPPENDPRE,
+                            name_cstr,
+                            name_cstr,
+                            super::host::curbuf_live(),
+                            live_args,
+                        );
+                    }
+                }
+            } else if filtering {
+                super::host::write_event(
+                    super::EVENT_FILTERWRITEPRE,
+                    None,
+                    name_cstr,
+                    super::host::curbuf_live(),
+                    live_args,
+                );
+            } else if reset_changed && whole {
+                let was_changed =
+                    super::host::curbuf_live().is_some_and(super::host::is_buffer_changed);
+                did_command = super::host::write_event(
+                    super::EVENT_BUFWRITECMD,
+                    name_cstr,
+                    name_cstr,
+                    super::host::curbuf_live(),
+                    live_args,
+                );
+                if did_command {
+                    if was_changed
+                        && !super::host::curbuf_live().is_some_and(super::host::is_buffer_changed)
+                        && let Some(cur) = super::host::curbuf_live()
+                    {
+                        super::host::write_undo_unchanged(cur.as_ptr());
+                        super::host::write_undo_save_number(cur.as_ptr());
+                    }
+                } else if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live)
+                {
                     nofile_error = true;
                 } else {
                     super::host::write_event(
-                        super::EVENT_FILEWRITEPRE,
+                        super::EVENT_BUFWRITEPRE,
                         name_cstr,
                         name_cstr,
                         super::host::curbuf_live(),
                         live_args,
                     );
                 }
+            } else {
+                did_command = super::host::write_event(
+                    super::EVENT_FILEWRITECMD,
+                    name_cstr,
+                    name_cstr,
+                    super::host::curbuf_live(),
+                    live_args,
+                );
+                if !did_command {
+                    if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live) {
+                        nofile_error = true;
+                    } else {
+                        super::host::write_event(
+                            super::EVENT_FILEWRITEPRE,
+                            name_cstr,
+                            name_cstr,
+                            super::host::curbuf_live(),
+                            live_args,
+                        );
+                    }
+                }
             }
-        }
-        crate::value::window::eval_retired::reovim_buffer_restore_buffer(
-            context.as_mut_ptr().cast(),
-        );
+            (did_command, nofile_error)
+        });
         if !bufref_valid(&reference) {
             buffer = ptr::null_mut();
         }
         if buffer.is_null()
-            || (LiveBuffer::from_raw(buffer).is_none_or(|b| b.read(buf::MEMFILE).is_null())
-                && !empty_memline)
+            || (LiveBuffer::from_raw(buffer).is_none_or(|b| !b.is_loaded()) && !empty_memline)
             || did_command
             || nofile_error
             || super::host::script_aborting()
@@ -935,13 +926,9 @@ fn buf_write_do_autocmds(
             *super::host::no_wait_return() -= 1;
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
             if nofile_error {
-                let bt = LiveBuffer::from_raw(*super::host::current_buf())
-                    .map_or(ptr::null(), |b| b.read(buf::BUFTYPE).cast_const());
-                let bt_str = if bt.is_null() {
-                    ""
-                } else {
-                    CStr::from_ptr(bt.cast()).to_str().unwrap_or("")
-                };
+                let bt_str = super::host::curbuf_live().map_or("", |b| {
+                    core::str::from_utf8(b.read_cstr_bytes(buf::BUFTYPE)).unwrap_or("")
+                });
                 super::host::write_event_error(0, bt_str);
             }
             if nofile_error || super::host::script_aborting() {
@@ -1026,6 +1013,7 @@ fn buf_write_make_backup(
     backup_options: u32,
     readonly: bool,
     force: bool,
+    cpo_warn_readonly: bool,
     copy: &mut bool,
     backup: &mut *mut u8,
     error: &mut WriteError,
@@ -1215,11 +1203,7 @@ fn buf_write_make_backup(
             }
             error.clear();
         } else {
-            if readonly
-                && CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'W')
-            {
+            if readonly && cpo_warn_readonly {
                 error.set_numbered("E504", super::host::write_readonly_message(true));
                 return 0;
             }
@@ -1299,15 +1283,9 @@ fn restore_write_backup(
     }
     !is_cow_temp && !destination_is_filename
 }
-fn write_message_append(text: &CStr) {
-    // SAFETY: `IO_BUFFER` is a static 1025-byte scratch buffer on the main thread.
-    unsafe {
-        let length = CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes().len();
-        fileinfo_append(
-            core::slice::from_raw_parts_mut(super::IO_BUFFER.add(length), 1025 - length),
-            text.to_bytes(),
-        );
-    }
+fn write_message_append(io_buf: &mut [u8], text: &CStr) {
+    let length = CStr::from_bytes_until_nul(io_buf).map_or(io_buf.len(), |s| s.to_bytes().len());
+    fileinfo_append(&mut io_buf[length..], text.to_bytes());
 }
 #[allow(clippy::too_many_arguments)]
 fn buf_write(
@@ -1326,44 +1304,41 @@ fn buf_write(
     let Some(live_buf_init_mut) = live_buf_arg else {
         return 0;
     };
+    let Some(fname_init) = filename_cstr.filter(|s| !s.to_bytes().is_empty()) else {
+        return 0;
+    };
+    let live_buf_init = live_buf_init_mut.as_ref();
+    if !live_buf_init.is_loaded() {
+        super::host::write_initial_error(false);
+        return 0;
+    }
+    if fname_init.to_bytes().len() >= crate::value::window::PATH_SIZE {
+        super::host::write_initial_error(true);
+        return 0;
+    }
     let mut buffer = live_buf_init_mut.as_ptr();
-    let mut filename: *mut u8 =
-        filename_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let mut filename: *mut u8 = fname_init.as_ptr().cast_mut().cast();
     let mut short_name: *mut u8 =
         short_name_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let args = live_args.map_or(ptr::null_mut(), LiveExarg::as_ptr);
-    // SAFETY: `live_buf_arg`, `filename_cstr`, `short_name_cstr`, and `live_args` are validated live inputs on the main thread.
+    let mut status = 1;
+    let saved_scroll = reovim_base::editor_globals::msg_scroll();
+    let whole = start == 1 && end == live_buf_init.line_count();
+    let mut undo_file = false;
+    let mut hash_context = crate::codec::sha256::Context {
+        total: [0; 2],
+        state: [0; 8],
+        buffer: [0; 64],
+    };
+    let mut state = WriteBuffer::new(super::WRITE_BUFFER_SIZE as usize);
+    reovim_base::editor_globals::set_ex_no_reprint(true);
+    // SAFETY: `live_buf_init_mut`, `fname_init`, `short_name_cstr`, and `live_args` are validated live inputs on the main thread.
     unsafe {
-        let Some(live_buf_init) = LiveBuffer::from_raw(buffer) else {
-            return 0;
-        };
-        let mut status = 1;
-        let saved_scroll = reovim_base::editor_globals::msg_scroll();
-        let mut previous_interrupt = *super::host::buffer_interrupt();
-        let whole = start == 1 && end == live_buf_init.read(buf::LINES);
-        let mut undo_file = false;
-        let mut hash_context = crate::codec::sha256::Context {
-            total: [0; 2],
-            state: [0; 8],
-            buffer: [0; 64],
-        };
-        let backup_options = super::host::write_get_backup_options(buffer);
-        if filename.is_null() || *filename == 0 {
-            return 0;
-        }
-        if live_buf_init.read(buf::MEMFILE).is_null() {
-            super::host::write_initial_error(false);
-            return 0;
-        }
         if super::host::write_check_secure() {
             return 0;
         }
-        if CStr::from_ptr(filename.cast()).to_bytes().len() >= crate::value::window::PATH_SIZE {
-            super::host::write_initial_error(true);
-            return 0;
-        }
-        let mut state = WriteBuffer::new(super::WRITE_BUFFER_SIZE as usize);
-        reovim_base::editor_globals::set_ex_no_reprint(true);
+        let mut previous_interrupt = *super::host::buffer_interrupt();
+        let backup_options = super::host::write_get_backup_options(buffer);
         if live_buf_init.read(buf::FULL_NAME).is_null()
             && reset_changed
             && whole
@@ -1462,6 +1437,9 @@ fn buf_write(
         let mut old_info = crate::filesystem::Stat::default();
         let mut backup_copy = false;
         let mut destination = ptr::null_mut();
+        let cpo_warn_readonly = CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
+            .to_bytes()
+            .contains(&b'W');
         let success = 'operation: {
             let fname_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
             if get_fileinfo(
@@ -1469,6 +1447,7 @@ fn buf_write(
                 fname_cstr,
                 overwriting,
                 force,
+                cpo_warn_readonly,
                 &mut old_info,
                 &mut permissions,
                 &mut device,
@@ -1517,6 +1496,7 @@ fn buf_write(
                     backup_options,
                     readonly,
                     force,
+                    cpo_warn_readonly,
                     &mut backup_copy,
                     &mut backup,
                     &mut error,
@@ -1532,9 +1512,7 @@ fn buf_write(
                 && permissions >= 0
                 && permissions & 0o200 == 0
                 && old_info.uid == super::host::write_user_id()
-                && !CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'W')
+                && !cpo_warn_readonly
             {
                 permissions |= 0o200;
                 if let Some(fname) = fname_cstr {
@@ -1783,11 +1761,7 @@ fn buf_write(
                                         Some(descriptor),
                                     );
                                     if force
-                                        && !CStr::from_ptr(
-                                            (*super::host::buffer_cpoptions()).cast(),
-                                        )
-                                        .to_bytes()
-                                        .contains(&b'W')
+                                        && !cpo_warn_readonly
                                         && permissions >= 0
                                     {
                                         if permissions & 0o200 == 0 {
@@ -1813,9 +1787,7 @@ fn buf_write(
                                     Some(descriptor),
                                 );
                                 if force
-                                    && !CStr::from_ptr((*h.buffer_cpoptions).cast())
-                                        .to_bytes()
-                                        .contains(&b'W')
+                                    && !cpo_warn_readonly
                                     && permissions >= 0
                                 {
                                     if !append {
@@ -2246,32 +2218,33 @@ fn buf_write(
                     live_buf.as_ref(),
                     CStr::from_ptr(filename.cast()),
                 );
+                let io_buf = core::slice::from_raw_parts_mut(super::IO_BUFFER, 1025);
                 let mut space = false;
                 if state.conversion_error != 0 {
-                    write_message_append(c" CONVERSION ERROR");
+                    write_message_append(io_buf, c" CONVERSION ERROR");
                     space = true;
                     if state.error_line != 0 {
                         super::host::write_message_conversion_line(
-                            core::slice::from_raw_parts_mut(super::IO_BUFFER, 1024),
+                            &mut io_buf[..1024],
                             state.error_line,
                         );
                     }
                 } else if not_converted {
-                    write_message_append(c"[NOT converted]");
+                    write_message_append(io_buf, c"[NOT converted]");
                     space = true;
                 } else if converted {
-                    write_message_append(c"[converted]");
+                    write_message_append(io_buf, c"[converted]");
                     space = true;
                 }
                 if device {
-                    write_message_append(c"[Device]");
+                    write_message_append(io_buf, c"[Device]");
                     space = true;
                 } else if new_file {
-                    write_message_append(c"[New]");
+                    write_message_append(io_buf, c"[New]");
                     space = true;
                 }
                 if no_eol {
-                    write_message_append(c"[noeol]");
+                    write_message_append(io_buf, c"[noeol]");
                     space = true;
                 }
                 if eval_retired::msg_add_fileformat(file_format) {
@@ -2281,17 +2254,19 @@ fn buf_write(
                 if !super::host::write_shortmessage(super::SHORTMESS_WRITE_FLAG) {
                     let abbreviated =
                         super::host::write_shortmessage(super::SHORTMESS_ABBREVIATION_FLAG);
-                    write_message_append(if append {
-                        if abbreviated { c" [a]" } else { c" appended" }
-                    } else if abbreviated {
-                        c" [w]"
-                    } else {
-                        c" written"
-                    });
+                    write_message_append(
+                        io_buf,
+                        if append {
+                            if abbreviated { c" [a]" } else { c" appended" }
+                        } else if abbreviated {
+                            c" [w]"
+                        } else {
+                            c" written"
+                        },
+                    );
                 }
-                let io_len = crate::garray::string_len(super::IO_BUFFER);
-                let io_slice = core::slice::from_raw_parts_mut(super::IO_BUFFER, io_len + 1);
-                let msg = super::host::write_message_success(io_slice);
+                let io_len = CStr::from_bytes_until_nul(io_buf).map_or(0, |s| s.to_bytes().len());
+                let msg = super::host::write_message_success(&mut io_buf[..io_len + 1]);
                 super::host::fileinfo_keep_message(msg);
             }
             if reset_changed
@@ -2668,5 +2643,17 @@ mod write_layout_tests {
             1,
             true,
         ));
+    }
+
+    #[test]
+    fn write_message_append_appends_and_respects_capacity() {
+        let mut buf = [0u8; 24];
+        buf[..4].copy_from_slice(b"\"a\"\0");
+        super::write_message_append(&mut buf, c" [New]");
+        let text = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap();
+        assert_eq!(text.to_bytes(), b"\"a\" [New]");
+        super::write_message_append(&mut buf, c" written");
+        let text2 = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap();
+        assert_eq!(text2.to_bytes(), b"\"a\" [New] written");
     }
 }
