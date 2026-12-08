@@ -642,7 +642,8 @@ unsafe fn search_regcomp(
                     .first()
                     == Some(&b's')
         }) {
-            reverse(core::ffi::CStr::from_ptr(pat.cast()))
+            let reversed = reverse_bytes(core::ffi::CStr::from_ptr(pat.cast()).to_bytes());
+            duplicate(&reversed[..reversed.len().saturating_sub(1)])
         } else {
             duplicate(core::slice::from_raw_parts(pat, len))
         };
@@ -2687,7 +2688,6 @@ export!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate
 
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 fn parse_search_offset(bytes: &[u8], allow_esb: bool) -> (bool, bool, i64, usize) {
@@ -3003,11 +3003,8 @@ unsafe fn do_search(
                                 .first()
                                 == Some(&b's')
                     }) {
-                        let reversed = reverse(core::ffi::CStr::from_ptr(message.as_ptr().cast()));
-                        let bytes = core::ffi::CStr::from_ptr(reversed.cast()).to_bytes_with_nul();
-                        message = bytes.to_vec();
-                        crate::allocation::xfree(reversed.cast());
                         let text_len = message.len().saturating_sub(1);
+                        message = reverse_bytes(&message[..text_len]);
                         rotate_leading_spaces_to_end(&mut message[..text_len]);
                     }
                     command_ui(SearchCmdUiStep::DisplayAndFinish(
@@ -3735,8 +3732,6 @@ fn match_col(pos: &mut crate::value::mbyte::Position) -> i32 {
     }
 }
 
-use crate::xmalloc_u8 as alloc_u8;
-
 use reovim_storage::filesystem_buffered::errno_ptr;
 
 use crate::message::reovim_iemsg as error;
@@ -3773,16 +3768,15 @@ fn missing_pattern(subst: bool) {
     });
 }
 #[inline]
-fn reverse(text: &core::ffi::CStr) -> *mut u8 {
-    // SAFETY: `text` is a valid NUL-terminated UTF-8 string on the main thread.
-    unsafe {
-        crate::text_unicode::reovim_text_reverse_clusters(
-            text.as_ptr().cast_mut().cast(),
-            utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-            alloc_u8,
-        )
-    }
+fn reverse_bytes(src: &[u8]) -> Vec<u8> {
+    let mut dst = vec![0u8; src.len() + 1];
+    reovim_base::text_unicode::reverse_clusters_into(
+        src,
+        &mut dst,
+        crate::value::mbyte::arabic_shaping(),
+        |c1, c2, state| reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(state)),
+    );
+    dst
 }
 #[inline]
 fn wrap_warning(top: bool) {
