@@ -274,10 +274,10 @@ impl<'a> Reader<'a> {
     }
 
     fn dupz_api(&self, s: ApiString) -> *mut u8 {
-        // SAFETY: `s` was decoded by `unpack_keydict` from `self`'s live `'a` slice.
         dupz_bytes(if s.size == 0 || s.data.is_null() {
             &[]
         } else {
+            // SAFETY: `s` was decoded by `unpack_keydict` from `self`'s live `'a` slice.
             unsafe { core::slice::from_raw_parts(s.data, s.size) }
         })
     }

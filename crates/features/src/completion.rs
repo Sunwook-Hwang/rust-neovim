@@ -56,8 +56,8 @@ macro_rules! safe_internal {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         #[allow(non_snake_case, clippy::too_many_arguments)]
         pub extern "C" fn $name($($arg:$typ),*) -> $ret {
-            // SAFETY: Editor-thread completion helper operating on active editor state.
             #[allow(unused_unsafe)]
+            // SAFETY: Editor-thread completion helper operating on active editor state.
             unsafe { $body }
         }
     };
@@ -66,8 +66,8 @@ macro_rules! safe_export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         #[allow(non_snake_case, clippy::too_many_arguments)]
         pub extern "C" fn $name($($arg:$typ),*) -> $ret {
-            // SAFETY: Editor-thread completion helper operating on active editor state.
             #[allow(unused_unsafe)]
+            // SAFETY: Editor-thread completion helper operating on active editor state.
             unsafe { $body }
         }
     };

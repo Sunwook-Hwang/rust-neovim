@@ -16,8 +16,8 @@ macro_rules! safe_internal_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
         #[allow(non_snake_case, unused_variables)]
         pub fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Editor-thread completion boundary helper operating on active cmdline state.
             #[allow(unused_unsafe)]
+            // SAFETY: Editor-thread completion boundary helper operating on active cmdline state.
             unsafe {$body}
         }
     };
@@ -26,8 +26,8 @@ macro_rules! safe_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
         #[allow(non_snake_case, unused_variables)]
         pub extern "C" fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Editor-thread completion boundary helper operating on active cmdline state.
             #[allow(unused_unsafe)]
+            // SAFETY: Editor-thread completion boundary helper operating on active cmdline state.
             unsafe {$body}
         }
     };
