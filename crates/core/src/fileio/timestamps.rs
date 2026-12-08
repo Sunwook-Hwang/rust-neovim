@@ -1,8 +1,7 @@
 //! Buffer timestamp checks, FileChangedShell handling and reload decisions.
 use super::{reload, reovim_fileio_store_metadata, reovim_fileio_time_differs, retired};
-use crate::ffi::libc_ext::snprintf;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
+    allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     environment::reovim_home_replace_save,
     filesystem::{Stat, reovim_os_fileinfo, reovim_os_isdir, reovim_os_path_exists},
@@ -11,16 +10,44 @@ use crate::{
         buffer,
         undo::{self, file::reovim_undo_write_file, metadata::reovim_undo_hash},
     },
-    text::length,
     value::window::{self, BufferRef},
 };
 use core::{
     ffi::{CStr, c_void},
     mem::MaybeUninit,
     ptr,
+    sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::SyncCell;
-static BUSY: SyncCell<bool> = SyncCell::new(false);
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+static ALREADY_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Pure Safe Rust formatter substituting the first `%s` in a timestamp warning template
+/// with `name`, returning a NUL-terminated `Vec<u8>`.
+fn format_timestamp_warning(template: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(template.len() + name.len() + 1);
+    if let Some(pos) = template.windows(2).position(|w| w == b"%s") {
+        out.extend_from_slice(&template[..pos]);
+        out.extend_from_slice(name);
+        out.extend_from_slice(&template[pos + 2..]);
+    } else {
+        out.extend_from_slice(template);
+    }
+    out.push(0);
+    out
+}
+
+fn append_warning_details(buf: &mut Vec<u8>, sep: &[u8], details: &[u8]) {
+    if details.is_empty() {
+        return;
+    }
+    if buf.last() == Some(&0) {
+        buf.pop();
+    }
+    buf.extend_from_slice(sep);
+    buf.extend_from_slice(details);
+    buf.push(0);
+}
 #[derive(Copy, Clone, PartialEq)]
 enum Reload {
     None,
@@ -70,7 +97,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         }
         *crate::value::window::host::no_wait_return() += 1;
         *retired::did_check_timestamps_ptr() = true;
-        *retired::already_warned_ptr() = false;
+        ALREADY_WARNED.store(false, Ordering::Relaxed);
         let mut did = 0;
         let mut b = *crate::value::window::host::first_buffer();
         while let Some(live_b) = LiveBuffer::from_raw(b) {
@@ -103,36 +130,26 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
             (lb.read(buf::HELP), lb.read(buf::FNAME))
         });
         let name = reovim_home_replace_save(is_help, fname);
-        let msg = retired::file_timestamp_translation(id);
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let msg_bytes = CStr::from_ptr(retired::file_timestamp_translation(id).cast()).to_bytes();
         let details = help.map_or(c"".as_ptr().cast(), |id| {
             retired::file_timestamp_translation(id)
         });
-        let cap = length(name) + length(msg) + length(details) + 3;
-        let out = reovim_xmalloc(cap).cast::<u8>();
-        let n = snprintf(out, cap, msg, name);
+        let details_bytes = CStr::from_ptr(details.cast()).to_bytes();
+        let mut out = format_timestamp_warning(msg_bytes, name_bytes);
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
             crate::message::host::warning_index(),
-            out,
-            n as isize,
+            out.as_ptr(),
+            (out.len() - 1) as isize,
         );
-        let append = |format: &CStr| {
-            if *details != 0 {
-                snprintf(
-                    out.add(n as usize),
-                    cap - n as usize,
-                    format.as_ptr().cast(),
-                    details,
-                );
-            }
-        };
         let mut reload = Reload::None;
         let mut error = false;
         if can_reload {
-            append(c"\n%s");
+            append_warning_details(&mut out, b"\n", details_bytes);
             reload = match message::reovim_do_dialog(
                 retired::VIM_WARNING,
                 retired::file_timestamp_translation(8),
-                out,
+                out.as_ptr(),
                 retired::file_timestamp_translation(9),
                 1,
                 ptr::null(),
@@ -144,15 +161,19 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
             };
         } else if *crate::message::host::state() > retired::MODE_NORMAL_BUSY
             || (*crate::message::host::state() & crate::message::host::command_mode()) != 0
-            || *retired::already_warned_ptr()
+            || ALREADY_WARNED.load(Ordering::Relaxed)
         {
-            append(c"; %s");
-            message::reovim_emsg(out);
+            append_warning_details(&mut out, b"; ", details_bytes);
+            message::reovim_emsg(out.as_ptr());
             error = true;
         } else {
             if !(reovim_base::editor_globals::autocmd_busy() != 0) {
                 message::reovim_msg_start();
-                message::reovim_msg_puts_hl(out, crate::message::host::error_highlight(), true);
+                message::reovim_msg_puts_hl(
+                    out.as_ptr(),
+                    crate::message::host::error_highlight(),
+                    true,
+                );
                 if *details != 0 {
                     message::reovim_msg_puts_hl(
                         details,
@@ -170,9 +191,8 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
                     reovim_base::editor_globals::set_redraw_cmdline(false);
                 }
             }
-            *retired::already_warned_ptr() = true;
+            ALREADY_WARNED.store(true, Ordering::Relaxed);
         }
-        reovim_xfree(out.cast());
         reovim_xfree(name.cast());
         (reload, error)
     }
@@ -194,7 +214,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             || live_b.read(buf::MEMFILE).is_null()
             || !buffer::reovim_buffer_type(b, 1)
             || live_b.read(buf::SAVING)
-            || *BUSY.get()
+            || BUSY.load(Ordering::Relaxed)
         {
             return 0;
         }
@@ -253,7 +273,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         Reason::Time
                     };
                     let text = reason.text();
-                    *BUSY.get() = true;
+                    BUSY.store(true, Ordering::Relaxed);
                     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         retired::VV_FCS_REASON,
                         text.as_ptr().cast(),
@@ -278,7 +298,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     reovim_base::editor_globals::set_allbuf_lock(
                         reovim_base::editor_globals::allbuf_lock() - 1,
                     );
-                    *BUSY.get() = false;
+                    BUSY.store(false, Ordering::Relaxed);
                     if handled {
                         if !window::reovim_bufref_valid(saved.as_mut_ptr()) {
                             message::reovim_emsg(retired::file_timestamp_translation(10));
@@ -342,5 +362,23 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             reovim_autocmd_apply(retired::EVENT_FILECHANGEDSHELLPOST, name, name, false, b);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_warning_details, format_timestamp_warning};
+
+    #[test]
+    fn timestamp_warning_formats_name_and_appends_details() {
+        let mut msg = format_timestamp_warning(b"W11: File \"%s\" changed", b"~/foo.rs");
+        assert_eq!(msg, b"W11: File \"~/foo.rs\" changed\0");
+        append_warning_details(&mut msg, b"\n", b"See \":help W11\"");
+        assert_eq!(msg, b"W11: File \"~/foo.rs\" changed\nSee \":help W11\"\0");
+
+        let mut no_placeholder = format_timestamp_warning(b"E246: deleted", b"ignored");
+        assert_eq!(no_placeholder, b"E246: deleted\0");
+        append_warning_details(&mut no_placeholder, b"; ", b"");
+        assert_eq!(no_placeholder, b"E246: deleted\0");
     }
 }

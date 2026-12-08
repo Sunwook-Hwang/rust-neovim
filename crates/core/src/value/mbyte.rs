@@ -662,6 +662,70 @@ unsafe fn convert_setup_ext(
         i32::from((*conv).kind != 0)
     }
 }
+/// Pure Safe Rust UTF-8 → Latin1/Latin9 converter replacing raw `xmalloc`/pointer-stepping
+/// in `string_convert_ext` (`kind == 3 || kind == 4`). Returns `None` on invalid UTF-8 lead
+/// byte or unrepresentable codepoint when `fail` is set; otherwise `(encoded, unconverted_tail)`.
+fn convert_utf8_to_single_byte(
+    input: &[u8],
+    latin9: bool,
+    fail: bool,
+    stop_on_incomplete: bool,
+    char_cells: impl Fn(i32) -> i32,
+) -> Option<(Vec<u8>, usize)> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        let b = input[i];
+        if b == 0 {
+            out.push(0);
+            i += 1;
+            continue;
+        }
+        let expected = retired::utf8len_tab_zero[b as usize] as usize;
+        if expected == 0 {
+            return None;
+        }
+        if expected == 1 {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if expected > input.len() - i {
+            if stop_on_incomplete {
+                return Some((out, input.len() - i));
+            }
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if let Ok(s) = core::str::from_utf8(&input[i..i + expected])
+            && let Some(ch) = s.chars().next()
+        {
+            let mut c = ch as i32;
+            if latin9 {
+                c = unicode_to_latin9_codepoint(c);
+            }
+            if !iscomposing_legacy_direct(c) {
+                if c < 256 {
+                    out.push(c as u8);
+                } else if fail {
+                    return None;
+                } else {
+                    out.push(0xbf);
+                    if char_cells(c) > 1 {
+                        out.push(b'?');
+                    }
+                }
+            }
+            i += expected;
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+    Some((out, 0))
+}
+
 unsafe fn iconv_string(
     conv: *const Conversion,
     text: *const u8,
@@ -673,22 +737,16 @@ unsafe fn iconv_string(
     unsafe {
         let mut from = text;
         let mut left = len;
-        let mut capacity = 0;
-        let mut done = 0;
-        let mut result: *mut u8 = ptr::null_mut();
+        let mut done = 0usize;
+        let mut buf: Vec<u8> = Vec::new();
         let mut out;
         loop {
-            if capacity == 0 || retired::mbyte_hf::get_errno() == *retired::mbyte_hf::errnos() {
-                capacity += left * 2 + 40;
-                let new = crate::allocation::xmalloc(capacity).cast::<u8>();
-                if done > 0 {
-                    ptr::copy_nonoverlapping(result, new, done);
-                }
-                crate::allocation::xfree(result.cast());
-                result = new;
+            if buf.is_empty() || retired::mbyte_hf::get_errno() == *retired::mbyte_hf::errnos() {
+                let new_cap = buf.len() + left * 2 + 40;
+                buf.resize(new_cap, 0);
             }
-            out = result.add(done);
-            let mut room = capacity - done - 2;
+            out = buf.as_mut_ptr().add(done);
+            let mut room = buf.len() - done - 2;
             if retired::mbyte_hf::iconv((*conv).fd, &mut from, &mut left, &mut out, &mut room)
                 != usize::MAX
             {
@@ -716,16 +774,15 @@ unsafe fn iconv_string(
                 from = from.add(n);
                 left -= n;
             } else if error != *retired::mbyte_hf::errnos() {
-                crate::allocation::xfree(result.cast());
-                result = ptr::null_mut();
-                break;
+                return ptr::null_mut();
             }
-            done = out.offset_from(result) as usize;
+            done = out.offset_from(buf.as_ptr()) as usize;
         }
-        if !converted.is_null() && !result.is_null() {
-            *converted = out.offset_from(result) as usize;
+        let final_len = out.offset_from(buf.as_ptr()) as usize;
+        if !converted.is_null() {
+            *converted = final_len;
         }
-        result
+        crate::allocation::xmemdupz(buf.as_ptr().cast(), final_len).cast()
     }
 }
 unsafe fn string_convert_ext(
@@ -748,72 +805,31 @@ unsafe fn string_convert_ext(
         if kind == 5 {
             return iconv_string(conv, text, len, unconverted, lenp);
         }
-        let factor = match kind {
-            1 => 2,
-            2 => 3,
-            3 | 4 => 1,
-            _ => return ptr::null_mut(),
+        if !(1..=4).contains(&kind) {
+            return ptr::null_mut();
+        }
+        let input = core::slice::from_raw_parts(text, len);
+        let encoded = if kind <= 2 {
+            convert_single_byte_to_utf8(input, kind == 2)
+        } else {
+            let Some((out, tail)) = convert_utf8_to_single_byte(
+                input,
+                kind == 4,
+                (*conv).fail,
+                !unconverted.is_null(),
+                |c| retired::mbyte_hf::char_cells(c),
+            ) else {
+                return ptr::null_mut();
+            };
+            if !unconverted.is_null() && tail > 0 {
+                *unconverted = tail;
+            }
+            out
         };
-        if kind <= 2 {
-            let input = core::slice::from_raw_parts(text, len);
-            let encoded = convert_single_byte_to_utf8(input, kind == 2);
-            let result =
-                crate::allocation::xmemdupz(encoded.as_ptr().cast(), encoded.len()).cast::<u8>();
-            if !lenp.is_null() {
-                *lenp = encoded.len();
-            }
-            return result;
-        }
-        let result = crate::allocation::xmalloc(len * factor + 1).cast::<u8>();
-        let mut dst = result;
-        {
-            let mut i = 0;
-            while i < len {
-                let n = utf8::reovim_utf_ptr2len_len(text.add(i), (len - i) as i32);
-                if n == 0 {
-                    *dst = 0;
-                    dst = dst.add(1);
-                } else if n == 1 {
-                    let expected = retired::utf8len_tab_zero[*text.add(i) as usize] as usize;
-                    if expected == 0 {
-                        crate::allocation::xfree(result.cast());
-                        return ptr::null_mut();
-                    }
-                    if !unconverted.is_null() && expected > len - i {
-                        *unconverted = len - i;
-                        break;
-                    }
-                    *dst = *text.add(i);
-                    dst = dst.add(1);
-                } else {
-                    let mut c = utf8::reovim_utf_ptr2char(text.add(i));
-                    if kind == 4 {
-                        c = unicode_to_latin9_codepoint(c);
-                    }
-                    if !retired::utf_iscomposing_legacy(c) {
-                        if c < 256 {
-                            *dst = c as u8;
-                            dst = dst.add(1);
-                        } else if (*conv).fail {
-                            crate::allocation::xfree(result.cast());
-                            return ptr::null_mut();
-                        } else {
-                            *dst = 0xbf;
-                            dst = dst.add(1);
-                            if retired::mbyte_hf::char_cells(c) > 1 {
-                                *dst = b'?';
-                                dst = dst.add(1);
-                            }
-                        }
-                    }
-                    i += n as usize - 1;
-                }
-                i += 1;
-            }
-        }
-        *dst = 0;
+        let result =
+            crate::allocation::xmemdupz(encoded.as_ptr().cast(), encoded.len()).cast::<u8>();
         if !lenp.is_null() {
-            *lenp = dst.offset_from(result) as usize;
+            *lenp = encoded.len();
         }
         result
     }
@@ -1540,5 +1556,38 @@ mod tests {
         assert_eq!(find_illegal_utf8_offset("한글 é".as_bytes()), None);
         assert_eq!(find_illegal_utf8_offset(b"abc\xffdef"), Some(3));
         assert_eq!(find_illegal_utf8_offset(b"\xc0\xaf"), Some(0));
+    }
+
+    #[test]
+    fn convert_utf8_to_single_byte_handles_latin1_latin9_fallback_and_tail() {
+        // ASCII + NUL + Latin1 é (U+00E9).
+        assert_eq!(
+            super::convert_utf8_to_single_byte(b"a\0\xc3\xa9", false, false, false, |_| 1),
+            Some((vec![b'a', 0, 0xe9], 0))
+        );
+        // Latin9 maps Euro (U+20AC) to 0xa4 and skips composing acute (U+0301).
+        assert_eq!(
+            super::convert_utf8_to_single_byte("€e\u{0301}".as_bytes(), true, false, false, |_| 1),
+            Some((vec![0xa4, b'e'], 0))
+        );
+        // Out-of-range codepoint: fail=true returns None; fail=false emits 0xbf (+ '?' if wide).
+        assert_eq!(
+            super::convert_utf8_to_single_byte("한".as_bytes(), false, true, false, |_| 2),
+            None
+        );
+        assert_eq!(
+            super::convert_utf8_to_single_byte("한".as_bytes(), false, false, false, |_| 2),
+            Some((vec![0xbf, b'?'], 0))
+        );
+        // Incomplete trailing multibyte sequence stops and reports tail length.
+        assert_eq!(
+            super::convert_utf8_to_single_byte(b"ok\xe2\x82", false, false, true, |_| 1),
+            Some((vec![b'o', b'k'], 2))
+        );
+        // Invalid lead byte 0xff returns None.
+        assert_eq!(
+            super::convert_utf8_to_single_byte(b"ok\xff", false, false, false, |_| 1),
+            None
+        );
     }
 }

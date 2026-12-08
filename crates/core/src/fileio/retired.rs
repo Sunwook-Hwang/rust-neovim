@@ -115,8 +115,6 @@ pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
 #[allow(non_upper_case_globals)]
 pub static vim_tempdir_dp: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 
-static ALREADY_WARNED: SyncCell<bool> = SyncCell::new(false);
-
 #[inline]
 pub(super) fn msg_listdo_overwrite() -> i32 {
     reovim_base::editor_globals::msg_listdo_overwrite()
@@ -437,10 +435,6 @@ pub(super) fn bad_char_offset() -> usize {
 
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
     globals_retired::did_check_timestamps.get().cast()
-}
-
-pub(super) fn already_warned_ptr() -> *mut bool {
-    ALREADY_WARNED.get()
 }
 
 pub(super) fn autoread_ptr() -> *const i32 {
