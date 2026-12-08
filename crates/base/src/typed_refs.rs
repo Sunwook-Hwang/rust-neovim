@@ -2298,6 +2298,8 @@ pub mod win {
     pub const OLD_VISUAL_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(180);
     /// `offsetof(win_T, w_last_cursor_lnum_rnu)` (`linenr_T` / `i32`)
     pub const LAST_CURSOR_LNUM_RNU: FieldOffset<WindowTag, i32> = FieldOffset::new(192);
+    /// `offsetof(win_T, w_p_fcs_chars.msgsep)` (`schar_T` / `u32`)
+    pub const FILL_MSGSEP: FieldOffset<WindowTag, u32> = FieldOffset::new(344);
     /// `offsetof(win_T, w_p_fcs_chars.lastline)` (`schar_T` / `u32`)
     pub const FILL_LASTLINE: FieldOffset<WindowTag, u32> = FieldOffset::new(352);
     /// `offsetof(win_T, w_old_topfill)` (`int`)
@@ -3432,6 +3434,7 @@ mod tests {
         assert_aligned(win::OLD_CURSOR_LNUM);
         assert_aligned(win::OLD_VISUAL_LNUM);
         assert_aligned(win::LAST_CURSOR_LNUM_RNU);
+        assert_aligned(win::FILL_MSGSEP);
         assert_aligned(win::FILL_LASTLINE);
         assert_aligned(win::OLD_TOPFILL);
         assert_aligned(win::BOTFILL);

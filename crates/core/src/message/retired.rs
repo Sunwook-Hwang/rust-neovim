@@ -25,11 +25,6 @@ const MODE_CMDLINE: i32 = 8;
 pub(super) const MODE_SETWSIZE: i32 = 16384;
 pub(super) const MODE_EXTERNCMD: i32 = 20480;
 pub(super) const K_ZINDEX_MESSAGES: i32 = 200;
-pub(super) const OFF_WIN_MSGSEP: usize = 344;
-pub(super) const OFF_WIN_LIST: usize = 948;
-pub(super) const OFF_WIN_LCS_CHARS: usize = 200;
-pub(super) const OFF_BUF_TS: usize = 10696;
-pub(super) const OFF_BUF_VTS_ARRAY: usize = 10784;
 const OFF_CMDMOD_FILTER_REGMATCH: usize = 24;
 const OFF_CMDMOD_FILTER_FORCE: usize = 200;
 pub(super) const K_OPT_RDB_FLAG_NOTHROTTLE: u32 = 2;
@@ -63,14 +58,8 @@ pub(super) const POLICY_FLAGS: [i32; 4] = [
     K_OPT_MOPT_FLAG_HISTORY,
     K_OPT_MOPT_FLAG_PROGRESS,
 ];
-pub(super) const LIST_OFFSETS: [usize; 4] = [
-    OFF_WIN_LIST,
-    OFF_WIN_LCS_CHARS,
-    OFF_BUF_TS,
-    OFF_BUF_VTS_ARRAY,
-];
 pub(super) const ABORT_INTERNAL: bool = false;
-const IOSIZE: usize = 1025;
+pub(super) const IOSIZE: usize = 1025;
 pub(super) const MSG_BUF_LEN: usize = 480;
 const EVENT_PROGRESS: i32 = 88;
 const AUGROUP_ALL: i32 = -3;
@@ -119,10 +108,10 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdline_row, cmdmod, default_grid, did_emsg,
     dy_flags, e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_silent, exiting,
-    got_int, in_assert_fails, keep_msg, main_loop, msg_buf, msg_did_scroll, msg_grid_adj,
-    msg_grid_pos, msg_no_more, msg_nowait, msg_row, msg_scrolled, need_clr_eos, need_wait_return,
-    nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
-    p_verbose, quit_more, rdb_flags, redir_fd, redir_off, resize_events,
+    got_int, in_assert_fails, keep_msg, main_loop, msg_did_scroll, msg_grid_adj, msg_grid_pos,
+    msg_no_more, msg_nowait, msg_row, msg_scrolled, need_clr_eos, need_wait_return, nvim_testing,
+    on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose,
+    quit_more, rdb_flags, redir_fd, redir_off, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -143,11 +132,6 @@ pub(super) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_direct_api_free_array as reovim_api_direct_api_free_array,
     reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo as reovim_api_indirect_reovim_message_echo,
 };
-
-#[inline]
-fn select_plural<T>(one: T, many: T, count: i32) -> T {
-    if count == 1 { one } else { many }
-}
 
 #[inline]
 fn error_log_level_and_prefix(silent: bool) -> (i32, &'static str) {
@@ -191,14 +175,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, mu
     // SAFETY: `main_loop` is initialized before message scheduling on the main editor thread;
     // `event` carries a valid C-allocated message pointer consumed by the deferred handler.
     unsafe { entry_loop_schedule_deferred(main_loop.get().cast(), event) }
-}
-
-pub(super) unsafe extern "C" fn reovim_message_plural(
-    one: *const u8,
-    many: *const u8,
-    count: i32,
-) -> *const u8 {
-    select_plural(one, many, count)
 }
 
 pub(super) unsafe extern "C" fn reovim_message_has_progress() -> bool {
@@ -664,10 +640,6 @@ pub mod host_fns {
         8192
     }
     #[inline(always)]
-    pub(crate) fn line_buffer() -> *mut u8 {
-        super::msg_buf.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn report() -> *const i64 {
         super::p_report.get().cast_const().cast()
     }
@@ -813,11 +785,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn message_retired_pure_log_and_plural_helpers() {
-        assert_eq!(select_plural::<&[u8]>(b"1 line", b"N lines", 1), b"1 line");
-        assert_eq!(select_plural::<&[u8]>(b"1 line", b"N lines", 0), b"N lines");
-        assert_eq!(select_plural::<&[u8]>(b"1 line", b"N lines", 2), b"N lines");
-
+    fn message_retired_pure_log_helpers() {
         assert_eq!(error_log_level_and_prefix(true), (1, "(:silent) "));
         assert_eq!(error_log_level_and_prefix(false), (2, ""));
 
