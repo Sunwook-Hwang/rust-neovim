@@ -8,9 +8,8 @@ use reovim_state::typed_refs::{
 };
 
 #[inline]
-fn is_prompt_buf(b: BufferRef) -> bool {
-    // SAFETY: `BufferRef` carries a live buffer pointer.
-    unsafe { crate::storage::buffer::reovim_buffer_type(b.as_ptr(), 4) }
+fn is_prompt_buf(b: LiveBuffer<'_>) -> bool {
+    crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
 }
 #[inline]
 fn is_pathsep_nocolon(c: i32) -> bool {
@@ -453,7 +452,11 @@ pub unsafe fn reovim_pos_to_mark(b: *mut c_void, m: *mut Mark, p: Position) -> *
 }
 fn api_string(s: &[u8]) -> ApiString {
     ApiString {
-        data: s.as_ptr().cast_mut().cast(),
+        data: if s.is_empty() {
+            ptr::null_mut()
+        } else {
+            s.as_ptr().cast_mut().cast()
+        },
         size: s.len(),
     }
 }
@@ -514,7 +517,7 @@ fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
             -3,
             b.as_ptr(),
             ptr::null_mut(),
-            (&raw mut obj).cast(),
+            ptr::from_mut(&mut obj).cast(),
         );
     }
 }
@@ -566,7 +569,7 @@ fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, v
                 b.write(BUF_VISUAL_MODE, i32::from(b'v'));
             }
         }
-        58 if is_prompt_buf(b_raw) => {
+        58 if is_prompt_buf(b.as_ref()) => {
             update_buf_mark(&mut b, BUF_PROMPT_MARK, pos, buf_num, view);
             return 1;
         }
@@ -1070,7 +1073,7 @@ pub fn reovim_mark_get_local(b: BufferRef, w: WindowRef, name: i32) -> *mut Mark
         34 => set_buf_mark_number(&mut live_b, BUF_LAST_CURSOR),
         94 => set_buf_mark_number(&mut live_b, BUF_LAST_INSERT),
         46 => set_buf_mark_number(&mut live_b, BUF_LAST_CHANGE),
-        58 if is_prompt_buf(b) => set_buf_mark_number(&mut live_b, BUF_PROMPT_MARK),
+        58 if is_prompt_buf(live_b.as_ref()) => set_buf_mark_number(&mut live_b, BUF_PROMPT_MARK),
         _ => reovim_mark_get_motion(b, w, name),
     }
 }
@@ -1308,11 +1311,8 @@ pub(crate) fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
     if result & (4 | 32) != 0
         && let Some(cw) = crate::value::window::host::curwin_live()
     {
-        // SAFETY: `cw` is the live `curwin` pointer on the main thread.
-        unsafe {
-            crate::cursor::reovim_check_cursor_lnum(cw.as_ptr());
-            crate::cursor::reovim_check_cursor_col(cw.as_ptr());
-        }
+        crate::cursor::check_cursor_lnum(cw.raw());
+        crate::cursor::check_cursor_col(cw.raw());
     }
     result
 }
@@ -2091,7 +2091,7 @@ fn ex_marks_live(arg: Option<&CStr>) {
         let pos = cb.read(off);
         show_one_mark(key, arg, Some(&pos), None, true);
     }
-    if is_prompt_buf(cb.raw()) {
+    if is_prompt_buf(cb) {
         let pos = cb.read(BUF_PROMPT_POS);
         show_one_mark(58, arg, Some(&pos), None, true);
     }
@@ -2500,7 +2500,7 @@ fn mark_adjust_live_buf(
             shift.line::<false>(&mut last_cur.line);
             live_b.write(BUF_LAST_CURSOR_POS, last_cur);
         }
-        if is_prompt_buf(b_raw) {
+        if is_prompt_buf(live_b.as_ref()) {
             shift_buf_pos::<true>(&mut live_b, BUF_PROMPT_POS, shift);
         }
         let change_count =
@@ -2731,7 +2731,6 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     let Some(mut b) = crate::value::window::host::curbuf_live_mut() else {
         return;
     };
-    let b_raw = b.raw();
     let b_ptr = b.as_ptr();
     let num = b.as_ref().number();
     for i in 0..26 {
@@ -2752,7 +2751,7 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     for off in [BUF_LAST_INSERT_POS, BUF_LAST_CHANGE_POS] {
         visit_buf_pos(&mut b, off, &mut f);
     }
-    if is_prompt_buf(b_raw) {
+    if is_prompt_buf(b.as_ref()) {
         visit_buf_pos(&mut b, BUF_PROMPT_POS, &mut f);
     }
     let change_count =
