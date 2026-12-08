@@ -1,8 +1,8 @@
 //! Protected Lua calls and worker VM hooks for the native binding.
 
 use super::{CfCpcall, CfPcall, FUNCTION, LuaFn, LuvCtx, NIL, STRING, State, context, lua};
-use crate::ffi::libc_ext::{fprintf, stderr};
-use core::{ffi::c_void, ptr};
+use crate::lua::stack::LuaStack;
+use core::ffi::c_void;
 use std::sync::Mutex;
 
 const GLOBALS: i32 = -10002;
@@ -116,67 +116,62 @@ pub(super) unsafe fn install_defaults(ctx: *mut LuvCtx) {
     }
 }
 
-unsafe extern "C-unwind" fn traceback(l: *mut State) -> i32 {
-    // SAFETY: Lua passes the error at stack index 1 while invoking this handler.
-    unsafe {
-        if lua::lua_isstring(l, 1) == 0 {
-            return 1;
-        }
-        lua::lua_getfield(l, GLOBALS, c"debug".as_ptr().cast());
-        if lua::lua_type(l, -1) != TABLE {
-            lua::lua_settop(l, -2);
-            return 1;
-        }
-        lua::lua_getfield(l, -1, c"traceback".as_ptr().cast());
-        if lua::lua_type(l, -1) != FUNCTION {
-            lua::lua_settop(l, -3);
-            return 1;
-        }
-        lua::lua_pushvalue(l, 1);
-        lua::lua_pushinteger(l, 2);
-        lua::lua_call(l, 2, 1);
+extern "C-unwind" fn traceback(lua: LuaStack) -> i32 {
+    if !lua.is_string(1) {
+        return 1;
     }
+    lua.get_field(GLOBALS, c"debug");
+    if lua.type_at(-1) != TABLE {
+        lua.pop(1);
+        return 1;
+    }
+    lua.get_field(-1, c"traceback");
+    if lua.type_at(-1) != FUNCTION {
+        lua.pop(2);
+        return 1;
+    }
+    lua.push_value(1);
+    lua.push_integer(2);
+    lua.call(2, 1);
     1
 }
 
-unsafe fn push_error_string(l: *mut State) {
-    // SAFETY: The caller has an error object at the top of a live Lua stack.
-    unsafe {
-        let index = lua::lua_gettop(l);
-        if lua::luaL_callmeta(l, index, c"__tostring".as_ptr().cast()) != 0 {
-            if lua::lua_isstring(l, -1) == 0 {
-                lua::luaL_error(l, c"'__tostring' must return a string".as_ptr().cast());
-            }
-            return;
+fn push_error_string(lua: LuaStack) {
+    let index = lua.get_top();
+    if lua.get_metafield(index, c"__tostring") {
+        lua.push_value(index);
+        lua.call(1, 1);
+        if !lua.is_string(-1) {
+            lua.raise_error("'__tostring' must return a string");
         }
-        match lua::lua_type(l, index) {
-            NUMBER | STRING => lua::lua_pushvalue(l, index),
-            NIL => lua::lua_pushstring(l, c"nil".as_ptr().cast()),
-            BOOLEAN => {
-                let name = if lua::lua_toboolean(l, index) != 0 {
-                    c"true"
+        return;
+    }
+    match lua.type_at(index) {
+        NUMBER | STRING => lua.push_value(index),
+        NIL => lua.push_cstr(c"nil"),
+        BOOLEAN => {
+            lua.push_cstr(if lua.to_bool(index) {
+                c"true"
+            } else {
+                c"false"
+            });
+        }
+        kind => {
+            let name = if lua.get_metafield(index, c"__name") {
+                let n = if lua.type_at(-1) == STRING {
+                    String::from_utf8_lossy(lua.bytes_at(-1)).into_owned()
                 } else {
-                    c"false"
+                    super::lua_type_name(kind).to_owned()
                 };
-                lua::lua_pushstring(l, name.as_ptr().cast());
-            }
-            kind => {
-                let has_name = lua::luaL_getmetafield(l, index, c"__name".as_ptr().cast()) != 0;
-                let name = if has_name && lua::lua_type(l, -1) == STRING {
-                    lua::lua_tolstring(l, -1, ptr::null_mut())
-                } else {
-                    lua::lua_typename(l, kind)
-                };
-                lua::lua_pushfstring(
-                    l,
-                    c"%s: %p".as_ptr().cast(),
-                    name,
-                    lua::lua_topointer(l, index),
-                );
-                if has_name {
-                    lua::lua_remove(l, -2);
-                }
-            }
+                lua.pop(1);
+                n
+            } else {
+                super::lua_type_name(kind).to_owned()
+            };
+            // SAFETY: `lua.as_ptr()` is a live `lua_State*`; `lua_topointer` never errors.
+            let ptr = unsafe { lua::lua_topointer(lua.as_ptr(), index) };
+            let formatted = format!("{name}: {ptr:p}");
+            lua.push_str(&formatted);
         }
     }
 }
@@ -191,56 +186,43 @@ pub(super) unsafe extern "C-unwind" fn protected_call(
     results: i32,
     flags: i32,
 ) -> i32 {
-    // SAFETY: Lua owns the stack values. No Rust-owned value spans a throwing Lua call.
-    let (status, top, error_handler) = unsafe {
-        let top = lua::lua_gettop(l);
-        let error_handler = if flags & (NO_TRACEBACK | NO_MESSAGE) == 0 {
-            lua::lua_pushcclosure(l, traceback, 0);
-            lua::lua_insert(l, -2 - nargs);
-            top - nargs
-        } else {
-            0
-        };
-        (
-            lua::lua_pcall(l, nargs, results, error_handler),
-            top,
-            error_handler,
-        )
+    // SAFETY: Caller supplies a live `lua_State*` with function and `nargs` arguments on stack.
+    let lua = unsafe { LuaStack::from_raw(l) };
+    let top = lua.get_top();
+    let error_handler = if flags & (NO_TRACEBACK | NO_MESSAGE) == 0 {
+        lua.push_cclosure(traceback, 0);
+        lua.insert(-2 - nargs);
+        top - nargs
+    } else {
+        0
     };
+    let status = lua.pcall(nargs, results, error_handler);
     if status != 0 {
         if flags & NO_MESSAGE == 0 {
-            // SAFETY: The protected call left an error object; Lua owns both
-            // the formatted string and the original until this frame pops them.
-            unsafe {
-                push_error_string(l);
-                let text = lua::lua_tolstring(l, -1, ptr::null_mut());
-                let prefix = if status == MEMORY_ERROR {
-                    c"System Error"
-                } else {
-                    c"Uncaught Error"
-                };
-                fprintf(stderr, c"%s: %s\n".as_ptr().cast(), prefix.as_ptr(), text);
-                lua::lua_settop(l, -2);
-            }
+            push_error_string(lua);
+            let text = String::from_utf8_lossy(lua.bytes_at(-1)).into_owned();
+            let prefix = if status == MEMORY_ERROR {
+                "System Error"
+            } else {
+                "Uncaught Error"
+            };
+            eprintln!("{prefix}: {text}");
+            lua.pop(1);
         }
         if flags & NO_EXIT == 0 {
             std::process::exit(-1);
         }
-        // SAFETY: The original protected-call error object is still at the top.
-        unsafe { lua::lua_settop(l, -2) };
+        lua.pop(1);
     }
-    // SAFETY: The inserted traceback handler remains at the saved index after pcall.
-    unsafe {
-        if error_handler != 0 {
-            lua::lua_remove(l, error_handler);
-        }
-        if status != 0 {
-            -status
-        } else if results == MULTRET {
-            lua::lua_gettop(l) - top + nargs + 1
-        } else {
-            results
-        }
+    if error_handler != 0 {
+        lua.remove(error_handler);
+    }
+    if status != 0 {
+        -status
+    } else if results == MULTRET {
+        lua.get_top() - top + nargs + 1
+    } else {
+        results
     }
 }
 

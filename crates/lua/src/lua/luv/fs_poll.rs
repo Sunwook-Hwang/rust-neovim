@@ -1,8 +1,6 @@
 //! Lua filesystem poll watchers following luv 1.52.1-0.
 
-use super::{
-    CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle, push_status, stat::push_stat,
-};
+use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle, stat::push_stat};
 use crate::{ffi::luajit as lua, filesystem::Stat, runtime_rs::uv::luv_watch as uv};
 use core::ptr;
 
@@ -24,7 +22,7 @@ unsafe extern "C-unwind" fn callback(
         let data = handle::data(h);
         let l = (*(*data).ctx).state;
         let s = LuvStack::from_raw(l);
-        push_status(l, status);
+        s.push_status(status);
         for stat in [previous, current] {
             if let Some(stat) = stat.as_ref() {
                 push_stat(s, stat);

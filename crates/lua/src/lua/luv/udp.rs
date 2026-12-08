@@ -10,8 +10,7 @@ use crate::lua::converter::State;
 
 use super::tcp::{check_address, push_sockaddr};
 use super::{
-    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, push_status, req,
-    stream,
+    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, req, stream,
 };
 
 const UDP_PARTIAL: u32 = 2;
@@ -145,7 +144,7 @@ unsafe extern "C" fn udp_recv_cb(
             return;
         }
         let l = (*(*data).ctx).state;
-        push_status(l, if nread < 0 { nread as i32 } else { 0 });
+        LuvStack::from_raw(l).push_status(if nread < 0 { nread as i32 } else { 0 });
         if nread < 0 || (nread == 0 && addr.is_null()) {
             luajit::lua_pushnil(l);
         } else if nread == 0 {
@@ -491,7 +490,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Udp);
         let buffers = stream::buffers(s.raw(), 2);
         let reference = if callback {
-            req::continuation(s.raw(), 5)
+            req::continuation(s, 5)
         } else {
             super::NOREF
         };

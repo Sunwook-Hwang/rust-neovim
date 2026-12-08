@@ -9,7 +9,7 @@ use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 
 use super::posix as libc;
-use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, push_status, req};
+use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, req};
 
 const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
@@ -140,7 +140,7 @@ unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut
         }
         let l = (*(*data).ctx).state;
         let nargs = if status < 0 {
-            push_status(l, status);
+            LuvStack::from_raw(l).push_status(status);
             1
         } else {
             luajit::lua_pushnil(l);
@@ -253,7 +253,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
         } else {
             ptr::null()
         };
-        let cb_ref = req::continuation(s.raw(), 4);
+        let cb_ref = req::continuation(s, 4);
         let raw_req = req::alloc(s.raw(), ctx, ReqKind::GetAddrInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             ptr::null()
@@ -295,7 +295,7 @@ unsafe extern "C" fn getnameinfo_cb(
         }
         let l = (*(*data).ctx).state;
         let nargs = if status < 0 {
-            push_status(l, status);
+            LuvStack::from_raw(l).push_status(status);
             1
         } else {
             luajit::lua_pushnil(l);
@@ -368,7 +368,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
             storage.ss_family = fam as _;
         }
 
-        let cb_ref = req::continuation(s.raw(), 2);
+        let cb_ref = req::continuation(s, 2);
         let raw_req = req::alloc(s.raw(), ctx, ReqKind::GetNameInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             None

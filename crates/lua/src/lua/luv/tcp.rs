@@ -8,7 +8,7 @@ use crate::ffi::{libuv, luajit};
 use crate::lua::converter::State;
 
 use super::{
-    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, error, handle, req, stream,
+    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, handle, req, stream,
 };
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
@@ -102,10 +102,10 @@ pub(super) unsafe fn push_sockaddr(l: *mut State, storage: &libc::sockaddr_stora
             );
             (c"inet6", u16::from_be(sin6.sin6_port), st)
         } else {
-            return error(l, -libc::EAFNOSUPPORT);
+            return LuvStack::from_raw(l).push_error(-libc::EAFNOSUPPORT);
         };
         if status < 0 {
-            return error(l, status);
+            return LuvStack::from_raw(l).push_error(status);
         }
         luajit::lua_createtable(l, 0, 3);
         luajit::lua_pushstring(l, ip_buf.as_ptr());
@@ -270,7 +270,7 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
         let host = s.check_cstr_ptr(2);
         check_address(s.raw(), host, port, addr.as_mut_ptr());
-        let cb_ref = req::continuation(s.raw(), 4);
+        let cb_ref = req::continuation(s, 4);
         let raw_req = req::alloc(s.raw(), ctx, ReqKind::Connect, cb_ref);
         let ret = libuv::uv_tcp_connect(raw_req, raw, addr.as_ptr().cast(), tcp_connect_cb);
         if ret < 0 {

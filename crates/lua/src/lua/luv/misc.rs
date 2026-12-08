@@ -754,7 +754,7 @@ unsafe extern "C" fn random_cb(
         }
         let l = (*(*data).ctx).state;
         let nargs = if status < 0 {
-            super::push_status(l, status);
+            LuvStack::from_raw(l).push_status(status);
             1
         } else {
             luajit::lua_pushnil(l);
@@ -782,7 +782,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
     // SAFETY: `l` is a valid Lua state; `luv_random` roots `buf` and `raw_req` for async requests.
     unsafe {
         let ctx = super::context(l);
-        let cb_ref = super::req::continuation(l, 3);
+        let cb_ref = super::req::continuation(s, 3);
         let buf = luajit::lua_newuserdata(l, buflen.max(1));
         if cb_ref == super::NOREF {
             let ret = crate::runtime_rs::uv::native::helpers::uv_random_sync(buf, buflen, flags);
@@ -809,7 +809,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
             s.pop(1);
             return s.push_uv_error(ret, None);
         }
-        super::result(l, ret)
+        s.push_result(ret)
     }
 }
 

@@ -2,7 +2,6 @@
 
 use super::{
     LuaFn, LuaRef, LuvCtx, LuvStack, Method, NOREF, REGISTRY, RawReq, ReqKind, register_functions,
-    result,
 };
 use crate::ffi::{libc_ext, luajit as lua};
 use crate::lua::converter::State;
@@ -26,20 +25,15 @@ pub(super) struct ReqData {
     pub(super) data: *mut c_void,
 }
 
-/// # Safety
-/// `l` is a live Lua state. `index` identifies the optional callback argument.
+/// Extract an optional callback at `index` into a registry reference (`NOREF` when absent).
 #[inline(never)]
-pub(super) unsafe fn continuation(l: *mut State, index: i32) -> LuaRef {
-    // SAFETY: the caller provides a live Lua stack, and Lua accepts an absent argument.
-    unsafe {
-        let s = LuvStack::from_raw(l);
-        if s.type_at(index) <= 0 {
-            return NOREF;
-        }
-        s.check_callable(index);
-        s.push_value(index);
-        s.ref_registry()
+pub(super) fn continuation(s: LuvStack, index: i32) -> LuaRef {
+    if s.type_at(index) <= 0 {
+        return NOREF;
     }
+    s.check_callable(index);
+    s.push_value(index);
+    s.ref_registry()
 }
 
 /// Push inline native request storage and transfer `callback` to its metadata.
@@ -220,7 +214,8 @@ unsafe extern "C-unwind" fn tostring(l: *mut State) -> i32 {
 pub(super) unsafe extern "C-unwind" fn cancel(l: *mut State) -> i32 {
     // SAFETY: Lua supplies a live state and check validates the request argument.
     // The native completion still owns cancellation cleanup.
-    unsafe { result(l, native::cancel(check(l, 1))) }
+    // SAFETY: Caller supplies a live Lua state with a `uv_req` userdata at index 1.
+    unsafe { LuvStack::from_raw(l).push_result(native::cancel(check(l, 1))) }
 }
 
 pub(super) unsafe extern "C-unwind" fn get_type(l: *mut State) -> i32 {

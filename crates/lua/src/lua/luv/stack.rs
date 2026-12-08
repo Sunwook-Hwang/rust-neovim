@@ -262,6 +262,16 @@ impl LuvStack {
     }
 
     #[inline]
+    pub(super) fn push_status(self, status: i32) {
+        if status < 0 {
+            let (name, _) = super::constants::uv_error_name_and_desc(status);
+            self.push_bytes(name);
+        } else {
+            self.push_nil();
+        }
+    }
+
+    #[inline]
     pub(super) fn ref_registry(self) -> i32 {
         self.0.ref_registry(REGISTRY)
     }

@@ -273,17 +273,6 @@ fn error_stack(s: LuvStack, status: i32) -> i32 {
     constants::push_uv_error(s, status, None)
 }
 
-/// Push the nil, message and named code returned for a synchronous libuv error.
-///
-/// # Safety
-/// `l` is live and `status` is a negative libuv error code.
-#[cold]
-#[inline(never)]
-pub(super) unsafe fn error(l: *mut State, status: i32) -> i32 {
-    // SAFETY: Caller supplies a live Lua state.
-    error_stack(unsafe { LuvStack::from_raw(l) }, status)
-}
-
 /// Push an integer libuv result or the synchronous error triple.
 #[inline(never)]
 fn result_stack(s: LuvStack, status: i32) -> i32 {
@@ -292,31 +281,6 @@ fn result_stack(s: LuvStack, status: i32) -> i32 {
     }
     s.push_integer(status as isize);
     1
-}
-
-/// Push an integer libuv result or the synchronous error triple.
-///
-/// # Safety
-/// `l` is a live Lua state.
-#[inline(never)]
-pub(super) unsafe fn result(l: *mut State, status: i32) -> i32 {
-    // SAFETY: Caller supplies a live Lua state.
-    result_stack(unsafe { LuvStack::from_raw(l) }, status)
-}
-
-/// Push the error-name-or-nil argument used by callbacks.
-///
-/// # Safety
-/// `l` is a live Lua state.
-pub(super) unsafe fn push_status(l: *mut State, status: i32) {
-    // SAFETY: The caller supplies a live Lua state.
-    let s = unsafe { LuvStack::from_raw(l) };
-    if status < 0 {
-        let (name, _) = constants::uv_error_name_and_desc(status);
-        s.push_bytes(name);
-    } else {
-        s.push_nil();
-    }
 }
 
 #[cfg(test)]

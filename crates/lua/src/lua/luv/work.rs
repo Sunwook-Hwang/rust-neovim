@@ -12,7 +12,7 @@ use super::thread_arg::{
     ThreadArg, capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
 };
 use super::{
-    FUNCTION, LuaRef, Method, NOREF, REGISTRY, ReqKind, context, error,
+    FUNCTION, LuaRef, LuvStack, Method, NOREF, REGISTRY, ReqKind, context,
     hooks::{NO_EXIT, WorkerVm},
 };
 
@@ -312,7 +312,7 @@ unsafe extern "C-unwind" fn luv_queue_work(l: *mut State) -> i32 {
         let ctx = context(l);
         let ud = luajit::luaL_checkudata(l, 1, WORK_CTX_MT.as_ptr().cast()).cast::<*mut WorkCtx>();
         if (*ud).is_null() {
-            return error(l, -libc::EINVAL);
+            return LuvStack::from_raw(l).push_error(-libc::EINVAL);
         }
         let work_ctx = &**ud;
         let top = luajit::lua_gettop(l);
@@ -322,12 +322,12 @@ unsafe extern "C-unwind" fn luv_queue_work(l: *mut State) -> i32 {
         };
         let Some(pool) = pool_for(l) else {
             release_parent_refs(l, &captured.parent_refs);
-            return error(l, -libc::EINVAL);
+            return LuvStack::from_raw(l).push_error(-libc::EINVAL);
         };
         let raw_req = libc_ext::malloc(libuv::uv_req_size(ReqKind::Work as i32));
         if raw_req.is_null() {
             release_parent_refs(l, &captured.parent_refs);
-            return error(l, -libc::ENOMEM);
+            return LuvStack::from_raw(l).push_error(-libc::ENOMEM);
         }
         luajit::lua_pushvalue(l, 1);
         let work_ctx_ref = luajit::luaL_ref(l, REGISTRY);
@@ -350,7 +350,7 @@ unsafe extern "C-unwind" fn luv_queue_work(l: *mut State) -> i32 {
                 luajit::luaL_unref(l, REGISTRY, reclaimed.work_ctx_ref);
             }
             libc_ext::free(raw_req);
-            return error(l, ret);
+            return LuvStack::from_raw(l).push_error(ret);
         }
         luajit::lua_pushboolean(l, 1);
         1

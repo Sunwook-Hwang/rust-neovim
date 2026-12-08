@@ -2,7 +2,7 @@
 
 use super::{
     CallbackSlot, HandleKind, LuvStack, Method, NOREF, REGISTRY, RawHandle, RawReq, ReqKind,
-    SafeMethod, context, handle, push_status, req,
+    SafeMethod, context, handle, req,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
 use crate::lua::converter::State;
@@ -45,7 +45,7 @@ pub(super) unsafe extern "C-unwind" fn complete(r: RawReq, status: i32) {
     unsafe {
         let data = req::data(r);
         let l = (*(*data).ctx).state;
-        push_status(l, status);
+        LuvStack::from_raw(l).push_status(status);
         req::fulfill(l, data, 1);
         req::detach(r);
         req::cleanup(l, data);
@@ -66,7 +66,7 @@ fn shutdown(s: LuvStack) -> i32 {
     // SAFETY: Lua owns the checked stream and the new request roots its continuation.
     let (r, status) = unsafe {
         let h = check(s.raw(), 1);
-        let cb = req::continuation(s.raw(), 2);
+        let cb = req::continuation(s, 2);
         let r = req::alloc(s.raw(), context(s.raw()), ReqKind::Shutdown, cb);
         (r, uv::shutdown(r, h, complete))
     };
@@ -77,7 +77,7 @@ unsafe extern "C-unwind" fn connection(h: RawHandle, status: i32) {
     // SAFETY: libuv supplies the registered live stream on this context's loop.
     unsafe {
         let data = handle::data(h);
-        push_status((*(*data).ctx).state, status);
+        LuvStack::from_raw((*(*data).ctx).state).push_status(status);
         handle::call_callback(data, CallbackSlot::Event, 1);
     }
 }
@@ -115,7 +115,7 @@ unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_vo
             ReadAction::Ignore => return,
             ReadAction::Eof => 0,
             ReadAction::Error(code) => {
-                push_status(l, code);
+                LuvStack::from_raw(l).push_status(code);
                 1
             }
             ReadAction::Data(_) => 2,

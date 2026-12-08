@@ -1,6 +1,6 @@
 //! Lua filesystem event watchers following luv 1.52.1-0.
 
-use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle, push_status};
+use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle};
 use crate::{ffi::luajit as lua, runtime_rs::uv::luv_watch as uv};
 use core::{ffi::c_char, ptr};
 
@@ -21,7 +21,7 @@ unsafe extern "C-unwind" fn callback(
     unsafe {
         let data = handle::data(h);
         let l = (*(*data).ctx).state;
-        push_status(l, status);
+        LuvStack::from_raw(l).push_status(status);
         lua::lua_pushstring(l, filename.cast());
         lua::lua_createtable(l, 0, 2);
         for (mask, name) in [(uv::FS_RENAME, c"rename"), (uv::FS_CHANGE, c"change")] {

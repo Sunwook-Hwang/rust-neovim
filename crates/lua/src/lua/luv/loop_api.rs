@@ -9,7 +9,7 @@ use crate::ffi::{libc_ext, libuv, luajit};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_loop;
 
-use super::{FUNCTION, Method, NIL, REGISTRY, RawHandle, context, error, handle, result};
+use super::{FUNCTION, LuvStack, Method, NIL, REGISTRY, RawHandle, context, handle};
 
 const UV_RUN_DEFAULT: i32 = 0;
 const UV_RUN_ONCE: i32 = 1;
@@ -43,7 +43,7 @@ unsafe extern "C-unwind" fn luv_loop_close(l: *mut State) -> i32 {
         if status >= 0 {
             super::set_loop(l, ptr::null_mut());
         }
-        result(l, status)
+        LuvStack::from_raw(l).push_result(status)
     }
 }
 
@@ -74,7 +74,7 @@ unsafe extern "C-unwind" fn luv_loop_configure(l: *mut State) -> i32 {
         } else {
             libuv::uv_loop_configure((*ctx).loop_, UV_METRICS_IDLE_TIME)
         };
-        result(l, ret)
+        LuvStack::from_raw(l).push_result(ret)
     }
 }
 
@@ -116,7 +116,7 @@ unsafe extern "C-unwind" fn luv_run(l: *mut State) -> i32 {
         let ret = luv_loop::run((*ctx).loop_, mode);
         (*ctx).mode = -1;
         if ret < 0 {
-            return error(l, ret);
+            return LuvStack::from_raw(l).push_error(ret);
         }
         luajit::lua_pushboolean(l, i32::from(ret != 0));
         1
@@ -151,7 +151,7 @@ unsafe extern "C-unwind" fn luv_loop_alive(l: *mut State) -> i32 {
         let ctx = context(l);
         let ret = libuv::uv_loop_alive((*ctx).loop_);
         if ret < 0 {
-            return error(l, ret);
+            return LuvStack::from_raw(l).push_error(ret);
         }
         luajit::lua_pushboolean(l, i32::from(ret != 0));
         1
@@ -278,7 +278,7 @@ unsafe extern "C-unwind" fn luv_metrics_info(l: *mut State) -> i32 {
         let ctx = context(l);
         let ret = libuv::uv_metrics_info((*ctx).loop_, (&raw mut m).cast());
         if ret < 0 {
-            return error(l, ret);
+            return LuvStack::from_raw(l).push_error(ret);
         }
         luajit::lua_createtable(l, 0, 3);
         luajit::lua_pushnumber(l, m.loop_count as f64);

@@ -26,7 +26,14 @@ struct Directory {
 #[inline(never)]
 unsafe fn allocate(l: *mut State, callback: i32) -> RawReq {
     // SAFETY: the VM is live, callback is an optional argument, and the request metatable is set up.
-    unsafe { req::alloc(l, context(l), ReqKind::Fs, req::continuation(l, callback)) }
+    unsafe {
+        req::alloc(
+            l,
+            context(l),
+            ReqKind::Fs,
+            req::continuation(LuvStack::from_raw(l), callback),
+        )
+    }
 }
 
 unsafe fn submit(
@@ -667,7 +674,7 @@ unsafe extern "C-unwind" fn scandir_next(l: *mut State) -> i32 {
             wrap.read()
         };
         if raw.is_null() || uv::kind(raw) != uv::kind::SCANDIR {
-            return super::error(l, UvError::INVALID.0);
+            return LuvStack::from_raw(l).push_error(UvError::INVALID.0);
         }
         if (*req::data(raw)).data_ref != NOREF {
             return 0;
@@ -678,7 +685,7 @@ unsafe extern "C-unwind" fn scandir_next(l: *mut State) -> i32 {
                 push_dirent(LuvStack::from_raw(l), name, entry.kind, false)
             }
             Ok(None) => 0,
-            Err(status) => super::error(l, status),
+            Err(status) => LuvStack::from_raw(l).push_error(status),
         }
     }
 }
@@ -744,7 +751,7 @@ unsafe extern "C-unwind" fn readdir(l: *mut State) -> i32 {
         let dir = directory(l);
         validate_callback(LuvStack::from_raw(l), 2);
         if (*dir).reading {
-            return super::error(l, UvError::BUSY.0);
+            return LuvStack::from_raw(l).push_error(UvError::BUSY.0);
         }
         let raw = allocate(l, 2);
         req::root_data(l, req::data(raw), 1);
@@ -762,7 +769,7 @@ unsafe extern "C-unwind" fn closedir(l: *mut State) -> i32 {
         let dir = directory(l);
         validate_callback(LuvStack::from_raw(l), 2);
         if (*dir).reading {
-            return super::error(l, UvError::BUSY.0);
+            return LuvStack::from_raw(l).push_error(UvError::BUSY.0);
         }
         let raw = allocate(l, 2);
         let handle = take_directory(l, dir);
