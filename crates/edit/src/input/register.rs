@@ -4,11 +4,59 @@ pub mod put;
 pub mod retired;
 use crate::decoration::ApiString;
 pub use crate::value::abi_types::{BlockDefinition, YankRegister};
+use crate::value::operators::XmallocLineBuf;
 use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
+
+/// Pure Safe Rust helper shifting numbered delete registers `"1..="8` down to `"2..="9`.
+fn shift_delete_register_slots(regs: &mut [YankRegister]) {
+    if regs.len() >= 10 {
+        regs[1..10].rotate_right(1);
+    }
+}
+
+/// Pure Safe Rust builder appending `suffix` onto `existing` for uppercase `reovim_stuff_yank`.
+fn build_appended_reg_line(existing: &[u8], suffix: &[u8]) -> XmallocLineBuf {
+    let mut out = XmallocLineBuf::with_capacity(existing.len() + suffix.len());
+    out.push_slice(existing);
+    out.push_slice(suffix);
+    out
+}
+
+/// Pure Safe Rust builder for `reovim_str_to_reg` lines: concatenates `prefix` + `segment`
+/// and translates embedded NUL bytes to `\n` (0x0A) per Neovim register encoding.
+fn build_str_to_reg_line(prefix: &[u8], segment: &[u8]) -> XmallocLineBuf {
+    let mut bytes = Vec::with_capacity(prefix.len() + segment.len());
+    bytes.extend_from_slice(prefix);
+    bytes.extend_from_slice(segment);
+    for byte in &mut bytes {
+        if *byte == 0 {
+            *byte = b'\n';
+        }
+    }
+    XmallocLineBuf::from_vec(bytes)
+}
+
+/// Pure Safe Rust builder joining register lines with `\n` separators (and trailing `\n` when
+/// `linewise` is true) for `reovim_get_reg_contents`.
+fn join_register_lines(lines: &[&[u8]], linewise: bool) -> XmallocLineBuf {
+    let total: usize = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| line.len() + usize::from(linewise || i + 1 < lines.len()))
+        .sum();
+    let mut out = XmallocLineBuf::with_capacity(total);
+    for (i, line) in lines.iter().enumerate() {
+        out.push_slice(line);
+        if linewise || i + 1 < lines.len() {
+            out.push_slice(b"\n");
+        }
+    }
+    out
+}
 
 const MAX_EXPR_EVAL_DEPTH: i32 = 10;
 
@@ -685,7 +733,8 @@ export!(reovim_copy_register,(name:i32)->*mut YankRegister,h,{
 });
 export!(reovim_shift_delete_registers,(append:bool)->(),h,{
     reovim_free_register(reg_hf::registers().add(9));
-    ptr::copy(reg_hf::registers().add(1),reg_hf::registers().add(2),8);
+    let regs = core::slice::from_raw_parts_mut(reg_hf::registers(), 10);
+    shift_delete_register_slots(regs);
     if !append {previous_reg_set(reg_hf::registers().add(1));}(*reg_hf::registers().add(1)).lines=ptr::null_mut();
 });
 export!(reovim_clear_registers,()->(),h,{for index in 0..39 {reovim_free_register(reg_hf::registers().add(index));}});
@@ -727,10 +776,12 @@ export!(reovim_stuff_yank,(name:i32,text:*mut u8)->i32,h,{
     let length=CStr::from_ptr(text.cast()).count_bytes();
     let register=reovim_get_yank_register(name,1);
     if matches!(name,65..=90) && !(*register).lines.is_null() {
-        let line=(*register).lines.add((*register).count-1);let total=(*line).size+length;
-        let copy=crate::input::allocate(total+1).cast::<u8>();
-        ptr::copy_nonoverlapping((*line).data,copy,(*line).size);
-        ptr::copy_nonoverlapping(text,copy.add((*line).size),length);*copy.add(total)=0;
+        let line=(*register).lines.add((*register).count-1);
+        let existing = core::slice::from_raw_parts((*line).data, (*line).size);
+        let suffix = core::slice::from_raw_parts(text, length);
+        let built = build_appended_reg_line(existing, suffix);
+        let total = built.len();
+        let copy = built.into_xmalloc_cstr();
         crate::input::free(text.cast());crate::input::free((*line).data.cast());
         *line=ApiString {data:copy,size:total};
     } else {
@@ -789,14 +840,23 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
                 end+=if *text.add(end)==0 {1} else {crate::utf8::reovim_utf_ptr2len_len(text.add(end),(length-end) as i32) as usize};
             }
             let line_length=end-start;max_width=max_width.max(width as usize);
-            let extra=if append {line_number-=1;(*lines.add(line_number)).size} else {0};
-            let copy=crate::input::allocate(line_length+extra+1).cast::<u8>();
-            if extra>0 {ptr::copy_nonoverlapping((*lines.add(line_number)).data,copy,extra);}
-            if line_length>0 {ptr::copy_nonoverlapping(text.add(start),copy.add(extra),line_length);}
-            let size=extra+line_length;*copy.add(size)=0;
+            let prefix_slice = if append {
+                line_number -= 1;
+                let prev = *lines.add(line_number);
+                core::slice::from_raw_parts(prev.data, prev.size)
+            } else {
+                &[][..]
+            };
+            let seg_slice = if line_length > 0 {
+                core::slice::from_raw_parts(text.add(start), line_length)
+            } else {
+                &[][..]
+            };
+            let built = build_str_to_reg_line(prefix_slice, seg_slice);
+            let size = built.len();
+            let copy = built.into_xmalloc_cstr();
             if append {crate::input::free((*lines.add(line_number)).data.cast());append=false;}
             *lines.add(line_number)=ApiString {data:copy,size};
-            for byte in core::slice::from_raw_parts_mut(copy,size) {if *byte==0 {*byte=10;}}
             start+=line_length+1;line_number+=1;
         }
     }
@@ -886,19 +946,14 @@ export!(reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
         }
         return list.cast();
     }
-    let mut length=0usize;
-    for index in 0..(*register).count {
-        length+=(*(*register).lines.add(index)).size;
-        if (*register).motion==1 || index<(*register).count-1 {length+=1;}
-    }
-    let output=crate::input::allocate(length+1).cast::<u8>();length=0;
-    for index in 0..(*register).count {
-        let line= *(*register).lines.add(index);
-        let copied=CStr::from_ptr(line.data.cast()).count_bytes()+1;
-        ptr::copy_nonoverlapping(line.data,output.add(length),copied);length+=line.size;
-        if (*register).motion==1 || index<(*register).count-1 {*output.add(length)=10;length+=1;}
-    }
-    *output.add(length)=0;output.cast()
+    let reg_lines = core::slice::from_raw_parts((*register).lines, (*register).count);
+    let slices: Vec<&[u8]> = reg_lines
+        .iter()
+        .map(|line| core::slice::from_raw_parts(line.data, line.size))
+        .collect();
+    join_register_lines(&slices, (*register).motion == 1)
+        .into_xmalloc_cstr()
+        .cast()
 });
 export!(reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
     let restart = reovim_base::editor_globals::restart_edit();
@@ -1310,5 +1365,35 @@ mod tests {
         buf.set(None);
         assert_eq!(buf.as_bytes(), None);
         assert!(buf.as_cstr_ptr().is_null());
+    }
+
+    #[test]
+    fn register_line_builders_and_delete_slot_shift_are_pure_safe_rust() {
+        let appended = build_appended_reg_line(b"foo", b"bar");
+        assert_eq!(appended.as_slice(), b"foobar");
+
+        let converted = build_str_to_reg_line(b"pre\0", b"a\0b");
+        assert_eq!(converted.as_slice(), b"pre\na\nb");
+
+        let charwise = join_register_lines(&[b"one", b"two", b"three"], false);
+        assert_eq!(charwise.as_slice(), b"one\ntwo\nthree");
+
+        let linewise = join_register_lines(&[b"one", b"two"], true);
+        assert_eq!(linewise.as_slice(), b"one\ntwo\n");
+
+        let mut regs = [YankRegister {
+            lines: core::ptr::null_mut(),
+            count: 0,
+            motion: 0,
+            width: 0,
+            timestamp: 0,
+            additional: core::ptr::null_mut(),
+        }; 10];
+        for (i, r) in regs.iter_mut().enumerate() {
+            r.timestamp = i as u64;
+        }
+        shift_delete_register_slots(&mut regs);
+        let stamps: Vec<u64> = regs.iter().map(|r| r.timestamp).collect();
+        assert_eq!(stamps, vec![0, 9, 1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }
