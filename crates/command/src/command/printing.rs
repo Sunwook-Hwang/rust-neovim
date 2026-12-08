@@ -226,11 +226,9 @@ pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
     // SAFETY: Current window and memline pointers are valid for the synchronous print callbacks.
     unsafe {
         let mut text = [0u8; 30];
-        if super::read_at::<i32>(
-            window(),
-            super::ex_cmds_retired::printing_native::offsets(),
-            0,
-        ) != 0
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+            .read(reovim_state::typed_refs::win::NUMBER)
+            != 0
             || number
         {
             let width =
@@ -337,12 +335,8 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
 pub(crate) fn reovim_ex_align(e: *mut Exarg) {
     // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; buffer/window globals remain live.
     unsafe {
-        if super::read_at::<i32>(
-            window(),
-            super::ex_cmds_retired::printing_native::offsets(),
-            1,
-        ) != 0
-        {
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window());
+        if win_ref.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
             if (*e).cmdidx == id(0) {
                 (*e).cmdidx = id(1);
             } else if (*e).cmdidx == id(1) {
@@ -351,24 +345,13 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
         }
         let arg_width = parse_c_i64(CStr::from_ptr((*e).arg.cast()).to_bytes()) as i32;
         let saved = *position();
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer());
         let (width, indent) = resolve_align_width(
             arg_width,
             (*e).cmdidx == id(1),
-            super::read_at::<i64>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                2,
-            ),
-            super::read_at::<i64>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                3,
-            ),
-            super::read_at::<i32>(
-                window(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                4,
-            ),
+            buf_ref.read(reovim_state::typed_refs::buf::TEXTWIDTH),
+            buf_ref.read(reovim_state::typed_refs::buf::WRAPMARGIN),
+            win_ref.read(reovim_state::typed_refs::win::VIEW_WIDTH),
         );
         if crate::storage::undo::reovim_undo_save_current((*e).line1 - 1, (*e).line2 + 1) == 0 {
             return;
@@ -433,30 +416,13 @@ pub(crate) fn reovim_ex_copy(mut first: i32, mut last: i32, destination: i32) {
     unsafe {
         let count = last - first + 1;
         if *super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {
-            (*super::slot_at::<Position>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                5,
-            ))
-            .line = destination + 1;
-            (*super::slot_at::<Position>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                6,
-            ))
-            .line = destination + count;
-            (*super::slot_at::<Position>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                6,
-            ))
-            .col = 0;
-            (*super::slot_at::<Position>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                5,
-            ))
-            .col = 0;
+            let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer());
+            let start = buf_ref.field(reovim_state::typed_refs::buf::OP_START);
+            let end = buf_ref.field(reovim_state::typed_refs::buf::OP_END);
+            (*start).line = destination + 1;
+            (*end).line = destination + count;
+            (*end).col = 0;
+            (*start).col = 0;
         }
         if crate::storage::undo::reovim_undo_save_current(destination, destination + 1) == 0 {
             return;
@@ -554,42 +520,31 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
 /// Preview-window globals and option services retain Native split/entry contracts.
 pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
     unsafe {
-        if super::read_at::<i32>(
-            window(),
-            super::ex_cmds_retired::printing_native::offsets(),
-            7,
-        ) != 0
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+            .read(reovim_state::typed_refs::win::PREVIEW)
+            != 0
         {
             return false;
         }
         let mut w = *super::ranges::first_window();
         while !w.is_null() {
-            if super::read_at::<i32>(w, super::ex_cmds_retired::printing_native::offsets(), 7) != 0
-            {
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+            if win_ref.read(reovim_state::typed_refs::win::PREVIEW) != 0 {
                 crate::command::ex_docmd_retired::win_enter(w, undo);
                 return false;
             }
-            w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::NEXT);
+            w = win_ref.read(reovim_state::typed_refs::win::NEXT);
         }
         let size = (reovim_base::editor_globals::g_do_tagpreview()).max(0);
         if super::help::retired::win_split(size, 0) == 0 {
             return false;
         }
-        for index in [7, 8] {
-            *super::slot_at::<i32>(
-                window(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                index,
-            ) = 1;
-        }
-        for index in [9, 10, 11] {
-            *super::slot_at::<i32>(
-                window(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                index,
-            ) = 0;
-        }
+        let cur = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window());
+        cur.write(reovim_state::typed_refs::win::PREVIEW, 1);
+        cur.write(reovim_state::typed_refs::win::FIXHEIGHT, 1);
+        cur.write(reovim_state::typed_refs::win::SCROLLBIND, 0);
+        cur.write(reovim_state::typed_refs::win::CURSORBIND, 0);
+        cur.write(reovim_state::typed_refs::win::DIFF, 0);
         super::help::retired::reovim_help_native_set_option(id(8), c"0".as_ptr().cast(), 0, id(9));
         true
     }
@@ -634,17 +589,14 @@ pub(crate) fn reovim_ex_z(e: *mut Exarg) {
         let mut size = if (*e).forceit != 0 {
             i64::from(*super::ex_cmds_retired::printing_native::rows()) - 1
         } else if *super::ranges::first_window() == *super::navigation::last_window() {
-            super::read_at::<i64>(
-                window(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                12,
-            ) * 2
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                .read(reovim_state::typed_refs::win::SCROLL)
+                * 2
         } else {
-            i64::from(super::read_at::<i32>(
-                window(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                13,
-            )) - 3
+            i64::from(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                    .read(reovim_state::typed_refs::win::VIEW_HEIGHT),
+            ) - 3
         };
         size = size.max(1);
         let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
@@ -744,22 +696,18 @@ pub(crate) fn reovim_ex_change(e: *mut Exarg) {
         {
             return;
         }
-        let auto = super::read_at::<i32>(
-            buffer(),
-            super::ex_cmds_retired::printing_native::offsets(),
-            14,
-        ) != 0;
+        let auto = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+            .read(reovim_state::typed_refs::buf::AUTOINDENT)
+            != 0;
         if if (*e).forceit != 0 { !auto } else { auto } {
             *super::ex_cmds_retired::printing_native::append_indent() =
                 super::ex_cmds_retired::get_indent_lnum((*e).line1);
         }
         let mut line = (*e).line2;
         while line >= (*e).line1 {
-            if super::read_at::<i32>(
-                buffer(),
-                super::ex_cmds_retired::printing_native::offsets(),
-                15,
-            ) & id(15)
+            if reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                .read(reovim_state::typed_refs::buf::MLFLAGS)
+                & id(15)
                 != 0
             {
                 break;

@@ -340,9 +340,6 @@ fn global_need_beginline_ptr() -> *mut i32 {
 
 static reovim_substitution_ids: [i32; 4] = [2, 1, 2, 4];
 
-static reovim_printing_offsets: [usize; 16] = [
-    952, 1008, 10704, 10728, 504, 7704, 7728, 996, 988, 1096, 1136, 824, 1024, 500, 10108, 40,
-];
 pub(super) static reovim_printing_ids: [i32; 16] =
     [373, 229, 63, 2, 1, 2048, 5, 13, 102, -6, 49, 2, 1, 1, 4, 1];
 
@@ -467,10 +464,6 @@ pub(super) extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
 pub(crate) mod printing_native {
     use super::*;
 
-    #[inline(always)]
-    pub(crate) fn offsets() -> *const usize {
-        (&raw const reovim_printing_offsets).cast()
-    }
     #[inline(always)]
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_printing_ids).cast()

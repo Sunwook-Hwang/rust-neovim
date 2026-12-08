@@ -324,7 +324,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if !(*super::slot_at::<*mut c_void>(*super::ranges::buffer(), native::offsets(), 0))
+        if !reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+            .read(reovim_state::typed_refs::buf::TERMINAL)
             .is_null()
             && *native::state() & id(2) != 0
         {
@@ -414,12 +415,16 @@ pub extern "C" fn reovim_ex_syncbind() {
         let old = (*cursor()).line;
         crate::command::ex_docmd_retired::setpcmark();
         let mut top = 1;
-        if *super::slot_at::<i32>(win(), native::offsets(), 1) != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
+            .read(reovim_state::typed_refs::win::SCROLLBIND)
+            != 0
+        {
             top = super::ex_docmd_retired::get_vtopline(win());
             let mut w = *super::ranges::first_window();
             while !w.is_null() {
-                let b = *super::slot_at::<*mut c_void>(w, native::offsets(), 3);
-                if *super::slot_at::<i32>(w, native::offsets(), 1) != 0 && !b.is_null() {
+                let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+                let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
+                if win_ref.read(reovim_state::typed_refs::win::SCROLLBIND) != 0 && !b.is_null() {
                     let y = super::ex_docmd_retired::plines_m_win_fill(
                         w,
                         1,
@@ -428,29 +433,31 @@ pub extern "C" fn reovim_ex_syncbind() {
                     ) - super::ex_docmd_retired::get_scrolloff_value(win()) as i32;
                     top = top.min(y);
                 }
-                w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::NEXT);
+                w = win_ref.read(reovim_state::typed_refs::win::NEXT);
             }
             top = top.max(1);
         }
         let mut w = *super::ranges::first_window();
         while !w.is_null() {
-            if *super::slot_at::<i32>(w, native::offsets(), 1) != 0 {
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+            if win_ref.read(reovim_state::typed_refs::win::SCROLLBIND) != 0 {
                 let y = top - super::ex_docmd_retired::get_vtopline(w);
                 if y > 0 {
                     super::ex_docmd_retired::scrollup(w, y, true);
                 } else {
                     super::ex_docmd_retired::scrolldown(w, -y, 1);
                 }
-                *super::slot_at::<i32>(w, native::offsets(), 4) = top;
+                win_ref.write(reovim_state::typed_refs::win::SCROLLBIND_POS, top);
                 redraw_later(w, id(8));
                 super::ex_docmd_retired::cursor_correct(w);
-                *super::slot_at::<bool>(w, native::offsets(), 5) = true;
+                win_ref.write(reovim_state::typed_refs::win::REDR_STATUS, true);
             }
-            w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::NEXT);
+            w = win_ref.read(reovim_state::typed_refs::win::NEXT);
         }
-        if *super::slot_at::<i32>(win(), native::offsets(), 1) != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
+            .read(reovim_state::typed_refs::win::SCROLLBIND)
+            != 0
+        {
             reovim_base::editor_globals::set_did_syncbind(true);
             super::ex_docmd_retired::checkpcmark();
             if old != (*cursor()).line {
@@ -496,9 +503,9 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
     cookie: *mut c_void,
 ) {
     unsafe {
-        let index = *super::slot_at::<i32>(stack, native::offsets(), 6);
-        let flags = super::slot_at::<i32>(stack, native::offsets(), 7);
-        let active = |i: i32| *flags.offset(i as isize);
+        let cstack = &*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
+        let index = cstack.index;
+        let active = |i: i32| cstack.flags[i as usize];
         if reovim_base::editor_globals::do_profiling() == id(9)
             && ((*e).skip == 0 || index == 0 || (index > 0 && active(index - 1) & id(10) != 0))
         {

@@ -1,8 +1,6 @@
 //! Restart argv filtering, RPC handoff and cleanup policy live in Rust.
 use super::{
-    dispatch::NativeModifiers,
-    ex_docmd_retired::{reovim_command_restart_ids, reovim_command_restart_offsets},
-    ranges::Exarg,
+    dispatch::NativeModifiers, ex_docmd_retired::reovim_command_restart_ids, ranges::Exarg,
 };
 use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
@@ -82,14 +80,11 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
         items: items.as_mut_ptr(),
     }
 }
+const CHANNEL_PROCESS_OFFSET: usize = 32;
+
 fn channel_id(channel: *mut c_void) -> u64 {
-    // SAFETY: Caller supplies a live `Channel*` on the editor main thread.
-    unsafe {
-        *channel
-            .cast::<u8>()
-            .add(reovim_command_restart_offsets[0])
-            .cast::<u64>()
-    }
+    // SAFETY: Caller supplies a live `Channel*` (`id: u64` at offset 0) on the editor main thread.
+    unsafe { *channel.cast::<u64>() }
 }
 fn error() -> ApiError {
     ApiError {
@@ -419,10 +414,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 api_clear_error((&mut err as *mut ApiError).cast());
                 super::ex_docmd_retired::arena_mem_free(arena);
             }
-            let process = channel
-                .cast::<u8>()
-                .add(reovim_command_restart_offsets[1])
-                .cast();
+            let process = channel.cast::<u8>().add(CHANNEL_PROCESS_OFFSET).cast();
             super::ex_docmd_retired::proc_stop(process);
             if super::ex_docmd_retired::proc_wait(process, -1, ptr::null_mut()) < 0 {
                 restart_error(3, ptr::null());

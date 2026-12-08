@@ -1367,7 +1367,6 @@ static reovim_filename_ids: [i32; 38] = [
     172, 239, 173, 240, 274, 248, 3, 3, 7, 2, -1, 5, 1, 2, 3, 510, 267, 511, 268, 8192, 8, 2048,
     554, 363, 0, 43, 184, 98, 548, 471, 16, 2065, 256, 2, 2, 99, 2, 1,
 ];
-static reovim_normal_command_offsets: [usize; 8] = [12480, 1096, 40, 8, 4120, 700, 1256, 0];
 static reovim_normal_command_ids: [i32; 23] = [
     101, 3, 128, 128, 254, 88, -1, 0, 10, 1, 2, 54, 2048, 4096, 140, 141, 1, 159, 143, 145, 146,
     147, 5,
@@ -1385,7 +1384,6 @@ static reovim_editing_ids: [i32; 34] = [
     3, 532, 1, 4, 16, 79, 128, 1, 1, 40, 1, 508, 509, 291, 462, 456, 517, 1, 1, 8, 420, 519, 442,
     148, 24, 23, 4, 16, 32, 256, 457, 403, 116, 2,
 ];
-pub(super) static reovim_command_restart_offsets: [usize; 2] = [0, 32];
 pub(super) static reovim_command_restart_ids: [i32; 7] = [4, 1, 6, 5, 2, 128, 105];
 pub(super) static reovim_command_execution_ids: [i32; 16] = [
     1, 344, 197, 75, 133, 154, 548, 522, 503, 360, 551, 553, 471, 170, 504, 29,
@@ -1822,10 +1820,6 @@ pub mod filename_native {
 /// Former `NormalCommandHost` fields, read directly from the Native globals they named.
 pub mod normal_native {
     use super::*;
-    #[inline]
-    pub(crate) fn offsets() -> *const usize {
-        reovim_normal_command_offsets.as_ptr()
-    }
     #[inline]
     pub(crate) fn ids() -> *const i32 {
         reovim_normal_command_ids.as_ptr()
