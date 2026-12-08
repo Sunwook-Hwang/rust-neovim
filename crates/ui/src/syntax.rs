@@ -5084,6 +5084,42 @@ unsafe fn get_syn_pattern(arg: *mut u8, pat: *mut SynPattern) -> *mut u8 {
         skipwhite(end)
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClusterOp {
+    Contains,
+    Add,
+    Remove,
+}
+
+impl ClusterOp {
+    const fn as_combine_code(self) -> i32 {
+        match self {
+            Self::Contains => 1,
+            Self::Add => 2,
+            Self::Remove => 3,
+        }
+    }
+}
+
+/// Parses a `:syntax cluster` sub-operation prefix (`add`, `remove`, or `contains`)
+/// followed by ASCII whitespace or `'='`.
+fn parse_cluster_op(bytes: &[u8]) -> Option<(usize, ClusterOp)> {
+    const OPS: [(&[u8], ClusterOp); 3] = [
+        (b"add", ClusterOp::Add),
+        (b"remove", ClusterOp::Remove),
+        (b"contains", ClusterOp::Contains),
+    ];
+    for (kw, op) in OPS {
+        if bytes.len() > kw.len()
+            && bytes[..kw.len()].eq_ignore_ascii_case(kw)
+            && matches!(bytes[kw.len()], b' ' | b'\t' | b'=')
+        {
+            return Some((kw.len(), op));
+        }
+    }
+    None
+}
+
 unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
     // SAFETY: `syn_cmd_cluster` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -5105,26 +5141,11 @@ unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
             id -= 23000;
             loop {
                 let bytes = std::ffi::CStr::from_ptr(rest.cast()).to_bytes();
-                let (len, op) = if bytes.len() > 3
-                    && bytes[..3].eq_ignore_ascii_case(b"add")
-                    && matches!(bytes[3], b' ' | b'\t' | b'=')
-                {
-                    (3, 2)
-                } else if bytes.len() > 6
-                    && bytes[..6].eq_ignore_ascii_case(b"remove")
-                    && matches!(bytes[6], b' ' | b'\t' | b'=')
-                {
-                    (6, 3)
-                } else if bytes.len() > 8
-                    && bytes[..8].eq_ignore_ascii_case(b"contains")
-                    && matches!(bytes[8], b' ' | b'\t' | b'=')
-                {
-                    (8, 1)
-                } else {
+                let Some((len, op)) = parse_cluster_op(bytes) else {
                     break;
                 };
                 let mut list = ptr::null_mut();
-                if get_id_list(&mut rest, len, &mut list, command_skipped(args)) == 0 {
+                if get_id_list(&mut rest, len as i32, &mut list, command_skipped(args)) == 0 {
                     syn_hf::error(5, rest);
                     break;
                 }
@@ -5136,7 +5157,7 @@ unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
                                 .list
                         ),
                         id_list_slice(list),
-                        op,
+                        op.as_combine_code(),
                     );
                 }
                 crate::allocation::xfree(list.cast());
@@ -5241,6 +5262,50 @@ pub struct SynOptions {
     cont_in_list: *mut i16,
     next_list: *mut i16,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdListToken<'a> {
+    Special {
+        name: &'static core::ffi::CStr,
+        base_id: i32,
+    },
+    Cluster(&'a [u8]),
+    Group(&'a [u8]),
+    Pattern(&'a [u8]),
+}
+
+/// Returns the byte length of the next comma/whitespace-delimited ID list token.
+fn next_id_list_token_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t' | b','))
+        .unwrap_or(bytes.len())
+}
+
+/// Classifies a single token in a `:syntax ... contains=...` / `nextgroup=...` list.
+fn classify_id_list_token(token: &[u8]) -> IdListToken<'_> {
+    match token {
+        b"ALLBUT" => IdListToken::Special {
+            name: c"ALLBUT",
+            base_id: 20000,
+        },
+        b"ALL" => IdListToken::Special {
+            name: c"ALL",
+            base_id: 20000,
+        },
+        b"TOP" => IdListToken::Special {
+            name: c"TOP",
+            base_id: 21000,
+        },
+        b"CONTAINED" => IdListToken::Special {
+            name: c"CONTAINED",
+            base_id: 22000,
+        },
+        _ if token.first() == Some(&b'@') => IdListToken::Cluster(&token[1..]),
+        _ if !token.iter().any(|b| b"\\.*^$~[".contains(b)) => IdListToken::Group(token),
+        _ => IdListToken::Pattern(token),
+    }
+}
+
 unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip: bool) -> i32 {
     // SAFETY: Caller passes valid `arg` cursor and `list` output pointer for syntax group ID parsing.
     unsafe {
@@ -5265,77 +5330,75 @@ unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip:
             }
             let mut count = 0usize;
             loop {
-                let mut end = p;
-                while *end != 0 && *end != b' ' && *end != b'\t' && *end != b',' {
-                    end = end.add(1);
-                }
-                let len = end.offset_from(p) as usize;
-                let bytes = core::slice::from_raw_parts(p, len);
+                let tail = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                let len = next_id_list_token_len(tail);
+                let end = p.add(len);
+                let bytes = &tail[..len];
                 let mut id;
-                if matches!(bytes, b"ALLBUT" | b"ALL" | b"TOP" | b"CONTAINED") {
-                    if !(**arg).eq_ignore_ascii_case(&b'C') || count != 0 {
-                        syn_hf::error(
-                            if !(**arg).eq_ignore_ascii_case(&b'C') {
-                                14
-                            } else {
-                                15
-                            },
-                            match bytes {
-                                b"ALLBUT" => c"ALLBUT",
-                                b"ALL" => c"ALL",
-                                b"TOP" => c"TOP",
-                                _ => c"CONTAINED",
-                            }
-                            .as_ptr()
-                            .cast(),
-                        );
-                        failed = true;
-                        break;
-                    }
-                    id = match bytes[0] {
-                        b'A' => 20000,
-                        b'T' => 21000,
-                        _ => 22000,
-                    } + syn_hf::current_syn_inc_tag();
-                } else if bytes.first() == Some(&b'@') {
-                    id = if skip {
-                        -1
-                    } else {
-                        syn_check_cluster(p.add(1), len as i32 - 1)
-                    };
-                } else if !bytes.iter().any(|b| b"\\.*^$~[".contains(b)) {
-                    id = reovim_syntax_check_group(p, len);
-                } else {
-                    pattern_buf.clear();
-                    pattern_buf.reserve(len + 3);
-                    pattern_buf.push(b'^');
-                    pattern_buf.extend_from_slice(bytes);
-                    pattern_buf.push(b'$');
-                    pattern_buf.push(0);
-                    let mut m = mem::MaybeUninit::<crate::regex::Match>::uninit();
-                    let mp = m.as_mut_ptr();
-                    (*mp).prog = crate::regex::reovim_vim_regcomp(pattern_buf.as_mut_ptr(), 1);
-                    if (*mp).prog.is_null() {
-                        failed = true;
-                        break;
-                    }
-                    (*mp).ic = true;
-                    id = 0;
-                    for i in (0..reovim_syntax_group_count()).rev() {
-                        if crate::regex::reovim_vim_regexec_string(
-                            mp,
-                            reovim_syntax_group_name(i),
-                            0,
-                            false,
-                        ) {
-                            if round == 2 {
-                                ids.push((i + 1) as i16);
-                            }
-                            count += 1;
-                            id = -1;
+                match classify_id_list_token(bytes) {
+                    IdListToken::Special { name, base_id } => {
+                        if !(**arg).eq_ignore_ascii_case(&b'C') || count != 0 {
+                            syn_hf::error(
+                                if !(**arg).eq_ignore_ascii_case(&b'C') {
+                                    14
+                                } else {
+                                    15
+                                },
+                                name.as_ptr().cast(),
+                            );
+                            failed = true;
+                            break;
                         }
+                        id = base_id + syn_hf::current_syn_inc_tag();
                     }
-                    syn_hf::regfree((*mp).prog.cast());
+                    IdListToken::Cluster(cluster_name) => {
+                        id = if skip {
+                            -1
+                        } else {
+                            syn_check_cluster(
+                                cluster_name.as_ptr().cast_mut(),
+                                cluster_name.len() as i32,
+                            )
+                        };
+                    }
+                    IdListToken::Group(group_name) => {
+                        id = reovim_syntax_check_group(
+                            group_name.as_ptr().cast_mut(),
+                            group_name.len(),
+                        );
+                    }
+                    IdListToken::Pattern(pattern) => {
+                        pattern_buf.clear();
+                        pattern_buf.reserve(pattern.len() + 3);
+                        pattern_buf.push(b'^');
+                        pattern_buf.extend_from_slice(pattern);
+                        pattern_buf.push(b'$');
+                        pattern_buf.push(0);
+                        let mut m = mem::MaybeUninit::<crate::regex::Match>::uninit();
+                        let mp = m.as_mut_ptr();
+                        (*mp).prog = crate::regex::reovim_vim_regcomp(pattern_buf.as_mut_ptr(), 1);
+                        if (*mp).prog.is_null() {
+                            failed = true;
+                            break;
+                        }
+                        (*mp).ic = true;
+                        id = 0;
+                        for i in (0..reovim_syntax_group_count()).rev() {
+                            if crate::regex::reovim_vim_regexec_string(
+                                mp,
+                                reovim_syntax_group_name(i),
+                                0,
+                                false,
+                            ) {
+                                if round == 2 {
+                                    ids.push((i + 1) as i16);
+                                }
+                                count += 1;
+                                id = -1;
+                            }
+                        }
+                        syn_hf::regfree((*mp).prog.cast());
+                    }
                 }
                 if id == 0 {
                     syn_hf::error(16, p);
@@ -7337,5 +7400,48 @@ mod tests {
         assert_eq!(rt.current_state.itemsize, 0);
         assert_eq!(rt.keepend_level, -1);
         assert!(rt.current_next_list.is_null());
+    }
+
+    #[test]
+    fn cluster_op_and_id_list_token_parsers_handle_all_variants() {
+        assert_eq!(parse_cluster_op(b"ADD=foo"), Some((3, ClusterOp::Add)));
+        assert_eq!(
+            parse_cluster_op(b"remove\tbar"),
+            Some((6, ClusterOp::Remove))
+        );
+        assert_eq!(
+            parse_cluster_op(b"contains =baz"),
+            Some((8, ClusterOp::Contains))
+        );
+        assert_eq!(parse_cluster_op(b"adding=foo"), None);
+        assert_eq!(parse_cluster_op(b"add"), None);
+
+        assert_eq!(next_id_list_token_len(b"@cCluster,cFoo"), 9);
+        assert_eq!(next_id_list_token_len(b"cComment nextgroup=x"), 8);
+        assert_eq!(next_id_list_token_len(b"ALL"), 3);
+
+        assert_eq!(
+            classify_id_list_token(b"ALLBUT"),
+            IdListToken::Special {
+                name: c"ALLBUT",
+                base_id: 20000,
+            }
+        );
+        assert_eq!(
+            classify_id_list_token(b"TOP"),
+            IdListToken::Special {
+                name: c"TOP",
+                base_id: 21000,
+            }
+        );
+        assert_eq!(
+            classify_id_list_token(b"@cCluster"),
+            IdListToken::Cluster(b"cCluster")
+        );
+        assert_eq!(
+            classify_id_list_token(b"cString"),
+            IdListToken::Group(b"cString")
+        );
+        assert_eq!(classify_id_list_token(b"c.*"), IdListToken::Pattern(b"c.*"));
     }
 }

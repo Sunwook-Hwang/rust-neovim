@@ -1299,35 +1299,57 @@ unsafe fn fname2fnum(m: *mut ExtendedMark) {
     }
 }
 export!(reovim_fname2fnum,fname2fnum,(m:*mut ExtendedMark) -> ());
+/// Pure Safe Rust core of `mark_line`: trims leading spaces/tabs, caps to `columns * 5` bytes,
+/// and returns the longest prefix whose display width stays strictly below `columns - lead`.
+fn mark_line_preview_slice(
+    line: &[u8],
+    columns: i32,
+    lead: i32,
+    char_cells: impl Fn(&[u8]) -> i32,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> &[u8] {
+    let start = line
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    let cap = usize::try_from(columns).unwrap_or(0).saturating_mul(5);
+    let trimmed = &line[start..];
+    let capped = &trimmed[..trimmed.len().min(cap)];
+    let limit = columns.saturating_sub(lead);
+    let mut i = 0usize;
+    let mut width = 0i32;
+    while i < capped.len() {
+        width = width.saturating_add(char_cells(&capped[i..]));
+        if width >= limit {
+            break;
+        }
+        let step = char_len(&capped[i..]).max(1);
+        i = (i + step).min(capped.len());
+    }
+    &capped[..i]
+}
+
 unsafe fn mark_line(p: *mut Position, lead: i32) -> *mut u8 {
+    // SAFETY: `p` is a valid Position pointer and `current_buf`/`columns` are initialized.
     unsafe {
         if (*p).line == 0 || (*p).line > load::<i32>(*host::current_buf(), 8_usize) {
             return duplicate(c"-invalid-".as_ptr().cast(), 9);
         }
-        let mut text = crate::storage::memline::reovim_ml_get_buf(*host::current_buf(), (*p).line);
-        while matches!(*text, b' ' | b'\t') {
-            text = text.add(1);
-        }
-        let cap = *host::columns() as usize * 5;
-        let mut n = 0;
-        while n < cap && *text.add(n) != 0 {
-            n += 1;
-        }
-        let s = duplicate(text, n);
-        let mut p = s;
-        let mut width = 0;
-        while *p != 0 {
-            width += crate::value::mbyte::ptr2cells_direct(p);
-            if width >= *host::columns() - lead {
-                break;
-            }
-            p = p.add(crate::grapheme::reovim_utfc_ptr2len(
-                p,
-                crate::value::mbyte::retired::utf_composinglike,
-            ) as usize);
-        }
-        *p = 0;
-        s
+        let text = crate::storage::memline::reovim_ml_get_buf(*host::current_buf(), (*p).line);
+        let line = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        let preview = mark_line_preview_slice(
+            line,
+            *host::columns(),
+            lead,
+            |rest| crate::value::mbyte::ptr2cells_direct(rest.as_ptr()),
+            |rest| {
+                crate::grapheme::reovim_utfc_ptr2len(
+                    rest.as_ptr(),
+                    crate::value::mbyte::retired::utf_composinglike,
+                ) as usize
+            },
+        );
+        duplicate(preview.as_ptr(), preview.len())
     }
 }
 export!(reovim_mark_line,mark_line,(p:*mut Position,lead:i32) -> *mut u8);
@@ -2437,5 +2459,25 @@ mod tests {
         );
         assert_eq!(validate_mark_position(Some((11, 2)), 1, Some(10)), Ok(()));
         assert_eq!(validate_mark_position(Some((5, 1)), 1, Some(10)), Ok(()));
+    }
+
+    #[test]
+    fn mark_line_preview_slice_trims_caps_and_truncates_by_display_width() {
+        assert_eq!(
+            mark_line_preview_slice(b" \t  hello world", 20, 15, |_| 1, |_| 1),
+            b"hell"
+        );
+        assert_eq!(
+            mark_line_preview_slice(b"  short", 80, 15, |_| 1, |_| 1),
+            b"short"
+        );
+        assert_eq!(mark_line_preview_slice(b"   \t", 80, 15, |_| 1, |_| 1), b"");
+        // Wide 2-cell / 3-byte characters stop before exceeding columns - lead (5).
+        let wide = "가나다".as_bytes();
+        assert_eq!(
+            mark_line_preview_slice(wide, 20, 15, |_| 2, |_| 3),
+            "가나".as_bytes()
+        );
+        assert_eq!(mark_line_preview_slice(b"abc", 10, 15, |_| 1, |_| 1), b"");
     }
 }
