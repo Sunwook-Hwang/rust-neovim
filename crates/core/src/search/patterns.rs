@@ -35,7 +35,6 @@ pub struct SearchArgs {
 }
 const SEARCHHOST_CHAR_CAPACITY: usize = 33;
 const SEARCHHOST_WIN_RLCMD: usize = 1016;
-const SEARCHHOST_BUF_LISP: usize = 10544;
 const SEARCHHOST_CAP_OPERATOR: usize = 0;
 const SEARCHHOST_CAP_CHAR: usize = 16;
 const SEARCHHOST_CAP_LENGTH: usize = 52;
@@ -636,46 +635,46 @@ unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
     }
 }
 export!(reovim_last_pat_prog,last_pat_prog,(matched:*mut crate::regex::MultiMatch) -> ());
-unsafe fn check_linecomment(line: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `line` on the main thread.
-    unsafe {
-        let lisp = ptr::read(
-            (*retired::current_buf())
-                .cast::<u8>()
-                .add(SEARCHHOST_BUF_LISP)
-                .cast::<i32>(),
-        ) != 0;
-        let mut p = line;
-        let mut in_string = false;
-        while *p != 0 {
-            let offset = p.offset_from(line) as i32;
-            if lisp {
-                if *p == b'"' {
-                    if in_string {
-                        if *p.sub(1) != b'\\' {
-                            in_string = false;
-                        }
-                    } else if p == line || offset >= 2 && *p.sub(1) != b'\\' && *p.sub(2) != b'#' {
-                        in_string = true;
+fn find_linecomment_offset(line: &[u8], lisp: bool, is_in_string: impl Fn(i32) -> bool) -> i32 {
+    let mut in_string = false;
+    for (i, &b) in line.iter().enumerate() {
+        let offset = i as i32;
+        if lisp {
+            if b == b'"' {
+                if in_string {
+                    if line.get(i.wrapping_sub(1)) != Some(&b'\\') {
+                        in_string = false;
                     }
-                } else if *p == b';'
-                    && !in_string
-                    && (offset < 2 || *p.sub(1) != b'\\' && *p.sub(2) != b'#')
-                    && crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset)
-                        == 0
-                {
-                    return offset;
+                } else if i == 0 || (i >= 2 && line[i - 1] != b'\\' && line[i - 2] != b'#') {
+                    in_string = true;
                 }
-            } else if *p == b'/'
-                && *p.add(1) == b'/'
-                && (p == line || *p.sub(1) != b'*' || *p.add(2) != b'*')
-                && crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset) == 0
+            } else if b == b';'
+                && !in_string
+                && (i < 2 || (line[i - 1] != b'\\' && line[i - 2] != b'#'))
+                && !is_in_string(offset)
             {
                 return offset;
             }
-            p = p.add(1);
+        } else if b == b'/'
+            && line.get(i + 1) == Some(&b'/')
+            && (i == 0 || line[i - 1] != b'*' || line.get(i + 2) != Some(&b'*'))
+            && !is_in_string(offset)
+        {
+            return offset;
         }
-        i32::MAX
+    }
+    i32::MAX
+}
+
+unsafe fn check_linecomment(line: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated `line` on the main thread.
+    unsafe {
+        let lisp = reovim_base::typed_refs::LiveBuffer::from_raw(*retired::current_buf())
+            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0);
+        let bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        find_linecomment_offset(bytes, lisp, |offset| {
+            crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, offset) != 0
+        })
     }
 }
 export!(reovim_check_linecomment,check_linecomment,(line:*const u8) -> i32);
@@ -1189,14 +1188,51 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
     }
 }
 export!(reovim_current_search,current_search,(count:i32,forward:bool) -> i32);
+fn format_search_stat_label(
+    stat: &SearchStat,
+    maxcount: i32,
+    reversed: bool,
+    wrapped: bool,
+) -> Vec<u8> {
+    let base = if stat.incomplete == 1 {
+        String::from("[?/??]")
+    } else if stat.count > maxcount && stat.current > maxcount {
+        format!("[>{maxcount}/>{maxcount}]")
+    } else if stat.count > maxcount {
+        if reversed {
+            format!("[>{maxcount}/{}]", stat.current)
+        } else {
+            format!("[{}/>{maxcount}]", stat.current)
+        }
+    } else if reversed {
+        format!("[{}/{}]", stat.count, stat.current)
+    } else {
+        format!("[{}/{}]", stat.current, stat.count)
+    };
+    let mut out = base.into_bytes();
+    out.truncate(15);
+    if wrapped && out.len() + 2 < 16 {
+        let mut prefixed = Vec::with_capacity(out.len() + 2);
+        prefixed.extend_from_slice(b"W ");
+        prefixed.extend_from_slice(&out);
+        out = prefixed;
+    }
+    out
+}
+
+fn write_search_stat_right_aligned(message: &mut [u8], label: &[u8]) {
+    let take = label.len().min(message.len());
+    let start = message.len() - take;
+    message[start..].copy_from_slice(&label[..take]);
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn cmdline_search_stat(
     dir: i32,
     pos: *mut crate::value::mbyte::Position,
     cursor: *mut crate::value::mbyte::Position,
     wrapped: bool,
-    message: *mut u8,
-    capacity: usize,
+    message: &mut [u8],
     recompute: bool,
     maxcount: i32,
     timeout: i32,
@@ -1220,38 +1256,10 @@ unsafe fn cmdline_search_stat(
         let w = (*retired::current_win()).cast::<u8>();
         let reversed = ptr::read(w.add(WIN_RIGHTLEFT).cast::<i32>()) != 0
             && *ptr::read(w.add(SEARCHHOST_WIN_RLCMD).cast::<*mut u8>()) == b's';
-        let (format, first, last) = if stat.incomplete == 1 {
-            (c"[?/??]", 0, 0)
-        } else if stat.count > maxcount && stat.current > maxcount {
-            (c"[>%d/>%d]", maxcount, maxcount)
-        } else if stat.count > maxcount {
-            if reversed {
-                (c"[>%d/%d]", maxcount, stat.current)
-            } else {
-                (c"[%d/>%d]", stat.current, maxcount)
-            }
-        } else if reversed {
-            (c"[%d/%d]", stat.count, stat.current)
-        } else {
-            (c"[%d/%d]", stat.current, stat.count)
-        };
-        let mut text = [0u8; 16];
-        let mut len = format_stat(
-            text.as_mut_ptr(),
-            text.len(),
-            format.as_ptr().cast(),
-            first,
-            last,
-        ) as usize;
-        if wrapped && len + 2 < text.len() {
-            ptr::copy(text.as_ptr(), text.as_mut_ptr().add(2), len);
-            text[0] = b'W';
-            text[1] = b' ';
-            len += 2;
-        }
-        len = len.min(capacity);
-        ptr::copy(text.as_ptr(), message.add(capacity - len), len);
-        show_count(message);
+        let label = format_search_stat_label(&stat, maxcount, reversed, wrapped);
+        let capacity = message.len().saturating_sub(1);
+        write_search_stat_right_aligned(&mut message[..capacity], &label);
+        show_count(message.as_mut_ptr());
     }
 }
 unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::Value) {
@@ -2614,14 +2622,97 @@ unsafe fn searchit_compiled(
 export_abi!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
 export_abi!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
 
-use crate::ffi::libc_ext::snprintf;
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
 use crate::grapheme::utf8proc_grapheme_break;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
-use crate::ffi::libc_ext::atol;
+fn parse_search_offset(bytes: &[u8], allow_esb: bool) -> (bool, bool, i64, usize) {
+    let mut i = 0usize;
+    let mut line = false;
+    let mut end = false;
+    let mut amount = 0i64;
+    if bytes
+        .get(i)
+        .is_some_and(|&b| matches!(b, b'+' | b'-') || b.is_ascii_digit())
+    {
+        line = true;
+    } else if allow_esb
+        && bytes
+            .get(i)
+            .is_some_and(|&b| matches!(b, b'e' | b's' | b'b'))
+    {
+        if bytes[i] == b'e' {
+            end = true;
+        }
+        i += 1;
+    }
+    if bytes
+        .get(i)
+        .is_some_and(|&b| b.is_ascii_digit() || matches!(b, b'+' | b'-'))
+    {
+        let neg = bytes[i] == b'-';
+        let has_digits =
+            bytes[i].is_ascii_digit() || bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+        if has_digits {
+            let mut j = if bytes[i].is_ascii_digit() { i } else { i + 1 };
+            let mut val = 0i64;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                val = val
+                    .wrapping_mul(10)
+                    .wrapping_add(i64::from(bytes[j] - b'0'));
+                j += 1;
+            }
+            amount = if neg { val.wrapping_neg() } else { val };
+            i = j;
+        } else {
+            amount = if neg { -1 } else { 1 };
+            i += 1;
+        }
+    }
+    (line, end, amount, i)
+}
+
+fn build_search_message_buf(
+    size: usize,
+    dir: u8,
+    pat_bytes: &[u8],
+    offset_bytes: &[u8],
+    compose_first: bool,
+    silent: bool,
+) -> Vec<u8> {
+    let size = size.max(1);
+    let mut msg = vec![b' '; size];
+    msg[size - 1] = 0;
+    if !silent {
+        msg[0] = dir;
+        let pat_start = if compose_first {
+            if msg.len() > 1 {
+                msg[1] = b' ';
+            }
+            2
+        } else {
+            1
+        };
+        let pat_take = pat_bytes.len().min((size - 1).saturating_sub(pat_start));
+        msg[pat_start..pat_start + pat_take].copy_from_slice(&pat_bytes[..pat_take]);
+        if !offset_bytes.is_empty() {
+            let off_start = (pat_bytes.len() + 1).min(size - 1);
+            let off_take = offset_bytes.len().min((size - 1).saturating_sub(off_start));
+            msg[off_start..off_start + off_take].copy_from_slice(&offset_bytes[..off_take]);
+        }
+    }
+    msg
+}
+
+fn rotate_leading_spaces_to_end(buf: &mut [u8]) {
+    let leading = buf.iter().take_while(|&&b| b == b' ').count();
+    if leading > 0 && leading < buf.len() {
+        buf.rotate_left(leading);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn do_search(
     oap: *mut c_void,
@@ -2696,8 +2787,7 @@ unsafe fn do_search(
             crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
         }
         let mut copied = ptr::null_mut();
-        let mut message = ptr::null_mut::<u8>();
-        let mut message_len = 0;
+        let mut message = Vec::<u8>::new();
         let mut has_offset = false;
         let result = 'command: loop {
             let mut search = pat;
@@ -2736,34 +2826,13 @@ unsafe fn do_search(
                     *p = 0;
                     p = p.add(1);
                 }
-                (*slot).offset.line = false;
-                (*slot).offset.end = false;
-                (*slot).offset.amount = 0;
-                if matches!(*p, 43 | 45) || (*p).is_ascii_digit() {
-                    (*slot).offset.line = true;
-                } else if options & 0x10 != 0 && matches!(*p, 101 | 115 | 98) {
-                    if *p == 101 {
-                        (*slot).offset.end = true;
-                    }
-                    p = p.add(1);
-                }
-                if (*p).is_ascii_digit() || matches!(*p, 43 | 45) {
-                    (*slot).offset.amount = if (*p).is_ascii_digit() || (*p.add(1)).is_ascii_digit()
-                    {
-                        #[allow(clippy::unnecessary_cast)]
-                        {
-                            atol(p) as i64
-                        }
-                    } else if *p == 45 {
-                        -1
-                    } else {
-                        1
-                    };
-                    p = p.add(1);
-                    while (*p).is_ascii_digit() {
-                        p = p.add(1);
-                    }
-                }
+                let rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                let (off_line, off_end, off_amount, off_consumed) =
+                    parse_search_offset(rest, options & 0x10 != 0);
+                (*slot).offset.line = off_line;
+                (*slot).offset.end = off_end;
+                (*slot).offset.amount = off_amount;
+                p = p.add(off_consumed);
                 let consumed = p.offset_from(pat) as usize;
                 reovim_base::editor_globals::set_searchcmdlen(
                     reovim_base::editor_globals::searchcmdlen() + consumed as i32,
@@ -2819,50 +2888,37 @@ unsafe fn do_search(
                 } else {
                     len + offset_len + 3
                 };
-                crate::allocation::xfree(message.cast());
-                message = crate::allocation::xmalloc(size).cast::<u8>();
-                ptr::write_bytes(message, b' ', size);
-                message_len = size - 1;
-                *message.add(message_len) = 0;
-                if !reovim_base::editor_globals::cmd_silent() {
+                let silent = reovim_base::editor_globals::cmd_silent();
+                let pat_slice = core::slice::from_raw_parts(p, len);
+                let compose = !silent && composing_first(crate::utf8::reovim_utf_ptr2char(p));
+                message = build_search_message_buf(
+                    size,
+                    dir as u8,
+                    pat_slice,
+                    &offset[..offset_len],
+                    compose,
+                    silent,
+                );
+                if !silent {
                     command_ui(1, ptr::null_mut());
-                    *message = dir as u8;
-                    let compose = composing_first(crate::utf8::reovim_utf_ptr2char(p));
-                    if compose {
-                        *message.add(1) = b' ';
-                    }
-                    ptr::copy(p, message.add(if compose { 2 } else { 1 }), len);
-                    if offset_len > 0 {
-                        ptr::copy(offset.as_ptr(), message.add(len + 1), offset_len);
-                    }
-                    let truncated = truncate_message(message);
+                    let truncated = truncate_message(message.as_mut_ptr());
                     if !truncated.is_null() {
-                        crate::allocation::xfree(message.cast());
-                        message = truncated;
-                        message_len = crate::garray::string_len(message);
+                        let bytes = core::ffi::CStr::from_ptr(truncated.cast()).to_bytes_with_nul();
+                        message = bytes.to_vec();
+                        crate::allocation::xfree(truncated.cast());
                     }
                     let win = (*retired::current_win()).cast::<u8>();
                     if ptr::read(win.add(WIN_RIGHTLEFT).cast::<i32>()) != 0
                         && **win.add(SEARCHHOST_WIN_RLCMD).cast::<*mut u8>() == b's'
                     {
-                        let reversed = reverse(message);
-                        crate::allocation::xfree(message.cast());
-                        message = reversed;
-                        message_len = crate::garray::string_len(message);
-                        let mut first = reversed;
-                        while *first == b' ' {
-                            first = first.add(1);
-                        }
-                        let leading = first.offset_from(message) as usize;
-                        let len = message_len - leading;
-                        ptr::copy(first, message, len);
-                        if leading >= len {
-                            ptr::write_bytes(first, b' ', len);
-                        } else {
-                            ptr::write_bytes(message.add(len), b' ', leading);
-                        }
+                        let reversed = reverse(message.as_mut_ptr());
+                        let bytes = core::ffi::CStr::from_ptr(reversed.cast()).to_bytes_with_nul();
+                        message = bytes.to_vec();
+                        crate::allocation::xfree(reversed.cast());
+                        let text_len = message.len().saturating_sub(1);
+                        rotate_leading_spaces_to_end(&mut message[..text_len]);
                     }
-                    command_ui(2, message);
+                    command_ui(2, message.as_mut_ptr());
                 }
                 show_stats = !short_message(b'S');
             }
@@ -2953,8 +3009,7 @@ unsafe fn do_search(
                     &mut pos,
                     cursor,
                     wrapped,
-                    message,
-                    message_len,
+                    &mut message,
                     recompute,
                     *retired::max_search_count() as i32,
                     40,
@@ -2985,7 +3040,6 @@ unsafe fn do_search(
             (*slot).offset = old_offset;
         }
         crate::allocation::xfree(copied.cast());
-        crate::allocation::xfree(message.cast());
         result
     }
 }
@@ -3055,12 +3109,8 @@ unsafe fn findmatchlimit(
         let mut traveled = 0i32;
         let mut comment_col = i32::MAX;
         let mut lisp_comment = false;
-        let lisp = ptr::read(
-            (*retired::current_buf())
-                .cast::<u8>()
-                .add(SEARCHHOST_BUF_LISP)
-                .cast::<i32>(),
-        ) != 0;
+        let lisp = reovim_base::typed_refs::LiveBuffer::from_raw(*retired::current_buf())
+            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0);
         let found = 'find: {
             if matches!(init, 47 | 42 | 82) {
                 comment_dir = dir;
@@ -3437,12 +3487,8 @@ unsafe fn findmatchlimit(
                         }
                     }
                 }
-                if ptr::read(
-                    (*retired::current_buf())
-                        .cast::<u8>()
-                        .add(SEARCHHOST_BUF_LISP)
-                        .cast::<i32>(),
-                ) != 0
+                if reovim_base::typed_refs::LiveBuffer::from_raw(*retired::current_buf())
+                    .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0)
                     && (0..128).contains(&c)
                     && b"(){}[]".contains(&(c as u8))
                     && pos.col > 1
@@ -3694,11 +3740,6 @@ use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as fold_open;
 unsafe fn start_select() {
     // SAFETY: Called on the editor main thread to start select mode if configured.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_may_start_select(i32::from(b'c')) }
-}
-#[inline]
-unsafe fn format_stat(out: *mut u8, len: usize, fmt: *const u8, first: i32, last: i32) -> i32 {
-    // SAFETY: Caller provides writable `out` of `len` bytes and a valid `%d`/`%d` format string `fmt`.
-    unsafe { snprintf(out, len, fmt, first, last) }
 }
 #[inline]
 unsafe fn show_count(s: *mut u8) {
@@ -4083,5 +4124,95 @@ mod tests {
             find_mps_in_slice(mps, i32::from(b'x'), false, utf8_char, utf8_len),
             None
         );
+    }
+
+    #[test]
+    fn find_linecomment_offset_handles_c_and_lisp_rules() {
+        use super::find_linecomment_offset;
+        assert_eq!(
+            find_linecomment_offset(b"int x = 1; // comment", false, |_| false),
+            11
+        );
+        assert_eq!(
+            find_linecomment_offset(b"/*//* not line comment", false, |_| false),
+            i32::MAX
+        );
+        assert_eq!(
+            find_linecomment_offset(b"\"//\" // real", false, |off| off == 1),
+            5
+        );
+        assert_eq!(
+            find_linecomment_offset(b"(foo \"a;b\" ; real)", true, |_| false),
+            11
+        );
+        assert_eq!(
+            find_linecomment_offset(b"#\\; ; comment", true, |_| false),
+            4
+        );
+        assert_eq!(
+            find_linecomment_offset(b"\"esc\\\"still;in\" ; out", true, |_| false),
+            16
+        );
+    }
+
+    #[test]
+    fn format_search_stat_label_and_alignment_match_expected_formats() {
+        use super::{SearchStat, format_search_stat_label, write_search_stat_right_aligned};
+        let stat = SearchStat {
+            current: 3,
+            count: 12,
+            exact: true,
+            incomplete: 0,
+            last_maxcount: 99,
+        };
+        assert_eq!(format_search_stat_label(&stat, 99, false, false), b"[3/12]");
+        assert_eq!(format_search_stat_label(&stat, 99, true, false), b"[12/3]");
+        assert_eq!(
+            format_search_stat_label(&stat, 99, false, true),
+            b"W [3/12]"
+        );
+        assert_eq!(
+            format_search_stat_label(&stat, 10, false, false),
+            b"[3/>10]"
+        );
+        assert_eq!(format_search_stat_label(&stat, 10, true, false), b"[>10/3]");
+        let over = SearchStat {
+            current: 15,
+            count: 20,
+            ..stat
+        };
+        assert_eq!(
+            format_search_stat_label(&over, 10, false, false),
+            b"[>10/>10]"
+        );
+        let inc = SearchStat {
+            incomplete: 1,
+            ..stat
+        };
+        assert_eq!(format_search_stat_label(&inc, 99, false, true), b"W [?/??]");
+
+        let mut msg = b"/foo      ".to_vec();
+        write_search_stat_right_aligned(&mut msg, b"[3/12]");
+        assert_eq!(&msg, b"/foo[3/12]");
+    }
+
+    #[test]
+    fn parse_search_offset_and_message_helpers_preserve_semantics() {
+        use super::{build_search_message_buf, parse_search_offset, rotate_leading_spaces_to_end};
+        assert_eq!(parse_search_offset(b"+12rest", true), (true, false, 12, 3));
+        assert_eq!(parse_search_offset(b"-rest", true), (true, false, -1, 1));
+        assert_eq!(parse_search_offset(b"+", true), (true, false, 1, 1));
+        assert_eq!(parse_search_offset(b"e+2;x", true), (false, true, 2, 3));
+        assert_eq!(parse_search_offset(b"s-1", true), (false, false, -1, 3));
+        assert_eq!(parse_search_offset(b"e+2", false), (false, false, 0, 0));
+
+        let msg = build_search_message_buf(12, b'/', b"abc", b"+2", false, false);
+        assert_eq!(&msg, b"/abc+2     \0");
+        let silent = build_search_message_buf(6, b'/', b"abc", b"", false, true);
+        assert_eq!(&silent, b"     \0");
+
+        let mut rtl = b"   cba".to_vec();
+        rotate_leading_spaces_to_end(&mut rtl);
+        assert_eq!(&rtl, b"cba   ");
     }
 }
