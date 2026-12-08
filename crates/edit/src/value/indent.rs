@@ -809,111 +809,259 @@ unsafe fn get_expr_indent() -> i32 {
     }
 }
 export!(reovim_get_expr_indent,get_expr_indent,() -> i32);
-unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
-    unsafe {
-        let mut output: *mut u8 = ptr::null_mut();
-        let mut line: *mut u8 = ptr::null_mut();
-        let mut line_len = 0;
-        let mut indent_len = 0;
-        for _ in 0..2 {
-            let mut todo = size;
-            indent_len = 0;
-            let mut done = 0;
-            let mut col = 0;
-            let mut s = src;
-            while todo > 0 && matches!(*s, b' ' | b'\t') {
-                if *s == b'\t' {
-                    let pad = crate::render::reovim_tabstop_padding(
-                        done,
-                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                            *host::current_buf(),
-                        )
-                        .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                        load(*host::current_buf(), retired::B_P_VTS_ARRAY),
-                    );
-                    if todo < pad {
-                        break;
-                    }
-                    todo -= pad;
-                    done += pad;
-                    col += pad;
+/// Builds the leading indent bytes for `copy_indent` in a single Safe Rust pass.
+fn build_copied_indent(
+    size: i32,
+    src: &[u8],
+    expandtab: bool,
+    padding: impl Fn(i32) -> i32,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut todo = size;
+    let mut done = 0i32;
+    let mut col = 0i32;
+    for &b in src {
+        if todo <= 0 || !matches!(b, b' ' | b'\t') {
+            break;
+        }
+        if b == b'\t' {
+            let pad = padding(done);
+            if todo < pad {
+                break;
+            }
+            todo -= pad;
+            done += pad;
+            col += pad;
+        } else {
+            todo -= 1;
+            done += 1;
+            col += 1;
+        }
+        out.push(b);
+    }
+    let pad = padding(done);
+    if todo >= pad && !expandtab {
+        todo -= pad;
+        col += pad;
+        out.push(b'\t');
+    }
+    if !expandtab {
+        loop {
+            let pad = padding(col);
+            if todo < pad {
+                break;
+            }
+            todo -= pad;
+            col += pad;
+            out.push(b'\t');
+        }
+    }
+    if todo > 0 {
+        out.resize(out.len() + todo as usize, b' ');
+    }
+    out
+}
+
+struct IndentBuildResult {
+    line: Vec<u8>,
+    indent_len: i32,
+    skipcols: i32,
+    old_offset: i32,
+    new_offset: i32,
+}
+
+/// Plans and constructs the NUL-terminated re-indented line for `set_indent` in pure Safe Rust.
+/// Returns `None` if the line already has the requested indent and `keep_existing` is false.
+fn plan_and_build_indent(
+    size: i32,
+    oldline: &[u8],
+    et: bool,
+    preserve: bool,
+    keep_existing: bool,
+    padding: impl Fn(i32) -> i32,
+) -> Option<IndentBuildResult> {
+    let mut idx = 0usize;
+    let mut todo = size;
+    let mut done = 0i32;
+    let mut original = -1i32;
+    let mut changed = false;
+    if !et || preserve {
+        let mut col = 0i32;
+        if preserve {
+            while todo > 0 && idx < oldline.len() && matches!(oldline[idx], b' ' | b'\t') {
+                let width = if oldline[idx] == b'\t' {
+                    padding(done)
                 } else {
-                    todo -= 1;
-                    done += 1;
-                    col += 1;
+                    1
+                };
+                if todo < width {
+                    break;
                 }
-                indent_len += 1;
-                if !output.is_null() {
-                    *output = *s;
-                    output = output.add(1);
-                }
-                s = s.add(1);
+                todo -= width;
+                done += width;
+                idx += 1;
             }
-            let pad = crate::render::reovim_tabstop_padding(
-                done,
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                    .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                load(*host::current_buf(), retired::B_P_VTS_ARRAY),
-            );
-            if todo >= pad
-                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                    .read(reovim_state::typed_refs::buf::EXPANDTAB)
-                    == 0
-            {
-                todo -= pad;
-                indent_len += 1;
-                col += pad;
-                if !output.is_null() {
-                    *output = 9;
-                    output = output.add(1);
-                }
+            col = done;
+            if et {
+                original = idx as i32;
             }
-            if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                .read(reovim_state::typed_refs::buf::EXPANDTAB)
-                == 0
-            {
-                loop {
-                    let pad = crate::render::reovim_tabstop_padding(
-                        col,
-                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                            *host::current_buf(),
-                        )
-                        .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                        load(*host::current_buf(), retired::B_P_VTS_ARRAY),
-                    );
-                    if todo < pad {
-                        break;
-                    }
-                    todo -= pad;
-                    indent_len += 1;
-                    col += pad;
-                    if !output.is_null() {
-                        *output = 9;
-                        output = output.add(1);
-                    }
-                }
-            }
-            while todo > 0 {
-                todo -= 1;
-                indent_len += 1;
-                if !output.is_null() {
-                    *output = 32;
-                    output = output.add(1);
-                }
-            }
-            if output.is_null() {
-                line_len = retired::native_edit_len(*host::current_buf(), (*cursor()).line) + 1;
-                line = crate::allocation::xmalloc(indent_len as usize + line_len as usize).cast();
-                output = line;
+            let width = padding(done);
+            if todo >= width && original == -1 {
+                changed = true;
+                todo -= width;
+                col += width;
             }
         }
-        ptr::copy(
-            retired::native_edit_line(*host::current_buf(), (*cursor()).line),
-            output,
-            line_len as usize,
+        loop {
+            let width = padding(col);
+            if todo < width {
+                break;
+            }
+            if oldline.get(idx).copied() != Some(b'\t') {
+                changed = true;
+            } else {
+                idx += 1;
+            }
+            todo -= width;
+            col += width;
+        }
+    }
+    while todo > 0 {
+        if oldline.get(idx).copied() != Some(b' ') {
+            changed = true;
+        } else {
+            idx += 1;
+        }
+        todo -= 1;
+    }
+    if !changed && !oldline.get(idx).is_some_and(|&b| matches!(b, b' ' | b'\t')) && !keep_existing {
+        return None;
+    }
+    let mut tail_start = if keep_existing {
+        0
+    } else {
+        while oldline.get(idx).is_some_and(|&b| matches!(b, b' ' | b'\t')) {
+            idx += 1;
+        }
+        idx
+    };
+
+    let mut out = Vec::new();
+    let mut skipcols = 0i32;
+    if original != -1 {
+        let orig = original as usize;
+        todo = size - done;
+        skipcols = original;
+        out.extend_from_slice(&oldline[..orig]);
+        tail_start = orig;
+        while oldline
+            .get(tail_start)
+            .is_some_and(|&b| matches!(b, b' ' | b'\t'))
+        {
+            tail_start += 1;
+        }
+    } else {
+        todo = size;
+        if !et {
+            done = 0;
+            if preserve {
+                let mut pidx = 0usize;
+                while todo > 0 && pidx < oldline.len() && matches!(oldline[pidx], b' ' | b'\t') {
+                    let width = if oldline[pidx] == b'\t' {
+                        padding(done)
+                    } else {
+                        1
+                    };
+                    if todo < width {
+                        break;
+                    }
+                    todo -= width;
+                    done += width;
+                    out.push(oldline[pidx]);
+                    pidx += 1;
+                    skipcols += 1;
+                }
+                let width = padding(done);
+                if todo >= width {
+                    out.push(b'\t');
+                    todo -= width;
+                    done += width;
+                }
+                while oldline
+                    .get(pidx)
+                    .is_some_and(|&b| matches!(b, b' ' | b'\t'))
+                {
+                    pidx += 1;
+                }
+                tail_start = pidx;
+            }
+            loop {
+                let width = padding(done);
+                if todo < width {
+                    break;
+                }
+                out.push(b'\t');
+                todo -= width;
+                done += width;
+            }
+        }
+    }
+    if todo > 0 {
+        out.resize(out.len() + todo as usize, b' ');
+    }
+    let new_offset = out.len() as i32;
+    let old_offset = tail_start as i32;
+    out.extend_from_slice(&oldline[tail_start..]);
+    out.push(0);
+    Some(IndentBuildResult {
+        line: out,
+        indent_len: new_offset,
+        skipcols,
+        old_offset,
+        new_offset,
+    })
+}
+
+/// Builds a NUL-terminated retabbed line replacing `old_line[start_col..col]` with
+/// `tabs` tab bytes followed by `spaces` space bytes.
+fn build_retab_line(
+    old_line: &[u8],
+    start_col: usize,
+    col: usize,
+    tabs: usize,
+    spaces: usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(start_col + tabs + spaces + (old_line.len() - col) + 1);
+    out.extend_from_slice(&old_line[..start_col]);
+    out.resize(out.len() + tabs, b'\t');
+    out.resize(out.len() + spaces, b' ');
+    out.extend_from_slice(&old_line[col..]);
+    out.push(0);
+    out
+}
+
+unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
+    // SAFETY: Current buffer, cursor, and NUL-terminated `src` obey the editor indent contract.
+    unsafe {
+        let b = *host::current_buf();
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
+        let ts = buf_ref.read(reovim_state::typed_refs::buf::TABSTOP_VALUE);
+        let et = buf_ref.read(reovim_state::typed_refs::buf::EXPANDTAB) != 0;
+        let vts = load(b, retired::B_P_VTS_ARRAY);
+        let src_bytes = core::ffi::CStr::from_ptr(src.cast()).to_bytes();
+        let indent = build_copied_indent(size, src_bytes, et, |col| {
+            crate::render::reovim_tabstop_padding(col, ts, vts)
+        });
+        let line_len = retired::native_edit_len(b, (*cursor()).line) as usize + 1;
+        let line = crate::allocation::xmalloc(indent.len() + line_len).cast::<u8>();
+        ptr::copy_nonoverlapping(indent.as_ptr(), line, indent.len());
+        ptr::copy_nonoverlapping(
+            retired::native_edit_line(b, (*cursor()).line),
+            line.add(indent.len()),
+            line_len,
         );
         crate::storage::memline::native::ml_replace((*cursor()).line, line, false);
-        (*cursor()).col = indent_len;
+        (*cursor()).col = indent.len() as i32;
         true
     }
 }
@@ -995,184 +1143,54 @@ unsafe fn ins_try_si(c: i32) {
 }
 export!(reovim_ins_try_si,ins_try_si,(c:i32) -> ());
 unsafe fn set_indent(size: i32, flags: i32) -> bool {
+    // SAFETY: Current buffer, cursor, and memline pointers obey the editor indent contract.
     unsafe {
         let b = *host::current_buf();
-        let et = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .read(reovim_state::typed_refs::buf::EXPANDTAB)
-            != 0;
-        let preserve = flags & 2 == 0
-            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .read(reovim_state::typed_refs::buf::PRESERVEINDENT)
-                != 0;
-        let ts = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .read(reovim_state::typed_refs::buf::TABSTOP_VALUE);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
+        let et = buf_ref.read(reovim_state::typed_refs::buf::EXPANDTAB) != 0;
+        let keep_existing = flags & 2 != 0;
+        let preserve =
+            !keep_existing && buf_ref.read(reovim_state::typed_refs::buf::PRESERVEINDENT) != 0;
+        let ts = buf_ref.read(reovim_state::typed_refs::buf::TABSTOP_VALUE);
         let vts = load(b, retired::B_P_VTS_ARRAY);
-        let padding = |col| crate::render::reovim_tabstop_padding(col, ts, vts);
-        let oldline = retired::native_edit_line(b, (*cursor()).line);
-        let mut p = oldline;
-        let mut line_len = retired::native_edit_len(b, (*cursor()).line) + 1;
-        let mut todo = size;
-        let mut indent_len = 0;
-        let mut done = 0;
-        let mut original = -1;
-        let mut changed = false;
-        if !et || preserve {
-            let mut col = 0;
-            if preserve {
-                while todo > 0 && matches!(*p, b' ' | b'\t') {
-                    let width = if *p == 9 { padding(done) } else { 1 };
-                    if todo < width {
-                        break;
-                    }
-                    todo -= width;
-                    indent_len += 1;
-                    done += width;
-                    p = p.add(1);
-                }
-                col = done;
-                if et {
-                    original = indent_len;
-                }
-                let width = padding(done);
-                if todo >= width && original == -1 {
-                    changed = true;
-                    todo -= width;
-                    indent_len += 1;
-                    col += width;
-                }
-            }
-            loop {
-                let width = padding(col);
-                if todo < width {
-                    break;
-                }
-                if *p != 9 {
-                    changed = true;
-                } else {
-                    p = p.add(1);
-                }
-                todo -= width;
-                indent_len += 1;
-                col += width;
-            }
-        }
-        while todo > 0 {
-            if *p != 32 {
-                changed = true;
-            } else {
-                p = p.add(1);
-            }
-            todo -= 1;
-            indent_len += 1;
-        }
-        if !changed && !matches!(*p, b' ' | b'\t') && flags & 2 == 0 {
+        let old_ptr = retired::native_edit_line(b, (*cursor()).line);
+        let old_len = retired::native_edit_len(b, (*cursor()).line).max(0) as usize;
+        let old_slice = core::slice::from_raw_parts(old_ptr, old_len);
+        let Some(built) =
+            plan_and_build_indent(size, old_slice, et, preserve, keep_existing, |c| {
+                crate::render::reovim_tabstop_padding(c, ts, vts)
+            })
+        else {
             return false;
-        }
-        if flags & 2 != 0 {
-            p = oldline;
-        } else {
-            while matches!(*p, b' ' | b'\t') {
-                p = p.add(1);
-            }
-            line_len -= p.offset_from(oldline) as i32;
-        }
-        let newline;
-        let mut output;
-        let mut skipcols = 0;
-        if original != -1 {
-            let capacity =
-                i64::from(original) + i64::from(size) - i64::from(done) + i64::from(line_len);
-            assert!(capacity >= 0 && capacity <= i64::from(i32::MAX));
-            newline = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
-            todo = size - done;
-            indent_len = original + todo;
-            p = oldline;
-            output = newline;
-            skipcols = original;
-            ptr::copy_nonoverlapping(p, output, original as usize);
-            p = p.add(original as usize);
-            output = output.add(original as usize);
-            while matches!(*p, b' ' | b'\t') {
-                p = p.add(1);
-            }
-        } else {
-            todo = size;
-            let capacity = i64::from(indent_len) + i64::from(line_len);
-            assert!(capacity >= 0);
-            newline = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
-            output = newline;
-        }
-        if !et {
-            if preserve {
-                p = oldline;
-                done = 0;
-                while todo > 0 && matches!(*p, b' ' | b'\t') {
-                    let width = if *p == 9 { padding(done) } else { 1 };
-                    if todo < width {
-                        break;
-                    }
-                    todo -= width;
-                    done += width;
-                    *output = *p;
-                    output = output.add(1);
-                    p = p.add(1);
-                    skipcols += 1;
-                }
-                let width = padding(done);
-                if todo >= width {
-                    *output = 9;
-                    output = output.add(1);
-                    todo -= width;
-                    done += width;
-                }
-                while matches!(*p, b' ' | b'\t') {
-                    p = p.add(1);
-                }
-            }
-            loop {
-                let width = padding(done);
-                if todo < width {
-                    break;
-                }
-                *output = 9;
-                output = output.add(1);
-                todo -= width;
-                done += width;
-            }
-        }
-        if todo > 0 {
-            ptr::write_bytes(output, b' ', todo as usize);
-            output = output.add(todo as usize);
-        }
-        ptr::copy_nonoverlapping(p, output, line_len as usize);
+        };
+        assert!(built.line.len() <= i32::MAX as usize);
         let result = if flags & 4 == 0 || retired::u_savesub((*cursor()).line) == 1 {
-            let old_offset = p.offset_from(oldline) as i32;
-            let new_offset = output.offset_from(newline) as i32;
+            let newline = crate::allocation::xmalloc(built.line.len()).cast::<u8>();
+            ptr::copy_nonoverlapping(built.line.as_ptr(), newline, built.line.len());
             crate::storage::memline::native::ml_replace((*cursor()).line, newline, false);
             if flags & 8 == 0 {
                 retired::native_edit_splice(
                     (*cursor()).line - 1,
-                    skipcols,
-                    old_offset - skipcols,
-                    new_offset - skipcols,
+                    built.skipcols,
+                    built.old_offset - built.skipcols,
+                    built.new_offset - built.skipcols,
                 );
             }
             if flags & 1 != 0 {
                 retired::changed_bytes((*cursor()).line, 0);
             }
             if (*host::saved_cursor()).line == (*cursor()).line {
-                if (*host::saved_cursor()).col >= old_offset {
-                    (*host::saved_cursor()).col += indent_len - old_offset;
-                } else if (*host::saved_cursor()).col >= new_offset {
-                    (*host::saved_cursor()).col = new_offset;
+                if (*host::saved_cursor()).col >= built.old_offset {
+                    (*host::saved_cursor()).col += built.indent_len - built.old_offset;
+                } else if (*host::saved_cursor()).col >= built.new_offset {
+                    (*host::saved_cursor()).col = built.new_offset;
                 }
             }
             true
         } else {
-            crate::allocation::xfree(newline.cast());
             false
         };
-        (*cursor()).col = indent_len;
+        (*cursor()).col = built.indent_len;
         result
     }
 }
@@ -1474,12 +1492,10 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
             if vcol != virtcol {
                 (*cursor()).col = new_col;
                 let len = (virtcol - vcol) as usize;
-                let spaces = crate::allocation::xmalloc(len + 1).cast::<u8>();
-                ptr::write_bytes(spaces, b' ', len);
-                *spaces.add(len) = 0;
+                let mut spaces = vec![b' '; len];
+                spaces.push(0);
                 new_col += len as i32;
-                retired::ins_str(spaces, len);
-                crate::allocation::xfree(spaces.cast());
+                retired::ins_str(spaces.as_mut_ptr(), len);
             }
             less = i32::MAX;
         }
@@ -1638,18 +1654,16 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
                                 retired::native_text_too_long();
                                 break;
                             }
-                            new_line = crate::allocation::xmalloc(new_len as usize).cast();
-                            if start_col > 0 {
-                                ptr::copy_nonoverlapping(p, new_line, start_col as usize);
-                            }
-                            ptr::copy_nonoverlapping(
-                                p.add(col as usize),
-                                new_line.add((start_col + len) as usize),
-                                (old_len - col + 1) as usize,
+                            let old_slice = core::slice::from_raw_parts(p, old_len as usize);
+                            let built = build_retab_line(
+                                old_slice,
+                                start_col as usize,
+                                col as usize,
+                                tabs as usize,
+                                spaces as usize,
                             );
-                            p = new_line.add(start_col as usize);
-                            ptr::write_bytes(p, b'\t', tabs as usize);
-                            ptr::write_bytes(p.add(tabs as usize), b' ', spaces as usize);
+                            new_line = crate::allocation::xmalloc(built.len()).cast();
+                            ptr::copy_nonoverlapping(built.as_ptr(), new_line, built.len());
                             if crate::storage::memline::native::ml_replace(line, new_line, false)
                                 == 1
                             {
@@ -1972,5 +1986,69 @@ mod tests {
         assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  bar\0", b"^\\s*\\d+\\.\0"));
         assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", b"other\0"));
         assert!(!cache.matches(&key2, b"  foo\0", b"^\\s*\\d+\\.\0"));
+    }
+
+    #[test]
+    fn build_copied_indent_copies_prefix_and_pads_with_tabs_or_spaces() {
+        let fixed_ts = |col: i32| 4 - (col % 4);
+        assert_eq!(
+            super::build_copied_indent(6, b"  \tfoo", false, fixed_ts),
+            b"  \t  "
+        );
+        assert_eq!(
+            super::build_copied_indent(10, b"  foo", false, fixed_ts),
+            b"  \t\t  "
+        );
+        assert_eq!(
+            super::build_copied_indent(6, b"  foo", true, fixed_ts),
+            b"      "
+        );
+        assert_eq!(
+            super::build_copied_indent(2, b"\tfoo", false, fixed_ts),
+            b"  "
+        );
+    }
+
+    #[test]
+    fn plan_and_build_indent_handles_et_preserve_keep_and_noop() {
+        let fixed_ts = |col: i32| 4 - (col % 4);
+        // No-op when indent already matches exactly.
+        assert!(super::plan_and_build_indent(4, b"\tfoo", false, false, false, fixed_ts).is_none());
+        assert!(
+            super::plan_and_build_indent(4, b"    foo", true, false, false, fixed_ts).is_none()
+        );
+
+        // Replace spaces with tabs when et=false.
+        let r = super::plan_and_build_indent(6, b"  foo", false, false, false, fixed_ts).unwrap();
+        assert_eq!(r.line, b"\t  foo\0");
+        assert_eq!(r.indent_len, 3);
+        assert_eq!(r.old_offset, 2);
+        assert_eq!(r.new_offset, 3);
+        assert_eq!(r.skipcols, 0);
+
+        // Preserve existing tab prefix with et=true.
+        let r2 = super::plan_and_build_indent(6, b"\tfoo", true, true, false, fixed_ts).unwrap();
+        assert_eq!(r2.line, b"\t  foo\0");
+        assert_eq!(r2.indent_len, 3);
+        assert_eq!(r2.skipcols, 1);
+        assert_eq!(r2.old_offset, 1);
+
+        // keep_existing (flags & 2 != 0) prepends indent without stripping original whitespace.
+        let r3 = super::plan_and_build_indent(4, b"  foo", true, false, true, fixed_ts).unwrap();
+        assert_eq!(r3.line, b"      foo\0");
+        assert_eq!(r3.indent_len, 4);
+        assert_eq!(r3.old_offset, 0);
+    }
+
+    #[test]
+    fn build_retab_line_replaces_whitespace_span_with_tabs_and_spaces() {
+        assert_eq!(
+            super::build_retab_line(b"foo    bar", 3, 7, 1, 1),
+            b"foo\t bar\0"
+        );
+        assert_eq!(
+            super::build_retab_line(b"    hello", 0, 4, 1, 0),
+            b"\thello\0"
+        );
     }
 }
