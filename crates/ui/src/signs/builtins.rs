@@ -65,7 +65,7 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
     unsafe {
         if arg0.kind == LIST && arg1.is_none_or(|v| v.kind == UNKNOWN) {
             let out = return_list(ret, -3);
-            sign_define_multiple(arg0.data.list, out);
+            sign_define_multiple(arg0.data.list.as_ref(), &mut *out);
             return;
         }
         ret.data.number = -1;
@@ -75,10 +75,10 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
             return;
         }
         let dict = match arg1 {
-            Some(v) if v.kind == DICT => v.data.dict,
-            _ => ptr::null_mut(),
+            Some(v) if v.kind == DICT => v.data.dict.as_ref(),
+            _ => None,
         };
-        ret.data.number = sign_define_from_dict(name.cast_mut(), dict) as i64;
+        ret.data.number = sign_define_from_dict(Some(CStr::from_ptr(name.cast())), dict) as i64;
     }
 }
 
@@ -158,7 +158,7 @@ pub(crate) fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
                 }
             }
         }
-        sign_get_placed(buf, line, id, group, out);
+        sign_get_placed(buf, line, id, group, &mut *out);
     }
 }
 
@@ -353,7 +353,7 @@ pub(crate) fn f_sign_undefine(args: &[Value], ret: &mut Value) {
     unsafe {
         if arg0.kind == LIST && arg1.is_none_or(|v| v.kind == UNKNOWN) {
             let out = return_list(ret, -3);
-            sign_undefine_multiple(arg0.data.list, out);
+            sign_undefine_multiple(arg0.data.list.as_ref(), &mut *out);
             return;
         }
         ret.data.number = -1;

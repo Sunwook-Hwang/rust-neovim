@@ -1357,13 +1357,12 @@ fn ui_flush() {
         })
     }
 }
-/// # Safety
-/// `dictionary` must be null or point to a valid mutable `Dict` on the main editor thread.
-pub unsafe fn reovim_pum_set_event_info(dictionary: *mut crate::value::Dict) {
-    if dictionary.is_null() {
+pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
+    let Some(dictionary) = dictionary else {
         return;
-    }
-    // SAFETY: Caller guarantees `dictionary` is a valid mutable `Dict`; UI pum query runs on the main thread.
+    };
+    let dictionary: *mut crate::value::Dict = dictionary;
+    // SAFETY: `dictionary` is a valid mutable `Dict`; UI pum query runs on the main thread.
     unsafe {
         pum_state(|s| {
             if !s.visible.get() {
@@ -1400,11 +1399,11 @@ pub unsafe fn reovim_pum_set_event_info(dictionary: *mut crate::value::Dict) {
         })
     }
 }
-unsafe fn execute_menu(menu: *mut crate::menu::ownership::Menu, mode: i32) {
-    // SAFETY: Caller passes a valid `Menu` tree live on the main thread.
+fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {
+    // SAFETY: `menu` is a live `Menu` tree on the main editor thread.
     unsafe {
         let mut index = 0;
-        let mut entry = (*menu).children;
+        let mut entry = menu.children;
         while !entry.is_null() {
             if (*entry).modes & (*entry).enabled & mode != 0 {
                 let current = index;
@@ -1830,10 +1829,8 @@ fn preview_text(window: WindowRef, info: Option<&CStr>, line: &mut i32, max_widt
         modifiable.write(0);
     }
 }
-/// # Safety
-/// `info` must be null or a valid NUL-terminated C string on the main editor thread.
-pub unsafe fn reovim_pum_set_info(selected: i32, info: *mut u8) -> *mut c_void {
-    // SAFETY: Caller passes optional NUL-terminated `info` on the main editor thread.
+pub fn reovim_pum_set_info(selected: i32, info: Option<&CStr>) -> *mut c_void {
+    // SAFETY: `info` is an optional `&CStr`; preview window operations run on the main editor thread.
     unsafe {
         if !pum_state(|s| s.visible.get())
             || !crate::input::complete::reovim_compl_match_curr_select(selected)
@@ -1862,10 +1859,9 @@ pub unsafe fn reovim_pum_set_info(selected: i32, info: *mut u8) -> *mut c_void {
                 .write(1);
         }
         let win_ref = WindowRef::from_raw_unchecked(window);
-        let info_cstr = (!info.is_null()).then(|| CStr::from_ptr(info.cast()));
         let mut line = 0;
         let mut width = 0;
-        preview_text(win_ref, info_cstr, &mut line, &mut width);
+        preview_text(win_ref, info, &mut line, &mut width);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
         *crate::value::window::host::redrawing_disabled() -= 1;
         crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID);
@@ -1889,10 +1885,8 @@ fn mouse_event_option(enabled: bool) {
         },
     );
 }
-/// # Safety
-/// `menu` must point to a valid `Menu` tree on the main editor thread.
-pub unsafe fn reovim_pum_show_popupmenu(menu: *mut crate::menu::ownership::Menu) {
-    // SAFETY: Caller passes a valid `Menu` tree live on the main editor thread.
+pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
+    // SAFETY: `menu` is a live `Menu` tree on the main editor thread.
     unsafe {
         undisplay(true);
         pum_state(|state| {
@@ -1909,7 +1903,7 @@ pub unsafe fn reovim_pum_show_popupmenu(menu: *mut crate::menu::ownership::Menu)
                     .cast::<bool>(),
                 *globals_retired::finish_op.get().cast_const().cast::<bool>(),
             );
-            let mut entry = (*menu).children;
+            let mut entry = menu.children;
             while !entry.is_null() {
                 if crate::menu::reovim_menu_is_separator((*entry).displayed)
                     || (*entry).modes & (*entry).enabled & mode != 0
@@ -1926,7 +1920,7 @@ pub unsafe fn reovim_pum_show_popupmenu(menu: *mut crate::menu::ownership::Menu)
             let mut texts: Vec<Box<[u8]>> = Vec::with_capacity(count);
             let mut is_non_empty: Vec<bool> = Vec::with_capacity(count);
             let mut items: Vec<PopupItem> = Vec::with_capacity(count);
-            entry = (*menu).children;
+            entry = menu.children;
             while !entry.is_null() {
                 let text = if crate::menu::reovim_menu_is_separator((*entry).displayed) {
                     c"".as_ptr().cast()
@@ -2021,10 +2015,8 @@ pub unsafe fn reovim_pum_show_popupmenu(menu: *mut crate::menu::ownership::Menu)
         })
     }
 }
-/// # Safety
-/// `path` must be a valid NUL-terminated menu path C string on the main editor thread.
-pub unsafe fn reovim_pum_make_popup(path: *const u8, mouse: i32) {
-    // SAFETY: Caller passes a valid NUL-terminated menu `path` on the main editor thread.
+pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
+    // SAFETY: Main-thread popup menu positioning and lookup follow Neovim window invariants.
     unsafe {
         if mouse == 0 {
             let window = *crate::value::window::host::current_win();
@@ -2060,9 +2052,9 @@ pub unsafe fn reovim_pum_make_popup(path: *const u8, mouse: i32) {
                 );
             }
         }
-        let menu = crate::menu::tree::reovim_menu_find(core::ffi::CStr::from_ptr(path.cast()));
-        if !menu.is_null() {
-            reovim_pum_show_popupmenu(menu);
+        let menu = crate::menu::tree::reovim_menu_find(path);
+        if let Some(menu_ref) = menu.as_mut() {
+            reovim_pum_show_popupmenu(menu_ref);
         }
     }
 }

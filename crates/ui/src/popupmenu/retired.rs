@@ -21,8 +21,11 @@ entry!(
     "pum_set_info",
     pum_set_info,
     (selected: i32, info: *mut u8) -> *mut c_void,
-    // SAFETY: C caller guarantees `info` is null or a valid NUL-terminated string.
-    unsafe { super::reovim_pum_set_info(selected, info) }
+    {
+        // SAFETY: C caller guarantees `info` is null or a valid NUL-terminated string.
+        let info = unsafe { (!info.is_null()).then(|| core::ffi::CStr::from_ptr(info.cast())) };
+        super::reovim_pum_set_info(selected, info)
+    }
 );
 entry!(
     "pum_undisplay",
@@ -77,22 +80,32 @@ entry!(
     "pum_set_event_info",
     pum_set_event_info,
     (dict: *mut crate::value::Dict),
-    // SAFETY: C caller guarantees `dict` is null or a valid mutable `Dict`.
-    unsafe { super::reovim_pum_set_event_info(dict) }
+    {
+        // SAFETY: C caller guarantees `dict` is null or a valid mutable `Dict`.
+        let dict = unsafe { dict.as_mut() };
+        super::reovim_pum_set_event_info(dict)
+    }
 );
 entry!(
     "pum_show_popupmenu",
     pum_show_popupmenu,
     (menu: *mut Menu),
-    // SAFETY: C caller guarantees `menu` points to a valid `Menu` tree.
-    unsafe { super::reovim_pum_show_popupmenu(menu) }
+    {
+        // SAFETY: C caller guarantees `menu` points to a valid `Menu` tree.
+        if let Some(menu) = unsafe { menu.as_mut() } {
+            super::reovim_pum_show_popupmenu(menu)
+        }
+    }
 );
 entry!(
     "pum_make_popup",
     pum_make_popup,
     (path_name: *const u8, use_mouse_pos: i32),
-    // SAFETY: C caller guarantees `path_name` is a valid NUL-terminated menu path.
-    unsafe { super::reovim_pum_make_popup(path_name, use_mouse_pos) }
+    {
+        // SAFETY: C caller guarantees `path_name` is a valid NUL-terminated menu path.
+        let path = unsafe { core::ffi::CStr::from_ptr(path_name.cast()) };
+        super::reovim_pum_make_popup(path, use_mouse_pos)
+    }
 );
 entry!(
     "pum_ui_flush",

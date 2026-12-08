@@ -74,7 +74,7 @@ macro_rules! entry {
 }
 /// # Safety
 /// `argvars` is a non-null `VAR_UNKNOWN`-terminated array of `Value`s from Neovim's eval ABI.
-unsafe fn argvars_slice<'a>(argvars: *mut Value) -> &'a mut [Value] {
+pub(crate) unsafe fn argvars_slice<'a>(argvars: *mut Value) -> &'a mut [Value] {
     let mut len = 0usize;
     // SAFETY: Caller guarantees `argvars` is terminated by `kind == 0` (`VAR_UNKNOWN`) within 20 args.
     unsafe {

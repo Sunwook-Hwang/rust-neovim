@@ -492,7 +492,8 @@ pub(crate) unsafe fn next_search_hl(
 
 /// # Safety
 /// `global` must be a valid `Search` pointer on the main editor thread.
-pub(crate) unsafe fn prepare_search_hl(w: WindowRef, global: *mut Search, n: i32) {
+pub(crate) fn prepare_search_hl(w: WindowRef, global: &mut Search, n: i32) {
+    let global: *mut Search = global;
     // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
     unsafe {
         let mut item = head(w);
@@ -580,15 +581,16 @@ pub(crate) fn check_cur_search_hl(w: WindowRef, s: &mut Search) {
 
 /// # Safety
 /// `global` must be a valid `Search` pointer on the main editor thread.
-pub(crate) unsafe fn prepare_search_hl_line(
+pub(crate) fn prepare_search_hl_line(
     w: WindowRef,
     n: i32,
     min: i32,
     text: &mut *mut u8,
-    global: *mut Search,
+    global: &mut Search,
     attr: &mut i32,
     from_match: &mut bool,
 ) -> bool {
+    let global: *mut Search = global;
     // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
     unsafe {
         let mut item = head(w);
@@ -658,18 +660,19 @@ pub(crate) unsafe fn prepare_search_hl_line(
 
 /// # Safety
 /// `global` must be a valid `Search` pointer on the main editor thread.
-pub(crate) unsafe fn update_search_hl(
+pub(crate) fn update_search_hl(
     w: WindowRef,
     n: i32,
     col: i32,
     text: &mut *mut u8,
-    global: *mut Search,
+    global: &mut Search,
     concealed: &mut i32,
     conceal: &mut i32,
     eol: bool,
     last: &mut bool,
     from_match: &mut bool,
 ) -> i32 {
+    let global: *mut Search = global;
     // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
     unsafe {
         let mut item = head(w);
@@ -829,15 +832,16 @@ pub(crate) fn get_search_match_hl(w: WindowRef, global: &Search, col: i32, attr:
 
 /// # Safety
 /// `positions` must be null or a valid Vimscript `List` on the main editor thread.
-pub(crate) unsafe fn match_add(
+pub(crate) fn match_add(
     w: WindowRef,
     name: &CStr,
     pattern: Option<&CStr>,
     priority: i32,
     mut id: i32,
-    positions: *mut List,
+    positions: Option<&mut List>,
     conceal: Option<&CStr>,
 ) -> i32 {
+    let positions: *mut List = positions.map_or(ptr::null_mut(), core::ptr::from_mut);
     if name.to_bytes().is_empty() || pattern.is_some_and(|p| p.to_bytes().is_empty()) {
         return -1;
     }

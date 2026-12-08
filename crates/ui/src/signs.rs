@@ -655,41 +655,45 @@ pub(crate) fn sign_get_info_dict(sp: &Definition) -> *mut Dict {
 }
 
 /// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict) -> i32 {
-    // SAFETY: Caller supplies optional NUL-terminated `name` and optional valid `Dict` on the main thread.
+pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) -> i32 {
+    let dict_ptr: *const Dict = dict.map_or(ptr::null(), core::ptr::from_ref);
+    // SAFETY: `name` and `dict` are optional live references on the main editor thread.
     unsafe {
         let mut name_buf = [0u8; 65];
-        if name.is_null() {
-            name = value::reovim_tv_dict_get_string(
-                dict,
-                c"name".as_ptr().cast(),
-                false,
-                name_buf.as_mut_ptr(),
-            );
-            if name.is_null() || *name == 0 {
-                return -1;
+        let name_cstr = match name {
+            Some(cstr) => cstr,
+            None => {
+                let raw = value::reovim_tv_dict_get_string(
+                    dict_ptr,
+                    c"name".as_ptr().cast(),
+                    false,
+                    name_buf.as_mut_ptr(),
+                );
+                if raw.is_null() || *raw == 0 {
+                    return -1;
+                }
+                CStr::from_ptr(raw.cast())
             }
-        }
+        };
         let mut attr_bufs = [[0u8; 65]; 6];
         let mut attrs = [ptr::null_mut(); 6];
         let mut priority = -1;
-        if !dict.is_null() {
+        if !dict_ptr.is_null() {
             for (i, key) in [c"icon", c"linehl", c"text", c"texthl", c"culhl", c"numhl"]
                 .iter()
                 .enumerate()
             {
                 attrs[i] = value::reovim_tv_dict_get_string(
-                    dict,
+                    dict_ptr,
                     key.as_ptr().cast(),
                     false,
                     attr_bufs[i].as_mut_ptr(),
                 );
             }
             priority =
-                value::reovim_tv_dict_get_number_def(dict, c"priority".as_ptr().cast(), -1) as i32;
+                value::reovim_tv_dict_get_number_def(dict_ptr, c"priority".as_ptr().cast(), -1)
+                    as i32;
         }
-        let name_cstr = CStr::from_ptr(name.cast());
         let icon_cstr = (!attrs[0].is_null()).then(|| CStr::from_ptr(attrs[0].cast()));
         sign_define_by_name(
             name_cstr, icon_cstr, attrs[2], attrs[1], attrs[3], attrs[4], attrs[5], priority,
@@ -697,20 +701,14 @@ pub(crate) unsafe fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict)
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn sign_define_multiple(list: *const List, out: *mut List) {
-    // SAFETY: Caller supplies optional valid input `List` and writable `out` `List` on the main thread.
+pub(crate) fn sign_define_multiple(list: Option<&List>, out: &mut List) {
+    // SAFETY: `list` and `out` are live Vimscript `List`s on the main editor thread.
     unsafe {
-        let mut node = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
+        let mut node = list.map_or(ptr::null_mut(), |l| l.first);
         while !node.is_null() {
             let tv = ptr::addr_of!((*node).value);
             let result = if (*tv).kind == 5 {
-                sign_define_from_dict(ptr::null_mut(), (*tv).data.dict)
+                sign_define_from_dict(None, (*tv).data.dict.as_ref())
             } else {
                 report_plain_error(SignError::DictRequired);
                 -1
@@ -721,16 +719,10 @@ pub(crate) unsafe fn sign_define_multiple(list: *const List, out: *mut List) {
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn sign_undefine_multiple(list: *const List, out: *mut List) {
-    // SAFETY: Caller supplies optional valid input `List` and writable `out` `List` on the main thread.
+pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut List) {
+    // SAFETY: `list` and `out` are live Vimscript `List`s on the main editor thread.
     unsafe {
-        let mut node = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
+        let mut node = list.map_or(ptr::null_mut(), |l| l.first);
         let mut num_buf = [0u8; 65];
         while !node.is_null() {
             let name = value::reovim_tv_get_string_buf_chk(
@@ -1127,13 +1119,12 @@ pub(crate) fn get_buffer_signs(buffer: BufferRef) -> *mut List {
 }
 
 /// # Safety
-/// `out` must be a valid writable Vimscript `List` on the main editor thread.
-pub(crate) unsafe fn sign_get_placed_in_buf(
+pub(crate) fn sign_get_placed_in_buf(
     buffer: BufferRef,
     line: i32,
     id: i32,
     group: Option<&CStr>,
-    out: *mut List,
+    out: &mut List,
 ) {
     use crate::marktree::iterator::*;
     // SAFETY: `buffer` is a live `BufferRef` and `out` is a valid writable `List` on the main thread.
@@ -1209,14 +1200,12 @@ pub(crate) unsafe fn sign_get_placed_in_buf(
     }
 }
 
-/// # Safety
-/// `out` must be a valid writable Vimscript `List` on the main editor thread.
-pub(crate) unsafe fn sign_get_placed(
+pub(crate) fn sign_get_placed(
     buffer: Option<BufferRef>,
     line: i32,
     id: i32,
     group: Option<&CStr>,
-    out: *mut List,
+    out: &mut List,
 ) {
     // SAFETY: `out` is a valid writable `List` and `firstbuf` heads the live main-thread buffer list.
     unsafe {

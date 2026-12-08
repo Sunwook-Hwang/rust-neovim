@@ -108,7 +108,8 @@ fn next_damage_burst_state(now_ms: u64, last_ms: u64, burst_count: u8) -> (u64, 
     (now_ms, next_count)
 }
 
-unsafe fn windows(mut action: impl FnMut(Terminal)) {
+fn windows(mut action: impl FnMut(Terminal)) {
+    // SAFETY: Main-thread tabpage and window lists are live and traversed without mutating links.
     unsafe {
         let h = retired::refresh_host();
         let mut tab = *crate::startup::globals_retired::first_tabpage

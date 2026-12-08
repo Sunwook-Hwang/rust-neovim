@@ -2187,7 +2187,9 @@ fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut
             return out;
         }
         if opts.present & vim_hf::complete_info_bit() != 0 {
-            let win = crate::popupmenu::reovim_pum_set_info(index as i32, opts.info.data);
+            let info = (!opts.info.data.is_null())
+                .then(|| core::ffi::CStr::from_ptr(opts.info.data.cast()));
+            let win = crate::popupmenu::reovim_pum_set_info(index as i32, info);
             if !win.is_null() {
                 put(
                     &mut out,

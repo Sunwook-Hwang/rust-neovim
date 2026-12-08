@@ -3040,7 +3040,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                 } else {
                     crate::matches::abi::reovim_match_prepare_search_hl(
                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
-                        SEARCH_HIGHLIGHT,
+                        &mut *SEARCH_HIGHLIGHT,
                         state.line,
                     );
                     if state.syntax_last != 0

@@ -194,12 +194,14 @@ unsafe fn close_terminal(term: Terminal) {
         ));
     }
 }
-unsafe fn autocmd(event: i32) {
+fn autocmd(event: i32) {
+    // SAFETY: `CURBUF` is a live main-thread buffer pointer.
     unsafe {
         crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, *CURBUF);
     }
 }
-unsafe fn update_tick(off: usize) {
+fn update_tick(off: usize) {
+    // SAFETY: `CURBUF` is a live main-thread buffer pointer and `off` is a valid `i64` field offset.
     unsafe {
         write(
             *CURBUF,

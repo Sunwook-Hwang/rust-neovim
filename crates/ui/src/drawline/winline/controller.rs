@@ -276,7 +276,7 @@ pub(crate) fn reovim_win_line(
                 n,
                 offset,
                 &mut text,
-                screen_search(),
+                &mut *screen_search(),
                 &mut area.search,
                 &mut area.search_from_match,
             );
@@ -562,7 +562,7 @@ pub(crate) fn reovim_win_line(
                             n,
                             offset,
                             &mut text,
-                            screen_search(),
+                            &mut *screen_search(),
                             &mut match_conceal,
                             &mut match_character,
                             eol_pending,

@@ -59,7 +59,8 @@ const EXITING: *const bool = globals::exiting.get().cast_const().cast();
 /// `&main_loop`
 const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
-unsafe fn current() -> Terminal {
+fn current() -> Terminal {
+    // SAFETY: `CURBUF` is a live main-thread buffer pointer.
     unsafe { read(*CURBUF, retired::transport().buf_term) }
 }
 /// `vterm_keyboard_start_paste` / `vterm_keyboard_end_paste`.

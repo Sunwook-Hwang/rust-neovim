@@ -111,15 +111,17 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),clear_matches(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)));
 entry!("init_search_hl",entry_init_search_hl,(wp:*mut c_void,search_hl:*mut Search)->(),
     init_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&mut *search_hl));
+use crate::signs::retired::argvars_slice;
+
 entry!("prepare_search_hl",entry_prepare_search_hl,(wp:*mut c_void,search_hl:*mut Search,lnum:i32)->(),
-    prepare_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),search_hl,lnum));
+    prepare_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&mut *search_hl,lnum));
 entry!("prepare_search_hl_line",entry_prepare_search_hl_line,(wp:*mut c_void,lnum:i32,mincol:i32,
     line:*mut *mut u8,search_hl:*mut Search,search_attr:*mut i32,from_match:*mut bool)->bool,
-    prepare_search_hl_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),lnum,mincol,&mut *line,search_hl,&mut *search_attr,&mut *from_match));
+    prepare_search_hl_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),lnum,mincol,&mut *line,&mut *search_hl,&mut *search_attr,&mut *from_match));
 entry!("update_search_hl",entry_update_search_hl,(wp:*mut c_void,lnum:i32,col:i32,line:*mut *mut u8,
     search_hl:*mut Search,has_match_conc:*mut i32,match_conc:*mut i32,lcs_eol_todo:bool,
     on_last_col:*mut bool,from_match:*mut bool)->i32,
-    update_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),lnum,col,&mut *line,search_hl,&mut *has_match_conc,&mut *match_conc,lcs_eol_todo,&mut *on_last_col,
+    update_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),lnum,col,&mut *line,&mut *search_hl,&mut *has_match_conc,&mut *match_conc,lcs_eol_todo,&mut *on_last_col,
         &mut *from_match));
 entry!("get_prevcol_hl_flag",entry_get_prevcol_hl_flag,(wp:*mut c_void,search_hl:*mut Search,
     curcol:i32)->bool,get_prevcol_hl_flag(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&*search_hl,curcol));
@@ -127,17 +129,17 @@ entry!("get_search_match_hl",entry_get_search_match_hl,(wp:*mut c_void,search_hl
     char_attr:*mut i32)->(),get_search_match_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&*search_hl,col,&mut *char_attr));
 // `fptr` is the pointer-sized `EvalFuncData` union; the builtins do not read it.
 entry!("f_clearmatches",entry_f_clearmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_clearmatches(argvars,rettv));
+    builtins::f_clearmatches(argvars_slice(argvars),&mut *rettv));
 entry!("f_getmatches",entry_f_getmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_getmatches(argvars,rettv));
+    builtins::f_getmatches(argvars_slice(argvars),&mut *rettv));
 entry!("f_setmatches",entry_f_setmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_setmatches(argvars,rettv));
+    builtins::f_setmatches(argvars_slice(argvars),&mut *rettv));
 entry!("f_matchadd",entry_f_matchadd,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchadd(argvars,rettv));
+    builtins::f_matchadd(argvars_slice(argvars),&mut *rettv));
 entry!("f_matchaddpos",entry_f_matchaddpos,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchaddpos(argvars,rettv));
+    builtins::f_matchaddpos(argvars_slice(argvars),&mut *rettv));
 entry!("f_matcharg",entry_f_matcharg,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matcharg(argvars,rettv));
+    builtins::f_matcharg(argvars_slice(argvars),&mut *rettv));
 entry!("f_matchdelete",entry_f_matchdelete,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
-    builtins::f_matchdelete(argvars,rettv));
-entry!("ex_match",entry_ex_match,(eap:*mut Exarg)->(),builtins::ex_match(eap));
+    builtins::f_matchdelete(argvars_slice(argvars),&mut *rettv));
+entry!("ex_match",entry_ex_match,(eap:*mut Exarg)->(),builtins::ex_match(&mut *eap));
