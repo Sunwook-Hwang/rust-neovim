@@ -441,29 +441,43 @@ function!(current_func_returned,reovim_user_current_func_returned,()->i32,{
     unsafe {(**fn_host::current()).returned}
 });
 
-#[inline]
-unsafe fn duplicate(source: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        let output = crate::allocation::xmalloc(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(source, output, length);
-        *output.add(length) = 0;
-        output
+use crate::allocation::reovim_xstrnsave as duplicate;
+
+/// Pure Safe Rust formatter for `cat_func_name` (expands leading `K_SPECIAL`/`<SNR>` byte into `"<SNR>"`).
+/// Returns the written length (`(capacity - 1)` when truncated, or `total`).
+pub(crate) fn format_func_name_into(raw_name: &[u8], out: &mut [u8]) -> i32 {
+    let script = raw_name.first() == Some(&128) && raw_name.len() > 3;
+    let source = if script { &raw_name[3..] } else { raw_name };
+    let prefix = if script {
+        b"<SNR>".as_slice()
+    } else {
+        b"".as_slice()
+    };
+    let total = source.len() + prefix.len();
+    if let Some(cap) = out.len().checked_sub(1) {
+        let used = prefix.len().min(cap);
+        out[..used].copy_from_slice(&prefix[..used]);
+        let copied = source.len().min(cap - used);
+        out[used..used + copied].copy_from_slice(&source[..copied]);
+        out[used + copied] = 0;
+    }
+    if total as i32 >= out.len() as i32 {
+        (out.len() as i32).wrapping_sub(1)
+    } else {
+        total as i32
     }
 }
+
 function!(cat_func_name,reovim_user_cat_func_name,(buffer:*mut u8,capacity:usize,fp:*const Function)->i32,{
+    // SAFETY: `fp` has a NUL-terminated `name`, and `buffer` has `capacity` writable bytes.
     unsafe {
-        let script=!func_is_global(fp) && (*fp).name_len>3;
-        let source=if script {name(fp).add(3)}else{name(fp)};
-        let length=garray::string_len(source);
-        let total=length+if script {5}else{0};
-        if capacity>0 {
-            let prefix=if script {b"<SNR>".as_slice()}else{b"".as_slice()};
-            let used=prefix.len().min(capacity-1);
-            ptr::copy_nonoverlapping(prefix.as_ptr(),buffer,used);
-            let copied=length.min(capacity-1-used);
-            ptr::copy_nonoverlapping(source,buffer.add(used),copied);*buffer.add(used+copied)=0;
-        }
-        if total as i32>=capacity as i32 {(capacity as i32).wrapping_sub(1)}else{total as i32}
+        let raw = core::ffi::CStr::from_ptr(name(fp).cast()).to_bytes();
+        let out = if capacity == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(buffer, capacity)
+        };
+        format_func_name_into(raw, out)
     }
 });
 function!(alloc_ufunc,reovim_user_alloc_ufunc,(key:*const u8,length:usize)->*mut Function,{
@@ -2184,5 +2198,23 @@ mod heredoc_tests {
             super::parse_func_flags_bytes(b"  \" comment", true),
             (0, 2, false)
         );
+    }
+
+    #[test]
+    fn format_func_name_into_expands_snr_and_truncates() {
+        let mut buf = [0xAAu8; 20];
+        let len = super::format_func_name_into(b"MyFunc", &mut buf);
+        assert_eq!(len, 6);
+        assert_eq!(&buf[..7], b"MyFunc\0");
+
+        let snr_raw = b"\x80\xfdR12_Helper";
+        let len = super::format_func_name_into(snr_raw, &mut buf);
+        assert_eq!(len, 14);
+        assert_eq!(&buf[..15], b"<SNR>12_Helper\0");
+
+        let mut tiny = [0xAAu8; 6];
+        let trunc = super::format_func_name_into(snr_raw, &mut tiny);
+        assert_eq!(trunc, 5);
+        assert_eq!(&tiny, b"<SNR>\0");
     }
 }

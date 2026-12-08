@@ -152,8 +152,9 @@ unsafe fn sub_error(kind: i32, text: *const u8, length: i32) {
     }
 }
 
-unsafe fn expression(s: *const u8) -> bool {
-    unsafe { *s == b'\\' && *s.add(1) == b'=' }
+#[inline]
+fn is_sub_expr(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\\=")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -371,7 +372,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             (*m).ic = 0;
         }
         assert!(!sub.is_null());
-        if expression(sub) {
+        if is_sub_expr(core::ffi::CStr::from_ptr(sub.cast()).to_bytes()) {
             let replacement = reovim_xstrdup(sub);
             reovim_xfree(sub.cast());
             sub = replacement;
@@ -397,7 +398,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             && !pat.is_null()
             && patlen > 0
             && re_multiline((*m).prog.cast()) == 0
-            && !expression(sub)
+            && !is_sub_expr(core::ffi::CStr::from_ptr(sub.cast()).to_bytes())
             && sub_bytes
                 .iter()
                 .all(|&b| (0x20..=0x7E).contains(&b) && !matches!(b, b'\\' | b'&' | b'~'))
@@ -784,7 +785,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 }
                                 reovim_base::editor_globals::add_sub_nsubs(1);
                                 did_sub = true;
-                                if !expression(sub) {
+                                if !is_sub_expr(core::ffi::CStr::from_ptr(sub.cast()).to_bytes()) {
                                     break 'replace;
                                 }
                             }

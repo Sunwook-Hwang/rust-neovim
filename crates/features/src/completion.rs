@@ -980,18 +980,54 @@ thread_local! {
     static LUA_NAME_CACHE: RefCell<LuaNameCache> = const { RefCell::new(LuaNameCache::new()) };
 }
 
-fn fuzzy_item_order(a: &FuzzyString, b: &FuzzyString, function_sort: bool) -> core::cmp::Ordering {
+/// Pure Safe Rust comparator for completion match byte slices (`<...>` sorts last when `function_sort`).
+pub(crate) fn compare_completion_bytes(
+    left: &[u8],
+    right: &[u8],
+    function_sort: bool,
+) -> core::cmp::Ordering {
     if function_sort {
-        // SAFETY: `a.text` and `b.text` are valid NUL-terminated expansion entries.
-        unsafe {
-            let a_special = *a.text == b'<';
-            let b_special = *b.text == b'<';
-            if a_special != b_special {
-                return a_special.cmp(&b_special);
-            }
+        match (left.first() == Some(&b'<'), right.first() == Some(&b'<')) {
+            (false, true) => return core::cmp::Ordering::Less,
+            (true, false) => return core::cmp::Ordering::Greater,
+            _ => {}
         }
     }
-    b.score.cmp(&a.score).then_with(|| a.index.cmp(&b.index))
+    left.cmp(right)
+}
+
+/// Pure Safe Rust comparator for fuzzy match metadata.
+pub(crate) fn compare_fuzzy_meta(
+    a_special: bool,
+    a_score: i32,
+    a_index: i32,
+    b_special: bool,
+    b_score: i32,
+    b_index: i32,
+    function_sort: bool,
+) -> core::cmp::Ordering {
+    if function_sort && a_special != b_special {
+        return a_special.cmp(&b_special);
+    }
+    b_score.cmp(&a_score).then_with(|| a_index.cmp(&b_index))
+}
+
+fn fuzzy_item_order(a: &FuzzyString, b: &FuzzyString, function_sort: bool) -> core::cmp::Ordering {
+    let (a_special, b_special) = if function_sort {
+        // SAFETY: `a.text` and `b.text` are valid NUL-terminated expansion entries.
+        unsafe { (*a.text == b'<', *b.text == b'<') }
+    } else {
+        (false, false)
+    };
+    compare_fuzzy_meta(
+        a_special,
+        a.score,
+        a.index,
+        b_special,
+        b.score,
+        b.index,
+        function_sort,
+    )
 }
 
 unsafe fn export_matches_from_slice(
@@ -1023,15 +1059,9 @@ unsafe fn export_fuzzy_matches(
     if items.len() > 1 {
         items.sort_unstable_by(|a, b| fuzzy_item_order(a, b, function_sort));
     }
-    // SAFETY: Caller expects a FreeWild-compatible `xmalloc` array of `*mut u8` pointers.
-    unsafe {
-        let out = crate::options::retired::xmalloc(core::mem::size_of_val(items)).cast::<*mut u8>();
-        for (i, item) in items.iter().enumerate() {
-            *out.add(i) = item.text;
-        }
-        *matches = out;
-        *count = items.len() as i32;
-    }
+    let ptrs: Vec<*mut u8> = items.iter().map(|item| item.text).collect();
+    // SAFETY: `matches` and `count` follow the `export_matches_from_slice` contract.
+    unsafe { export_matches_from_slice(&ptrs, matches, count) };
 }
 
 export!(reovim_match_str, (text:*mut u8,expression:*mut crate::regex::Match,matches:*mut *mut u8,index:i32,test_only:bool,fuzzy:bool,pattern:*const u8,fuzzy_matches:*mut FuzzyString) -> bool, {
@@ -1176,23 +1206,9 @@ export!(reovim_ExpandGeneric, (pattern:*const u8,xp:*mut c_void,expression:*mut 
         }
         if !items.is_empty() {
             if sort {
-                fn cmp_plain(left: &*mut u8, right: &*mut u8) -> core::cmp::Ordering {
-                    // SAFETY: Both pointers are valid NUL-terminated expansion entries owned by `items`.
-                    unsafe { bytes(*left).cmp(bytes(*right)) }
-                }
-                fn cmp_function(left: &*mut u8, right: &*mut u8) -> core::cmp::Ordering {
-                    // SAFETY: Both pointers are valid NUL-terminated expansion entries owned by `items`.
-                    unsafe {
-                        match (**left == b'<', **right == b'<') {
-                            (false, true) => core::cmp::Ordering::Less,
-                            (true, false) => core::cmp::Ordering::Greater,
-                            _ => bytes(*left).cmp(bytes(*right)),
-                        }
-                    }
-                }
-                let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering =
-                    if function_sort { cmp_function } else { cmp_plain };
-                items.sort_unstable_by(cmp);
+                items.sort_unstable_by(|left, right| {
+                    compare_completion_bytes(bytes(*left), bytes(*right), function_sort)
+                });
             }
             export_matches_from_slice(&items, matches, count);
             crate::options::host::reset_highlight_expansion();
@@ -3717,29 +3733,41 @@ struct PreviewVector {
     capacity: usize,
     items: *mut u8,
 }
-unsafe fn preview_push(vector: *mut PreviewVector, value: *const u8, item_size: usize) {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        if (*vector).size == (*vector).capacity {
-            let capacity = if (*vector).capacity == 0 {
-                8
-            } else {
-                (*vector).capacity * 2
-            };
-            let items = crate::options::retired::xmalloc(capacity * item_size);
-            if (*vector).size != 0 {
-                ptr::copy_nonoverlapping((*vector).items, items, (*vector).size * item_size);
+
+impl PreviewVector {
+    fn push_bytes(&mut self, src: &[u8]) {
+        let item_size = src.len();
+        // SAFETY: `self` is a valid `kvec_t`-layout vector with element stride `item_size`.
+        unsafe {
+            if self.size == self.capacity {
+                let capacity = if self.capacity == 0 {
+                    8
+                } else {
+                    self.capacity * 2
+                };
+                let items = crate::options::retired::xmalloc(capacity * item_size);
+                if self.size != 0 {
+                    ptr::copy_nonoverlapping(self.items, items, self.size * item_size);
+                }
+                crate::allocation::xfree(self.items.cast());
+                self.items = items;
+                self.capacity = capacity;
             }
-            crate::allocation::xfree((*vector).items.cast());
-            (*vector).items = items;
-            (*vector).capacity = capacity;
+            ptr::copy_nonoverlapping(
+                src.as_ptr(),
+                self.items.add(self.size * item_size),
+                item_size,
+            );
+            self.size += 1;
         }
-        ptr::copy_nonoverlapping(
-            value,
-            (*vector).items.add((*vector).size * item_size),
-            item_size,
-        );
-        (*vector).size += 1;
+    }
+
+    fn push_typed<T: Copy>(&mut self, value: T) {
+        let item_size = core::mem::size_of::<T>();
+        // SAFETY: `value` is a `Copy` C-ABI value of `item_size` bytes.
+        let src =
+            unsafe { core::slice::from_raw_parts((&raw const value).cast::<u8>(), item_size) };
+        self.push_bytes(src);
     }
 }
 unsafe fn preview_copy_view(window: *mut c_void, view: *mut c_void, restore: bool) {
@@ -3778,7 +3806,7 @@ internal!(reovim_cmdpreview_prepare, (info:*mut c_void) -> (), {
                 *field::<crate::value::mbyte::Position>(saved,*layout.add(19))=load(buffer,*layout.add(9));
                 *field::<i64>(saved,*layout.add(20))=load(buffer,*layout.add(10));
                 reovim_cmdpreview_save_undo(field(saved,*layout.add(21)),buffer);
-                preview_push(buffers,saved.cast(),*layout.add(5));
+                (*buffers).push_bytes(core::slice::from_raw_parts(saved.cast::<u8>(), *layout.add(5)));
                 crate::options::host::cmdpreview_clear_undo(buffer);
                 *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).field(reovim_state::typed_refs::buf::UNDOLEVELS)=i32::MAX as i64;
             }
@@ -3788,7 +3816,7 @@ internal!(reovim_cmdpreview_prepare, (info:*mut c_void) -> (), {
             preview_copy_view(window,field(saved,*layout.add(24)),false);
             *field::<i32>(saved,*layout.add(25))=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::CURSORLINE);
             *field::<i32>(saved,*layout.add(26))=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::CURSORCOLUMN);
-            preview_push(windows,saved.cast(),*layout.add(6));
+            (*windows).push_bytes(core::slice::from_raw_parts(saved.cast::<u8>(), *layout.add(6)));
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::CURSORLINE)=0;*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::CURSORCOLUMN)=0;
         }
         window=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::NEXT).cast();
@@ -3948,19 +3976,6 @@ internal!(reovim_getcmdline_prompt, (first:i32,prompt:*const u8,highlight:i32,ex
     result
 });
 
-unsafe fn command_array_push(
-    array: *mut crate::decoration::ApiArray,
-    object: crate::decoration::ApiObject,
-) {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        preview_push(
-            array.cast(),
-            (&object as *const crate::decoration::ApiObject).cast(),
-            core::mem::size_of::<crate::decoration::ApiObject>(),
-        );
-    }
-}
 internal!(reovim_ui_ext_cmdline_block_append, (indent:usize,line:*const u8) -> (), {
     use crate::decoration::{ApiArray,ApiData,ApiObject,ApiString};
     let length=bytes(line).len();
@@ -3968,13 +3983,15 @@ internal!(reovim_ui_ext_cmdline_block_append, (indent:usize,line:*const u8) -> (
     ptr::write_bytes(text,b' ',indent);
     ptr::copy_nonoverlapping(line,text.add(indent),length+1);
     let mut item=ApiArray{size:0,capacity:0,items:ptr::null_mut()};
-    command_array_push(&mut item,ApiObject{kind:2,data:ApiData{integer:0}});
-    command_array_push(&mut item,ApiObject{kind:4,data:ApiData{string:ApiString{data:text,size:indent+length}}});
-    command_array_push(&mut item,ApiObject{kind:2,data:ApiData{integer:0}});
+    let item_vec = (&raw mut item).cast::<PreviewVector>();
+    (*item_vec).push_typed(ApiObject{kind:2,data:ApiData{integer:0}});
+    (*item_vec).push_typed(ApiObject{kind:4,data:ApiData{string:ApiString{data:text,size:indent+length}}});
+    (*item_vec).push_typed(ApiObject{kind:2,data:ApiData{integer:0}});
     let mut content=ApiArray{size:0,capacity:0,items:ptr::null_mut()};
-    command_array_push(&mut content,ApiObject{kind:5,data:ApiData{array:item}});
+    let content_vec = (&raw mut content).cast::<PreviewVector>();
+    (*content_vec).push_typed(ApiObject{kind:5,data:ApiData{array:item}});
     let block=crate::completion::ex_getln_retired::c_reovim_cmdline_block();
-    command_array_push(block,ApiObject{kind:5,data:ApiData{array:content}});
+    (*block.cast::<PreviewVector>()).push_typed(ApiObject{kind:5,data:ApiData{array:content}});
     if (*block).size>1 { crate::options::retired::ui_call_cmdline_block_append(content); }
     else { crate::options::retired::ui_call_cmdline_block_show(*block); }
 });
@@ -4002,20 +4019,12 @@ struct CommandParserColors {
     items: *mut CommandParserChunk,
     inline: [CommandParserChunk; 16],
 }
-unsafe fn command_color_push(vector: *mut PreviewVector, start: i32, end: i32, highlight: i32) {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        let chunk = CommandColor {
-            start,
-            end,
-            highlight,
-        };
-        preview_push(
-            vector,
-            (&chunk as *const CommandColor).cast(),
-            core::mem::size_of::<CommandColor>(),
-        );
-    }
+fn command_color_push(vector: &mut PreviewVector, start: i32, end: i32, highlight: i32) {
+    vector.push_typed(CommandColor {
+        start,
+        end,
+        highlight,
+    });
 }
 internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_void) -> (), {
     let text=command_load::<*const u8>(line.cast_mut(),0);
@@ -4030,9 +4039,9 @@ internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_void) ->
     let ast=crate::options::retired::viml_pexpr_parse(state,crate::options::CMDLINE_EXPRESSION_FLAGS);
     crate::options::retired::viml_pexpr_free_ast(ast);
     crate::options::retired::viml_parser_destroy(state);
-    let output=field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR);
-    (*output).capacity=colors.size;
-    (*output).items=crate::allocation::xrealloc((*output).items.cast(),colors.size*core::mem::size_of::<CommandColor>()).cast();
+    let output=&mut *field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR);
+    output.capacity=colors.size;
+    output.items=crate::allocation::xrealloc(output.items.cast(),colors.size*core::mem::size_of::<CommandColor>()).cast();
     let mut previous=0;
     for index in 0..colors.size {
         let chunk=colors.items.add(index).read();
@@ -4193,7 +4202,7 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
             if !(previous<=start && start<length as i64) { command_color_error(3,index,start,0,previous,length,ptr::null());printed=true;failed=true;break 'work; }
             let text=command_load::<*mut u8>(line,0);
             if *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(start as usize) as usize)==0 { command_color_error(5,index,start,0,0,0,ptr::null());printed=true;failed=true;break 'work; }
-            if start!=previous { command_color_push(colors,previous as i32,start as i32,0); }
+            if start!=previous { command_color_push(&mut *colors,previous as i32,start as i32,0); }
             let second=(*(*chunk).first).next;
             let end=crate::value::reovim_tv_get_number_chk(ptr::addr_of!((*second).value),&mut conversion);
             if conversion { failed=true;break 'work; }
@@ -4204,11 +4213,11 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
             let group=crate::value::reovim_tv_get_string_buf_chk(ptr::addr_of!((*(*chunk).last).value),number.as_mut_ptr());
             if group.is_null() { failed=true;break 'work; }
             let highlight=crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id_len(group,bytes(group).len());
-            command_color_push(colors,start as i32,end as i32,highlight);
+            command_color_push(&mut *colors,start as i32,end as i32,highlight);
             index+=1;item=(*item).next;
         }
         let length=command_load::<i32>(line,2);
-        if previous<length as i64 { command_color_push(colors,previous as i32,length,0); }
+        if previous<length as i64 { command_color_push(&mut *colors,previous as i32,length,0); }
         *errors=0;break 'work;
     }
     if failed {
@@ -5257,5 +5266,46 @@ mod context_parse_tests {
         assert!(super::command_prefix_equal(b"ec", b"ec", 5));
         assert!(!super::command_prefix_equal(b"ec", b"echo", 5));
         assert!(super::command_prefix_equal(b"", b"anything", 0));
+    }
+
+    #[test]
+    fn completion_comparators_order_plain_function_and_fuzzy_matches() {
+        use super::{compare_completion_bytes, compare_fuzzy_meta};
+        use core::cmp::Ordering;
+
+        assert_eq!(
+            compare_completion_bytes(b"<SNR>1_foo", b"Bar", false),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_completion_bytes(b"<SNR>1_foo", b"Bar", true),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_completion_bytes(b"Bar", b"<SNR>1_foo", true),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_completion_bytes(b"<SNR>1_a", b"<SNR>1_b", true),
+            Ordering::Less
+        );
+
+        // Higher fuzzy score sorts first; tie breaks by original index; `<` sorts last for functions.
+        assert_eq!(
+            compare_fuzzy_meta(false, 90, 2, false, 80, 1, false),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_fuzzy_meta(false, 80, 1, false, 80, 2, false),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_fuzzy_meta(true, 100, 0, false, 10, 5, true),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_fuzzy_meta(true, 100, 0, false, 10, 5, false),
+            Ordering::Less
+        );
     }
 }

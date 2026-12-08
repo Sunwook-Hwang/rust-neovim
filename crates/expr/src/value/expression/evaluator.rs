@@ -65,6 +65,7 @@ macro_rules! evaluation {
         }
     };
 }
+#[cfg(test)]
 #[inline]
 fn skip_ascii_whitespace_bytes(bytes: &[u8]) -> usize {
     bytes
@@ -79,22 +80,7 @@ fn skip_ascii_digits_bytes(bytes: &[u8]) -> usize {
         .position(|b| !b.is_ascii_digit())
         .unwrap_or(bytes.len())
 }
-#[inline]
-unsafe fn whitespace(p: *mut u8) -> *mut u8 {
-    // SAFETY: terminated command buffer; skipwhite recognizes ASCII space/tab only.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(skip_ascii_whitespace_bytes(bytes))
-    }
-}
-#[inline]
-unsafe fn digits(p: *mut u8) -> *mut u8 {
-    // SAFETY: terminated source buffer.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(skip_ascii_digits_bytes(bytes))
-    }
-}
+use crate::text::{reovim_text_skipdigits as digits, reovim_text_skipwhite as whitespace};
 #[inline]
 fn is_evaluating(arg: Option<&EvalArg>) -> bool {
     arg.is_some_and(|a| a.flags & 1 != 0)

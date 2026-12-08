@@ -159,9 +159,7 @@ unsafe fn buffer_dialog(all: bool, text: *mut u8) -> i32 {
 fn id(i: usize) -> i32 {
     super::ex_cmds_retired::reovim_buffer_command_ids[i]
 }
-unsafe fn current() -> *mut c_void {
-    unsafe { *super::ranges::buffer() }
-}
+use super::ranges::cur_buffer as current;
 use super::ranges::cur_window as window;
 unsafe fn reference(b: *mut c_void) -> BufferReference {
     unsafe {
@@ -884,7 +882,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                         super::ranges::read(b, 3),
                     );
                 }
-            } else if is_quickfix(e) {
+            } else if is_quickfix(&*e) {
                 qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e.cast());
                 assert!((*e).line1 >= 0);
                 if qf_size == 0 || (*e).line1 as usize > qf_size {
@@ -980,7 +978,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
                         break;
                     }
                 }
-                if is_quickfix(e) {
+                if is_quickfix(&*e) {
                     assert!(i >= 0);
                     if i as usize >= qf_size || i >= (*e).line2 {
                         break;
@@ -1047,8 +1045,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
         }
     }
 }
-unsafe fn is_quickfix(e: *mut Exarg) -> bool {
-    unsafe { [8, 9, 10, 11].iter().any(|i| (*e).cmdidx == id(*i)) }
+fn is_quickfix(e: &Exarg) -> bool {
+    [8, 9, 10, 11].iter().any(|&i| e.cmdidx == id(i))
 }
 
 #[cfg(test)]
