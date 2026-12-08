@@ -504,9 +504,8 @@ pub mod host_fns {
         emit_msg(text, 0);
     }
     #[inline]
-    pub(crate) fn fileinfo_truncate(text: &CStr) -> *mut u8 {
-        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-        unsafe { crate::message::reovim_msg_trunc(text.as_ptr().cast_mut().cast(), false, 0) }
+    pub(crate) fn fileinfo_truncate(buf: &mut [u8]) -> Option<&CStr> {
+        crate::message::msg_trunc_buf(buf, false, 0)
     }
     #[inline]
     pub(crate) fn fileinfo_keep_message(text: &CStr) {
@@ -558,18 +557,8 @@ pub mod host_fns {
         crate::message::host::ui_flush();
     }
     #[inline]
-    pub(crate) fn write_message_success() -> *mut u8 {
-        // SAFETY: Static NUL-terminated literals and editor `IO_BUFFER` on the main thread.
-        unsafe {
-            crate::message::reovim_msg_progress(
-                super::IO_BUFFER,
-                c"bufwrite".as_ptr().cast(),
-                c"success".as_ptr().cast(),
-                0,
-                true,
-                true,
-            )
-        }
+    pub(crate) fn write_message_success(buf: &mut [u8]) -> &CStr {
+        crate::message::msg_progress_buf(buf, c"bufwrite", c"success", 0, true, true)
     }
     #[inline]
     pub(crate) fn write_damage_warning() {
@@ -1732,10 +1721,9 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn default_fmark() -> *mut c_void {
         std::thread_local! {
-            static DEFAULT_FMARK: core::cell::UnsafeCell<crate::value::abi_types::Mark> =
-                const { core::cell::UnsafeCell::new(default_fmark_value()) };
+            static DEFAULT_FMARK: crate::value::abi_types::Mark = const { default_fmark_value() };
         }
-        DEFAULT_FMARK.with(|mark| mark.get().cast())
+        DEFAULT_FMARK.with(|mark| core::ptr::from_ref(mark).cast_mut().cast())
     }
     #[inline]
     pub(crate) fn emit_write_error(

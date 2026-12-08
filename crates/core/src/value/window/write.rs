@@ -2301,10 +2301,10 @@ fn buf_write(
                         c" written"
                     });
                 }
-                let msg = super::host::write_message_success();
-                if !msg.is_null() {
-                    super::host::fileinfo_keep_message(CStr::from_ptr(msg.cast()));
-                }
+                let io_len = crate::garray::string_len(super::IO_BUFFER);
+                let io_slice = core::slice::from_raw_parts_mut(super::IO_BUFFER, io_len + 1);
+                let msg = super::host::write_message_success(io_slice);
+                super::host::fileinfo_keep_message(msg);
             }
             if reset_changed
                 && whole
