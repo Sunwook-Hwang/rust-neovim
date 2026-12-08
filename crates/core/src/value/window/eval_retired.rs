@@ -312,16 +312,29 @@ pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
             .write(crate::value::abi_types::Config::default());
     }
 }
+const WIN_NS_SET_FIELD: reovim_base::typed_refs::FieldOffset<
+    reovim_base::typed_refs::WindowTag,
+    Set,
+> = reovim_base::typed_refs::FieldOffset::new(win::NS_SET.offset());
+
 pub(crate) fn reovim_window_init_namespace_set(
     live_win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
 ) {
-    // SAFETY: `live_win` is a live writable `win_T` with `w_ns_set` at `win::NS_SET`.
-    unsafe {
-        live_win
-            .field_ptr(win::NS_SET)
-            .cast::<Set>()
-            .write_bytes(0, 1);
-    }
+    live_win.write(
+        WIN_NS_SET_FIELD,
+        Set {
+            hash: crate::maps::MapHash {
+                buckets: 0,
+                size: 0,
+                occupied: 0,
+                upper: 0,
+                keys: 0,
+                capacity: 0,
+                hash: ptr::null_mut(),
+            },
+            keys: ptr::null_mut(),
+        },
+    );
 }
 pub(crate) use alist_unlink as reovim_window_unlink_alist;
 pub(crate) fn reovim_window_destroy_namespace_set(
@@ -1336,5 +1349,18 @@ mod tests {
         assert_eq!(float_anchor_cstr(3), c"SE");
         assert_eq!(float_anchor_cstr(-1), c"NW");
         assert_eq!(float_anchor_cstr(99), c"NW");
+    }
+
+    #[test]
+    fn win_ns_set_field_and_layout_match_zero_init_invariant() {
+        assert_eq!(WIN_NS_SET_FIELD.offset(), win::NS_SET.offset());
+        assert_eq!(
+            size_of::<Set>(),
+            size_of::<crate::maps::MapHash>() + size_of::<*mut u8>()
+        );
+        assert_eq!(
+            size_of::<crate::maps::MapHash>(),
+            6 * size_of::<u32>() + size_of::<*mut u32>()
+        );
     }
 }

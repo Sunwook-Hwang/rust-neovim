@@ -60,30 +60,26 @@ pub struct Ast {
     pub error: Error,
     pub root: *mut Node,
 }
-/// # Safety
-/// Base is nonzero unless the original zero-value or zero-exponent shortcut applies.
-pub(crate) unsafe fn reovim_viml_scale(num: f64, base: u8, exponent: u64, negative: bool) -> f64 {
-    unsafe {
-        if num == 0.0 || exponent == 0 {
-            return num;
-        }
-        crate::viml::retired::reovim_viml_check(base != 0);
-        let mut exp = exponent;
-        let mut power = f64::from(base);
-        let mut result = num;
-        while exp != 0 {
-            if exp & 1 != 0 {
-                if negative {
-                    result /= power;
-                } else {
-                    result *= power;
-                }
-            }
-            exp >>= 1;
-            power *= power;
-        }
-        result
+pub(crate) fn reovim_viml_scale(num: f64, base: u8, exponent: u64, negative: bool) -> f64 {
+    if num == 0.0 || exponent == 0 {
+        return num;
     }
+    crate::viml::retired::reovim_viml_check(base != 0);
+    let mut exp = exponent;
+    let mut power = f64::from(base);
+    let mut result = num;
+    while exp != 0 {
+        if exp & 1 != 0 {
+            if negative {
+                result /= power;
+            } else {
+                result *= power;
+            }
+        }
+        exp >>= 1;
+        power *= power;
+    }
+    result
 }
 /// # Safety
 /// The caller initializes remaining span/payload fields before reading them.
@@ -99,23 +95,19 @@ pub(crate) unsafe fn reovim_viml_new_node(kind: i32) -> *mut Node {
 /// # Safety
 /// AST is acyclic, owns all nodes and only string nodes own their data allocation.
 pub unsafe fn reovim_viml_free_ast(mut ast: Ast) {
+    // SAFETY: Caller guarantees `ast` is acyclic and owns all nodes and string buffers.
     unsafe {
-        let mut storage = MaybeUninit::<Vector<*mut *mut Node, 16>>::uninit();
-        let stack = storage.as_mut_ptr();
-        initialize(stack);
-        push(stack, ptr::addr_of_mut!(ast.root));
-        while (*stack).size != 0 {
-            let current = *(*stack).items.add((*stack).size - 1);
+        let mut stack: Vec<*mut *mut Node> = Vec::with_capacity(16);
+        stack.push(ptr::addr_of_mut!(ast.root));
+        while let Some(&current) = stack.last() {
             if false {
-                for index in 0..(*stack).size - 1 {
-                    crate::viml::retired::reovim_viml_check(
-                        **(*stack).items.add(index) != *current,
-                    );
+                for &item in &stack[..stack.len() - 1] {
+                    crate::viml::retired::reovim_viml_check(*item != *current);
                 }
             }
             if (*current).is_null() {
-                crate::viml::retired::reovim_viml_check((*stack).size == 1);
-                (*stack).size -= 1;
+                crate::viml::retired::reovim_viml_check(stack.len() == 1);
+                stack.pop();
             } else if !(*(*current)).children.is_null() {
                 if false {
                     let maximum = *(&raw const crate::viml::expressions::retired::node_maxchildren
@@ -130,11 +122,11 @@ pub unsafe fn reovim_viml_free_ast(mut ast: Ast) {
                         (*child).next.is_null() || (*(*child).next).next.is_null()
                     });
                 }
-                push(stack, ptr::addr_of_mut!((*(*current)).children));
+                stack.push(ptr::addr_of_mut!((*(*current)).children));
             } else if !(*(*current)).next.is_null() {
-                push(stack, ptr::addr_of_mut!((*(*current)).next));
+                stack.push(ptr::addr_of_mut!((*(*current)).next));
             } else {
-                (*stack).size -= 1;
+                stack.pop();
                 if matches!((*(*current)).kind, 26 | 27) {
                     crate::allocation::xfree((*(*current)).data.string.value.cast());
                 }
@@ -142,12 +134,9 @@ pub unsafe fn reovim_viml_free_ast(mut ast: Ast) {
                 *current = ptr::null_mut();
             }
         }
-        destroy(stack);
     }
 }
-/// # Safety
-/// Position is an initialized Native value; columns use unsigned wrapping arithmetic.
-pub unsafe extern "C" fn reovim_viml_shift_position(position: Position, shift: usize) -> Position {
+pub(crate) fn reovim_viml_shift_position(position: Position, shift: usize) -> Position {
     Position {
         line: position.line,
         column: position.column.wrapping_add(shift),
@@ -245,27 +234,24 @@ const NODE_PROPERTIES: [(i32, i32); 39] = [
     (3, 108),  // kExprNodeAssignment
 ];
 
-/// # Safety
-/// Kind is one of the original ExprASTNodeType values.
-pub unsafe extern "C" fn reovim_viml_node_level(kind: i32) -> i32 {
+pub(crate) fn reovim_viml_node_level(kind: i32) -> i32 {
     NODE_PROPERTIES[kind as usize].0
 }
-/// # Safety
-/// Parse type is an initialized original enum value.
-pub unsafe extern "C" fn reovim_viml_assignment_parse(kind: i32) -> bool {
+pub(crate) fn reovim_viml_assignment_parse(kind: i32) -> bool {
     matches!(kind, 2 | 3)
 }
 /// # Safety
 /// Stack contains initialized, acyclic AST links. New operator is uniquely owned.
 pub(crate) unsafe fn reovim_viml_binary_operator(
     state: *const State,
-    stack: *mut Vector<*mut *mut Node, 16>,
+    stack: &mut Vec<*mut *mut Node>,
     operator: *mut Node,
-    wanted: *mut i32,
-    error: *mut Error,
+    wanted: &mut i32,
+    error: &mut Error,
 ) -> bool {
+    // SAFETY: Caller guarantees `stack` holds valid acyclic AST links, `operator` is uniquely owned, and `state` is valid.
     unsafe {
-        crate::viml::retired::reovim_viml_check((*stack).size != 0);
+        crate::viml::retired::reovim_viml_check(!stack.is_empty());
         let level = if matches!((*operator).kind, 5 | 10) {
             15
         } else {
@@ -276,7 +262,7 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
         let mut top_level = 0;
         let mut top_ass = 0;
         loop {
-            let new_link = *(*stack).items.add((*stack).size - 1);
+            let new_link = stack[stack.len() - 1];
             let new_top = *new_link;
             crate::viml::retired::reovim_viml_check(!new_top.is_null());
             let (new_level, new_ass) = NODE_PROPERTIES[(*new_top).kind as usize];
@@ -285,12 +271,12 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             {
                 break;
             }
-            (*stack).size -= 1;
+            stack.pop();
             top_link = new_link;
             top = new_top;
             top_level = new_level;
             top_ass = new_ass;
-            if level == top_level && top_ass == i32::from(b'r') || (*stack).size == 0 {
+            if level == top_level && top_ass == i32::from(b'r') || stack.is_empty() {
                 break;
             }
         }
@@ -299,8 +285,8 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             *top_link = operator;
             (*operator).children = top;
             crate::viml::retired::reovim_viml_check((*top).next.is_null());
-            push(stack, top_link);
-            push(stack, ptr::addr_of_mut!((*top).next));
+            stack.push(top_link);
+            stack.push(ptr::addr_of_mut!((*top).next));
         } else {
             crate::viml::retired::reovim_viml_check(
                 top_level == level && top_ass == i32::from(b'r'),
@@ -311,15 +297,15 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             (*operator).children = (*(*top).children).next;
             (*(*top).children).next = operator;
             crate::viml::retired::reovim_viml_check((*(*operator).children).next.is_null());
-            push(stack, top_link);
-            push(stack, ptr::addr_of_mut!((*(*top).children).next));
-            push(stack, ptr::addr_of_mut!((*(*operator).children).next));
+            stack.push(top_link);
+            stack.push(ptr::addr_of_mut!((*(*top).children).next));
+            stack.push(ptr::addr_of_mut!((*(*operator).children).next));
             if (*operator).kind == 21 {
                 reovim_viml_set_error(
                     state,
                     error,
                     crate::viml::retired::reovim_text_gettext(
-                        c"E15: Operator is not associative: %.*s".as_ptr().cast(),
+                        c"E15: Operator is not associative: %.*s",
                     ),
                     (*operator).start,
                 );
@@ -335,7 +321,6 @@ mod lexer;
 pub(crate) use lexer::reovim_viml_next_token;
 
 mod diagnostics;
-pub use diagnostics::{reovim_viml_character_string, reovim_viml_token_string};
 
 mod parser;
 pub mod retired;

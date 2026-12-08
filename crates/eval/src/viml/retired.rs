@@ -8,15 +8,16 @@ use core::ffi::c_void;
 
 // One block for both retired files: the C objects their host initializers named.
 #[inline]
-pub(super) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
-    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
+pub(super) fn reovim_text_gettext(message: &'static core::ffi::CStr) -> *const u8 {
+    // SAFETY: `&'static CStr` is guaranteed to be valid and NUL-terminated for `'static`.
+    unsafe { crate::text::strings_retired::reovim_text_gettext(message.as_ptr().cast()).cast_const() }
 }
 
 pub(super) use crate::ffi::libc_ext::stderr;
 
 /// `static void reovim_viml_check(bool condition) { assert(condition); }`: the Release
 /// build defines NDEBUG, so the assertion is compiled out.
-pub(crate) unsafe extern "C" fn reovim_viml_check(_condition: bool) {}
+pub(crate) extern "C" fn reovim_viml_check(_condition: bool) {}
 
 /// # Safety
 /// Cookie points to the caller's live cursor into an array of ParserLine records.

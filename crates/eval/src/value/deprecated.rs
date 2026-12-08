@@ -1,19 +1,12 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
 mod retired;
-unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    unsafe {
-        let len = garray::string_len(text);
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, out, len + 1);
-        out
-    }
-}
 macro_rules! builtin {
     ($name:ident,($args:ident,$ret:ident,$data:ident),$body:block) => {
         /// # Safety
         /// Native argument slots, result and function data remain valid throughout the call.
         pub(super) unsafe fn $name($args: *mut Value, $ret: *mut Value, $data: *mut c_void) {
+            // SAFETY: Caller guarantees `args`, `ret`, and `data` uphold the EvalFunc ABI.
             unsafe { $body }
         }
     };
@@ -55,7 +48,7 @@ builtin!(rpcstart, (args, ret, _data), {
     }
     let argv =
         crate::allocation::xmalloc((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
-    *argv = duplicate(program);
+    *argv = crate::allocation::xstrdup(program);
     let mut index = 1;
     // Empty Native string values use the shared unchecked getter buffer.
     let mut buffer = [0u8; 65];
@@ -64,7 +57,7 @@ builtin!(rpcstart, (args, ret, _data), {
         while !item.is_null() {
             let text =
                 reovim_tv_get_string_buf_chk(ptr::addr_of!((*item).value), buffer.as_mut_ptr());
-            *argv.add(index) = duplicate(if text.is_null() {
+            *argv.add(index) = crate::allocation::xstrdup(if text.is_null() {
                 crate::value::host::empty()
             } else {
                 text

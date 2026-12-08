@@ -1806,19 +1806,30 @@ fn get_rel_pos(live_win: Option<LiveWindow<'_>>, out: &mut [u8]) -> i32 {
     super::host::format_relative_position(out, kind, percentage)
 }
 export!(live_win_buf_cap reovim_get_rel_pos, get_rel_pos, i32);
-fn fname_match(
-    rm: Option<&mut reovim_base::typed_refs::LiveRegMatchMut<'_>>,
-    name_cstr: Option<&CStr>,
-    ignore_case: bool,
-) -> *mut u8 {
-    use reovim_base::typed_refs::regmatch;
-    let (Some(rm), Some(name_cstr)) = (rm, name_cstr) else {
-        return ptr::null_mut();
-    };
-    if rm.read(regmatch::PROGRAM).is_null() {
-        return ptr::null_mut();
+/// Pure Safe Rust C-string adapter for borrowed byte slices without interior NUL bytes.
+fn with_cstr_bytes<R>(bytes: &[u8], f: impl FnOnce(&CStr) -> R) -> Option<R> {
+    if bytes.contains(&0) {
+        return None;
     }
-    let name = name_cstr.as_ptr().cast_mut().cast();
+    let mut stack = [0u8; 512];
+    if bytes.len() < stack.len() {
+        stack[..bytes.len()].copy_from_slice(bytes);
+        stack[bytes.len()] = 0;
+        CStr::from_bytes_until_nul(&stack).ok().map(f)
+    } else {
+        std::ffi::CString::new(bytes).ok().as_deref().map(f)
+    }
+}
+
+fn fname_matches_cstr(
+    rm: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
+    name_cstr: &CStr,
+    ignore_case: bool,
+) -> bool {
+    use reovim_base::typed_refs::regmatch;
+    if rm.read(regmatch::PROGRAM).is_null() {
+        return false;
+    }
     // SAFETY: `rm` is a live writable `regmatch_T` and `name_cstr` is a valid NUL-terminated path.
     unsafe {
         rm.write(
@@ -1826,17 +1837,35 @@ fn fname_match(
             *super::host::file_ignore_case() != 0 || ignore_case,
         );
         if super::host::regex_execute(rm, name_cstr) {
-            return name;
+            return true;
         }
         if !rm.read(regmatch::PROGRAM).is_null() {
-            let home = eval_retired::reovim_buffer_replace_home(ptr::null_mut(), name);
+            let home = eval_retired::reovim_buffer_replace_home(
+                ptr::null_mut(),
+                name_cstr.as_ptr().cast(),
+            );
             let matches =
                 !home.is_null() && super::host::regex_execute(rm, CStr::from_ptr(home.cast()));
             crate::allocation::xfree(home.cast());
             if matches {
-                return name;
+                return true;
             }
         }
+        false
+    }
+}
+
+fn fname_match(
+    rm: Option<&mut reovim_base::typed_refs::LiveRegMatchMut<'_>>,
+    name_cstr: Option<&CStr>,
+    ignore_case: bool,
+) -> *mut u8 {
+    let (Some(rm), Some(name_cstr)) = (rm, name_cstr) else {
+        return ptr::null_mut();
+    };
+    if fname_matches_cstr(rm, name_cstr, ignore_case) {
+        name_cstr.as_ptr().cast_mut().cast()
+    } else {
         ptr::null_mut()
     }
 }
@@ -1851,19 +1880,23 @@ fn buflist_match(
         return ptr::null_mut();
     };
     let sfname = live_buf.read(buf::SFNAME);
-    let full_name = live_buf.read(buf::FULL_NAME);
-    // SAFETY: `sfname` and `full_name` are null or NUL-terminated strings owned by `live_buf`.
-    let (sf_cstr, full_cstr) = unsafe {
-        (
-            (!sfname.is_null()).then(|| CStr::from_ptr(sfname.cast())),
-            (!full_name.is_null()).then(|| CStr::from_ptr(full_name.cast())),
-        )
-    };
-    let mut name = fname_match(Some(rm), sf_cstr, ignore_case);
-    if name.is_null() && !rm.read(regmatch::PROGRAM).is_null() {
-        name = fname_match(Some(rm), full_cstr, ignore_case);
+    if !sfname.is_null()
+        && with_cstr_bytes(live_buf.read_cstr_bytes(buf::SFNAME), |cstr| {
+            fname_matches_cstr(rm, cstr, ignore_case)
+        }) == Some(true)
+    {
+        return sfname;
     }
-    name
+    let full_name = live_buf.read(buf::FULL_NAME);
+    if !full_name.is_null()
+        && !rm.read(regmatch::PROGRAM).is_null()
+        && with_cstr_bytes(live_buf.read_cstr_bytes(buf::FULL_NAME), |cstr| {
+            fname_matches_cstr(rm, cstr, ignore_case)
+        }) == Some(true)
+    {
+        return full_name;
+    }
+    ptr::null_mut()
 }
 export!(live_regmatch_buf reovim_buflist_match, buflist_match);
 fn buflist_findpat(
@@ -5258,6 +5291,27 @@ mod buffer_layout_tests {
         );
         assert_eq!(
             super::stat_file_id(c"/nonexistent_rvim_buffer_test_path_xyz"),
+            None
+        );
+    }
+
+    #[test]
+    fn with_cstr_bytes_handles_empty_stack_heap_and_interior_nul() {
+        assert_eq!(
+            super::with_cstr_bytes(b"", |c| c.to_bytes().to_vec()),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            super::with_cstr_bytes(b"src/main.rs", |c| c.to_bytes().to_vec()),
+            Some(b"src/main.rs".to_vec())
+        );
+        let long = vec![b'a'; 600];
+        assert_eq!(
+            super::with_cstr_bytes(&long, |c| c.to_bytes().len()),
+            Some(600)
+        );
+        assert_eq!(
+            super::with_cstr_bytes(b"bad\0path", |c| c.to_bytes().len()),
             None
         );
     }

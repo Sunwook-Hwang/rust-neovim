@@ -3,7 +3,7 @@ use super::{quoted::*, *};
 fn identifier(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
-unsafe fn case_suffix(token: &mut Token, bytes: &[u8]) {
+fn case_suffix(token: &mut Token, bytes: &[u8]) {
     if token.length < bytes.len() && matches!(bytes[token.length], 0 | b'?' | b'#') {
         token.data.comparison.case = i32::from(bytes[token.length]);
         token.length += 1;
@@ -11,14 +11,12 @@ unsafe fn case_suffix(token: &mut Token, bytes: &[u8]) {
         token.data.comparison.case = 0;
     }
 }
-unsafe fn invalid_token(token: &mut Token, suggested: i32, message: &'static core::ffi::CStr) {
-    unsafe {
-        token.kind = 0;
-        token.data.error = LexError {
-            kind: suggested,
-            message: crate::viml::retired::reovim_text_gettext(message.as_ptr().cast()),
-        };
-    }
+fn invalid_token(token: &mut Token, suggested: i32, message: &'static core::ffi::CStr) {
+    token.kind = 0;
+    token.data.error = LexError {
+        kind: suggested,
+        message: crate::viml::retired::reovim_text_gettext(message),
+    };
 }
 /// # Safety
 /// State and host are initialized. Reader lines provide a trailing terminator

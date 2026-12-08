@@ -1,16 +1,13 @@
 //! AST assembly owns explicit stacks and keeps parser recovery/precedence order.
 use super::*;
-unsafe fn stack_last<T: Copy, const N: usize>(stack: *const Vector<T, N>) -> T {
-    unsafe { *(*stack).items.add((*stack).size - 1) }
+fn stack_last<T: Copy>(stack: &[T]) -> T {
+    stack[stack.len() - 1]
 }
-unsafe fn stack_back<T: Copy, const N: usize>(stack: *const Vector<T, N>, offset: usize) -> T {
-    unsafe { *(*stack).items.add((*stack).size - 1 - offset) }
+fn stack_back<T: Copy>(stack: &[T], offset: usize) -> T {
+    stack[stack.len() - 1 - offset]
 }
-unsafe fn stack_pop<T: Copy, const N: usize>(stack: *mut Vector<T, N>) -> T {
-    unsafe {
-        (*stack).size -= 1;
-        *(*stack).items.add((*stack).size)
-    }
+fn stack_pop<T>(stack: &mut Vec<T>) -> T {
+    stack.pop().expect("non-empty parser stack")
 }
 /// # Safety
 /// State reader, allocator and host tables are initialized. Returned AST owns all
@@ -19,6 +16,7 @@ unsafe fn stack_pop<T: Copy, const N: usize>(stack: *mut Vector<T, N>) -> T {
 // after a branch has emitted its final highlight.
 #[allow(unused_assignments)]
 pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
+    // SAFETY: Caller guarantees `state` is initialized and valid for the duration of parsing.
     unsafe {
         let mut ast = Ast {
             error: Error {
@@ -28,16 +26,12 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             },
             root: ptr::null_mut(),
         };
-        let mut ast_storage = MaybeUninit::<Vector<*mut *mut Node, 16>>::uninit();
-        let stack = ast_storage.as_mut_ptr();
-        initialize(stack);
-        push(stack, ptr::addr_of_mut!(ast.root));
-        let mut pt_storage = MaybeUninit::<Vector<i32, 4>>::uninit();
-        let types = pt_storage.as_mut_ptr();
-        initialize(types);
-        push(types, 0);
+        let mut stack: Vec<*mut *mut Node> = Vec::with_capacity(16);
+        stack.push(ptr::addr_of_mut!(ast.root));
+        let mut types: Vec<i32> = Vec::with_capacity(4);
+        types.push(0);
         if flags & 4 != 0 {
-            push(types, 2);
+            types.push(2);
         }
         let mut wanted = 1;
         let mut previous = Token {
@@ -51,11 +45,11 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
         let mut assignment_level = 0;
         'parse: loop {
             let concat_key =
-                wanted == 1 && (*stack).size > 1 && (**stack_back(stack, 1)).kind == 23;
+                wanted == 1 && stack.len() > 1 && (**stack_back(&stack, 1)).kind == 23;
             let extra = 1
                 | if flags & 2 != 0 { 16 } else { 0 }
                 | if wanted == 1
-                    && ((*stack).size == 1 || !matches!((**stack_back(stack, 1)).kind, 22 | 23))
+                    && (stack.len() == 1 || !matches!((**stack_back(&stack, 1)).kind, 22 | 23))
                 {
                     4
                 } else {
@@ -104,7 +98,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         reovim_viml_set_error(
                             state,
                             &mut ast.error,
-                            crate::viml::retired::reovim_text_gettext($message.as_ptr().cast()),
+                            crate::viml::retired::reovim_text_gettext($message),
                             $position,
                         );
                     }};
@@ -157,18 +151,16 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     highlighted_spacing = true;
                 }
                 let line = *(*state).reader.lines.items.add(token.start.line);
-                let top = stack_last(stack);
-                crate::viml::retired::reovim_viml_check((*stack).size >= 1);
+                let top = stack_last(&stack);
+                crate::viml::retired::reovim_viml_check(!stack.is_empty());
                 if false {
                     let want_value = wanted == 1;
                     crate::viml::retired::reovim_viml_check(want_value == (*top).is_null());
-                    crate::viml::retired::reovim_viml_check(
-                        *(*stack).items == ptr::addr_of_mut!(ast.root),
-                    );
-                    for index in 0..(*stack).size - 1 {
-                        let parent = **(*stack).items.add(index);
-                        let child_link = *(*stack).items.add(index + 1);
-                        let last_null = want_value && index + 2 == (*stack).size;
+                    crate::viml::retired::reovim_viml_check(stack[0] == ptr::addr_of_mut!(ast.root));
+                    for index in 0..stack.len() - 1 {
+                        let parent = *stack[index];
+                        let child_link = stack[index + 1];
+                        let last_null = want_value && index + 2 == stack.len();
                         let first = ptr::addr_of_mut!((*parent).children) == child_link
                             && (if last_null {
                                 (*parent).children.is_null()
@@ -193,10 +185,10 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     })
                     && previous.kind != 2;
                 if concat_key && !node_key {
-                    (**stack_back(stack, 1)).kind = 22;
+                    (**stack_back(&stack, 1)).kind = 22;
                 }
-                let single_assignment = stack_last(types) == 3;
-                match stack_last(types) {
+                let single_assignment = stack_last(&types) == 3;
+                match stack_last(&types) {
                     0 => {}
                     1 => {
                         if (wanted == 0 && !matches!(token_kind, 24 | 25))
@@ -211,7 +203,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 error!(c"E15: Expected lambda arguments list or arrow: %.*s");
                             } else {
                                 lambda = ptr::null_mut();
-                                (*types).size -= 1;
+                                types.pop();
                             }
                         }
                     }
@@ -223,7 +215,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             && !matches!(token_kind, 17..=19)
                         {
                             error!(c"E15: Expected value part of assignment lvalue: %.*s");
-                            (*types).size -= 1;
+                            types.pop();
                         } else if wanted == 0
                             && token_kind != 21
                             && (token_kind != 22 || token.data.closed)
@@ -233,24 +225,24 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             && !((token_kind == 20 || token_kind == 22 && !token.data.closed)
                                 && previous.kind != 2)
                         {
-                            if flags & 1 != 0 && (*stack).size == 1 {
+                            if flags & 1 != 0 && stack.len() == 1 {
                                 break 'parse;
                             }
                             error!(c"E15: Expected assignment operator or subscript: %.*s");
-                            (*types).size -= 1;
+                            types.pop();
                         }
-                        crate::viml::retired::reovim_viml_check((*types).size != 0);
+                        crate::viml::retired::reovim_viml_check(!types.is_empty());
                     }
                     _ => unreachable!(),
                 }
-                crate::viml::retired::reovim_viml_check((*types).size != 0);
-                let parse_type = stack_last(types);
+                crate::viml::retired::reovim_viml_check(!types.is_empty());
+                let parse_type = stack_last(&types);
                 crate::viml::retired::reovim_viml_check(lambda.is_null() || parse_type == 1);
                 macro_rules! add_operator {
                     ($node:expr) => {{
                         invalid |= !reovim_viml_binary_operator(
                             state,
-                            stack,
+                            &mut stack,
                             $node,
                             &mut wanted,
                             &mut ast.error,
@@ -270,7 +262,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 }
                 macro_rules! missing_operator {
                     () => {{
-                        if flags & 1 != 0 && (*stack).size == 1 {
+                        if flags & 1 != 0 && stack.len() == 1 {
                             break 'parse;
                         }
                         crate::viml::retired::reovim_viml_check(!(*top).is_null());
@@ -296,8 +288,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         (*complex).length = 0;
                         (*complex).children = *top;
                         *top = complex;
-                        push(stack, ptr::addr_of_mut!((*(*complex).children).next));
-                        let link = stack_last(stack);
+                        stack.push(ptr::addr_of_mut!((*(*complex).children).next));
+                        let link = stack_last(&stack);
                         crate::viml::retired::reovim_viml_check((*link).is_null());
                         link
                     }};
@@ -331,7 +323,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         if wanted == 1 {
                             let node = new!(if token_kind == 9 { 7 } else { 30 });
                             *top = node;
-                            push(stack, ptr::addr_of_mut!((*node).children));
+                            stack.push(ptr::addr_of_mut!((*node).children));
                             if token_kind == 9 {
                                 mark!("UnaryPlus");
                             } else {
@@ -445,7 +437,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         }
                         let node = new!(32);
                         *top = node;
-                        push(stack, ptr::addr_of_mut!((*node).children));
+                        stack.push(ptr::addr_of_mut!((*node).children));
                         mark!("Not");
                     }
                     8 => {
@@ -488,8 +480,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             select_figure!(lambda, 15, "Lambda");
                         }
                         let mut valid = false;
-                        for offset in 1..(*stack).size {
-                            let node = *stack_back(stack, offset);
+                        for offset in 1..stack.len() {
+                            let node = *stack_back(&stack, offset);
                             let kind = (*node).kind;
                             let level = reovim_viml_node_level(kind);
                             if kind == 15 {
@@ -519,13 +511,13 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         let mut allowed_ternary = true;
                         let mut subscript = false;
                         let mut valid = false;
-                        for offset in 1..(*stack).size {
-                            let link = stack_back(stack, offset);
+                        for offset in 1..stack.len() {
+                            let link = stack_back(&stack, offset);
                             let node = *link;
                             let kind = (*node).kind;
                             let level = reovim_viml_node_level(kind);
                             if allowed_ternary && kind == 3 && !(*node).data.colon {
-                                (*stack).size -= offset;
+                                stack.truncate(stack.len() - offset);
                                 (*node).start = token.start;
                                 (*node).length = token.length;
                                 if previous.kind == 2 {
@@ -541,7 +533,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 crate::viml::retired::reovim_viml_check(
                                     (*(*node).children).next.is_null(),
                                 );
-                                push(stack, ptr::addr_of_mut!((*(*node).children).next));
+                                stack.push(ptr::addr_of_mut!((*(*node).children).next));
                                 valid = true;
                                 break;
                             } else if kind == 14 {
@@ -566,8 +558,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             }
                         }
                         if subscript {
-                            crate::viml::retired::reovim_viml_check((*stack).size > 1);
-                            if wanted == 1 && (**stack_back(stack, 1)).kind == 5 {
+                            crate::viml::retired::reovim_viml_check(stack.len() > 1);
+                            if wanted == 1 && (**stack_back(&stack, 1)).kind == 5 {
                                 let node = new!(0);
                                 (*node).length = 0;
                                 *top = node;
@@ -597,10 +589,10 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     }
                     21 => {
                         if token.data.closed {
-                            (*stack).size -= 1;
+                            stack.pop();
                             let mut new_top: *mut *mut Node;
                             let mut closing_error = false;
-                            if (*stack).size == 0 {
+                            if stack.is_empty() {
                                 let node = new!(6);
                                 (*node).length = 0;
                                 if wanted != 1 {
@@ -610,13 +602,14 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 new_top = top;
                                 closing_error = true;
                             } else {
-                                if wanted == 1 && !matches!((**stack_last(stack)).kind, 6 | 18 | 19)
+                                if wanted == 1
+                                    && !matches!((**stack_last(&stack)).kind, 6 | 18 | 19)
                                 {
                                     error!(c"E15: Expected value, got closing bracket: %.*s");
                                 }
                                 loop {
-                                    new_top = stack_pop(stack);
-                                    if (*stack).size == 0
+                                    new_top = stack_pop(&mut stack);
+                                    if stack.is_empty()
                                         || !new_top.is_null() && matches!((**new_top).kind, 6 | 5)
                                     {
                                         break;
@@ -636,15 +629,15 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 }
                             }
                             if closing_error {
-                                crate::viml::retired::reovim_viml_check((*stack).size == 0);
+                                crate::viml::retired::reovim_viml_check(stack.is_empty());
                                 error!(c"E15: Unexpected closing figure brace: %.*s");
                                 mark!("List");
                             }
-                            push(stack, new_top);
+                            stack.push(new_top);
                             wanted = 0;
-                            if (*stack).size <= assignment_level {
+                            if stack.len() <= assignment_level {
                                 crate::viml::retired::reovim_viml_check(
-                                    (*stack).size == assignment_level,
+                                    stack.len() == assignment_level,
                                 );
                                 assignment_level = 0;
                                 if parse_type == 2 {
@@ -652,21 +645,21 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                         !ast.error.message.is_null(),
                                     );
                                 } else if parse_type == 0
-                                    && (*types).size > 1
-                                    && reovim_viml_assignment_parse(stack_back(types, 1))
+                                    && types.len() > 1
+                                    && reovim_viml_assignment_parse(stack_back(&types, 1))
                                 {
-                                    (*types).size -= 1;
+                                    types.pop();
                                 }
                             }
-                            if parse_type == 3 && (*stack).size == 1 {
-                                (*types).size -= 1;
+                            if parse_type == 3 && stack.len() == 1 {
+                                types.pop();
                             }
                         } else if wanted == 1 {
                             let node = new!(6);
                             *top = node;
-                            push(stack, ptr::addr_of_mut!((*node).children));
+                            stack.push(ptr::addr_of_mut!((*node).children));
                             if parse_type == 2 {
-                                push(types, 3);
+                                types.push(3);
                             } else if parse_type == 3 {
                                 error!(c"E475: Nested lists not allowed when assigning: %.*s");
                             }
@@ -680,17 +673,17 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             mark!("SubscriptBracket");
                             if reovim_viml_assignment_parse(parse_type) {
                                 crate::viml::retired::reovim_viml_check(wanted == 1);
-                                assignment_level = (*stack).size - 1;
-                                push(types, 0);
+                                assignment_level = stack.len() - 1;
+                                types.push(0);
                             }
                         }
                     }
                     22 => {
                         if token.data.closed {
-                            (*stack).size -= 1;
+                            stack.pop();
                             let mut new_top: *mut *mut Node;
                             let mut closing_error = false;
-                            if (*stack).size == 0 {
+                            if stack.is_empty() {
                                 let node = new!(14);
                                 (*node).data.figure.lambda = false;
                                 (*node).data.figure.dictionary = false;
@@ -703,12 +696,12 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 new_top = top;
                                 closing_error = true;
                             } else {
-                                if wanted == 1 && !matches!((**stack_last(stack)).kind, 14 | 18) {
+                                if wanted == 1 && !matches!((**stack_last(&stack)).kind, 14 | 18) {
                                     error!(c"E15: Expected value, got closing figure brace: %.*s");
                                 }
                                 loop {
-                                    new_top = stack_pop(stack);
-                                    if (*stack).size == 0
+                                    new_top = stack_pop(&mut stack);
+                                    if stack.is_empty()
                                         || !new_top.is_null() && matches!((**new_top).kind, 14..=17)
                                     {
                                         break;
@@ -748,21 +741,21 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 }
                             }
                             if closing_error {
-                                crate::viml::retired::reovim_viml_check((*stack).size == 0);
+                                crate::viml::retired::reovim_viml_check(stack.is_empty());
                                 error!(c"E15: Unexpected closing figure brace: %.*s");
                                 mark!("FigureBrace");
                             }
-                            push(stack, new_top);
+                            stack.push(new_top);
                             wanted = 0;
-                            if (*stack).size <= assignment_level {
+                            if stack.len() <= assignment_level {
                                 crate::viml::retired::reovim_viml_check(
-                                    (*stack).size == assignment_level,
+                                    stack.len() == assignment_level,
                                 );
                                 if parse_type == 0
-                                    && (*types).size > 1
-                                    && reovim_viml_assignment_parse(stack_back(types, 1))
+                                    && types.len() > 1
+                                    && reovim_viml_assignment_parse(stack_back(&types, 1))
                                 {
-                                    (*types).size -= 1;
+                                    types.pop();
                                     assignment_level = 0;
                                 }
                             }
@@ -775,14 +768,14 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 (*node).data.figure.dictionary = !assignment;
                                 (*node).data.figure.identifier = true;
                                 if assignment {
-                                    push(types, 0);
+                                    types.push(0);
                                 }
                                 if !(*state).colors.is_null() {
                                     (*node).data.figure.highlight = (*(*state).colors).size - 1;
                                 }
                                 *top = node;
-                                push(stack, ptr::addr_of_mut!((*node).children));
-                                push(types, 1);
+                                stack.push(ptr::addr_of_mut!((*node).children));
+                                types.push(1);
                                 lambda = node;
                             } else {
                                 let link = ident_link!();
@@ -793,19 +786,19 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 (*node).data.figure.lambda = false;
                                 (*node).data.figure.dictionary = false;
                                 (*node).data.figure.identifier = true;
-                                push(stack, ptr::addr_of_mut!((*node).children));
+                                stack.push(ptr::addr_of_mut!((*node).children));
                                 if reovim_viml_assignment_parse(parse_type) {
-                                    push(types, 0);
+                                    types.push(0);
                                 }
                                 wanted = 1;
                                 *link = node;
                                 mark!("Curly");
                             }
                             if reovim_viml_assignment_parse(parse_type)
-                                && !reovim_viml_assignment_parse(stack_last(types))
+                                && !reovim_viml_assignment_parse(stack_last(&types))
                             {
                                 crate::viml::retired::reovim_viml_check(wanted == 1);
-                                assignment_level = (*stack).size - 1;
+                                assignment_level = stack.len() - 1;
                             }
                         }
                     }
@@ -814,34 +807,34 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         // Leave argument mode before arrow recovery: searching for a
                         // Lambda/UnknownFigure ancestor would exhaust this stack.
                         if parse_type == 1 && !lambda.is_null() && (*lambda).kind == 17 {
-                            (*types).size -= 1;
+                            types.pop();
                             lambda = ptr::null_mut();
                         }
                         if parse_type == 1 && !lambda.is_null() {
-                            (*types).size -= 1;
-                            crate::viml::retired::reovim_viml_check((*types).size != 0);
+                            types.pop();
+                            crate::viml::retired::reovim_viml_check(!types.is_empty());
                             if wanted == 1 {
-                                (*stack).size -= 1;
+                                stack.pop();
                             }
-                            crate::viml::retired::reovim_viml_check((*stack).size >= 1);
-                            while !matches!((**stack_last(stack)).kind, 15 | 14) {
-                                (*stack).size -= 1;
+                            crate::viml::retired::reovim_viml_check(!stack.is_empty());
+                            while !matches!((**stack_last(&stack)).kind, 15 | 14) {
+                                stack.pop();
                             }
-                            crate::viml::retired::reovim_viml_check(*stack_last(stack) == lambda);
+                            crate::viml::retired::reovim_viml_check(*stack_last(&stack) == lambda);
                             select_figure!(lambda, 15, "Lambda");
                             let node = new!(20);
                             if (*lambda).children.is_null() {
                                 crate::viml::retired::reovim_viml_check(wanted == 1);
                                 (*lambda).children = node;
-                                push(stack, ptr::addr_of_mut!((*lambda).children));
+                                stack.push(ptr::addr_of_mut!((*lambda).children));
                             } else {
                                 crate::viml::retired::reovim_viml_check(
                                     (*(*lambda).children).next.is_null(),
                                 );
                                 (*(*lambda).children).next = node;
-                                push(stack, ptr::addr_of_mut!((*(*lambda).children).next));
+                                stack.push(ptr::addr_of_mut!((*(*lambda).children).next));
                             }
-                            push(stack, ptr::addr_of_mut!((*node).children));
+                            stack.push(ptr::addr_of_mut!((*node).children));
                             lambda = ptr::null_mut();
                         } else {
                             missing_value!(c"E15: Unexpected arrow: %.*s");
@@ -956,8 +949,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         if token.data.closed {
                             let mut empty_call = false;
                             if wanted == 1 {
-                                if (*stack).size > 1 && (**stack_back(stack, 1)).kind == 10 {
-                                    (*stack).size -= 1;
+                                if stack.len() > 1 && (**stack_back(&stack, 1)).kind == 10 {
+                                    stack.pop();
                                     empty_call = true;
                                 }
                                 if !empty_call {
@@ -967,13 +960,13 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                     *top = node;
                                 }
                             } else {
-                                (*stack).size -= 1;
+                                stack.pop();
                             }
                             let mut new_top = ptr::null_mut::<*mut Node>();
-                            while (*stack).size != 0
+                            while !stack.is_empty()
                                 && (new_top.is_null() || !matches!((**new_top).kind, 9 | 10))
                             {
-                                new_top = stack_pop(stack);
+                                new_top = stack_pop(&mut stack);
                             }
                             if !new_top.is_null() && matches!((**new_top).kind, 9 | 10) {
                                 if (**new_top).kind == 9 {
@@ -994,13 +987,13 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                 *new_top = node;
                                 crate::viml::retired::reovim_viml_check((*node).next.is_null());
                             }
-                            push(stack, new_top);
+                            stack.push(new_top);
                             wanted = 0;
                         } else {
                             if wanted == 1 {
                                 let node = new!(9);
                                 *top = node;
-                                push(stack, ptr::addr_of_mut!((*node).children));
+                                stack.push(ptr::addr_of_mut!((*node).children));
                                 mark!("NestingParenthesis");
                             } else {
                                 if previous.kind == 2 && !matches!((**top).kind, 11 | 13 | 17) {
@@ -1023,10 +1016,10 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         crate::viml::retired::reovim_viml_check(!(*node).children.is_null());
                         crate::viml::retired::reovim_viml_check((*(*node).children).next.is_null());
                         crate::viml::retired::reovim_viml_check(
-                            stack_last(stack) == ptr::addr_of_mut!((*(*node).children).next),
+                            stack_last(&stack) == ptr::addr_of_mut!((*(*node).children).next),
                         );
-                        *stack_last(stack) = value;
-                        push(stack, ptr::addr_of_mut!((*value).children));
+                        *stack_last(&stack) = value;
+                        stack.push(ptr::addr_of_mut!((*value).children));
                     }
                     15 | 16 => {
                         let double = token_kind == 16;
@@ -1047,15 +1040,15 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     }
                     26 => {
                         if parse_type == 2 {
-                            (*types).size -= 1;
+                            types.pop();
                         } else if parse_type == 3 {
-                            (*types).size -= 2;
+                            types.truncate(types.len() - 2);
                             error!(c"E475: Expected closing bracket to end list assignment lvalue: %.*s");
                         } else {
                             error!(c"E15: Misplaced assignment: %.*s");
                         }
-                        crate::viml::retired::reovim_viml_check((*types).size != 0);
-                        crate::viml::retired::reovim_viml_check(stack_last(types) == 0);
+                        crate::viml::retired::reovim_viml_check(!types.is_empty());
+                        crate::viml::retired::reovim_viml_check(stack_last(&types) == 0);
                         missing_value!(c"E15: Unexpected assignment: %.*s");
                         let node = new!(38);
                         (*node).data.scalar = token.data.scalar;
@@ -1076,22 +1069,20 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             highlighted_spacing = false;
             super::super::reovim_viml_advance(state, token.length);
         }
-        crate::viml::retired::reovim_viml_check((*types).size != 0);
-        crate::viml::retired::reovim_viml_check((*stack).size != 0);
-        if wanted == 1 && stack_last(types) != 1 {
+        crate::viml::retired::reovim_viml_check(!types.is_empty());
+        crate::viml::retired::reovim_viml_check(!stack.is_empty());
+        if wanted == 1 && stack_last(&types) != 1 {
             reovim_viml_set_error(
                 state,
                 &mut ast.error,
-                crate::viml::retired::reovim_text_gettext(
-                    c"E15: Expected value, got EOC: %.*s".as_ptr().cast(),
-                ),
+                crate::viml::retired::reovim_text_gettext(c"E15: Expected value, got EOC: %.*s"),
                 (*state).position,
             );
-        } else if (*stack).size != 1 {
-            crate::viml::retired::reovim_viml_check((*stack).size != 0);
-            (*stack).size -= 1;
-            while ast.error.message.is_null() && (*stack).size != 0 {
-                let node = *stack_pop(stack);
+        } else if stack.len() != 1 {
+            crate::viml::retired::reovim_viml_check(!stack.is_empty());
+            stack.pop();
+            while ast.error.message.is_null() && !stack.is_empty() {
+                let node = *stack_pop(&mut stack);
                 crate::viml::retired::reovim_viml_check(!node.is_null());
                 let message = match (*node).kind {
                     10 => Some(c"E116: Missing closing parenthesis for function call: %.*s"),
@@ -1108,15 +1099,12 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     reovim_viml_set_error(
                         state,
                         &mut ast.error,
-                        crate::viml::retired::reovim_text_gettext(message.as_ptr().cast()),
+                        crate::viml::retired::reovim_text_gettext(message),
                         (*node).start,
                     );
                 }
             }
         }
-        destroy(stack);
-        // Parse-type frames own no payloads; release only the vector storage.
-        destroy(types);
         ast
     }
 }
