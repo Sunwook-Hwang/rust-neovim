@@ -81,27 +81,36 @@ unsafe fn retry_read(name: *const u8, size: &mut usize) -> (Vec<u8>, i32) {
     (value, status)
 }
 
+/// Safe Rust environment variable lookup returning owned bytes (without NUL) when set and non-empty.
+pub(crate) fn getenv_bytes(name: &CStr) -> Option<Vec<u8>> {
+    if name.to_bytes().is_empty() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let val = std::env::var_os(std::ffi::OsStr::from_bytes(name.to_bytes()))?;
+        let bytes = val.as_bytes();
+        (!bytes.is_empty()).then(|| bytes.to_vec())
+    }
+    #[cfg(not(unix))]
+    {
+        let key = core::str::from_utf8(name.to_bytes()).ok()?;
+        let val = std::env::var(key).ok()?;
+        (!val.is_empty()).then(|| val.into_bytes())
+    }
+}
+
 pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe {
         if *name == 0 {
             return ptr::null_mut();
         }
-        let mut buf = [0; 64];
-        let mut size = buf.len();
-        let status = os::getenv_into(name, buf.as_mut_ptr(), &mut size);
-        if status == UV_ENOBUFS {
-            let (value, status) = retry_read(name, &mut size);
-            if status == 0 && size > 0 && value[0] != 0 {
-                return xmemdupz(value.as_ptr().cast(), size).cast();
-            }
-            check_read_status(c"os_getenv", name, status, line!());
-        } else if status == 0 && size > 0 && buf[0] != 0 {
-            return xmemdupz(buf.as_ptr().cast(), size).cast();
-        } else {
-            check_read_status(c"os_getenv", name, status, line!());
-        }
-        ptr::null_mut()
+        let Some(value) = getenv_bytes(CStr::from_ptr(name.cast())) else {
+            return ptr::null_mut();
+        };
+        xmemdupz(value.as_ptr().cast(), value.len()).cast()
     }
 }
 
