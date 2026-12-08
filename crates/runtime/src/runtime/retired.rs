@@ -1,7 +1,6 @@
 //! Direct C entry points, globals (`exestack`, `script_items`), and host structs for retired `runtime.c`.
 use super::{
-    CMDMOD, Fields as StackFields, IOBUFF, NAMEBUFF, P_ENC,
-    cache::{self, Cache, SearchPath},
+    CMDMOD, Fields as StackFields, IOBUFF, NAMEBUFF, P_ENC, cache,
     commands::Commands,
     complete,
     engine::Layout as EngineLayout,
@@ -96,20 +95,6 @@ struct SourceCookie {
 
 pub use crate::value::abi_types::{exestack, script_items};
 
-static RUNTIME_SEARCH_PATH: SyncCell<SearchPath> = SyncCell::new(SearchPath {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
-static RUNTIME_SEARCH_PATH_THREAD: SyncCell<SearchPath> = SyncCell::new(SearchPath {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
-static RUNTIME_SEARCH_PATH_VALID: SyncCell<bool> = SyncCell::new(false);
-static RUNTIME_SEARCH_PATH_VALID_THREAD: SyncCell<bool> = SyncCell::new(false);
-static RUNTIME_SEARCH_PATH_REF: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
-static RUNTIME_SEARCH_PATH_MUTEX: SyncCell<[u64; 12]> = SyncCell::new([0; 12]); // uv_mutex_t (64 bytes on macOS/Linux)
 static LAST_CURRENT_SID_SEQ: SyncCell<i32> = SyncCell::new(0);
 static RUNTIME_EXPAND_FLAGS: SyncCell<i32> = SyncCell::new(0);
 
@@ -425,8 +410,6 @@ unsafe impl Send for ScriptLayout {}
 unsafe impl Sync for ScriptLayout {}
 unsafe impl Send for Search {}
 unsafe impl Sync for Search {}
-unsafe impl Send for Cache {}
-unsafe impl Sync for Cache {}
 unsafe impl Send for EngineLayout {}
 unsafe impl Sync for EngineLayout {}
 unsafe impl Send for Reader {}
@@ -461,15 +444,6 @@ static SEARCH: Search = Search {
     limit: MAXPATHL,
     runtime_option: K_OPT_RUNTIMEPATH,
     message: runtime_path_message,
-};
-
-static CACHE: Cache = Cache {
-    main: RUNTIME_SEARCH_PATH.get(),
-    thread: RUNTIME_SEARCH_PATH_THREAD.get(),
-    valid: RUNTIME_SEARCH_PATH_VALID.get(),
-    thread_valid: RUNTIME_SEARCH_PATH_VALID_THREAD.get(),
-    reference: RUNTIME_SEARCH_PATH_REF.get(),
-    mutex: RUNTIME_SEARCH_PATH_MUTEX.get().cast(),
 };
 
 static ENGINE: OnceLock<EngineLayout> = OnceLock::new();
@@ -545,10 +519,6 @@ pub(super) fn script_layout() -> &'static ScriptLayout {
 
 pub(super) fn search_host() -> &'static Search {
     &SEARCH
-}
-
-pub(super) fn cache_host() -> &'static Cache {
-    &CACHE
 }
 
 pub(super) fn engine_host() -> &'static EngineLayout {

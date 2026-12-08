@@ -1,6 +1,6 @@
 //! Match runtime files in the current path, cached path and package directories.
 use super::{
-    cache::{reovim_runtime_search_path_get_cached, reovim_runtime_search_path_unref},
+    cache::reovim_runtime_search_path_get_cached,
     source::{AFTER, ALL, Callback},
 };
 use crate::{
@@ -247,18 +247,15 @@ pub(super) unsafe fn reovim_do_in_cached_path(
     // SAFETY: Main-thread cached runtimepath traversal with valid callback/cookie.
     unsafe {
         if name.is_null() {
-            let mut reference = 0;
-            let path = reovim_runtime_search_path_get_cached(&mut reference);
+            let path = reovim_runtime_search_path_get_cached();
             let all = flags & ALL != 0;
-            for i in 0..path.size {
-                let item = *path.items.add(i);
+            for item in path.iter() {
                 if !allowed(item.after, flags) {
                     continue;
                 }
-                let mut directory = item.path;
+                let mut directory = item.as_mut_c_ptr();
                 callback(1, &mut directory, all, cookie);
             }
-            reovim_runtime_search_path_unref(path, &reference);
             return 0;
         }
         let mut query = Match {
@@ -278,22 +275,19 @@ pub(super) unsafe fn reovim_do_in_cached_path(
         {
             message(1, name, ptr::null(), ptr::null());
         }
-        let mut reference = 0;
-        let path = reovim_runtime_search_path_get_cached(&mut reference);
-        for i in 0..path.size {
-            let item = *path.items.add(i);
-            let length = len(item.path);
+        let path = reovim_runtime_search_path_get_cached();
+        for item in path.iter() {
+            let length = item.path_bytes().len();
             if !allowed(item.after, flags) {
                 continue;
             }
             if length + len(name) + 2 < limit {
-                ptr::copy_nonoverlapping(item.path, scratch.as_mut_ptr(), length + 1);
+                ptr::copy_nonoverlapping(item.as_c_ptr(), scratch.as_mut_ptr(), length + 1);
                 crate::paths::native::add_pathsep(scratch.as_mut_ptr());
                 query.patterns(scratch.as_mut_ptr(), true);
             }
         }
         query.missing(ptr::null());
-        reovim_runtime_search_path_unref(path, &reference);
         i32::from(query.found)
     }
 }

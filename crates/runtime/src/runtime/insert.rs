@@ -1,11 +1,10 @@
 //! Insert an optional package in runtimepath and splice its entries into a live search cache.
 use super::{
-    cache::{Item, SearchPath},
     pack::reovim_pack_has_entries,
     search::{path_limit, runtime_option},
 };
 use crate::{
-    allocation::{reovim_try_malloc, xfree, xrealloc, xstrdup},
+    allocation::{reovim_try_malloc, xfree},
     filesystem::reovim_os_isdir,
     options::{
         OptionData, OptionString, OptionValue, reovim_copy_option_part,
@@ -84,55 +83,6 @@ unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
         ))
     }
 }
-unsafe fn insert_item(
-    cache: &mut SearchPath,
-    before: usize,
-    name: *const u8,
-    after: bool,
-    pos: usize,
-) {
-    unsafe {
-        if cache.size == cache.capacity {
-            cache.capacity = (cache.capacity * 2).max(8);
-            cache.items = xrealloc(cache.items.cast(), cache.capacity * size_of::<Item>()).cast();
-        }
-        let slot = cache.items.add(before);
-        ptr::copy(slot, slot.add(1), cache.size - before);
-        slot.write(Item {
-            path: xstrdup(name),
-            after,
-            pack_inserted: true,
-            has_lua: -1,
-            position: pos,
-        });
-        cache.size += 1;
-    }
-}
-unsafe fn splice(
-    file: *const u8,
-    after_dir: *const u8,
-    first: usize,
-    after_pos: usize,
-    addlen: usize,
-    afterlen: usize,
-) {
-    unsafe {
-        let cache = &mut *super::retired::cache_host().main;
-        let mut end = cache.size;
-        if afterlen > 0 {
-            while end > 0 && (*cache.items.add(end - 1)).position >= after_pos {
-                end -= 1;
-                (*cache.items.add(end)).position += addlen + afterlen;
-            }
-            insert_item(cache, end, after_dir, true, after_pos + addlen);
-        }
-        while end > 0 && (*cache.items.add(end - 1)).position >= first {
-            end -= 1;
-            (*cache.items.add(end)).position += addlen;
-        }
-        insert_item(cache, end, file, false, first);
-    }
-}
 pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -> i32 {
     // SAFETY: `fname` is a valid NUL-terminated path on the main thread.
     unsafe {
@@ -199,8 +149,7 @@ pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -
             }
         }
         *new.add(new_len) = 0;
-        let state = super::retired::cache_host();
-        let valid = *state.valid;
+        let valid = super::cache::is_valid();
         let value = OptionValue {
             kind: 2,
             data: OptionData {
@@ -211,10 +160,8 @@ pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -
             },
         };
         reovim_set_option_value_give_err(runtime_option(), value, 0);
-        if valid && !is_pack && (*state.reference).is_null() {
-            *state.valid = true;
-            *state.thread_valid = false;
-            splice(fname, afterdir, first, after_pos, addlen, afterlen);
+        if valid && !is_pack {
+            super::cache::splice_pack_dir(file, ad, first, after_pos, addlen, afterlen);
         }
         xfree(new.cast());
         xfree(afterdir.cast());

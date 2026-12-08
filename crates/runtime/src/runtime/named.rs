@@ -1,9 +1,8 @@
 //! Inspect the runtimepath cache and resolve named files for the API and Lua workers.
 use super::cache::{
-    SearchPath, reovim_runtime_search_path_get_cached, reovim_runtime_search_path_unref,
+    SearchPath, main_snapshot, reovim_runtime_search_path_get_cached, thread_snapshot,
 };
 use super::search::path_limit;
-use crate::runtime_rs::uv::os;
 use crate::{
     allocation::Arena,
     decoration::ApiArray as Array,
@@ -48,20 +47,20 @@ fn format_cpath_join(buf: &mut [u8], base: &[u8], rel: &[u8]) -> bool {
 pub unsafe fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     // SAFETY: Main-thread read of the cached runtime search path into `arena`.
     unsafe {
-        let path = *super::retired::cache_host().main;
-        let mut result = arena_array(arena, path.size);
-        for i in 0..path.size {
-            let item = *path.items.add(i);
+        let path = main_snapshot();
+        let mut result = arena_array(arena, path.len());
+        for item in path.iter() {
             let mut info = arena_dict(arena, 5);
-            put(&mut info, c"path", string(borrowed(item.path)));
+            put(&mut info, c"path", string(borrowed(item.as_c_ptr())));
             if item.after {
                 put(&mut info, c"after", boolean(true));
             }
             if item.pack_inserted {
                 put(&mut info, c"pack_inserted", boolean(true));
             }
-            if item.has_lua != -1 {
-                put(&mut info, c"has_lua", boolean(item.has_lua == 1));
+            let has_lua = item.has_lua();
+            if has_lua != -1 {
+                put(&mut info, c"has_lua", boolean(has_lua == 1));
             }
             put(&mut info, c"pos_in_rtp", integer(item.position as i64));
             append(&mut result, dictionary(info));
@@ -74,23 +73,22 @@ unsafe fn reovim_runtime_get_named_common(
     lua: bool,
     patterns: Array,
     all: bool,
-    path: SearchPath,
+    path: &SearchPath,
     buf: &mut [u8],
     arena: *mut Arena,
 ) -> Array {
-    // SAFETY: `path` and `patterns` hold valid items and `arena` is null or valid.
+    // SAFETY: `patterns` holds valid items and `arena` is null or valid.
     unsafe {
-        let mut found = arena_array(arena, path.size * patterns.size);
-        for i in 0..path.size {
-            let item = &mut *path.items.add(i);
-            let item_path = CStr::from_ptr(item.path.cast()).to_bytes();
-            if lua && item.has_lua == -1 {
-                item.has_lua = i32::from(
+        let mut found = arena_array(arena, path.len() * patterns.size);
+        for item in path.iter() {
+            let item_path = item.path_bytes();
+            if lua && item.has_lua() == -1 {
+                item.set_has_lua(
                     format_cpath_with_suffix(buf, item_path, b"/lua/")
                         && reovim_os_isdir(buf.as_ptr()),
                 );
             }
-            if lua && item.has_lua == 0 {
+            if lua && item.has_lua() == 0 {
                 continue;
             }
             for j in 0..patterns.size {
@@ -124,31 +122,18 @@ pub unsafe fn reovim_runtime_get_named(
 ) -> Array {
     // SAFETY: Main-thread lookup over the cached runtime search path.
     unsafe {
-        let mut reference = 0;
-        let path = reovim_runtime_search_path_get_cached(&mut reference);
+        let path = reovim_runtime_search_path_get_cached();
         let mut scratch = vec![0; path_limit()];
-        let result = reovim_runtime_get_named_common(lua, patterns, all, path, &mut scratch, arena);
-        reovim_runtime_search_path_unref(path, &reference);
-        result
+        reovim_runtime_get_named_common(lua, patterns, all, &path, &mut scratch, arena)
     }
 }
 
 pub unsafe fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
-    // SAFETY: Thread-safe lookup over `cache.thread` protected by `cache.mutex`.
+    // SAFETY: Thread-safe lookup over an `Arc` snapshot of `cache.thread`.
     unsafe {
-        let cache = super::retired::cache_host();
+        let path = thread_snapshot();
         let mut scratch = vec![0; path_limit()];
-        os::mutex_lock(cache.mutex);
-        let result = reovim_runtime_get_named_common(
-            lua,
-            patterns,
-            all,
-            *cache.thread,
-            &mut scratch,
-            ptr::null_mut(),
-        );
-        os::mutex_unlock(cache.mutex);
-        result
+        reovim_runtime_get_named_common(lua, patterns, all, &path, &mut scratch, ptr::null_mut())
     }
 }
 

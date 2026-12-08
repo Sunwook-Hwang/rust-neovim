@@ -3,12 +3,12 @@ use super::{
     cache::{Item, SearchPath},
     search::{path_limit, reovim_path_is_after},
 };
-use crate::{
-    allocation::{xmalloc, xstrdup},
-    options::reovim_copy_option_part,
-};
+use crate::options::reovim_copy_option_part;
 use core::{ffi::CStr, ptr, slice};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 struct Builder {
     seen: HashSet<Vec<u8>>,
@@ -17,18 +17,13 @@ struct Builder {
 }
 
 impl Builder {
-    unsafe fn push_path(&mut self, dir: &CStr, after: bool, position: usize) {
+    fn push_path(&mut self, dir: &CStr, after: bool, position: usize) {
         if self.seen.contains(dir.to_bytes()) {
             return;
         }
         self.seen.insert(dir.to_bytes().to_vec());
-        self.items.push(Item {
-            path: unsafe { xstrdup(dir.as_ptr().cast()) },
-            after,
-            pack_inserted: false,
-            has_lua: -1,
-            position,
-        });
+        self.items
+            .push(Item::new(dir.to_bytes(), after, false, position));
     }
 
     unsafe fn expand_rtp_entry(&mut self, dir: &CStr, after: bool, position: usize) {
@@ -76,27 +71,8 @@ impl Builder {
         }
     }
 
-    unsafe fn finish(self) -> SearchPath {
-        let n = self.items.len();
-        let cap = if n == 0 {
-            0
-        } else {
-            n.next_power_of_two().max(8)
-        };
-        let items = if cap == 0 {
-            ptr::null_mut()
-        } else {
-            unsafe {
-                let storage = xmalloc(cap * size_of::<Item>()).cast();
-                ptr::copy_nonoverlapping(self.items.as_ptr(), storage, n);
-                storage
-            }
-        };
-        SearchPath {
-            items,
-            size: n,
-            capacity: cap,
-        }
+    fn finish(self) -> SearchPath {
+        Arc::new(self.items)
     }
 }
 
