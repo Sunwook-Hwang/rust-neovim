@@ -270,14 +270,7 @@ impl Drop for CurbufGuard {
     }
 }
 
-fn create_buffer(
-    id: u64,
-    bid: i32,
-    name: &[u8],
-    cmd: Object,
-    o: &mut UserOptions,
-    e: &mut Error,
-) {
+fn create_buffer(id: u64, bid: i32, name: &[u8], cmd: Object, o: &mut UserOptions, e: &mut Error) {
     let Some(b) = helpers::find_buffer_live(bid, e) else {
         return;
     };
@@ -835,10 +828,7 @@ fn build_parse_mods_pairs(
     pairs.push((c"tab", helpers::integer(modifiers.tab as i64 - 1)));
     pairs.push((c"verbose", helpers::integer(modifiers.verbose as i64 - 1)));
     for (i, name) in NAMES.iter().enumerate().take(9) {
-        pairs.push((
-            *name,
-            helpers::boolean(modifiers.flags & m_flags[i] != 0),
-        ));
+        pairs.push((*name, helpers::boolean(modifiers.flags & m_flags[i] != 0)));
     }
     pairs.push((
         c"vertical",
@@ -962,10 +952,8 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         }
         if ea.argt & masks[1] != 0 {
             let reg = [ea.regname as u8];
-            out.reg = helpers::arena_string(
-                a,
-                bytes_to_api_string(&reg[..usize::from(reg[0] != 0)]),
-            );
+            out.reg =
+                helpers::arena_string(a, bytes_to_api_string(&reg[..usize::from(reg[0] != 0)]));
             out.present |= CMD_BITS[3];
         }
         out.bang = ea.forceit != 0;
@@ -982,7 +970,11 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         let filter_pattern =
             helpers::arena_string(a, helpers::borrowed(info.modifiers.filter_pattern));
         put(&mut filter, c"pattern", helpers::string(filter_pattern));
-        put(&mut filter, c"force", helpers::boolean(info.modifiers.filter_force));
+        put(
+            &mut filter,
+            c"force",
+            helpers::boolean(info.modifiers.filter_force),
+        );
         for (k, v) in build_parse_mods_pairs(&info.modifiers, filter) {
             put(&mut mods, k, v);
         }
@@ -1588,10 +1580,7 @@ fn execute(
                             2 | 8 | 9 | 10 => {
                                 let mut number = [0; 20];
                                 let text = decimal(elem.data.integer, &mut number);
-                                helpers::string(helpers::arena_string(
-                                    a,
-                                    bytes_to_api_string(text),
-                                ))
+                                helpers::string(helpers::arena_string(a, bytes_to_api_string(text)))
                             }
                             4 => {
                                 if is_ascii_blank(api_str_bytes(elem.data.string)) {
@@ -1781,7 +1770,8 @@ fn execute(
                 }
                 let split_bytes = (mods.present & MOD_BITS[19] != 0)
                     .then(|| helpers::truncate_at_nul(api_str_bytes(mods.split)));
-                if let Err(err) = apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers)
+                if let Err(err) =
+                    apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers)
                 {
                     match err {
                         ModOptionError::InvalidSplit => {

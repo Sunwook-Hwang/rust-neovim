@@ -91,12 +91,8 @@ pub(super) fn store_session_globals(out: &mut impl Write) -> bool {
                             crate::allocation::xfree(escaped.cast());
                             bytes
                         };
-                        if !write_session_scalar(
-                            out,
-                            key_bytes,
-                            kind == STRING,
-                            &mut escaped_bytes,
-                        ) {
+                        if !write_session_scalar(out, key_bytes, kind == STRING, &mut escaped_bytes)
+                        {
                             return false;
                         }
                     } else if kind == FLOAT

@@ -979,7 +979,12 @@ fn helptags_one(dir: &CStr, extension: &[u8], tagfile: &[u8], add: bool, ignore:
             let mut in_example = false;
             while !retired::vim_fgets(io(), IO_SIZE as i32, input) && !*interrupted() {
                 let line_bytes = CStr::from_ptr(io().cast()).to_bytes();
-                process_help_tag_line(line_bytes, filename_bytes, &mut in_example, &mut tag_entries);
+                process_help_tag_line(
+                    line_bytes,
+                    filename_bytes,
+                    &mut in_example,
+                    &mut tag_entries,
+                );
                 retired::line_breakcheck();
             }
             retired::fclose(input);
@@ -1085,10 +1090,10 @@ fn helptags_directory(dir: &CStr, add: bool, ignore: bool) {
         );
         for lang in langs {
             let (tag_name, extension) = help_lang_tag_and_ext(lang);
-            let tag_bytes = CStr::from_bytes_until_nul(&tag_name)
-                .map_or(&tag_name[..], CStr::to_bytes);
-            let ext_bytes = CStr::from_bytes_until_nul(&extension)
-                .map_or(&extension[..], CStr::to_bytes);
+            let tag_bytes =
+                CStr::from_bytes_until_nul(&tag_name).map_or(&tag_name[..], CStr::to_bytes);
+            let ext_bytes =
+                CStr::from_bytes_until_nul(&extension).map_or(&extension[..], CStr::to_bytes);
             helptags_one(dir, ext_bytes, tag_bytes, add, ignore);
         }
         retired::FreeWild(count, files);
@@ -1385,14 +1390,14 @@ mod tests {
             Some(9)
         );
         assert_eq!(&buf[..10], b"/doc/tags\0");
-        assert_eq!(
-            append_nul_terminated_suffix(&mut buf, b"-ja"),
-            None
-        );
+        assert_eq!(append_nul_terminated_suffix(&mut buf, b"-ja"), None);
 
         let mut buf2 = [0u8; 16];
         assert_eq!(format_nul_terminated_path(&mut buf2, &[b"/doc/"]), Some(5));
-        assert_eq!(append_nul_terminated_suffix(&mut buf2, b"tags-ja"), Some(12));
+        assert_eq!(
+            append_nul_terminated_suffix(&mut buf2, b"tags-ja"),
+            Some(12)
+        );
         assert_eq!(&buf2[..13], b"/doc/tags-ja\0");
         assert_eq!(append_nul_terminated_suffix(&mut [1u8; 4], b"a"), None);
     }
@@ -1401,11 +1406,21 @@ mod tests {
     fn process_help_tag_line_extracts_tags_and_tracks_example_blocks() {
         let mut entries = Vec::new();
         let mut in_example = false;
-        process_help_tag_line(b"*tag1* intro >\n", b"doc.txt", &mut in_example, &mut entries);
+        process_help_tag_line(
+            b"*tag1* intro >\n",
+            b"doc.txt",
+            &mut in_example,
+            &mut entries,
+        );
         assert!(in_example);
         assert_eq!(entries, vec![b"tag1\tdoc.txt".to_vec()]);
 
-        process_help_tag_line(b"  *not_a_tag*\n", b"doc.txt", &mut in_example, &mut entries);
+        process_help_tag_line(
+            b"  *not_a_tag*\n",
+            b"doc.txt",
+            &mut in_example,
+            &mut entries,
+        );
         assert!(in_example);
         assert_eq!(entries.len(), 1);
 

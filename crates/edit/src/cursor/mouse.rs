@@ -728,7 +728,11 @@ mod tests {
     fn class_distinguishes_whitespace_word_operators_and_ascii() {
         // Mark ASCII letters/digits/underscore (`a`-`z`, `A`-`Z`, `0`-`9`, `_`) as word chars.
         let mut chartab = [0u64; 4];
-        for b in (b'a'..=b'z').chain(b'A'..=b'Z').chain(b'0'..=b'9').chain(*b"_") {
+        for b in (b'a'..=b'z')
+            .chain(b'A'..=b'Z')
+            .chain(b'0'..=b'9')
+            .chain(*b"_")
+        {
             chartab[(b >> 6) as usize] |= 1u64 << (b & 63);
         }
 

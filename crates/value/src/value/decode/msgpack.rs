@@ -199,9 +199,10 @@ fn mpack_scalar_or_empty_value(kind: MpackTokenKind, tok: Token) -> Value {
         MpackTokenKind::Sint => {
             Value::from_scalar(ScalarSnapshot::Number(crate::mpack::unpack_sint(tok)), 0)
         }
-        MpackTokenKind::Float => {
-            Value::from_scalar(ScalarSnapshot::Float(crate::mpack::unpack_float_fast(tok)), 0)
-        }
+        MpackTokenKind::Float => Value::from_scalar(
+            ScalarSnapshot::Float(crate::mpack::unpack_float_fast(tok)),
+            0,
+        ),
         MpackTokenKind::Array => match List::alloc_new(0) {
             Some(list) => {
                 list.refs += 1;
@@ -654,30 +655,71 @@ mod tests {
 
     #[test]
     fn mpack_unpack_slice_decodes_scalars_and_tracks_cursor() {
-        let mut input: &[u8] = &[0xc0, 0xc3, 0xc2, 0x2a, 0xd0, 0xd6, 0xcb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0];
+        let mut input: &[u8] = &[
+            0xc0, 0xc3, 0xc2, 0x2a, 0xd0, 0xd6, 0xcb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0,
+        ];
         let mut out = Value::unknown();
 
-        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
-        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Special(0)));
+        assert_eq!(
+            mpack_unpack_slice(&mut input, &mut out),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(
+            ValueRef::from_value(&out).scalar_snapshot(),
+            Some(ScalarSnapshot::Special(0))
+        );
 
-        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
-        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Bool(1)));
+        assert_eq!(
+            mpack_unpack_slice(&mut input, &mut out),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(
+            ValueRef::from_value(&out).scalar_snapshot(),
+            Some(ScalarSnapshot::Bool(1))
+        );
 
-        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
-        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Bool(0)));
+        assert_eq!(
+            mpack_unpack_slice(&mut input, &mut out),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(
+            ValueRef::from_value(&out).scalar_snapshot(),
+            Some(ScalarSnapshot::Bool(0))
+        );
 
-        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
-        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Number(42)));
+        assert_eq!(
+            mpack_unpack_slice(&mut input, &mut out),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(
+            ValueRef::from_value(&out).scalar_snapshot(),
+            Some(ScalarSnapshot::Number(42))
+        );
 
-        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
-        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Number(-42)));
+        assert_eq!(
+            mpack_unpack_slice(&mut input, &mut out),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(
+            ValueRef::from_value(&out).scalar_snapshot(),
+            Some(ScalarSnapshot::Number(-42))
+        );
 
-        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
-        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Float(1.5)));
+        assert_eq!(
+            mpack_unpack_slice(&mut input, &mut out),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(
+            ValueRef::from_value(&out).scalar_snapshot(),
+            Some(ScalarSnapshot::Float(1.5))
+        );
         assert!(input.is_empty());
 
         let mut invalid: &[u8] = &[0xc1, 0x01];
-        assert_eq!(mpack_unpack_slice(&mut invalid, &mut out), crate::mpack::MPACK_ERROR);
+        assert_eq!(
+            mpack_unpack_slice(&mut invalid, &mut out),
+            crate::mpack::MPACK_ERROR
+        );
         assert_eq!(invalid, &[0xc1, 0x01]);
     }
 
@@ -707,7 +749,10 @@ mod tests {
             crate::mpack::MPACK_OK
         );
         assert_eq!(c3, &[0x07]);
-        assert_eq!(ValueRef::from_value(&root).scalar_snapshot(), Some(ScalarSnapshot::Number(-42)));
+        assert_eq!(
+            ValueRef::from_value(&root).scalar_snapshot(),
+            Some(ScalarSnapshot::Number(-42))
+        );
 
         state.frames.push(ParseFrame::Array {
             list: None,

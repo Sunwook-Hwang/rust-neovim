@@ -1102,8 +1102,11 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             }
             previous = token;
             highlighted_spacing = false;
-            let adv_line =
-                *(*state).reader.lines.items.add((*state).reader.lines.size.wrapping_sub(1));
+            let adv_line = *(*state)
+                .reader
+                .lines
+                .items
+                .add((*state).reader.lines.size.wrapping_sub(1));
             super::super::reovim_viml_advance(&mut *state, adv_line.size, token.length);
         }
         crate::viml::retired::reovim_viml_check(!types.is_empty());

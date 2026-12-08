@@ -207,11 +207,7 @@ pub(super) fn ses_winsizes(
     true
 }
 
-pub(super) fn ses_win_rec(
-    out: &mut impl Write,
-    frame: LiveFrame<'_>,
-    ssop_flags: u32,
-) -> bool {
+pub(super) fn ses_win_rec(out: &mut impl Write, frame: LiveFrame<'_>, ssop_flags: u32) -> bool {
     let layout = frame.layout_raw();
     if layout == 0 {
         return true;

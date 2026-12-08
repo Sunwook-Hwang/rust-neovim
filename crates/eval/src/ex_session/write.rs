@@ -166,9 +166,14 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                         crate::value::window::host::curwin_live(),
                         crate::value::window::host::curtab_live(),
                     ) {
-                        (Some(win), Some(tab)) => {
-                            !put_view(&mut out, win, tab, !using_directory, ViewOptions::View(flags), -1)
-                        }
+                        (Some(win), Some(tab)) => !put_view(
+                            &mut out,
+                            win,
+                            tab,
+                            !using_directory,
+                            ViewOptions::View(flags),
+                            -1,
+                        ),
                         _ => true,
                     };
                 }

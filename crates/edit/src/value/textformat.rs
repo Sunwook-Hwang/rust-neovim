@@ -673,8 +673,11 @@ fn fmt_check_par(lnum: i32, do_comments: bool) -> ParagraphLineInfo {
         } else {
             0
         };
-        let flags_bytes = (!leader_flags.is_null())
-            .then(|| core::ffi::CStr::from_ptr(leader_flags.cast()).to_bytes().to_vec());
+        let flags_bytes = (!leader_flags.is_null()).then(|| {
+            core::ffi::CStr::from_ptr(leader_flags.cast())
+                .to_bytes()
+                .to_vec()
+        });
         let start_ps = retired::startPS(lnum, 0, false);
         (leader_len, flags_bytes, start_ps)
     };

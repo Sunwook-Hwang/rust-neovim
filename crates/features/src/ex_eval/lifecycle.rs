@@ -113,9 +113,8 @@ pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8
         out.extend_from_slice(b"Vim:");
     }
     if message.starts_with(b"\"")
-        && let Some(i) = (3..message.len()).find(|&i| {
-            message[i - 2..i] == *b"\" " && starts_with_error_code(&message[i..])
-        })
+        && let Some(i) = (3..message.len())
+            .find(|&i| message[i - 2..i] == *b"\" " && starts_with_error_code(&message[i..]))
     {
         out.extend_from_slice(&message[i..]);
         // Native snprintf uses size 5, intentionally retaining at most
@@ -471,7 +470,9 @@ mod exception_safe_tests {
     #[test]
     fn exception_and_report_kind_predicates_match_contract() {
         assert!(ExceptionKind::should_free_value(ExceptionKind::User as i32));
-        assert!(ExceptionKind::should_free_value(ExceptionKind::Error as i32));
+        assert!(ExceptionKind::should_free_value(
+            ExceptionKind::Error as i32
+        ));
         assert!(!ExceptionKind::should_free_value(
             ExceptionKind::Interrupt as i32
         ));
