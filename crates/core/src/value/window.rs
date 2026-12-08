@@ -397,11 +397,17 @@ macro_rules! export {
             windows: *mut List,
             event: *mut Dict,
         ) {
-            // SAFETY: Caller guarantees optional out-pointers are null or writable on the main thread.
-            let (count_ref, scroll_ref, size_ref) = unsafe {
-                (size_count.as_mut(), first_scroll.as_mut(), first_size.as_mut())
+            // SAFETY: Caller guarantees optional out-pointers and container pointers are null or valid on the main thread.
+            let (count_ref, scroll_ref, size_ref, windows_mut, event_mut) = unsafe {
+                (
+                    size_count.as_mut(),
+                    first_scroll.as_mut(),
+                    first_size.as_mut(),
+                    crate::value::ListMut::from_raw(windows),
+                    crate::value::DictMut::from_raw(event),
+                )
             };
-            $kernel(count_ref, scroll_ref, size_ref, windows, event);
+            $kernel(count_ref, scroll_ref, size_ref, windows_mut, event_mut);
         }
     };
     (new_tabpage $symbol:ident, $kernel:ident) => {

@@ -1852,17 +1852,15 @@ pub fn reovim_snapshot_windows_scroll_size() {
     snapshot_windows_scroll_size();
 }
 
-fn make_win_info_dict(
+fn make_win_info_dict_owned(
     width: i32,
     height: i32,
     topline: i32,
     topfill: i32,
     leftcol: i32,
     skipcol: i32,
-) -> *mut Dict {
-    let Some(mut d) = DictMut::alloc_owned() else {
-        return ptr::null_mut();
-    };
+) -> Option<DictMut<'static>> {
+    let mut d = DictMut::alloc_owned()?;
     for (key, value) in [
         (b"width".as_slice(), width),
         (b"height".as_slice(), height),
@@ -1873,7 +1871,7 @@ fn make_win_info_dict(
     ] {
         d.add_number(key, i64::from(value));
     }
-    d.into_raw()
+    Some(d)
 }
 #[allow(non_snake_case)]
 pub extern "C" fn reovim_make_win_info_dict(
@@ -1884,104 +1882,95 @@ pub extern "C" fn reovim_make_win_info_dict(
     leftcol: i32,
     skipcol: i32,
 ) -> *mut Dict {
-    make_win_info_dict(width, height, topline, topfill, leftcol, skipcol)
+    make_win_info_dict_owned(width, height, topline, topfill, leftcol, skipcol)
+        .map_or(ptr::null_mut(), DictMut::into_raw)
 }
 fn check_window_scroll_resize(
     mut size_count: Option<&mut i32>,
     mut first_scroll: Option<&mut *mut c_void>,
     mut first_size: Option<&mut *mut c_void>,
-    windows: *mut List,
-    event: *mut Dict,
+    mut windows: Option<crate::value::ListMut<'_>>,
+    mut event: Option<DictMut<'_>>,
 ) {
-    use reovim_base::typed_refs::{LiveWindowMut, win};
-    // SAFETY: Iterates live windows on the editor main thread and updates optional `List`/`Dict` containers.
-    unsafe {
-        let fields = [
-            (win::WIDTH, win::LAST_WIDTH),
-            (win::HEIGHT, win::LAST_HEIGHT),
-            (win::TOPLINE, win::LAST_TOPLINE),
-            (win::TOPFILL, win::LAST_TOPFILL),
-            (win::LEFTCOL, win::LAST_LEFTCOL),
-            (win::SKIPCOL, win::LAST_SKIPCOL),
-        ];
-        let mut totals = [0i32; 6];
-        let mut window = LiveWindowMut::from_raw(*super::host::first_win());
-        while let Some(mut live_win) = window {
-            let win_ptr = live_win.as_ptr();
-            if live_win.as_ref().is_floating() && live_win.read(win::LAST_TOPLINE) == 0 {
-                for (source, destination) in fields {
-                    let val = live_win.read(source);
-                    live_win.write(destination, val);
-                }
-                window = live_win.into_linked_mut(win::NEXT);
-                continue;
-            }
-            let ignored_scroll =
-                eval_retired::reovim_window_event_ignored(live_win.as_ref(), false);
-            let size_changed = !eval_retired::reovim_window_event_ignored(live_win.as_ref(), true)
-                && (live_win.read(win::LAST_WIDTH) != live_win.read(win::WIDTH)
-                    || live_win.read(win::LAST_HEIGHT) != live_win.read(win::HEIGHT));
-            if size_changed {
-                if !windows.is_null() {
-                    reovim_tv_list_append_number(windows, i64::from(live_win.read(win::HANDLE)));
-                } else if let Some(count) = size_count.as_deref_mut() {
-                    *count += 1;
-                    if let Some(fs) = first_size.as_deref_mut()
-                        && fs.is_null()
-                    {
-                        *fs = win_ptr;
-                    }
-                    if let Some(fsc) = first_scroll.as_deref_mut()
-                        && fsc.is_null()
-                        && !ignored_scroll
-                    {
-                        *fsc = win_ptr;
-                    }
-                }
-            }
-            let scroll_changed = !ignored_scroll
-                && fields[2..]
-                    .iter()
-                    .any(|&(source, previous)| live_win.read(source) != live_win.read(previous));
-            if scroll_changed
-                && let Some(fsc) = first_scroll.as_deref_mut()
-                && fsc.is_null()
-            {
-                *fsc = win_ptr;
-            }
-            if (size_changed || scroll_changed) && !event.is_null() {
-                let delta = fields
-                    .map(|(source, previous)| live_win.read(source) - live_win.read(previous));
-                let dictionary =
-                    make_win_info_dict(delta[0], delta[1], delta[2], delta[3], delta[4], delta[5]);
-                if dictionary.is_null() {
-                    break;
-                }
-                let key = WindowDecimal::new(i64::from(live_win.read(win::HANDLE)));
-                if reovim_tv_dict_add_dict(event, key.as_ptr(), key.digits().len(), dictionary) == 0
-                {
-                    reovim_tv_dict_unref(dictionary);
-                    break;
-                }
-                (*dictionary).refs -= 1;
-                for (total, change) in totals.iter_mut().zip(delta) {
-                    *total += change.abs();
-                }
+    use reovim_base::typed_refs::win;
+    let fields = [
+        (win::WIDTH, win::LAST_WIDTH),
+        (win::HEIGHT, win::LAST_HEIGHT),
+        (win::TOPLINE, win::LAST_TOPLINE),
+        (win::TOPFILL, win::LAST_TOPFILL),
+        (win::LEFTCOL, win::LAST_LEFTCOL),
+        (win::SKIPCOL, win::LAST_SKIPCOL),
+    ];
+    let mut totals = [0i32; 6];
+    let mut window = super::host::firstwin_live_mut();
+    while let Some(mut live_win) = window {
+        let win_ptr = live_win.as_ptr();
+        if live_win.as_ref().is_floating() && live_win.read(win::LAST_TOPLINE) == 0 {
+            for (source, destination) in fields {
+                let val = live_win.read(source);
+                live_win.write(destination, val);
             }
             window = live_win.into_linked_mut(win::NEXT);
+            continue;
         }
-        if !event.is_null() {
-            let all = make_win_info_dict(
-                totals[0], totals[1], totals[2], totals[3], totals[4], totals[5],
-            );
-            if !all.is_null() {
-                if reovim_tv_dict_add_dict(event, c"all".as_ptr().cast(), 3, all) == 0 {
-                    reovim_tv_dict_unref(all);
-                } else {
-                    (*all).refs -= 1;
+        let ignored_scroll = eval_retired::reovim_window_event_ignored(live_win.as_ref(), false);
+        let size_changed = !eval_retired::reovim_window_event_ignored(live_win.as_ref(), true)
+            && (live_win.read(win::LAST_WIDTH) != live_win.read(win::WIDTH)
+                || live_win.read(win::LAST_HEIGHT) != live_win.read(win::HEIGHT));
+        if size_changed {
+            if let Some(list) = windows.as_mut() {
+                list.append_number(i64::from(live_win.read(win::HANDLE)));
+            } else if let Some(count) = size_count.as_deref_mut() {
+                *count += 1;
+                if let Some(fs) = first_size.as_deref_mut()
+                    && fs.is_null()
+                {
+                    *fs = win_ptr;
+                }
+                if let Some(fsc) = first_scroll.as_deref_mut()
+                    && fsc.is_null()
+                    && !ignored_scroll
+                {
+                    *fsc = win_ptr;
                 }
             }
         }
+        let scroll_changed = !ignored_scroll
+            && fields[2..]
+                .iter()
+                .any(|&(source, previous)| live_win.read(source) != live_win.read(previous));
+        if scroll_changed
+            && let Some(fsc) = first_scroll.as_deref_mut()
+            && fsc.is_null()
+        {
+            *fsc = win_ptr;
+        }
+        if (size_changed || scroll_changed)
+            && let Some(ev) = event.as_mut()
+        {
+            let delta =
+                fields.map(|(source, previous)| live_win.read(source) - live_win.read(previous));
+            let Some(dictionary) = make_win_info_dict_owned(
+                delta[0], delta[1], delta[2], delta[3], delta[4], delta[5],
+            ) else {
+                break;
+            };
+            let key = WindowDecimal::new(i64::from(live_win.read(win::HANDLE)));
+            if !ev.add_owned_dict(key.digits(), dictionary) {
+                break;
+            }
+            for (total, change) in totals.iter_mut().zip(delta) {
+                *total += change.abs();
+            }
+        }
+        window = live_win.into_linked_mut(win::NEXT);
+    }
+    if let Some(ev) = event.as_mut()
+        && let Some(all) = make_win_info_dict_owned(
+            totals[0], totals[1], totals[2], totals[3], totals[4], totals[5],
+        )
+    {
+        let _ = ev.add_owned_dict(b"all", all);
     }
 }
 export!(scroll_resize reovim_check_window_scroll_resize, check_window_scroll_resize);
@@ -4522,66 +4511,55 @@ pub extern "C" fn reovim_may_open_tabpage() -> i32 {
     may_open_tabpage()
 }
 fn close_windows(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>, keep_current: bool) {
-    use reovim_base::typed_refs::{LiveTabpage, buf, tab as tb, win};
+    use reovim_base::typed_refs::{buf, win};
     let buffer = live_buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
-    // SAFETY: `live_buf` is null or a live `buf_T` on the editor main thread.
-    unsafe {
-        *super::host::redrawing_disabled() += 1;
-        'closing: {
-            let mut window = *super::host::last_win();
-            while let Some(live_win) = LiveWindow::from_raw(window) {
-                if !super::host::lastwin_live().is_some_and(super::host::is_window_aucmd)
-                    && super::one_window_live(live_win, None)
-                {
-                    break;
-                }
+    let _redraw_guard = super::host::disable_redrawing();
+    let mut window = super::host::lastwin_live();
+    while let Some(live_win) = window {
+        if !super::host::lastwin_live().is_some_and(super::host::is_window_aucmd)
+            && super::one_window_live(live_win, None)
+        {
+            break;
+        }
+        let win_buf = live_win.buffer();
+        if win_buf.is_some_and(|b| b.as_ptr() == buffer && b.read(buf::LOCKED) <= 0)
+            && (!keep_current || super::host::curwin_live() != Some(live_win))
+            && !live_win.read(win::LOCKED)
+        {
+            if window_layout_locked(crate::value::window::COMMAND_SIZE) {
+                return;
+            }
+            if win_close(Some(live_win), false, false) == 0 {
+                break;
+            }
+            window = super::host::lastwin_live();
+        } else {
+            window = live_win.prev();
+        }
+    }
+    let mut tab = super::host::firsttab_live();
+    while let Some(live_tab) = tab {
+        let mut next = live_tab.next();
+        if super::host::curtab_live() != Some(live_tab) {
+            let mut other_win = live_tab.last_win();
+            while let Some(live_win) = other_win {
                 let win_buf = live_win.buffer();
                 if win_buf.is_some_and(|b| b.as_ptr() == buffer && b.read(buf::LOCKED) <= 0)
-                    && (!keep_current || window != *super::host::current_win())
                     && !live_win.read(win::LOCKED)
                 {
                     if window_layout_locked(crate::value::window::COMMAND_SIZE) {
-                        break 'closing;
+                        return;
                     }
-                    if win_close(Some(live_win), false, false) == 0 {
-                        break;
+                    if !win_close_othertab(Some(live_win), 0, Some(live_tab), false) {
+                        return;
                     }
-                    window = *super::host::last_win();
-                } else {
-                    window = live_win.read(win::PREV);
+                    next = super::host::firsttab_live();
+                    break;
                 }
-            }
-            let mut tab = *super::host::first_tab();
-            while let Some(live_tab) = LiveTabpage::from_raw(tab) {
-                let mut next = live_tab.read(tb::NEXT);
-                if tab != *super::host::current_tab() {
-                    window = live_tab.read(tb::LAST);
-                    while let Some(live_win) = LiveWindow::from_raw(window) {
-                        let win_buf = live_win.buffer();
-                        if win_buf.is_some_and(|b| b.as_ptr() == buffer && b.read(buf::LOCKED) <= 0)
-                            && !live_win.read(win::LOCKED)
-                        {
-                            if window_layout_locked(crate::value::window::COMMAND_SIZE) {
-                                break 'closing;
-                            }
-                            if !win_close_othertab(
-                                Some(live_win),
-                                0,
-                                reovim_base::typed_refs::LiveTabpage::from_raw(tab),
-                                false,
-                            ) {
-                                break 'closing;
-                            }
-                            next = *super::host::first_tab();
-                            break;
-                        }
-                        window = live_win.read(win::PREV);
-                    }
-                }
-                tab = next;
+                other_win = live_win.prev();
             }
         }
-        *super::host::redrawing_disabled() -= 1;
+        tab = next;
     }
 }
 export!(live_buf reovim_close_windows,close_windows,(keep_current:bool)->());
@@ -5747,8 +5725,8 @@ fn may_trigger_win_scrolled_resized() {
             Some(&mut count),
             Some(&mut first_scroll),
             Some(&mut first_resize),
-            ptr::null_mut(),
-            ptr::null_mut(),
+            None,
+            None,
         );
         let resize = resize && count > 0;
         let scroll = scroll && !first_scroll.is_null();
@@ -5758,13 +5736,19 @@ fn may_trigger_win_scrolled_resized() {
         let mut windows = ptr::null_mut();
         if resize {
             windows = reovim_tv_list_alloc(count as isize);
-            check_window_scroll_resize(None, None, None, windows, ptr::null_mut());
+            check_window_scroll_resize(
+                None,
+                None,
+                None,
+                crate::value::ListMut::from_raw(windows),
+                None,
+            );
         }
         let mut scroll_dict = ptr::null_mut();
         if scroll {
             scroll_dict = reovim_tv_dict_alloc();
             (*scroll_dict).refs = 1;
-            check_window_scroll_resize(None, None, None, ptr::null_mut(), scroll_dict);
+            check_window_scroll_resize(None, None, None, None, DictMut::from_raw(scroll_dict));
         }
         snapshot_windows_scroll_size();
         RECURSIVE.store(true, Ordering::Relaxed);
@@ -5848,7 +5832,7 @@ fn win_set_buf(
     // SAFETY: `live_win`/`live_buf` are null or live and `error_ptr` is null or writable on the main thread.
     unsafe {
         let tab = win_find_tabpage(window);
-        *super::host::redrawing_disabled() += 1;
+        let _redraw_guard = super::host::disable_redrawing();
         let mut switch = SwitchWin::default();
         let mut state = [0usize; 16];
         eval_retired::reovim_api_indirect_reovim_window_try_enter(state.as_mut_ptr().cast());
@@ -5872,7 +5856,6 @@ fn win_set_buf(
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*super::host::current_win());
         restore_win_noblock_live(&mut switch, true);
-        *super::host::redrawing_disabled() -= 1;
     }
 }
 export!(live_win_buf_api_err reovim_win_set_buf, win_set_buf);
@@ -7862,9 +7845,6 @@ impl WindowDecimal {
             result.bytes[result.start] = b'-';
         }
         result
-    }
-    fn as_ptr(&self) -> *const u8 {
-        self.bytes[self.start..].as_ptr()
     }
     fn as_c_str(&self) -> &CStr {
         CStr::from_bytes_with_nul(&self.bytes[self.start..])

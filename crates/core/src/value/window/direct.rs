@@ -1670,6 +1670,31 @@ pub mod host_fns {
         crate::message::host::set_message_row(rows - 1);
         reovim_base::editor_globals::set_msg_col(0);
     }
+
+    pub(crate) struct RedrawingDisabledGuard;
+
+    impl RedrawingDisabledGuard {
+        #[inline]
+        fn adjust(delta: i32) {
+            // SAFETY: Updates the main-thread `RedrawingDisabled` counter.
+            unsafe {
+                *super::host::redrawing_disabled() += delta;
+            }
+        }
+    }
+
+    impl Drop for RedrawingDisabledGuard {
+        #[inline]
+        fn drop(&mut self) {
+            Self::adjust(-1);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn disable_redrawing() -> RedrawingDisabledGuard {
+        RedrawingDisabledGuard::adjust(1);
+        RedrawingDisabledGuard
+    }
     #[inline]
     pub(crate) const fn default_fmark_value() -> crate::value::abi_types::Mark {
         crate::value::abi_types::Mark {

@@ -1997,14 +1997,15 @@ pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i
                 cur_win.write(win::CURSORBIND, 0);
             }
         }
-        *super::host::redrawing_disabled() += 1;
-        let ok = super::host::get_file(
-            buf_ref.number(),
-            options & super::GETFILE_SETMARK,
-            line,
-            force,
-        ) <= 0;
-        *super::host::redrawing_disabled() -= 1;
+        let ok = {
+            let _redraw_guard = super::host::disable_redrawing();
+            super::host::get_file(
+                buf_ref.number(),
+                options & super::GETFILE_SETMARK,
+                line,
+                force,
+            ) <= 0
+        };
         if ok
             && !super::host::start_of_line_val()
             && col != 0

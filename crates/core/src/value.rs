@@ -722,6 +722,20 @@ impl<'a> DictMut<'a> {
         self.0.add_list(key, list.0)
     }
 
+    /// Transfers an owned dictionary (`refs >= 1`) into `self` under `key`.
+    /// Releases the caller's reference on both success and failure.
+    #[inline]
+    pub fn add_owned_dict(&mut self, key: &[u8], dict: DictMut<'_>) -> bool {
+        let added = self.0.add_dict_ptr(key, dict.0) != 0;
+        let mut owned = Value {
+            kind: DICT,
+            lock: 0,
+            data: Payload { dict: dict.0 },
+        };
+        owned.clear();
+        added
+    }
+
     /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
     #[inline]
     pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> i32 {
