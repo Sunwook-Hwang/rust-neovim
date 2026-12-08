@@ -103,12 +103,229 @@ pub struct Pair {
     pub end: Pos,
     pub end_right: bool,
 }
-#[repr(C)]
-pub struct Intersection {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut u64,
-    pub inline: [u64; 4],
+/// Safe Rust inline-4 sorted `u64` set replacing C's self-referential `kvec_withinit_t(uint64_t, 4)`.
+/// Zero heap allocation for `<= 4` items, freely movable, automatic `Drop`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Intersection {
+    Inline { len: u8, items: [u64; 4] },
+    Heap(Vec<u64>),
+}
+
+impl Default for Intersection {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Intersection {
+    #[inline]
+    pub const fn new() -> Self {
+        Self::Inline {
+            len: 0,
+            items: [0; 4],
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Inline { len, .. } => *len as usize,
+            Self::Heap(v) => v.len(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u64] {
+        match self {
+            Self::Inline { len, items } => &items[..*len as usize],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [u64] {
+        match self {
+            Self::Inline { len, items } => &mut items[..*len as usize],
+            Self::Heap(v) => v.as_mut_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, id: u64) {
+        match self {
+            Self::Inline { len, items } if (*len as usize) < 4 => {
+                items[*len as usize] = id;
+                *len += 1;
+            }
+            Self::Inline { len, items } => {
+                let mut v = Vec::with_capacity(8);
+                v.extend_from_slice(&items[..*len as usize]);
+                v.push(id);
+                *self = Self::Heap(v);
+            }
+            Self::Heap(v) => v.push(id),
+        }
+    }
+
+    #[inline]
+    pub fn truncate(&mut self, new_len: usize) {
+        match self {
+            Self::Inline { len, .. } => {
+                debug_assert!(new_len <= *len as usize);
+                *len = new_len as u8;
+            }
+            Self::Heap(v) => v.truncate(new_len),
+        }
+    }
+
+    fn resize_zero(&mut self, new_len: usize) {
+        match self {
+            Self::Inline { len, items } if new_len <= 4 => {
+                let old = *len as usize;
+                for slot in &mut items[old..new_len] {
+                    *slot = 0;
+                }
+                *len = new_len as u8;
+            }
+            Self::Inline { len, items } => {
+                let mut v = Vec::with_capacity(roundup_pow2(new_len));
+                v.extend_from_slice(&items[..*len as usize]);
+                v.resize(new_len, 0);
+                *self = Self::Heap(v);
+            }
+            Self::Heap(v) => v.resize(new_len, 0),
+        }
+    }
+
+    pub fn extend_from_slice(&mut self, slice: &[u64]) {
+        if slice.is_empty() {
+            return;
+        }
+        let old = self.len();
+        let new_len = old + slice.len();
+        self.resize_zero(new_len);
+        self.as_mut_slice()[old..new_len].copy_from_slice(slice);
+    }
+
+    pub fn replace_from_slice(&mut self, slice: &[u64]) {
+        if slice.len() <= 4 {
+            let mut items = [0u64; 4];
+            items[..slice.len()].copy_from_slice(slice);
+            *self = Self::Inline {
+                len: slice.len() as u8,
+                items,
+            };
+        } else {
+            match self {
+                Self::Heap(v) => {
+                    v.clear();
+                    v.extend_from_slice(slice);
+                }
+                Self::Inline { .. } => {
+                    *self = Self::Heap(slice.to_vec());
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub fn contains(&self, id: u64) -> bool {
+        self.as_slice().binary_search(&id).is_ok()
+    }
+
+    #[inline(always)]
+    pub fn insert_sorted(&mut self, id: u64) {
+        debug_assert!(id & 1 == 0);
+        if self.as_slice().last().is_none_or(|&last| last <= id) {
+            self.push(id);
+            return;
+        }
+        self.insert_sorted_slow(id);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_sorted_slow(&mut self, id: u64) {
+        let old_len = self.len();
+        self.push(0);
+        sorted_insert_into_buf(self.as_mut_slice(), old_len, id);
+    }
+
+    pub fn remove_sorted(&mut self, id: u64, strict: bool) {
+        debug_assert!(id & 1 == 0);
+        if self.is_empty() {
+            debug_assert!(!strict);
+            return;
+        }
+        let removed = sorted_remove_from_slice(self.as_mut_slice(), id);
+        debug_assert!(!strict || removed.is_some());
+        if let Some(new_len) = removed {
+            self.truncate(new_len);
+        }
+    }
+
+    pub fn merge_split(merged: &mut Self, x: &mut Self, y: &mut Self) {
+        if x.is_empty() || y.is_empty() {
+            return;
+        }
+        let (xn, yn) = sorted_merge_split(x.as_mut_slice(), y.as_mut_slice(), |id| merged.push(id));
+        x.truncate(xn);
+        y.truncate(yn);
+    }
+
+    pub fn collect_common(output: &mut Self, x: &Self, y: &Self) {
+        if x.is_empty() || y.is_empty() {
+            return;
+        }
+        sorted_common(x.as_slice(), y.as_slice(), |id| output.push(id));
+    }
+
+    pub fn union_with(&mut self, other: &Self) {
+        let y_slice = other.as_slice();
+        if y_slice.is_empty() {
+            return;
+        }
+        let x_len = self.len();
+        if x_len == 0 || self.as_slice()[x_len - 1] < y_slice[0] {
+            self.extend_from_slice(y_slice);
+            return;
+        }
+        let extra = sorted_union_extra(self.as_slice(), y_slice);
+        if extra == 0 {
+            return;
+        }
+        self.resize_zero(x_len + extra);
+        sorted_union_backwards(self.as_mut_slice(), x_len, y_slice);
+    }
+
+    pub fn subtract(&mut self, other: &Self) {
+        if self.is_empty() || other.is_empty() {
+            return;
+        }
+        let new_len = sorted_subtract_in_place(self.as_mut_slice(), other.as_slice());
+        self.truncate(new_len);
+    }
+
+    pub fn move_diff(x: &Self, y: &mut Self, w: &mut Self, d: &mut Self) {
+        let mut w_out = Vec::with_capacity(x.len() + w.len());
+        let mut d_out = Vec::with_capacity(y.len());
+        let yn = mutation::intersect_mov_slices(
+            x.as_slice(),
+            y.as_mut_slice(),
+            w.as_slice(),
+            &mut w_out,
+            &mut d_out,
+        );
+        y.truncate(yn);
+        w.replace_from_slice(&w_out);
+        d.extend_from_slice(&d_out);
+    }
 }
 #[repr(C)]
 pub struct Inner {
@@ -587,253 +804,13 @@ pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
     }
 }
 /// # Safety
-/// Vector remains at its pinned address while its inline storage is referenced.
-pub unsafe fn init_intersection(vector: *mut Intersection) {
-    // SAFETY: Caller guarantees `vector` is writable and pinned while inline storage is active.
-    unsafe {
-        (*vector).size = 0;
-        (*vector).capacity = 4;
-        (*vector).items = ptr::addr_of_mut!((*vector).inline).cast();
-    }
-}
-/// # Safety
-/// Vector has Native inline/heap ownership, and allocation services are live.
-pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize) {
-    // SAFETY: Caller guarantees `vector` has valid inline/heap ownership and `size <= capacity`.
-    unsafe {
-        let capacity = capacity.max(4);
-        let local = ptr::addr_of_mut!((*vector).inline).cast::<u64>();
-        (*vector).capacity = capacity;
-        if capacity == 4 {
-            if (*vector).items != local {
-                ptr::copy_nonoverlapping((*vector).items, local, (*vector).size);
-                crate::garray::ga_free((*vector).items.cast());
-                (*vector).items = local;
-            }
-        } else if (*vector).items == local {
-            let data = allocation::reovim_xmalloc(capacity * mem::size_of::<u64>()).cast::<u64>();
-            ptr::copy_nonoverlapping(local, data, (*vector).size);
-            (*vector).items = data;
-        } else {
-            (*vector).items = allocation::reovim_xrealloc(
-                (*vector).items.cast(),
-                capacity * mem::size_of::<u64>(),
-            )
-            .cast();
-        }
-    }
-}
-/// # Safety
-/// Vector is initialized; caller retains ownership of all existing entries.
-pub unsafe fn ensure_more(vector: *mut Intersection, count: usize) {
-    // SAFETY: Caller guarantees `vector` is initialized and exclusively owned.
-    unsafe {
-        if (*vector).capacity < (*vector).size + count {
-            resize_intersection(vector, roundup_pow2((*vector).size + count));
-        }
-    }
-}
-/// # Safety
-/// Vector is initialized and may grow without aliasing another vector's heap storage.
-pub unsafe fn push_intersection(vector: *mut Intersection, id: u64) {
-    // SAFETY: Caller guarantees `vector` is initialized and exclusively owned.
-    unsafe {
-        if (*vector).size == (*vector).capacity {
-            resize_intersection(vector, (*vector).capacity << 1);
-        }
-        *(*vector).items.add((*vector).size) = id;
-        (*vector).size += 1;
-    }
-}
-/// # Safety
-/// Vector has Native ownership; inline storage must never be freed.
-pub unsafe fn destroy_intersection(vector: *mut Intersection) {
-    // SAFETY: Caller guarantees `vector` owns its heap buffer if `items != &mut inline`.
-    unsafe {
-        if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
-            crate::garray::ga_free((*vector).items.cast());
-        }
-    }
-}
-/// # Safety
-/// Sorted intersection vector is live and readable.
-pub unsafe fn intersection_has(vector: *const Intersection, id: u64) -> bool {
-    // SAFETY: Caller guarantees `vector` is live and `items[..size]` is readable.
-    unsafe {
-        let len = (*vector).size;
-        if len == 0 {
-            return false;
-        }
-        core::slice::from_raw_parts((*vector).items, len)
-            .binary_search(&id)
-            .is_ok()
-    }
-}
-#[cold]
-#[inline(never)]
-unsafe fn intersect_node_slow(vector: *mut Intersection, id: u64) {
-    // SAFETY: Caller guarantees `vector` is exclusively owned and sorted.
-    unsafe {
-        let len = (*vector).size;
-        if len == (*vector).capacity {
-            resize_intersection(vector, (*vector).capacity << 1);
-        }
-        let buf = core::slice::from_raw_parts_mut((*vector).items, len + 1);
-        sorted_insert_into_buf(buf, len, id);
-        (*vector).size = len + 1;
-    }
-}
-/// # Safety
-/// Node vector is exclusively mutated and follows sorted Native intersection storage.
-#[inline(always)]
-pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64) {
-    // SAFETY: Caller guarantees `node` is exclusively owned and `intersect` is sorted.
-    unsafe {
-        debug_assert!(id & 1 == 0);
-        let vector = ptr::addr_of_mut!((*node).intersect);
-        let len = (*vector).size;
-        let items = (*vector).items;
-        if len < (*vector).capacity && (len == 0 || *items.add(len - 1) <= id) {
-            *items.add(len) = id;
-            (*vector).size = len + 1;
-            return;
-        }
-        intersect_node_slow(vector, id);
-    }
-}
-/// # Safety
-/// Node vector is exclusively mutated and its entries are sorted.
-pub unsafe fn unintersect_node(_tree: *mut Tree, node: *mut Node, id: u64, strict: bool) {
-    // SAFETY: Caller guarantees `node` is exclusively owned and `intersect` is sorted.
-    unsafe {
-        debug_assert!(id & 1 == 0);
-        let vector = ptr::addr_of_mut!((*node).intersect);
-        let len = (*vector).size;
-        if len == 0 {
-            debug_assert!(!strict);
-            return;
-        }
-        let items = core::slice::from_raw_parts_mut((*vector).items, len);
-        let removed = sorted_remove_from_slice(items, id);
-        debug_assert!(!strict || removed.is_some());
-        if let Some(new_len) = removed {
-            (*vector).size = new_len;
-        }
-    }
-}
-/// # Safety
-/// The three vector allocations are disjoint, as in Native restrict parameters.
-pub unsafe fn intersect_merge(
-    merged: *mut Intersection,
-    x: *mut Intersection,
-    y: *mut Intersection,
-) {
-    // SAFETY: Caller guarantees `merged`, `x`, and `y` have disjoint, valid buffers.
-    unsafe {
-        let (x_len, y_len) = ((*x).size, (*y).size);
-        if x_len == 0 || y_len == 0 {
-            return;
-        }
-        let x_slice = core::slice::from_raw_parts_mut((*x).items, x_len);
-        let y_slice = core::slice::from_raw_parts_mut((*y).items, y_len);
-        let (xn, yn) = sorted_merge_split(x_slice, y_slice, |id| push_intersection(merged, id));
-        (*x).size = xn;
-        (*y).size = yn;
-    }
-}
-/// # Safety
-/// Output vector is disjoint from both sorted input vectors.
-pub unsafe fn intersect_common(
-    output: *mut Intersection,
-    x: *const Intersection,
-    y: *const Intersection,
-) {
-    // SAFETY: Caller guarantees `output`, `x`, and `y` have disjoint, valid buffers.
-    unsafe {
-        let (x_len, y_len) = ((*x).size, (*y).size);
-        if x_len == 0 || y_len == 0 {
-            return;
-        }
-        let x_slice = core::slice::from_raw_parts((*x).items, x_len);
-        let y_slice = core::slice::from_raw_parts((*y).items, y_len);
-        sorted_common(x_slice, y_slice, |id| push_intersection(output, id));
-    }
-}
-/// # Safety
-/// Destination and source have disjoint storage; both are sorted.
-pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection) {
-    // SAFETY: Caller guarantees `x` and `y` have disjoint, valid sorted buffers.
-    unsafe {
-        let y_len = (*y).size;
-        if y_len == 0 {
-            return;
-        }
-        let x_len = (*x).size;
-        let y_slice = core::slice::from_raw_parts((*y).items, y_len);
-        if x_len == 0 {
-            ensure_more(x, y_len);
-            core::slice::from_raw_parts_mut((*x).items, y_len).copy_from_slice(y_slice);
-            (*x).size = y_len;
-            return;
-        }
-        let x_slice = core::slice::from_raw_parts((*x).items, x_len);
-        if x_slice[x_len - 1] < y_slice[0] {
-            ensure_more(x, y_len);
-            core::slice::from_raw_parts_mut((*x).items.add(x_len), y_len).copy_from_slice(y_slice);
-            (*x).size = x_len + y_len;
-            return;
-        }
-        let extra = sorted_union_extra(x_slice, y_slice);
-        if extra == 0 {
-            return;
-        }
-        ensure_more(x, extra);
-        let buf = core::slice::from_raw_parts_mut((*x).items, x_len + extra);
-        sorted_union_backwards(buf, x_len, y_slice);
-        (*x).size = x_len + extra;
-    }
-}
-/// # Safety
-/// The two sorted vectors have disjoint storage.
-pub unsafe fn intersect_sub(x: *mut Intersection, y: *const Intersection) {
-    // SAFETY: Caller guarantees `x` and `y` have disjoint, valid sorted buffers.
-    unsafe {
-        let (x_len, y_len) = ((*x).size, (*y).size);
-        if x_len == 0 || y_len == 0 {
-            return;
-        }
-        let x_slice = core::slice::from_raw_parts_mut((*x).items, x_len);
-        let y_slice = core::slice::from_raw_parts((*y).items, y_len);
-        (*x).size = sorted_subtract_in_place(x_slice, y_slice);
-    }
-}
-/// # Safety
-/// Copy/move follows Native kvi_move ownership: source must not subsequently destroy moved heap storage.
-pub unsafe fn kvi_move(dest: *mut Intersection, source: *const Intersection) {
-    // SAFETY: Caller guarantees `dest` and `source` are valid and `source` transfers ownership.
-    unsafe {
-        (*dest).size = (*source).size;
-        (*dest).capacity = (*source).capacity;
-        if (*source).items == ptr::addr_of!((*source).inline).cast_mut().cast() {
-            ptr::copy_nonoverlapping(
-                (*source).items,
-                ptr::addr_of_mut!((*dest).inline).cast(),
-                (*source).size,
-            );
-            (*dest).items = ptr::addr_of_mut!((*dest).inline).cast();
-        } else {
-            (*dest).items = (*source).items;
-        }
-    }
-}
-/// # Safety
 /// Tree host allocation may release unrelated storage but must not invalidate this live tree.
 pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool) -> *mut Node {
     // SAFETY: Caller guarantees `tree` is live and allocator is initialized.
     unsafe {
         let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
         let node = allocation::reovim_xcalloc(1, size).cast::<Node>();
-        init_intersection(ptr::addr_of_mut!((*node).intersect));
+        ptr::addr_of_mut!((*node).intersect).write(Intersection::new());
         (*tree).node_count += 1;
         node
     }
@@ -861,26 +838,19 @@ pub unsafe fn bubble_up(node: *mut Node) {
     unsafe {
         let first = (*inner(node)).children[0];
         let last = (*inner(node)).children[(*node).count as usize];
-        if (*first).intersect.size == 0 || (*last).intersect.size == 0 {
+        if (*first).intersect.is_empty() || (*last).intersect.is_empty() {
             return;
         }
-        let mut common: Intersection = mem::zeroed();
-        init_intersection(&mut common);
-        intersect_common(
-            &mut common,
-            ptr::addr_of!((*first).intersect),
-            ptr::addr_of!((*last).intersect),
-        );
-        if common.size != 0 {
+        let mut common = Intersection::new();
+        Intersection::collect_common(&mut common, &(*first).intersect, &(*last).intersect);
+        if !common.is_empty() {
             for i in 0..=(*node).count {
-                intersect_sub(
-                    ptr::addr_of_mut!((*(*inner(node)).children[i as usize]).intersect),
-                    &common,
-                );
+                (*(*inner(node)).children[i as usize])
+                    .intersect
+                    .subtract(&common);
             }
-            intersect_add(ptr::addr_of_mut!((*node).intersect), &common);
+            (*node).intersect.union_with(&common);
         }
-        destroy_intersection(&mut common);
     }
 }
 /// # Safety
@@ -888,7 +858,7 @@ pub unsafe fn bubble_up(node: *mut Node) {
 pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node) {
     // SAFETY: Caller guarantees `node` is unlinked and exclusively owned by `tree`.
     unsafe {
-        destroy_intersection(ptr::addr_of_mut!((*node).intersect));
+        ptr::drop_in_place(ptr::addr_of_mut!((*node).intersect));
         crate::garray::ga_free(node.cast());
         (*tree).node_count -= 1;
     }
@@ -1028,6 +998,63 @@ mod tests {
             meta_filter_mask(&[u32::MAX, 0, u32::MAX, 0, 0]),
             META_FLAGS[0] | META_FLAGS[2]
         );
+    }
+
+    #[test]
+    fn safe_intersection_inline_and_heap_operations() {
+        let mut a = Intersection::new();
+        assert!(a.is_empty());
+        for id in [8, 2, 6, 4] {
+            a.insert_sorted(id);
+        }
+        assert!(matches!(a, Intersection::Inline { len: 4, .. }));
+        assert_eq!(a.as_slice(), &[2, 4, 6, 8]);
+        assert!(a.contains(6));
+        assert!(!a.contains(10));
+
+        // Spill to Heap on 5th item.
+        a.insert_sorted(0);
+        assert!(matches!(a, Intersection::Heap(_)));
+        assert_eq!(a.as_slice(), &[0, 2, 4, 6, 8]);
+        a.remove_sorted(4, true);
+        assert_eq!(a.as_slice(), &[0, 2, 6, 8]);
+
+        let mut b = Intersection::new();
+        for id in [2, 6, 10, 12] {
+            b.insert_sorted(id);
+        }
+        let mut common = Intersection::new();
+        Intersection::collect_common(&mut common, &a, &b);
+        assert_eq!(common.as_slice(), &[2, 6]);
+
+        let mut merged = Intersection::new();
+        let mut ax = a.clone();
+        let mut by = b.clone();
+        Intersection::merge_split(&mut merged, &mut ax, &mut by);
+        assert_eq!(merged.as_slice(), &[2, 6]);
+        assert_eq!(ax.as_slice(), &[0, 8]);
+        assert_eq!(by.as_slice(), &[10, 12]);
+
+        ax.union_with(&by);
+        assert_eq!(ax.as_slice(), &[0, 8, 10, 12]);
+        ax.union_with(&merged);
+        assert_eq!(ax.as_slice(), &[0, 2, 6, 8, 10, 12]);
+        ax.subtract(&merged);
+        assert_eq!(ax.as_slice(), &[0, 8, 10, 12]);
+
+        let mut y = Intersection::new();
+        for id in [2, 4, 6, 8, 10] {
+            y.insert_sorted(id);
+        }
+        let mut w = Intersection::new();
+        for id in [6, 12] {
+            w.insert_sorted(id);
+        }
+        let mut d = Intersection::new();
+        Intersection::move_diff(&common, &mut y, &mut w, &mut d);
+        assert_eq!(y.as_slice(), &[2, 6]);
+        assert_eq!(w.as_slice(), &[12]);
+        assert_eq!(d.as_slice(), &[4, 8, 10]);
     }
 
     #[test]

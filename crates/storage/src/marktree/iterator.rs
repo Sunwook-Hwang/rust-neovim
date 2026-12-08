@@ -541,8 +541,7 @@ pub unsafe fn marktree_itr_step_overlap(tree: *mut Tree, itr: *mut Iter, pair: *
     unsafe {
         while (*itr).index == -1 {
             let node = (*itr).node;
-            if (*itr).intersect_index < (*node).intersect.size {
-                let id = *(*node).intersect.items.add((*itr).intersect_index);
+            if let Some(&id) = (*node).intersect.as_slice().get((*itr).intersect_index) {
                 (*itr).intersect_index += 1;
                 *pair = pair_from(
                     marktree_lookup(tree, id, ptr::null_mut()),

@@ -99,9 +99,8 @@ unsafe fn inspect_node_into(out: &mut Vec<u8>, keys: bool, node: *const Node, of
         let n = &*node;
         let count = n.count as usize;
         out.push(b'[');
-        if keys && n.intersect.size != 0 {
-            let ids = core::slice::from_raw_parts(n.intersect.items, n.intersect.size);
-            format_intersections_bracket(out, ids);
+        if keys && !n.intersect.is_empty() {
+            format_intersections_bracket(out, n.intersect.as_slice());
         }
         if n.level != 0 {
             inspect_node_into(out, keys, (*inner(node.cast_mut())).children[0], offset);
@@ -133,12 +132,7 @@ unsafe fn inspect_dotfile_node_into(
         let n = &*node;
         let count = n.count as usize;
         let name = format_dot_node_name(parent, n.level, n.parent_index);
-        let ids = if n.intersect.size != 0 {
-            core::slice::from_raw_parts(n.intersect.items, n.intersect.size)
-        } else {
-            &[]
-        };
-        format_dot_node_header(out, &name, parent, ids, &n.keys[..count]);
+        format_dot_node_header(out, &name, parent, n.intersect.as_slice(), &n.keys[..count]);
         if n.level != 0 {
             let children = &(*inner(node.cast_mut())).children;
             inspect_dotfile_node_into(out, children[0], offset, Some(&name));

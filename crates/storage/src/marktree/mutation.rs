@@ -118,9 +118,9 @@ pub unsafe fn marktree_intersect_pair(
             if skip && (*node).level != 0 {
                 let child = (*inner(node)).children[(*itr).index as usize + 1];
                 if delete {
-                    unintersect_node(tree, child, id, true);
+                    (*child).intersect.remove_sorted(id, true);
                 } else {
-                    intersect_node(tree, child, id);
+                    (*child).intersect.insert_sorted(id);
                 }
             }
             marktree_itr_next_skip(tree, itr, skip, true, ptr::null_mut(), ptr::null());
@@ -141,14 +141,7 @@ pub unsafe fn split_node(tree: *mut Tree, parent: *mut Node, index: i32, next: K
         } else {
             1
         };
-        // Native kvi_copy preserves inline ownership and grows only if required.
-        let zi = ptr::addr_of_mut!((*z).intersect);
-        let yi = ptr::addr_of!((*y).intersect);
-        if (*zi).capacity < (*yi).size {
-            resize_intersection(zi, (*yi).size);
-        }
-        (*zi).size = (*yi).size;
-        ptr::copy_nonoverlapping((*yi).items, (*zi).items, (*yi).size);
+        (*z).intersect = (*y).intersect.clone();
         if (*y).level == 0 {
             let position = pseudo_index(y, 0);
             for j in 0..BRANCH {
@@ -157,7 +150,8 @@ pub unsafe fn split_node(tree: *mut Tree, parent: *mut Node, index: i32, next: K
                     let end =
                         pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true);
                     if end > position {
-                        intersect_node(tree, z, lookup_id(key.namespace, key.id, false));
+                        (*z).intersect
+                            .insert_sorted(lookup_id(key.namespace, key.id, false));
                     }
                 }
             }
@@ -167,7 +161,8 @@ pub unsafe fn split_node(tree: *mut Tree, parent: *mut Node, index: i32, next: K
                     let start =
                         pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, false), true);
                     if start > 0 && start < position {
-                        intersect_node(tree, y, lookup_id(key.namespace, key.id, false));
+                        (*y).intersect
+                            .insert_sorted(lookup_id(key.namespace, key.id, false));
                     }
                 }
             }
@@ -379,7 +374,7 @@ unsafe fn marktree_intersect_pair_nodes(
             };
             if skip && (*node).level != 0 {
                 let child = (*inner(node)).children[start.index as usize + 1];
-                intersect_node(tree, child, id);
+                (*child).intersect.insert_sorted(id);
             }
             start.index += 1;
             if (*node).level == 0 || skip {
@@ -483,50 +478,6 @@ pub unsafe fn marktree_revise_meta(tree: *mut Tree, itr: *const Iter, old: Key) 
     }
 }
 /// # Safety
-/// All four vectors own disjoint sorted storage, matching Native restrict parameters.
-pub unsafe fn intersect_mov(
-    x: *const Intersection,
-    y: *mut Intersection,
-    w: *mut Intersection,
-    d: *mut Intersection,
-) {
-    // SAFETY: Caller guarantees `x`, `y`, `w`, and `d` own disjoint sorted buffers.
-    unsafe {
-        let x_slice = if (*x).size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*x).items, (*x).size)
-        };
-        let y_slice = if (*y).size == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut((*y).items, (*y).size)
-        };
-        let w_slice = if (*w).size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*w).items, (*w).size)
-        };
-        let mut w_out = Vec::with_capacity(x_slice.len() + w_slice.len());
-        let mut d_out = Vec::with_capacity(y_slice.len());
-        let yn = intersect_mov_slices(x_slice, y_slice, w_slice, &mut w_out, &mut d_out);
-        (*y).size = yn;
-        if w_out.len() > (*w).capacity {
-            resize_intersection(w, roundup_pow2(w_out.len()));
-        }
-        if !w_out.is_empty() {
-            core::slice::from_raw_parts_mut((*w).items, w_out.len()).copy_from_slice(&w_out);
-        }
-        (*w).size = w_out.len();
-        if !d_out.is_empty() {
-            ensure_more(d, d_out.len());
-            core::slice::from_raw_parts_mut((*d).items.add((*d).size), d_out.len())
-                .copy_from_slice(&d_out);
-            (*d).size += d_out.len();
-        }
-    }
-}
-/// # Safety
 /// Adjacent children are mergeable and exclusively owned by parent/tree.
 pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut Node {
     unsafe {
@@ -536,13 +487,8 @@ pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut
         let y = (*ps).children[i + 1];
         let xn = (*x).count as usize;
         let yn = (*y).count as usize;
-        let mut common: Intersection = mem::zeroed();
-        init_intersection(&mut common);
-        intersect_merge(
-            &mut common,
-            ptr::addr_of_mut!((*x).intersect),
-            ptr::addr_of_mut!((*y).intersect),
-        );
+        let mut common = Intersection::new();
+        Intersection::merge_split(&mut common, &mut (*x).intersect, &mut (*y).intersect);
         (*x).keys[xn] = (*parent).keys[i];
         refkey(tree, x, xn as i32);
         if i > 0 {
@@ -560,8 +506,8 @@ pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut
             xs.children[xn + 1..xn + 2 + yn].copy_from_slice(&ys.children[..=yn]);
             xs.meta[xn + 1..xn + 2 + yn].copy_from_slice(&ys.meta[..=yn]);
             for &child in &xs.children[..=xn] {
-                for j in 0..(*x).intersect.size {
-                    intersect_node(tree, child, *(*x).intersect.items.add(j));
+                for &id in (*x).intersect.as_slice() {
+                    (*child).intersect.insert_sorted(id);
                 }
             }
             for ky in 0..=yn {
@@ -569,8 +515,8 @@ pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut
                 let child = xs.children[k];
                 (*child).parent = x;
                 (*child).parent_index = k as i16;
-                for j in 0..(*y).intersect.size {
-                    intersect_node(tree, child, *(*y).intersect.items.add(j));
+                for &id in (*y).intersect.as_slice() {
+                    (*child).intersect.insert_sorted(id);
                 }
             }
         }
@@ -589,8 +535,7 @@ pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut
         }
         (*parent).count -= 1;
         marktree_free_node(tree, y);
-        destroy_intersection(ptr::addr_of_mut!((*x).intersect));
-        kvi_move(ptr::addr_of_mut!((*x).intersect), &common);
+        (*x).intersect = common;
         x
     }
 }
@@ -640,21 +585,19 @@ pub unsafe fn pivot_right(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, 
             unrelative((*y).keys[0].pos, &mut (*y).keys[k].pos);
         }
         if (*x).level != 0 {
-            let mut d: Intersection = mem::zeroed();
-            init_intersection(&mut d);
+            let mut d = Intersection::new();
             let child = (*inner(y)).children[0];
-            intersect_mov(
-                ptr::addr_of!((*x).intersect),
-                ptr::addr_of_mut!((*y).intersect),
-                ptr::addr_of_mut!((*child).intersect),
+            Intersection::move_diff(
+                &(*x).intersect,
+                &mut (*y).intersect,
+                &mut (*child).intersect,
                 &mut d,
             );
-            if d.size != 0 {
+            if !d.is_empty() {
                 for j in 1..=(*y).count as usize {
-                    intersect_add(ptr::addr_of_mut!((*(*inner(y)).children[j]).intersect), &d);
+                    (*(*inner(y)).children[j]).intersect.union_with(&d);
                 }
             }
-            destroy_intersection(&mut d);
             bubble_up(x);
         } else {
             let key = (*parent).keys[i];
@@ -663,12 +606,12 @@ pub unsafe fn pivot_right(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, 
                 let id = lookup_id(key.namespace, key.id, false);
                 let start = pseudo_index_for_id(tree, id, true);
                 if start > 0 && start < position {
-                    intersect_node(tree, x, id);
+                    (*x).intersect.insert_sorted(id);
                 }
             }
             let key = (*y).keys[0];
             if key.flags & (PAIRED | END) == PAIRED {
-                unintersect_node(tree, y, lookup_key(key), false);
+                (*y).intersect.remove_sorted(lookup_key(key), false);
             }
         }
     }
@@ -720,33 +663,32 @@ pub unsafe fn pivot_left(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, i
         (*x).count += 1;
         (*y).count -= 1;
         if (*x).level != 0 {
-            let mut d: Intersection = mem::zeroed();
-            init_intersection(&mut d);
+            let mut d = Intersection::new();
             let child = (*inner(x)).children[(*x).count as usize];
-            intersect_mov(
-                ptr::addr_of!((*y).intersect),
-                ptr::addr_of_mut!((*x).intersect),
-                ptr::addr_of_mut!((*child).intersect),
+            Intersection::move_diff(
+                &(*y).intersect,
+                &mut (*x).intersect,
+                &mut (*child).intersect,
                 &mut d,
             );
-            if d.size != 0 {
+            if !d.is_empty() {
                 for j in 0..(*x).count as usize {
-                    intersect_add(ptr::addr_of_mut!((*(*inner(x)).children[j]).intersect), &d);
+                    (*(*inner(x)).children[j]).intersect.union_with(&d);
                 }
             }
-            destroy_intersection(&mut d);
             bubble_up(y);
         } else {
             let key = (*parent).keys[i];
             if key.flags & (PAIRED | END) == PAIRED {
                 let end = pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true);
                 if end > pseudo_index(y, 0) {
-                    intersect_node(tree, y, lookup_key(key));
+                    (*y).intersect.insert_sorted(lookup_key(key));
                 }
             }
             let key = (*x).keys[(*x).count as usize - 1];
             if key.flags & END != 0 {
-                unintersect_node(tree, x, lookup_id(key.namespace, key.id, false), false);
+                (*x).intersect
+                    .remove_sorted(lookup_id(key.namespace, key.id, false), false);
             }
         }
     }
@@ -822,16 +764,15 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
                 }
                 if parent != current
                     && start_id != 0
-                    && intersection_has(
-                        ptr::addr_of!((*(*inner(parent)).children[0]).intersect),
-                        start_id,
-                    )
+                    && (*(*inner(parent)).children[0]).intersect.contains(start_id)
                 {
                     let last = usize::from(child != node);
                     for k in 0..(*parent).count as usize + last {
-                        unintersect_node(tree, (*inner(parent)).children[k], start_id, true);
+                        (*(*inner(parent)).children[k])
+                            .intersect
+                            .remove_sorted(start_id, true);
                     }
-                    intersect_node(tree, parent, start_id);
+                    (*parent).intersect.insert_sorted(start_id);
                     bubbled = true;
                 }
                 meta_wrapping_sub(
@@ -852,7 +793,7 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
                 let position = pseudo_index(node, 0);
                 let start = pseudo_index_for_id(tree, start_id, true);
                 if start > 0 && start < position {
-                    intersect_node(tree, node, start_id);
+                    (*node).intersect.insert_sorted(start_id);
                 }
             }
             relative(internal_key.pos, &mut deleted.pos);

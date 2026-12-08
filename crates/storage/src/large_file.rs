@@ -14,9 +14,8 @@
 //!   file and atomically `rename()`s without truncating its own backing file.
 
 use core::ffi::c_void;
-use core::ptr;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Write;
@@ -74,76 +73,67 @@ const O_NOFOLLOW_FLAG: i32 = 0;
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Safe Rust MRU registry for active `LargeFileStore` instances.
+///
+/// Active large-file count is small (typically 1–4 open buffers), so keeping the most-recently-used
+/// entry at index 0 gives an O(1) fast path without raw pointer caching or `HashMap` hashing.
 struct StoreRegistry {
-    map: HashMap<usize, Box<LargeFileStore>>,
-    /// TLS 1-entry fast-path cache avoiding `HashMap` hashing on hot sequential calls.
-    last_buf: usize,
-    last_fnum: i32,
-    last_ptr: *mut LargeFileStore,
+    entries: Vec<(usize, LargeFileStore)>,
 }
 
 impl StoreRegistry {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
-            map: HashMap::new(),
-            last_buf: 0,
-            last_fnum: 0,
-            last_ptr: ptr::null_mut(),
+            entries: Vec::new(),
         }
-    }
-
-    #[inline(always)]
-    fn invalidate_cache(&mut self) {
-        self.last_buf = 0;
-        self.last_fnum = 0;
-        self.last_ptr = ptr::null_mut();
     }
 
     #[inline(always)]
     fn get_mut(&mut self, key: usize, fnum: i32) -> Option<&mut LargeFileStore> {
-        if self.last_buf == key && self.last_fnum == fnum && !self.last_ptr.is_null() {
-            // SAFETY: `last_ptr` points to a heap-pinned `Box<LargeFileStore>` inside `self.map`,
-            // and `invalidate_cache()` is called on every `insert` or `remove`.
-            return Some(unsafe { &mut *self.last_ptr });
+        if let Some((k, s)) = self.entries.first()
+            && *k == key
+        {
+            return (s.fnum == fnum).then(|| &mut self.entries[0].1);
         }
-        let store = self.map.get_mut(&key)?;
-        if store.fnum != fnum {
+        let idx = self.entries.iter().position(|(k, _)| *k == key)?;
+        if self.entries[idx].1.fnum != fnum {
             return None;
         }
-        let raw: *mut LargeFileStore = &mut **store;
-        self.last_buf = key;
-        self.last_fnum = fnum;
-        self.last_ptr = raw;
-        Some(store)
+        self.entries.swap(0, idx);
+        Some(&mut self.entries[0].1)
     }
 
     #[inline(always)]
     fn get(&self, key: usize, fnum: i32) -> Option<&LargeFileStore> {
-        if self.last_buf == key && self.last_fnum == fnum && !self.last_ptr.is_null() {
-            // SAFETY: `last_ptr` points to a heap-pinned `Box<LargeFileStore>` inside `self.map`,
-            // and `invalidate_cache()` is called on every `insert` or `remove`.
-            return Some(unsafe { &*self.last_ptr });
+        if let Some((k, s)) = self.entries.first()
+            && *k == key
+        {
+            return (s.fnum == fnum).then_some(s);
         }
-        let store = self.map.get(&key)?;
-        if store.fnum != fnum {
-            return None;
-        }
-        Some(store)
+        let (_, store) = self.entries.iter().find(|(k, _)| *k == key)?;
+        (store.fnum == fnum).then_some(store)
     }
 
     fn insert(&mut self, key: usize, store: LargeFileStore) -> bool {
-        self.invalidate_cache();
-        self.map.insert(key, Box::new(store)).is_none()
+        if let Some(idx) = self.entries.iter().position(|(k, _)| *k == key) {
+            self.entries[idx].1 = store;
+            self.entries.swap(0, idx);
+            return false;
+        }
+        let idx = self.entries.len();
+        self.entries.push((key, store));
+        self.entries.swap(0, idx);
+        true
     }
 
-    fn remove(&mut self, key: usize) -> Option<Box<LargeFileStore>> {
-        self.invalidate_cache();
-        self.map.remove(&key)
+    fn remove(&mut self, key: usize) -> Option<LargeFileStore> {
+        let idx = self.entries.iter().position(|(k, _)| *k == key)?;
+        Some(self.entries.swap_remove(idx).1)
     }
 }
 
 thread_local! {
-    static STORES: RefCell<StoreRegistry> = RefCell::new(StoreRegistry::new());
+    static STORES: RefCell<StoreRegistry> = const { RefCell::new(StoreRegistry::new()) };
 }
 
 /// Returns the active large-file byte threshold (honors `RVIM_LARGE_FILE_THRESHOLD` for tests).
