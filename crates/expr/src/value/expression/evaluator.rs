@@ -3478,11 +3478,54 @@ evaluation!(f_luaeval, reovim_f_luaeval, (e, args: *mut Value, ret: *mut Value) 
     }
 });
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Position {
     pub line: i32,
     pub column: i32,
     added: i32,
+}
+
+/// Safe `const` empty [`CallbackReader`] (replaces `MaybeUninit::<CallbackReader>::zeroed()`).
+#[inline]
+pub(super) const fn empty_callback_reader() -> crate::value::abi_types::CallbackReader {
+    crate::value::abi_types::CallbackReader {
+        callback: empty_callback(),
+        dict: ptr::null_mut(),
+        buffer: crate::value::expression::empty_byte_garray(0),
+        eof: false,
+        buffered: false,
+        forward_error: false,
+        kind: ptr::null(),
+    }
+}
+
+/// Safe `const` empty [`userfunc::SavedCall`] (replaces `MaybeUninit::<SavedCall>::uninit()`).
+#[inline]
+pub(super) const fn empty_saved_call() -> userfunc::SavedCall {
+    userfunc::SavedCall {
+        top: ptr::null_mut(),
+        next: ptr::null_mut(),
+    }
+}
+
+/// Safe `const` empty [`ApiObject`] (replaces `MaybeUninit::<ApiObject>::uninit()`).
+#[inline]
+pub(super) const fn empty_api_object() -> crate::decoration::ApiObject {
+    crate::decoration::ApiObject {
+        kind: 0,
+        data: crate::decoration::ApiData { integer: 0 },
+    }
+}
+
+/// Safe `const` empty [`parser::ScriptContext`] (replaces `MaybeUninit::<ScriptContext>::uninit()`).
+#[inline]
+pub(super) const fn empty_script_context() -> parser::ScriptContext {
+    parser::ScriptContext {
+        id: 0,
+        sequence: 0,
+        line: 0,
+        channel: 0,
+    }
 }
 evaluation!(list2fpos, reovim_list2fpos, (e, arg: *mut Value, position: *mut Position, number: *mut i32, wanted: *mut i32, charcol: bool) -> i32, {
     // SAFETY: preserve int narrowing and optional fnum/coladd/curswant fields, including zero-line cursor fallback.

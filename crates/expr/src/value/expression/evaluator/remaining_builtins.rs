@@ -112,13 +112,18 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value) {
         crate::value::reovim_tv_list_alloc_ret(result, -1);
         let filename = crate::allocation::xmalloc(PATH_CAPACITY).cast::<u8>();
         let mut first = 1;
-        let mut cursor = core::mem::MaybeUninit::<TagCursor>::uninit();
-        while funcs_retired::native::get_tagfname(cursor.as_mut_ptr().cast(), first, filename) == 1
-        {
+        let mut cursor = TagCursor {
+            tags: ptr::null_mut(),
+            next: ptr::null_mut(),
+            initialized: 0,
+            help_index: 0,
+            search: ptr::null_mut(),
+        };
+        while funcs_retired::native::get_tagfname((&raw mut cursor).cast(), first, filename) == 1 {
             crate::value::reovim_tv_list_append_string((*result).data.list, filename, -1);
             first = 0;
         }
-        funcs_retired::native::tagname_free(cursor.as_mut_ptr().cast());
+        funcs_retired::native::tagname_free((&raw mut cursor).cast());
         crate::allocation::xfree(filename.cast());
     }
 }
@@ -157,7 +162,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(args: *mut Value, result: *m
         let mut buffer = [0u8; 65];
         let text = string(args, buffer.as_mut_ptr());
         let mut command = duplicate(text, garray::string_len(text));
-        let mut ex: userfunc::ExCommand = core::mem::zeroed();
+        let mut ex = userfunc::empty_ex_command();
         ex.command = command;
         ex.arg = command;
         ex.index = EXPAND_USER_COMMAND;

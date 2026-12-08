@@ -33,13 +33,13 @@ impl ExpressionFrame {
 }
 /// Safe `const` unknown `Value` (replaces `MaybeUninit::<Value>::uninit()`).
 #[inline]
-const fn empty_value() -> Value {
+pub(crate) const fn empty_value() -> Value {
     Value::from_scalar(crate::value::ScalarSnapshot::Unknown, 0)
 }
 
 /// Safe `const` byte `GArray` (replaces `MaybeUninit::<GArray>::uninit()` + `reovim_ga_init`).
 #[inline]
-const fn empty_byte_garray(growsize: i32) -> GArray {
+pub(crate) const fn empty_byte_garray(growsize: i32) -> GArray {
     GArray {
         len: 0,
         maxlen: 0,

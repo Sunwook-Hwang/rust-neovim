@@ -6,6 +6,7 @@ pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use core::mem::{offset_of, size_of};
 #[path = "userfunc_vm.rs"]
 mod vm;
+pub(super) use vm::empty_ex_command;
 
 // The upstream flag layout ends at FC_LUAREF (0x800). Preserve Function's ABI
 // by reusing its registry handle field and tagging the two other engines here.

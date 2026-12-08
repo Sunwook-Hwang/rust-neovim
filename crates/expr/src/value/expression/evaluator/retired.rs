@@ -78,14 +78,15 @@ pub unsafe extern "C-unwind" fn eval_clear() {
 /// Same contract as the C function.
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn eval_foldtext(wp: *mut c_void) -> crate::decoration::ApiObject {
-    let mut output = core::mem::MaybeUninit::<crate::decoration::ApiObject>::uninit();
+    let mut output = super::empty_api_object();
+    // SAFETY: Caller guarantees `wp` is a valid `win_T*`; `output` is writable `ApiObject` storage.
     unsafe {
         crate::value::expression::evaluator::parser::reovim_eval_foldtext(
             wp.cast_const(),
-            output.as_mut_ptr().cast(),
+            (&raw mut output).cast(),
         );
-        output.assume_init()
     }
+    output
 }
 
 /// `static void timer_close_cb(TimeWatcher *tw, void *data)` (named by the timer host).

@@ -10,7 +10,7 @@ const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const VIRTUAL_MODE: *mut i32 = virtual_op.get().cast();
 const SELECTION: *const *const u8 = p_sel.get().cast_const().cast();
 const OFFSETS: [usize; 3] = [16, 8, 8];
-fn zero() -> Pos {
+const fn zero() -> Pos {
     Pos {
         line: 0,
         col: 0,
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
         let mut last = zero();
         let mut inclusive = true;
         let mut kind = -1;
-        let mut operator = core::mem::MaybeUninit::<OperatorArguments>::uninit();
+        let mut operator = empty_operator_args();
         if reovim_region_positions(
             args,
             result,
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
             &mut last,
             &mut inclusive,
             &mut kind,
-            operator.as_mut_ptr(),
+            &mut operator,
         ) == 0
         {
             return;
@@ -217,11 +217,11 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
                 let length = funcs_retired::native::ml_get_len(line) as usize;
                 duplicate(text, length)
             } else {
-                let mut block = core::mem::MaybeUninit::<BlockDefinition>::uninit();
+                let mut block = empty_block_def();
                 if kind == 2 {
                     funcs_retired::native::block_prep(
-                        operator.as_mut_ptr().cast(),
-                        block.as_mut_ptr().cast(),
+                        (&raw mut operator).cast(),
+                        (&raw mut block).cast(),
                         line,
                         false,
                     );
@@ -229,12 +229,12 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
                     funcs_retired::native::charwise_block_prep(
                         first,
                         last,
-                        block.as_mut_ptr().cast(),
+                        (&raw mut block).cast(),
                         line,
                         inclusive,
                     );
                 }
-                crate::value::builtin::reovim_builtin_block_string(block.as_ptr().cast()).data
+                crate::value::builtin::reovim_builtin_block_string((&raw const block).cast()).data
             };
             region_builtins_funcs_retired::reovim_region_assert(!data.is_null());
             crate::value::reovim_tv_list_append_allocated_string((*result).data.list, data);
@@ -243,6 +243,41 @@ pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Va
         *BUFFER = saved;
         *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>() = *BUFFER;
         *VIRTUAL_MODE = virtual_saved;
+    }
+}
+
+#[inline]
+const fn empty_operator_args() -> OperatorArguments {
+    OperatorArguments {
+        operation: 0,
+        register: 0,
+        motion: 0,
+        force: 0,
+        use_register_one: false,
+        inclusive: false,
+        end_adjusted: false,
+        start: zero(),
+        end: zero(),
+        cursor_start: zero(),
+        line_count: 0,
+        empty: false,
+        visual: false,
+        start_column: 0,
+        end_column: 0,
+        previous_operator_count: 0,
+        previous_count: 0,
+        exclude_whitespace: false,
+    }
+}
+
+#[inline]
+const fn empty_block_def() -> BlockDefinition {
+    BlockDefinition {
+        start_spaces: 0,
+        end_spaces: 0,
+        text_length: 0,
+        text: ptr::null_mut(),
+        remaining_fields: [0; 10],
     }
 }
 
@@ -264,7 +299,7 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
         let mut last = zero();
         let mut inclusive = true;
         let mut kind = -1;
-        let mut operator = core::mem::MaybeUninit::<OperatorArguments>::uninit();
+        let mut operator = empty_operator_args();
         if reovim_region_positions(
             args,
             result,
@@ -272,7 +307,7 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
             &mut last,
             &mut inclusive,
             &mut kind,
-            operator.as_mut_ptr(),
+            &mut operator,
         ) == 0
         {
             return;
@@ -295,11 +330,11 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                 right.col = i32::MAX;
                 right.extra = 0;
             } else {
-                let mut storage = core::mem::MaybeUninit::<BlockDefinition>::uninit();
-                let block = storage.as_mut_ptr();
+                let mut storage = empty_block_def();
+                let block: *mut BlockDefinition = &mut storage;
                 if kind == 2 {
                     funcs_retired::native::block_prep(
-                        operator.as_mut_ptr().cast(),
+                        (&raw mut operator).cast(),
                         block.cast(),
                         line_number,
                         false,
@@ -319,17 +354,15 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                             as i32)
                             .wrapping_add(1);
                         left.extra = (*block_word(block, 9)).wrapping_sub(
-                            (*block_word(block, 1)).wrapping_sub((*operator.as_ptr()).start_column),
+                            (*block_word(block, 1)).wrapping_sub(operator.start_column),
                         );
                     } else {
                         left.col = first.col.wrapping_add(1);
                         left.extra = first.extra;
                     }
-                } else if kind == 2 && (*operator.as_ptr()).start_column > *block_word(block, 1) {
+                } else if kind == 2 && operator.start_column > *block_word(block, 1) {
                     left.col = i32::MAX;
-                    left.extra = (*operator.as_ptr())
-                        .start_column
-                        .wrapping_sub(*block_word(block, 1));
+                    left.extra = operator.start_column.wrapping_sub(*block_word(block, 1));
                     *block_word(block, 5) = 1;
                 } else if (*block).start_spaces > 0 {
                     left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)

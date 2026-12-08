@@ -666,7 +666,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 reovim_eval7_leader(out, false, lead.as_ptr(), &mut end) != 0
             }
             Expr::Logic(and, lhs, rhs) => {
-                let mut v: Value = core::mem::zeroed();
+                let mut v = super::empty_value();
                 if !eval(ctx, lhs, &mut v) {
                     return false;
                 }
@@ -692,19 +692,16 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 }
                 let (op, kind) = (*op, (*out).kind);
                 // eval5 rejects a wrong left operand before evaluating the right one.
-                if matches!(op, b'+' | b'-' | b'.')
-                    && (op != b'+' || !matches!(kind, LIST | BLOB))
-                    && (op == b'.' || kind != FLOAT)
-                    && !(if op == b'.' {
-                        crate::value::expression::reovim_tv_check_str(out)
-                    } else {
-                        crate::value::expression::reovim_tv_check_num(out)
-                    })
-                {
+                let left_ok = match arith_left_check(op, kind) {
+                    LeftOperandCheck::None => true,
+                    LeftOperandCheck::String => crate::value::expression::reovim_tv_check_str(out),
+                    LeftOperandCheck::Number => crate::value::expression::reovim_tv_check_num(out),
+                };
+                if !left_ok {
                     entry_tv_clear(out);
                     return false;
                 }
-                let mut b: Value = core::mem::zeroed();
+                let mut b = super::empty_value();
                 if !eval(ctx, rhs, &mut b) {
                     entry_tv_clear(out);
                     return false;
@@ -731,7 +728,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 if !eval(ctx, lhs, out) {
                     return false;
                 }
-                let mut b: Value = core::mem::zeroed();
+                let mut b = super::empty_value();
                 if !eval(ctx, rhs, &mut b) {
                     entry_tv_clear(out);
                     return false;
@@ -746,7 +743,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 true
             }
             Expr::Call { def, name, args } => {
-                let mut argv: [Value; MAX_CALL_ARGS + 1] = core::mem::zeroed();
+                let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
                 for (i, arg) in args.iter().enumerate() {
                     if !eval(ctx, arg, &mut argv[i]) {
                         argv[..i].iter_mut().for_each(|v| entry_tv_clear(v));
@@ -772,7 +769,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 }
                 // Other subjects take the generic path (List items, conversion errors).
                 if !matches!((*out).kind, STRING | NUMBER) {
-                    let mut argv: [Value; MAX_CALL_ARGS + 1] = core::mem::zeroed();
+                    let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
                     argv[0] = ptr::read(out);
                     set_string(&mut argv[1], pat);
                     if *kind == 0 {
@@ -792,14 +789,44 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 };
                 let found = regex_find(pat, prog, text, cmp_ic(*ic));
                 entry_tv_clear(out);
-                TypvalMut::from_mut(&mut *out).set_number(match (*kind, found) {
-                    (0, Some(start)) => start,
-                    (0, None) => -1,
-                    (kind, found) => i64::from(found.is_some() != (kind == 8)),
-                });
+                TypvalMut::from_mut(&mut *out).set_number(regex_result_number(*kind, found));
                 true
             }
         }
+    }
+}
+
+/// Determines which type check (if any) `eval5` requires on the left operand of `+`/`-`/`.`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeftOperandCheck {
+    None,
+    Number,
+    String,
+}
+
+#[inline]
+const fn arith_left_check(op: u8, kind: i32) -> LeftOperandCheck {
+    if matches!(op, b'+' | b'-' | b'.')
+        && (op != b'+' || !matches!(kind, LIST | BLOB))
+        && (op == b'.' || kind != FLOAT)
+    {
+        if op == b'.' {
+            LeftOperandCheck::String
+        } else {
+            LeftOperandCheck::Number
+        }
+    } else {
+        LeftOperandCheck::None
+    }
+}
+
+/// Converts a regex match outcome into the Vimscript numeric return value for `match()`/`=~`/`!~`.
+#[inline]
+const fn regex_result_number(kind: i32, found: Option<i64>) -> i64 {
+    match (kind, found) {
+        (0, Some(start)) => start,
+        (0, None) => -1,
+        (kind, found) => (found.is_some() != (kind == 8)) as i64,
     }
 }
 
@@ -844,14 +871,15 @@ unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) 
         }
         let mut found = None;
         if !program.is_null() {
-            let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
-            let regp = reg.as_mut_ptr();
-            (*regp).program = program;
-            (*regp).ignorecase = ic;
-            if crate::regex::boundaries::reovim_regex_exec_newlines(regp.cast(), text, 0) {
-                found = Some((*regp).start[0].offset_from(text) as i64);
+            let mut reg = RegMatch::new(program, ic);
+            if crate::regex::boundaries::reovim_regex_exec_newlines(
+                ptr::addr_of_mut!(reg).cast(),
+                text,
+                0,
+            ) {
+                found = Some(reg.start[0].offset_from(text) as i64);
             }
-            program = (*regp).program;
+            program = reg.program;
         }
         prog.program.set(program);
         *super::eval_host::cpoptions() = saved;
@@ -950,7 +978,7 @@ pub(super) unsafe fn assign(ctx: &mut EvalCtx, let_: &LetLocal) {
     // SAFETY: Slot values are initialized or UNKNOWN; `val` and `cur` are initialized
     // by `eval`/`entry_tv_copy` before they are read or cleared.
     unsafe {
-        let mut val: Value = core::mem::zeroed();
+        let mut val = super::empty_value();
         if !eval(ctx, &let_.rhs, &mut val) {
             return;
         }
@@ -979,7 +1007,7 @@ pub(super) unsafe fn assign(ctx: &mut EvalCtx, let_: &LetLocal) {
         if target.kind == UNKNOWN {
             undefined(&let_.name);
         } else {
-            let mut cur: Value = core::mem::zeroed();
+            let mut cur = super::empty_value();
             entry_tv_copy(target, &mut cur);
             let op = [let_.op, 0];
             if crate::value::expression::executor::entry_eexe_mod_op(&mut cur, &val, op.as_ptr())
@@ -992,5 +1020,32 @@ pub(super) unsafe fn assign(ctx: &mut EvalCtx, let_: &LetLocal) {
             }
         }
         entry_tv_clear(&mut val);
+    }
+}
+
+#[cfg(test)]
+mod userfunc_expr_safe_tests {
+    use super::{
+        BLOB, FLOAT, LIST, LeftOperandCheck, NUMBER, STRING, arith_left_check, regex_result_number,
+    };
+
+    #[test]
+    fn arith_left_check_and_regex_result_match_vimscript_rules() {
+        assert_eq!(arith_left_check(b'.', STRING), LeftOperandCheck::String);
+        assert_eq!(arith_left_check(b'.', FLOAT), LeftOperandCheck::String);
+        assert_eq!(arith_left_check(b'+', NUMBER), LeftOperandCheck::Number);
+        assert_eq!(arith_left_check(b'+', LIST), LeftOperandCheck::None);
+        assert_eq!(arith_left_check(b'+', BLOB), LeftOperandCheck::None);
+        assert_eq!(arith_left_check(b'+', FLOAT), LeftOperandCheck::None);
+        assert_eq!(arith_left_check(b'-', FLOAT), LeftOperandCheck::None);
+        assert_eq!(arith_left_check(b'-', NUMBER), LeftOperandCheck::Number);
+        assert_eq!(arith_left_check(b'*', NUMBER), LeftOperandCheck::None);
+
+        assert_eq!(regex_result_number(0, Some(3)), 3);
+        assert_eq!(regex_result_number(0, None), -1);
+        assert_eq!(regex_result_number(7, Some(0)), 1);
+        assert_eq!(regex_result_number(7, None), 0);
+        assert_eq!(regex_result_number(8, Some(0)), 0);
+        assert_eq!(regex_result_number(8, None), 1);
     }
 }

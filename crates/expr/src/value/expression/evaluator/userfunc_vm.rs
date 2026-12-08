@@ -554,6 +554,65 @@ fn with_mut_cstr<R>(src: &[u8], f: impl FnOnce(*mut u8) -> R) -> R {
     }
 }
 
+/// Safe `const` zero-initialized [`ExCommand`] (replaces `core::mem::zeroed::<ExCommand>()`).
+#[inline]
+pub(crate) const fn empty_ex_command() -> ExCommand {
+    ExCommand {
+        arg: ptr::null_mut(),
+        args: ptr::null_mut(),
+        arg_lengths: ptr::null_mut(),
+        argc: 0,
+        next: ptr::null_mut(),
+        command: ptr::null_mut(),
+        command_line: ptr::null_mut(),
+        command_line_free: ptr::null_mut(),
+        index: 0,
+        argument_flags: 0,
+        skip: 0,
+        force: 0,
+        address_count: 0,
+        firstline: 0,
+        lastline: 0,
+        address_type: 0,
+        flags: 0,
+        edit_command: ptr::null_mut(),
+        edit_line: 0,
+        append: 0,
+        filter: 0,
+        amount: 0,
+        register: 0,
+        force_binary: 0,
+        read_edit: 0,
+        mkdir: 0,
+        file_format: 0,
+        encoding: 0,
+        bad_char: 0,
+        user_index: 0,
+        error: ptr::null_mut(),
+        getline: None,
+        cookie: ptr::null_mut(),
+        stack: ptr::null_mut(),
+    }
+}
+
+/// RAII guard that pushes `(fc, slots)` onto `SLOT_FRAMES` and pops it on drop.
+struct SlotFrameGuard;
+
+impl SlotFrameGuard {
+    fn push(fc: *mut Call, slots: *mut Value) -> Self {
+        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc, slots)));
+        Self
+    }
+}
+
+impl Drop for SlotFrameGuard {
+    fn drop(&mut self) {
+        SLOT_FRAMES.with(|f| {
+            f.borrow_mut().pop();
+        });
+    }
+}
+
 /// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
 ///
 /// # Safety
@@ -584,9 +643,9 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
         };
         counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let stmts = &compiled.stmts;
-        let mut locals: [Value; expr::MAX_LOCALS] = core::mem::zeroed();
+        let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
         let slots = locals.as_mut_ptr();
-        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc, slots)));
+        let slot_guard = SlotFrameGuard::push(fc, slots);
         let mut ctx = expr::EvalCtx {
             locals: slots,
             args,
@@ -626,7 +685,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                     body.run(if *is_const { c"const" } else { c"let" }, || {
                         with_mut_cstr(arg, |p| {
                             let mut cstack = ConditionalStack::empty(tries.len() as i32);
-                            let mut cmd: ExCommand = core::mem::zeroed();
+                            let mut cmd = empty_ex_command();
                             cmd.arg = p;
                             cmd.stack = (&raw mut cstack).cast();
                             cmd.index = if *is_const {
@@ -650,7 +709,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                         // Source text: ex_call (E129/E107/E488, range = cursor line).
                         expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
                             let mut cstack = ConditionalStack::empty(tries.len() as i32);
-                            let mut cmd: ExCommand = core::mem::zeroed();
+                            let mut cmd = empty_ex_command();
                             cmd.arg = p;
                             cmd.stack = (&raw mut cstack).cast();
                             cmd.firstline = super::eval_host::cursor_line();
@@ -658,7 +717,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                             ex_call(&mut cmd);
                         }),
                         _ => {
-                            let mut tv: Value = core::mem::zeroed();
+                            let mut tv = super::empty_value();
                             if expr::eval(&mut ctx, expr, &mut tv) {
                                 crate::value::typval_retired::entry_tv_clear(&mut tv);
                             }
@@ -671,7 +730,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                     let mut ret = true;
                     let stop = body.run(c"return", || {
                         let res = (*fc).result;
-                        let mut tv: Value = core::mem::zeroed();
+                        let mut tv = super::empty_value();
                         let ok = match expr {
                             Some(expr) => expr::eval(&mut ctx, expr, &mut tv),
                             None => {
@@ -713,7 +772,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                         }),
                         // eval_to_bool: a failed evaluation or conversion is an error.
                         _ => {
-                            let mut tv: Value = core::mem::zeroed();
+                            let mut tv = super::empty_value();
                             let n = expr::eval(&mut ctx, cond, &mut tv)
                                 .then(|| expr::take_number(&mut tv))
                                 .flatten();
@@ -768,11 +827,27 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
                 unwind!();
             }
         }
-        SLOT_FRAMES.with(|f| f.borrow_mut().pop());
+        drop(slot_guard);
         (0..expr::MAX_LOCALS)
             .for_each(|i| crate::value::typval_retired::entry_tv_clear(slots.add(i)));
         body.end();
         true
+    }
+}
+
+#[cfg(test)]
+mod userfunc_vm_safe_tests {
+    use super::empty_ex_command;
+
+    #[test]
+    fn empty_ex_command_zero_initializes_fields() {
+        let cmd = empty_ex_command();
+        assert!(cmd.arg.is_null());
+        assert!(cmd.next.is_null());
+        assert!(cmd.getline.is_none());
+        assert_eq!(cmd.index, 0);
+        assert_eq!(cmd.firstline, 0);
+        assert_eq!(cmd.lastline, 0);
     }
 }
 

@@ -42,9 +42,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         } else {
             reovim_base::editor_globals::add_msg_silent(1);
         }
-        let mut local = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(local.as_mut_ptr(), 1, 80);
-        *CAPTURE = local.as_mut_ptr();
+        let mut local = crate::value::expression::empty_byte_garray(80);
+        *CAPTURE = &mut local;
         *REDIRECT_OFF = false;
         if !echo {
             reovim_base::editor_globals::set_msg_col(0);

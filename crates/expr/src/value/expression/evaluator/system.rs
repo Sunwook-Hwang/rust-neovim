@@ -209,15 +209,15 @@ pub unsafe extern "C" fn reovim_system_output(
             hosts::reovim_system_verbose_message(description);
             crate::allocation::xfree(description.cast());
         }
-        let mut wait = core::mem::MaybeUninit::<u64>::uninit();
+        let mut wait = 0u64;
         if profiling {
-            crate::profile_retired::prof_child_enter(wait.as_mut_ptr());
+            crate::profile_retired::prof_child_enter(&mut wait);
         }
         let mut read = 0;
         let mut result = ptr::null_mut();
         let status = hosts::os_system(argv, input, len as usize, &mut result, &mut read);
         if profiling {
-            crate::profile_retired::prof_child_exit(wait.as_mut_ptr());
+            crate::profile_retired::prof_child_exit(&mut wait);
         }
         crate::allocation::xfree(input.cast());
         hosts::reovim_system_shell_error(i64::from(status));

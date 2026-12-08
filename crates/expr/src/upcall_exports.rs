@@ -421,8 +421,29 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     unsafe {
         let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(single_match));
         let expr = expr.cast::<Value>();
-        let mut matched = core::mem::zeroed::<StaticList10>();
-        matched.list.lock = 2;
+        const EMPTY_ITEM: crate::value::ListItem = crate::value::ListItem {
+            next: core::ptr::null_mut(),
+            prev: core::ptr::null_mut(),
+            value: crate::value::expression::empty_value(),
+        };
+        let mut matched = StaticList10 {
+            list: crate::value::List {
+                first: core::ptr::null_mut(),
+                last: core::ptr::null_mut(),
+                watch: core::ptr::null_mut(),
+                idx_item: core::ptr::null_mut(),
+                copy_list: core::ptr::null_mut(),
+                used_next: core::ptr::null_mut(),
+                used_prev: core::ptr::null_mut(),
+                refs: 0,
+                len: 0,
+                idx: 0,
+                copy_id: 0,
+                lock: 2,
+                lua_ref: 0,
+            },
+            items: [EMPTY_ITEM; 10],
+        };
         let mut ret = Value {
             kind: 2,
             lock: 0,

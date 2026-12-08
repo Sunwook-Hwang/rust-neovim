@@ -59,9 +59,26 @@ pub(crate) unsafe fn find_tab(a0: i32) -> *mut u8 {
 }
 cursor!(getpos_both,reovim_getpos_both,(args:*mut Value,ret:*mut Value,current_only:bool,charcol:bool)->(),{
  unsafe{
-  let mut fp=ptr::null_mut();let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut window=*current();let mut number=-1;
-  if current_only{if (*args).kind!=UNKNOWN{window=funcs_retired::native::find_win_by_nr_or_id(args);if !window.is_null(){fp=field::<Position>(window,0);}}else{fp=field::<Position>(*current(),0);}
-   if !fp.is_null() && charcol{ptr::copy_nonoverlapping(fp,pos.as_mut_ptr(),1);let buffer=*window.add(position::OFFSETS[0]).cast::<*mut c_void>();(*pos.as_mut_ptr()).column=parser::reovim_buf_byteidx_to_charidx(buffer,(*fp).line,(*fp).column);fp=pos.as_mut_ptr();}}
+  let mut fp = ptr::null_mut();
+  let mut pos;
+  let mut window = *current();
+  let mut number = -1;
+  if current_only {
+      if (*args).kind != UNKNOWN {
+          window = funcs_retired::native::find_win_by_nr_or_id(args);
+          if !window.is_null() {
+              fp = field::<Position>(window, 0);
+          }
+      } else {
+          fp = field::<Position>(*current(), 0);
+      }
+      if !fp.is_null() && charcol {
+          pos = *fp;
+          let buffer = *window.add(position::OFFSETS[0]).cast::<*mut c_void>();
+          pos.column = parser::reovim_buf_byteidx_to_charidx(buffer, (*fp).line, (*fp).column);
+          fp = &mut pos;
+      }
+  }
   else{fp=position::reovim_var2fpos(position(),args,true,&mut number,charcol,*current());}
   let list=crate::value::reovim_tv_list_alloc_ret(ret,4+isize::from(current_only));crate::value::reovim_tv_list_append_number(list,if number!=-1{i64::from(number)}else{0});
   crate::value::reovim_tv_list_append_number(list,if fp.is_null(){0}else{i64::from((*fp).line)});crate::value::reovim_tv_list_append_number(list,if fp.is_null(){0}else{i64::from(if (*fp).column==i32::MAX{i32::MAX}else{(*fp).column+1})});crate::value::reovim_tv_list_append_number(list,if fp.is_null(){0}else{i64::from((*fp).added)});
@@ -107,7 +124,17 @@ cursor!(set_position,reovim_set_position,(args:*mut Value,ret:*mut Value,charpos
  // SAFETY: `args` and `ret` are valid builtin typvals; `current()` window is live.
  unsafe{
   let mut wanted=-1;(*ret).data.number= -1;let mut buf=[0u8;65];let name=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());if name.is_null(){return;}
-  let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut number=0;if reovim_list2fpos(args.add(1),pos.as_mut_ptr(),&mut number,&mut wanted,charpos)!=1{return;}let mut pos=pos.assume_init();if pos.column!=i32::MAX{pos.column-=1;if pos.column<0{pos.column=0;}}
+  let mut pos = Position::default();
+  let mut number = 0;
+  if reovim_list2fpos(args.add(1), &mut pos, &mut number, &mut wanted, charpos) != 1 {
+      return;
+  }
+  if pos.column != i32::MAX {
+      pos.column -= 1;
+      if pos.column < 0 {
+          pos.column = 0;
+      }
+  }
   let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
   match parse_position_target(name_bytes) {
       Some(PositionTarget::Cursor) => {
@@ -147,7 +174,7 @@ cursor!(f_setpos,reovim_f_setpos,(args:*mut Value,ret:*mut Value)->(),{unsafe{se
 cursor!(set_cursorpos,reovim_set_cursorpos,(args:*mut Value,ret:*mut Value,charcol:bool)->(),{
  unsafe{
   let mut added=0;let mut set_wanted=true;(*ret).data.number= -1;let mut line;let mut column;
-  if (*args).kind==LIST{let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut wanted=-1;if reovim_list2fpos(args,pos.as_mut_ptr(),ptr::null_mut(),&mut wanted,charcol)==0{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());return;}let pos=pos.assume_init();line=pos.line;column=pos.column;added=pos.added;if wanted>=0{*field::<i32>(*current(),1)=wanted-1;set_wanted=false;}}
+  if (*args).kind==LIST{let mut pos=Position::default();let mut wanted=-1;if reovim_list2fpos(args,&mut pos,ptr::null_mut(),&mut wanted,charcol)==0{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());return;}line=pos.line;column=pos.column;added=pos.added;if wanted>=0{*field::<i32>(*current(),1)=wanted-1;set_wanted=false;}}
   else if matches!((*args).kind,NUMBER|STRING) && matches!((*args.add(1)).kind,NUMBER|STRING){line=crate::value::expression::reovim_tv_get_lnum(args);if line<0{let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),if p.is_null(){crate::value::host::empty()}else{p});}else if line==0{line=(*field::<Position>(*current(),0)).line;}
    column=crate::value::reovim_tv_get_number_chk(args.add(1),ptr::null_mut()) as i32;if charcol{column=parser::reovim_buf_charidx_to_byteidx(*current_buffer(),line,column)+1;}
 if (*args.add(2)).kind!=UNKNOWN{added=crate::value::reovim_tv_get_number_chk(args.add(2),ptr::null_mut()) as i32;}}

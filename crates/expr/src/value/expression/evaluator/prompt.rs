@@ -66,8 +66,8 @@ prompt!(prompt_invoke_callback,reovim_prompt_submit,()->(),{
   let cb=field::<Callback>(curbuf,CALLBACK);
   if (*cb).kind==0{crate::allocation::xfree(input.cast());}
   else{
-   let mut argv=[Value{kind:STRING,lock:0,data:Payload{string:input}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=core::mem::MaybeUninit::<Value>::uninit();
-   reovim_callback_call(cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(&mut argv[0]);crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());
+   let mut argv=[Value{kind:STRING,lock:0,data:Payload{string:input}},userfunc::empty_value()];let mut ret=userfunc::empty_value();
+   reovim_callback_call(cb,1,argv.as_mut_ptr(),&mut ret);crate::value::typval_retired::entry_tv_clear(&mut argv[0]);crate::value::typval_retired::entry_tv_clear(&mut ret);
   }
   crate::storage::undo::retired::entry_u_clearallandblockfree(curbuf.cast());*field::<i32>(curbuf,START_LINE)= *field::<i32>(curbuf,LINES);*field::<bool>(curbuf,APPEND_LINE)=true;
  }
@@ -76,8 +76,8 @@ prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,()->bool,{
  unsafe{
   let curbuf = hosts::curbuf().cast::<u8>();
   let cb=field::<Callback>(curbuf,INTERRUPT);if (*cb).kind==0{return false;}
-  let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*crate::value::host::got_int().cast_mut()=false;
-  let result=reovim_callback_call(cb,0,&mut argv,ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());result
+  let mut argv=userfunc::empty_value();let mut ret=userfunc::empty_value();*crate::value::host::got_int().cast_mut()=false;
+  let result=reovim_callback_call(cb,0,&mut argv,&mut ret);crate::value::typval_retired::entry_tv_clear(&mut ret);result
  }
 });
 prompt!(f_prompt_getprompt,reovim_f_prompt_getprompt,(args:*mut Value,ret:*mut Value)->(),{

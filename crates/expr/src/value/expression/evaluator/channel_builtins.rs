@@ -134,7 +134,7 @@ if !matches!((*args.add(2)).kind,DICT|UNKNOWN){(crate::value::typval_retired::re
    (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"invalid mode".as_ptr().cast());
    return;
   };
-  let mut rpc=false;let mut reader=core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();
+  let mut rpc=false;let mut reader=empty_callback_reader();
   if let Some(opts)=TypvalRef::from_ref(&*args.add(2)).as_dict_ptr(){
    let dref=DictRef::from_ref(&*opts);
    rpc=dref.get_number_def(c"rpc",0)!=0;
@@ -147,7 +147,7 @@ if !matches!((*args.add(2)).kind,DICT|UNKNOWN){(crate::value::typval_retired::re
 });
 channel_builtin!(f_stdioopen,reovim_f_stdioopen,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{if (*args).kind!=DICT{invalid();return;}let mut reader=core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();let opts=(*args).data.dict;
+ unsafe{if (*args).kind!=DICT{invalid();return;}let mut reader=empty_callback_reader();let opts=(*args).data.dict;
   let dref=DictRef::from_ptr(opts);
   let rpc=dref.is_some_and(|d| d.get_number_def(c"rpc",0)!=0);
   if !crate::value::reovim_tv_dict_get_callback(opts,c"on_stdin".as_ptr().cast(),8,ptr::addr_of_mut!(reader.callback)){return;}

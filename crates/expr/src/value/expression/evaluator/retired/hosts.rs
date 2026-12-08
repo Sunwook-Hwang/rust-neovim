@@ -526,22 +526,24 @@ struct YankReg([u8; YANKREG_SIZE]);
 #[repr(C, align(8))]
 struct XfMark([u8; XFMARK_SIZE]);
 pub(crate) unsafe extern "C" fn reovim_gc_register_next(cursor: *const c_void) -> *const c_void {
-    let mut reg = core::mem::MaybeUninit::<YankReg>::uninit();
+    let mut reg = YankReg([0u8; YANKREG_SIZE]);
     let mut name = 0u8;
     let mut unnamed = false;
+    // SAFETY: `cursor` is a valid register iterator cursor; `reg`, `name`, and `unnamed` are valid out-params.
     unsafe {
         op_global_reg_iter(
             cursor,
             &raw mut name,
-            reg.as_mut_ptr().cast(),
+            (&raw mut reg).cast(),
             &raw mut unnamed,
         )
     }
 }
 pub(crate) unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *const c_void {
-    let mut mark = core::mem::MaybeUninit::<XfMark>::uninit();
+    let mut mark = XfMark([0u8; XFMARK_SIZE]);
     let mut name = 0u8;
-    unsafe { mark_global_iter(cursor, (&raw mut name).cast(), mark.as_mut_ptr().cast()) }
+    // SAFETY: `cursor` is a valid mark iterator cursor; `name` and `mark` are valid out-params.
+    unsafe { mark_global_iter(cursor, (&raw mut name).cast(), (&raw mut mark).cast()) }
 }
 pub(crate) unsafe extern "C" fn reovim_gc_aborted() {
     unsafe {

@@ -18,14 +18,14 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
   let mut arg=(*command).arg;let mut start=true;let mut clear=true;let before=*hosts::did_emsg_ptr();let called=hosts::called_emsg();
   let mut context=EvalArg::parsing();reovim_fill_evalarg_from_eap(&mut context,command.cast(),(*command).skip!=0);if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(1);}
   while !matches!(*arg,0|b'|'|b'\n') && !*crate::value::host::got_int(){
-   *super::eval_host::need_clear_eos()=true;let previous=arg;let mut ret=core::mem::MaybeUninit::<Value>::uninit();
-   if reovim_eval1(&mut arg,ret.as_mut_ptr(),&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invexpr(),previous);}*super::eval_host::need_clear_eos()=false;break;}*super::eval_host::need_clear_eos()=false;
+   *super::eval_host::need_clear_eos()=true;let previous=arg;let mut ret=userfunc::empty_value();
+   if reovim_eval1(&mut arg,&mut ret,&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invexpr(),previous);}*super::eval_host::need_clear_eos()=false;break;}*super::eval_host::need_clear_eos()=false;
    if (*command).skip==0{
     if start{start=false;hosts::msg_ext_set_append((*command).index==COMMANDS[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==COMMANDS[0]{if !reovim_base::editor_globals::msg_didout(){hosts::msg_sb_eol();}hosts::msg_start();}}
     else if (*command).index==COMMANDS[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),*hosts::echo_hl_id.get(),false);}
-    let text=parser::reovim_encode_tv2echo(ret.as_mut_ptr(),ptr::null_mut());crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(text.cast(),*hosts::echo_hl_id.get(),true,false,&mut clear);crate::allocation::xfree(text.cast());
+    let text=parser::reovim_encode_tv2echo(&mut ret,ptr::null_mut());crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(text.cast(),*hosts::echo_hl_id.get(),true,false,&mut clear);crate::allocation::xfree(text.cast());
    }
-   crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
+   crate::value::typval_retired::entry_tv_clear(&mut ret);arg=crate::text::reovim_text_skipwhite(arg);
   }
   (*command).next=super::eval_host::next_command(arg);reovim_clear_evalarg(&mut context,command.cast());hosts::msg_ext_set_append(false);
   if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(-1);}else{if hosts::reovim_message_has_messages() && matches!(*(*command).arg,0|b'|'|b'\n'){hosts::reovim_message_empty();}else if clear{hosts::msg_clr_eos();}
@@ -37,15 +37,15 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
   let mut arg=(*command).arg;let mut result=1;let mut array=GArray{len:0,maxlen:0,itemsize:1,growsize:80,data:ptr::null_mut()};
   if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(1);}
   while !matches!(*arg,0|b'|'|b'\n'){
-   let mut ret=core::mem::MaybeUninit::<Value>::uninit();result=reovim_eval1_emsg(&mut arg,ret.as_mut_ptr(),command.cast());if result==0{break;}
+   let mut ret=userfunc::empty_value();result=reovim_eval1_emsg(&mut arg,&mut ret,command.cast());if result==0{break;}
    if (*command).skip==0{
-    let mut buffer=[0u8;65];let text=if (*command).index==COMMANDS[2]{let s=crate::value::reovim_tv_get_string_buf_chk(ret.as_ptr(),buffer.as_mut_ptr());if s.is_null(){crate::value::host::empty()}else{s}}
-    else if (*ret.as_ptr()).kind==STRING{parser::reovim_encode_tv2echo(ret.as_mut_ptr(),ptr::null_mut())}
-    else{parser::reovim_encode_tv2string(ret.as_mut_ptr(),ptr::null_mut())};
+    let mut buffer=[0u8;65];let text=if (*command).index==COMMANDS[2]{let s=crate::value::reovim_tv_get_string_buf_chk(&ret,buffer.as_mut_ptr());if s.is_null(){crate::value::host::empty()}else{s}}
+    else if ret.kind==STRING{parser::reovim_encode_tv2echo(&mut ret,ptr::null_mut())}
+    else{parser::reovim_encode_tv2string(&mut ret,ptr::null_mut())};
     let len=garray::string_len(text);crate::garray::reovim_ga_grow(&mut array,len as i32+2);
     if array.len!=0{*array.data.add(array.len as usize)=b' ';array.len+=1;}ptr::copy_nonoverlapping(text,array.data.add(array.len as usize),len+1);if (*command).index!=COMMANDS[2]{crate::allocation::xfree(text.cast_mut().cast());}array.len+=len as i32;
    }
-   crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
+   crate::value::typval_retired::entry_tv_clear(&mut ret);arg=crate::text::reovim_text_skipwhite(arg);
   }
   if result!=0 && !array.data.is_null(){
    if (*command).index==COMMANDS[3]{hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());hosts::msg(array.data,*hosts::echo_hl_id.get());}

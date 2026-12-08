@@ -192,14 +192,14 @@ pub unsafe extern "C" fn reovim_timer_closed(
         );
         crate::value::expression::reovim_callback_free(&raw mut (*t).callback);
         let mut key = (*t).id as u64;
-        let mut removed = core::mem::MaybeUninit::<*mut u8>::uninit();
+        let mut removed: *mut u8 = ptr::null_mut();
         crate::maps::reovim_map_del(
             timer_map(),
             ptr::addr_of_mut!(key).cast(),
             8,
             1,
             core::mem::size_of::<*mut u8>(),
-            removed.as_mut_ptr().cast(),
+            ptr::addr_of_mut!(removed).cast(),
             ptr::null_mut(),
         );
         timer_decref(t);
@@ -426,12 +426,12 @@ pub unsafe extern "C" fn reovim_f_timer_start(
                 repeat = normalize_repeat(val.get_number_or_minus_one() as i32);
             }
         }
-        let mut cb = core::mem::MaybeUninit::<Callback>::uninit();
-        if !reovim_callback_from_typval(cb.as_mut_ptr(), args.add(1)) {
+        let mut cb = empty_callback();
+        if !reovim_callback_from_typval(&mut cb, args.add(1)) {
             return;
         }
         let timeout = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        (*ret).data.number = reovim_timer_start(host, timeout, repeat, cb.as_ptr()) as i64;
+        (*ret).data.number = reovim_timer_start(host, timeout, repeat, &cb) as i64;
     }
 }
 

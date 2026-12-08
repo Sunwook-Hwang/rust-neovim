@@ -73,9 +73,8 @@ pub unsafe extern "C" fn state_char(array: *mut GArray, include: *const u8, char
 /// Native growarray and optional NUL terminated inclusion string are valid.
 pub use state_char as reovim_builtin_state_char;
 builtin!(reovim_builtin_state, (args, ret), {
-    let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-    garray::reovim_ga_init(array.as_mut_ptr(), 1, 20);
-    let array = array.as_mut_ptr();
+    let mut array_storage = crate::value::expression::empty_byte_garray(20);
+    let array: *mut GArray = &mut array_storage;
     let include = if (*args).kind != UNKNOWN {
         string(args)
     } else {
@@ -223,9 +222,9 @@ builtin!(reovim_builtin_debugbreak, (args, ret), {
 pub unsafe extern "C" fn reovim_builtin_init_srand(output: *mut u32) {
     // SAFETY: `output` points to writable `u32` storage.
     unsafe {
-        let mut bytes = core::mem::MaybeUninit::<u32>::uninit();
-        if bfr::reovim_builtin_random(bytes.as_mut_ptr().cast(), size_of::<u32>()) == 0 {
-            *output = bytes.assume_init();
+        let mut bytes = 0u32;
+        if bfr::reovim_builtin_random((&raw mut bytes).cast(), size_of::<u32>()) == 0 {
+            *output = bytes;
         } else {
             *output = crate::os_time::reovim_os_hrtime() as u32
                 ^ crate::environment::reovim_os_get_pid() as u32;

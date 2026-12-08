@@ -42,16 +42,16 @@ provider!(eval_has_provider,reovim_provider_has,(feature:*const u8,throw_fast:bo
   if !matches!(bytes,b"clipboard"|b"python3"|b"python3_compiled"|b"python3_dynamic"|b"perl"|b"ruby"|b"node"){return false;}
   if throw_fast && !super::retired::hosts::nlua_is_deferred_safe(){super::retired::hosts::reovim_provider_diagnostic(0,ptr::null(),ptr::null());return false;}
   let mut normalized=[0u8;32];let norm_len=(format_provider_name(&mut normalized,b"",bytes,b"") as usize).min(normalized.len()-1);let norm_end=normalized[..norm_len].iter().position(|b|*b==b'_').unwrap_or(norm_len);normalized[norm_end]=0;let norm_slice=&normalized[..norm_end];
-  let mut buffer=[0u8;256];let mut tv=core::mem::MaybeUninit::<Value>::uninit();let mut len=format_provider_name(&mut buffer,b"g:loaded_",norm_slice,b"_provider");
-  if reovim_eval_variable(buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
+  let mut buffer=[0u8;256];let mut tv=userfunc::empty_value();let mut len=format_provider_name(&mut buffer,b"g:loaded_",norm_slice,b"_provider");
+  if reovim_eval_variable(buffer.as_ptr(),len,&mut tv,ptr::null_mut(),false,true)==0{
    let native=false;
    if !native{len=format_provider_name(&mut buffer,b"provider#",norm_slice,b"#bogus");crate::runtime::retired::c_script_autoload(buffer.as_ptr(),len as usize,false);}
    len=format_provider_name(&mut buffer,b"g:loaded_",norm_slice,b"_provider");
-   if reovim_eval_variable(buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
+   if reovim_eval_variable(buffer.as_ptr(),len,&mut tv,ptr::null_mut(),false,true)==0{
     format_provider_name(&mut buffer,b"provider#",norm_slice,b"#Call");if !userfunc::reovim_user_find_func(buffer.as_ptr()).is_null() && *crate::startup::globals_retired::p_lpl.get().cast_const().cast::<i32>()!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
    }
   }
-  let mut ok=(*tv.as_ptr()).kind==NUMBER && (*tv.as_ptr()).data.number==2;
+  let mut ok=tv.kind==NUMBER && tv.data.number==2;
   if ok{format_provider_name(&mut buffer,b"provider#",norm_slice,b"#Call");if userfunc::reovim_user_find_func(buffer.as_ptr()).is_null(){super::retired::hosts::reovim_provider_diagnostic(2,normalized.as_ptr(),buffer.as_ptr());ok=false;}}
   ok
  }
@@ -67,7 +67,7 @@ provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,ar
   let key_bytes=std::ffi::CStr::from_ptr(key.cast()).to_bytes();
   let mut buffer=[0u8;256];let len=format_provider_name(&mut buffer,b"provider#",key_bytes,b"#Call");let saved=*scope;
   *scope=CallerScope{script:*script,entry:*(*stack).data.cast::<StackEntry>().add(((*stack).len-1) as usize),filename:*hosts::autocmd_fname_ptr(),pattern:*hosts::autocmd_match_ptr(),full:reovim_base::editor_globals::autocmd_fname_full()!=0,buffer:reovim_base::editor_globals::autocmd_bufnr(),call:userfunc::reovim_user_get_current_funccal().cast()};
-  let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(entry.as_mut_ptr());reovim_base::editor_globals::set_provider_call_nesting(reovim_base::editor_globals::provider_call_nesting()+1);
+  let mut entry=empty_saved_call();userfunc::reovim_user_save_funccal(&mut entry);reovim_base::editor_globals::set_provider_call_nesting(reovim_base::editor_globals::provider_call_nesting()+1);
   let mut args=[Value{kind:STRING,lock:0,data:Payload{string:method}},Value{kind:LIST,lock:0,data:Payload{list:arguments}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
   if !arguments.is_null(){(*arguments).refs+=1;}
   let line=crate::value::expression::evaluator::eval_host::cursor_line();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};

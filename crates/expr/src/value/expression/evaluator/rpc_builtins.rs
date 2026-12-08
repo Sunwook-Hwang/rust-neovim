@@ -58,13 +58,13 @@ pub unsafe extern "C" fn reovim_rpc_api(
             return;
         }
         let handler = *handler;
-        let mut storage = [core::mem::MaybeUninit::<ApiObject>::uninit(); 20];
+        let mut storage = [empty_api_object(); 20];
         let mut arena = Arena {
             block: ptr::null_mut(),
             position: 0,
             size: 0,
         };
-        let array = convert_arguments(args, &mut arena, storage.as_mut_ptr().cast(), false);
+        let array = convert_arguments(args, &mut arena, storage.as_mut_ptr(), false);
         let mut error = ApiError {
             kind: -1,
             message: ptr::null_mut(),
@@ -119,13 +119,13 @@ pub unsafe extern "C" fn reovim_rpc_notify(args: *mut Value, result: *mut Value)
             );
             return;
         }
-        let mut storage = [core::mem::MaybeUninit::<ApiObject>::uninit(); 20];
+        let mut storage = [empty_api_object(); 20];
         let mut arena = Arena {
             block: ptr::null_mut(),
             position: 0,
             size: 0,
         };
-        let array = convert_arguments(args.add(2), &mut arena, storage.as_mut_ptr().cast(), true);
+        let array = convert_arguments(args.add(2), &mut arena, storage.as_mut_ptr(), true);
         let mut buffer = [0u8; 65];
         let name = string(args.add(1), buffer.as_mut_ptr());
         let ok = funcs_retired::native::rpc_send_event((*args).data.number as u64, name, array);
@@ -161,19 +161,19 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             );
             return;
         }
-        let mut storage = [core::mem::MaybeUninit::<ApiObject>::uninit(); 20];
+        let mut storage = [empty_api_object(); 20];
         let mut arena = Arena {
             block: ptr::null_mut(),
             position: 0,
             size: 0,
         };
-        let array = convert_arguments(args.add(2), &mut arena, storage.as_mut_ptr().cast(), true);
-        let mut script = core::mem::MaybeUninit::<parser::ScriptContext>::uninit();
+        let array = convert_arguments(args.add(2), &mut arena, storage.as_mut_ptr(), true);
+        let mut script = empty_script_context();
         let mut filename = ptr::null_mut();
         let mut pattern = ptr::null_mut();
         let mut full = false;
         let mut buffer_number = 0;
-        let mut entry = core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();
+        let mut entry = empty_saved_call();
         let scope = super::retired::hosts::provider_caller_scope
             .get()
             .cast::<provider::CallerScope>();
@@ -182,12 +182,12 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             .cast::<parser::ScriptContext>();
         let stack = super::retired::hosts::exestack.get().cast::<GArray>();
         if nesting != 0 {
-            script.write(*current_script);
+            script = *current_script;
             filename = *super::retired::hosts::autocmd_fname_ptr();
             pattern = *super::retired::hosts::autocmd_match_ptr();
             full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             buffer_number = reovim_base::editor_globals::autocmd_bufnr();
-            userfunc::reovim_user_save_funccal(entry.as_mut_ptr());
+            userfunc::reovim_user_save_funccal(&mut entry);
             *current_script = (*scope).script;
             garray::reovim_ga_grow(stack, 1);
             *(*stack)
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             funcs_retired::native::rpc_send_call(channel, method, array, &mut memory, &mut error);
         finish(&mut arena);
         if nesting != 0 {
-            *current_script = script.assume_init();
+            *current_script = script;
             (*stack).len -= 1;
             *super::retired::hosts::autocmd_fname_ptr() = filename;
             *super::retired::hosts::autocmd_match_ptr() = pattern;

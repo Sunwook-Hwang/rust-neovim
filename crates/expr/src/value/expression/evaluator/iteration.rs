@@ -77,8 +77,8 @@ pub unsafe extern "C" fn reovim_iteration_eval(
             reovim_base::editor_globals::add_emsg_skip(1);
         }
         let expr = crate::text::reovim_text_skipwhite(expr.add(2));
-        let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-        let tv = tv.as_mut_ptr();
+        let mut tv_storage = userfunc::empty_value();
+        let tv: *mut Value = &mut tv_storage;
         if reovim_eval0(expr, tv, command, context) == 1 {
             *error = false;
             if !skip {
@@ -98,9 +98,9 @@ pub unsafe extern "C" fn reovim_iteration_eval(
                     }
                     BLOB => {
                         if !(*tv).data.blob.is_null() {
-                            let mut copy = core::mem::MaybeUninit::<Value>::uninit();
-                            crate::value::reovim_tv_blob_copy((*tv).data.blob, copy.as_mut_ptr());
-                            (*fi).blob = (*copy.as_ptr()).data.blob;
+                            let mut copy = userfunc::empty_value();
+                            crate::value::reovim_tv_blob_copy((*tv).data.blob, &mut copy);
+                            (*fi).blob = copy.data.blob;
                         }
                         crate::value::typval_retired::entry_tv_clear(tv);
                     }

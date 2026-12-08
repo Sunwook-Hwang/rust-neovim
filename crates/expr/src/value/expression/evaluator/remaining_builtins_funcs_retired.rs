@@ -9,7 +9,7 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `expand_T` stack storage for `expand()`: `sizeof(expand_T)`, 8-byte aligned.
 pub(crate) const EXPAND_SIZE: usize = 392;
-type ExpandStorage = core::mem::MaybeUninit<[u64; EXPAND_SIZE / 8]>;
+type ExpandStorage = [u64; EXPAND_SIZE / 8];
 
 // The completion cursor of `get_function_name()`.
 thread_local! {
@@ -39,7 +39,7 @@ pub use super::reovim_remaining_function_name as get_function_name;
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
-    let mut context = ExpandStorage::uninit();
+    let mut context: ExpandStorage = [0; EXPAND_SIZE / 8];
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::reovim_remaining_expand(args, ret, context.as_mut_ptr().cast()) }
 }

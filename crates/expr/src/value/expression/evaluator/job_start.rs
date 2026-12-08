@@ -107,8 +107,8 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
         let mut clear = false;
         let mut overlapped = false;
         let mut stdin = 0;
-        let mut stdout = core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();
-        let mut stderr = core::mem::MaybeUninit::<CallbackReader>::zeroed().assume_init();
+        let mut stdout = empty_callback_reader();
+        let mut stderr = empty_callback_reader();
         let mut exit = Callback {
             data: CallbackPayload {
                 pointer: ptr::null_mut(),
