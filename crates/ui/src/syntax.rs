@@ -589,6 +589,28 @@ unsafe fn ga_slice_mut<T>(ga: &mut GArray) -> &mut [T] {
     // SAFETY: Caller guarantees exclusive access to `ga.len` initialized `T` values.
     unsafe { core::slice::from_raw_parts_mut(ga.data.cast::<T>(), ga.len as usize) }
 }
+/// Grow a `GArray` by `add` zero-initialized elements, advance `ga.len`, and return the
+/// starting index of the newly initialized tail.
+///
+/// Enforces the invariant that `ga.data[0..ga.len]` is always initialized and in-bounds
+/// before any `ga_slice` / `ga_slice_mut` view is formed.
+///
+/// # Safety
+/// `ga` must be a valid `GArray` whose element type is `T` (all-zeros valid for `T`) with
+/// `ga.itemsize as usize == core::mem::size_of::<T>()`, and `add >= 0`.
+unsafe fn ga_extend_zeroed<T>(ga: &mut GArray, add: i32) -> usize {
+    let old_len = ga.len.max(0) as usize;
+    if add <= 0 {
+        return old_len;
+    }
+    // SAFETY: Caller guarantees `ga` is a valid `GArray` for zero-initializable `T`.
+    unsafe {
+        garray::grow(ga, add);
+        ptr::write_bytes(ga.data.cast::<T>().add(old_len), 0, add as usize);
+        ga.len = old_len as i32 + add;
+    }
+    old_len
+}
 #[repr(C)]
 pub struct SynPattern {
     kind: u8,
@@ -1177,13 +1199,11 @@ unsafe fn load_current_state(from: *mut SynState) {
         clear_current_state();
         validate_current_state();
         (*syn_hf::runtime_state()).keepend_level = -1;
-        if (*from).len != 0 {
-            garray::grow(
-                ptr::addr_of_mut!((*syn_hf::runtime_state()).current_state),
-                (*from).len,
-            );
+        if (*from).len > 0 {
+            let count = (*from).len;
+            ga_extend_zeroed::<StateItem>(&mut (*syn_hf::runtime_state()).current_state, count);
             let data = saved(from);
-            for i in 0..(*from).len {
+            for i in 0..count {
                 let si = ptr::addr_of_mut!(
                     ga_slice_mut::<StateItem>(&mut (*syn_hf::runtime_state()).current_state)
                         [i as usize]
@@ -1214,7 +1234,6 @@ unsafe fn load_current_state(from: *mut SynState) {
                 let patterns = ga_slice(&(*rt.syn_block).patterns);
                 update_si_attr_in(items, patterns, i as usize, |id| reovim_syntax_id_attr(id));
             }
-            ((*syn_hf::runtime_state()).current_state).len = (*from).len;
         }
         (*syn_hf::runtime_state()).current_next_list = (*from).next_list;
         (*syn_hf::runtime_state()).current_next_flags = (*from).next_flags;
@@ -1467,16 +1486,10 @@ unsafe fn update_si_end(si: *mut StateItem, startcol: i32, force: bool) {
 unsafe fn push_current_state(index: i32) {
     // SAFETY: `push_current_state` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        garray::grow(
-            ptr::addr_of_mut!((*syn_hf::runtime_state()).current_state),
-            1,
-        );
-        let idx = ((*syn_hf::runtime_state()).current_state).len as usize;
-        ((*syn_hf::runtime_state()).current_state).len += 1;
+        let idx = ga_extend_zeroed::<StateItem>(&mut (*syn_hf::runtime_state()).current_state, 1);
         let si = ptr::addr_of_mut!(
             ga_slice_mut::<StateItem>(&mut (*syn_hf::runtime_state()).current_state)[idx]
         );
-        ptr::write_bytes(si, 0, 1);
         (*si).idx = index;
     }
 }
@@ -3426,12 +3439,9 @@ unsafe fn syn_add_cluster(name: *mut u8) -> i32 {
             crate::allocation::xfree(name.cast());
             return 0;
         }
-        garray::grow(ptr::addr_of_mut!((*window_block()).clusters), 1);
-        (*window_block()).clusters.len += 1;
-        let entry = ptr::addr_of_mut!(
-            ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)[length as usize]
-        );
-        ptr::write_bytes(entry, 0, 1);
+        let idx = ga_extend_zeroed::<SynCluster>(&mut (*window_block()).clusters, 1);
+        let entry =
+            ptr::addr_of_mut!(ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)[idx]);
         (*entry).name = name;
         (*entry).upper = syn_hf::save_upper(name, 0, false);
         (*entry).list = ptr::null_mut();
