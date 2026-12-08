@@ -1,7 +1,6 @@
 //! Rust `luv` DNS resolution (`uv.getaddrinfo`, `uv.getnameinfo`), matching `luv 1.52.1-0/src/dns.c`.
 
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::MaybeUninit;
 use core::ptr;
 
 use crate::ffi::libuv;
@@ -78,16 +77,16 @@ unsafe fn push_addrinfo_list(s: LuvStack, mut res: *mut libc::addrinfo) {
             if !ai.ai_addr.is_null()
                 && (ai.ai_family == libc::AF_INET || ai.ai_family == libc::AF_INET6)
             {
-                let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+                let mut storage = libc::sockaddr_storage::default();
                 let copy_len = super::udp::sockaddr_copy_len(ai.ai_family);
                 ptr::copy_nonoverlapping(
                     ai.ai_addr.cast::<u8>(),
-                    storage.as_mut_ptr().cast(),
+                    (&raw mut storage).cast(),
                     copy_len,
                 );
                 let mut ip_buf = [0u8; 64];
                 if let Ok((fam, ip_len, port)) =
-                    super::tcp::format_sockaddr_storage(storage.assume_init_ref(), &mut ip_buf)
+                    super::tcp::format_sockaddr_storage(&storage, &mut ip_buf)
                 {
                     s.create_table(0, 6);
                     s.set_str_field(c"family", fam.to_bytes());
@@ -318,37 +317,33 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
     };
     s.set_top(-2);
 
-    // SAFETY: `s.raw()` is a live Lua state; arg 1 is a validated table.
+    s.get_field(1, c"ip");
+    let has_ip = match s.type_at(-1) {
+        LUA_TSTRING => true,
+        t if t <= 0 => false,
+        _ => s.arg_error(1, c"ip property must be string if set"),
+    };
+    let mut storage = if has_ip || port != 0 {
+        let ip_c = if has_ip {
+            s.check_cstr_ptr(-1).cast()
+        } else {
+            c"0.0.0.0".as_ptr()
+        };
+        let Some(parsed) = super::tcp::parse_address_storage(ip_c, port) else {
+            s.arg_error(1, c"Invalid ip address or port");
+        };
+        parsed
+    } else {
+        libc::sockaddr_storage::default()
+    };
+    s.set_top(-2);
+    if let Some(fam) = explicit_family {
+        storage.ss_family = fam as _;
+    }
+
+    // SAFETY: `s.raw()` is a live Lua state; `storage` is initialized and rooted on stack.
     unsafe {
         let ctx = context(s);
-        let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed().assume_init();
-
-        s.get_field(1, c"ip");
-        let ip: *const c_char = match s.type_at(-1) {
-            LUA_TSTRING => s.check_cstr_ptr(-1).cast(),
-            t if t <= 0 => ptr::null(),
-            _ => s.arg_error(1, c"ip property must be string if set"),
-        };
-        s.set_top(-2);
-
-        if !ip.is_null() || port != 0 {
-            let ip_c = if ip.is_null() {
-                c"0.0.0.0".as_ptr()
-            } else {
-                ip
-            };
-            if libuv::uv_ip4_addr(ip_c, port, (&raw mut storage).cast()) == 0 {
-                storage.ss_family = libc::AF_INET as _;
-            } else if libuv::uv_ip6_addr(ip_c, port, (&raw mut storage).cast()) == 0 {
-                storage.ss_family = libc::AF_INET6 as _;
-            } else {
-                s.arg_error(1, c"Invalid ip address or port");
-            }
-        }
-        if let Some(fam) = explicit_family {
-            storage.ss_family = fam as _;
-        }
-
         let cb_ref = req::continuation(s, 2);
         let raw_req = req::alloc(s, ReqKind::GetNameInfo, cb_ref);
         let cb = if cb_ref == NOREF {
@@ -361,10 +356,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         };
         let ret = libuv::uv_getnameinfo((*ctx).loop_, raw_req, cb, (&raw const storage).cast(), 0);
         if ret < 0 {
-            let data = req::detach(raw_req);
-            req::cleanup(s, data);
-            s.set_top(-2);
-            return s.push_error(ret);
+            return req::finish_submit(s, raw_req, ret);
         }
         if cb_ref == NOREF {
             let gni = &*raw_req.cast::<UvGetNameInfo>();

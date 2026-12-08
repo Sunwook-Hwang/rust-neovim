@@ -25,11 +25,7 @@ use super::{
     reovim_ts_tree_copy, reovim_ts_tree_edit, reovim_ts_tree_gc, reovim_ts_tree_get_ranges,
     reovim_ts_tree_root, reovim_ts_tree_tostring, runtime,
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem::size_of,
-    ptr,
-};
+use core::{ffi::CStr, mem::size_of, ptr};
 
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
 
@@ -74,7 +70,8 @@ const LUA_REG_END: LuaLReg = LuaLReg {
 };
 
 // File-scope state previously owned by `lua/treesitter.c`.
-static LANGS: std::sync::Mutex<Vec<(Vec<u8>, usize)>> = std::sync::Mutex::new(Vec::new());
+static LANGS: std::sync::Mutex<Vec<(Vec<u8>, super::TsLanguageRef)>> =
+    std::sync::Mutex::new(Vec::new());
 
 struct ReaperState {
     queue: Vec<super::OwnedTsTree>,
@@ -230,25 +227,22 @@ pub(super) fn reovim_ts_language_contains(name: &[u8]) -> bool {
     langs.iter().any(|(k, _)| k.as_slice() == name)
 }
 
-pub(super) fn reovim_ts_language_lookup(name: &[u8]) -> *mut c_void {
+pub(super) fn reovim_ts_language_lookup(name: &[u8]) -> Option<super::TsLanguageRef> {
     let langs = LANGS.lock().unwrap_or_else(|e| e.into_inner());
-    for (k, v) in langs.iter() {
-        if k.as_slice() == name {
-            return *v as *mut c_void;
-        }
-    }
-    ptr::null_mut()
+    langs
+        .iter()
+        .find_map(|(k, v)| (k.as_slice() == name).then_some(*v))
 }
 
-pub(super) fn reovim_ts_language_insert(name: &[u8], language: *mut c_void) {
+pub(super) fn reovim_ts_language_insert(name: &[u8], language: super::TsLanguageRef) {
     let mut langs = LANGS.lock().unwrap_or_else(|e| e.into_inner());
     for entry in langs.iter_mut() {
         if entry.0.as_slice() == name {
-            entry.1 = language as usize;
+            entry.1 = language;
             return;
         }
     }
-    langs.push((name.to_vec(), language as usize));
+    langs.push((name.to_vec(), language));
 }
 
 pub(super) fn reovim_ts_language_remove(name: &[u8]) -> bool {

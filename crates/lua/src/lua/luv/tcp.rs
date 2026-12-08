@@ -2,7 +2,9 @@
 
 use super::posix as libc;
 use core::ffi::{CStr, c_void};
-use core::mem::{MaybeUninit, size_of};
+use core::mem::size_of;
+use std::io::Write;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::ffi::libuv;
 
@@ -36,23 +38,31 @@ pub(super) const METHODS: &[SafeMethod] = &[
     (c"write_queue_size", luv_tcp_write_queue_size),
 ];
 
+/// Parse a NUL-terminated IPv4 or IPv6 address + port into `libc::sockaddr_storage`.
+pub(super) fn parse_address_storage(
+    host: *const core::ffi::c_char,
+    port: i32,
+) -> Option<libc::sockaddr_storage> {
+    let mut out = libc::sockaddr_storage::default();
+    // SAFETY: `host` is a NUL-terminated C string and `out` is a writable `sockaddr_storage`.
+    let ok = unsafe {
+        if libuv::uv_ip4_addr(host, port, (&raw mut out).cast()) == 0 {
+            out.ss_family = libc::AF_INET as _;
+            true
+        } else if libuv::uv_ip6_addr(host, port, (&raw mut out).cast()) == 0 {
+            out.ss_family = libc::AF_INET6 as _;
+            true
+        } else {
+            false
+        }
+    };
+    ok.then_some(out)
+}
+
 #[inline(never)]
 pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sockaddr_storage {
     let host = s.check_cstr_ptr(host_idx);
-    let mut out = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-    // SAFETY: `host` is a NUL-terminated Lua string and `out` is writable `sockaddr_storage`.
-    let parsed = unsafe {
-        let mut ret = libuv::uv_ip4_addr(host.cast(), port, out.as_mut_ptr().cast());
-        if ret < 0 {
-            ret = libuv::uv_ip6_addr(host.cast(), port, out.as_mut_ptr().cast());
-        }
-        if ret < 0 {
-            None
-        } else {
-            Some(out.assume_init())
-        }
-    };
-    match parsed {
+    match parse_address_storage(host.cast(), port) {
         Some(addr) => addr,
         None => {
             let host_str = String::from_utf8_lossy(s.bytes_at(host_idx));
@@ -62,31 +72,45 @@ pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sock
 }
 
 /// Format an `AF_INET` or `AF_INET6` `sockaddr_storage` into `(family_name, ip_len, port)`,
-/// writing the NUL-terminated IP string into `ip_buf`.
+/// writing the IP string into `ip_buf` using pure Safe Rust `std::net` formatters.
 pub(super) fn format_sockaddr_storage(
     storage: &libc::sockaddr_storage,
     ip_buf: &mut [u8; 64],
 ) -> Result<(&'static CStr, usize, u16), i32> {
     let family = i32::from(storage.ss_family);
     let addr = (storage as *const libc::sockaddr_storage).cast::<c_void>();
+    enum ParsedAddr {
+        V4(Ipv4Addr, u16),
+        V6(Ipv6Addr, u16),
+    }
     // SAFETY: `storage` is a valid `sockaddr_storage` whose `ss_family` selects `sockaddr_in` or `sockaddr_in6`.
-    let (fam_name, port, status) = unsafe {
+    let parsed = unsafe {
         if family == libc::AF_INET {
             let sin = &*addr.cast::<libc::sockaddr_in>();
-            let st = libuv::uv_ip4_name(addr, ip_buf.as_mut_ptr().cast(), ip_buf.len());
-            (c"inet", u16::from_be(sin.sin_port), st)
+            ParsedAddr::V4(
+                Ipv4Addr::from(u32::from_be(sin.sin_addr)),
+                u16::from_be(sin.sin_port),
+            )
         } else if family == libc::AF_INET6 {
             let sin6 = &*addr.cast::<libc::sockaddr_in6>();
-            let st = libuv::uv_ip6_name(addr, ip_buf.as_mut_ptr().cast(), ip_buf.len());
-            (c"inet6", u16::from_be(sin6.sin6_port), st)
+            ParsedAddr::V6(Ipv6Addr::from(sin6.sin6_addr), u16::from_be(sin6.sin6_port))
         } else {
             return Err(-libc::EAFNOSUPPORT);
         }
     };
-    if status < 0 {
-        return Err(status);
-    }
-    let ip_len = ip_buf.iter().position(|&b| b == 0).unwrap_or(ip_buf.len());
+    let total = ip_buf.len();
+    let mut cursor = ip_buf.as_mut_slice();
+    let (fam_name, port) = match parsed {
+        ParsedAddr::V4(ip, port) => {
+            let _ = write!(cursor, "{ip}");
+            (c"inet", port)
+        }
+        ParsedAddr::V6(ip, port) => {
+            let _ = write!(cursor, "{ip}");
+            (c"inet6", port)
+        }
+    };
+    let ip_len = total - cursor.len();
     Ok((fam_name, ip_len, port))
 }
 
@@ -107,24 +131,23 @@ pub(super) fn push_sockaddr(s: LuvStack, storage: &libc::sockaddr_storage) -> i3
 
 /// Query a socket address (`getsockname` / `getpeername`) on a validated TCP or UDP handle.
 pub(super) fn query_sockname(s: LuvStack, kind: HandleKind, peer: bool) -> i32 {
-    let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+    let mut storage = libc::sockaddr_storage::default();
     let mut len = size_of::<libc::sockaddr_storage>() as i32;
     let raw = handle::check_kind(s, 1, kind);
-    // SAFETY: `check_kind` validated `raw` and `storage` is writable for `len` bytes; initialized on 0.
-    let storage = unsafe {
-        let out = storage.as_mut_ptr().cast();
-        let ret = match (kind, peer) {
+    // SAFETY: `check_kind` validated `raw` and `storage` is writable for `len` bytes.
+    let ret = unsafe {
+        let out = (&raw mut storage).cast();
+        match (kind, peer) {
             (HandleKind::Tcp, false) => libuv::uv_tcp_getsockname(raw, out, &mut len),
             (HandleKind::Tcp, true) => libuv::uv_tcp_getpeername(raw, out, &mut len),
             (HandleKind::Udp, false) => libuv::uv_udp_getsockname(raw, out, &mut len),
             (HandleKind::Udp, true) => libuv::uv_udp_getpeername(raw, out, &mut len),
             _ => -libc::EINVAL,
-        };
-        if ret < 0 {
-            return s.push_error(ret);
         }
-        storage.assume_init()
     };
+    if ret < 0 {
+        return s.push_error(ret);
+    }
     push_sockaddr(s, &storage)
 }
 
@@ -377,7 +400,10 @@ pub fn parse_ip_protocol(name: &[u8]) -> Option<i32> {
 
 #[cfg(test)]
 mod tcp_safe_tests {
-    use super::{libc, parse_address_family, parse_ip_protocol, parse_socket_type};
+    use super::{
+        format_sockaddr_storage, libc, parse_address_family, parse_address_storage,
+        parse_ip_protocol, parse_socket_type,
+    };
 
     #[test]
     fn parses_valid_and_invalid_luv_socket_names() {
@@ -401,5 +427,30 @@ mod tcp_safe_tests {
         assert_eq!(parse_ip_protocol(b"icmp"), Some(libc::IPPROTO_ICMP));
         assert_eq!(parse_ip_protocol(b"ip"), Some(libc::IPPROTO_IP));
         assert_eq!(parse_ip_protocol(b"sctp"), None);
+    }
+
+    #[test]
+    fn sockaddr_storage_round_trips_ipv4_and_ipv6_in_safe_rust() {
+        let mut buf = [0u8; 64];
+
+        let v4 = parse_address_storage(c"127.0.0.1".as_ptr(), 8080).expect("valid ipv4");
+        let (fam, len, port) = format_sockaddr_storage(&v4, &mut buf).expect("format ipv4");
+        assert_eq!(fam, c"inet");
+        assert_eq!(&buf[..len], b"127.0.0.1");
+        assert_eq!(port, 8080);
+
+        let v6 = parse_address_storage(c"::1".as_ptr(), 443).expect("valid ipv6");
+        let (fam, len, port) = format_sockaddr_storage(&v6, &mut buf).expect("format ipv6");
+        assert_eq!(fam, c"inet6");
+        assert_eq!(&buf[..len], b"::1");
+        assert_eq!(port, 443);
+
+        assert!(parse_address_storage(c"not-an-ip".as_ptr(), 80).is_none());
+
+        let unspec = libc::sockaddr_storage::default();
+        assert_eq!(
+            format_sockaddr_storage(&unspec, &mut buf),
+            Err(-libc::EAFNOSUPPORT)
+        );
     }
 }

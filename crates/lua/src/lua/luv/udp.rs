@@ -2,7 +2,7 @@
 
 use super::posix as libc;
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, size_of};
+use core::mem::size_of;
 use core::ptr;
 
 use crate::ffi::libuv;
@@ -159,11 +159,11 @@ unsafe extern "C" fn udp_recv_cb(
         if addr.is_null() {
             s.push_nil();
         } else {
-            let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+            let mut storage = libc::sockaddr_storage::default();
             let sa = &*addr.cast::<libc::sockaddr>();
             let copy_len = sockaddr_copy_len(i32::from(sa.sa_family));
-            ptr::copy_nonoverlapping(addr.cast::<u8>(), storage.as_mut_ptr().cast(), copy_len);
-            push_sockaddr(s, storage.assume_init_ref());
+            ptr::copy_nonoverlapping(addr.cast::<u8>(), (&raw mut storage).cast(), copy_len);
+            push_sockaddr(s, &storage);
         }
 
         s.create_table(0, 2);
@@ -266,7 +266,7 @@ fn luv_udp_bind(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_connect(s: LuvStack) -> i32 {
-    let mut addr = MaybeUninit::zeroed();
+    let mut addr = libc::sockaddr_storage::default();
     let top = s.get_top();
     let _ = handle::check_kind(s, 1, HandleKind::Udp);
     let dest = destination(s, &mut addr, 2, 3, top);
@@ -356,7 +356,7 @@ fn luv_udp_set_ttl(s: LuvStack) -> i32 {
 
 fn destination(
     s: LuvStack,
-    out: &mut MaybeUninit<libc::sockaddr_storage>,
+    out: &mut libc::sockaddr_storage,
     host_index: i32,
     port_index: i32,
     input_top: i32,
@@ -375,8 +375,8 @@ fn destination(
     }
     if host_type == 4 && port_type == 3 {
         let port = s.to_integer(port_index) as i32;
-        out.write(check_address(s, host_index, port));
-        return out.as_ptr().cast();
+        *out = check_address(s, host_index, port);
+        return (out as *const libc::sockaddr_storage).cast();
     }
     if host_type == 0 || port_type == 0 {
         s.arg_error(
@@ -396,7 +396,7 @@ fn destination(
 }
 
 fn luv_udp_send(s: LuvStack) -> i32 {
-    let mut addr = MaybeUninit::zeroed();
+    let mut addr = libc::sockaddr_storage::default();
     let addr_ptr = destination(s, &mut addr, 3, 4, s.get_top());
     let callback = s.type_at(5) > 0;
     if callback {
@@ -433,7 +433,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
 
 fn luv_udp_try_send(s: LuvStack) -> i32 {
     let top = s.get_top();
-    let mut addr = MaybeUninit::zeroed();
+    let mut addr = libc::sockaddr_storage::default();
     // SAFETY: The synchronous call uses the checked handle and Lua-rooted bytes.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
@@ -448,7 +448,7 @@ fn batch_message(
     s: LuvStack,
     row: i32,
     roots: i32,
-    address: &mut MaybeUninit<libc::sockaddr_storage>,
+    address: &mut libc::sockaddr_storage,
 ) -> (stream::Buffers, *mut c_void) {
     s.raw_geti(2, row);
     let element = s.get_top();
@@ -493,8 +493,9 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
     }
     let flags = parse_try_send2_flags(s, 3);
     let raw = handle::check_kind(s, 1, HandleKind::Udp);
-    let mut addresses: Vec<MaybeUninit<libc::sockaddr_storage>> =
-        (0..count).map(|_| MaybeUninit::zeroed()).collect();
+    let mut addresses: Vec<libc::sockaddr_storage> = (0..count)
+        .map(|_| libc::sockaddr_storage::default())
+        .collect();
     let mut address_ptrs: Vec<*mut c_void> = Vec::with_capacity(count);
     let mut buffer_counts: Vec<u32> = Vec::with_capacity(count);
     let mut buffers: Vec<*mut c_void> = Vec::with_capacity(count);

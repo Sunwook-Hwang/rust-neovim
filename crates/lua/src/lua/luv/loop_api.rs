@@ -47,19 +47,23 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
     const UV_LOOP_BLOCK_SIGNAL: i32 = 0;
     const UV_METRICS_IDLE_TIME: i32 = 1;
     let option = s.check_option(1, &[c"block_signal", c"metrics_idle_time"]);
-    let ret = if option == UV_LOOP_BLOCK_SIGNAL {
+    let signal = if option == UV_LOOP_BLOCK_SIGNAL {
         if !s.is_string(2) {
             s.arg_error(
                 2,
                 c"block_signal option: expected signal as string or number",
             );
         }
-        let signal = super::process::parse_signal(s, 2);
-        // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
-        unsafe { libuv::uv_loop_configure((*context(s)).loop_, UV_LOOP_BLOCK_SIGNAL, signal) }
+        Some(super::process::parse_signal(s, 2))
     } else {
-        // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
-        unsafe { libuv::uv_loop_configure((*context(s)).loop_, UV_METRICS_IDLE_TIME) }
+        None
+    };
+    // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
+    let ret = unsafe {
+        match signal {
+            Some(sig) => libuv::uv_loop_configure((*context(s)).loop_, UV_LOOP_BLOCK_SIGNAL, sig),
+            None => libuv::uv_loop_configure((*context(s)).loop_, UV_METRICS_IDLE_TIME),
+        }
     };
     s.push_result(ret)
 }

@@ -405,6 +405,30 @@ pub(super) struct sockaddr_storage {
 }
 
 #[cfg(target_os = "macos")]
+impl Default for sockaddr_storage {
+    fn default() -> Self {
+        Self {
+            ss_len: 0,
+            ss_family: 0,
+            __ss_pad1: [0; 6],
+            __ss_align: 0,
+            __ss_pad2: [0; 112],
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Default for sockaddr_storage {
+    fn default() -> Self {
+        Self {
+            ss_family: 0,
+            __ss_padding: [0; 118],
+            __ss_align: 0,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[repr(C)]
 pub(super) struct sockaddr_in {
     pub(super) sin_len: u8,

@@ -12,13 +12,13 @@ pub extern "C-unwind" fn reovim_ts_has_language(lua: LuaStack) -> i32 {
 /// Validates that argument `index` names a registered Tree-sitter language and returns its handle.
 pub(super) fn reovim_ts_language_check(lua: LuaStack, index: i32) -> TsLanguageRef {
     let name_bytes = lua.check_lstring(index);
-    let language = retired::reovim_ts_language_lookup(name_bytes);
-    if language.is_null() {
-        let msg = format!("no such language: {}", String::from_utf8_lossy(name_bytes));
-        lua.raise_error(&msg);
+    match retired::reovim_ts_language_lookup(name_bytes) {
+        Some(language) => language,
+        None => {
+            let msg = format!("no such language: {}", String::from_utf8_lossy(name_bytes));
+            lua.raise_error(&msg);
+        }
     }
-    // SAFETY: `reovim_ts_language_lookup` only returns non-null validated `TSLanguage*` pointers.
-    unsafe { TsLanguageRef::from_raw(language) }
 }
 
 fn load_language_object(lua: LuaStack, path: &[u8], name: &[u8], symbol: &[u8]) -> TsLanguageRef {
@@ -108,7 +108,7 @@ pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
         );
         lua.raise_error(&msg);
     }
-    retired::reovim_ts_language_insert(&name, language.as_ptr().cast_mut());
+    retired::reovim_ts_language_insert(&name, language);
     lua.push_bool(true);
     1
 }
