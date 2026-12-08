@@ -3256,26 +3256,73 @@ fn format_keyword_trailing_error_into(out: &mut [u8], kw: &[u8], tail: &[u8]) ->
     pos
 }
 
-unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *const u8) {
-    // SAFETY: `error_buffer()` has `io_capacity()` writable bytes; `kw` and `tail` are valid C strings.
+fn report_keyword_trailing_error(kw_bytes: &[u8], tail_bytes: &[u8]) {
+    // SAFETY: `error_buffer()` has `io_capacity()` writable bytes on the main editor thread.
     unsafe {
         let out = core::slice::from_raw_parts_mut(
             crate::message::host::error_buffer(),
             crate::message::host::io_capacity(),
         );
-        let kw_bytes = if kw.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(kw.cast()).to_bytes()
-        };
-        let tail_bytes = if tail.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(tail.cast()).to_bytes()
-        };
         let _ = format_keyword_trailing_error_into(out, kw_bytes, tail_bytes);
         crate::message::reovim_semsg();
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SynKeywordError {
+    MissingCloseBracket(Vec<u8>),
+    TrailingChars { prefix: Vec<u8>, trailing: Vec<u8> },
+}
+
+/// Pure Safe Rust expander for `:syntax keyword` optional-tail syntax (`wh[ile]` -> `wh`, `whi`,
+/// `whil`, `while`), replacing raw pointer `ptr::copy` mutation in `syn_cmd_keyword`.
+fn expand_syn_keyword_optional(
+    raw_kw: &[u8],
+    mut advance: impl FnMut(&[u8]) -> usize,
+    mut emit: impl FnMut(&[u8]),
+) -> Result<(), SynKeywordError> {
+    let Some(open_idx) = raw_kw.iter().position(|&b| b == b'[') else {
+        emit(raw_kw);
+        return Ok(());
+    };
+    let mut expanded = Vec::with_capacity(raw_kw.len());
+    expanded.extend_from_slice(&raw_kw[..open_idx]);
+    let mut tail = &raw_kw[open_idx + 1..];
+    loop {
+        emit(&expanded);
+        match tail.first().copied() {
+            None => return Err(SynKeywordError::MissingCloseBracket(expanded)),
+            Some(b']') => {
+                if tail.len() > 1 {
+                    return Err(SynKeywordError::TrailingChars {
+                        prefix: expanded,
+                        trailing: tail[1..].to_vec(),
+                    });
+                }
+                return Ok(());
+            }
+            Some(_) => {
+                let step = advance(tail).max(1).min(tail.len());
+                expanded.extend_from_slice(&tail[..step]);
+                tail = &tail[step..];
+            }
+        }
+    }
+}
+
+/// Pure Safe Rust formatter for `@cluster` completion entries into `xp_buf`.
+fn format_cluster_completion_name(name: &[u8], out: &mut [u8]) -> usize {
+    if out.len() < 2 {
+        if let Some(first) = out.first_mut() {
+            *first = 0;
+        }
+        return 0;
+    }
+    let copy_len = name.len().min(out.len() - 2);
+    out[0] = b'@';
+    out[1..1 + copy_len].copy_from_slice(&name[..copy_len]);
+    out[1 + copy_len] = 0;
+    1 + copy_len
 }
 
 #[cfg(test)]
@@ -4990,13 +5037,10 @@ unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
                 if index < (*window_block()).clusters.len {
                     let source =
                         ga_slice::<SynCluster>(&(*window_block()).clusters)[index as usize].name;
-                    let len = std::ffi::CStr::from_ptr(source.cast())
-                        .count_bytes()
-                        .min(syn_hf::xp_buf_len() - 2);
+                    let name = std::ffi::CStr::from_ptr(source.cast()).to_bytes();
                     let output = field::<u8>(xp, syn_hf::xp_buf());
-                    *output = b'@';
-                    ptr::copy_nonoverlapping(source, output.add(1), len);
-                    *output.add(len + 1) = 0;
+                    let out_slice = core::slice::from_raw_parts_mut(output, syn_hf::xp_buf_len());
+                    format_cluster_completion_name(name, out_slice);
                     output
                 } else {
                     ptr::null_mut()
@@ -5088,7 +5132,7 @@ fn parse_syn_pattern_offsets(bytes: &[u8], offsets: &mut [i32; 7], off_flags: &m
 unsafe fn get_syn_pattern(arg: *mut u8, pat: *mut SynPattern) -> *mut u8 {
     // SAFETY: `get_syn_pattern` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        if arg.is_null() || *arg == 0 || *arg.add(1) == 0 || *arg.add(2) == 0 {
+        if arg.is_null() || core::ffi::CStr::from_ptr(arg.cast()).to_bytes().len() < 3 {
             return ptr::null_mut();
         }
         let mut end = crate::regex::reovim_skip_regexp_ex(
@@ -5711,59 +5755,38 @@ unsafe fn syn_cmd_keyword(args: *mut c_void, _syncing: i32) {
                 }
                 if !command_skipped(args) {
                     syn_incl_toplevel(id, &mut opt.flags);
-                    let mut kw = buffer.as_mut_ptr();
-                    let mut bad = false;
-                    for _ in 0..count {
-                        let mut p = kw;
-                        while *p != 0 && *p != b'[' {
-                            p = p.add(1);
-                        }
-                        if *p == 0 {
-                            p = ptr::null_mut();
-                        }
-                        let mut kwlen;
-                        loop {
-                            kwlen = if p.is_null() {
-                                std::ffi::CStr::from_ptr(kw.cast()).count_bytes()
-                            } else {
-                                *p = 0;
-                                p.offset_from(kw) as usize
-                            };
-                            add_keyword(
-                                kw,
-                                kwlen,
-                                id,
-                                opt.flags,
-                                opt.cont_in_list,
-                                opt.next_list,
-                                conceal,
-                            );
-                            if p.is_null() {
+                    let mut scratch = Vec::new();
+                    for raw_kw in buffer.split(|&b| b == 0).take(count) {
+                        let res = expand_syn_keyword_optional(
+                            raw_kw,
+                            |tail| syn_hf::advance(tail.as_ptr()) as usize,
+                            |kw| {
+                                scratch.clear();
+                                scratch.extend_from_slice(kw);
+                                scratch.push(0);
+                                add_keyword(
+                                    scratch.as_mut_ptr(),
+                                    kw.len(),
+                                    id,
+                                    opt.flags,
+                                    opt.cont_in_list,
+                                    opt.next_list,
+                                    conceal,
+                                );
+                            },
+                        );
+                        match res {
+                            Ok(()) => {}
+                            Err(SynKeywordError::MissingCloseBracket(mut kw)) => {
+                                kw.push(0);
+                                syn_hf::error(17, kw.as_ptr());
                                 break;
                             }
-                            if *p.add(1) == 0 {
-                                syn_hf::error(17, kw);
-                                bad = true;
+                            Err(SynKeywordError::TrailingChars { prefix, trailing }) => {
+                                report_keyword_trailing_error(&prefix, &trailing);
                                 break;
                             }
-                            if *p.add(1) == b']' {
-                                if *p.add(2) != 0 {
-                                    reovim_syntax_keyword_trailing_error(kw, p.add(2));
-                                    bad = true;
-                                    break;
-                                }
-                                kw = p.add(1);
-                                kwlen = 1;
-                                break;
-                            }
-                            let len = syn_hf::advance(p.add(1)) as usize;
-                            ptr::copy(p.add(1), p, len);
-                            p = p.add(len);
                         }
-                        if bad {
-                            break;
-                        }
-                        kw = kw.add(kwlen + 1);
                     }
                 }
                 reovim_base::array_host::free(opt.cont_in_list.cast());
@@ -7518,5 +7541,72 @@ mod tests {
             IdListToken::Group(b"cString")
         );
         assert_eq!(classify_id_list_token(b"c.*"), IdListToken::Pattern(b"c.*"));
+    }
+
+    #[test]
+    fn syn_keyword_optional_expander_and_cluster_completion_formatting() {
+        let mut emitted = Vec::new();
+        assert_eq!(
+            expand_syn_keyword_optional(b"for", |_| 1, |kw| emitted.push(kw.to_vec())),
+            Ok(())
+        );
+        assert_eq!(emitted, vec![b"for".to_vec()]);
+
+        emitted.clear();
+        assert_eq!(
+            expand_syn_keyword_optional(b"wh[ile]", |_| 1, |kw| emitted.push(kw.to_vec())),
+            Ok(())
+        );
+        assert_eq!(
+            emitted,
+            vec![
+                b"wh".to_vec(),
+                b"whi".to_vec(),
+                b"whil".to_vec(),
+                b"while".to_vec()
+            ]
+        );
+
+        // Missing closing bracket reports accumulated keyword.
+        emitted.clear();
+        assert_eq!(
+            expand_syn_keyword_optional(b"ab[cd", |_| 1, |kw| emitted.push(kw.to_vec())),
+            Err(SynKeywordError::MissingCloseBracket(b"abcd".to_vec()))
+        );
+        assert_eq!(
+            emitted,
+            vec![b"ab".to_vec(), b"abc".to_vec(), b"abcd".to_vec()]
+        );
+
+        // Trailing bytes after `]` report both prefix and trailing slice.
+        emitted.clear();
+        assert_eq!(
+            expand_syn_keyword_optional(b"ab[c]xy", |_| 1, |kw| emitted.push(kw.to_vec())),
+            Err(SynKeywordError::TrailingChars {
+                prefix: b"abc".to_vec(),
+                trailing: b"xy".to_vec(),
+            })
+        );
+
+        // Multi-byte step in optional tail advances whole UTF-8 character.
+        emitted.clear();
+        let utf8_kw = "a[é]".as_bytes();
+        assert_eq!(
+            expand_syn_keyword_optional(
+                utf8_kw,
+                |s| if s[0] >= 0x80 { 2 } else { 1 },
+                |kw| emitted.push(kw.to_vec()),
+            ),
+            Ok(())
+        );
+        assert_eq!(emitted, vec![b"a".to_vec(), "aé".as_bytes().to_vec()]);
+
+        let mut buf = [0xAAu8; 6];
+        assert_eq!(format_cluster_completion_name(b"cTop", &mut buf), 5);
+        assert_eq!(&buf[..6], b"@cTop\0");
+
+        let mut tiny = [0xAAu8; 4];
+        assert_eq!(format_cluster_completion_name(b"abcdef", &mut tiny), 3);
+        assert_eq!(&tiny[..4], b"@ab\0");
     }
 }
