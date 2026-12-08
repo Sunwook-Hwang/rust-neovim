@@ -108,7 +108,6 @@ pub unsafe fn xdl_diff(
 }
 
 use crate::allocation::xmalloc;
-use crate::garray::GArray;
 use core::{ffi::CStr, ptr};
 use reovim_base::text_unicode::reovim_text_charlen;
 
@@ -237,7 +236,7 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
 pub unsafe extern "C" fn reovim_diff_file_internal(
     a: *mut File,
     b: *mut File,
-    result: *mut GArray,
+    result: *mut c_void,
     algorithm: i32,
     flags: i32,
 ) -> bool {

@@ -49,7 +49,7 @@ pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
             let block = find_block(tabs.current_head().cast_mut(), slot, line);
             if !block.is_null() {
                 (*block).has_changes = false;
-                (*block).changes.len = 0;
+                (*block).changes.clear();
             }
         }
     }

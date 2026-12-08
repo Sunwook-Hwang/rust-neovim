@@ -175,15 +175,6 @@ unsafe fn reovim_extract_hunk(file: *mut c_void, style: &mut Style) -> Option<Hu
     None
 }
 
-unsafe fn reovim_extract_hunk_internal(array: &GArray, index: &mut i32) -> Option<Hunk> {
-    if *index >= array.len {
-        return None;
-    }
-    let hunk = unsafe { *array.data.cast::<Hunk>().add(*index as usize) };
-    *index += 1;
-    Some(hunk)
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
     old: i32,
     old_count: i32,
@@ -191,20 +182,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
     new_count: i32,
     data: *mut c_void,
 ) -> i32 {
+    // SAFETY: `data` points to a live `Vec<Hunk>` passed by `reovim_diff_file_internal`.
     unsafe {
-        let array = &mut *data.cast::<GArray>();
-        crate::garray::ga_grow(array, 1);
-        array
-            .data
-            .cast::<Hunk>()
-            .add(array.len as usize)
-            .write(Hunk {
-                old_line: old + 1,
-                old_count,
-                new_line: new + 1,
-                new_count,
-            });
-        array.len += 1;
+        let hunks = &mut *data.cast::<Vec<Hunk>>();
+        hunks.push(Hunk {
+            old_line: old + 1,
+            old_count,
+            new_line: new + 1,
+            new_count,
+        });
     }
     0
 }
@@ -226,13 +212,12 @@ pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_clear_diffout(filename: *const u8, array: *mut GArray) {
-    unsafe {
-        if filename.is_null() {
-            crate::garray::ga_clear(array);
-        } else {
-            os_remove(filename);
-        }
+pub(super) unsafe fn reovim_clear_diffout(filename: *const u8, hunks: &mut Vec<Hunk>) {
+    if filename.is_null() {
+        hunks.clear();
+    } else {
+        // SAFETY: `filename` is a NUL-terminated path.
+        unsafe { os_remove(filename) };
     }
 }
 
@@ -355,34 +340,27 @@ pub(super) unsafe fn merge_internal(
     buffers: &Buffers,
     src: usize,
     dst: usize,
-    array: &GArray,
+    hunks: &[Hunk],
 ) {
-    let mut index = 0;
-    unsafe {
-        merge(
-            head,
-            buffers,
-            src,
-            dst,
-            core::iter::from_fn(|| reovim_extract_hunk_internal(array, &mut index)),
-        )
-    }
+    // SAFETY: Caller passes valid `head` and `buffers`.
+    unsafe { merge(head, buffers, src, dst, hunks.iter().copied()) }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_read(
+pub(super) unsafe fn reovim_diff_read(
     src: i32,
     dst: i32,
     internal: bool,
     filename: *const u8,
-    array: *const GArray,
+    hunks: &[Hunk],
     tabs: &DiffTabs,
 ) -> bool {
+    // SAFETY: Main-thread read of current tab diff state and optional external diff file.
     unsafe {
         let tab = *crate::value::window::host::current_tab();
         let head = field(tab, tabs.first);
         let buffers = &*field(tab, tabs.buffers);
         if internal {
-            merge_internal(head, buffers, src as usize, dst as usize, &*array);
+            merge_internal(head, buffers, src as usize, dst as usize, hunks);
         } else {
             let file = os_fopen(filename, c"r".as_ptr().cast());
             if file.is_null() {

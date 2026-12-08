@@ -22,7 +22,6 @@ pub(crate) use retired::diff_tabs;
 pub use status::reovim_diff_redraw;
 
 use crate::allocation::{xcalloc, xfree};
-use crate::garray::{GArray, ga_clear, ga_init};
 use crate::linematch::{File, linematch_nbuffers};
 use crate::options::{field, load};
 use core::{ffi::c_void, ops::Range, ptr};
@@ -30,15 +29,26 @@ use core::{ffi::c_void, ops::Range, ptr};
 const SLOTS: usize = 8;
 type Buffers = [*mut c_void; SLOTS];
 
-// Shared with diff_T so native consumers can traverse the same list.
-#[repr(C)]
 struct Block {
     next: *mut Block,
     line: [i32; SLOTS],
     count: [i32; SLOTS],
     matched: bool,
     has_changes: bool,
-    changes: GArray,
+    changes: Vec<status::Change>,
+}
+
+impl Block {
+    fn new(next: *mut Block) -> Self {
+        Self {
+            next,
+            line: [0; SLOTS],
+            count: [0; SLOTS],
+            matched: false,
+            has_changes: false,
+            changes: Vec::new(),
+        }
+    }
 }
 
 /// Safe, copyable snapshot of a `Block`'s line/count geometry across all diff buffer slots.
@@ -167,25 +177,18 @@ unsafe extern "C" fn reovim_diff_alloc_new(
     prev: *mut Block,
     next: *mut Block,
 ) -> *mut Block {
-    // SAFETY: `xcalloc` returns zeroed memory for `Block`; `first`/`prev`/`next` are valid list links.
+    let block = Box::into_raw(Box::new(Block::new(next)));
+    // SAFETY: `first` and `prev` are valid list links.
     unsafe {
-        let block = xcalloc(1, size_of::<Block>()).cast::<Block>();
-        (*block).next = next;
         link(first, prev, block);
-        ga_init(
-            &raw mut (*block).changes,
-            size_of::<[[i32; SLOTS]; 4]>() as i32,
-            20,
-        );
-        block
     }
+    block
 }
 
 unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
-    // SAFETY: `block` was allocated by `reovim_diff_alloc_new` and is owned by the caller.
+    // SAFETY: `block` was allocated by `reovim_diff_alloc_new` via `Box::into_raw` and is uniquely owned.
     unsafe {
-        ga_clear(&raw mut (*block).changes);
-        xfree(block.cast());
+        drop(Box::from_raw(block));
     }
 }
 

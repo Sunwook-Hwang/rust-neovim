@@ -159,26 +159,16 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
         if !(*block).has_changes {
             super::tokens::diff_find_change_inline_diff(block);
         }
-        let array = &(*block).changes;
-        let mut first = ptr::null_mut();
-        let mut count = 0;
-        let mut at = 0;
-        while at < array.len {
-            let change = array.data.cast::<Change>().add(at as usize);
-            if (*change).end_line[slot] >= off {
-                if (*change).start_line[slot] > off {
-                    break;
-                }
-                if count == 0 {
-                    first = change;
-                }
-                count += 1;
-            }
-            at += 1;
-        }
+        let changes = (*block).changes.as_mut_slice();
+        let (first_idx, count, at) = select_inline_changes(changes, slot, off);
+        let first = if count == 0 {
+            ptr::null_mut()
+        } else {
+            changes.as_mut_ptr().add(first_idx)
+        };
         out.write(DiffLine {
             changes: first,
-            count,
+            count: count as i32,
             slot: slot as i32,
             offset: off,
         });
@@ -187,10 +177,58 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
             tabs.buffers,
         );
         count == 1
-            && at == array.len
-            && active_slots(buffers).all(|i| {
-                i == slot
-                    || (*array.data.cast::<Change>().add(at as usize - 1)).start_line[i] == i32::MAX
-            })
+            && at == changes.len()
+            && active_slots(buffers).all(|i| i == slot || changes[at - 1].start_line[i] == i32::MAX)
+    }
+}
+
+/// Pure Safe Rust scan over a block's inline `changes` for `slot` at line offset `off`.
+/// Returns `(first_idx, count, stop_idx)` where `first_idx` is valid when `count > 0`.
+fn select_inline_changes(changes: &[Change], slot: usize, off: i32) -> (usize, usize, usize) {
+    let mut first_idx = 0usize;
+    let mut count = 0usize;
+    let mut at = 0usize;
+    while at < changes.len() {
+        let change = &changes[at];
+        if change.end_line[slot] >= off {
+            if change.start_line[slot] > off {
+                break;
+            }
+            if count == 0 {
+                first_idx = at;
+            }
+            count += 1;
+        }
+        at += 1;
+    }
+    (first_idx, count, at)
+}
+
+#[cfg(test)]
+mod inline_safe_tests {
+    use super::*;
+
+    fn make_change(slot: usize, start_line: i32, end_line: i32) -> Change {
+        let mut c = Change {
+            start: [0; SLOTS],
+            end: [0; SLOTS],
+            start_line: [i32::MAX; SLOTS],
+            end_line: [i32::MAX; SLOTS],
+        };
+        c.start_line[slot] = start_line;
+        c.end_line[slot] = end_line;
+        c
+    }
+
+    #[test]
+    fn select_inline_changes_finds_matching_run_and_stops_past_offset() {
+        let changes = vec![
+            make_change(0, 0, 0),
+            make_change(0, 1, 2),
+            make_change(0, 2, 2),
+            make_change(0, 3, 4),
+        ];
+        assert_eq!(select_inline_changes(&changes, 0, 2), (1, 2, 3));
+        assert_eq!(select_inline_changes(&changes, 0, 5), (0, 0, 4));
     }
 }

@@ -22,17 +22,41 @@ pub(super) struct Input {
     pub filename: *mut u8,
     pub memory: File,
 }
-#[repr(C)]
 pub(super) struct Output {
     pub filename: *mut u8,
-    pub hunks: GArray,
+    pub hunks: Vec<super::hunk::Hunk>,
 }
-#[repr(C)]
 pub(super) struct Io {
     pub original: Input,
     pub new: Input,
     pub output: Output,
     pub internal: i32,
+}
+
+impl Io {
+    pub(super) fn new(internal: i32) -> Self {
+        Self {
+            original: Input {
+                filename: ptr::null_mut(),
+                memory: File {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+            },
+            new: Input {
+                filename: ptr::null_mut(),
+                memory: File {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+            },
+            output: Output {
+                filename: ptr::null_mut(),
+                hunks: Vec::new(),
+            },
+            internal,
+        }
+    }
 }
 
 #[repr(C)]
@@ -166,7 +190,7 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
             let ok = engine::reovim_diff_file_internal(
                 &raw mut (*io).original.memory,
                 &raw mut (*io).new.memory,
-                &raw mut (*io).output.hunks,
+                (&raw mut (*io).output.hunks).cast(),
                 super::retired::diff_algorithm(),
                 flags,
             );

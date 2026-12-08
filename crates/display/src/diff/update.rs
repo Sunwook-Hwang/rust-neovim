@@ -105,7 +105,7 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
         let files = &*h.files;
         let tabs = &*files.tabs;
         if io.internal != 0 {
-            ga_init(&mut io.output.hunks, size_of::<hunk::Hunk>() as i32, 100);
+            io.output.hunks.reserve(100);
         } else {
             io.original.filename = vim_tempname();
             io.new.filename = vim_tempname();
@@ -192,12 +192,10 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
         let buffers = h.buffers();
         let mut active = super::active_slots(&buffers);
         if let (Some(src), Some(_)) = (active.next(), active.next()) {
-            // All Io fields are C pointers or integers, with zero as their initial state.
-            let mut io: Io = core::mem::zeroed();
-            io.internal = i32::from(reovim_diff_internal(
+            let mut io = Io::new(i32::from(reovim_diff_internal(
                 super::retired::diff_flags(),
                 *files.expr,
-            ));
+            )));
             diff_try_update(&mut io, src, force, h);
             for name in [io.original.filename, io.new.filename, io.output.filename] {
                 xfree(name.cast());

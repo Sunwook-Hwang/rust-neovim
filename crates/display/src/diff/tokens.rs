@@ -10,7 +10,6 @@ use super::{
     status::Change,
 };
 use crate::{
-    garray::{GArray, ga_clear, ga_grow, ga_init},
     linematch::File,
     options::load,
     storage::memline::reovim_ml_get_buf,
@@ -292,8 +291,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
         let mut base = None;
         let mut table = ptr::null();
         let mut first = ptr::null_mut();
-        let mut hunks: GArray = core::mem::zeroed();
-        ga_init(&mut hunks, size_of::<Hunk>() as i32, 1000);
+        let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
         let mut ok = true;
         for (i, map) in maps.iter_mut().enumerate() {
             let buf = buffers[i];
@@ -318,9 +316,13 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
             }
             if i != slot {
                 ok = match (mmfile(&mut original), mmfile(&mut peer)) {
-                    (Some(mut a), Some(mut b)) => {
-                        reovim_diff_file_internal(&mut a, &mut b, &mut hunks, algorithm, flags)
-                    }
+                    (Some(mut a), Some(mut b)) => reovim_diff_file_internal(
+                        &mut a,
+                        &mut b,
+                        (&raw mut hunks).cast(),
+                        algorithm,
+                        flags,
+                    ),
                     _ => false,
                 };
                 if !ok {
@@ -328,7 +330,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
                 }
                 // The line merger uses slot zero for the reference token stream.
                 hunk::merge_internal(&mut first, &buffers, 0, i, &hunks);
-                ga_clear(&mut hunks);
+                hunks.clear();
             }
         }
         if ok {
@@ -339,23 +341,16 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
                     refine_chars(first, &maps[slot], slot);
                 }
             }
-            let array = &mut (*block).changes;
-            array.len = 0;
+            let changes = &mut (*block).changes;
+            changes.clear();
             let mut cur = first;
             while !cur.is_null() {
-                ga_grow(array, 1);
-                array
-                    .data
-                    .cast::<Change>()
-                    .add(array.len as usize)
-                    .write(map_change(&*cur, &maps));
-                array.len += 1;
+                changes.push(map_change(&*cur, &maps));
                 cur = (*cur).next;
             }
         }
         (*block).has_changes = true;
         reovim_diff_clear(&mut first);
-        ga_clear(&mut hunks);
     }
 }
 
