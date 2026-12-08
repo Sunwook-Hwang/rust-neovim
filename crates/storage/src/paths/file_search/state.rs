@@ -1,192 +1,51 @@
-use super::{ApiString, Context, FileId, List, Stack, StateCfg, Visited};
-use crate::paths::{reovim_path_separator, reovim_path_with_url, wildcard::reovim_path_free_wild};
-use core::{
-    mem::{offset_of, size_of},
-    ptr, slice,
-};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
+use crate::paths::{reovim_path_separator, reovim_path_with_url};
+use core::{ptr, slice};
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::text::length;
 use reovim_base::utf8::reovim_utf_ptr2char;
 
-pub unsafe fn copy_string(mut p: *const u8, mut size: usize, _h: &StateCfg) -> ApiString {
-    unsafe {
-        if p.is_null() {
-            p = c"".as_ptr().cast();
-            size = 0;
-        }
-        ApiString {
-            data: reovim_xmemdupz(p.cast(), size).cast(),
-            size,
-        }
+pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, _h: &StateCfg) {
+    if !ctx.is_null() {
+        // SAFETY: `ctx` was allocated via `Box::into_raw` in `reovim_file_search_init`.
+        unsafe { drop(Box::from_raw(ctx)) };
     }
 }
 
-unsafe extern "C" fn reovim_file_search_clear_string(s: *mut ApiString, _h: &StateCfg) {
-    unsafe {
-        reovim_xfree((*s).data.cast());
-        *s = ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        };
-    }
-}
-
-pub unsafe extern "C" fn reovim_file_search_stack_new(
-    fixed: *const u8,
-    fixed_len: usize,
-    wild: *const u8,
-    wild_len: usize,
-    level: i32,
-    empty_star: i32,
-    h: &StateCfg,
-) -> *mut Stack {
-    unsafe {
-        let p = reovim_xmalloc(size_of::<Stack>()).cast::<Stack>();
-        p.write(Stack {
-            prev: ptr::null_mut(),
-            fixed: copy_string(fixed, fixed_len, h),
-            wild: copy_string(wild, wild_len, h),
-            names: ptr::null_mut(),
-            count: 0,
-            index: 0,
-            stage: 0,
-            level,
-            empty_star,
-        });
-        p
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_push(ctx: *mut Context, stack: *mut Stack) {
-    unsafe {
-        if !stack.is_null() {
-            (*stack).prev = (*ctx).stack;
-            (*ctx).stack = stack;
-        }
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_pop(ctx: *mut Context) -> *mut Stack {
-    unsafe {
-        let p = (*ctx).stack;
-        if !p.is_null() {
-            (*ctx).stack = (*p).prev;
-        }
-        p
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_stack_free(stack: *mut Stack, h: &StateCfg) {
-    unsafe {
-        if !stack.is_null() {
-            reovim_file_search_clear_string(&raw mut (*stack).fixed, h);
-            reovim_file_search_clear_string(&raw mut (*stack).wild, h);
-            reovim_path_free_wild((*stack).count, (*stack).names);
-            reovim_xfree(stack.cast());
-        }
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_clear(ctx: *mut Context, h: &StateCfg) {
-    unsafe {
-        loop {
-            let p = reovim_file_search_pop(ctx);
-            if p.is_null() {
-                break;
-            }
-            reovim_file_search_stack_free(p, h);
-        }
-        if !(*ctx).stops.is_null() {
-            let mut p = (*ctx).stops;
-            while !(*p).data.is_null() {
-                reovim_xfree((*p).data.cast());
-                p = p.add(1);
-            }
-            reovim_xfree((*ctx).stops.cast());
-            (*ctx).stops = ptr::null_mut();
-        }
-        for s in [
-            &raw mut (*ctx).file,
-            &raw mut (*ctx).start,
-            &raw mut (*ctx).fixed,
-            &raw mut (*ctx).wild,
-        ] {
-            reovim_file_search_clear_string(s, h);
-        }
-        (*ctx).level = 0;
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, h: &StateCfg) {
-    unsafe {
-        if !ctx.is_null() {
-            reovim_file_search_free_visited(ctx, h);
-            reovim_file_search_clear(ctx, h);
-            reovim_xfree(ctx.cast());
-        }
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_free_visited(ctx: *mut Context, h: &StateCfg) {
-    unsafe {
-        if !ctx.is_null() {
-            reovim_file_search_free_lists(&raw mut (*ctx).file_lists, h);
-            reovim_file_search_free_lists(&raw mut (*ctx).dir_lists, h);
-        }
-    }
-}
-unsafe extern "C" fn reovim_file_search_free_lists(head: *mut *mut List, h: &StateCfg) {
-    unsafe {
-        while !(*head).is_null() {
-            let list = *head;
-            let next = (*list).next;
-            reovim_file_search_free_entries((*list).visited, h);
-            reovim_xfree((*list).name.cast());
-            reovim_xfree(list.cast());
-            *head = next;
-        }
-    }
-}
-unsafe extern "C" fn reovim_file_search_free_entries(mut entry: *mut Visited, _h: &StateCfg) {
-    unsafe {
-        while !entry.is_null() {
-            let next = (*entry).next;
-            reovim_xfree((*entry).wild.cast());
-            reovim_xfree(entry.cast());
-            entry = next;
-        }
-    }
-}
-pub unsafe extern "C" fn reovim_file_search_get_list(
+pub unsafe fn get_or_insert_list(
     name: *const u8,
     len: usize,
-    head: *mut *mut List,
+    lists: &mut Vec<VisitedList>,
     h: &StateCfg,
-) -> *mut List {
+) -> usize {
+    // SAFETY: Caller supplies a valid NUL-terminated `name` of `len` bytes and live `StateCfg`.
     unsafe {
-        let mut p = *head;
-        while !p.is_null() {
-            if (h.compare)(name, (*p).name) == 0 {
+        for (idx, list) in lists.iter().enumerate() {
+            if (h.compare)(name, list.name.as_ptr()) == 0 {
                 if let Some(trace) = h.trace_list {
                     trace(true, name);
                 }
-                return p;
+                return idx;
             }
-            p = (*p).next;
         }
         if let Some(trace) = h.trace_list {
             trace(false, name);
         }
-        let p = reovim_xmalloc(size_of::<List>()).cast::<List>();
-        p.write(List {
-            next: *head,
-            name: reovim_xmemdupz(name.cast(), len).cast(),
-            visited: ptr::null_mut(),
+        let name_bytes = if name.is_null() {
+            CBytes::empty()
+        } else {
+            CBytes::from_bytes(slice::from_raw_parts(name, len))
+        };
+        lists.push(VisitedList {
+            name: name_bytes,
+            visited: Vec::new(),
         });
-        *head = p;
-        p
+        lists.len() - 1
     }
 }
-unsafe extern "C" fn reovim_file_search_wild_equal(
-    mut a: *const u8,
-    mut b: *const u8,
-    h: &StateCfg,
-) -> bool {
+
+unsafe fn wild_equal(mut a: *const u8, mut b: *const u8, h: &StateCfg) -> bool {
+    // SAFETY: Caller supplies nullable NUL-terminated UTF-8 wildcard strings and live `StateCfg`.
     unsafe {
         if a == b {
             return true;
@@ -216,21 +75,22 @@ unsafe extern "C" fn reovim_file_search_wild_equal(
         *a == *b
     }
 }
-pub unsafe extern "C" fn reovim_file_search_visit(
-    head: *mut *mut Visited,
+
+pub unsafe fn visit_entry(
+    visited: &mut Vec<VisitedEntry>,
     name: *const u8,
     len: usize,
-    wild: *const u8,
-    wild_len: usize,
+    wild: Option<&[u8]>,
     h: &StateCfg,
-) -> i32 {
+) -> bool {
+    // SAFETY: Caller supplies a valid NUL-terminated `name` of `len` bytes and live `StateCfg`.
     unsafe {
         let url = reovim_path_with_url(name) != 0;
         let scratch = h.scratch;
         let mut id = FileId::default();
         if url {
             if len >= h.maxpath {
-                return 0;
+                return false;
             }
             ptr::copy(name, (*scratch).data, len);
             *(*scratch).data.add(len) = 0;
@@ -239,46 +99,42 @@ pub unsafe extern "C" fn reovim_file_search_visit(
             *(*scratch).data = 0;
             (*scratch).size = 0;
             if !(h.stat)(name, &mut id) {
-                return 0;
+                return false;
             }
         }
-        let mut p = *head;
-        while !p.is_null() {
+        let wild_cbytes = wild.map(CBytes::from_bytes);
+        let wild_ptr = wild_cbytes.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+        for entry in visited.iter() {
             let same = if url {
-                (h.compare)((&raw const (*p).name).cast(), (*scratch).data) == 0
+                (h.compare)(entry.name.as_ptr(), (*scratch).data) == 0
             } else {
-                (*p).valid && (*p).id == id
+                entry.valid && entry.id == id
             };
-            if same && reovim_file_search_wild_equal((*p).wild, wild, h) {
-                return 0;
+            let entry_wild = entry.wild.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+            if same && wild_equal(entry_wild, wild_ptr, h) {
+                return false;
             }
-            p = (*p).next;
         }
-        let p = reovim_xmalloc(offset_of!(Visited, name) + (*scratch).size + 1).cast::<Visited>();
-        (*p).valid = !url;
-        (&raw mut (*p).id).write(id);
-        ptr::copy_nonoverlapping(
-            (*scratch).data,
-            (&raw mut (*p).name).cast(),
-            (*scratch).size + 1,
-        );
-        (*p).wild = if wild.is_null() {
-            ptr::null_mut()
-        } else {
-            reovim_xmemdupz(wild.cast(), wild_len).cast()
-        };
-        (*p).next = *head;
-        *head = p;
-        1
+        let stored_name =
+            CBytes::from_bytes(slice::from_raw_parts((*scratch).data, (*scratch).size));
+        visited.push(VisitedEntry {
+            wild: wild_cbytes,
+            valid: !url,
+            id,
+            name: stored_name,
+        });
+        true
     }
 }
-pub unsafe extern "C" fn reovim_file_search_in_stoplist(
+
+pub unsafe fn in_stoplist(
     path: *const u8,
     mut len: usize,
-    mut stops: *const ApiString,
+    stops: &[CBytes],
     platform: u32,
     h: &StateCfg,
 ) -> bool {
+    // SAFETY: Caller supplies a readable `path` of at least `len` bytes and live `StateCfg`.
     unsafe {
         while len > 1 && reovim_path_separator((*path.add(len - 1)).into(), platform, false) {
             len -= 1;
@@ -286,15 +142,13 @@ pub unsafe extern "C" fn reovim_file_search_in_stoplist(
         if len == 0 {
             return true;
         }
-        while !(*stops).data.is_null() {
-            let s = &*stops;
-            if (h.compare_n)(s.data, path, len) == 0
-                && (s.size <= len
-                    || reovim_path_separator((*s.data.add(len)).into(), platform, false))
+        for s in stops {
+            if (h.compare_n)(s.as_ptr(), path, len) == 0
+                && (s.len() <= len
+                    || reovim_path_separator(i32::from(s.as_bytes()[len]), platform, false))
             {
                 return true;
             }
-            stops = stops.add(1);
         }
         false
     }
@@ -339,6 +193,7 @@ pub unsafe extern "C" fn reovim_file_search_split_stopdir(src: *mut u8) -> *mut 
 #[cfg(test)]
 mod tests {
     use super::split_stopdir_in_place;
+    use crate::paths::file_search::{CBytes, Context, StackFrame, VisitedList};
 
     #[test]
     fn split_stopdir_unescapes_semicolons_and_advances() {
@@ -348,5 +203,38 @@ mod tests {
         assert_eq!(buf[3], 0);
         assert_eq!(&buf[next..next + 1], b"c");
         assert_eq!(split_stopdir_in_place(&mut buf[next..]), None);
+    }
+
+    #[test]
+    fn cbytes_and_context_lifecycle() {
+        let mut s = CBytes::from_bytes(b"foo/bar");
+        assert_eq!(s.len(), 7);
+        assert_eq!(s.as_bytes(), b"foo/bar");
+        s.prepend_bytes(b"pre/");
+        assert_eq!(s.as_bytes(), b"pre/foo/bar");
+        s.remove_prefix(4);
+        assert_eq!(s.as_bytes(), b"foo/bar");
+        s.truncate(3);
+        assert_eq!(s.as_bytes(), b"foo");
+        s.clear();
+        assert!(s.is_empty());
+
+        let mut ctx = Context::new();
+        ctx.stack.push(StackFrame::new(b"/tmp", b"**\x05", 10, 0));
+        ctx.start = Some(CBytes::from_bytes(b"/tmp"));
+        ctx.stops = Some(vec![CBytes::from_bytes(b"/")]);
+        ctx.file_lists.push(VisitedList {
+            name: CBytes::from_bytes(b"a.rs"),
+            visited: Vec::new(),
+        });
+        ctx.files = Some(0);
+        ctx.clear();
+        assert!(ctx.stack.is_empty());
+        assert!(ctx.start.is_none());
+        assert!(ctx.stops.is_none());
+        assert_eq!(ctx.file_lists.len(), 1);
+        ctx.clear_visited();
+        assert!(ctx.file_lists.is_empty());
+        assert!(ctx.files.is_none());
     }
 }

@@ -1,10 +1,7 @@
 //! Iterate the editor's path option across successive file or directory lookups.
 use super::{
     Context, StateCfg,
-    state::{
-        reovim_file_search_cleanup, reovim_file_search_free_visited,
-        reovim_file_search_split_stopdir,
-    },
+    state::{reovim_file_search_cleanup, reovim_file_search_split_stopdir},
 };
 use crate::paths::{
     Alpha, WINDOWS, reovim_path_abs_name, reovim_path_tail, reovim_path_with_url, separator,
@@ -191,7 +188,9 @@ pub unsafe fn reovim_file_search_option(
             }
         } else {
             if first == 1 {
-                reovim_file_search_free_visited(*ctx, state);
+                if !(*ctx).is_null() {
+                    (**ctx).clear_visited();
+                }
                 PENDING.lock().unwrap().reset(option);
                 INITIALIZED.store(false, Relaxed);
             }
