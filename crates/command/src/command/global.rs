@@ -29,7 +29,8 @@ fn global_error(kind: i32) {
     }
 }
 
-unsafe fn global_message(kind: i32, pattern: *const u8) {
+fn global_message(kind: i32, pattern: *const u8) {
+    // SAFETY: Static format strings are NUL-terminated; `pattern` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => {

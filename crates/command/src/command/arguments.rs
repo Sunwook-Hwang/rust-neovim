@@ -17,7 +17,8 @@ pub(crate) fn ids() -> *const i32 {
 pub(crate) fn dollar() -> *mut u8 {
     super::ex_docmd_retired::dollar_command_ptr()
 }
-unsafe fn arg(e: *mut c_void) -> *mut u8 {
+fn arg(e: *mut c_void) -> *mut u8 {
+    // SAFETY: `e` is a valid `Exarg*` on the editor main thread.
     unsafe { *super::slot_at(e, self::offsets(), 0) }
 }
 fn space(b: u8) -> bool {

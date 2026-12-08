@@ -39,9 +39,8 @@ macro_rules! e {
 }
 
 /// Boxes a `CompiledBody` for the state-side handle; null when the call is too deep.
-unsafe fn body_begin(cookie: V) -> V {
-    // SAFETY: forwarded caller contract of `CompiledBody::begin`.
-    match unsafe { cm::commandline::CompiledBody::begin(cookie) } {
+fn body_begin(cookie: V) -> V {
+    match cm::commandline::CompiledBody::begin(cookie) {
         Some(body) => Box::into_raw(Box::new(body)).cast(),
         None => core::ptr::null_mut(),
     }
@@ -165,7 +164,7 @@ e!(reovim_upcall_l4e_cmd_exists, (a: U) -> N, cm::ex_docmd_retired::cmd_exists(a
 e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));
 e!(reovim_upcall_l4e_cmd_changedir_func, (a: *mut u8, b: N) -> B, cm::ex_docmd_retired::changedir_func(a, b));
 e!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (a: U, b: N) -> N, cm::ex_docmd_retired::vim_mkdir_emsg(a, b));
-e!(reovim_upcall_l4e_cmd_body_begin, (a: V) -> V, body_begin(a));
+e_safe!(reovim_upcall_l4e_cmd_body_begin, (a: V) -> V, body_begin(a));
 e!(reovim_upcall_l4e_cmd_body_run_pre, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).run_pre());
 e!(reovim_upcall_l4e_cmd_body_run_post, (a: V, b: U) -> B, (*a.cast::<cm::commandline::CompiledBody>()).run_post(b));
 e!(reovim_upcall_l4e_cmd_body_enter_try, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).enter_try());
@@ -195,15 +194,15 @@ macro_rules! table_callback {
     };
 }
 
-table_callback!(ex_exusage, (eap: *mut Exarg), cm::help::retired::ex_exusage);
+table_callback_safe!(ex_exusage, (eap: *mut Exarg), cm::help::retired::ex_exusage);
 table_callback!(ex_help, (eap: *mut Exarg), cm::help::retired::ex_help);
-table_callback!(ex_helpclose, (eap: *mut Exarg), cm::help::retired::ex_helpclose);
-table_callback!(ex_helptags, (eap: *mut Exarg), cm::help::retired::ex_helptags);
+table_callback_safe!(ex_helpclose, (eap: *mut Exarg), cm::help::retired::ex_helpclose);
+table_callback_safe!(ex_helptags, (eap: *mut Exarg), cm::help::retired::ex_helptags);
 table_callback_safe!(ex_syncbind, (eap: *mut Exarg), cm::ex_docmd_retired::ex_syncbind);
 table_callback_safe!(ex_tabs, (eap: *mut Exarg), cm::ex_docmd_retired::ex_tabs);
-table_callback!(ex_viusage, (eap: *mut Exarg), cm::help::retired::ex_viusage);
+table_callback_safe!(ex_viusage, (eap: *mut Exarg), cm::help::retired::ex_viusage);
 
-table_callback!(
+table_callback_safe!(
     ex_submagic_preview,
     (eap: *mut Exarg, ns: N, bufnr: N) -> N,
     cm::ex_docmd_retired::ex_submagic_preview

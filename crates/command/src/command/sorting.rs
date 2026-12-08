@@ -122,7 +122,8 @@ static SORT_ABORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBo
 
 use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
 
-unsafe fn reset() {
+fn reset() {
+    // SAFETY: Single-threaded editor runtime; sort option globals are valid.
     unsafe {
         SORT_ABORT.store(false, core::sync::atomic::Ordering::Relaxed);
         *sort_lc_ptr() = false;
@@ -133,7 +134,7 @@ unsafe fn reset() {
     }
 }
 
-unsafe fn bounds(line: *mut u8, len: i32, m: *mut Match) -> (i32, i32) {
+fn bounds(line: *mut u8, len: i32, m: *mut Match) -> (i32, i32) {
     // SAFETY: `line` is a NUL-terminated buffer line and `m` is a valid `Match`.
     unsafe {
         let mut start = 0;
@@ -154,7 +155,8 @@ unsafe fn bounds(line: *mut u8, len: i32, m: *mut Match) -> (i32, i32) {
     }
 }
 
-unsafe fn sort_error(kind: i32, text: *const u8) {
+fn sort_error(kind: i32, text: *const u8) {
+    // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => {

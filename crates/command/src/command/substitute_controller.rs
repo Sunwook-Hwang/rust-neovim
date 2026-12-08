@@ -120,24 +120,22 @@ use super::ex_cmds_retired::{
     scrolldown_clamp, scrollup_clamp, search_regcomp, set_option_direct, vim_regfree,
 };
 fn disable_preview() {
-    // SAFETY: Main-thread option API is initialized.
-    unsafe {
-        set_option_direct(
-            OPT_INCCOMMAND,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: ApiString {
-                    data: c"".as_ptr().cast_mut().cast(),
-                    size: 0,
-                },
+    set_option_direct(
+        OPT_INCCOMMAND,
+        OptVal {
+            kind: OPT_VAL_STRING,
+            data: ApiString {
+                data: c"".as_ptr().cast_mut().cast(),
+                size: 0,
             },
-            0,
-            SID_NONE,
-        );
-    }
+        },
+        0,
+        SID_NONE,
+    );
 }
 
-unsafe fn sub_error(kind: i32, text: *const u8, length: i32) {
+fn sub_error(kind: i32, text: *const u8, length: i32) {
+    // SAFETY: Static format strings are NUL-terminated; `text`/`length` are valid when required by `kind`.
     unsafe {
         match kind {
             0 => {
@@ -200,7 +198,7 @@ fn is_sub_expr(bytes: &[u8]) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn adjust(
+fn adjust(
     first_line: &mut i32,
     first_text: &mut *mut u8,
     nmatch: i32,
@@ -209,6 +207,7 @@ unsafe fn adjust(
     skip: bool,
     copycol: &mut i32,
 ) {
+    // SAFETY: `first_text` is a heap-allocated line copy and memline/flags globals are live.
     unsafe {
         if nmatch > 1 {
             *first_line += nmatch - 1;

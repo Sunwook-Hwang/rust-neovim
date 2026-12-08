@@ -608,9 +608,9 @@ pub(crate) struct PendingTry {
 impl CompiledBody {
     /// Prologue. `None` when the call is too deep (E169 reported, nothing to run).
     ///
-    /// # Safety
     /// Main thread; `cookie` is the live `funccall` of the function being run.
-    pub(crate) unsafe fn begin(cookie: *mut c_void) -> Option<Self> {
+    pub(crate) fn begin(cookie: *mut c_void) -> Option<Self> {
+        // SAFETY: Main-thread command/exception globals and `cookie` funccall are valid.
         unsafe {
             let mut body = Self {
                 private: Box::new(ptr::null_mut()),
@@ -661,9 +661,9 @@ impl CompiledBody {
 
     /// The part of `run` after the statement: `name` is the NUL-terminated command name.
     ///
-    /// # Safety
     /// Main thread, right after `run_pre` and the statement.
-    pub(crate) unsafe fn run_post(&mut self, name: *const u8) -> bool {
+    pub(crate) fn run_post(&mut self, name: *const u8) -> bool {
+        // SAFETY: Main-thread command/exception globals and NUL-terminated `name` are valid.
         unsafe {
             let stack = (&raw mut self.stack).cast::<c_void>();
             if reovim_base::editor_globals::need_rethrow() {

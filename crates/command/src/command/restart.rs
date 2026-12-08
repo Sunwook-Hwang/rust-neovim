@@ -17,7 +17,8 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-unsafe fn restart_error(kind: i32, text: *const u8) {
+fn restart_error(kind: i32, text: *const u8) {
+    // SAFETY: Error strings are static NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => {
@@ -81,7 +82,7 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
         items: items.as_mut_ptr(),
     }
 }
-unsafe fn channel_id(channel: *mut c_void) -> u64 {
+fn channel_id(channel: *mut c_void) -> u64 {
     // SAFETY: Caller supplies a live `Channel*` on the editor main thread.
     unsafe {
         *channel

@@ -111,7 +111,7 @@ pub(crate) fn preview_height() -> *const i64 {
         .cast::<i64>()
 }
 pub(crate) use super::ex_docmd_retired::ex_splitview as split_view;
-unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
+fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
     // SAFETY: Error strings are static NUL-terminated; `arg` is valid when required by `kind`.
     unsafe {
         match kind {
@@ -208,9 +208,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
         }
     }
 }
-unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32) {
-    // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
+fn buffer(e: *mut Exarg, start: i32, direction: i32, use_line2: bool) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
+        let count = if use_line2 { (*e).line2 } else { 0 };
         super::ex_docmd_retired::goto_buffer(e.cast(), start, direction, count);
         if !(*e).do_ecmd_cmd.is_null() {
             super::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
@@ -218,34 +219,19 @@ unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32) {
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_blast(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        buffer(e, 2, -1, 0);
-    }
+    buffer(e, 2, -1, false);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_bmodified(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        buffer(e, 3, 1, (*e).line2);
-    }
+    buffer(e, 3, 1, true);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_bnext(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        buffer(e, 0, 1, (*e).line2);
-    }
+    buffer(e, 0, 1, true);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_bprevious(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        buffer(e, 0, -1, (*e).line2);
-    }
+    buffer(e, 0, -1, true);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        buffer(e, 1, 1, 0);
-    }
+    buffer(e, 1, 1, false);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
     // SAFETY: `e` is a valid Exarg; `do_bufdel` handles live buffer deletion and returns a static or null errmsg.

@@ -110,7 +110,7 @@ pub(crate) fn previous_window() -> *const *mut c_void {
         .cast_const()
         .cast::<*mut c_void>()
 }
-unsafe fn buffer_message(kind: i32, arg: *const u8) -> bool {
+fn buffer_message(kind: i32, arg: *const u8) -> bool {
     use crate::message::FormatArg;
     // SAFETY: Static error strings are NUL-terminated; `arg` is valid when required by `kind`.
     unsafe {
@@ -161,7 +161,7 @@ pub(crate) fn format_dialog_message_slice(
 pub(crate) fn format_compiler_path_slice(dst: &mut [u8], arg: &[u8]) -> usize {
     super::shell_controller::bounded_write_slice(dst, &[b"compiler/", arg, b".*"])
 }
-unsafe fn buffer_dialog(all: bool, text: *mut u8) -> i32 {
+fn buffer_dialog(all: bool, text: *mut u8) -> i32 {
     const VIM_QUESTION: i32 = 4;
     // SAFETY: Caller supplies a valid NUL-terminated dialog prompt string on the editor main thread.
     unsafe {

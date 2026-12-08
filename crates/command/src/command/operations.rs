@@ -86,7 +86,7 @@ pub(crate) fn interrupted() -> *mut bool {
         .cast::<bool>()
 }
 use crate::storage::undo::retired::entry_u_write_undo as write;
-unsafe fn operation_error(kind: i32, arg: *const u8) {
+fn operation_error(kind: i32, arg: *const u8) {
     // SAFETY: Static error strings are NUL-terminated; `arg` is valid when required by `kind`.
     unsafe {
         match kind {
@@ -150,7 +150,7 @@ fn format_i64(mut value: i64, buf: &mut [u8; 24]) -> &[u8] {
     let _ = &mut value;
     &buf[pos..]
 }
-unsafe fn state<T: Copy>(p: *mut c_void, i: usize) -> T {
+fn state<T: Copy>(p: *mut c_void, i: usize) -> T {
     // SAFETY: Caller supplies a valid native struct pointer and in-bounds operation offset index.
     unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
 }
@@ -360,13 +360,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg) {
         reovim_base::editor_globals::set_magic_overruled(saved);
     }
 }
-/// # Safety
-/// Magic override and preview callbacks retain Native lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_submagic_preview(
+pub(crate) extern "C-unwind" fn reovim_ex_submagic_preview(
     e: *mut Exarg,
     namespace: i32,
     buffer: i32,
 ) -> i32 {
+    // SAFETY: Ex preview dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let saved = reovim_base::editor_globals::magic_overruled();
         reovim_base::editor_globals::set_magic_overruled(if (*e).cmdidx == id(7) {

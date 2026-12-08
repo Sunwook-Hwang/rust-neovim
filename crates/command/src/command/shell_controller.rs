@@ -19,7 +19,8 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-unsafe fn shell_error(kind: i32, text: *const u8) {
+fn shell_error(kind: i32, text: *const u8) {
+    // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => {

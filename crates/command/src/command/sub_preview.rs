@@ -41,21 +41,21 @@ const OPT_SHORTMESS: i32 = crate::options::ids::K_OPT_SHORTMESS;
 const SID_NONE: i32 = -6;
 
 use super::ex_cmds_retired::{buf_ensure_loaded, set_option_direct};
-unsafe fn set_shortmess(text: *const u8) {
-    unsafe {
-        set_option_direct(
-            OPT_SHORTMESS,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: ApiString {
-                    data: text.cast_mut(),
-                    size: string_len(text),
-                },
+fn set_shortmess(text: *const u8) {
+    // SAFETY: `text` is a valid NUL-terminated `'shortmess'` string on the editor main thread.
+    let size = unsafe { string_len(text) };
+    set_option_direct(
+        OPT_SHORTMESS,
+        OptVal {
+            kind: OPT_VAL_STRING,
+            data: ApiString {
+                data: text.cast_mut(),
+                size,
             },
-            0,
-            SID_NONE,
-        );
-    }
+        },
+        0,
+        SID_NONE,
+    );
 }
 
 struct BoundedSliceWriter<'a> {

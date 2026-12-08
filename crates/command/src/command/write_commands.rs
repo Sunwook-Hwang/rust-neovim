@@ -15,7 +15,7 @@ enum WriteError {
     InvalidArgument,
 }
 
-unsafe fn write_error(err: WriteError) {
+fn write_error(err: WriteError) {
     // SAFETY: Static error strings are NUL-terminated; caller guarantees any embedded C-string pointer is valid.
     unsafe {
         match err {

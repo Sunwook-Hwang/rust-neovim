@@ -117,7 +117,7 @@ fn borrowed_cstr(text: &CStr) -> ApiString {
 }
 
 #[inline(always)]
-unsafe fn borrowed(text: *const u8) -> ApiString {
+fn borrowed(text: *const u8) -> ApiString {
     ApiString {
         data: text.cast_mut(),
         // SAFETY: Caller passes a valid NUL-terminated byte string.
@@ -957,8 +957,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
 }
 
 pub(super) extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8) {
-    // SAFETY: `arg` is a valid NUL-terminated filetype string on the editor main thread.
-    let data = unsafe { borrowed(arg) };
+    let data = borrowed(arg);
     set_option_value_give_err(
         OPT_FILETYPE,
         OptVal {
@@ -1174,8 +1173,7 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
 }
 
 pub(crate) extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
-    // SAFETY: `value` is a valid NUL-terminated `'eventignore'` value on the editor main thread.
-    let data = unsafe { borrowed(value) };
+    let data = borrowed(value);
     set_option_direct(
         OPT_EVENTIGNORE,
         OptVal {
@@ -2415,7 +2413,7 @@ pub use crate::command::lookup::{
 pub use crate::command::normal::{
     reovim_execute_normal_command as exec_normal_cmd, reovim_handle_did_throw as handle_did_throw,
 };
-pub use crate::command::operations::reovim_ex_submagic_preview as ex_submagic_preview;
+pub(crate) use crate::command::operations::reovim_ex_submagic_preview as ex_submagic_preview;
 pub use crate::command::parser::{
     reovim_get_address as get_address, reovim_parse_address as parse_cmd_address,
     reovim_parse_modifiers as parse_command_modifiers,

@@ -179,27 +179,21 @@ pub(super) fn help_expand_directory(arg: *mut u8, context: i32, flags: i32, mode
 // C entry points of the retired file.
 
 pub use super::{
-    reovim_ex_help as ex_help, reovim_ex_helpclose as ex_helpclose,
-    reovim_ex_helptags as ex_helptags, reovim_help_cleanup as cleanup_help_tags,
+    reovim_ex_help as ex_help, reovim_help_cleanup as cleanup_help_tags,
     reovim_help_find_tags as find_help_tags, reovim_help_local_additions as get_local_additions,
     reovim_help_prepare_buffer as prepare_help_buffer,
 };
+pub(crate) use super::{reovim_ex_helpclose as ex_helpclose, reovim_ex_helptags as ex_helptags};
 
 /// `void ex_exusage(exarg_T *eap)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
+pub extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
     // SAFETY: Runs on the editor thread with a static NUL-terminated command string.
     unsafe {
         reovim_do_cmdline_cmd(s(c"help ex-cmd-index"));
     }
 }
 /// `void ex_viusage(exarg_T *eap)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
+pub extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
     // SAFETY: Runs on the editor thread with a static NUL-terminated command string.
     unsafe {
         reovim_do_cmdline_cmd(s(c"help normal-index"));

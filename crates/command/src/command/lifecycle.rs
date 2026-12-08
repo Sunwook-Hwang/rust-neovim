@@ -48,7 +48,8 @@ pub(crate) fn events() -> *const *mut c_void {
     .cast()
 }
 #[inline(always)]
-pub unsafe fn empty(q: *mut c_void) -> bool {
+pub(crate) fn empty(q: *mut c_void) -> bool {
+    // SAFETY: `q` is a live `MultiQueue*` on the editor main thread.
     unsafe { crate::event::multiqueue::entry_multiqueue_empty(q.cast()) }
 }
 fn id(i: usize) -> i32 {

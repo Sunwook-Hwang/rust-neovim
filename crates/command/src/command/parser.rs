@@ -578,7 +578,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
     }
 }
 
-unsafe fn current_address(e: *mut Exarg, domain: i32) -> i32 {
+fn current_address(e: *mut Exarg, domain: i32) -> i32 {
+    // SAFETY: `e` is a valid `Exarg*` and current window/buffer/tab globals are initialized.
     unsafe {
         match domain {
             0 | 10 => (*cursor()).line,

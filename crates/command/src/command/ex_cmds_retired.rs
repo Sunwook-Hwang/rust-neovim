@@ -108,11 +108,12 @@ pub(super) use crate::value::expression::text::retired::entry_transchar_nonprint
 pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 #[inline]
-pub(super) unsafe fn add_win_cmd_modifiers(
+pub(super) fn add_win_cmd_modifiers(
     buf: *mut u8,
     cmod: *const NativeModifiers,
     multi_mods: *mut bool,
 ) -> usize {
+    // SAFETY: `buf`, `cmod`, and `multi_mods` are valid main-thread pointers.
     unsafe {
         crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
             buf,
@@ -175,7 +176,7 @@ pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim
 pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 #[inline]
-pub(super) unsafe fn set_option_direct(
+pub(super) fn set_option_direct(
     option: i32,
     value: super::sub_preview::OptVal,
     flags: i32,
@@ -189,6 +190,7 @@ pub(super) unsafe fn set_option_direct(
     );
     // SAFETY: `OptVal` and `OptionValue` share the C `OptVal` layout (`{ i32, ApiString }`).
     let value: crate::options::OptionValue = unsafe { core::mem::transmute(value) };
+    // SAFETY: Main-thread option update with valid option ID and value payload.
     unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
 }
 
@@ -219,7 +221,7 @@ pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn getcmdline_prompt(
+pub(super) fn getcmdline_prompt(
     firstc: i32,
     prompt: *mut u8,
     hl_id: i32,
@@ -238,6 +240,7 @@ pub(super) unsafe fn getcmdline_prompt(
     // SAFETY: both `Callback` types match Neovim's `Callback` C struct layout.
     let highlight_callback: crate::value::Callback =
         unsafe { core::mem::transmute(highlight_callback) };
+    // SAFETY: Main-thread cmdline prompt with valid prompt/arg/mouse_used pointers.
     unsafe {
         crate::completion::ex_getln_retired::c_getcmdline_prompt(
             firstc,

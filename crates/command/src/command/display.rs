@@ -63,7 +63,8 @@ pub(crate) fn exiting() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) unsafe fn check_cursor(wp: *mut c_void) {
+pub(crate) fn check_cursor(wp: *mut c_void) {
+    // SAFETY: `wp` is a live `win_T*` on the editor main thread.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
 }
 use super::ranges::cur_window as window;

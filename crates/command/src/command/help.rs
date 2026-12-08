@@ -107,8 +107,9 @@ fn interrupted() -> *const bool {
         .cast_const()
         .cast::<bool>()
 }
-unsafe fn help_error(kind: i32, a: *const u8, b: *const u8) {
+fn help_error(kind: i32, a: *const u8, b: *const u8) {
     use crate::message::FormatArg;
+    // SAFETY: Static format strings are NUL-terminated; `a`/`b` are valid when required by `kind`.
     unsafe {
         match kind {
             0 => {
@@ -513,8 +514,7 @@ pub fn reovim_help_prepare_buffer() {
 /// Show a native port's error the way a Lua error from `vim._core.help` is shown.
 fn native_error(message: &str) {
     let message = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
-    // SAFETY: `message` is a NUL-terminated string that outlives the call.
-    unsafe { help_error(0, message.as_ptr().cast(), ptr::null()) };
+    help_error(0, message.as_ptr().cast(), ptr::null());
 }
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
@@ -532,9 +532,8 @@ pub extern "C-unwind" fn reovim_help_local_additions() {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_clear_error(&mut error);
     }
 }
-/// # Safety
-/// Help windows belong to the current tab and follow Native close reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` and window list on the editor main thread.
     unsafe {
         let mut w = *super::ranges::first_window();
         while !w.is_null() {
@@ -975,9 +974,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_callback(
         count > 0
     }
 }
-/// # Safety
-/// Exarg argument storage is mutable and expansion results are Native allocated strings.
-pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
     // SAFETY: `e` is a valid `Exarg` with a NUL-terminated `arg` pointer on the editor thread.
     unsafe {
         let mut add = false;

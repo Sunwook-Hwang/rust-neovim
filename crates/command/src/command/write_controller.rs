@@ -12,7 +12,8 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-unsafe fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
+fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
+    // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => {
@@ -75,8 +76,8 @@ fn prompt_text(kind: i32) -> *mut u8 {
     };
     s.as_ptr().cast_mut().cast()
 }
-unsafe fn confirm_dialog(text: *mut u8) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+fn confirm_dialog(text: *mut u8) -> i32 {
+    // SAFETY: `text` is a valid NUL-terminated dialog prompt string on the editor main thread.
     unsafe { crate::message::reovim_vim_dialog_yesno(0, ptr::null_mut(), text, 2) }
 }
 use native::id;
@@ -87,7 +88,7 @@ fn confirmed() -> bool {
             || *super::buffer_commands::modifier_flags() & id(0) != 0
     }
 }
-unsafe fn prompt(kind: i32, name: *mut u8) -> bool {
+fn prompt(kind: i32, name: *mut u8) -> bool {
     // SAFETY: `storage` holds 1000 writable bytes for `dialog_msg` and `confirm_dialog`.
     unsafe {
         let mut storage = [0u8; 1000];
