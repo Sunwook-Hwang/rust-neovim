@@ -29,10 +29,20 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_aborting,()->bool,{(*exc::errors()!=0 && *exc::force_abort()) || *exc::interrupted() || *exc::thrown()});
-export!(reovim_update_force_abort,()->(),{if *exc::cause_abort() {*exc::force_abort()=true;}});
-export!(reovim_should_abort,(result:i32)->bool,{(result==0 && *exc::try_level()!=0 && *exc::silent()==0) || reovim_aborting()});
-export!(reovim_aborted_in_try,()->bool,{*exc::force_abort()});
+macro_rules! export_safe {
+    ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$body:block)=> {
+        pub extern "C-unwind" fn $name($($argument:$typ),*)->$ret {
+            #[allow(unused_imports)]
+            use self::retired::exc;
+            // SAFETY: Editor-thread exception globals are valid for the editor lifetime.
+            unsafe { $body }
+        }
+    };
+}
+export_safe!(reovim_aborting,()->bool,{(*exc::errors()!=0 && *exc::force_abort()) || *exc::interrupted() || *exc::thrown()});
+export_safe!(reovim_update_force_abort,()->(),{if exc::get_cause_abort() {*exc::force_abort()=true;}});
+export_safe!(reovim_should_abort,(result:i32)->bool,{(result==0 && *exc::try_level()!=0 && *exc::silent()==0) || reovim_aborting()});
+export_safe!(reovim_aborted_in_try,()->bool,{*exc::force_abort()});
 export!(reovim_discard_pending_return,(value:*mut Value)->(),{reovim_tv_free(value);});
 export!(reovim_free_msglist,(messages:*mut Message)->(),{
     let mut messages = messages;
@@ -44,7 +54,7 @@ export!(reovim_free_msglist,(messages:*mut Message)->(),{
         messages=next;
     }
 });
-export!(reovim_free_global_msglist,()->(),{
+export_safe!(reovim_free_global_msglist,()->(),{
     reovim_free_msglist(**exc::messages());
     **exc::messages()=ptr::null_mut();
 });
@@ -63,7 +73,7 @@ export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),{
     *exc::try_level()=(*state).try_level;
     *exc::errors()=(*state).errors;
 });
-export!(reovim_exception_state_clear,()->(),{
+export_safe!(reovim_exception_state_clear,()->(),{
     *exc::current()=ptr::null_mut();*exc::thrown()=false;reovim_base::editor_globals::set_need_rethrow(false);*exc::try_level()=0;*exc::errors()=0;
 });
 unsafe fn stack_field<T>(stack: *mut c_void, index: usize) -> *mut T {

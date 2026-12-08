@@ -38,10 +38,10 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
             return false;
         }
         if *exc::errors() == 0 {
-            *exc::cause_abort() = *exc::force_abort();
+            exc::set_cause_abort(*exc::force_abort());
             *exc::force_abort() = false;
         }
-        if ((*exc::try_level() == 0 && !*exc::cause_abort()) || *exc::silent() != 0)
+        if ((*exc::try_level() == 0 && !exc::get_cause_abort()) || *exc::silent() != 0)
             && !*exc::thrown()
         {
             return false;
@@ -50,7 +50,7 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
             *ignore = true;
             return true;
         }
-        *exc::cause_abort() = true;
+        exc::set_cause_abort(true);
         if *exc::thrown() {
             if (*(*exc::current()).cast::<Exception>()).kind == 2 {
                 *exc::interrupted().cast_mut() = false;

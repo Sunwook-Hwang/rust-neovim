@@ -160,8 +160,8 @@ pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
             } else {
                 (*cleanup).exception = ptr::null_mut();
                 if *exc::errors() != 0 {
-                    *exc::force_abort() |= *exc::cause_abort();
-                    *exc::cause_abort() = false;
+                    *exc::force_abort() |= exc::get_cause_abort();
+                    exc::set_cause_abort(false);
                 }
             }
             reovim_base::editor_globals::set_need_rethrow(false);
@@ -197,7 +197,7 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
             if pending & 4 != 0 {
                 *exc::current() = (*cleanup).exception.cast();
             } else if pending & 1 != 0 {
-                *exc::cause_abort() = *exc::force_abort();
+                exc::set_cause_abort(*exc::force_abort());
                 *exc::force_abort() = false;
             }
             if pending & 1 != 0 {

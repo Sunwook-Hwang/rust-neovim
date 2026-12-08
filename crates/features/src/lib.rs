@@ -28,19 +28,13 @@ pub mod upcall_exports {
     use core::ffi::c_void;
 
     #[unsafe(export_name = "reovim_upcall_feat_tag_free_tagfunc_option")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_free_tagfunc_option() {
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_free_tagfunc_option() {
         #[cfg(feature = "exitfree")]
-        // SAFETY: Matches `free_tagfunc_option` contract under `exitfree`.
-        unsafe {
-            tr::free_tagfunc_option();
-        }
+        tr::free_tagfunc_option();
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_ref_in_tagfunc")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_ref_in_tagfunc(
-        copy_id: i32,
-    ) -> bool {
-        // SAFETY: Caller obeys `set_ref_in_tagfunc` GC contract.
-        unsafe { tag::resources::reovim_tag_option_reference(copy_id) }
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_ref_in_tagfunc(copy_id: i32) -> bool {
+        tag::resources::reovim_tag_option_reference(copy_id)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_buflocal_tfu_callback")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_buflocal_tfu_callback(
@@ -61,7 +55,7 @@ pub mod upcall_exports {
         unsafe { tr::do_tag(tag_name, kind, count, forceit, verbose) }
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_freematch")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {
         tag::files::reovim_tag_free_match();
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_find_tags")]
@@ -132,9 +126,8 @@ pub mod upcall_exports {
         unsafe { tag::stack::reovim_tag_stack_set(wp, dict.cast(), action) }
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_do_tags")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_eap: *mut c_void) {
-        // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI for `:tags`.
-        unsafe { tag::display::reovim_tag_show_stack() }
+    pub extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_eap: *mut c_void) {
+        tag::display::reovim_tag_show_stack()
     }
 
     // --- F2: quickfix ---
@@ -227,11 +220,8 @@ pub mod upcall_exports {
         unsafe { qf::window_state::reovim_qf_current(wp) }
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_set_ref_in_quickfix")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(
-        copy_id: i32,
-    ) -> bool {
-        // SAFETY: Caller runs under GC mark pass.
-        unsafe { qf::lifecycle::reovim_qf_mark(copy_id) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool {
+        qf::lifecycle::reovim_qf_mark(copy_id)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_init")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_init(
@@ -255,9 +245,8 @@ pub mod upcall_exports {
         }
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_resize_stack")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_resize_stack(n: i32) {
-        // SAFETY: Caller obeys Neovim `qf_resize_stack` C ABI.
-        unsafe { qf::reovim_qf_resize_global(n) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_resize_stack(n: i32) {
+        qf::reovim_qf_resize_global(n)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_ll_resize_stack")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ll_resize_stack(wp: *mut c_void, n: i32) {
@@ -275,9 +264,8 @@ pub mod upcall_exports {
         unsafe { qf::jump::reovim_qf_jump(qi.cast(), dir, errornr, forceit) }
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_stack_get_bufnr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
-        // SAFETY: Caller obeys Neovim `qf_stack_get_bufnr` C ABI.
-        unsafe { qf::reovim_qf_stack_buffer() }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
+        qf::reovim_qf_stack_buffer()
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_copy_loclist_stack")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_copy_loclist_stack(
@@ -293,9 +281,8 @@ pub mod upcall_exports {
         unsafe { qf::reovim_qf_free_all(wp) }
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_view_result")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_view_result(split: bool) {
-        // SAFETY: Caller obeys Neovim `qf_view_result` C ABI.
-        unsafe { qf::navigation::reovim_qf_view(split) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_view_result(split: bool) {
+        qf::navigation::reovim_qf_view(split)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_cur_idx")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(eap: *mut c_void) -> usize {
@@ -322,14 +309,12 @@ pub mod upcall_exports {
         unsafe { qf::command::reovim_qf_command_size(eap.cast()) }
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_grep_internal")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_grep_internal(cmdidx: i32) -> i32 {
-        // SAFETY: Caller passes valid Ex command index.
-        unsafe { qf::make::reovim_qf_make_internal(cmdidx) }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_grep_internal(cmdidx: i32) -> i32 {
+        qf::make::reovim_qf_make_internal(cmdidx)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_init_stack")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_init_stack() {
-        // SAFETY: Runs during editor startup.
-        unsafe { qr::qf_init_stack() }
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_init_stack() {
+        qr::qf_init_stack()
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_mark_adjust")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_mark_adjust(
@@ -619,8 +604,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_should_abort")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_should_abort(ret: i32) -> bool {
-    unsafe { crate::ex_eval::retired::c_should_abort(ret) }
+pub extern "C-unwind" fn reovim_upcall_l4e_should_abort(ret: i32) -> bool {
+    crate::ex_eval::retired::c_should_abort(ret)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_cause_errthrow")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_cause_errthrow(
@@ -643,17 +628,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_leave_cleanup(csp: *mut core::
     unsafe { crate::ex_eval::cleanup::reovim_leave_cleanup(csp.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_aborting")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_aborting() -> bool {
-    // SAFETY: Same contract as `ex_eval::aborting`; no arguments.
-    unsafe { crate::ex_eval::aborting() }
+pub extern "C-unwind" fn reovim_upcall_feat_ex_aborting() -> bool {
+    crate::ex_eval::aborting()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_discard_current_exception")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_discard_current_exception() {
-    unsafe { crate::ex_eval::retired::c_discard_current_exception() }
+pub extern "C-unwind" fn reovim_upcall_feat_ex_discard_current_exception() {
+    crate::ex_eval::retired::c_discard_current_exception()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_aborted_in_try")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_aborted_in_try() -> bool {
-    unsafe { crate::ex_eval::retired::c_aborted_in_try() }
+pub extern "C-unwind" fn reovim_upcall_feat_ex_aborted_in_try() -> bool {
+    crate::ex_eval::retired::c_aborted_in_try()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_exception_state_save")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_save(
@@ -662,8 +646,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_save(
     unsafe { crate::ex_eval::retired::c_exception_state_save(estate.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_exception_state_clear")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_clear() {
-    unsafe { crate::ex_eval::retired::c_exception_state_clear() }
+pub extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_clear() {
+    crate::ex_eval::retired::c_exception_state_clear()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_exception_state_restore")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_restore(
@@ -672,8 +656,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_restore(
     unsafe { crate::ex_eval::retired::c_exception_state_restore(estate.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_update_force_abort")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_update_force_abort() {
-    unsafe { crate::ex_eval::retired::c_update_force_abort() }
+pub extern "C-unwind" fn reovim_upcall_feat_ex_update_force_abort() {
+    crate::ex_eval::retired::c_update_force_abort()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_report_make_pending")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_report_make_pending(
@@ -716,16 +700,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_profile_dump")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_dump() {
-    unsafe { crate::profile_retired::profile_dump() }
+pub extern "C-unwind" fn reovim_upcall_l4e_profile_dump() {
+    crate::profile_retired::profile_dump()
 }
 #[unsafe(export_name = "reovim_upcall_l4e_time_finish")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_finish() {
-    unsafe { crate::profile::time_finish() }
+pub extern "C-unwind" fn reovim_upcall_l4e_time_finish() {
+    crate::profile::time_finish()
 }
 #[unsafe(export_name = "reovim_upcall_l4e_profile_passed_limit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> bool {
-    unsafe { crate::profile_retired::profile_passed_limit(a) }
+pub extern "C-unwind" fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> bool {
+    crate::profile_retired::profile_passed_limit(a)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_profile_setlimit")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
@@ -750,16 +734,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
     unsafe { crate::profile::reovim_startup_message(mesg, start.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_reset")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_reset() {
-    unsafe { crate::profile_retired::profile_reset() }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_reset() {
+    crate::profile_retired::profile_reset()
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_script_line_start")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_script_line_start() {
-    unsafe { crate::profile::script_line_start() }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_script_line_start() {
+    crate::profile::script_line_start()
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_script_line_end")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_script_line_end() {
-    unsafe { crate::profile::script_line_end() }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_script_line_end() {
+    crate::profile::script_line_end()
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_child_enter")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_child_enter(time: *mut u64) {
@@ -774,23 +758,23 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_init(item: *mut core::ff
     unsafe { crate::profile::profile_init(item.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_start")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_start() -> u64 {
-    unsafe { crate::profile_retired::profile_start() }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_start() -> u64 {
+    crate::profile_retired::profile_start()
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_end")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_end(start: u64) -> u64 {
-    unsafe { crate::profile_retired::profile_end(start) }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_end(start: u64) -> u64 {
+    crate::profile_retired::profile_end(start)
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_sub_wait")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_sub_wait(wait: u64, elapsed: u64) -> u64 {
-    unsafe { crate::profile_retired::profile_sub_wait(wait, elapsed) }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_sub_wait(wait: u64, elapsed: u64) -> u64 {
+    crate::profile_retired::profile_sub_wait(wait, elapsed)
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_add")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_add(total: u64, elapsed: u64) -> u64 {
+pub extern "C-unwind" fn reovim_upcall_feat_prof_add(total: u64, elapsed: u64) -> u64 {
     crate::profile::reovim_profile_add(total, elapsed)
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_self")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_self(
+pub extern "C-unwind" fn reovim_upcall_feat_prof_self(
     own: u64,
     elapsed: u64,
     children: u64,
@@ -798,8 +782,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_self(
     crate::profile::reovim_profile_self(own, elapsed, children)
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_pop")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_pop(relative: u64) {
-    unsafe { crate::profile_retired::time_pop(relative) }
+pub extern "C-unwind" fn reovim_upcall_feat_prof_time_pop(relative: u64) {
+    crate::profile_retired::time_pop(relative)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_time_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_init(a: *const u8, b: *const u8) {
@@ -916,8 +900,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_libcall(
     unsafe { crate::os_libcall::entry_os_libcall(libname, funcname, argv, argi, str_out, int_out) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_get_total_mem_kib")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_get_total_mem_kib() -> u64 {
-    unsafe { crate::os_libcall::entry_os_get_total_mem_kib() }
+pub extern "C-unwind" fn reovim_upcall_feat_os_get_total_mem_kib() -> u64 {
+    crate::os_libcall::entry_os_get_total_mem_kib()
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_children")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_children(
@@ -928,12 +912,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_children(
     unsafe { crate::os_proc::os_proc_children(pid, out, count) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_running")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool {
-    unsafe { crate::os_proc::os_proc_running(pid) }
+pub extern "C-unwind" fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool {
+    crate::os_proc::os_proc_running(pid)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_tree_kill")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32) -> bool {
-    unsafe { crate::os_proc::os_proc_tree_kill(pid, sig) }
+pub extern "C-unwind" fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32) -> bool {
+    crate::os_proc::os_proc_tree_kill(pid, sig)
 }
 #[cfg(windows)]
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_info")]
@@ -956,10 +940,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_signal_stop() {
     unsafe { crate::os_signal::signal_stop() }
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_signal_reject_deadly")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_signal_reject_deadly() {
+pub extern "C-unwind" fn reovim_upcall_feat_os_signal_reject_deadly() {
     crate::os_signal::reovim_signal_reject_deadly()
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_signal_accept_deadly")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_signal_accept_deadly() {
+pub extern "C-unwind" fn reovim_upcall_feat_os_signal_accept_deadly() {
     crate::os_signal::reovim_signal_accept_deadly()
 }

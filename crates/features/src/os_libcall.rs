@@ -7,9 +7,8 @@ use core::{
     mem, ptr,
 };
 
-/// # Safety
-/// Retains Neovim's `os_get_total_mem_kib` C entry point contract.
-pub unsafe extern "C" fn entry_os_get_total_mem_kib() -> u64 {
+/// Returns total system memory in KiB.
+pub extern "C" fn entry_os_get_total_mem_kib() -> u64 {
     os::total_memory() / 1024
 }
 

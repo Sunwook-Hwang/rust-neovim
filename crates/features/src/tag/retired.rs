@@ -263,7 +263,7 @@ pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const 
 /// # Safety
 /// Runs on exit under `exitfree`.
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe extern "C" fn free_tagfunc_option() {
+pub(crate) extern "C" fn free_tagfunc_option() {
     // SAFETY: `tfu_cb_ptr()` points to the thread-local global `tagfunc` callback.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(tfu_cb_ptr().cast()) }
 }

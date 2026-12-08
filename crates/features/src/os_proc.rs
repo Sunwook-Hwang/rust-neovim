@@ -184,29 +184,30 @@ unsafe extern "C" fn reovim_os_proc_children(
     unsafe { os_proc_children(pid, out, count) }
 }
 
-/// # Safety
-/// Calls libuv `uv_kill(pid, 0)` per Neovim's `os_proc_running` contract.
-pub unsafe extern "C" fn os_proc_running(pid: i32) -> bool {
+/// Checks whether process `pid` is currently running via `uv_kill(pid, 0)`.
+pub extern "C" fn os_proc_running(pid: i32) -> bool {
     os::kill(pid, 0) != Err(UvError(UV_ESRCH))
 }
 
-/// # Safety
-/// Signals the process group led by `pid` per Neovim's `os_proc_tree_kill` contract.
-pub unsafe extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
+/// Signals the process group led by `pid`.
+pub extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
     #[cfg(not(windows))]
-    unsafe {
+    {
         if pid == 0 {
             return false;
         }
         let name = if sig == SIGTERM { "SIGTERM" } else { "SIGKILL" };
-        crate::logging::log_fmt(
-            2,
-            ptr::null(),
-            c"os_proc_tree_kill",
-            line!(),
-            true,
-            format_args!("sending {name} to PID {}", pid.wrapping_neg()),
-        );
+        // SAFETY: `log_fmt` accepts a null filename and static C function name.
+        unsafe {
+            crate::logging::log_fmt(
+                2,
+                ptr::null(),
+                c"os_proc_tree_kill",
+                line!(),
+                true,
+                format_args!("sending {name} to PID {}", pid.wrapping_neg()),
+            );
+        }
         os::kill(pid.wrapping_neg(), sig).is_ok()
     }
     #[cfg(windows)]
@@ -268,6 +269,22 @@ mod win {
         flags: u32,
         name: [u8; 260],
     }
+    impl Default for Process {
+        fn default() -> Self {
+            Self {
+                size: size_of::<Self>() as u32,
+                uses: 0,
+                pid: 0,
+                default_heap: 0,
+                module: 0,
+                threads: 0,
+                ppid: 0,
+                priority: 0,
+                flags: 0,
+                name: [0; 260],
+            }
+        }
+    }
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetProcessId(h: Handle) -> u32;
@@ -301,8 +318,7 @@ mod win {
         }
         unsafe fn visit(&self, mut f: impl FnMut(&Process) -> bool) -> bool {
             unsafe {
-                let mut entry: Process = core::mem::zeroed();
-                entry.size = size_of::<Process>() as u32;
+                let mut entry = Process::default();
                 if Process32First(self.0, &mut entry) == 0 {
                     return false;
                 }

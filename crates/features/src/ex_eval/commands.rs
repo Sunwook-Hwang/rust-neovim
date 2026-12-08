@@ -9,9 +9,9 @@ use super::{
 use crate::{
     allocation::reovim_xmalloc,
     upcalls_l4_eval as l4e,
-    value::{Value, expr_types::EvalArg},
+    value::{Payload, Value, expr_types::EvalArg},
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 pub unsafe fn field<T>(command: *mut c_void, index: usize) -> *mut T {
     // SAFETY: `index` is within `reovim_ex_command_offsets` and `command` is a valid `exarg_T*`.
@@ -65,25 +65,22 @@ macro_rules! command {
     };
 }
 command!(reovim_ex_eval, e, {
-    let mut value = MaybeUninit::<Value>::uninit();
-    let mut context = MaybeUninit::<EvalArg>::uninit();
+    let mut value = Value {
+        kind: 0,
+        lock: 0,
+        data: Payload { number: 0 },
+    };
+    let mut context = EvalArg::parsing();
     l4e::reovim_upcall_l4e_x_fill_evalarg_from_eap(
         ptr::null(),
-        context.as_mut_ptr(),
+        &mut context,
         e,
         *field::<i32>(e, 2) != 0,
     );
-    if l4e::reovim_upcall_l4e_x_eval0(
-        ptr::null(),
-        arg(e),
-        value.as_mut_ptr(),
-        e,
-        context.as_mut_ptr(),
-    ) == 1
-    {
-        let _ = crate::value::control::clear::reovim_value_clear_full(value.as_mut_ptr());
+    if l4e::reovim_upcall_l4e_x_eval0(ptr::null(), arg(e), &mut value, e, &mut context) == 1 {
+        let _ = crate::value::control::clear::reovim_value_clear_full(&mut value);
     }
-    l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), context.as_mut_ptr(), e);
+    l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), &mut context, e);
 });
 command!(reovim_ex_if, e, {
     let s = stack(e);
@@ -208,13 +205,8 @@ command!(reovim_ex_while, e, {
                 false,
             );
         } else {
-            let mut context = MaybeUninit::<EvalArg>::uninit();
-            l4e::reovim_upcall_l4e_x_fill_evalarg_from_eap(
-                ptr::null(),
-                context.as_mut_ptr(),
-                e,
-                skipped,
-            );
+            let mut context = EvalArg::parsing();
+            l4e::reovim_upcall_l4e_x_fill_evalarg_from_eap(ptr::null(), &mut context, e, skipped);
             let info = if (*s).loop_flags & 1 != 0 {
                 failed = false;
                 (*s).for_info[(*s).index as usize]
@@ -224,7 +216,7 @@ command!(reovim_ex_while, e, {
                     arg(e),
                     &mut failed,
                     e,
-                    context.as_mut_ptr(),
+                    &mut context,
                 );
                 (*s).for_info[(*s).index as usize] = info;
                 info
@@ -237,7 +229,7 @@ command!(reovim_ex_while, e, {
                 l4e::reovim_upcall_l4e_x_iteration_free(ptr::null(), info);
                 (*s).for_info[(*s).index as usize] = ptr::null_mut();
             }
-            l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), context.as_mut_ptr(), e);
+            l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), &mut context, e);
         }
         if !skipped && !failed && result {
             (*s).flags[(*s).index as usize] |= 3;

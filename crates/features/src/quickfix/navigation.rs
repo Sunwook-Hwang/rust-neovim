@@ -336,9 +336,8 @@ pub unsafe extern "C-unwind" fn reovim_qf_nearby(e: *mut Exarg) {
     }
 }
 
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_view(split: bool) {
+/// Opens the current quickfix/location-list entry in the current window or a split.
+pub extern "C-unwind" fn reovim_qf_view(split: bool) {
     // SAFETY: Global quickfix stack and `curwin` are live on the editor main thread.
     unsafe {
         let mut s = *super::global();

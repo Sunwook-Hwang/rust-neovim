@@ -2,9 +2,10 @@
 use super::*;
 use crate::ffi::libc_ext::{fclose, fwrite};
 use crate::profile_retired::{
-    IOSIZE, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname, hash_removed, os_fopen,
-    os_hrtime, profile_fname, reovim_profile_error, reovim_profile_not_open,
-    reovim_profile_set_flag, reovim_profile_wait_time, script_items, vim_fgets, xfree,
+    IOSIZE, add_profile_wait_time, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname,
+    hash_removed, os_fopen, os_hrtime, profile_fname, reovim_profile_error,
+    reovim_profile_not_open, reovim_profile_set_flag, script_items, set_profile_fname,
+    set_profile_wait_time, vim_fgets, xfree,
 };
 use crate::value::abi_types::ExCommand;
 use core::{ffi::CStr, mem::offset_of};
@@ -359,17 +360,17 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
         write_c_stream(file, &out);
     }
 }
-/// # Safety
-/// Native filename and report callbacks preserve the profile stream ownership.
-pub unsafe extern "C" fn reovim_profile_dump() {
-    // SAFETY: `profile_fname` is editor-thread owned and `os_fopen`/`fclose` pair cleanly.
+/// Dumps collected script and function profiling reports to the configured output file.
+pub extern "C" fn reovim_profile_dump() {
+    let fname = profile_fname();
+    if fname.is_null() {
+        return;
+    }
+    // SAFETY: `fname` is editor-thread owned and `os_fopen`/`fclose` pair cleanly.
     unsafe {
-        if (*profile_fname.get()).is_null() {
-            return;
-        }
-        let file = os_fopen(*profile_fname.get(), c"w".as_ptr().cast());
+        let file = os_fopen(fname, c"w".as_ptr().cast());
         if file.is_null() {
-            reovim_profile_not_open(*profile_fname.get());
+            reovim_profile_not_open(fname);
         } else {
             reovim_profile_report_scripts(file);
             reovim_profile_report_functions(file);
@@ -387,10 +388,10 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
         let parsed = ProfileCommand::parse(arg_bytes);
         if let ProfileCommand::Start(tail) = parsed {
             let tail_offset = tail.as_ptr().offset_from(arg_bytes.as_ptr()) as usize;
-            xfree((*profile_fname.get()).cast());
-            *profile_fname.get() = expand_env_save_opt(arg.add(tail_offset), true);
+            xfree(profile_fname().cast());
+            set_profile_fname(expand_env_save_opt(arg.add(tail_offset), true));
             reovim_base::editor_globals::set_do_profiling(1);
-            *reovim_profile_wait_time.get() = 0;
+            set_profile_wait_time(0);
             reovim_profile_set_flag(1);
         } else if reovim_base::editor_globals::do_profiling() == 0 {
             reovim_profile_error(
@@ -415,8 +416,7 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
                 ProfileCommand::Continue => {
                     if reovim_base::editor_globals::do_profiling() == 2 {
                         *pause = os_hrtime().wrapping_sub(*pause);
-                        *reovim_profile_wait_time.get() =
-                            (*reovim_profile_wait_time.get()).wrapping_add(*pause);
+                        add_profile_wait_time(*pause);
                     }
                     reovim_base::editor_globals::set_do_profiling(1);
                 }

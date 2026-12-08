@@ -12,16 +12,19 @@ use crate::event::{
 };
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all;
 use core::{
+    cell::UnsafeCell,
     ffi::{CStr, c_void},
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::SyncCell;
 
 #[repr(C, align(8))]
 struct WatcherSlot([u8; 256]);
 
-static WATCHERS: SyncCell<[WatcherSlot; 9]> = SyncCell::new([const { WatcherSlot([0; 256]) }; 9]);
+thread_local! {
+    static WATCHERS: UnsafeCell<[WatcherSlot; 9]> =
+        const { UnsafeCell::new([const { WatcherSlot([0; 256]) }; 9]) };
+}
 
 const PIPE: usize = 0;
 const HUP: usize = 1;
@@ -90,8 +93,12 @@ use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
 #[cfg(windows)]
 use crate::os_win_console_retired::os_clear_hwnd;
 
-unsafe fn watcher_ptr(index: usize) -> *mut c_void {
-    unsafe { WATCHERS.get().cast::<WatcherSlot>().add(index).cast() }
+fn watcher_ptr(index: usize) -> *mut c_void {
+    assert!(index < 9);
+    WATCHERS.with(|cell| {
+        // SAFETY: `index < 9` is bounds-checked above; `WATCHERS` lives for the editor thread.
+        unsafe { cell.get().cast::<WatcherSlot>().add(index).cast() }
+    })
 }
 
 unsafe fn unblock_signals() -> i32 {
@@ -314,5 +321,18 @@ mod tests {
         let mut tiny = [0xffu8; 10];
         let n = format_deadly_signal_msg(&mut tiny, b"SIGHUP");
         assert_eq!(&tiny[..n + 1], b"Nvim: Cau\0");
+    }
+
+    #[test]
+    fn deadly_signal_toggle_and_watcher_slots_are_safe() {
+        super::reovim_signal_reject_deadly();
+        assert!(super::REJECT_DEADLY.load(super::Ordering::Relaxed));
+        super::reovim_signal_accept_deadly();
+        assert!(!super::REJECT_DEADLY.load(super::Ordering::Relaxed));
+
+        let p0 = super::watcher_ptr(0);
+        let p8 = super::watcher_ptr(8);
+        assert!(!p0.is_null());
+        assert_ne!(p0, p8);
     }
 }

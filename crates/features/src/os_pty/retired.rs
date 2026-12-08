@@ -14,7 +14,6 @@ use core::{
     ffi::{c_ulong, c_void},
     ptr,
 };
-use reovim_base::SyncCell;
 
 #[cfg(target_os = "macos")]
 type SpeedT = c_ulong;
@@ -24,9 +23,6 @@ type SpeedT = u32;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{cfsetispeed, cfsetospeed, forkpty, signal};
-
-// `sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux.
-static REOVIM_DEFAULT_TERMIOS: SyncCell<[u64; 9]> = SyncCell::new([0; 9]);
 
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::_NSGetEnviron;
@@ -125,7 +121,6 @@ pub static reovim_unix_pty: PtyConfig = PtyConfig {
 };
 
 pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
-    defaults: REOVIM_DEFAULT_TERMIOS.get().cast(),
     state_cb: 1416,
     #[cfg(target_os = "macos")]
     flag_width: 8,

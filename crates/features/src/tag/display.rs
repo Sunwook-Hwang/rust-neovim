@@ -166,7 +166,8 @@ unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i3
         format_tag_display_row(dst, row);
     }
 }
-pub(crate) unsafe fn reovim_tag_show_stack() {
+pub(crate) fn reovim_tag_show_stack() {
+    // SAFETY: `curwin_ptr()` is a live editor-thread `win_T*` whose tagstack fields match `WINDOW_*` offsets.
     unsafe {
         let w = (*super::retired::curwin_ptr()).cast::<u8>();
         let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();

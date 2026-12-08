@@ -565,11 +565,8 @@ pub unsafe extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fp
     unsafe { command::reovim_qf_command_set_quick(argvars, rettv) }
 }
 
-/// `void qf_init_stack(void)`
-///
-/// # Safety
-/// Runs once during editor startup.
-pub unsafe extern "C" fn qf_init_stack() {
+/// `void qf_init_stack(void)` — initializes the global quickfix stack during editor startup.
+pub extern "C" fn qf_init_stack() {
     // SAFETY: Runs on the editor thread during startup with initialized `p_chi`.
     unsafe {
         super::reovim_qf_init_stack(*globals_retired::p_chi.get().cast_const().cast::<i64>() as i32)

@@ -42,7 +42,8 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
         }
     }
 }
-pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
+pub(crate) fn reovim_tag_option_reference(id: i32) -> bool {
+    // SAFETY: `tfu_cb_ptr()` points to the thread-local global `tagfunc` callback.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
             super::retired::tfu_cb_ptr(),

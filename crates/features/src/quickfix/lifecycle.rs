@@ -172,9 +172,8 @@ unsafe fn mark_stack_roots(s: *mut Stack, id: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Quickfix, window, value and GC state follow the original main-thread ownership contract.
-pub unsafe extern "C" fn reovim_qf_mark(id: i32) -> bool {
+/// Marks GC roots across the global quickfix stack and all window location lists.
+pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
     // SAFETY: Global quickfix stack and tabpage/window lists are live on the editor main thread.
     unsafe {
         let s = *super::global();

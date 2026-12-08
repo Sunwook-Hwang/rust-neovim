@@ -3,7 +3,7 @@ use super::*;
 use crate::ffi::libc_ext::{fclose, fopen, fprintf, setvbuf};
 use crate::profile_retired::{
     IOFBF, g_prev_time, g_start_time, os_hrtime, reovim_profile_stderr, reovim_text_gettext,
-    startuptime_buf, xfree, xmalloc,
+    set_g_prev_time, set_g_start_time, set_startuptime_buf, startuptime_buf, xfree, xmalloc,
 };
 use crate::runtime_rs::uv::error::UvError;
 use core::ffi::CStr;
@@ -47,9 +47,9 @@ pub unsafe extern "C" fn reovim_startup_push(relative: *mut u64, start: *mut u64
     // SAFETY: Caller passes writable `relative`/`start` pointers on the editor thread.
     unsafe {
         let now = os_hrtime();
-        *relative = now.wrapping_sub(*g_prev_time.get());
+        *relative = now.wrapping_sub(g_prev_time());
         *start = now;
-        *g_prev_time.get() = now;
+        set_g_prev_time(now);
     }
 }
 
@@ -74,14 +74,8 @@ pub unsafe extern "C" fn reovim_startup_message(message: *const u8, start: *cons
         let now = os_hrtime();
         let src_start = if start.is_null() { None } else { Some(*start) };
         let msg_bytes = CStr::from_ptr(message.cast()).to_bytes();
-        let line = format_startup_line(
-            *g_start_time.get(),
-            *g_prev_time.get(),
-            now,
-            src_start,
-            msg_bytes,
-        );
-        *g_prev_time.get() = now;
+        let line = format_startup_line(g_start_time(), g_prev_time(), now, src_start, msg_bytes);
+        set_g_prev_time(now);
         fprintf(fd, c"%s".as_ptr().cast(), line.as_ptr());
     }
 }
@@ -96,8 +90,8 @@ pub unsafe extern "C" fn reovim_startup_start(message: *const u8) {
             return;
         }
         let now = os_hrtime();
-        *g_start_time.get() = now;
-        *g_prev_time.get() = now;
+        set_g_start_time(now);
+        set_g_prev_time(now);
         fprintf(fd, STARTUP_HEADER.as_ptr().cast());
         reovim_startup_message(message, core::ptr::null());
     }
@@ -120,11 +114,12 @@ pub unsafe extern "C" fn reovim_startup_init(path: *const u8, process: *const u8
             );
             return;
         }
-        *startuptime_buf.get() = xmalloc(8193).cast();
-        let result = setvbuf(*slot, *startuptime_buf.get(), IOFBF, 8193);
+        let buf: *mut u8 = xmalloc(8193).cast();
+        set_startuptime_buf(buf);
+        let result = setvbuf(*slot, buf, IOFBF, 8193);
         if result != 0 {
-            xfree((*startuptime_buf.get()).cast());
-            *startuptime_buf.get() = core::ptr::null_mut();
+            xfree(startuptime_buf().cast());
+            set_startuptime_buf(core::ptr::null_mut());
             fclose(*slot);
             *slot = core::ptr::null_mut();
             fprintf(
@@ -143,21 +138,20 @@ pub unsafe extern "C" fn reovim_startup_init(path: *const u8, process: *const u8
     }
 }
 
-/// # Safety
-/// Stream and buffered allocation are the ones installed by Native startup_init.
-pub unsafe extern "C" fn reovim_startup_finish() {
+/// Flushes, closes, and frees the `--startuptime` stream and buffer installed by `reovim_startup_init`.
+pub extern "C" fn reovim_startup_finish() {
     // SAFETY: Closes and frees the stream/buffer installed by `reovim_startup_init`.
     unsafe {
         let slot = time_fd_slot();
         if (*slot).is_null() {
             return;
         }
-        debug_assert!(!(*startuptime_buf.get()).is_null());
+        debug_assert!(!startuptime_buf().is_null());
         reovim_startup_message(c"--- NVIM STARTED ---\n".as_ptr().cast(), core::ptr::null());
         fclose(*slot);
         *slot = core::ptr::null_mut();
-        xfree((*startuptime_buf.get()).cast());
-        *startuptime_buf.get() = core::ptr::null_mut();
+        xfree(startuptime_buf().cast());
+        set_startuptime_buf(core::ptr::null_mut());
     }
 }
 

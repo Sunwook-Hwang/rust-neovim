@@ -3,7 +3,7 @@
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 use crate::value::Value;
 use crate::value::expr_types::EvalArg;
-use reovim_base::SyncCell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 pub use super::cleanup::{
     reovim_do_throw as c_do_throw, reovim_enter_cleanup as c_enter_cleanup,
@@ -85,7 +85,7 @@ struct RegMatch([u8; REGMATCH_SIZE]);
 const _: () = assert!(size_of::<RegMatch>() == REGMATCH_SIZE);
 
 /// File-scope `static bool cause_abort = false;` from `ex_eval.c`.
-static cause_abort: SyncCell<bool> = SyncCell::new(false);
+static CAUSE_ABORT: AtomicBool = AtomicBool::new(false);
 
 /// `offsetof(cstack_T, cs_idx / cs_flags / cs_forinfo)`.
 static reovim_exception_stack_offsets: [usize; 3] = [1256, 0, 656];
@@ -417,8 +417,12 @@ pub mod exc {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn cause_abort() -> *mut bool {
-        super::cause_abort.get()
+    pub(crate) fn get_cause_abort() -> bool {
+        super::CAUSE_ABORT.load(super::Ordering::Relaxed)
+    }
+    #[inline(always)]
+    pub(crate) fn set_cause_abort(val: bool) {
+        super::CAUSE_ABORT.store(val, super::Ordering::Relaxed);
     }
     #[inline(always)]
     pub fn interrupted() -> *const bool {

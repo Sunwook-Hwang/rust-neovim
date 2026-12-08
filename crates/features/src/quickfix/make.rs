@@ -103,9 +103,8 @@ unsafe fn errorfile() -> Option<Vec<u8>> {
         }
     }
 }
-/// # Safety
-/// Current buffer and global `'grepprg'` option pointers are valid on the editor main thread.
-pub unsafe extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
+/// Returns `1` if `cmd` is a grep command and `'grepprg'` is `"internal"`, else `0`.
+pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
     // SAFETY: Caller invokes on the editor main thread with initialized buffer and option globals.
     unsafe {
         if !IDS[2..].contains(&cmd) {

@@ -10,10 +10,10 @@ use crate::{
     filesystem::reovim_os_set_cloexec,
 };
 use core::{ffi::c_void, ptr};
+use std::sync::OnceLock;
 
 #[repr(C)]
 pub struct Config {
-    pub(super) defaults: *mut c_void,
     pub(super) state_cb: usize,
     pub(super) flag_width: usize,
     pub(super) flag_offsets: [usize; 4],
@@ -218,14 +218,27 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
         Ok(())
     }
 }
+/// Lazily initialized default `struct termios` buffer (72 bytes, 8-byte aligned;
+/// `sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
+pub(super) fn default_termios() -> *mut c_void {
+    static DEFAULT_TERMIOS: OnceLock<[u64; 9]> = OnceLock::new();
+    let slot = DEFAULT_TERMIOS.get_or_init(|| {
+        let mut buf = [0u64; 9];
+        // SAFETY: `buf` is 72 bytes, 8-byte aligned, matching `struct termios` on Unix targets.
+        unsafe {
+            reovim_init_termios(buf.as_mut_ptr().cast());
+        }
+        buf
+    });
+    slot.as_ptr().cast_mut().cast()
+}
+
 pub unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
     unsafe {
         let c = &reovim_unix_pty;
         let h = &reovim_unix_pty_spawn;
         let _ph = proc_host::native_host();
-        if flags(h.defaults, 2) == 0 {
-            reovim_init_termios(h.defaults);
-        }
+        let termios = default_termios();
         let loop_ = read::<*mut c_void>(p, crate::event::proc_host::LOOP);
         legacy::start_signal(
             loop_.byte_add(runtime::CHILDREN_WATCHER),
@@ -247,7 +260,7 @@ pub unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             pair
         } else {
             let mut fd = -1;
-            let pid = (h.fork_pty)(&mut fd, h.defaults, p.byte_add(c.winsize));
+            let pid = (h.fork_pty)(&mut fd, termios, p.byte_add(c.winsize));
             if pid < 0 {
                 let err = *(h.error_number)();
                 error!(
@@ -425,7 +438,7 @@ mod macos_fast_spawn {
                 &mut master,
                 &mut slave,
                 slave_name.as_mut_ptr(),
-                h.defaults,
+                super::default_termios(),
                 winsize,
             ) != 0
             {

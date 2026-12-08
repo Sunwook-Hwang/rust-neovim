@@ -594,9 +594,8 @@ pub unsafe extern "C" fn reovim_qf_init_stack(n: i32) {
     // SAFETY: Called once during startup on the editor main thread.
     unsafe { *global() = reovim_qf_alloc_stack(0, n) }
 }
-/// # Safety
-/// The global quickfix stack has already been initialized.
-pub unsafe extern "C" fn reovim_qf_stack_buffer() -> i32 {
+/// Returns the buffer number of the global quickfix stack.
+pub extern "C" fn reovim_qf_stack_buffer() -> i32 {
     // SAFETY: The global quickfix stack is initialized before buffer queries.
     unsafe {
         let stack = *global();
@@ -604,9 +603,8 @@ pub unsafe extern "C" fn reovim_qf_stack_buffer() -> i32 {
         (*stack).buffer
     }
 }
-/// # Safety
-/// The initialized stack and validated capacity follow the Native resize contract.
-pub unsafe extern "C" fn reovim_qf_resize_global(n: i32) {
+/// Resizes the global quickfix stack to `n` entries.
+pub extern "C" fn reovim_qf_resize_global(n: i32) {
     // SAFETY: The global quickfix stack is initialized and `n` is a validated capacity.
     unsafe {
         let stack = *global();

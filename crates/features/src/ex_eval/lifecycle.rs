@@ -216,9 +216,9 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, fin
         reovim_base::allocation::ops::free(ex.cast());
     }
 }
-/// # Safety
-/// Native current exception and global slots obey the original contract.
-pub unsafe extern "C-unwind" fn reovim_discard_current_exception() {
+/// Discards the currently active exception, if any, and clears throw flags.
+pub extern "C-unwind" fn reovim_discard_current_exception() {
+    // SAFETY: Editor-thread exception globals are valid for the lifetime of the editor.
     unsafe {
         if !(*exc::current()).is_null() {
             reovim_discard_exception((*exc::current()).cast(), false);
@@ -279,8 +279,8 @@ pub unsafe extern "C-unwind" fn reovim_finish_exception(ex: *mut Exception) {
 /// Native pending messages and conditional stack follow do_errthrow.
 pub unsafe extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const u8) {
     unsafe {
-        if *exc::cause_abort() {
-            *exc::cause_abort() = false;
+        if exc::get_cause_abort() {
+            exc::set_cause_abort(false);
             *exc::force_abort() = true;
         }
         if (*exc::messages()).is_null() || (**exc::messages()).is_null() {
