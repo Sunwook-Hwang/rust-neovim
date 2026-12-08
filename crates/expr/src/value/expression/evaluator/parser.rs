@@ -72,7 +72,6 @@ impl Drop for CopyRecurseGuard {
 }
 
 /// RAII wrapper for a stack-allocated `Value` initialized to `UNKNOWN` and cleared on drop.
-/// `#[repr(transparent)]` guarantees ABI compatibility with `Value` arrays (`[OwnedValue; 21]`).
 #[repr(transparent)]
 struct OwnedValue(Value);
 
@@ -105,28 +104,6 @@ impl Drop for OwnedValue {
             // SAFETY: `self.0` holds an initialized `Value` owned by this guard.
             unsafe { clear_value(&mut self.0) };
         }
-    }
-}
-
-/// RAII argument array for Vimscript function calls (up to 20 arguments + sentinel).
-/// Drop of each `OwnedValue` automatically clears every initialized argument.
-struct ArgvBuf {
-    values: [OwnedValue; 21],
-    len: i32,
-}
-
-impl ArgvBuf {
-    #[inline]
-    const fn new() -> Self {
-        Self {
-            values: [const { OwnedValue::empty() }; 21],
-            len: 0,
-        }
-    }
-
-    #[inline]
-    fn as_mut_ptr(&mut self) -> *mut Value {
-        self.values.as_mut_ptr().cast()
     }
 }
 
@@ -2325,25 +2302,24 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
 });
 parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32, {
     // SAFETY: `name` is NUL-terminated, `args` is a `LIST` `Value`, `ret` is writable, and `partial`/`dict` are NULL or live.
+    // Only `0..argc` are caller-owned; slots at `argc..` may be used as scratch space by builtins (e.g. `f_termopen`).
     unsafe {
-        let mut argv = ArgvBuf::new();
+        let mut argv = [empty_value(); 21];
+        let mut argc = 0i32;
         let mut result = 0;
         let mut item = first((*args).data.list);
         let limit = 20 - if partial.is_null() { 0 } else { (*partial).argc };
         let mut valid = true;
         while !item.is_null() {
-            if argv.len == limit {
+            if argc == limit {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E699: Too many arguments".as_ptr().cast(),
                 );
                 valid = false;
                 break;
             }
-            value_copy(
-                ptr::addr_of!((*item).value),
-                argv.values[argv.len as usize].as_mut_ptr(),
-            );
-            argv.len += 1;
+            value_copy(ptr::addr_of!((*item).value), &mut argv[argc as usize]);
+            argc += 1;
             item = (*item).next;
         }
         if valid {
@@ -2355,7 +2331,11 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
                 selfdict: dict,
                 ..FuncExec::evaluated()
             };
-            result = eval_host::call_func(name, -1, ret, argv.len, argv.as_mut_ptr(), &mut call);
+            result = eval_host::call_func(name, -1, ret, argc, argv.as_mut_ptr(), &mut call);
+        }
+        while argc > 0 {
+            argc -= 1;
+            clear_value(&mut argv[argc as usize]);
         }
         result
     }
@@ -2391,8 +2371,10 @@ parser!(get_func_arguments, (e, arg: *mut *mut u8, context: *mut EvalArg, partia
 });
 parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32, {
     // SAFETY: `name`, `ret`, `*arg`, `call`, and optional `context` obey the Vimscript function-call contract.
+    // Only `0..argc` are caller-owned; slots at `argc..` may be used as scratch space by builtins (e.g. `f_termopen`).
     unsafe {
-        let mut argv = ArgvBuf::new();
+        let mut argv = [empty_value(); 21];
+        let mut argc = 0i32;
         let evaluate = is_evaluating(context.as_ref());
         let mut p = *arg;
         let partial = (*call).partial;
@@ -2402,7 +2384,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
             context,
             if partial.is_null() { 0 } else { (*partial).argc },
             argv.as_mut_ptr(),
-            &mut argv.len,
+            &mut argc,
         );
         debug_assert!(matches!(result, 0 | 1));
         if result == 1 {
@@ -2421,30 +2403,34 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
                         },
                     );
                 }
-                for i in 0..argv.len as usize {
+                for arg_slot in &mut argv[..argc as usize] {
                     garray::grow(array, 1);
                     let slots = core::slice::from_raw_parts_mut(
                         (*array).data.cast::<*mut Value>(),
                         (*array).maxlen as usize,
                     );
-                    slots[(*array).len as usize] = argv.values[i].as_mut_ptr();
+                    slots[(*array).len as usize] = ptr::addr_of_mut!(*arg_slot);
                     (*array).len += 1;
                     saved += 1;
                 }
             }
-            result = eval_host::call_func(name, length, ret, argv.len, argv.as_mut_ptr(), call);
+            result = eval_host::call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
             (*super::userfunc::retired::function_arguments()).len -= saved;
         } else if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
             && evaluate
         {
             eval_host::function_error(
-                if argv.len == 20 {
+                if argc == 20 {
                     c"E740: Too many arguments for function %s".as_ptr().cast()
                 } else {
                     c"E116: Invalid arguments for function %s".as_ptr().cast()
                 },
                 name,
             );
+        }
+        while argc > 0 {
+            argc -= 1;
+            clear_value(&mut argv[argc as usize]);
         }
         *arg = whitespace(p);
         result
@@ -2457,12 +2443,18 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
         if len == 0 {
             return;
         }
-        let src = core::slice::from_raw_parts(source, len);
         let list = data.cast::<List>();
+        let scan_for = |byte: u8, from: usize| {
+            let at = source.add(from);
+            crate::text::reovim_text_memscan(at, byte as _, len - from).offset_from(at) as usize
+        };
+        let scan = |from: usize| scan_for(b'\n', from);
+        // Command output rarely holds NUL: scan once instead of once per line.
+        let has_nul = scan_for(0, 0) < len;
         let mut offset = 0usize;
         let last = (*list).last;
         if !last.is_null() {
-            let n = src.iter().position(|&b| b == b'\n').unwrap_or(src.len());
+            let n = scan(0);
             if n > 0 {
                 let old = (*last).value.data.string;
                 let old_len = if old.is_null() {
@@ -2476,32 +2468,32 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
                 )
                 .cast::<u8>();
                 (*last).value.data.string = out;
-                let tail = core::slice::from_raw_parts_mut(out.add(old_len), n + 1);
-                copy_replacing_nul_with_nl(&src[..n], &mut tail[..n]);
-                tail[n] = 0;
+                let tail = out.add(old_len);
+                ptr::copy_nonoverlapping(source, tail, n);
+                *tail.add(n) = 0;
+                if has_nul {
+                    crate::text::reovim_text_memsub(tail, 0, b'\n' as _, n);
+                }
             }
             offset = n + 1;
         }
-        while offset < src.len() {
+        while offset < len {
             let start = offset;
-            let n = src[start..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .unwrap_or(src.len() - start);
+            let n = scan(start);
             offset = start + n;
             let out = if n == 0 {
                 ptr::null_mut()
             } else {
-                let out = crate::allocation::xmalloc(n + 1).cast::<u8>();
-                let dst = core::slice::from_raw_parts_mut(out, n + 1);
-                copy_replacing_nul_with_nl(&src[start..start + n], &mut dst[..n]);
-                dst[n] = 0;
+                let out = duplicate(source.add(start), n);
+                if has_nul {
+                    crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
+                }
                 out
             };
             list_append_allocated(list, out);
             offset += 1;
         }
-        if offset == src.len() {
+        if offset == len {
             list_append_allocated(list, ptr::null_mut());
         }
     }
