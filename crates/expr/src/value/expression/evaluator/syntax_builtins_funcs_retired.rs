@@ -11,7 +11,7 @@ pub(super) fn syntax_builtin_name(id: i32) -> *const u8 {
     unsafe { get_highlight_name_ext(ptr::null_mut(), id, false) }
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_synID => super::reovim_f_synID,
     f_synIDattr => super::reovim_f_synIDattr,
     f_synIDtrans => super::reovim_f_synIDtrans,

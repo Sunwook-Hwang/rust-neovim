@@ -51,13 +51,13 @@ fn language() -> *const u8 {
     }
 }
 
-pub(crate) unsafe fn reovim_f_soundfold(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_soundfold(args: &mut [Value], ret: &mut Value) {
+    ret.kind = STRING;
+    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
     unsafe {
-        (*ret).kind = STRING;
         let mut buf = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
-        (*ret).data.string = funcs_retired::native::reovim_spell_soundfold_direct(if p.is_null() {
+        let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
+        ret.data.string = funcs_retired::native::reovim_spell_soundfold_direct(if p.is_null() {
             crate::value::host::empty()
         } else {
             p
@@ -65,8 +65,8 @@ pub(crate) unsafe fn reovim_f_soundfold(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_spellbadword(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+pub(crate) fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let saved = *spell_option();
         if *spell_option() == 0 {
@@ -84,7 +84,32 @@ pub(crate) unsafe fn reovim_f_spellbadword(args: *mut Value, ret: *mut Value) {
         let mut attr = HLF_COUNT;
         let mut len = 0;
         let mut argbuf = [0u8; 65];
-        if (*args).kind == UNKNOWN {
+        if let Some(arg0) = args.first() {
+            if **(*BUFFER).add(BUF_SPELL_LANG_OFFSET).cast::<*const u8>() != 0 {
+                let mut text =
+                    crate::value::reovim_tv_get_string_buf_chk(arg0, argbuf.as_mut_ptr())
+                        .cast_mut();
+                let mut capital = -1;
+                if !text.is_null() {
+                    while *text != 0 {
+                        len = funcs_retired::native::reovim_spell_lookup_check_direct(
+                            (*WINDOW).cast(),
+                            text,
+                            &mut attr,
+                            &mut capital,
+                            false,
+                        );
+                        if attr != HLF_COUNT {
+                            word = text;
+                            break;
+                        }
+                        text = text.add(len);
+                        capital -= len as i32;
+                        len = 0;
+                    }
+                }
+            }
+        } else {
             len = funcs_retired::native::reovim_spell_navigation_move_direct(
                 (*WINDOW).cast(),
                 FORWARD,
@@ -96,33 +121,11 @@ pub(crate) unsafe fn reovim_f_spellbadword(args: *mut Value, ret: *mut Value) {
                 word = cursor_text();
                 *(*WINDOW).add(WIN_SET_CURSWANT_OFFSET).cast::<i32>() = 1;
             }
-        } else if **(*BUFFER).add(BUF_SPELL_LANG_OFFSET).cast::<*const u8>() != 0 {
-            let mut text =
-                crate::value::reovim_tv_get_string_buf_chk(args, argbuf.as_mut_ptr()).cast_mut();
-            let mut capital = -1;
-            if !text.is_null() {
-                while *text != 0 {
-                    len = funcs_retired::native::reovim_spell_lookup_check_direct(
-                        (*WINDOW).cast(),
-                        text,
-                        &mut attr,
-                        &mut capital,
-                        false,
-                    );
-                    if attr != HLF_COUNT {
-                        word = text;
-                        break;
-                    }
-                    text = text.add(len);
-                    capital -= len as i32;
-                    len = 0;
-                }
-            }
         }
         *spell_option() = saved;
         assert!(len <= i32::MAX as usize);
         crate::value::reovim_tv_list_alloc_ret(ret, 2);
-        let list = (*ret).data.list;
+        let list = ret.data.list;
         crate::value::reovim_tv_list_append_string(list, word, len as isize);
         let description =
             spell_attr_description(attr).map_or(ptr::null(), |s| s.as_ptr().cast::<u8>());
@@ -130,8 +133,8 @@ pub(crate) unsafe fn reovim_f_spellbadword(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_spellsuggest(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+pub(crate) fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut ga = GArray {
             len: 0,
@@ -153,7 +156,7 @@ pub(crate) unsafe fn reovim_f_spellsuggest(args: *mut Value, ret: *mut Value) {
             return;
         }
         let mut buf = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
+        let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
         let text = if p.is_null() {
             crate::value::host::empty().cast_mut()
         } else {
@@ -161,13 +164,13 @@ pub(crate) unsafe fn reovim_f_spellsuggest(args: *mut Value, ret: *mut Value) {
         };
         let mut capital = false;
         let mut call = true;
-        let max = if (*args.add(1)).kind != UNKNOWN {
+        let max = if let Some(arg1) = args.get(1) {
             let mut error = false;
-            let max = crate::value::reovim_tv_get_number_chk(args.add(1), &mut error) as i32;
+            let max = crate::value::reovim_tv_get_number_chk(arg1, &mut error) as i32;
             if max <= 0 {
                 call = false;
-            } else if (*args.add(2)).kind != UNKNOWN {
-                capital = crate::value::reovim_tv_get_number_chk(args.add(2), &mut error) != 0;
+            } else if let Some(arg2) = args.get(2) {
+                capital = crate::value::reovim_tv_get_number_chk(arg2, &mut error) != 0;
                 if error {
                     call = false;
                 }
@@ -182,7 +185,7 @@ pub(crate) unsafe fn reovim_f_spellsuggest(args: *mut Value, ret: *mut Value) {
         crate::value::reovim_tv_list_alloc_ret(ret, ga.len as isize);
         for i in 0..ga.len {
             crate::value::reovim_tv_list_append_allocated_string(
-                (*ret).data.list,
+                ret.data.list,
                 *ga.data.cast::<*mut u8>().add(i as usize),
             );
         }

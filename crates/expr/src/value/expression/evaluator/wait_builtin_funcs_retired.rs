@@ -38,6 +38,6 @@ pub(super) fn wait_invalid(argument: &'static core::ffi::CStr) {
     }
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_wait => super::reovim_wait_builtin,
 );

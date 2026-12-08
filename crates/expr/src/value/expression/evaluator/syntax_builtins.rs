@@ -19,7 +19,7 @@ const ATTRIBUTES: [i32; 15] = [
 ];
 const CONCEAL: i32 = 0x20000;
 
-fn location(args: &[Value; 2]) -> (i32, i32) {
+fn location(args: &[Value]) -> (i32, i32) {
     // SAFETY: `&args[0]` is a valid `Value` reference on the editor main thread.
     let line = unsafe { crate::value::expression::reovim_tv_get_lnum(&raw const args[0]) };
     let col = (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1);
@@ -48,11 +48,11 @@ pub(crate) fn resolve_syn_attr_mode(mode_byte: Option<u8>, ui_rgb: bool) -> i32 
     }
 }
 
-pub(crate) unsafe fn reovim_f_synID(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+pub(crate) fn reovim_f_synID(args: &mut [Value], ret: &mut Value) {
+    let (line, col) = location(args);
+    // SAFETY: `curwin` is live on the editor main thread and `line`/`col` are bounds-checked.
     unsafe {
-        let (line, col) = location(&*args.cast::<[Value; 2]>());
-        let id = if let Some(trans) = TypvalRef::from_ref(&*args.add(2)).get_number_checked()
+        let id = if let Some(trans) = TypvalRef::from_ref(&args[2]).get_number_checked()
             && in_lines(line)
             && col >= 0
             && col < funcs_retired::native::ml_get_len(line)
@@ -68,7 +68,7 @@ pub(crate) unsafe fn reovim_f_synID(args: *mut Value, ret: *mut Value) {
         } else {
             0
         };
-        (*ret).data.number = i64::from(id);
+        ret.data.number = i64::from(id);
     }
 }
 
@@ -136,15 +136,15 @@ pub fn classify_syn_attr_query(what: &[u8]) -> SynAttrQuery {
     }
 }
 
-pub(crate) unsafe fn reovim_f_synIDattr(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        let id = TypvalRef::from_ref(&*args).get_number_or_minus_one() as i32;
+        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
         let mut whatbuf = [0u8; 65];
-        let what = string(args.add(1), whatbuf.as_mut_ptr());
-        let mode_byte = if (*args.add(2)).kind != UNKNOWN {
+        let what = string(&args[1], whatbuf.as_mut_ptr());
+        let mode_byte = if let Some(arg2) = args.get(2) {
             let mut buf = [0u8; 65];
-            Some(*string(args.add(2), buf.as_mut_ptr()))
+            Some(*string(arg2, buf.as_mut_ptr()))
         } else {
             None
         };
@@ -160,8 +160,8 @@ pub(crate) unsafe fn reovim_f_synIDattr(args: *mut Value, ret: *mut Value) {
             }
             SynAttrQuery::Unknown => ptr::null(),
         };
-        (*ret).kind = STRING;
-        (*ret).data.string = if result.is_null() {
+        ret.kind = STRING;
+        ret.data.string = if result.is_null() {
             ptr::null_mut()
         } else {
             let len = CStr::from_ptr(result.cast()).to_bytes().len();
@@ -170,26 +170,24 @@ pub(crate) unsafe fn reovim_f_synIDattr(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_synIDtrans(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
-    unsafe {
-        let id = TypvalRef::from_ref(&*args).get_number_or_minus_one() as i32;
-        (*ret).data.number = i64::from(if id > 0 {
-            funcs_retired::native::syn_get_final_id(id)
-        } else {
-            0
-        });
-    }
+pub(crate) fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
+    ret.data.number = i64::from(if id > 0 {
+        // SAFETY: `syn_get_final_id` queries highlight table for valid positive `id`.
+        unsafe { funcs_retired::native::syn_get_final_id(id) }
+    } else {
+        0
+    });
 }
 
-pub(crate) unsafe fn reovim_f_synconcealed(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+pub(crate) fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
+    let mut flags = 0;
+    let mut matchid = 0;
+    ret.kind = LIST;
+    ret.data.list = ptr::null_mut();
+    let (line, col) = location(args);
+    // SAFETY: `curwin` is live on the editor main thread and `ret` is a valid mutable `Value`.
     unsafe {
-        let mut flags = 0;
-        let mut matchid = 0;
-        (*ret).kind = LIST;
-        (*ret).data.list = ptr::null_mut();
-        let (line, col) = location(&*args.cast::<[Value; 2]>());
         let mut text = [0u8; 65];
         let conceallevel = *(*WINDOW).add(OFF_WIN_CONCEALLEVEL).cast::<i64>();
         if in_lines(line)
@@ -217,19 +215,19 @@ pub(crate) unsafe fn reovim_f_synconcealed(args: *mut Value, ret: *mut Value) {
             }
         }
         crate::value::reovim_tv_list_alloc_ret(ret, 3);
-        let list = (*ret).data.list;
+        let list = ret.data.list;
         crate::value::reovim_tv_list_append_number(list, i64::from(flags & CONCEAL != 0));
         crate::value::reovim_tv_list_append_string(list, text.as_ptr(), -1);
         crate::value::reovim_tv_list_append_number(list, i64::from(matchid));
     }
 }
 
-pub(crate) unsafe fn reovim_f_synstack(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+pub(crate) fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
+    ret.kind = LIST;
+    ret.data.list = ptr::null_mut();
+    let (line, col) = location(args);
+    // SAFETY: `curwin` is live on the editor main thread and `ret` is a valid mutable `Value`.
     unsafe {
-        (*ret).kind = LIST;
-        (*ret).data.list = ptr::null_mut();
-        let (line, col) = location(&*args.cast::<[Value; 2]>());
         if in_lines(line) && col >= 0 && col <= funcs_retired::native::ml_get_len(line) {
             crate::value::reovim_tv_list_alloc_ret(ret, -3);
             funcs_retired::native::syn_get_id((*WINDOW).cast(), line, col, 0, ptr::null_mut(), 1);
@@ -240,7 +238,7 @@ pub(crate) unsafe fn reovim_f_synstack(args: *mut Value, ret: *mut Value) {
                 if id < 0 {
                     break;
                 }
-                crate::value::reovim_tv_list_append_number((*ret).data.list, i64::from(id));
+                crate::value::reovim_tv_list_append_number(ret.data.list, i64::from(id));
             }
         }
     }

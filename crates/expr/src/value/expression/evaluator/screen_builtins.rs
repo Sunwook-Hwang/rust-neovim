@@ -4,7 +4,7 @@ use crate::value::abi_types::ScreenGrid as Grid;
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 
-fn coordinates(args: &[Value; 2]) -> (i32, i32) {
+fn coordinates(args: &[Value]) -> (i32, i32) {
     (
         (TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32).wrapping_sub(1),
         (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1),
@@ -48,12 +48,12 @@ fn screenchar_adjust(row: i32, col: i32) -> (*mut Grid, i32, i32) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_screenattr(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
+    let (row, col) = coordinates(args);
+    let (grid, row, col) = screenchar_adjust(row, col);
+    // SAFETY: `grid` is a live `ScreenGrid*` returned by `ui_comp_get_grid_at_coord`.
     unsafe {
-        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
-        let (grid, row, col) = screenchar_adjust(row, col);
-        (*ret).data.number = if !grid_in_bounds(&*grid, row, col) {
+        ret.data.number = if !grid_in_bounds(&*grid, row, col) {
             -1
         } else {
             i64::from(
@@ -65,12 +65,12 @@ pub(crate) unsafe fn reovim_f_screenattr(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_screenchar(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
+    let (row, col) = coordinates(args);
+    let (grid, row, col) = screenchar_adjust(row, col);
+    // SAFETY: `grid` is a live `ScreenGrid*` returned by `ui_comp_get_grid_at_coord`.
     unsafe {
-        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
-        let (grid, row, col) = screenchar_adjust(row, col);
-        (*ret).data.number = if !grid_in_bounds(&*grid, row, col) {
+        ret.data.number = if !grid_in_bounds(&*grid, row, col) {
             -1
         } else {
             let mut buf = [0u8; 33];
@@ -83,11 +83,11 @@ pub(crate) unsafe fn reovim_f_screenchar(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_screenchars(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
+    let (row, col) = coordinates(args);
+    let (grid, row, col) = screenchar_adjust(row, col);
+    // SAFETY: `grid` is a live `ScreenGrid*` and `ret` is a valid mutable `Value`.
     unsafe {
-        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
-        let (grid, row, col) = screenchar_adjust(row, col);
         crate::value::reovim_tv_list_alloc_ret(ret, -3);
         if !grid_in_bounds(&*grid, row, col) {
             return;
@@ -99,18 +99,18 @@ pub(crate) unsafe fn reovim_f_screenchars(args: *mut Value, ret: *mut Value) {
         );
         let bytes = CStr::from_ptr(buf.as_ptr().cast()).to_bytes();
         for cp in decode_cell_codepoints(bytes) {
-            crate::value::reovim_tv_list_append_number((*ret).data.list, cp);
+            crate::value::reovim_tv_list_append_number(ret.data.list, cp);
         }
     }
 }
 
-pub(crate) unsafe fn reovim_f_screenstring(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
+    ret.data.string = ptr::null_mut();
+    ret.kind = STRING;
+    let (row, col) = coordinates(args);
+    let (grid, row, col) = screenchar_adjust(row, col);
+    // SAFETY: `grid` is a live `ScreenGrid*` returned by `ui_comp_get_grid_at_coord`.
     unsafe {
-        (*ret).data.string = ptr::null_mut();
-        (*ret).kind = STRING;
-        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
-        let (grid, row, col) = screenchar_adjust(row, col);
         if !grid_in_bounds(&*grid, row, col) {
             return;
         }
@@ -119,22 +119,18 @@ pub(crate) unsafe fn reovim_f_screenstring(args: *mut Value, ret: *mut Value) {
             buf.as_mut_ptr(),
             funcs_retired::native::grid_getchar(grid, row, col, ptr::null_mut()),
         );
-        (*ret).data.string = crate::allocation::xstrdup(buf.as_ptr());
+        ret.data.string = crate::allocation::xstrdup(buf.as_ptr());
     }
 }
 
-pub(crate) unsafe fn reovim_f_screencol(_args: *mut Value, ret: *mut Value) {
-    // SAFETY: `ret` is writable and UI state is live on the editor thread.
-    unsafe {
-        (*ret).data.number = i64::from(funcs_retired::native::ui_current_col() + 1);
-    }
+pub(crate) fn reovim_f_screencol(ret: &mut Value) {
+    // SAFETY: UI state is live on the editor main thread.
+    ret.data.number = i64::from(unsafe { funcs_retired::native::ui_current_col() } + 1);
 }
 
-pub(crate) unsafe fn reovim_f_screenrow(_args: *mut Value, ret: *mut Value) {
-    // SAFETY: `ret` is writable and UI state is live on the editor thread.
-    unsafe {
-        (*ret).data.number = i64::from(funcs_retired::native::ui_current_row() + 1);
-    }
+pub(crate) fn reovim_f_screenrow(ret: &mut Value) {
+    // SAFETY: UI state is live on the editor main thread.
+    ret.data.number = i64::from(unsafe { funcs_retired::native::ui_current_row() } + 1);
 }
 
 #[path = "screen_builtins_funcs_retired.rs"]

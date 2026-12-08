@@ -10,17 +10,17 @@ pub(crate) fn clamp_column(col: i32, line_len: i32) -> i32 {
     if col < 0 { 0 } else { col.min(line_len) }
 }
 
-pub(crate) unsafe fn reovim_viewport_virtcol(args: *const Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
         let mut first: i32 = 0;
         let mut last: i32 = 0;
         let mut window = *WINDOW;
         'position: {
-            if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
+            if let Some(arg2) = args.get(2) {
                 let mut tab = ptr::null_mut();
                 window = funcs_retired::native::win_id2wp_tp(
-                    crate::value::reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32,
+                    crate::value::reovim_tv_get_number_chk(arg2, ptr::null_mut()) as i32,
                     &mut tab,
                 );
                 if window.is_null() || tab.is_null() {
@@ -30,7 +30,7 @@ pub(crate) unsafe fn reovim_viewport_virtcol(args: *const Value, result: *mut Va
             }
             let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
             let mut number = *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>();
-            let pos = position::reovim_var2fpos(args, false, &mut number, false, window);
+            let pos = position::reovim_var2fpos(&args[0], false, &mut number, false, window);
             if !pos.is_null()
                 && (*pos).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>()
                 && number == *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>()
@@ -52,32 +52,32 @@ pub(crate) unsafe fn reovim_viewport_virtcol(args: *const Value, result: *mut Va
                 last = last.wrapping_add(1);
             }
         }
-        if (*args.add(1)).kind != UNKNOWN
-            && crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut()) != 0
+        if let Some(arg1) = args.get(1)
+            && crate::value::reovim_tv_get_number_chk(arg1, ptr::null_mut()) != 0
         {
             crate::value::reovim_tv_list_alloc_ret(result, 2);
-            crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(first));
-            crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(last));
+            crate::value::reovim_tv_list_append_number(result.data.list, i64::from(first));
+            crate::value::reovim_tv_list_append_number(result.data.list, i64::from(last));
         } else {
-            (*result).data.number = i64::from(last);
+            result.data.number = i64::from(last);
         }
     }
 }
 
-pub(crate) unsafe fn reovim_viewport_highlight_id(args: *const Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_viewport_highlight_id(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args[0]` is a valid `Value` on the editor main thread.
     unsafe {
-        (*result).data.number = i64::from(funcs_retired::native::syn_name2id(
-            funcs_retired::native::tv_get_string(args),
+        result.data.number = i64::from(funcs_retired::native::syn_name2id(
+            funcs_retired::native::tv_get_string(&args[0]),
         ));
     }
 }
 
-pub(crate) unsafe fn reovim_viewport_highlight_exists(args: *const Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_viewport_highlight_exists(args: &mut [Value], result: &mut Value) {
+    // SAFETY: `args[0]` is a valid `Value` on the editor main thread.
     unsafe {
-        (*result).data.number = i64::from(funcs_retired::native::highlight_exists(
-            funcs_retired::native::tv_get_string(args),
+        result.data.number = i64::from(funcs_retired::native::highlight_exists(
+            funcs_retired::native::tv_get_string(&args[0]),
         ));
     }
 }

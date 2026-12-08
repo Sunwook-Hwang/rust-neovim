@@ -33,22 +33,30 @@ pub(crate) fn remaining_after_elapsed(remaining_ms: i64, before_ns: u64, now_ns:
     remaining_ms.wrapping_sub((now_ns.wrapping_sub(before_ns) / 1_000_000) as i64)
 }
 
-pub(crate) unsafe fn reovim_wait_builtin(args: *mut Value, result: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
+pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
+    result.kind = NUMBER;
+    result.data.number = -1;
+    if args[0].kind != NUMBER {
+        wait_builtin_funcs_retired::wait_invalid(c"1");
+        return;
+    }
+    let (interval_kind, interval_val) = match args.get(2) {
+        Some(arg2) => (
+            arg2.kind,
+            reovim_features::safe_facade::TypvalRef::from_ref(arg2)
+                .as_number()
+                .unwrap_or(0),
+        ),
+        None => (UNKNOWN, 0),
+    };
+    let Some(interval) = resolve_wait_interval(interval_kind, interval_val) else {
+        wait_builtin_funcs_retired::wait_invalid(c"3");
+        return;
+    };
+    // SAFETY: `args` and `result` are valid references on the editor main thread; `main_loop` is live.
     unsafe {
-        (*result).kind = NUMBER;
-        (*result).data.number = -1;
-        if (*args).kind != NUMBER {
-            wait_builtin_funcs_retired::wait_invalid(c"1");
-            return;
-        }
-        let Some(interval) = resolve_wait_interval((*args.add(2)).kind, (*args.add(2)).data.number)
-        else {
-            wait_builtin_funcs_retired::wait_invalid(c"3");
-            return;
-        };
-        let timeout = (*args).data.number as i32;
-        let expression = *args.add(1);
+        let timeout = args[0].data.number as i32;
+        let expression = args[1];
         let watcher = crate::allocation::xmalloc(WATCHER_SIZE);
         funcs_retired::native::time_watcher_init(LOOP_POINTER, watcher, ptr::null_mut());
         *watcher.byte_add(WATCHER_EVENTS).cast::<*mut c_void>() = ptr::null_mut();
@@ -100,13 +108,13 @@ pub(crate) unsafe fn reovim_wait_builtin(args: *mut Value, result: *mut Value) {
             }
         }
         if reovim_base::editor_globals::called_emsg() > before_errors || error {
-            (*result).data.number = -3;
+            result.data.number = -3;
         } else if *GOT_INT {
             *GOT_INT = false;
             funcs_retired::native::vgetc();
-            (*result).data.number = -2;
+            result.data.number = -2;
         } else if crate::value::reovim_tv_get_number_chk(&value, &mut error) != 0 {
-            (*result).data.number = 0;
+            result.data.number = 0;
         }
         // Original expression result cleanup belongs to its evaluator; no new clear is added here.
         funcs_retired::native::time_watcher_stop(watcher);

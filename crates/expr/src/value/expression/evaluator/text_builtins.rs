@@ -20,17 +20,17 @@ pub(crate) fn parse_perm_bits(mode: &[u8]) -> Option<i32> {
     Some(bits)
 }
 
-pub(crate) unsafe fn reovim_f_setfperm(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        (*ret).data.number = 0;
+        ret.data.number = 0;
         let mut namebuf = [0u8; 65];
-        let name = crate::value::reovim_tv_get_string_buf_chk(args, namebuf.as_mut_ptr());
+        let name = crate::value::reovim_tv_get_string_buf_chk(&args[0], namebuf.as_mut_ptr());
         if name.is_null() {
             return;
         }
         let mut modebuf = [0u8; 65];
-        let mode = crate::value::reovim_tv_get_string_buf_chk(args.add(1), modebuf.as_mut_ptr());
+        let mode = crate::value::reovim_tv_get_string_buf_chk(&args[1], modebuf.as_mut_ptr());
         if mode.is_null() {
             return;
         }
@@ -42,18 +42,18 @@ pub(crate) unsafe fn reovim_f_setfperm(args: *mut Value, ret: *mut Value) {
             );
             return;
         };
-        (*ret).data.number = i64::from(funcs_retired::native::os_setperm(name, bits) == 1);
+        ret.data.number = i64::from(funcs_retired::native::os_setperm(name, bits) == 1);
     }
 }
 
-pub(crate) unsafe fn reovim_f_sha256(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
+        ret.kind = STRING;
+        ret.data.string = ptr::null_mut();
         let mut buffer = [0u8; 65];
-        let (data, len) = if (*args).kind == BLOB {
-            let blob = (*args).data.blob;
+        let (data, len) = if args[0].kind == BLOB {
+            let blob = args[0].data.blob;
             if blob.is_null() {
                 (c"".as_ptr().cast::<u8>(), 0)
             } else {
@@ -63,61 +63,65 @@ pub(crate) unsafe fn reovim_f_sha256(args: *mut Value, ret: *mut Value) {
                 )
             }
         } else {
-            let data = string(args, buffer.as_mut_ptr());
+            let data = string(&args[0], buffer.as_mut_ptr());
             (data, garray::string_len(data))
         };
         let hash = sha256::reovim_sha256_bytes(data, len, ptr::null(), 0);
         let output = crate::allocation::xmalloc(65).cast::<u8>();
         ptr::copy_nonoverlapping(hash, output, 65);
-        (*ret).data.string = output;
+        ret.data.string = output;
     }
 }
 
-pub(crate) unsafe fn reovim_f_shellescape(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        let special = crate::value::expression::reovim_non_zero_arg(args.add(1));
+        let special = args
+            .get_mut(1)
+            .is_some_and(|arg1| crate::value::expression::reovim_non_zero_arg(arg1));
         let mut buffer = [0u8; 65];
-        (*ret).data.string = funcs_retired::native::vim_strsave_shellescape(
-            string(args, buffer.as_mut_ptr()),
+        ret.data.string = funcs_retired::native::vim_strsave_shellescape(
+            string(&args[0], buffer.as_mut_ptr()),
             special,
             special,
         );
-        (*ret).kind = STRING;
+        ret.kind = STRING;
     }
 }
 
-pub(crate) unsafe fn reovim_f_keytrans(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        (*ret).kind = STRING;
-        if crate::value::expression::reovim_tv_check_for_string_arg(args, 0) == 0
-            || (*args).data.string.is_null()
+        ret.kind = STRING;
+        if crate::value::expression::reovim_tv_check_for_string_arg(args.as_mut_ptr(), 0) == 0
+            || args[0].data.string.is_null()
         {
             return;
         }
-        let escaped = funcs_retired::native::vim_strsave_escape_ks((*args).data.string);
-        (*ret).data.string = funcs_retired::native::str2special_save(escaped, true, true);
+        let escaped = funcs_retired::native::vim_strsave_escape_ks(args[0].data.string);
+        ret.data.string = funcs_retired::native::str2special_save(escaped, true, true);
         crate::allocation::xfree(escaped.cast());
     }
 }
 
-pub(crate) unsafe fn reovim_f_gettext(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        if crate::value::expression::reovim_tv_check_for_nonempty_string_arg(args, 0) == 0 {
+        if crate::value::expression::reovim_tv_check_for_nonempty_string_arg(args.as_mut_ptr(), 0)
+            == 0
+        {
             return;
         }
-        (*ret).kind = STRING;
-        let text = crate::value::typval_retired::reovim_value_translate((*args).data.string);
+        ret.kind = STRING;
+        let text = crate::value::typval_retired::reovim_value_translate(args[0].data.string);
         let size = garray::string_len(text) + 1;
         let output = crate::allocation::xmalloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(text, output, size);
-        (*ret).data.string = output;
+        ret.data.string = output;
     }
 }
 
-pub(crate) unsafe fn reovim_f_interrupt(_args: *mut Value, _ret: *mut Value) {
+pub(crate) fn reovim_f_interrupt(_ret: &mut Value) {
     // SAFETY: `got_int` is a main-thread editor global flag.
     unsafe {
         *crate::value::host::got_int().cast_mut() = true;
