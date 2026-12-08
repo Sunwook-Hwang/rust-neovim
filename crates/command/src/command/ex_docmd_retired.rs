@@ -79,9 +79,22 @@ const fn empty_callback_reader() -> CallbackReader {
     }
 }
 
-/// Stack buffer matching `sizeof(exarg_T) == 192`, align 8.
-#[repr(C, align(8))]
-struct ExargBuf([u64; 24]);
+#[inline(always)]
+const fn api_object_str(string: ApiString) -> ApiObject {
+    ApiObject {
+        kind: 4, // kObjectTypeString
+        data: ApiData { string },
+    }
+}
+
+#[inline(always)]
+const fn empty_api_array() -> ApiArray {
+    ApiArray {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
 
 /// `EvalFuncData` (`eval_defs.h`), 8 bytes.
 #[repr(C)]
@@ -141,10 +154,30 @@ fn borrowed_cstr(text: &CStr) -> ApiString {
 }
 
 #[inline(always)]
+const fn cstr_mut_ptr(text: &'static CStr) -> *mut u8 {
+    text.as_ptr().cast::<u8>().cast_mut()
+}
+
+#[inline(always)]
+const fn modifier(name: &'static CStr, minimum: i32, count: i32) -> Modifier {
+    Modifier {
+        name: name.as_ptr().cast(),
+        minimum,
+        count,
+    }
+}
+
+#[inline(always)]
 fn borrowed(text: *const u8) -> ApiString {
+    if text.is_null() {
+        return ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        };
+    }
     ApiString {
         data: text.cast_mut(),
-        // SAFETY: Caller passes a valid NUL-terminated byte string.
+        // SAFETY: Caller passes a valid non-null NUL-terminated byte string.
         size: unsafe { string_len(text) },
     }
 }
@@ -372,126 +405,30 @@ pub(super) const fn empty_autocmd_save() -> crate::value::abi_types::AutoCommand
 }
 
 pub(super) static cmdmods: SyncModifiers<24> = SyncModifiers([
-    Modifier {
-        name: c"aboveleft".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"belowright".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"botright".as_ptr().cast(),
-        minimum: 2,
-        count: 0,
-    },
-    Modifier {
-        name: c"browse".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"confirm".as_ptr().cast(),
-        minimum: 4,
-        count: 0,
-    },
-    Modifier {
-        name: c"filter".as_ptr().cast(),
-        minimum: 4,
-        count: 0,
-    },
-    Modifier {
-        name: c"hide".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"horizontal".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"keepalt".as_ptr().cast(),
-        minimum: 5,
-        count: 0,
-    },
-    Modifier {
-        name: c"keepjumps".as_ptr().cast(),
-        minimum: 5,
-        count: 0,
-    },
-    Modifier {
-        name: c"keepmarks".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"keeppatterns".as_ptr().cast(),
-        minimum: 5,
-        count: 0,
-    },
-    Modifier {
-        name: c"leftabove".as_ptr().cast(),
-        minimum: 5,
-        count: 0,
-    },
-    Modifier {
-        name: c"lockmarks".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"noautocmd".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"noswapfile".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"rightbelow".as_ptr().cast(),
-        minimum: 6,
-        count: 0,
-    },
-    Modifier {
-        name: c"sandbox".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"silent".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"tab".as_ptr().cast(),
-        minimum: 3,
-        count: 1,
-    },
-    Modifier {
-        name: c"topleft".as_ptr().cast(),
-        minimum: 2,
-        count: 0,
-    },
-    Modifier {
-        name: c"unsilent".as_ptr().cast(),
-        minimum: 3,
-        count: 0,
-    },
-    Modifier {
-        name: c"verbose".as_ptr().cast(),
-        minimum: 4,
-        count: 1,
-    },
-    Modifier {
-        name: c"vertical".as_ptr().cast(),
-        minimum: 4,
-        count: 0,
-    },
+    modifier(c"aboveleft", 3, 0),
+    modifier(c"belowright", 3, 0),
+    modifier(c"botright", 2, 0),
+    modifier(c"browse", 3, 0),
+    modifier(c"confirm", 4, 0),
+    modifier(c"filter", 4, 0),
+    modifier(c"hide", 3, 0),
+    modifier(c"horizontal", 3, 0),
+    modifier(c"keepalt", 5, 0),
+    modifier(c"keepjumps", 5, 0),
+    modifier(c"keepmarks", 3, 0),
+    modifier(c"keeppatterns", 5, 0),
+    modifier(c"leftabove", 5, 0),
+    modifier(c"lockmarks", 3, 0),
+    modifier(c"noautocmd", 3, 0),
+    modifier(c"noswapfile", 3, 0),
+    modifier(c"rightbelow", 6, 0),
+    modifier(c"sandbox", 3, 0),
+    modifier(c"silent", 3, 0),
+    modifier(c"tab", 3, 1),
+    modifier(c"topleft", 2, 0),
+    modifier(c"unsilent", 3, 0),
+    modifier(c"verbose", 4, 1),
+    modifier(c"vertical", 4, 0),
 ]);
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_idx as qf_get_cur_idx;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_valid_idx as qf_get_cur_valid_idx;
@@ -930,6 +867,39 @@ pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_do_
 // Static callbacks used by the 23 host tables
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum UiCapability {
+    Cmdline = 0,
+}
+
+#[inline]
+fn has_ui_capability(cap: UiCapability) -> bool {
+    // SAFETY: Main-thread UI capability query for a valid `UICapability` variant.
+    unsafe { ui_has(cap as i32) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeErrorKind {
+    InvalidRange,
+    NoErrors,
+    NoRange,
+    ZeroCount,
+    InternalInvalidDflAll,
+}
+
+impl RangeErrorKind {
+    const fn from_raw(kind: i32) -> Self {
+        match kind {
+            0 => Self::InvalidRange,
+            1 => Self::NoErrors,
+            2 => Self::NoRange,
+            3 => Self::ZeroCount,
+            _ => Self::InternalInvalidDflAll,
+        }
+    }
+}
+
 pub(crate) fn reovim_ex_lookup_fatal() {
     crate::message::iemsg_cstr(c"E943: Command table needs to be updated, run 'make'");
     // SAFETY: Fatal internal error exit on editor main thread.
@@ -939,24 +909,24 @@ pub(crate) fn reovim_ex_lookup_fatal() {
 }
 
 pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
-    match kind {
-        0 => crate::startup::globals_retired::e_invrange
+    match RangeErrorKind::from_raw(kind) {
+        RangeErrorKind::InvalidRange => crate::startup::globals_retired::e_invrange
             .0
             .as_ptr()
             .cast_mut(),
-        1 => crate::startup::globals_retired::e_no_errors
+        RangeErrorKind::NoErrors => crate::startup::globals_retired::e_no_errors
             .0
             .as_ptr()
             .cast_mut(),
-        2 => crate::startup::globals_retired::e_norange
+        RangeErrorKind::NoRange => crate::startup::globals_retired::e_norange
             .0
             .as_ptr()
             .cast_mut(),
-        3 => crate::startup::globals_retired::e_zerocount
+        RangeErrorKind::ZeroCount => crate::startup::globals_retired::e_zerocount
             .0
             .as_ptr()
             .cast_mut(),
-        _ => {
+        RangeErrorKind::InternalInvalidDflAll => {
             crate::message::iemsg_cstr(
                 c"INTERNAL: Cannot use EX_DFLALL with ADDR_NONE, ADDR_UNSIGNED or ADDR_QUICKFIX",
             );
@@ -990,26 +960,70 @@ pub(super) fn reovim_filename_oldfiles() -> *mut List {
 
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as reovim_filename_stack;
 
-#[inline(always)]
-fn sourcing_entry() -> *mut crate::value::expr_types::StackEntry {
-    // SAFETY: Main-thread exestack has at least one active sourcing entry when queried.
+/// Typed stack storage matching `expand_T` (`sizeof == 392`, align 8) with typed prefix fields.
+#[repr(C, align(8))]
+struct ExpandStorage {
+    xp_pattern: *mut u8,
+    xp_context: i32,
+    _tail: [u8; 392 - 16],
+}
+
+impl ExpandStorage {
+    const fn zeroed() -> Self {
+        Self {
+            xp_pattern: ptr::null_mut(),
+            xp_context: 0,
+            _tail: [0; 392 - 16],
+        }
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<ExpandStorage>() == 392);
+const _: () = assert!(core::mem::align_of::<ExpandStorage>() == 8);
+const _: () = assert!(core::mem::offset_of!(ExpandStorage, xp_context) == 8);
+const _: () = assert!(core::mem::size_of::<crate::value::expr_types::StackEntry>() == 32);
+const _: () = assert!(core::mem::offset_of!(crate::value::expr_types::StackEntry, line) == 0);
+
+#[inline]
+fn exestack_top() -> Option<crate::value::expr_types::StackEntry> {
+    // SAFETY: Main-thread `exestack` holds `len` initialized `StackEntry` records in `data`.
     unsafe {
         let stack = &*exestack.get();
-        stack
+        let len = usize::try_from(stack.len).ok()?;
+        if stack.data.is_null() || len == 0 {
+            return None;
+        }
+        let entries = core::slice::from_raw_parts(
+            stack.data.cast::<crate::value::expr_types::StackEntry>(),
+            len,
+        );
+        entries.last().copied()
+    }
+}
+
+#[inline]
+fn exestack_top_line_ptr() -> *mut i32 {
+    // SAFETY: Main-thread `exestack` has at least one active `StackEntry` whose `line` is writable.
+    unsafe {
+        let stack = &*exestack.get();
+        let len = usize::try_from(stack.len).unwrap_or(0);
+        if stack.data.is_null() || len == 0 {
+            return ptr::null_mut();
+        }
+        let entry = stack
             .data
             .cast::<crate::value::expr_types::StackEntry>()
-            .add(stack.len as usize - 1)
+            .add(len - 1);
+        ptr::addr_of_mut!((*entry).line)
     }
 }
 
 pub(crate) fn reovim_filename_source_name() -> *const u8 {
-    // SAFETY: `sourcing_entry()` points to a valid live `StackEntry` record.
-    unsafe { (*sourcing_entry()).name.cast_const() }
+    exestack_top().map_or(ptr::null(), |entry| entry.name.cast_const())
 }
 
 pub(super) fn reovim_filename_source_line() -> i32 {
-    // SAFETY: `sourcing_entry()` points to a valid live `StackEntry` record.
-    unsafe { (*sourcing_entry()).line }
+    exestack_top().map_or(0, |entry| entry.line)
 }
 
 pub(super) extern "C-unwind" fn reovim_filename_expand_one(
@@ -1018,13 +1032,18 @@ pub(super) extern "C-unwind" fn reovim_filename_expand_one(
     flags: i32,
     mode: i32,
 ) -> *mut u8 {
-    // SAFETY: Stack `xp` matches `sizeof(expand_T) == 392` and alignment 8 on the editor thread.
+    let mut xp = ExpandStorage::zeroed();
+    // SAFETY: `xp` is properly sized/aligned `expand_T` storage and `arg` is a valid C string on the editor thread.
     unsafe {
-        let mut xp = [0u64; 49]; // sizeof(expand_T) == 392, align 8
-        let p = xp.as_mut_ptr().cast::<c_void>();
-        ExpandInit(p);
-        *(xp.as_mut_ptr().cast::<u8>().add(8).cast::<i32>()) = context;
-        ExpandOne(p, arg, ptr::null_mut(), flags, mode)
+        ExpandInit(ptr::from_mut(&mut xp).cast::<c_void>());
+        xp.xp_context = context;
+        ExpandOne(
+            ptr::from_mut(&mut xp).cast::<c_void>(),
+            arg,
+            ptr::null_mut(),
+            flags,
+            mode,
+        )
     }
 }
 
@@ -1059,6 +1078,29 @@ pub(super) fn reovim_ui_command_log(channel: u64) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiLuaCommand {
+    CheckHealth,
+    Lsp,
+}
+
+impl UiLuaCommand {
+    const fn from_raw(kind: i32) -> Self {
+        if kind == 0 {
+            Self::CheckHealth
+        } else {
+            Self::Lsp
+        }
+    }
+
+    const fn chunk(self) -> &'static CStr {
+        match self {
+            Self::CheckHealth => c"vim.health._check(...)",
+            Self::Lsp => c"require'vim._core.ex_cmd'.ex_lsp(...)",
+        }
+    }
+}
+
 pub(super) extern "C-unwind" fn reovim_ui_command_lua(
     kind: i32,
     mods: *const u8,
@@ -1066,39 +1108,15 @@ pub(super) extern "C-unwind" fn reovim_ui_command_lua(
     arg: *const u8,
     err: *mut ApiError,
 ) {
-    let arg_obj = ApiObject {
-        kind: 4,
-        data: ApiData {
-            string: borrowed(arg),
-        },
-    };
-    let (chunk, mut items, count) = if kind == 0 {
-        let mods_obj = ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: ApiString {
-                    data: mods.cast_mut(),
-                    size: modslen,
-                },
-            },
-        };
-        (
-            borrowed_cstr(c"vim.health._check(...)"),
-            [mods_obj, arg_obj],
-            2,
-        )
-    } else {
-        (
-            borrowed_cstr(c"require'vim._core.ex_cmd'.ex_lsp(...)"),
-            [
-                arg_obj,
-                ApiObject {
-                    kind: 0,
-                    data: ApiData { boolean: false },
-                },
-            ],
-            1,
-        )
+    let command = UiLuaCommand::from_raw(kind);
+    let arg_obj = api_object_str(borrowed(arg));
+    let mods_obj = api_object_str(ApiString {
+        data: mods.cast_mut(),
+        size: modslen,
+    });
+    let (mut items, count) = match command {
+        UiLuaCommand::CheckHealth => ([mods_obj, arg_obj], 2),
+        UiLuaCommand::Lsp => ([arg_obj, arg_obj], 1),
     };
     let args = ApiArray {
         size: count,
@@ -1108,7 +1126,7 @@ pub(super) extern "C-unwind" fn reovim_ui_command_lua(
     // SAFETY: Static Lua chunk string, valid argument objects, and live `ApiError` pointer on the editor main thread.
     unsafe {
         nlua_exec(
-            chunk,
+            borrowed_cstr(command.chunk()),
             ptr::null(),
             args,
             K_RET_NIL_BOOL,
@@ -1118,39 +1136,73 @@ pub(super) extern "C-unwind" fn reovim_ui_command_lua(
     }
 }
 
-pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
-    unsafe {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiCommandError {
+    RawMessage,
+    InvalidChannel,
+    MissingVimruntime,
+    InvalidVimruntime,
+    InvalidRuntimepath,
+    MultilineEmsg,
+    LuaError,
+}
+
+impl UiCommandError {
+    const fn from_raw(kind: i32) -> Self {
         match kind {
-            0 => {
+            0 => Self::RawMessage,
+            1 => Self::InvalidChannel,
+            2 => Self::MissingVimruntime,
+            3 => Self::InvalidVimruntime,
+            4 => Self::InvalidRuntimepath,
+            5 => Self::MultilineEmsg,
+            _ => Self::LuaError,
+        }
+    }
+}
+
+pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *const u8) {
+    match UiCommandError::from_raw(kind) {
+        UiCommandError::RawMessage => {
+            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
+            unsafe {
                 emsg(message);
             }
-            1 => {
-                emsg(crate::startup::globals_retired::e_invchan.0.as_ptr());
+        }
+        UiCommandError::InvalidChannel => {
+            if let Ok(text) = CStr::from_bytes_until_nul(&crate::startup::globals_retired::e_invchan.0) {
+                crate::message::emsg_cstr(text);
             }
-            2 => {
-                crate::message::emsg_cstr(c"E5009: $VIMRUNTIME is empty or unset");
-            }
-            3 => {
+        }
+        UiCommandError::MissingVimruntime => {
+            crate::message::emsg_cstr(c"E5009: $VIMRUNTIME is empty or unset");
+        }
+        UiCommandError::InvalidVimruntime => {
+            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
+            unsafe {
                 crate::message::semsg_fmt(
                     s(c"E5009: Invalid $VIMRUNTIME: %s"),
                     &[crate::message::FormatArg::Str(message)],
                 );
             }
-            4 => {
-                crate::message::emsg_cstr(c"E5009: Invalid 'runtimepath'");
+        }
+        UiCommandError::InvalidRuntimepath => {
+            crate::message::emsg_cstr(c"E5009: Invalid 'runtimepath'");
+        }
+        UiCommandError::MultilineEmsg => {
+            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
+            unsafe {
+                let bytes = if message.is_null() {
+                    b""
+                } else {
+                    CStr::from_ptr(message.cast()).to_bytes()
+                };
+                crate::message::semsg_multiline_bytes(s(c"emsg"), bytes);
             }
-            5 => {
-                crate::message::semsg_multiline_bytes(
-                    s(c"emsg"),
-                    if message.is_null() {
-                        b""
-                    } else {
-                        CStr::from_ptr(message.cast()).to_bytes()
-                    },
-                );
-            }
-            _ => {
+        }
+        UiCommandError::LuaError => {
+            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
+            unsafe {
                 emsg_multiline(message, s(c"lua_error"), HLF_E, true);
             }
         }
@@ -1162,13 +1214,11 @@ pub(crate) extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
 }
 
 pub(crate) extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bool {
-    // SAFETY: Caller passes a valid `buf_T*`.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer.cast_mut())
-            .as_live()
-            .modifiable()
-            != 0
-    }
+    let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buffer.cast_mut()) else {
+        return false;
+    };
+    // SAFETY: Caller passes a valid live `buf_T*`.
+    unsafe { buf_ref.as_live().modifiable() != 0 }
 }
 
 pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
@@ -1180,28 +1230,51 @@ pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
 }
 
 pub(super) extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
-    // SAFETY: Caller passes a valid `buf_T*`.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut())
-            .as_live()
-            .changedtick()
-    }
+    let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buf.cast_mut()) else {
+        return 0;
+    };
+    // SAFETY: Caller passes a valid live `buf_T*`.
+    unsafe { buf_ref.as_live().changedtick() }
 }
 
 pub(super) fn reovim_editing_cmdline_ui() -> bool {
-    // SAFETY: Main-thread UI capability query.
-    unsafe { ui_has(0) } // kUICmdline == 0
+    has_ui_capability(UiCapability::Cmdline)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditingErrorKind {
+    EnteringExMode,
+    EmptyBuffer,
+    EndOfFile,
+    AutocmdClose,
+}
+
+impl EditingErrorKind {
+    const fn from_raw(kind: i32) -> Self {
+        match kind {
+            0 => Self::EnteringExMode,
+            1 => Self::EmptyBuffer,
+            2 => Self::EndOfFile,
+            _ => Self::AutocmdClose,
+        }
+    }
+
+    fn as_ptr(self) -> *const u8 {
+        match self {
+            Self::EnteringExMode => {
+                c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
+                    .as_ptr()
+                    .cast()
+            }
+            Self::EmptyBuffer => crate::startup::globals_retired::e_empty_buffer.0.as_ptr(),
+            Self::EndOfFile => c"E501: At end-of-file".as_ptr().cast(),
+            Self::AutocmdClose => crate::startup::globals_retired::e_autocmd_close.0.as_ptr(),
+        }
+    }
 }
 
 pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
-    match kind {
-        0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
-            .as_ptr()
-            .cast(),
-        1 => crate::startup::globals_retired::e_empty_buffer.0.as_ptr(),
-        2 => c"E501: At end-of-file".as_ptr().cast(),
-        _ => crate::startup::globals_retired::e_autocmd_close.0.as_ptr(),
-    }
+    EditingErrorKind::from_raw(kind).as_ptr()
 }
 
 pub(super) extern "C-unwind" fn reovim_command_restart_session(args: ApiArray, err: *mut ApiError) {
@@ -1219,17 +1292,12 @@ pub(super) extern "C-unwind" fn reovim_command_restart_session(args: ApiArray, e
 }
 
 pub(super) extern "C-unwind" fn reovim_command_restart_canonical(err: *mut ApiError) -> ApiObject {
-    let empty = ApiArray {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
     // SAFETY: Static Lua chunk string and live `ApiError` pointer on the editor main thread.
     unsafe {
         nlua_exec(
             borrowed_cstr(c"return require('vim._core.server').restart_canonical_addr"),
             ptr::null(),
-            empty,
+            empty_api_array(),
             K_RET_OBJECT,
             ptr::null_mut(),
             err,
@@ -1286,17 +1354,15 @@ pub(super) fn reovim_command_execution_ask() -> i32 {
 }
 
 pub(super) fn reovim_commandline_source_name() -> *mut u8 {
-    // SAFETY: `sourcing_entry()` points to a valid live `StackEntry` record.
-    unsafe { (*sourcing_entry()).name }
+    exestack_top().map_or(ptr::null_mut(), |entry| entry.name)
 }
 
 pub(super) fn reovim_commandline_source_line() -> *mut i32 {
-    sourcing_entry().cast::<i32>()
+    exestack_top_line_ptr()
 }
 
 pub(super) fn reovim_commandline_has_ui() -> bool {
-    // SAFETY: Main-thread UI capability query.
-    unsafe { ui_has(0) } // kUICmdline == 0
+    has_ui_capability(UiCapability::Cmdline)
 }
 
 pub(super) extern "C-unwind" fn reovim_commandline_debug(text: *const u8) {
@@ -1321,15 +1387,12 @@ pub(super) static reovim_ex_navigation_ids: [i32; 19] = [
     25, 42, 79, 311, 181, 459, 461, 458, 466, 460, 464, 465, 463, 454, 0, 2, -13821, 10, 462,
 ];
 static reovim_ex_setting_files: SyncStrings<6> = SyncStrings([
-    c"filetype.lua filetype.vim"
-        .as_ptr()
-        .cast::<u8>()
-        .cast_mut(),
-    c"ftplugin.vim".as_ptr().cast::<u8>().cast_mut(),
-    c"indent.vim".as_ptr().cast::<u8>().cast_mut(),
-    c"ftplugof.vim".as_ptr().cast::<u8>().cast_mut(),
-    c"indoff.vim".as_ptr().cast::<u8>().cast_mut(),
-    c"ftoff.vim".as_ptr().cast::<u8>().cast_mut(),
+    cstr_mut_ptr(c"filetype.lua filetype.vim"),
+    cstr_mut_ptr(c"ftplugin.vim"),
+    cstr_mut_ptr(c"indent.vim"),
+    cstr_mut_ptr(c"ftplugof.vim"),
+    cstr_mut_ptr(c"indoff.vim"),
+    cstr_mut_ptr(c"ftoff.vim"),
 ]);
 static reovim_ex_setting_ids: [i32; 2] = [57, 35];
 pub(super) static reovim_ex_display_ids: [i32; 6] = [432, 434, 50, 40, 20, 105];
@@ -1474,6 +1537,16 @@ pub(crate) mod setting_native {
     }
 }
 
+#[inline]
+fn cmdmod_field_ptr(offset: usize) -> *const i32 {
+    crate::startup::globals_retired::cmdmod
+        .get()
+        .cast_const()
+        .cast::<u8>()
+        .wrapping_add(offset)
+        .cast()
+}
+
 pub(crate) mod feature_native {
     use super::*;
     pub(crate) fn ids() -> *const i32 {
@@ -1486,13 +1559,7 @@ pub(crate) mod feature_native {
         crate::startup::globals_retired::secure.get().cast::<i32>()
     }
     pub(crate) fn split_tab() -> *const i32 {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<NativeModifiers>())
-        .cast::<u8>()
-        .wrapping_add(core::mem::offset_of!(NativeModifiers, tab))
-        .cast()
+        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
     }
     pub(crate) fn postponed_flags() -> *mut i32 {
         crate::startup::globals_retired::postponed_split_flags
@@ -1784,23 +1851,11 @@ pub mod normal_native {
     }
     #[inline]
     pub(crate) fn modifier_split() -> *const i32 {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<NativeModifiers>())
-        .cast::<u8>()
-        .wrapping_add(core::mem::offset_of!(NativeModifiers, split))
-        .cast()
+        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, split))
     }
     #[inline]
     pub(crate) fn modifier_tab() -> *const i32 {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<NativeModifiers>())
-        .cast::<u8>()
-        .wrapping_add(core::mem::offset_of!(NativeModifiers, tab))
-        .cast()
+        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
     }
     #[inline]
     pub(crate) fn check_stack() -> *mut bool {
@@ -1859,22 +1914,10 @@ pub(crate) mod ui_native {
         .cast()
     }
     pub(crate) fn modifier_tab() -> *const i32 {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<NativeModifiers>())
-        .cast::<u8>()
-        .wrapping_add(core::mem::offset_of!(NativeModifiers, tab))
-        .cast()
+        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
     }
     pub(crate) fn modifier_split() -> *const i32 {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<NativeModifiers>())
-        .cast::<u8>()
-        .wrapping_add(core::mem::offset_of!(NativeModifiers, split))
-        .cast()
+        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, split))
     }
     pub(crate) fn runtimepath() -> *const *mut u8 {
         crate::startup::globals_retired::p_rtp
@@ -1899,8 +1942,7 @@ pub(crate) mod ui_native {
         unsafe { reovim_api_direct_nvim__chan_set_detach(channel, force, error) }
     }
     pub(crate) fn kind(kind: *const u8) {
-        // SAFETY: `msg_ext_set_kind` accepts a NUL-terminated kind string on the editor thread.
-        unsafe { msg_ext_set_kind(kind) }
+        super::setting_native::kind(kind);
     }
     pub(crate) fn home_replace(
         buffer: *const c_void,
@@ -2161,13 +2203,13 @@ use crate::command::settings::reovim_set_no_hlsearch;
 use crate::command::ui::reovim_ex_tabs;
 use crate::ex_eval::reovim_modifier_len;
 
-use crate::command::arguments::{reovim_cmd_get_bad_opt, reovim_cmd_getargopt};
+use crate::command::arguments::reovim_cmd_get_bad_opt;
 use crate::command::lines::{reovim_cmd_getline_cookie, reovim_cmd_getline_equal};
 use crate::command::lookup::{
     reovim_cmd_exists, reovim_cmd_find_ex_command, reovim_cmd_fullcommand,
 };
 use crate::command::normal::{reovim_restore_current_state, reovim_save_current_state};
-use crate::command::parser::{reovim_parse_cmdline, reovim_verify_command};
+use crate::command::parser::reovim_verify_command;
 use crate::command::ranges::{
     reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range,
     reovim_cmd_set_address, reovim_cmd_set_count,
@@ -2287,17 +2329,11 @@ pub use crate::command::settings::{
     reovim_set_no_hlsearch as set_no_hlsearch,
 };
 
-pub unsafe extern "C-unwind" fn parse_cmdline(
-    cmdline: *mut *mut u8,
-    eap: *mut Exarg,
-    cmdinfo: *mut c_void,
-    errormsg: *mut *const u8,
-) -> bool {
-    // SAFETY: Caller passes valid `cmdline`, `eap`, `cmdinfo`, and `errormsg` pointers.
-    unsafe { reovim_parse_cmdline(cmdline, eap, cmdinfo.cast(), errormsg) }
-}
+const _: () = assert!(core::mem::size_of::<Exarg>() == 192);
+const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
+
 pub extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {
-    let mut ea = ExargBuf([0; 24]);
+    let mut ea = empty_exarg();
     reovim_cmd_exists(name, (&raw mut ea).cast())
 }
 #[unsafe(no_mangle)]
@@ -2306,12 +2342,8 @@ pub extern "C-unwind" fn f_fullcommand(
     rettv: *mut Value,
     _fptr: EvalFuncData,
 ) {
-    let mut ea = ExargBuf([0; 24]);
+    let mut ea = empty_exarg();
     reovim_cmd_fullcommand(argvars, rettv, (&raw mut ea).cast());
-}
-pub unsafe extern "C-unwind" fn getargopt(eap: *mut Exarg) -> i32 {
-    // SAFETY: `eap` is a live `exarg_T` pointer.
-    unsafe { reovim_cmd_getargopt(eap.cast()) }
 }
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn did_set_findfunc(args: *mut c_void) -> *const u8 {
@@ -2437,4 +2469,91 @@ pub extern "C-unwind" fn ex_tabs(_eap: *mut Exarg) {
 }
 pub extern "C-unwind" fn ex_syncbind(_eap: *mut Exarg) {
     reovim_ex_syncbind()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_enums_map_raw_discriminants_consistently() {
+        assert_eq!(RangeErrorKind::from_raw(0), RangeErrorKind::InvalidRange);
+        assert_eq!(RangeErrorKind::from_raw(1), RangeErrorKind::NoErrors);
+        assert_eq!(RangeErrorKind::from_raw(2), RangeErrorKind::NoRange);
+        assert_eq!(RangeErrorKind::from_raw(3), RangeErrorKind::ZeroCount);
+        assert_eq!(
+            RangeErrorKind::from_raw(99),
+            RangeErrorKind::InternalInvalidDflAll
+        );
+
+        assert_eq!(
+            EditingErrorKind::from_raw(0),
+            EditingErrorKind::EnteringExMode
+        );
+        assert_eq!(EditingErrorKind::from_raw(1), EditingErrorKind::EmptyBuffer);
+        assert_eq!(EditingErrorKind::from_raw(2), EditingErrorKind::EndOfFile);
+        assert_eq!(
+            EditingErrorKind::from_raw(-1),
+            EditingErrorKind::AutocmdClose
+        );
+        assert!(!EditingErrorKind::EnteringExMode.as_ptr().is_null());
+        assert!(!EditingErrorKind::EmptyBuffer.as_ptr().is_null());
+        assert!(!EditingErrorKind::EndOfFile.as_ptr().is_null());
+        assert!(!EditingErrorKind::AutocmdClose.as_ptr().is_null());
+
+        assert_eq!(UiLuaCommand::from_raw(0), UiLuaCommand::CheckHealth);
+        assert_eq!(UiLuaCommand::from_raw(1), UiLuaCommand::Lsp);
+        assert_eq!(UiLuaCommand::CheckHealth.chunk(), c"vim.health._check(...)");
+        assert_eq!(
+            UiLuaCommand::Lsp.chunk(),
+            c"require'vim._core.ex_cmd'.ex_lsp(...)"
+        );
+
+        assert_eq!(UiCommandError::from_raw(0), UiCommandError::RawMessage);
+        assert_eq!(UiCommandError::from_raw(1), UiCommandError::InvalidChannel);
+        assert_eq!(
+            UiCommandError::from_raw(2),
+            UiCommandError::MissingVimruntime
+        );
+        assert_eq!(
+            UiCommandError::from_raw(3),
+            UiCommandError::InvalidVimruntime
+        );
+        assert_eq!(
+            UiCommandError::from_raw(4),
+            UiCommandError::InvalidRuntimepath
+        );
+        assert_eq!(UiCommandError::from_raw(5), UiCommandError::MultilineEmsg);
+        assert_eq!(UiCommandError::from_raw(6), UiCommandError::LuaError);
+        assert_eq!(UiCapability::Cmdline as i32, 0);
+    }
+
+    #[test]
+    fn safe_constructors_and_skip_flags_match_expected_invariants() {
+        let null_str = borrowed(ptr::null());
+        assert!(null_str.data.is_null());
+        assert_eq!(null_str.size, 0);
+
+        let ex = empty_exarg();
+        assert!(ex.arg.is_null());
+        assert_eq!(ex.cmdidx, 0);
+        assert_eq!(ex.argc, 0);
+
+        let mods = empty_native_modifiers();
+        assert_eq!(mods.flags, 0);
+        assert!(!mods.filter_force);
+
+        let cb = empty_callback_reader();
+        assert!(!cb.eof);
+        assert!(!cb.buffered);
+
+        assert_eq!(reovim_parser_skip_flags[3], 1);
+        assert_eq!(reovim_parser_skip_flags[555], 1);
+        assert_eq!(reovim_parser_skip_flags[0], 0);
+        assert_eq!(reovim_parser_skip_flags[1], 0);
+        assert_eq!(
+            reovim_parser_skip_flags.iter().filter(|&&f| f == 1).count(),
+            78
+        );
+    }
 }
