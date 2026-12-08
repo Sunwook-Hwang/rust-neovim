@@ -364,6 +364,123 @@ macro_rules! export {
             $kernel(live_win, live_buf, err_ref);
         }
     };
+    (live_win_opt_tab $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `win` and `tp` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(win: *mut c_void, tp: *mut c_void) -> bool {
+            // SAFETY: Caller guarantees `win` and `tp` are null or live on the main thread.
+            let (live_win, live_tp) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(win),
+                    reovim_base::typed_refs::LiveTabpage::from_raw(tp),
+                )
+            };
+            $kernel(live_win, live_tp)
+        }
+    };
+    (switch_win_restore $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `s` must be a valid `SwitchWin` previously populated by `reovim_switch_win*`.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C" fn $symbol(s: *mut SwitchWin, no_display: bool) {
+            // SAFETY: Caller passes a valid `SwitchWin` on the editor main thread.
+            $kernel(unsafe { &mut *s }, no_display);
+        }
+    };
+    (scroll_resize $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// Out-pointers, `windows`, and `event` are null or valid writable pointers on the main thread.
+        pub unsafe extern "C" fn $symbol(
+            size_count: *mut i32,
+            first_scroll: *mut *mut c_void,
+            first_size: *mut *mut c_void,
+            windows: *mut List,
+            event: *mut Dict,
+        ) {
+            // SAFETY: Caller guarantees optional out-pointers are null or writable on the main thread.
+            let (count_ref, scroll_ref, size_ref) = unsafe {
+                (size_count.as_mut(), first_scroll.as_mut(), first_size.as_mut())
+            };
+            $kernel(count_ref, scroll_ref, size_ref, windows, event);
+        }
+    };
+    (new_tabpage $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `filename` is null or NUL-terminated and `first` is null or writable on the main thread.
+        pub unsafe extern "C" fn $symbol(
+            after: i32,
+            filename: *const u8,
+            enter: bool,
+            first: *mut *mut c_void,
+        ) -> *mut c_void {
+            // SAFETY: Caller guarantees `filename` is null or NUL-terminated and `first` is null or writable.
+            let (name_cstr, first_ref) = unsafe {
+                (
+                    (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast())),
+                    first.as_mut(),
+                )
+            };
+            $kernel(after, name_cstr, enter, first_ref)
+        }
+    };
+    (win_split_ins $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `new` and `flatten` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(
+            size: i32,
+            flags: i32,
+            new: *mut c_void,
+            direction: i32,
+            flatten: *mut c_void,
+        ) -> *mut c_void {
+            // SAFETY: Caller guarantees `new` and `flatten` are null or live pointers on the main thread.
+            let (live_new, live_flatten) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(new),
+                    reovim_base::typed_refs::LiveFrame::from_raw(flatten),
+                )
+            };
+            $kernel(size, flags, live_new, direction, live_flatten)
+        }
+    };
+    (otherfile_buf $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `buffer` is null or live, `filename` is null or NUL-terminated, and `id` is null or a valid `BufferFileId*`.
+        pub unsafe extern "C" fn $symbol(
+            buffer: *mut c_void,
+            filename: *mut u8,
+            id: *mut c_void,
+            valid: bool,
+        ) -> bool {
+            // SAFETY: Caller guarantees `buffer`/`filename`/`id` are null or valid on the main thread.
+            let (live_buf, name_cstr, file_id) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast())),
+                    id.cast::<BufferFileId>().as_ref(),
+                )
+            };
+            $kernel(live_buf, name_cstr, file_id, valid)
+        }
+    };
+    (findname_file_id $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `filename` is null or NUL-terminated and `id` is null or a valid `BufferFileId*`.
+        pub unsafe extern "C" fn $symbol(
+            filename: *mut u8,
+            id: *mut c_void,
+            valid: bool,
+        ) -> *mut c_void {
+            // SAFETY: Caller guarantees `filename`/`id` are null or valid on the main thread.
+            let (name_cstr, file_id) = unsafe {
+                (
+                    (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast())),
+                    id.cast::<BufferFileId>().as_ref(),
+                )
+            };
+            $kernel(name_cstr, file_id, valid)
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -464,16 +581,16 @@ pub fn win_has_winnr_live(
     is_window_numbered(is_current, hidden, focusable)
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool {
-    let (Some(win), Some(tab)) = (WindowRef::from_raw(wp), TabpageRef::from_raw(tp)) else {
+fn win_has_winnr_opt(
+    live_win: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+) -> bool {
+    let (Some(w), Some(t)) = (live_win, live_tab) else {
         return false;
     };
-    // SAFETY: Caller guarantees `wp` and `tp` are live editor structs on the main thread.
-    let (live_win, live_tab) = unsafe { (win.as_live(), tab.as_live()) };
-    win_has_winnr_live(live_win, live_tab)
+    win_has_winnr_live(w, t)
 }
+export!(live_win_opt_tab reovim_win_has_winnr, win_has_winnr_opt);
 /// Pure Safe Rust `win_getid([nr [, tabnr]])` lookup.
 fn win_getid_live(nr: Option<i32>, tab_nr: Option<i32>) -> i32 {
     let Some(mut n) = nr else {
@@ -941,16 +1058,15 @@ fn get_win_info_live(
     Some(d)
 }
 
-/// # Safety
-/// `wp` must be null or a live `win_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_get_win_info(wp: *mut c_void, tab: i16, win: i16) -> *mut Dict {
-    // SAFETY: Caller guarantees `wp` is null or a live `win_T` on the editor main thread.
-    let Some(live_wp) = (unsafe { LiveWindow::from_raw(wp) }) else {
-        return ptr::null_mut();
-    };
-    get_win_info_live(live_wp, tab, win).map_or(ptr::null_mut(), DictMut::into_raw)
+fn get_win_info_ptr(
+    wp: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    tab: i16,
+    win: i16,
+) -> *mut Dict {
+    wp.and_then(|live_wp| get_win_info_live(live_wp, tab, win))
+        .map_or(ptr::null_mut(), DictMut::into_raw)
 }
+export!(live_win reovim_get_win_info, get_win_info_ptr, (tab: i16, win: i16) -> *mut Dict);
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.
 fn get_tabpage_info_live(
     tp: reovim_base::typed_refs::LiveTabpage<'_>,
@@ -1535,24 +1651,12 @@ pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
     }
 }
 
-/// # Safety
-/// `s` must be a valid `SwitchWin` previously populated by `reovim_switch_win*`.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_restore_win_noblock(s: *mut SwitchWin, no_display: bool) {
-    // SAFETY: Caller passes a valid `SwitchWin` on the editor main thread.
-    let s_ref = unsafe { &mut *s };
-    restore_win_noblock_live(s_ref, no_display);
-}
-
-/// # Safety
-/// `s` must be a valid `SwitchWin` previously populated by `reovim_switch_win`.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_restore_win(s: *mut SwitchWin, no_display: bool) {
-    // SAFETY: Caller passes a valid `SwitchWin` on the editor main thread.
-    let s_ref = unsafe { &mut *s };
-    restore_win_noblock_live(s_ref, no_display);
+fn restore_win_live(s: &mut SwitchWin, no_display: bool) {
+    restore_win_noblock_live(s, no_display);
     crate::value::window::eval_retired::reovim_window_block(false);
 }
+export!(switch_win_restore reovim_restore_win_noblock, restore_win_noblock_live);
+export!(switch_win_restore reovim_restore_win, restore_win_live);
 
 /// Pure Safe Rust prefix slice up to the first NUL byte in a fixed C buffer.
 fn c_bytes(buf: &[u8]) -> &[u8] {
@@ -1839,18 +1943,13 @@ fn one_window_live(
 }
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_one_window(win: *mut c_void, tp: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `win` (and non-null `tp`) are live on the main thread.
-    let (Some(live_win), live_tp) = (unsafe {
-        (
-            reovim_base::typed_refs::LiveWindow::from_raw(win),
-            reovim_base::typed_refs::LiveTabpage::from_raw(tp),
-        )
-    }) else {
-        return false;
-    };
-    one_window_live(live_win, live_tp)
+fn one_window_opt(
+    live_win: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    live_tp: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+) -> bool {
+    live_win.is_some_and(|w| one_window_live(w, live_tp))
 }
+export!(live_win_opt_tab reovim_one_window, one_window_opt);
 use reovim_one_window as one_window;
 pub(super) fn frame2win_live(
     mut fr: reovim_base::typed_refs::LiveFrame<'_>,

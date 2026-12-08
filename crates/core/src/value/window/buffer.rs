@@ -675,34 +675,41 @@ export!(live_buf_mut reovim_buf_set_file_id,buf_set_file_id,()->());
 fn buf_same_file_id_live(valid: bool, buf_id: BufferFileId, id: &BufferFileId) -> bool {
     valid && buf_id == *id
 }
-unsafe fn otherfile_buf(
-    buffer: *mut c_void,
-    filename: *mut u8,
-    mut id: *mut c_void,
+fn otherfile_buf(
+    b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    filename: Option<&CStr>,
+    id: Option<&BufferFileId>,
     mut valid: bool,
 ) -> bool {
     use reovim_base::typed_refs::{LiveBuffer, buf};
-    // SAFETY: Caller passes a live `buf_T*`, nullable `filename`, and optional `BufferFileId*`.
+    let (Some(b), Some(fname)) = (b, filename) else {
+        return true;
+    };
+    if fname.to_bytes().is_empty() {
+        return true;
+    }
+    let full = b.read(buf::FULL_NAME);
+    if full.is_null() {
+        return true;
+    }
+    let filename_ptr = fname.as_ptr().cast_mut().cast();
+    // SAFETY: `b` is a live `buf_T`, `fname` is NUL-terminated, and `full` is a live buffer path.
     unsafe {
-        let Some(b) = LiveBuffer::from_raw(buffer) else {
-            return true;
-        };
-        let full = b.read(buf::FULL_NAME);
-        if filename.is_null() || *filename == 0 || full.is_null() {
-            return true;
-        }
-        if super::host::compare_filename(filename, full) == 0 {
+        if super::host::compare_filename(filename_ptr, full) == 0 {
             return false;
         }
         let mut local = BufferFileId::default();
-        if id.is_null() {
-            id = (&mut local as *mut BufferFileId).cast();
-            valid = super::host::file_id(filename, id.cast());
-        }
+        let target_id = match id {
+            Some(existing) => existing,
+            None => {
+                valid =
+                    super::host::file_id(filename_ptr, (&mut local as *mut BufferFileId).cast());
+                &local
+            }
+        };
         if !valid {
             return true;
         }
-        let target_id = &*id.cast::<BufferFileId>();
         let read_buf_id = |buf_ref: LiveBuffer<'_>| -> BufferFileId {
             *buf_ref.field_ptr(buf::FILE_ID).cast::<BufferFileId>()
         };
@@ -715,35 +722,34 @@ unsafe fn otherfile_buf(
         true
     }
 }
-export!(reovim_otherfile_buf,otherfile_buf,(buffer:*mut c_void,filename:*mut u8,id:*mut c_void,valid:bool)->bool);
-unsafe fn buflist_findname_file_id(filename: *mut u8, id: *mut c_void, valid: bool) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut cur = super::host::lastbuf_live();
-        while let Some(buf) = cur {
-            let ptr = buf.as_ptr();
-            if buf.read(reovim_base::typed_refs::buf::FLAGS)
-                & crate::value::window::DUMMY_BUFFER_FLAG
-                == 0
-                && !otherfile_buf(ptr, filename, id, valid)
-            {
-                return ptr;
-            }
-            cur = buf.prev();
+export!(otherfile_buf reovim_otherfile_buf, otherfile_buf);
+fn buflist_findname_file_id(
+    filename: Option<&CStr>,
+    id: Option<&BufferFileId>,
+    valid: bool,
+) -> *mut c_void {
+    let mut cur = super::host::lastbuf_live();
+    while let Some(buf) = cur {
+        if buf.read(reovim_base::typed_refs::buf::FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG
+            == 0
+            && !otherfile_buf(Some(buf), filename, id, valid)
+        {
+            return buf.as_ptr();
         }
-        ptr::null_mut()
+        cur = buf.prev();
     }
+    ptr::null_mut()
 }
-export!(reovim_buflist_findname_file_id,buflist_findname_file_id,(filename:*mut u8,id:*mut c_void,valid:bool)->*mut c_void);
+export!(findname_file_id reovim_buflist_findname_file_id, buflist_findname_file_id);
 fn buflist_findname(filename: Option<&CStr>) -> *mut c_void {
     let raw = filename.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     // SAFETY: `raw` is null or a valid NUL-terminated path C string on the editor main thread.
-    unsafe {
+    let (id, valid) = unsafe {
         let mut id = BufferFileId::default();
-        let id_ptr: *mut c_void = (&mut id as *mut BufferFileId).cast();
-        let valid = super::host::file_id(raw, id_ptr.cast());
-        buflist_findname_file_id(raw, id_ptr, valid)
-    }
+        let valid = super::host::file_id(raw, (&mut id as *mut BufferFileId).cast());
+        (id, valid)
+    };
+    buflist_findname_file_id(filename, Some(&id), valid)
 }
 export!(cstr_opt reovim_buflist_findname, buflist_findname, () -> *mut c_void);
 pub(super) fn buflist_findname_exp(filename: Option<&CStr>) -> *mut c_void {
@@ -2308,7 +2314,7 @@ unsafe fn setfname(
             valid = super::host::file_id(full, id_ptr.cast());
             let other = if live_buf.read(buf::FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG == 0
             {
-                buflist_findname_file_id(full, id_ptr, valid)
+                buflist_findname_file_id(Some(CStr::from_ptr(full.cast())), Some(&id), valid)
             } else {
                 ptr::null_mut()
             };
@@ -3128,8 +3134,11 @@ pub(super) fn buflist_new(
         if !full.is_null()
             && flags & (crate::value::window::DUMMY_BUFFER_CREATION_FLAG | super::NEW_BUFFER_FLAG)
                 == 0
-            && let Some(mut existing) =
-                LiveBufferMut::from_raw(buflist_findname_file_id(full, id_ptr, valid))
+            && let Some(mut existing) = LiveBufferMut::from_raw(buflist_findname_file_id(
+                Some(CStr::from_ptr(full.cast())),
+                Some(&id),
+                valid,
+            ))
         {
             crate::allocation::xfree(full.cast());
             if line != 0 {

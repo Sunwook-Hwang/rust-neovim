@@ -1741,15 +1741,15 @@ pub extern "C" fn reovim_make_win_info_dict(
 ) -> *mut Dict {
     make_win_info_dict(width, height, topline, topfill, leftcol, skipcol)
 }
-unsafe fn check_window_scroll_resize(
-    size_count: *mut i32,
-    first_scroll: *mut *mut c_void,
-    first_size: *mut *mut c_void,
+fn check_window_scroll_resize(
+    mut size_count: Option<&mut i32>,
+    mut first_scroll: Option<&mut *mut c_void>,
+    mut first_size: Option<&mut *mut c_void>,
     windows: *mut List,
     event: *mut Dict,
 ) {
     use reovim_base::typed_refs::{LiveWindowMut, win};
-    // SAFETY: Iterates live windows on the editor main thread with valid optional output pointers.
+    // SAFETY: Iterates live windows on the editor main thread and updates optional `List`/`Dict` containers.
     unsafe {
         let fields = [
             (win::WIDTH, win::LAST_WIDTH),
@@ -1779,13 +1779,18 @@ unsafe fn check_window_scroll_resize(
             if size_changed {
                 if !windows.is_null() {
                     reovim_tv_list_append_number(windows, i64::from(live_win.read(win::HANDLE)));
-                } else if !size_count.is_null() {
-                    *size_count += 1;
-                    if (*first_size).is_null() {
-                        *first_size = win_ptr;
+                } else if let Some(count) = size_count.as_deref_mut() {
+                    *count += 1;
+                    if let Some(fs) = first_size.as_deref_mut()
+                        && fs.is_null()
+                    {
+                        *fs = win_ptr;
                     }
-                    if (*first_scroll).is_null() && !ignored_scroll {
-                        *first_scroll = win_ptr;
+                    if let Some(fsc) = first_scroll.as_deref_mut()
+                        && fsc.is_null()
+                        && !ignored_scroll
+                    {
+                        *fsc = win_ptr;
                     }
                 }
             }
@@ -1793,8 +1798,11 @@ unsafe fn check_window_scroll_resize(
                 && fields[2..]
                     .iter()
                     .any(|&(source, previous)| live_win.read(source) != live_win.read(previous));
-            if scroll_changed && !first_scroll.is_null() && (*first_scroll).is_null() {
-                *first_scroll = win_ptr;
+            if scroll_changed
+                && let Some(fsc) = first_scroll.as_deref_mut()
+                && fsc.is_null()
+            {
+                *fsc = win_ptr;
             }
             if (size_changed || scroll_changed) && !event.is_null() {
                 let delta = fields
@@ -1831,7 +1839,7 @@ unsafe fn check_window_scroll_resize(
         }
     }
 }
-export!(reovim_check_window_scroll_resize,check_window_scroll_resize,(size_count:*mut i32,first_scroll:*mut *mut c_void,first_size:*mut *mut c_void,windows:*mut List,event:*mut Dict)->());
+export!(scroll_resize reovim_check_window_scroll_resize, check_window_scroll_resize);
 
 fn win_size_save(array: Option<&mut GArray>) {
     let Some(array) = array else {
@@ -2641,8 +2649,7 @@ fn tabpage_check_windows(old_tab: Option<LiveTabpage<'_>>) {
 }
 export!(live_tab reovim_tabpage_check_windows,tabpage_check_windows,()->());
 fn win_new_tabpage_empty(after: i32, enter: bool) -> bool {
-    // SAFETY: Opens a new empty tabpage with null filename/first-win pointers on the main thread.
-    unsafe { !win_new_tabpage(after, ptr::null(), enter, ptr::null_mut()).is_null() }
+    !win_new_tabpage(after, None, enter, None).is_null()
 }
 
 fn make_tabpages(maximum: i32) -> i32 {
@@ -3609,7 +3616,15 @@ pub(super) fn win_splitmove(live_win: Option<LiveWindow<'_>>, size: i32, flags: 
             last_status(false);
             win_comp_pos();
         }
-        if win_split_ins(size, flags, window, direction, alternate).is_null() {
+        if win_split_ins(
+            size,
+            flags,
+            Some(live_win),
+            direction,
+            LiveFrame::from_raw(alternate),
+        )
+        .is_null()
+        {
             if !live_win.read(win::FLOATING_WIN) {
                 winframe_restore(Some(live_win), direction, LiveFrame::from_raw(alternate));
             }
@@ -3664,7 +3679,7 @@ fn win_split(size: i32, mut flags: i32) -> i32 {
                 clear_snapshot_live(&mut cur_tab, index);
             }
         }
-        i32::from(!win_split_ins(size, flags, ptr::null_mut(), 0, ptr::null_mut()).is_null())
+        i32::from(!win_split_ins(size, flags, None, 0, None).is_null())
     }
 }
 export!(safe reovim_win_split,win_split,(size:i32,flags:i32)->i32);
@@ -5189,11 +5204,11 @@ fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
 }
 export!(live_win reovim_win_enter_ext,win_enter_ext,(flags:i32)->());
 
-unsafe fn win_new_tabpage(
+fn win_new_tabpage(
     after: i32,
-    filename: *const u8,
+    filename_cstr: Option<&CStr>,
     enter: bool,
-    first: *mut *mut c_void,
+    first: Option<&mut *mut c_void>,
 ) -> *mut c_void {
     use reovim_base::typed_refs::{LiveTabpage, LiveTabpageMut, buf, tab as tb, win};
     // SAFETY: Allocates and inserts a new `tabpage_T` on the editor main thread.
@@ -5232,8 +5247,8 @@ unsafe fn win_new_tabpage(
             LiveTabpage::from_raw(old).map_or(ptr::null_mut(), |t| t.read(tb::CURRENT));
         let result = win_alloc_firstwin(LiveWindow::from_raw(old_curwin));
         debug_assert_eq!(result, 1);
-        if !first.is_null() {
-            *first = *super::host::current_win();
+        if let Some(first_slot) = first {
+            *first_slot = *super::host::current_win();
         }
         let mut live_tab = LiveTabpageMut::from_raw(tab).expect("allocated tabpage");
         if after == 1 {
@@ -5286,7 +5301,6 @@ unsafe fn win_new_tabpage(
             entering_window(super::host::curwin_live());
             super::host::autocmd(crate::value::window::EVENT_WINNEW);
             super::host::autocmd(super::EVENT_WINENTER);
-            let filename_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
             super::host::autocmd_named(
                 super::EVENT_TABNEW,
                 filename_cstr,
@@ -5308,7 +5322,6 @@ unsafe fn win_new_tabpage(
             let result = switch_win_noblock(&mut switch, live_tab.read(tb::CURRENT), tab, true);
             debug_assert_eq!(result, 1);
             super::host::autocmd(crate::value::window::EVENT_WINNEW);
-            let filename_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
             super::host::autocmd_named(
                 super::EVENT_TABNEW,
                 filename_cstr,
@@ -5319,7 +5332,7 @@ unsafe fn win_new_tabpage(
         tab
     }
 }
-export!(reovim_win_new_tabpage,win_new_tabpage,(after:i32,filename:*const u8,enter:bool,first:*mut *mut c_void)->*mut c_void);
+export!(new_tabpage reovim_win_new_tabpage, win_new_tabpage);
 
 fn close_others(message: i32, force: i32) {
     use reovim_base::typed_refs::win;
@@ -5706,9 +5719,9 @@ fn may_trigger_win_scrolled_resized() {
         let mut first_scroll = ptr::null_mut();
         let mut first_resize = ptr::null_mut();
         check_window_scroll_resize(
-            &mut count,
-            &mut first_scroll,
-            &mut first_resize,
+            Some(&mut count),
+            Some(&mut first_scroll),
+            Some(&mut first_resize),
             ptr::null_mut(),
             ptr::null_mut(),
         );
@@ -5720,25 +5733,13 @@ fn may_trigger_win_scrolled_resized() {
         let mut windows = ptr::null_mut();
         if resize {
             windows = reovim_tv_list_alloc(count as isize);
-            check_window_scroll_resize(
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                windows,
-                ptr::null_mut(),
-            );
+            check_window_scroll_resize(None, None, None, windows, ptr::null_mut());
         }
         let mut scroll_dict = ptr::null_mut();
         if scroll {
             scroll_dict = reovim_tv_dict_alloc();
             (*scroll_dict).refs = 1;
-            check_window_scroll_resize(
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                scroll_dict,
-            );
+            check_window_scroll_resize(None, None, None, ptr::null_mut(), scroll_dict);
         }
         snapshot_windows_scroll_size();
         RECURSIVE.store(true, Ordering::Relaxed);
@@ -6741,17 +6742,19 @@ pub unsafe fn reovim_win_new_float(
 }
 use reovim_win_new_float as win_new_float;
 
-unsafe fn win_split_ins(
+fn win_split_ins(
     size: i32,
     flags: i32,
-    new: *mut c_void,
+    live_new: Option<LiveWindow<'_>>,
     direction: i32,
-    flatten: *mut c_void,
+    live_flatten: Option<LiveFrame<'_>>,
 ) -> *mut c_void {
     use reovim_base::typed_refs::{
         LiveFrameMut, LiveScreenGrid, frame as fr, screen_grid, tab, win,
     };
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    let new = live_new.map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    let flatten = live_flatten.map_or(ptr::null_mut(), LiveFrame::as_ptr);
+    // SAFETY: `live_new` and `live_flatten` are null or live pointers and editor globals are accessed on the main thread.
     unsafe {
         if !new.is_null() && crate::value::window::eval_retired::reovim_window_aucmd(new) {
             return ptr::null_mut();
@@ -7254,7 +7257,7 @@ unsafe fn win_split_ins(
         window
     }
 }
-export!(reovim_win_split_ins,win_split_ins,(size:i32,flags:i32,new:*mut c_void,direction:i32,flatten:*mut c_void)->*mut c_void);
+export!(win_split_ins reovim_win_split_ins, win_split_ins);
 
 // File lookup and editing are services from the still-native buffer/path modules.
 // Window selection, splitting, binding reset and failure rollback stay in Rust.
@@ -7541,9 +7544,7 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 } else {
                     let old = *super::host::current_tab();
                     let window = *super::host::current_win();
-                    if !win_new_tabpage(count, ptr::null(), true, ptr::null_mut()).is_null()
-                        && valid_tabpage(old)
-                    {
+                    if !win_new_tabpage(count, None, true, None).is_null() && valid_tabpage(old) {
                         let new = *super::host::current_tab();
                         goto_tabpage_tp(LiveTabpage::from_raw(old), true, true);
                         if *super::host::current_win() == window {
