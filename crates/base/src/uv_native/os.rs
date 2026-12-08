@@ -1002,6 +1002,9 @@ pub unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
 }
 
 pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
+    if !(-20..=19).contains(&priority) {
+        return -EINVAL;
+    }
     // SAFETY: `setpriority(PRIO_PROCESS=0, pid, priority)`.
     unsafe {
         if setpriority(0, pid as c_uint, priority) != 0 {
