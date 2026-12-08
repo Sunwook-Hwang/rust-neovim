@@ -166,7 +166,7 @@ use super::prompt::{self as ip, retired as ipr};
 use super::register::{self as ir, retired as irr};
 type CV = *const c_void;
 e!(reovim_upcall_l5i_compl_active, () -> B, icr::ins_compl_active());
-e!(reovim_upcall_l5i_compl_ctrl_x_mode, () -> N, *ic::host::mode());
+e!(reovim_upcall_l5i_compl_ctrl_x_mode, () -> N, ic::current_ctrl_x_mode());
 e!(reovim_upcall_l5i_compl_find_line_end, (a: *mut u8) -> *mut u8, ic::reovim_find_line_end(a));
 e!(reovim_upcall_l5i_compl_find_word_start, (a: *mut u8) -> *mut u8, ic::reovim_find_word_start(a));
 e!(reovim_upcall_l5i_compl_find_word_end, (a: *mut u8) -> *mut u8, ic::reovim_find_word_end(a));

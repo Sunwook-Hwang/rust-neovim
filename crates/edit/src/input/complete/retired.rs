@@ -127,20 +127,9 @@ static compl_curr_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_shown_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_old_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_best_matches: SyncCell<*mut *mut Match> = SyncCell::new(ptr::null_mut());
-static compl_num_bests: SyncCell<i32> = SyncCell::new(0);
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_started: SyncCell<bool> = SyncCell::new(false);
-static ctrl_x_mode: SyncCell<i32> = SyncCell::new(0);
 static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_direction: SyncCell<i32> = SyncCell::new(1);
-static compl_shows_dir: SyncCell<i32> = SyncCell::new(1);
-static compl_pending: SyncCell<i32> = SyncCell::new(0);
-static compl_startpos: SyncCell<Position> = SyncCell::new(EMPTY_POS);
-static compl_length: SyncCell<i32> = SyncCell::new(0);
-static compl_lnum: SyncCell<i32> = SyncCell::new(0);
-static compl_col: SyncCell<i32> = SyncCell::new(0);
-static compl_ins_end_col: SyncCell<i32> = SyncCell::new(0);
 static compl_orig_text: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_orig_extmarks: SyncCell<Vector<Extmark>> = SyncCell::new(Vector {
     size: 0,
@@ -150,17 +139,13 @@ static compl_orig_extmarks: SyncCell<Vector<Extmark>> = SyncCell::new(Vector {
 static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
 static compl_curr_win: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_curr_buf: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static compl_autocomplete: SyncCell<bool> = SyncCell::new(false);
-static compl_cont_status: SyncCell<i32> = SyncCell::new(0);
 static compl_fuzzy_scores: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static cpt_sources_array: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static cpt_sources_index: SyncCell<i32> = SyncCell::new(-1);
 static compl_match_array: SyncCell<*mut PopupItem> = SyncCell::new(ptr::null_mut());
 static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static ofu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static tsrfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static cpt_cb: SyncCell<*mut Callback> = SyncCell::new(ptr::null_mut());
-static cpt_cb_count: SyncCell<i32> = SyncCell::new(0);
 
 static reovim_adjusted_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static reovim_scan_window: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
@@ -256,10 +241,6 @@ pub mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub fn mode() -> *const i32 {
-        ctrl_x_mode.get().cast_const()
-    }
-    #[inline(always)]
     pub fn current_buffer() -> *const *mut c_void {
         crate::startup::globals_retired::curbuf
             .get()
@@ -337,20 +318,8 @@ pub mod host_retired {
         cfg!(windows)
     }
     #[inline(always)]
-    pub fn continuation() -> *const i32 {
-        compl_cont_status.get().cast_const()
-    }
-    #[inline(always)]
-    pub fn autocomplete() -> *const bool {
-        compl_autocomplete.get().cast_const()
-    }
-    #[inline(always)]
     pub fn first() -> *mut *mut Match {
         compl_first_match.get()
-    }
-    #[inline(always)]
-    pub fn column() -> *const i32 {
-        compl_col.get().cast_const()
     }
     #[inline(always)]
     pub fn requested() -> *const i32 {
@@ -424,10 +393,6 @@ pub mod host_retired {
         compl_leader.get()
     }
     #[inline(always)]
-    pub fn direction() -> *const i32 {
-        compl_direction.get().cast_const()
-    }
-    #[inline(always)]
     pub fn menu_one() -> u32 {
         2
     }
@@ -467,10 +432,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn cached_callbacks() -> *mut *mut Callback {
         cpt_cb.get()
-    }
-    #[inline(always)]
-    pub fn cached_count() -> *mut i32 {
-        cpt_cb_count.get()
     }
     #[inline(always)]
     pub fn buffer_callbacks_offset() -> usize {
@@ -516,19 +477,11 @@ pub mod host_retired {
         reovim_adjusted_leader.get()
     }
     #[inline(always)]
-    pub fn shown_direction() -> *const i32 {
-        compl_shows_dir.get().cast_const()
-    }
-    #[inline(always)]
     pub fn interrupted() -> *const bool {
         crate::startup::globals_retired::got_int
             .get()
             .cast_const()
             .cast::<bool>()
-    }
-    #[inline(always)]
-    pub fn source_index() -> *const i32 {
-        cpt_sources_index.get().cast_const()
     }
     #[inline(always)]
     pub fn nearest() -> u32 {
@@ -575,14 +528,6 @@ pub mod host_retired {
         }
     }
     #[inline(always)]
-    pub fn started() -> *mut bool {
-        compl_started.get()
-    }
-    #[inline(always)]
-    pub fn insertion_end() -> *mut i32 {
-        compl_ins_end_col.get()
-    }
-    #[inline(always)]
     pub fn completion_window() -> *mut *mut c_void {
         compl_curr_win.get()
     }
@@ -595,14 +540,6 @@ pub mod host_retired {
         crate::startup::globals_retired::edit_submode_extra
             .get()
             .cast::<*mut u8>()
-    }
-    #[inline(always)]
-    pub fn best_count() -> *mut i32 {
-        compl_num_bests.get()
-    }
-    #[inline(always)]
-    pub fn completion_line() -> *const i32 {
-        compl_lnum.get().cast_const()
     }
     #[inline(always)]
     pub fn maximum_column() -> i32 {
@@ -647,10 +584,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn open_line_flags() -> i32 {
         68
-    }
-    #[inline(always)]
-    pub fn length() -> *mut i32 {
-        compl_length.get()
     }
     #[inline(always)]
     pub fn source_pattern() -> *mut ApiString {
@@ -717,19 +650,11 @@ pub mod host_retired {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub fn pending() -> *mut i32 {
-        compl_pending.get()
-    }
-    #[inline(always)]
     pub fn global_flags() -> *const u32 {
         crate::startup::globals_retired::cot_flags
             .get()
             .cast_const()
             .cast::<u32>()
-    }
-    #[inline(always)]
-    pub fn start_position() -> *mut crate::value::mbyte::Position {
-        compl_startpos.get()
     }
     #[inline(always)]
     pub fn deleted_completion_error() -> *const u8 {
