@@ -477,11 +477,7 @@ variable!(reovim_vars_internal_string,(name:*const u8,text:*mut u8)->(),{
 /// Returns `true` when `g:` is locked or watched, or when `g:actual_curbuf` / `g:actual_curwin`
 /// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
 /// to immediate per-item unlet for exact C parity.
-///
-/// # Safety
-/// `host` must be a valid initialized [`VarRuntimeHost`] pointer on Neovim's main thread whose
-/// evaluator and global dictionary (`g:`) hash table are live and not concurrently mutated.
-pub unsafe fn global_actual_cur_needs_immediate_unlet() -> bool {
+pub fn global_actual_cur_needs_immediate_unlet() -> bool {
     // SAFETY: Caller guarantees `host`, its evaluator, and the global `g:` dict/hashtab are valid
     // on the main thread; every non-null, non-tombstone `HashItem.key` in `g:.table` points to the
     // `key` field of a live `DictItem`.
@@ -1726,13 +1722,22 @@ variable!(reovim_vars_charconvert,(from:*const u8,to:*const u8,input:*const u8,o
     }
     i32::from(!error)
 });
-unsafe fn file_expression(input: *const u8, other: *const u8, output: *const u8, patch: bool) {
-    // SAFETY: Caller guarantees `input`, `other`, and `output` are valid NUL-terminated path strings.
+fn file_expression(
+    input: Option<&core::ffi::CStr>,
+    other: Option<&core::ffi::CStr>,
+    output: Option<&core::ffi::CStr>,
+    patch: bool,
+) {
+    let raw = |s: Option<&core::ffi::CStr>| s.map_or(ptr::null(), |c| c.as_ptr().cast::<u8>());
+    // SAFETY: `input`, `other`, and `output` are null or valid NUL-terminated path strings on the main thread.
     unsafe {
         let _sctx_guard =
             ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
         let indices = [2, if patch { 5 } else { 4 }, 3];
-        for (index, text) in indices.into_iter().zip([input, other, output]) {
+        for (index, text) in indices
+            .into_iter()
+            .zip([raw(input), raw(other), raw(output)])
+        {
             reovim_set_vim_var_string(
                 *retired::var_runtime_host::expr_indices().add(index),
                 text,
@@ -1763,10 +1768,12 @@ unsafe fn file_expression(input: *const u8, other: *const u8, output: *const u8,
     }
 }
 variable!(reovim_vars_diff,(input:*const u8,other:*const u8,output:*const u8)->(),{
-    file_expression(input, other, output, false)
+    let as_cstr = |p: *const u8| (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast()));
+    file_expression(as_cstr(input), as_cstr(other), as_cstr(output), false)
 });
 variable!(reovim_vars_patch,(input:*const u8,other:*const u8,output:*const u8)->(),{
-    file_expression(input, other, output, true)
+    let as_cstr = |p: *const u8| (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast()));
+    file_expression(as_cstr(input), as_cstr(other), as_cstr(output), true)
 });
 variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,{
     let mut cursor = whitespace(expression);

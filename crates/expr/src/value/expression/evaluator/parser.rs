@@ -176,7 +176,7 @@ struct EvalLockGuard {
 
 impl EvalLockGuard {
     #[inline]
-    unsafe fn enter(sandbox: bool, emsg_off: bool, new_sctx: Option<ScriptContext>) -> Self {
+    fn enter(sandbox: bool, emsg_off: bool, new_sctx: Option<ScriptContext>) -> Self {
         if emsg_off {
             reovim_base::editor_globals::add_emsg_off(1);
         }
@@ -930,7 +930,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
         match (*ret).kind {
             NUMBER | STRING => {
                 let mut buf = [0u8; 65];
-                let s = string_value(e, ret, &mut buf);
+                let s = string_value(e, &*ret, &mut buf);
                 let len = garray::string_len(s);
                 let out = if exclusive {
                     if range {
@@ -1329,7 +1329,7 @@ parser!(call_func_retstr, (e, name: *const u8, argc: i32, args: *mut Value) -> *
             return ptr::null_mut();
         }
         let mut buf = [0u8; 65];
-        let s = string_value(e, ret.as_ptr(), &mut buf);
+        let s = string_value(e, &*ret.as_ptr(), &mut buf);
         duplicate(s, garray::string_len(s)).cast()
     }
 });
@@ -1461,7 +1461,7 @@ parser!(typval_tostring, (e, tv: *mut Value, quotes: bool) -> *mut u8, {
             };
             duplicate(s, garray::string_len(s))
         } else {
-            encode_result(e, tv, ptr::null_mut(), EncodeKind::String)
+            encode_result(e, &mut *tv, None, EncodeKind::String)
         }
     }
 });
@@ -1475,7 +1475,7 @@ parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
     }
 });
 #[inline]
-unsafe fn string_value(_e: &EvaluatorFrame, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
+fn string_value(_e: &EvaluatorFrame, tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
     // SAFETY: `tv` is a live `Value` and `buf` is a 65-byte stack buffer for numeric formatting.
     unsafe {
         let s = value_string(tv, buf.as_mut_ptr());
@@ -1487,15 +1487,19 @@ unsafe fn string_value(_e: &EvaluatorFrame, tv: *const Value, buf: &mut [u8; 65]
     }
 }
 #[inline]
-unsafe fn append(_e: &EvaluatorFrame, array: *mut GArray, source: *const u8, len: usize) {
-    // SAFETY: `array` is a live byte `GArray` and `source` is valid for `len` bytes.
+fn append(_e: &EvaluatorFrame, array: &mut GArray, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    // SAFETY: `array` is a live byte `GArray` and `bytes` is a valid slice.
     unsafe {
-        if len == 0 {
-            return;
-        }
-        garray::grow(array, len as i32);
-        ptr::copy(source, (*array).data.add((*array).len as usize), len);
-        (*array).len += len as i32;
+        garray::grow(array, bytes.len() as i32);
+        ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            array.data.add(array.len as usize),
+            bytes.len(),
+        );
+        array.len += bytes.len() as i32;
     }
 }
 #[inline]
@@ -1541,7 +1545,11 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
             if result.is_null() {
                 return ptr::null_mut();
             }
-            append(e, array, result.as_ptr(), garray::string_len(result.as_ptr()));
+            append(
+                e,
+                &mut *array,
+                core::ffi::CStr::from_ptr(result.as_ptr().cast()).to_bytes(),
+            );
         }
         end.add(1)
     }
@@ -1566,7 +1574,11 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
                 );
                 return ptr::null_mut();
             }
-            append(e, array.as_mut_ptr(), start, p.offset_from(start) as usize);
+            append(
+                e,
+                &mut array.0,
+                core::slice::from_raw_parts(start, p.offset_from(start) as usize),
+            );
             if *p == 0 {
                 break;
             }
@@ -1579,7 +1591,7 @@ parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
                 return ptr::null_mut();
             }
         }
-        append(e, array.as_mut_ptr(), c"".as_ptr().cast(), 1);
+        append(e, &mut array.0, b"\0");
         array.into_raw()
     }
 });
@@ -2025,7 +2037,11 @@ parser!(var_redir_str, (e, source: *const u8, length: i32) -> (), {
         } else {
             length as usize
         };
-        append(e, var_host::redir_array(), source, len);
+        append(
+            e,
+            &mut *var_host::redir_array(),
+            core::slice::from_raw_parts(source, len),
+        );
     }
 });
 parser!(var_redir_stop, (e) -> (), {
@@ -2033,7 +2049,7 @@ parser!(var_redir_stop, (e) -> (), {
     unsafe {
         if !(*var_host::redir_value()).is_null() {
             if !(*var_host::redir_end()).is_null() {
-                append(e, var_host::redir_array(), c"".as_ptr().cast(), 1);
+                append(e, &mut *var_host::redir_array(), b"\0");
                 let mut tv = Value {
                     kind: STRING,
                     lock: 0,
@@ -2601,19 +2617,23 @@ pub unsafe extern "C-unwind" fn reovim_encode_vim_list_to_buf(
     }
 }
 #[inline]
-unsafe fn encode_result(
+fn encode_result(
     e: &EvaluatorFrame,
-    tv: *mut Value,
-    len: *mut usize,
+    tv: &mut Value,
+    len: Option<&mut usize>,
     kind: EncodeKind,
 ) -> *mut u8 {
-    // SAFETY: `tv` is a live `Value`; `len` is NULL or writable.
+    // SAFETY: `tv` is a live mutable `Value` on the editor main thread.
     unsafe {
         let mut array = OwnedByteGArray::new(80);
-        if kind == EncodeKind::Echo && matches!((*tv).kind, STRING | FUNC) {
-            let s = (*tv).data.string;
+        if kind == EncodeKind::Echo && matches!(tv.kind, STRING | FUNC) {
+            let s = tv.data.string;
             if !s.is_null() {
-                append(e, array.as_mut_ptr(), s, garray::string_len(s));
+                append(
+                    e,
+                    &mut array.0,
+                    core::ffi::CStr::from_ptr(s.cast()).to_bytes(),
+                );
             }
         } else {
             let label = match kind {
@@ -2639,10 +2659,10 @@ unsafe fn encode_result(
         if kind != EncodeKind::Echo {
             encoding::retired::did_echo_string_emsg_set(false);
         }
-        if !len.is_null() {
-            *len = array.0.len as usize;
+        if let Some(out_len) = len {
+            *out_len = array.0.len as usize;
         }
-        append(e, array.as_mut_ptr(), c"".as_ptr().cast(), 1);
+        append(e, &mut array.0, b"\0");
         array.into_raw()
     }
 }
@@ -2652,7 +2672,7 @@ macro_rules! encode_export {
         /// `tv` is a live `Value`; `len` is NULL or writable.
         pub unsafe extern "C-unwind" fn $export(tv: *mut Value, len: *mut usize) -> *mut u8 {
             // SAFETY: Caller upholds `encode_result` contract for `tv` and `len`.
-            unsafe { encode_result(&fresh_frame(), tv, len, $kind) }
+            unsafe { encode_result(&fresh_frame(), &mut *tv, len.as_mut(), $kind) }
         }
     };
 }
@@ -2817,7 +2837,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
     // SAFETY: `array` is a live `GArray`; `source` is NULL or valid for `len` bytes.
     unsafe {
         if source.is_null() {
-            append(e, array, c"\"\"".as_ptr().cast(), 2);
+            append(e, &mut *array, b"\"\"");
             return 1;
         }
         let slice = core::slice::from_raw_parts(source, len);
@@ -2828,7 +2848,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             |c| crate::text_unicode::reovim_text_charlen(c) as usize,
         ) {
             Ok(encoded) => {
-                append(e, array, encoded.as_ptr(), encoded.len());
+                append(e, &mut *array, &encoded);
                 1
             }
             Err(err) => {
@@ -2850,7 +2870,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
         let mut array = OwnedByteGArray::new(80);
         for i in 0..size {
             if i != 0 {
-                append(e, array.as_mut_ptr(), c", ".as_ptr().cast(), 2);
+                append(e, &mut array.0, b", ");
             }
             let v = ptr::read(entries.add(i));
             let path = match v.kind {
@@ -2871,7 +2891,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                     let key = OwnedXString::from_raw(encode_result(
                         e,
                         &mut tv,
-                        ptr::null_mut(),
+                        None,
                         EncodeKind::String,
                     ));
                     encoding::retired::reovim_codec_path(0, 0, key.as_ptr())
@@ -2902,7 +2922,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                         let key = OwnedXString::from_raw(encode_result(
                             e,
                             &mut tv,
-                            ptr::null_mut(),
+                            None,
                             EncodeKind::Echo,
                         ));
                         encoding::retired::reovim_codec_path(2, idx, key.as_ptr())
@@ -2925,10 +2945,10 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                 _ => ptr::null(),
             };
             if !path.is_null() {
-                append(e, array.as_mut_ptr(), path, garray::string_len(path));
+                append(e, &mut array.0, core::ffi::CStr::from_ptr(path.cast()).to_bytes());
             }
         }
-        append(e, array.as_mut_ptr(), c"".as_ptr().cast(), 1);
+        append(e, &mut array.0, b"\0");
         let fmt = crate::value::typval_retired::reovim_value_translate(message);
         let arg1 = crate::value::typval_retired::reovim_value_translate(object);
         let arg2 = if size == 0 {
@@ -3025,7 +3045,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
                 } else {
                     let mut buf = [0u8; 65];
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
-                        string_value(e, tv.as_ptr(), &mut buf).cast(),
+                        string_value(e, &*tv.as_ptr(), &mut buf).cast(),
                         output,
                     );
                 }
@@ -3230,8 +3250,7 @@ pub unsafe extern "C-unwind" fn reovim_f_string(args: *mut Value, ret: *mut Valu
     // SAFETY: `args` is a live `Value` and `ret` is writable.
     unsafe {
         (*ret).kind = STRING;
-        (*ret).data.string =
-            encode_result(&fresh_frame(), args, ptr::null_mut(), EncodeKind::String);
+        (*ret).data.string = encode_result(&fresh_frame(), &mut *args, None, EncodeKind::String);
     }
 }
 

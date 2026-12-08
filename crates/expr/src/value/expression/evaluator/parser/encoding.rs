@@ -688,14 +688,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
     }
     fn write(&self, bytes: &[u8]) {
         // SAFETY: `self.output` is a valid `GArray` sink for text formats in `Walker`.
-        unsafe {
-            append(
-                &self.frame(),
-                self.output.cast(),
-                bytes.as_ptr(),
-                bytes.len(),
-            )
-        }
+        unsafe { append(&self.frame(), &mut *self.output.cast(), bytes) }
     }
     fn decimal(&self, number: u64, negative: bool) {
         let mut buf = [0u8; 21];

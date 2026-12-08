@@ -20,9 +20,8 @@ const BUF_START_COLUMN_OFFSET: usize = 11228;
 const WIN_CURSOR_OFFSET: usize = 136;
 
 #[inline]
-unsafe fn field<T>(base: *mut u8, offset: usize) -> *mut T {
-    // SAFETY: Caller passes a live `buf_T*`/`win_T*` and matching field offset.
-    unsafe { base.add(offset).cast() }
+fn field<T>(base: *mut u8, offset: usize) -> *mut T {
+    base.wrapping_add(offset).cast()
 }
 
 pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {

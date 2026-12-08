@@ -22,9 +22,8 @@ const VALID_VIRTCOL: i32 = 4;
 const BUFFER_VISUAL_MODE_EVAL: usize = 1456;
 
 #[inline]
-unsafe fn win_field<T>(window: *mut u8, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `window` is a live `win_T*` and `offset` matches the field layout.
-    unsafe { window.add(offset).cast() }
+fn win_field<T>(window: *mut u8, offset: usize) -> *mut T {
+    window.wrapping_add(offset).cast()
 }
 
 #[inline(always)]

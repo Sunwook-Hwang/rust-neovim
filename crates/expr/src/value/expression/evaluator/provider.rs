@@ -217,13 +217,13 @@ pub unsafe extern "C" fn reovim_provider_call(
     }
 }
 
-pub(crate) unsafe fn script_host_eval(key: *mut u8, args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid provider `key` and builtin `args`/`ret` pointers.
+pub(crate) fn script_host_eval(key: &core::ffi::CStr, arg0: &Value, ret: &mut Value) {
+    // SAFETY: `key`, `arg0`, and `ret` are valid references on the editor main thread.
     unsafe {
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
-        if (*args).kind != STRING {
+        if arg0.kind != STRING {
             (crate::value::typval_retired::reovim_value_message)(
                 crate::value::typval_retired::reovim_value_translate(
                     c"E474: Invalid argument".as_ptr().cast(),
@@ -232,10 +232,10 @@ pub(crate) unsafe fn script_host_eval(key: *mut u8, args: *mut Value, ret: *mut 
             return;
         }
         let list = crate::value::reovim_tv_list_alloc(1);
-        crate::value::reovim_tv_list_append_string(list, (*args).data.string, -1);
+        crate::value::reovim_tv_list_append_string(list, arg0.data.string, -1);
         *ret = reovim_provider_call(
             ptr::null(),
-            key,
+            key.as_ptr().cast_mut().cast(),
             c"eval".as_ptr().cast_mut().cast(),
             list,
             false,
@@ -245,17 +245,17 @@ pub(crate) unsafe fn script_host_eval(key: *mut u8, args: *mut Value, ret: *mut 
 
 pub(crate) unsafe fn reovim_f_py3eval(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { script_host_eval(c"python3".as_ptr().cast_mut().cast(), args, ret) }
+    unsafe { script_host_eval(c"python3", &*args, &mut *ret) }
 }
 
 pub(crate) unsafe fn reovim_f_perleval(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { script_host_eval(c"perl".as_ptr().cast_mut().cast(), args, ret) }
+    unsafe { script_host_eval(c"perl", &*args, &mut *ret) }
 }
 
 pub(crate) unsafe fn reovim_f_rubyeval(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { script_host_eval(c"ruby".as_ptr().cast_mut().cast(), args, ret) }
+    unsafe { script_host_eval(c"ruby", &*args, &mut *ret) }
 }
 
 pub mod direct {

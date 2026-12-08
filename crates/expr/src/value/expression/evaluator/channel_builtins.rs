@@ -80,9 +80,8 @@ impl SocketMode {
 }
 
 #[inline]
-unsafe fn chan_field<T>(channel: *mut u8, offset: usize) -> *mut T {
-    // SAFETY: Caller passes a live `Channel*` pointer and matching byte offset.
-    unsafe { channel.add(offset).cast() }
+fn chan_field<T>(channel: *mut u8, offset: usize) -> *mut T {
+    channel.wrapping_add(offset).cast()
 }
 
 fn find(id: u64) -> *mut u8 {
