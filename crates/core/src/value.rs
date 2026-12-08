@@ -264,6 +264,30 @@ impl<'a> EvalArgs<'a> {
         self.get(idx).map_or(0, ValueRef::number_or_zero)
     }
 
+    /// Returns the raw `argvars` pointer for legacy interop when non-empty.
+    #[inline]
+    pub fn as_ptr(self) -> *mut Value {
+        self.args.as_ptr().cast_mut()
+    }
+
+    /// Validates that argument `idx` is a non-null Vimscript `Dict` (emitting the standard
+    /// Neovim type error if not) and returns a borrowed [`DictRef`] when valid.
+    #[inline]
+    pub fn check_dict(self, idx: usize) -> Option<DictRef<'a>> {
+        let slot = self.args.get(idx)?;
+        // SAFETY: `self.args` is the live `argvars` array; `slot.data.dict` is read only when `check_nonnull_dict` verifies `DICT`.
+        unsafe {
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(
+                self.args.as_ptr().cast_mut(),
+                idx as i32,
+            ) == 0
+            {
+                return None;
+            }
+            DictRef::from_raw(slot.data.dict)
+        }
+    }
+
     /// Returns the `idx`-th argument converted via [`ValueRef::number_strict`], or `0` if absent.
     #[inline]
     pub fn number_strict(self, idx: usize) -> i64 {
@@ -353,6 +377,50 @@ impl LiveVarsOwner for reovim_base::typed_refs::LiveTabpage<'_> {
     #[inline]
     fn vars_dict_ptr(self) -> *mut Dict {
         self.read(reovim_base::typed_refs::tab::VARS).cast()
+    }
+}
+
+/// Borrowed read-only view of a live Vimscript `Dict`.
+#[derive(Clone, Copy)]
+pub struct DictRef<'a> {
+    ptr: core::ptr::NonNull<Dict>,
+    _life: core::marker::PhantomData<&'a Dict>,
+}
+
+impl<'a> DictRef<'a> {
+    /// Wraps a non-null raw `*const Dict` at an FFI boundary.
+    ///
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `Dict` valid for `'a` on the editor main thread.
+    #[inline]
+    pub unsafe fn from_raw(ptr: *const Dict) -> Option<Self> {
+        core::ptr::NonNull::new(ptr.cast_mut()).map(|ptr| Self {
+            ptr,
+            _life: core::marker::PhantomData,
+        })
+    }
+
+    /// Looks up `key` in the dictionary and returns a borrowed [`ValueRef`] if present.
+    #[inline]
+    pub fn find_value(self, key: &[u8]) -> Option<ValueRef<'a>> {
+        // SAFETY: `self.ptr` is a live `Dict` and `key` is a valid byte slice of `key.len()` bytes.
+        unsafe {
+            dict_find(self.ptr.as_ptr(), key.as_ptr(), key.len() as isize)
+                .as_ref()
+                .map(|item| ValueRef::from_value(&item.value))
+        }
+    }
+
+    /// Looks up `key` and converts its value to `i64` via [`ValueRef::number_or_zero`].
+    #[inline]
+    pub fn get_number(self, key: &[u8]) -> Option<i64> {
+        self.find_value(key).map(ValueRef::number_or_zero)
+    }
+
+    /// Looks up `key` and returns its numeric value, or `default` if absent.
+    #[inline]
+    pub fn get_number_or(self, key: &[u8], default: i64) -> i64 {
+        self.get_number(key).unwrap_or(default)
     }
 }
 

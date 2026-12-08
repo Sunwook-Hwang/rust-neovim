@@ -164,15 +164,12 @@ fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u
     buf
 }
 
-unsafe fn duplicate(s: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated byte string.
-    unsafe {
-        let n = garray::string_len(s);
-        let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(s, p, n + 1);
-        p
-    }
+/// Pure Safe Rust helper returning the encoding name slice past any `2byte-`/`8bit-` prefix.
+#[inline]
+fn skip_encoding_bytes(bytes: &[u8]) -> &[u8] {
+    &bytes[encoding_prefix_len(bytes)..]
 }
+
 fn enc_canon_search_bytes(name: &[u8]) -> i32 {
     retired::mbyte_hf::encodings()
         .iter()
@@ -197,19 +194,13 @@ unsafe fn enc_canon_props(name: *const u8) -> i32 {
         }
     }
 }
-unsafe fn skip_encoding(p: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(encoding_prefix_len(bytes))
-    }
-}
 unsafe fn enc_canonize(name: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name.
     unsafe {
         let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         if input == b"default" {
-            return duplicate(*retired::mbyte_hf::default_encoding());
+            return crate::allocation::xstrdup((*retired::mbyte_hf::default_encoding()).cast())
+                .cast();
         }
         let (normalized, skip) = normalize_encoding_name(input);
         let suffix = &normalized[skip..];
@@ -218,12 +209,10 @@ unsafe fn enc_canonize(name: *mut u8) -> *mut u8 {
         }
         let alias_idx = enc_alias_search_bytes(suffix);
         if alias_idx >= 0 {
-            return duplicate(
-                retired::mbyte_hf::encodings()[alias_idx as usize]
-                    .name
-                    .as_ptr()
-                    .cast(),
-            );
+            let canon = retired::mbyte_hf::encodings()[alias_idx as usize]
+                .name
+                .to_bytes();
+            return crate::allocation::xmemdupz(canon.as_ptr().cast(), canon.len()).cast();
         }
         crate::allocation::xmemdupz(normalized.as_ptr().cast(), normalized.len()).cast()
     }
@@ -492,7 +481,12 @@ unsafe fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
         if *retired::mbyte_hf::iconv_status() == 2 {
             return bad;
         }
-        let mut fd = retired::mbyte_hf::iconv_open(skip_encoding(to), skip_encoding(from));
+        let to_bytes = core::ffi::CStr::from_ptr(to.cast()).to_bytes();
+        let from_bytes = core::ffi::CStr::from_ptr(from.cast()).to_bytes();
+        let mut fd = retired::mbyte_hf::iconv_open(
+            to.add(encoding_prefix_len(to_bytes)),
+            from.add(encoding_prefix_len(from_bytes)),
+        );
         if fd != bad && *retired::mbyte_hf::iconv_status() == 0 {
             let mut buffer = [0u8; 400];
             let mut p = buffer.as_mut_ptr();
@@ -748,7 +742,7 @@ unsafe fn string_convert_ext(
             *lenp
         };
         if len == 0 {
-            return duplicate(c"".as_ptr().cast());
+            return crate::allocation::xmemdupz(c"".as_ptr().cast(), 0).cast();
         }
         let kind = (*conv).kind;
         if kind == 5 {
@@ -824,32 +818,40 @@ unsafe fn string_convert_ext(
         result
     }
 }
-unsafe fn as_string(value: *const Value, buf: *mut u8) -> *const u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let s = value_string(value, buf);
-        if s.is_null() {
-            crate::value::host::empty()
-        } else {
-            s
-        }
-    }
-}
 unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
     unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
+        let (eval_args, mut ret_val) = (EvalArgs::from_raw(args), ValueMut::from_raw(ret));
+        ret_val.set_empty_string();
         let mut string_buf = [0u8; 65];
-        let text = as_string(args, string_buf.as_mut_ptr());
+        let text = eval_args
+            .get(0)
+            .and_then(|v| v.str_bytes(&mut string_buf))
+            .unwrap_or(b"");
         let mut from_buf = [0u8; 65];
-        let from = enc_canonize(skip_encoding(
-            as_string(args.add(1), from_buf.as_mut_ptr()).cast_mut(),
-        ));
+        let from_slice = skip_encoding_bytes(
+            eval_args
+                .get(1)
+                .and_then(|v| v.str_bytes(&mut from_buf))
+                .unwrap_or(b""),
+        );
+        let mut from_nul = Vec::with_capacity(from_slice.len() + 1);
+        from_nul.extend_from_slice(from_slice);
+        from_nul.push(0);
+        let from = enc_canonize(from_nul.as_mut_ptr());
+
         let mut to_buf = [0u8; 65];
-        let to = enc_canonize(skip_encoding(
-            as_string(args.add(2), to_buf.as_mut_ptr()).cast_mut(),
-        ));
+        let to_slice = skip_encoding_bytes(
+            eval_args
+                .get(2)
+                .and_then(|v| v.str_bytes(&mut to_buf))
+                .unwrap_or(b""),
+        );
+        let mut to_nul = Vec::with_capacity(to_slice.len() + 1);
+        to_nul.extend_from_slice(to_slice);
+        to_nul.push(0);
+        let to = enc_canonize(to_nul.as_mut_ptr());
+
         let mut conv = Conversion {
             kind: 0,
             factor: 0,
@@ -857,41 +859,63 @@ unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
             fail: false,
         };
         convert_setup_ext(&mut conv, from, true, to, true);
-        (*ret).data.string = if conv.kind == 0 {
-            duplicate(text)
+        if conv.kind == 0 {
+            ret_val.set_bytes(text);
         } else {
-            string_convert_ext(&conv, text.cast_mut(), ptr::null_mut(), ptr::null_mut())
-        };
+            let mut text_nul = Vec::with_capacity(text.len() + 1);
+            text_nul.extend_from_slice(text);
+            text_nul.push(0);
+            (*ret).data.string = string_convert_ext(
+                &conv,
+                text_nul.as_mut_ptr(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+        }
         convert_setup_ext(&mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
         crate::allocation::xfree(from.cast());
         crate::allocation::xfree(to.cast());
     }
 }
-unsafe fn cursor() -> *mut Position {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        (*retired::mbyte_hf::current_win())
-            .cast::<u8>()
-            .add(retired::mbyte_hf::window_cursor())
-            .cast()
+/// Pure Safe Rust scanner returning the byte offset of the first illegal/overlong UTF-8 byte in `bytes`.
+fn find_illegal_utf8_offset(bytes: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            i += 1;
+            continue;
+        }
+        let rest = &bytes[i..];
+        let (n, c) = utf8::decode_with_length_slice(rest);
+        let encoded = crate::text_unicode::reovim_text_charlen(c) as usize;
+        if n == 1 || encoded != n {
+            return Some(i);
+        }
+        i += n;
     }
+    None
 }
+
 unsafe fn utf_find_illegal() {
+    use reovim_base::typed_refs::win;
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let saved = ptr::read(cursor());
+        let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
+            return;
+        };
+        let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+            return;
+        };
+        let saved = curwin.read(win::CURSOR);
         let mut conv = Conversion {
             kind: 0,
             factor: 0,
             fd: ptr::null_mut(),
             fail: false,
         };
-        let curbuf = crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        let buffer = *curbuf;
-        let encoding = *buffer
+        let encoding = *curbuf
+            .as_ptr()
             .cast::<u8>()
             .add(retired::mbyte_hf::buffer_encoding())
             .cast::<*mut u8>();
@@ -903,7 +927,9 @@ unsafe fn utf_find_illegal() {
             convert_setup_ext(&mut conv, p_enc, true, encoding, true);
         }
         let mut allocated: *mut u8 = ptr::null_mut();
-        (*cursor()).extra = 0;
+        let mut pos = saved;
+        pos.extra = 0;
+        curwin.write(win::CURSOR, pos);
         'scan: {
             loop {
                 let mut text = cursor_text();
@@ -915,38 +941,31 @@ unsafe fn utf_find_illegal() {
                     }
                     text = allocated;
                 }
-                while *text != 0 {
-                    let (n, c) = utf8::decode_with_length(text);
-                    let encoded = crate::text_unicode::reovim_text_charlen(c) as usize;
-                    if *text >= 128 && (n == 1 || encoded != n) {
-                        if conv.kind == 0 {
-                            (*cursor()).col += text.offset_from(cursor_text()) as i32;
-                        } else {
-                            let mut remaining = text.offset_from(allocated) as i32;
-                            let mut original = cursor_text();
-                            while *original != 0 && remaining > 0 {
-                                remaining -= 1;
-                                let n = utf8::reovim_utf_ptr2len(original);
-                                original = original.add(n as usize);
-                                (*cursor()).col += n;
-                            }
+                let line_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                if let Some(off) = find_illegal_utf8_offset(line_bytes) {
+                    if conv.kind == 0 {
+                        pos.col += off as i32;
+                    } else {
+                        let mut remaining = off as i32;
+                        let mut original = cursor_text();
+                        while *original != 0 && remaining > 0 {
+                            remaining -= 1;
+                            let n = utf8::reovim_utf_ptr2len(original);
+                            original = original.add(n as usize);
+                            pos.col += n;
                         }
-                        break 'scan;
                     }
-                    text = text.add(n);
+                    curwin.write(win::CURSOR, pos);
+                    break 'scan;
                 }
-                if (*cursor()).line
-                    == *(*curbuf)
-                        .cast::<u8>()
-                        .add(retired::mbyte_hf::buffer_lines())
-                        .cast::<i32>()
-                {
+                if pos.line == curbuf.line_count() {
                     break;
                 }
-                (*cursor()).line += 1;
-                (*cursor()).col = 0;
+                pos.line += 1;
+                pos.col = 0;
+                curwin.write(win::CURSOR, pos);
             }
-            ptr::write(cursor(), saved);
+            curwin.write(win::CURSOR, saved);
             retired::mbyte_hf::beep();
         }
         crate::allocation::xfree(allocated.cast());
@@ -960,16 +979,24 @@ export!(reovim_f_iconv, f_iconv, (args: *mut Value, ret: *mut Value, data: *mut 
 export!(reovim_utf_find_illegal, utf_find_illegal, () -> ());
 
 unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        list_alloc_ret(ret, *retired::mbyte_hf::widths_len() as isize);
-        for i in 0..*retired::mbyte_hf::widths_len() {
-            let row = (*retired::mbyte_hf::widths()).add(i);
-            let list = list_alloc(3);
-            list_append_number(list, (*row).first);
-            list_append_number(list, (*row).last);
-            list_append_number(list, (*row).width as i64);
-            list_append_list((*ret).data.list, list);
+    // SAFETY: Caller passes writable `rettv` and editor cellwidth table is valid on the main thread.
+    let (mut ret_val, rows) = unsafe {
+        let len = *retired::mbyte_hf::widths_len();
+        let slice = if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(*retired::mbyte_hf::widths(), len)
+        };
+        (ValueMut::from_raw(ret), slice)
+    };
+    let Some(mut outer) = ret_val.alloc_list(rows.len() as isize) else {
+        return;
+    };
+    for row in rows {
+        if let Some(mut inner) = outer.append_new_list(3) {
+            inner.append_number(row.first);
+            inner.append_number(row.last);
+            inner.append_number(i64::from(row.width));
         }
     }
 }
@@ -1526,5 +1553,17 @@ mod tests {
             sort_and_verify_cellwidths(&mut overlapping),
             Err(CellWidthError::Overlap(0x200))
         );
+    }
+
+    #[test]
+    fn skip_encoding_bytes_and_find_illegal_utf8_offset_work() {
+        assert_eq!(skip_encoding_bytes(b"2byte-sjis"), b"sjis");
+        assert_eq!(skip_encoding_bytes(b"8bit-latin1"), b"latin1");
+        assert_eq!(skip_encoding_bytes(b"utf-8"), b"utf-8");
+
+        assert_eq!(find_illegal_utf8_offset(b"hello world"), None);
+        assert_eq!(find_illegal_utf8_offset("한글 é".as_bytes()), None);
+        assert_eq!(find_illegal_utf8_offset(b"abc\xffdef"), Some(3));
+        assert_eq!(find_illegal_utf8_offset(b"\xc0\xaf"), Some(0));
     }
 }

@@ -79,17 +79,6 @@ macro_rules! export {
 }
 use crate::options::field;
 use crate::options::load;
-unsafe fn number(v: *mut Value) -> i64 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut error = false;
-        reovim_tv_get_number_chk(v, &mut error)
-    }
-}
-unsafe fn checked(v: *mut Value) -> i64 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { reovim_tv_get_number_chk(v, ptr::null_mut()) }
-}
 use reovim_base::typed_refs::{TabpageRef, WindowRef};
 
 fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
@@ -311,12 +300,15 @@ fn find_win_by_nr_or_id_live<'a>(
 }
 
 unsafe fn find_win_by_nr(arg: *mut Value, tp: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let nr = checked(arg) as i32;
-        let live_tp = reovim_base::typed_refs::LiveTabpage::from_raw(tp);
-        find_win_by_nr_live_view(nr, live_tp).map_or(ptr::null_mut(), |w| w.as_ptr())
-    }
+    // SAFETY: Caller passes valid `Value` and optional live `tabpage_T` on the editor main thread.
+    let (val, live_tp) = unsafe {
+        (
+            ValueRef::from_raw(arg),
+            reovim_base::typed_refs::LiveTabpage::from_raw(tp),
+        )
+    };
+    let nr = val.map_or(0, ValueRef::number_strict) as i32;
+    find_win_by_nr_live_view(nr, live_tp).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 export!(reovim_find_win_by_nr,find_win_by_nr,(arg:*mut Value,tp:*mut c_void)->*mut c_void);
 unsafe fn find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void {
@@ -325,28 +317,31 @@ unsafe fn find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void {
     find_win_by_nr_or_id_live(val).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 export!(reovim_find_win_by_nr_or_id,find_win_by_nr_or_id,(arg:*mut Value)->*mut c_void);
-unsafe fn find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if (*w).kind == UNKNOWN {
-            return *host::current_win();
-        }
-        let tp = if (*t).kind == UNKNOWN {
-            *host::current_tab()
-        } else {
-            let n = number(t) as i32;
+/// Pure Safe Rust lookup of a window by `(winnr, tabnr)` Vimscript arguments.
+fn find_tabwin_live<'a>(
+    w: Option<ValueRef<'_>>,
+    t: Option<ValueRef<'_>>,
+) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    let w = match w {
+        Some(v) if !v.is_unknown() => v,
+        _ => return host::curwin_live(),
+    };
+    let tp = match t {
+        Some(v) if !v.is_unknown() => {
+            let n = v.number_or_zero() as i32;
             if n < 0 {
-                ptr::null_mut()
-            } else {
-                find_tabpage(n)
+                return None;
             }
-        };
-        if tp.is_null() {
-            ptr::null_mut()
-        } else {
-            find_win_by_nr(w, tp)
+            find_tabpage_live(n)?
         }
-    }
+        _ => host::curtab_live()?,
+    };
+    find_win_by_nr_live_view(w.number_strict() as i32, Some(tp))
+}
+unsafe fn find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void {
+    // SAFETY: Caller passes valid `Value` pointers on the editor main thread.
+    let (wv, tv) = unsafe { (ValueRef::from_raw(w), ValueRef::from_raw(t)) };
+    find_tabwin_live(wv, tv).map_or(ptr::null_mut(), |win| win.as_ptr())
 }
 export!(reovim_find_tabwin,find_tabwin,(w:*mut Value,t:*mut Value)->*mut c_void);
 /// Pure Safe Rust recursive serializer for `winlayout()` frame trees.
@@ -554,60 +549,60 @@ fn get_winnr_live(tp: reovim_base::typed_refs::LiveTabpage<'_>, arg: Option<Valu
     };
     resolve_winnr_live(tp, query)
 }
-unsafe fn dict_nr(d: *mut Dict, key: &CStr, value: i64) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.to_bytes().len(), value);
-    }
+/// Builds a `getwininfo()` dictionary entry for a live window.
+fn get_win_info_live(
+    wp: reovim_base::typed_refs::LiveWindow<'_>,
+    tab: i16,
+    win: i16,
+) -> Option<DictMut<'static>> {
+    let mut d = DictMut::alloc()?;
+    // SAFETY: `wp` is a liveness-validated `win_T` on the editor main thread.
+    let textoff = unsafe {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(wp.as_ptr());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp.as_ptr())
+    };
+    d.add_number(b"tabnr", i64::from(tab));
+    d.add_number(b"winnr", i64::from(win));
+    d.add_number(b"winid", i64::from(wp.handle()));
+    d.add_number(b"height", i64::from(wp.view_height()));
+    d.add_number(b"status_height", i64::from(wp.status_height()));
+    d.add_number(b"winrow", i64::from(wp.row() + 1));
+    d.add_number(b"topline", i64::from(wp.topline()));
+    d.add_number(b"botline", i64::from(wp.botline() - 1));
+    d.add_number(b"leftcol", i64::from(wp.leftcol()));
+    d.add_number(b"winbar", i64::from(wp.bar_height()));
+    d.add_number(b"width", i64::from(wp.view_width()));
+    d.add_number(b"wincol", i64::from(wp.col() + 1));
+    let (bufnr, terminal, quick) = if let Some(buf) = wp.buffer() {
+        // SAFETY: `buf` is a liveness-validated `buf_T` owned by `wp`.
+        let (quick, terminal) = unsafe {
+            (
+                host::buffer_type(buf.as_ptr(), false),
+                host::buffer_type(buf.as_ptr(), true),
+            )
+        };
+        (buf.number(), terminal, quick)
+    } else {
+        (0, false, false)
+    };
+    d.add_number(b"bufnr", i64::from(bufnr));
+    d.add_number(b"textoff", i64::from(textoff));
+    d.add_number(b"terminal", i64::from(terminal));
+    d.add_number(b"quickfix", i64::from(quick));
+    d.add_number(
+        b"loclist",
+        i64::from(quick && !wp.read(reovim_base::typed_refs::win::LLIST_REF).is_null()),
+    );
+    d.add_vars(b"variables", wp);
+    Some(d)
 }
+
 unsafe fn get_win_info(wp: *mut c_void, tab: i16, win: i16) -> *mut Dict {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let d = reovim_tv_dict_alloc();
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(wp);
-        dict_nr(d, c"tabnr", i64::from(tab));
-        dict_nr(d, c"winnr", i64::from(win));
-        for (key, off, add) in [
-            (c"winid", crate::value::window::WIN_HANDLE, 0),
-            (c"height", crate::value::window::WIN_VIEW_HEIGHT, 0),
-            (c"status_height", crate::value::window::WIN_STATUS_HEIGHT, 0),
-            (c"winrow", crate::value::window::WIN_ROW, 1),
-            (c"topline", crate::value::window::WIN_TOPLINE, 0),
-            (c"botline", crate::value::window::WIN_BOTLINE, -1),
-            (c"leftcol", crate::value::window::WIN_LEFTCOL, 0),
-            (c"winbar", crate::value::window::WIN_BAR_HEIGHT, 0),
-            (c"width", crate::value::window::WIN_VIEW_WIDTH, 0),
-            (c"wincol", crate::value::window::WIN_COL, 1),
-        ] {
-            dict_nr(d, key, i64::from(load::<i32>(wp, off) + add));
-        }
-        let buf = load(wp, crate::value::window::WIN_BUFFER);
-        let quick = host::buffer_type(buf, false);
-        dict_nr(
-            d,
-            c"bufnr",
-            i64::from(load::<i32>(buf, crate::value::window::BUF_NUMBER)),
-        );
-        dict_nr(
-            d,
-            c"textoff",
-            i64::from(crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp)),
-        );
-        dict_nr(d, c"terminal", i64::from(host::buffer_type(buf, true)));
-        dict_nr(d, c"quickfix", i64::from(quick));
-        dict_nr(
-            d,
-            c"loclist",
-            i64::from(quick && !load::<*mut c_void>(wp, crate::value::window::WIN_LLIST).is_null()),
-        );
-        reovim_tv_dict_add_dict(
-            d,
-            c"variables".as_ptr().cast(),
-            9,
-            load(wp, crate::value::window::WIN_VARS),
-        );
-        d
-    }
+    // SAFETY: Caller guarantees `wp` is a live `win_T` on the editor main thread.
+    let Some(live_wp) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(wp) }) else {
+        return ptr::null_mut();
+    };
+    get_win_info_live(live_wp, tab, win).map_or(ptr::null_mut(), DictMut::into_raw)
 }
 export!(reovim_get_win_info,get_win_info,(wp:*mut c_void,tab:i16,win:i16)->*mut Dict);
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.
@@ -657,40 +652,34 @@ fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 export!(eval reovim_f_gettabinfo, f_gettabinfo);
-unsafe fn f_getwininfo(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let list = reovim_tv_list_alloc_ret(r, -2);
-        let target = if (*a).kind == UNKNOWN {
-            None
-        } else {
-            Some(number(a) as i32)
-        };
-        let mut tp = *host::first_tab();
-        let mut tab = 0i16;
-        while !tp.is_null() {
-            tab = tab.wrapping_add(1);
-            let mut win = 0i16;
-            let mut wp = reovim_base::typed_refs::LiveTabpage::from_raw(tp)
-                .and_then(first_win_live)
-                .map_or(ptr::null_mut(), |w| w.as_ptr());
-            while !wp.is_null() {
-                let visible = win_has_winnr(wp, tp);
-                win = win.wrapping_add(i16::from(visible));
-                if target.is_none_or(|id| load::<i32>(wp, crate::value::window::WIN_HANDLE) == id) {
-                    let d = get_win_info(wp, tab, if visible { win } else { 0 });
-                    reovim_tv_list_append_dict(list, d);
-                    if target.is_some() {
-                        return;
-                    }
+fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let Some(mut list) = ret.alloc_list(-2) else {
+        return;
+    };
+    let target = args.get(0).map(|v| v.number_or_zero() as i32);
+    let mut tp = host::firsttab_live();
+    let mut tab = 0i16;
+    while let Some(live_tp) = tp {
+        tab = tab.wrapping_add(1);
+        let mut win = 0i16;
+        let mut wp = first_win_live(live_tp);
+        while let Some(live_wp) = wp {
+            let visible = win_has_winnr_live(live_wp, live_tp);
+            win = win.wrapping_add(i16::from(visible));
+            if target.is_none_or(|id| live_wp.handle() == id) {
+                if let Some(d) = get_win_info_live(live_wp, tab, if visible { win } else { 0 }) {
+                    list.append_dict(d);
                 }
-                wp = load(wp, crate::value::window::WIN_NEXT)
+                if target.is_some() {
+                    return;
+                }
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
+            wp = live_wp.next();
         }
+        tp = live_tp.next();
     }
 }
-export!(reovim_f_getwininfo,f_getwininfo,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+export!(eval reovim_f_getwininfo, f_getwininfo);
 fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = match args.get(0) {
         None => tabpage_index(host::curtab_live().map_or(ptr::null_mut(), |tp| tp.as_ptr())),
@@ -751,62 +740,60 @@ fn f_win_id2tabwin(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 export!(eval reovim_f_win_id2tabwin, f_win_id2tabwin);
-unsafe fn f_win_gotoid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let id = number(a) as i32;
-        if load::<i32>(*host::current_win(), crate::value::window::WIN_HANDLE) == id {
-            (*r).data.number = 1;
-            return;
-        }
-        if host::locked() {
-            return;
-        }
-        let mut tp = ptr::null_mut();
-        let wp = win_id2wp_tp(id, &mut tp);
-        if !wp.is_null() {
-            if *host::visual_active()
-                && load::<*mut c_void>(wp, crate::value::window::WIN_BUFFER) != *host::current_buf()
-            {
-                crate::value::window::eval_retired::end_visual_mode()
+fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let id = args.number_or_zero(0) as i32;
+    if host::curwin_live().is_some_and(|w| w.handle() == id) {
+        ret.set_number(1);
+        return;
+    }
+    // SAFETY: `host::locked()` reads editor main-thread lock state.
+    if unsafe { host::locked() } {
+        return;
+    }
+    if let Some((wp, tp)) = win_id_to_live(id) {
+        // SAFETY: `tp` and `wp` are live editor structs returned by `win_id_to_live`.
+        unsafe {
+            if *host::visual_active() && wp.buffer() != host::curbuf_live() {
+                crate::value::window::eval_retired::end_visual_mode();
             }
-            crate::value::window::frame::reovim_goto_tabpage_win(tp, wp);
-            (*r).data.number = 1;
+            crate::value::window::frame::reovim_goto_tabpage_win(tp.as_ptr(), wp.as_ptr());
         }
+        ret.set_number(1);
     }
 }
-export!(reovim_f_win_gotoid,f_win_gotoid,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
-unsafe fn drag(a: *mut Value, r: *mut Value, status: bool) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+export!(eval reovim_f_win_gotoid, f_win_gotoid);
+
+fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
+    ret.set_number(0);
+    let Some(wp) = find_win_by_nr_or_id_live(args.get(0)) else {
+        return;
+    };
+    if wp.is_floating() {
+        return;
+    }
+    if !host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw())) {
+        host::error(1, "");
+        return;
+    }
+    let offset = args.number_or_zero(1) as i32;
+    // SAFETY: `wp` is a validated live non-floating window in the current tabpage.
     unsafe {
-        (*r).data.number = 0;
-        let wp = find_win_by_nr_or_id(a);
-        if wp.is_null() || load::<bool>(wp, crate::value::window::WIN_FLOATING) {
-            return;
-        }
-        if !tabpage_win_valid(*host::current_tab(), wp) {
-            host::error(1, "");
-            return;
-        }
-        let offset = number(a.add(1)) as i32;
         if status {
-            frame::win_drag_status_line(wp, offset);
+            frame::win_drag_status_line(wp.as_ptr(), offset);
         } else {
-            frame::win_drag_vsep_line(wp, offset);
+            frame::win_drag_vsep_line(wp.as_ptr(), offset);
         }
-        (*r).data.number = 1;
     }
+    ret.set_number(1);
 }
-unsafe fn f_win_move_separator(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { drag(a, r, false) }
+fn f_win_move_separator(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    drag_window(args, ret, false);
 }
-export!(reovim_f_win_move_separator,f_win_move_separator,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
-unsafe fn f_win_move_statusline(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { drag(a, r, true) }
+export!(eval reovim_f_win_move_separator, f_win_move_separator);
+fn f_win_move_statusline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    drag_window(args, ret, true);
 }
-export!(reovim_f_win_move_statusline,f_win_move_statusline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+export!(eval reovim_f_win_move_statusline, f_win_move_statusline);
 fn f_win_screenpos(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some(mut list) = ret.alloc_list(2) else {
         return;
@@ -854,38 +841,39 @@ fn classify_window_type(flags: WindowTypeFlags) -> Option<&'static CStr> {
     }
 }
 
-unsafe fn f_win_gettype(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        (*r).kind = STRING;
-        (*r).data.string = ptr::null_mut();
-        let wp = if (*a).kind == UNKNOWN {
-            *host::current_win()
-        } else {
-            find_win_by_nr_or_id(a)
+fn f_win_gettype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_empty_string();
+    let wp = match args.get(0) {
+        None => host::curwin_live(),
+        Some(arg) => find_win_by_nr_or_id_live(Some(arg)),
+    };
+    let flags = if let Some(win) = wp {
+        // SAFETY: `win` (and its buffer, if any) are live editor structs on the main thread.
+        let (is_quickfix_buf, is_autocmd, is_command) = unsafe {
+            (
+                win.buffer()
+                    .is_some_and(|b| host::buffer_type(b.as_ptr(), false)),
+                crate::value::window::eval_retired::reovim_window_aucmd(win.as_ptr()),
+                win.as_ptr() == *host::command_win(),
+            )
         };
-        let flags = if let Some(win) = reovim_base::typed_refs::LiveWindow::from_raw(wp) {
-            let is_quickfix_buf = win
-                .buffer()
-                .is_some_and(|b| host::buffer_type(b.as_ptr(), false));
-            WindowTypeFlags {
-                exists: true,
-                is_autocmd: crate::value::window::eval_retired::reovim_window_aucmd(wp),
-                is_preview: win.read(reovim_base::typed_refs::win::PREVIEW) != 0,
-                is_floating: win.is_floating(),
-                is_command: wp == *host::command_win(),
-                is_quickfix_buf,
-                has_llist: !win.read(reovim_base::typed_refs::win::LLIST_REF).is_null(),
-            }
-        } else {
-            WindowTypeFlags::default()
-        };
-        if let Some(s) = classify_window_type(flags) {
-            (*r).data.string = duplicate(s.as_ptr().cast(), s.to_bytes().len())
+        WindowTypeFlags {
+            exists: true,
+            is_autocmd,
+            is_preview: win.read(reovim_base::typed_refs::win::PREVIEW) != 0,
+            is_floating: win.is_floating(),
+            is_command,
+            is_quickfix_buf,
+            has_llist: !win.read(reovim_base::typed_refs::win::LLIST_REF).is_null(),
         }
+    } else {
+        WindowTypeFlags::default()
+    };
+    if let Some(s) = classify_window_type(flags) {
+        ret.set_bytes(s.to_bytes());
     }
 }
-export!(reovim_f_win_gettype,f_win_gettype,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+export!(eval reovim_f_win_gettype, f_win_gettype);
 fn window_metric(
     args: EvalArgs<'_>,
     ret: &mut ValueMut<'_>,
@@ -908,24 +896,27 @@ fn f_winwidth(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     window_metric(args, ret, |wp| Some(wp.view_width()));
 }
 export!(eval reovim_f_winwidth, f_winwidth);
-unsafe fn f_wincol(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*host::current_win());
-        (*r).data.number =
-            i64::from(load::<i32>(*host::current_win(), crate::value::window::WIN_WCOL) + 1)
-    }
+fn current_win_screen_coord(is_row: bool) -> i64 {
+    let Some(wp) = host::curwin_live() else {
+        return 1;
+    };
+    // SAFETY: `wp` is the live current window on the editor main thread.
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(wp.as_ptr()) };
+    let val = if is_row {
+        wp.read(reovim_base::typed_refs::win::WROW)
+    } else {
+        wp.read(reovim_base::typed_refs::win::WCOL)
+    };
+    i64::from(val + 1)
 }
-export!(reovim_f_wincol,f_wincol,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
-unsafe fn f_winline(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*host::current_win());
-        (*r).data.number =
-            i64::from(load::<i32>(*host::current_win(), crate::value::window::WIN_WROW) + 1)
-    }
+fn f_wincol(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_number(current_win_screen_coord(false));
 }
-export!(reovim_f_winline,f_winline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+export!(eval reovim_f_wincol, f_wincol);
+fn f_winline(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_number(current_win_screen_coord(true));
+}
+export!(eval reovim_f_winline, f_winline);
 fn f_winnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = host::curtab_live().map_or(0, |tp| get_winnr_live(tp, args.get(0)));
     ret.set_number(i64::from(n));
@@ -977,87 +968,96 @@ fn f_winrestcmd(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_bytes(text.as_bytes());
 }
 export!(eval reovim_f_winrestcmd, f_winrestcmd);
-unsafe fn f_winsaveview(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+/// Pure Safe Rust clamp for `winrestview()` topline bounds (`1..=max_lines`, or `0` if `max_lines <= 0`).
+fn clamp_topline(topline: i32, max_lines: i32) -> i32 {
+    let clamped = if topline <= 0 { 1 } else { topline };
+    clamped.min(max_lines)
+}
+
+fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let Some(mut d) = ret.alloc_dict() else {
+        return;
+    };
+    let Some(wp) = host::curwin_live() else {
+        return;
+    };
+    let pos = wp.read(reovim_base::typed_refs::win::CURSOR);
+    d.add_number(b"lnum", i64::from(pos.line));
+    d.add_number(b"col", i64::from(pos.col));
+    d.add_number(b"coladd", i64::from(pos.extra));
+    // SAFETY: Editor main-thread cursor-want refresh.
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant() };
+    d.add_number(
+        b"curswant",
+        i64::from(wp.read(reovim_base::typed_refs::win::CURSWANT)),
+    );
+    d.add_number(b"topline", i64::from(wp.topline()));
+    d.add_number(b"topfill", i64::from(wp.topfill()));
+    d.add_number(b"leftcol", i64::from(wp.leftcol()));
+    d.add_number(b"skipcol", i64::from(wp.skipcol()));
+}
+export!(eval reovim_f_winsaveview, f_winsaveview);
+
+fn f_winrestview(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
+    use reovim_base::typed_refs::win;
+    let Some(d) = args.check_dict(0) else {
+        return;
+    };
+    let Some(mut wp) = host::curwin_live_mut() else {
+        return;
+    };
+    let mut pos = wp.read(win::CURSOR);
+    let mut cursor_dirty = false;
+    if let Some(n) = d.get_number(b"lnum") {
+        pos.line = n as i32;
+        cursor_dirty = true;
+    }
+    if let Some(n) = d.get_number(b"col") {
+        pos.col = n as i32;
+        cursor_dirty = true;
+    }
+    if let Some(n) = d.get_number(b"coladd") {
+        pos.extra = n as i32;
+        cursor_dirty = true;
+    }
+    if cursor_dirty {
+        wp.write(win::CURSOR, pos);
+    }
+    if let Some(n) = d.get_number(b"curswant") {
+        wp.write(win::CURSWANT, n as i32);
+        wp.write(win::SET_CURSWANT, 0);
+    }
+    if let Some(n) = d.get_number(b"topline") {
+        // SAFETY: `wp` is the live current window on the editor main thread.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(wp.as_ptr(), n as i32) };
+    }
+    if let Some(n) = d.get_number(b"topfill") {
+        wp.write(win::TOPFILL, n as i32);
+    }
+    if let Some(n) = d.get_number(b"leftcol") {
+        wp.write(win::LEFTCOL, n as i32);
+    }
+    if let Some(n) = d.get_number(b"skipcol") {
+        wp.write(win::SKIPCOL, n as i32);
+    }
+    let w_ptr = wp.as_ptr();
+    let height = wp.read(win::HEIGHT);
+    let width = wp.read(win::WIDTH);
+    // SAFETY: `w_ptr` is the live current window on the editor main thread.
     unsafe {
-        reovim_tv_dict_alloc_ret(r);
-        let d = (*r).data.dict;
-        let p = load::<crate::value::mbyte::Position>(*host::current_win(), host::win_cursor());
-        dict_nr(d, c"lnum", i64::from(p.line));
-        dict_nr(d, c"col", i64::from(p.col));
-        dict_nr(d, c"coladd", i64::from(p.extra));
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant();
-        for (key, o) in [
-            (c"curswant", crate::value::window::WIN_CURSWANT),
-            (c"topline", crate::value::window::WIN_TOPLINE),
-            (c"topfill", crate::value::window::WIN_TOPFILL),
-            (c"leftcol", crate::value::window::WIN_LEFTCOL),
-            (c"skipcol", crate::value::window::WIN_SKIPCOL),
-        ] {
-            dict_nr(d, key, i64::from(load::<i32>(*host::current_win(), o)))
-        }
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(w_ptr);
+        win_new_height(w_ptr, height);
+        win_new_width(w_ptr, width);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(w_ptr);
+    }
+    if let (Some(mut curwin), Some(curbuf)) = (host::curwin_live_mut(), host::curbuf_live()) {
+        let clamped = clamp_topline(curwin.read(win::TOPLINE), curbuf.line_count());
+        curwin.write(win::TOPLINE, clamped);
+        // SAFETY: `curwin` is the live current window on the editor main thread.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(curwin.as_ptr(), true) };
     }
 }
-export!(reovim_f_winsaveview,f_winsaveview,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
-unsafe fn f_winrestview(a: *mut Value, _r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if host::check_dict(a, 0) == 0 {
-            return;
-        }
-        let d = (*a).data.dict;
-        let w = *host::current_win();
-        for (key, o) in [
-            (c"lnum", host::win_cursor()),
-            (
-                c"col",
-                host::win_cursor() + core::mem::offset_of!(crate::value::mbyte::Position, col),
-            ),
-            (
-                c"coladd",
-                host::win_cursor() + core::mem::offset_of!(crate::value::mbyte::Position, extra),
-            ),
-            (c"curswant", crate::value::window::WIN_CURSWANT),
-            (c"topline", crate::value::window::WIN_TOPLINE),
-            (c"topfill", crate::value::window::WIN_TOPFILL),
-            (c"leftcol", crate::value::window::WIN_LEFTCOL),
-            (c"skipcol", crate::value::window::WIN_SKIPCOL),
-        ] {
-            let item = reovim_tv_dict_find(d, key.as_ptr().cast(), key.to_bytes().len() as isize);
-            if !item.is_null() {
-                let n = number(ptr::addr_of_mut!((*item).value)) as i32;
-                if key == c"topline" {
-                    crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(w, n)
-                } else {
-                    *field::<i32>(w, o) = n;
-                    if key == c"curswant" {
-                        *field::<i32>(w, crate::value::window::WIN_SET_CURSWANT) = 0
-                    }
-                }
-            }
-        }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*host::current_win());
-        win_new_height(
-            *host::current_win(),
-            load(*host::current_win(), crate::value::window::WIN_HEIGHT),
-        );
-        win_new_width(
-            *host::current_win(),
-            load(*host::current_win(), crate::value::window::WIN_WIDTH),
-        );
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(*host::current_win());
-        let max = load::<i32>(*host::current_buf(), crate::value::window::BUF_LINES);
-        let top = field::<i32>(*host::current_win(), crate::value::window::WIN_TOPLINE);
-        if *top <= 0 {
-            *top = 1
-        }
-        if *top > max {
-            *top = max
-        }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(*host::current_win(), true);
-    }
-}
-export!(reovim_f_winrestview,f_winrestview,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+export!(eval reovim_f_winrestview, f_winrestview);
 // DEFAULT_MAXPATHL in the pinned editor; unusual larger host paths use heap storage.
 #[repr(C)]
 struct ExecuteContext {
@@ -1237,93 +1237,109 @@ unsafe fn win_execute_after(args: *mut c_void) {
     }
 }
 export!(reovim_win_execute_after,win_execute_after,(args:*mut c_void)->());
-unsafe fn f_win_execute(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+/// Pure Safe Rust flag encoder for `win_splitmove()` option dictionary.
+fn encode_splitmove_flags(vertical: bool, rightbelow: Option<bool>) -> i32 {
+    let mut flags = if vertical { 2 } else { 0 };
+    if let Some(rb) = rightbelow {
+        flags |= if rb { 0x40 } else { 0x80 };
+    }
+    flags
+}
+
+fn f_win_execute(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_empty_string();
+    let id = args.number_or_zero(0) as i32;
+    let Some((wp, tp)) = win_id_to_live(id) else {
+        return;
+    };
+    let mut local = core::mem::MaybeUninit::<ExecuteContext>::uninit();
+    let mut storage = Vec::new();
+    let ctx = if crate::value::window::PATH_SIZE == 4096
+        && EXEC_SIZE == core::mem::size_of::<ExecuteContext>()
+    {
+        local.as_mut_ptr().cast()
+    } else {
+        storage.resize(EXEC_SIZE.div_ceil(core::mem::size_of::<usize>()), 0usize);
+        storage.as_mut_ptr().cast()
+    };
+    // SAFETY: `wp` and `tp` are live editor structs; `args` and `ret` are valid builtin slots.
     unsafe {
-        (*r).kind = STRING;
-        (*r).data.string = ptr::null_mut();
-        let id = number(a) as i32;
-        let mut tp = ptr::null_mut();
-        let wp = win_id2wp_tp(id, &mut tp);
-        if wp.is_null() || tp.is_null() {
-            return;
+        if win_execute_before(ctx, wp.as_ptr(), tp.as_ptr()) {
+            eval_retired::execute_common(args.as_ptr(), ret.as_ptr(), 1);
         }
-        let mut local = core::mem::MaybeUninit::<ExecuteContext>::uninit();
-        let mut storage = Vec::new();
-        let args = if crate::value::window::PATH_SIZE == 4096
-            && EXEC_SIZE == core::mem::size_of::<ExecuteContext>()
-        {
-            local.as_mut_ptr().cast()
-        } else {
-            storage.resize(EXEC_SIZE.div_ceil(core::mem::size_of::<usize>()), 0usize);
-            storage.as_mut_ptr().cast()
+        win_execute_after(ctx);
+    }
+}
+export!(eval reovim_f_win_execute, f_win_execute);
+
+/// Switches focus to a validated live window on the editor main thread.
+#[inline]
+fn goto_window_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
+    // SAFETY: `win` is a liveness-validated `win_T` in the current tabpage.
+    unsafe { crate::value::window::frame::reovim_win_goto(win.as_ptr()) };
+}
+
+fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let wp = find_win_by_nr_or_id_live(args.get(0));
+    let target = find_win_by_nr_or_id_live(args.get(1));
+    let old = host::curwin_live();
+    let curtab = host::curtab_live();
+    ret.set_number(-1);
+    let (Some(wp), Some(target), Some(curtab)) = (wp, target, curtab) else {
+        host::error(2, "");
+        return;
+    };
+    if wp == target
+        || !tabpage_win_valid_live(curtab, wp.raw())
+        || !tabpage_win_valid_live(curtab, target.raw())
+        || target.is_floating()
+    {
+        host::error(2, "");
+        return;
+    }
+    let (flags, size) = if args.get(2).is_some() {
+        let Some(d) = args.check_dict(2) else {
+            return;
         };
-        if win_execute_before(args, wp, tp) {
-            eval_retired::execute_common(a, r, 1)
-        }
-        win_execute_after(args);
-    }
-}
-export!(reovim_f_win_execute,f_win_execute,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
-unsafe fn f_win_splitmove(a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let wp = find_win_by_nr_or_id(a);
-        let target = find_win_by_nr_or_id(a.add(1));
-        let old = *host::current_win();
-        (*r).data.number = -1;
-        if wp.is_null()
-            || target.is_null()
-            || wp == target
-            || !tabpage_win_valid(*host::current_tab(), wp)
-            || !tabpage_win_valid(*host::current_tab(), target)
-            || load::<bool>(target, crate::value::window::WIN_FLOATING)
-        {
-            host::error(2, "");
-            return;
-        }
-        let mut flags = 0;
-        let mut size = 0;
-        if (*a.add(2)).kind != UNKNOWN {
-            if host::check_dict(a, 2) == 0 {
-                return;
-            }
-            let d = (*a.add(2)).data.dict;
-            if reovim_tv_dict_get_number_def(d, c"vertical".as_ptr().cast(), 0) != 0 {
-                flags |= 2
-            }
-            let item = reovim_tv_dict_find(d, c"rightbelow".as_ptr().cast(), -1);
-            if !item.is_null() {
-                flags |= if number(ptr::addr_of_mut!((*item).value)) != 0 {
-                    0x40
-                } else {
-                    0x80
-                }
-            }
-            size = reovim_tv_dict_get_number_def(d, c"size".as_ptr().cast(), 0) as i32;
-        }
-        if crate::value::window::eval_retired::reovim_window_aucmd(wp)
+        let vertical = d.get_number_or(b"vertical", 0) != 0;
+        let rightbelow = d.get_number(b"rightbelow").map(|v| v != 0);
+        let size = d.get_number_or(b"size", 0) as i32;
+        (encode_splitmove_flags(vertical, rightbelow), size)
+    } else {
+        (0, 0)
+    };
+    // SAFETY: `wp` is a validated live window on the editor main thread.
+    let disallowed = unsafe {
+        crate::value::window::eval_retired::reovim_window_aucmd(wp.as_ptr())
             || host::locked()
-            || crate::value::window::frame::reovim_check_split_disallowed(wp) == 0
+            || crate::value::window::frame::reovim_check_split_disallowed(wp.as_ptr()) == 0
+    };
+    if disallowed {
+        return;
+    }
+    if host::curwin_live() != Some(target) {
+        goto_window_live(target);
+    }
+    if host::curwin_live() == Some(target)
+        && host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw()))
+    {
+        // SAFETY: `wp` is still valid in the current tabpage and `target` is current.
+        if unsafe { crate::value::window::frame::reovim_win_splitmove(wp.as_ptr(), size, flags) }
+            == 1
         {
-            return;
+            ret.set_number(0);
         }
-        if *host::current_win() != target {
-            crate::value::window::frame::reovim_win_goto(target)
-        }
-        if *host::current_win() == target && tabpage_win_valid(*host::current_tab(), wp) {
-            if crate::value::window::frame::reovim_win_splitmove(wp, size, flags) == 1 {
-                (*r).data.number = 0
-            }
-        } else {
-            host::error(3, "")
-        }
-        if old != *host::current_win() && tabpage_win_valid(*host::current_tab(), old) {
-            crate::value::window::frame::reovim_win_goto(old)
-        }
+    } else {
+        host::error(3, "");
+    }
+    if let Some(old_win) = old
+        && host::curwin_live() != Some(old_win)
+        && host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, old_win.raw()))
+    {
+        goto_window_live(old_win);
     }
 }
-export!(reovim_f_win_splitmove,f_win_splitmove,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+export!(eval reovim_f_win_splitmove, f_win_splitmove);
 fn f_getcmdwintype(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let bytes = [reovim_base::editor_globals::cmdwin_type() as u8];
     ret.set_bytes(&bytes);
@@ -3045,5 +3061,21 @@ mod window_layout_tests {
             compute_window_fraction(10, 20),
             Some((10 * FRACTION_MULT + FRACTION_MULT / 2) / 20)
         );
+    }
+
+    #[test]
+    fn clamp_topline_and_splitmove_flags_match_vim_semantics() {
+        assert_eq!(clamp_topline(0, 10), 1);
+        assert_eq!(clamp_topline(-5, 10), 1);
+        assert_eq!(clamp_topline(5, 10), 5);
+        assert_eq!(clamp_topline(25, 10), 10);
+        assert_eq!(clamp_topline(1, 0), 0);
+
+        assert_eq!(encode_splitmove_flags(false, None), 0);
+        assert_eq!(encode_splitmove_flags(true, None), 2);
+        assert_eq!(encode_splitmove_flags(false, Some(true)), 0x40);
+        assert_eq!(encode_splitmove_flags(false, Some(false)), 0x80);
+        assert_eq!(encode_splitmove_flags(true, Some(true)), 0x42);
+        assert_eq!(encode_splitmove_flags(true, Some(false)), 0x82);
     }
 }

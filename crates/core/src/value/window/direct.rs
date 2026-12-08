@@ -1310,7 +1310,6 @@ pub mod host_fns {
     }
 
     // --- Pass-2 collapsed callbacks ---
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict as check_dict;
     #[inline]
     pub(crate) unsafe fn conceal_line(w: *mut c_void, line: i32) -> bool {
         // SAFETY: caller upholds window pointer and line index preconditions of `decor_conceal_line`.
