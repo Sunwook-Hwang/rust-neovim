@@ -37,6 +37,55 @@ fn format_visual_showcmd_into(out: &mut [u8], spec: VisualShowcmd) -> usize {
 const COLS: usize = 10;
 const CAPACITY: usize = 41;
 
+/// Safe Rust runtime state for `'showcmd'` push/pop buffer and display flags,
+/// replacing `OLD_SHOWCMD_BUF`, `SHOWCMD_IS_CLEAR`, and `SHOWCMD_VISUAL` `SyncCell`s.
+struct ShowcmdState {
+    saved: [u8; CAPACITY],
+    is_clear: bool,
+    visual: bool,
+}
+
+impl ShowcmdState {
+    const fn new() -> Self {
+        Self {
+            saved: [0; CAPACITY],
+            is_clear: true,
+            visual: false,
+        }
+    }
+
+    fn push_from_cstr(&mut self, src: &[u8]) {
+        let len = src.len().min(CAPACITY - 1);
+        self.saved[..len].copy_from_slice(&src[..len]);
+        self.saved[len] = 0;
+    }
+
+    fn pop_into_slice(&self, dst: &mut [u8]) -> usize {
+        if dst.is_empty() {
+            return 0;
+        }
+        let saved_len = self
+            .saved
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(CAPACITY - 1);
+        let len = saved_len.min(dst.len() - 1);
+        dst[..len].copy_from_slice(&self.saved[..len]);
+        dst[len] = 0;
+        len
+    }
+}
+
+std::thread_local! {
+    static SHOWCMD_STATE: core::cell::RefCell<ShowcmdState> =
+        const { core::cell::RefCell::new(ShowcmdState::new()) };
+}
+
+#[inline]
+fn with_showcmd_state<R>(f: impl FnOnce(&mut ShowcmdState) -> R) -> R {
+    SHOWCMD_STATE.with(|cell| f(&mut cell.borrow_mut()))
+}
+
 unsafe fn enabled() -> bool {
     unsafe {
         *crate::startup::globals_retired::p_sc
@@ -56,7 +105,7 @@ unsafe fn limit() -> usize {
 unsafe fn display_showcmd() {
     unsafe {
         let clear = *crate::value::normal_mode::host::showcmd() == 0;
-        *crate::value::normal_mode::host::showcmd_clear() = clear;
+        with_showcmd_state(|s| s.is_clear = clear);
         match **crate::startup::globals_retired::p_sloc
             .get()
             .cast_const()
@@ -198,11 +247,14 @@ pub(super) unsafe fn clear_showcmd() {
             && !crate::input::buffer::reovim_char_avail()
         {
             selection_size();
-            *crate::value::normal_mode::host::showcmd_visual() = true;
+            with_showcmd_state(|s| s.visual = true);
         } else {
             *crate::value::normal_mode::host::showcmd() = 0;
-            *crate::value::normal_mode::host::showcmd_visual() = false;
-            if *crate::value::normal_mode::host::showcmd_clear() {
+            let already_clear = with_showcmd_state(|s| {
+                s.visual = false;
+                s.is_clear
+            });
+            if already_clear {
                 return;
             }
         }
@@ -241,9 +293,8 @@ pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
         {
             return false;
         }
-        if *crate::value::normal_mode::host::showcmd_visual() {
+        if with_showcmd_state(|s| core::mem::replace(&mut s.visual, false)) {
             *crate::value::normal_mode::host::showcmd() = 0;
-            *crate::value::normal_mode::host::showcmd_visual() = false;
         }
         if c < 0 {
             let mut p = crate::value::normal_mode::host::showcmd_ignored();
@@ -308,11 +359,9 @@ export!(reovim_del_from_showcmd,del_from_showcmd,(count:i32) -> ());
 unsafe fn push_showcmd() {
     unsafe {
         if enabled() {
-            ptr::copy_nonoverlapping(
-                crate::value::normal_mode::host::showcmd(),
-                crate::value::normal_mode::host::saved_showcmd(),
-                string_len(crate::value::normal_mode::host::showcmd()) + 1,
-            );
+            let src = core::ffi::CStr::from_ptr(crate::value::normal_mode::host::showcmd().cast())
+                .to_bytes();
+            with_showcmd_state(|s| s.push_from_cstr(src));
         }
     }
 }
@@ -321,11 +370,13 @@ export!(reovim_push_showcmd,push_showcmd,() -> ());
 unsafe fn pop_showcmd() {
     unsafe {
         if enabled() {
-            ptr::copy_nonoverlapping(
-                crate::value::normal_mode::host::saved_showcmd(),
+            let dst = core::slice::from_raw_parts_mut(
                 crate::value::normal_mode::host::showcmd(),
-                string_len(crate::value::normal_mode::host::saved_showcmd()) + 1,
+                CAPACITY,
             );
+            with_showcmd_state(|s| {
+                let _ = s.pop_into_slice(dst);
+            });
             display_showcmd();
         }
     }
@@ -382,5 +433,41 @@ mod showcmd_safe_tests {
         let n = super::append_showcmd_tail(&mut buf, n, b"ABCDEFGHIJKLM", 10);
         assert_eq!(n, 10);
         assert_eq!(&buf[..11], b"DEFGHIJKLM\0");
+    }
+
+    #[test]
+    fn showcmd_state_push_pop_and_current_oap_guard_unwind() {
+        let mut st = super::ShowcmdState::new();
+        assert!(st.is_clear);
+        assert!(!st.visual);
+
+        st.push_from_cstr(b"3dw");
+        let mut out = [0xAAu8; super::CAPACITY];
+        let len = st.pop_into_slice(&mut out);
+        assert_eq!(len, 3);
+        assert_eq!(&out[..4], b"3dw\0");
+
+        // Truncates safely to dst.len() - 1.
+        let mut tiny = [0xAAu8; 3];
+        let len2 = st.pop_into_slice(&mut tiny);
+        assert_eq!(len2, 2);
+        assert_eq!(&tiny[..3], b"3d\0");
+
+        // CurrentOapGuard restores previous pointer even across unwind.
+        let sentinel = core::ptr::without_provenance_mut::<core::ffi::c_void>(0x1234);
+        assert!(super::super::with_normal_runtime(|r| r
+            .current_oap
+            .is_null()));
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = super::super::CurrentOapGuard::push(sentinel);
+            assert_eq!(
+                super::super::with_normal_runtime(|r| r.current_oap),
+                sentinel
+            );
+            panic!("simulated normal_enter panic");
+        });
+        assert!(super::super::with_normal_runtime(|r| r
+            .current_oap
+            .is_null()));
     }
 }

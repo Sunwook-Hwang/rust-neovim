@@ -374,12 +374,57 @@ fn unshift_key_from_pairs(key: i32, pairs: &[i32]) -> i32 {
     key
 }
 
+/// Safe Rust runtime state for Normal-mode operator-pending pointer and saved Visual mode,
+/// replacing `CURRENT_OAP` and `VISUAL_MODE_ORIG` `SyncCell`s in `normal_mode/retired.rs`.
+pub(super) struct NormalModeRuntimeState {
+    pub(super) current_oap: *mut c_void,
+    pub(super) visual_mode_orig: i32,
+}
+
+impl NormalModeRuntimeState {
+    const fn new() -> Self {
+        Self {
+            current_oap: ptr::null_mut(),
+            visual_mode_orig: 0,
+        }
+    }
+}
+
+std::thread_local! {
+    static NORMAL_RUNTIME: core::cell::RefCell<NormalModeRuntimeState> =
+        const { core::cell::RefCell::new(NormalModeRuntimeState::new()) };
+}
+
+#[inline]
+pub(super) fn with_normal_runtime<R>(f: impl FnOnce(&mut NormalModeRuntimeState) -> R) -> R {
+    NORMAL_RUNTIME.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+/// Unwind-safe RAII guard swapping `current_oap` for the duration of `normal_enter`.
+pub(super) struct CurrentOapGuard {
+    previous: *mut c_void,
+}
+
+impl CurrentOapGuard {
+    pub(super) fn push(next: *mut c_void) -> Self {
+        let previous = with_normal_runtime(|s| core::mem::replace(&mut s.current_oap, next));
+        Self { previous }
+    }
+}
+
+impl Drop for CurrentOapGuard {
+    fn drop(&mut self) {
+        let prev = self.previous;
+        with_normal_runtime(|s| s.current_oap = prev);
+    }
+}
+
 /// Check if an operator was started but not finished yet.
 /// Includes typing a count or a register name.
 unsafe fn op_pending() -> bool {
     // SAFETY: Reads the live operator-pending state pointers on the main editor thread.
     unsafe {
-        let cur = *host::current_oap();
+        let cur = with_normal_runtime(|s| s.current_oap);
         let snapshot = if cur.is_null() {
             OpPendingSnapshot {
                 has_oap: false,
@@ -418,10 +463,11 @@ export!(reovim_set_vcount_ca,set_vcount_ca,(cap:*mut c_void,set_prevcount:*mut b
 
 /// Undo the Visual mode change made by an uppercase Visual operator.
 unsafe fn restore_visual_mode() {
-    unsafe {
-        if *host::visual_mode_orig() != 0 {
-            *field::<i32>(*host::current_buf(), 1448_usize) = *host::visual_mode_orig();
-            *host::visual_mode_orig() = 0;
+    let orig = with_normal_runtime(|s| core::mem::replace(&mut s.visual_mode_orig, 0));
+    if orig != 0 {
+        // SAFETY: Caller guarantees `current_buf` is initialized on the main editor thread.
+        unsafe {
+            *field::<i32>(*host::current_buf(), 1448_usize) = orig;
         }
     }
 }
@@ -879,7 +925,9 @@ unsafe fn v_visop(cap: *mut c_void) {
         let c = cmdchar(cap);
         let plan = translate_visual_operator(*c, reovim_base::editor_globals::visual_mode());
         if plan.force_linewise {
-            *host::visual_mode_orig() = reovim_base::editor_globals::visual_mode();
+            with_normal_runtime(|s| {
+                s.visual_mode_orig = reovim_base::editor_globals::visual_mode()
+            });
             reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
         } else if plan.set_curswant_maxcol {
             *field::<i32>(*host::current_win(), 148_usize) = MAXCOL;
@@ -900,7 +948,9 @@ unsafe fn nv_subst(cap: *mut c_void) {
         if *host::visual_active() {
             // "vs" and "vS" are the same as "vc"
             if *cmdchar(cap) == i32::from(b'S') {
-                *host::visual_mode_orig() = reovim_base::editor_globals::visual_mode();
+                with_normal_runtime(|s| {
+                    s.visual_mode_orig = reovim_base::editor_globals::visual_mode()
+                });
                 reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
             }
             *cmdchar(cap) = i32::from(b'c');
@@ -1364,7 +1414,9 @@ unsafe fn nv_replace_mode(cap: *mut c_void) {
             // "R" is replace lines
             *cmdchar(cap) = i32::from(b'c');
             *field::<i32>(cap, 16_usize) = 0;
-            *host::visual_mode_orig() = reovim_base::editor_globals::visual_mode(); // remember original area for gv
+            with_normal_runtime(|s| {
+                s.visual_mode_orig = reovim_base::editor_globals::visual_mode()
+            }); // remember original area for gv
             reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
             nv_operator(cap);
             return;

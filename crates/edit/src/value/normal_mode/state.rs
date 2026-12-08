@@ -47,13 +47,11 @@ unsafe fn normal_enter(cmdwin: bool, noexmode: bool) {
         let mut storage = MaybeUninit::uninit();
         let s = storage.as_mut_ptr();
         normal_state_init(s);
-        let previous =
-            crate::value::normal_mode::host::current_oap().replace((&raw mut (*s).oa).cast());
+        let _oap_guard = super::CurrentOapGuard::push((&raw mut (*s).oa).cast());
         (*s).cmdwin = cmdwin;
         (*s).noexmode = noexmode;
         (*s).toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
         crate::input::state::reovim_state_enter(&raw mut (*s).state);
-        *crate::value::normal_mode::host::current_oap() = previous;
     }
 }
 export!(reovim_normal_enter,normal_enter,(cmdwin:bool,noexmode:bool) -> ());

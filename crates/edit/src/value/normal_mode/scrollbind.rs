@@ -1,10 +1,9 @@
 //! Scroll-bound windows track their relative vertical position across Normal commands.
 use super::*;
 use crate::cursor::{plines, viewport::scroll};
-use core::ffi::CStr;
-use reovim_base::SyncCell;
+use core::{cell::Cell, ffi::CStr};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PreviousView {
     window: *mut c_void,
     buffer: *mut c_void,
@@ -12,14 +11,22 @@ struct PreviousView {
     left: i32,
 }
 
+impl PreviousView {
+    const fn empty() -> Self {
+        Self {
+            window: ptr::null_mut(),
+            buffer: ptr::null_mut(),
+            top: 0,
+            left: 0,
+        }
+    }
+}
+
 // Normal and Insert commands run on the editor thread. Like the original function
 // statics, these values persist between the pre-command and post-command checks.
-static PREVIOUS: SyncCell<PreviousView> = SyncCell::new(PreviousView {
-    window: ptr::null_mut(),
-    buffer: ptr::null_mut(),
-    top: 0,
-    left: 0,
-});
+std::thread_local! {
+    static PREVIOUS: Cell<PreviousView> = const { Cell::new(PreviousView::empty()) };
+}
 
 unsafe fn get_vtopline(win: *mut c_void) -> i32 {
     unsafe {
@@ -125,7 +132,7 @@ pub(super) unsafe fn do_check_scrollbind(check: bool) {
                 .read(reovim_state::typed_refs::win::SCROLLBIND)
                 != 0
         {
-            let previous = *PREVIOUS.get();
+            let previous = PREVIOUS.with(Cell::get);
             if reovim_base::editor_globals::did_syncbind() {
                 reovim_base::editor_globals::set_did_syncbind(false);
             } else if win == previous.window {
@@ -150,15 +157,17 @@ pub(super) unsafe fn do_check_scrollbind(check: bool) {
             *field::<i32>(*crate::value::normal_mode::host::current_win(), bind_pos) = top;
         }
         let win = *crate::value::normal_mode::host::current_win();
-        *PREVIOUS.get() = PreviousView {
-            window: win,
-            buffer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-            top,
-            left: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::LEFTCOL),
-        };
+        PREVIOUS.with(|cell| {
+            cell.set(PreviousView {
+                window: win,
+                buffer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast(),
+                top,
+                left: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::LEFTCOL),
+            });
+        });
     }
 }
 export!(reovim_do_check_scrollbind,do_check_scrollbind,(check:bool) -> ());
