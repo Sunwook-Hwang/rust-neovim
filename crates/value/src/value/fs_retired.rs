@@ -32,19 +32,20 @@ pub(super) fn fs_lstat(path: &core::ffi::CStr) -> Option<FileData> {
         .map(|info| FileData::from_stat(&info))
 }
 
+fn format_scope_error<'a>(scope: &[u8], out: &'a mut [u8; 1025]) -> &'a core::ffi::CStr {
+    const PREFIX: &[u8] = b"E475: Invalid value for argument scope: ";
+    let prefix_len = PREFIX.len();
+    out[..prefix_len].copy_from_slice(PREFIX);
+    let copy_len = scope.len().min(out.len() - 1 - prefix_len);
+    out[prefix_len..prefix_len + copy_len].copy_from_slice(&scope[..copy_len]);
+    let nul_pos = prefix_len + copy_len;
+    out[nul_pos] = 0;
+    core::ffi::CStr::from_bytes_until_nul(&out[..=nul_pos]).unwrap_or(c"")
+}
+
 pub(super) fn fs_scope_error(scope: &core::ffi::CStr) {
-    // SAFETY: `scope` is a valid NUL-terminated `CStr` and `e_invargNval` is a static error format on the main thread.
-    unsafe {
-        crate::message::semsg_fmt(
-            crate::os_shell::reovim_text_gettext(
-                (&raw const crate::startup::globals_retired::e_invargNval).cast(),
-            ),
-            &[
-                crate::message::FormatArg::Str(c"scope".as_ptr().cast::<u8>()),
-                crate::message::FormatArg::Str(scope.as_ptr().cast::<u8>()),
-            ],
-        );
-    }
+    let mut buf = [0u8; 1025];
+    crate::message::emsg_cstr(format_scope_error(scope.to_bytes(), &mut buf));
 }
 
 pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&core::ffi::CStr>) {
@@ -235,4 +236,23 @@ eval_entry! {
     "f_simplify" => entry_f_simplify => reovim_fs_simplify;
     "f_tempname" => entry_f_tempname => reovim_fs_tempname;
     "f_writefile" => entry_f_writefile => reovim_fs_writefile;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_scope_error;
+
+    #[test]
+    fn format_scope_error_formats_and_truncates_to_iosize() {
+        let mut buf = [0u8; 1025];
+        assert_eq!(
+            format_scope_error(b"bad", &mut buf),
+            c"E475: Invalid value for argument scope: bad"
+        );
+
+        let long = [b'x'; 2000];
+        let truncated = format_scope_error(&long, &mut buf);
+        assert_eq!(truncated.to_bytes().len(), 1024);
+        assert!(truncated.to_bytes().starts_with(b"E475: Invalid value for argument scope: "));
+    }
 }

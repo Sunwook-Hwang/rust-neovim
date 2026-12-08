@@ -4,21 +4,13 @@ use crate::ffi::libc_ext::{fprintf, fputs};
 use crate::garray::GArray;
 use crate::options::bytes;
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::{LiveBuffer, buf};
 /// `sizeof(aentry_T)`
 const AENTRY_SIZE: usize = 16;
 /// `MAXPATHL`
 pub(super) const MAXPATHL: usize = 4096;
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
-unsafe fn buffer_name(buffer: *const c_void, index: usize) -> *mut u8 {
-    unsafe {
-        buffer
-            .cast::<u8>()
-            .add(super::retired::reovim_session_path_offsets[index])
-            .cast::<*mut u8>()
-            .read()
-    }
-}
 fn should_use_short_name(
     has_short: bool,
     same_flags: bool,
@@ -30,14 +22,11 @@ fn should_use_short_name(
 }
 
 /// # Safety
-/// Native buffer names, flag identity and session globals are live.
-pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
-    buffer: *const c_void,
-    flags: *const u32,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `buffer`, `flags`, and session globals are live.
+/// `flags` and session globals are live.
+pub(super) unsafe fn ses_get_fname(buffer: LiveBuffer<'_>, flags: *const u32) -> *mut u8 {
+    // SAFETY: Caller guarantees `flags` and session globals are live.
     unsafe {
-        let short = buffer_name(buffer, 0);
+        let short = buffer.read(buf::SFNAME);
         let ssop_ptr = super::retired::ssop_flags_ptr();
         let autochdir = *crate::startup::globals_retired::p_acd
             .get()
@@ -52,7 +41,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
         ) {
             short
         } else {
-            buffer_name(buffer, 1)
+            buffer.read(buf::FULL_NAME)
         }
     }
 }
@@ -90,6 +79,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
     name: *const u8,
     flags: *const u32,
 ) -> i32 {
+    // SAFETY: Caller guarantees `file`, `name`, and `flags` are valid.
     unsafe {
         let escaped = reovim_ses_escape_fname(name, flags);
         let result = i32::from(fputs(escaped, file) >= 0);
@@ -98,15 +88,16 @@ pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
     }
 }
 /// # Safety
-/// Native file/buffer/flags follow ses_fname's original contract.
-pub unsafe extern "C-unwind" fn reovim_ses_fname(
+/// `file`, `flags`, and Native filename services are valid.
+pub(super) unsafe fn ses_fname(
     file: *mut c_void,
-    buffer: *const c_void,
+    buffer: LiveBuffer<'_>,
     flags: *const u32,
     eol: bool,
 ) -> i32 {
+    // SAFETY: Caller guarantees `file`, `flags`, and filename services are valid.
     unsafe {
-        let name = reovim_ses_get_fname(buffer, flags);
+        let name = ses_get_fname(buffer, flags);
         if reovim_ses_put_fname(file, name, flags) == 0
             || (eol && fprintf(file, c"\n".as_ptr().cast()) < 0)
         {
@@ -208,11 +199,11 @@ fn encode_view_name<const UNIX: bool>(name: &[u8], output: &mut [u8], flags: u32
 pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
     // SAFETY: Caller guarantees current buffer and `p_vdir` are live Native state.
     unsafe {
-        let current_buffer = *crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*const c_void>();
-        let full = buffer_name(current_buffer, 1);
+        let Some(current_buffer) = crate::value::window::host::curbuf_live() else {
+            let _ = super::retired::emsg(c"E32: No file name".as_ptr().cast());
+            return ptr::null_mut();
+        };
+        let full = current_buffer.read(buf::FULL_NAME);
         if full.is_null() {
             let _ = super::retired::emsg(c"E32: No file name".as_ptr().cast());
             return ptr::null_mut();

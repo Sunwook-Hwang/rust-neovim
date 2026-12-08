@@ -419,11 +419,15 @@ fn get_buffer_lines_live(
             return;
         };
         while s_line <= e_line {
-            list.append_bytes(retired::native_line_bytes(live_buf, s_line));
+            crate::storage::memline::native::with_buf_line(live_buf, s_line, |bytes| {
+                list.append_bytes(bytes);
+            });
             s_line += 1;
         }
     } else if start >= 1 && start <= count {
-        ret.set_bytes(retired::native_line_bytes(live_buf, start));
+        crate::storage::memline::native::with_buf_line(live_buf, start, |bytes| {
+            ret.set_bytes(bytes);
+        });
     }
 }
 fn getbufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, retlist: bool) {
@@ -585,7 +589,9 @@ fn set_buffer_lines(
             }
             if !append && line_number <= curbuf_lines() {
                 let old_length = crate::value::window::host::curbuf_live().map_or(0, |cb| {
-                    retired::native_line_bytes(cb, line_number).len() as i32
+                    crate::storage::memline::native::with_buf_line(cb, line_number, |bytes| {
+                        bytes.len() as i32
+                    })
                 });
                 if retired::u_savesub(line_number) != 0
                     && retired::native_replace(line_number, &line_cstr, true) != 0
@@ -783,11 +789,6 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         };
         let mut concatenated = false;
         if !live_buf.read(buf::PROMPT_APPEND) {
-            let left = if number > 0 {
-                retired::native_line_bytes(live_ro, number)
-            } else {
-                b""
-            };
             let target = if lines_kind == LIST {
                 let list = (*lines).data.list;
                 if !list.is_null() && (*list).len > 0 {
@@ -804,7 +805,13 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             if let Some(target_ref) = ValueRef::from_raw(target) {
                 let mut nbuf = [0u8; 65];
                 let right = target_ref.str_bytes(&mut nbuf).unwrap_or(b"");
-                let new = concatenate_bytes(left, right);
+                let new = if number > 0 {
+                    crate::storage::memline::native::with_buf_line(live_ro, number, |left| {
+                        concatenate_bytes(left, right)
+                    })
+                } else {
+                    concatenate_bytes(b"", right)
+                };
                 (*target).clear();
                 (*target).set_owned_string(new);
             }
@@ -890,50 +897,55 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
             } else {
                 live_buf.as_ref().read_cstr_bytes(buf::PROMPT_TEXT)
             };
-            let old_line_slice = retired::native_line_bytes(live_buf.as_ref(), number);
             let cur_col =
                 crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).col);
             let old_column = live_buf.read(buf::PROMPT_START_COL);
-            let column = match plan_prompt_update(
-                old_line_slice,
-                old_prompt_slice,
-                length,
-                old_column,
-                cur_col,
-            ) {
+            let (plan, replacement) = crate::storage::memline::native::with_buf_line(
+                live_buf.as_ref(),
+                number,
+                |old_line_slice| {
+                    let plan = plan_prompt_update(
+                        old_line_slice,
+                        old_prompt_slice,
+                        length,
+                        old_column,
+                        cur_col,
+                    );
+                    let replacement = match plan {
+                        PromptUpdatePlan::ReplaceWholeLine { .. } => None,
+                        PromptUpdatePlan::ReplacePrefix { .. } => {
+                            let tail = &old_line_slice[old_column as usize..];
+                            let mut combined = Vec::with_capacity(prompt_bytes.len() + tail.len());
+                            combined.extend_from_slice(prompt_bytes);
+                            combined.extend_from_slice(tail);
+                            Some(combined)
+                        }
+                    };
+                    (plan, replacement)
+                },
+            );
+            let (splice_old_len, column) = match plan {
                 PromptUpdatePlan::ReplaceWholeLine {
                     splice_old_len,
                     new_col,
-                } => {
-                    replace_prompt_buf_line(live_buf.as_ref(), number, prompt_bytes);
-                    retired::native_splice(
-                        live_buf.as_ref(),
-                        number - 1,
-                        0,
-                        splice_old_len,
-                        length,
-                    );
-                    new_col
                 }
-                PromptUpdatePlan::ReplacePrefix {
+                | PromptUpdatePlan::ReplacePrefix {
                     splice_old_len,
                     new_col,
-                } => {
-                    let tail = &old_line_slice[old_column as usize..];
-                    let mut combined = Vec::with_capacity(prompt_bytes.len() + tail.len());
-                    combined.extend_from_slice(prompt_bytes);
-                    combined.extend_from_slice(tail);
-                    replace_prompt_buf_line(live_buf.as_ref(), number, &combined);
-                    retired::native_splice(
-                        live_buf.as_ref(),
-                        number - 1,
-                        0,
-                        splice_old_len,
-                        length,
-                    );
-                    new_col
-                }
+                } => (splice_old_len, new_col),
             };
+            replace_prompt_buf_line(
+                live_buf.as_ref(),
+                number,
+                replacement.as_deref().unwrap_or(prompt_bytes),
+            );
+            retired::native_splice(
+                live_buf.as_ref(),
+                number - 1,
+                0,
+                splice_old_len,
+                length,
+            );
             if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
                 && cw.as_ref().buffer() == Some(live_buf.as_ref())
                 && cw.read(win::CURSOR).line == number

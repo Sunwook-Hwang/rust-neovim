@@ -690,22 +690,6 @@ fn buf_get_backup_name(
         backup
     }
 }
-export!(
-    entry_custom "buf_get_backup_name",
-    buf_get_backup_name_entry,
-    (filename: *mut u8, directories: *mut *mut u8, no_dot: bool, extension: *mut u8) -> *mut u8,
-    {
-        // SAFETY: Caller passes null or NUL-terminated paths and a writable directory cursor on the main thread.
-        let (fname, dirs, ext) = unsafe {
-            (
-                (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
-                directories.as_mut(),
-                (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
-            )
-        };
-        buf_get_backup_name(fname, dirs, no_dot, ext)
-    }
-);
 
 #[allow(clippy::too_many_arguments)]
 fn get_fileinfo(

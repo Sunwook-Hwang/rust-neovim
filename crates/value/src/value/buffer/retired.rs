@@ -7,7 +7,6 @@ use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
 use core::{ffi::c_void, ptr};
 
-use crate::autocmd::unblock_autocmds;
 use crate::upcalls_l2::{
     reovim_upcall_l2_buf_has_signs as buf_has_signs,
     reovim_upcall_l2_get_buffer_signs as get_buffer_signs,
@@ -23,10 +22,8 @@ use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_buflist_add as buflist_add,
     reovim_upcall_l2s_buflist_findlnum as buflist_findlnum,
     reovim_upcall_l2s_buflist_findname_exp as buflist_findname_exp,
-    reovim_upcall_l2s_buflist_new as buflist_new, reovim_upcall_l2s_bufref_valid as bufref_valid,
-    reovim_upcall_l2s_changed_lines as changed_lines,
+    reovim_upcall_l2s_buflist_new as buflist_new, reovim_upcall_l2s_changed_lines as changed_lines,
     reovim_upcall_l2s_ml_delete_current as ml_delete_flags,
-    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l2s_set_bufref as set_bufref,
     reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
@@ -65,9 +62,6 @@ pub(super) fn native_find_name(
             s.as_ptr().cast_mut().cast(),
         ))
     }
-}
-pub(super) fn native_url(s: &core::ffi::CStr) -> bool {
-    reovim_base::paths::with_url_bytes(s.to_bytes()) != 0
 }
 /// Pure Safe Rust `'buftype'` predicate for buffers without a filename (`nofile`, `acwrite`, `prompt`, or terminal).
 #[inline]
@@ -131,21 +125,12 @@ pub(super) fn native_ensure_loaded(b: reovim_base::typed_refs::LiveBuffer<'_>) {
         buf_ensure_loaded(b.as_ptr());
     }
 }
-pub(super) fn native_has_winnr(
-    w: reovim_base::typed_refs::LiveWindow<'_>,
-    t: reovim_base::typed_refs::LiveTabpage<'_>,
-) -> bool {
-    crate::value::window::win_has_winnr_live(w, t)
-}
 pub(super) fn native_find_lnum(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
     // SAFETY: `b` is a live `buf_T` on the editor main thread.
     unsafe { buflist_findlnum(b.as_ptr()) }
 }
 pub(super) fn native_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     crate::value::window::host::is_buffer_changed(b)
-}
-pub(super) fn native_changedtick(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i64 {
-    b.changedtick()
 }
 pub(super) fn native_has_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     // SAFETY: `b` is a live `buf_T` on the editor main thread.
@@ -156,27 +141,6 @@ pub(super) fn native_signs(
 ) -> Option<super::ListMut<'static>> {
     // SAFETY: `b` is a live `buf_T` on the editor main thread and `get_buffer_signs` returns null or a valid `List`.
     unsafe { super::ListMut::from_raw(get_buffer_signs(b.as_ptr())) }
-}
-pub(super) fn native_line(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) -> *const u8 {
-    // SAFETY: `b` is a live `buf_T` and `n` is a 1-based line number on the main thread.
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(b.as_ptr(), n).cast_const() }
-}
-pub(super) fn native_line_len(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) -> i32 {
-    // SAFETY: `b` is a live `buf_T` and `n` is a 1-based line number on the main thread.
-    unsafe { ml_get_buf_len(b.as_ptr(), n) }
-}
-pub(super) fn native_line_bytes<'a>(
-    b: reovim_base::typed_refs::LiveBuffer<'a>,
-    n: i32,
-) -> &'a [u8] {
-    let ptr = native_line(b, n);
-    let len = native_line_len(b, n).max(0) as usize;
-    if ptr.is_null() || len == 0 {
-        &[]
-    } else {
-        // SAFETY: `ptr` points to `len` readable bytes of line `n` in live buffer `b`.
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    }
 }
 pub(super) fn native_lnum_buf(
     a: super::ValueRef<'_>,
@@ -190,15 +154,7 @@ pub(super) fn native_lnum(a: super::ValueRef<'_>) -> i32 {
     // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
     unsafe { tv_get_lnum(a.as_ptr()) }
 }
-pub(super) extern "C" fn native_unblock() {
-    // SAFETY: Unblocks autocmds on the editor main thread.
-    unsafe { unblock_autocmds() }
-}
-pub(super) fn native_ref_valid(r: &mut crate::value::window::BufferRef) -> bool {
-    // SAFETY: `r` is a valid `BufferRef` on the editor main thread.
-    unsafe { bufref_valid((r as *mut crate::value::window::BufferRef).cast()) }
-}
-pub(super) extern "C" fn native_delete_line(n: i32) {
+pub(super) fn native_delete_line(n: i32) {
     // SAFETY: Deletes 1-based line `n` from `curbuf` on the editor main thread.
     unsafe {
         ml_delete_flags(n, ML_DEL_MESSAGE);
@@ -232,27 +188,6 @@ pub(super) fn native_add(name: Option<&core::ffi::CStr>, flags: i32) -> i32 {
 }
 pub(super) fn native_prompt(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     crate::storage::buffer::buffer_type_live(buffer, crate::storage::buffer::BufferTypeKind::Prompt)
-}
-pub(super) fn native_set_ref(
-    r: &mut crate::value::window::BufferRef,
-    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-) {
-    // SAFETY: `r` is a valid `BufferRef` and `buffer` is a live `buf_T` on the editor main thread.
-    unsafe {
-        set_bufref(
-            (r as *mut crate::value::window::BufferRef).cast(),
-            buffer.as_ptr(),
-        )
-    }
-}
-pub(super) fn native_prompt_string(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> *const u8 {
-    // SAFETY: `buffer` is a live prompt `buf_T` on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(
-            buffer.as_ptr().cast_const(),
-        )
-        .cast_const()
-    }
 }
 pub(super) fn native_replace_buf(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -304,10 +239,9 @@ pub struct NativeCallback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for the retirement test.
-pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
+pub static reovim_buffer_native_callbacks: [NativeCallback; 26] = [
     NativeCallback(native_find_nr as *const ()),
     NativeCallback(native_find_name as *const ()),
-    NativeCallback(native_url as *const ()),
     NativeCallback(native_nofilename as *const ()),
     NativeCallback(native_prep as *const ()),
     NativeCallback(native_restore as *const ()),
@@ -317,25 +251,17 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
     NativeCallback(native_check_arg as *const ()),
     NativeCallback(native_new_buf as *const ()),
     NativeCallback(native_ensure_loaded as *const ()),
-    NativeCallback(native_has_winnr as *const ()),
     NativeCallback(native_find_lnum as *const ()),
     NativeCallback(native_changed as *const ()),
-    NativeCallback(native_changedtick as *const ()),
     NativeCallback(native_has_signs as *const ()),
     NativeCallback(native_signs as *const ()),
-    NativeCallback(native_line as *const ()),
-    NativeCallback(native_line_len as *const ()),
     NativeCallback(native_lnum_buf as *const ()),
     NativeCallback(native_lnum as *const ()),
-    NativeCallback(native_unblock as *const ()),
-    NativeCallback(native_ref_valid as *const ()),
     NativeCallback(native_delete_line as *const ()),
     NativeCallback(native_replace as *const ()),
     NativeCallback(native_append as *const ()),
     NativeCallback(native_add as *const ()),
     NativeCallback(native_prompt as *const ()),
-    NativeCallback(native_set_ref as *const ()),
-    NativeCallback(native_prompt_string as *const ()),
     NativeCallback(native_replace_buf as *const ()),
     NativeCallback(native_splice as *const ()),
     NativeCallback(native_changed_lines as *const ()),
