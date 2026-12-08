@@ -1004,7 +1004,6 @@ fn get_framelayout_live(
 }
 use crate::ffi::libc_ext::qsort;
 #[cfg(unix)]
-use crate::ffi::libc_ext::{getgid, getuid};
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
 pub const BUFFER_FULL_NAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
 
@@ -3400,7 +3399,6 @@ pub use frame::{
 pub mod host {
     pub use super::direct::host_fns::*;
     pub use super::eval_retired::host_fns::*;
-    pub(crate) use super::frame::reovim_may_open_tabpage as may_open_tab;
     use super::*;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill as get_window_fill;

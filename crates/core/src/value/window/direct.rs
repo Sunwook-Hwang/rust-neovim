@@ -146,18 +146,16 @@ pub mod host_fns {
         b: reovim_base::typed_refs::LiveBuffer<'_>,
         terminal: bool,
     ) -> bool {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(
-                b.as_ptr(),
-                if terminal { 3 } else { 2 },
-            )
-        }
+        let kind = if terminal {
+            crate::storage::buffer::BufferTypeKind::Terminal
+        } else {
+            crate::storage::buffer::BufferTypeKind::Quickfix
+        };
+        crate::storage::buffer::buffer_type_live(b, kind)
     }
     #[inline]
     pub(crate) fn prompt(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b.as_ptr(), 4) }
+        crate::storage::buffer::buffer_type_live(b, crate::storage::buffer::BufferTypeKind::Prompt)
     }
     pub(crate) use super::frame::reovim_buf_hide as buffer_hide;
     pub(crate) use super::frame::reovim_do_autochdir as autochdir;
@@ -215,7 +213,6 @@ pub mod host_fns {
             let _ = name;
         }
     }
-    pub(crate) use crate::paths::after_pathsep as after_path_separator;
     pub(crate) use crate::paths::path_tail as title_path_tail;
     #[inline]
     pub(crate) fn buffer_home_replace(
@@ -236,47 +233,26 @@ pub mod host_fns {
             );
         }
     }
-    pub(crate) use crate::filesystem::descriptors::reovim_os_close as close_file;
-    pub(crate) use crate::filesystem::descriptors::reovim_os_close as write_close_descriptor;
-    pub(crate) use crate::filesystem::descriptors::reovim_os_open as open_file;
-    pub(crate) use crate::filesystem::executable::reovim_os_nodetype as node_type;
-    pub(crate) use crate::filesystem::operations::reovim_os_remove as remove_file;
-    pub(crate) use crate::filesystem::reovim_os_fileinfo as file_info;
-    pub(crate) use crate::filesystem::reovim_os_fileinfo_hardlinks as file_hardlinks;
-    pub(crate) use crate::filesystem::reovim_os_fileinfo_id_equal as file_info_same;
-    pub(crate) use crate::filesystem::reovim_os_fileinfo_link as file_info_link;
-    pub(crate) use crate::filesystem::reovim_os_getperm as get_permissions;
-    pub(crate) use crate::filesystem::reovim_os_isdir as is_directory;
-    pub(crate) use crate::filesystem::reovim_os_path_exists as file_exists;
     #[inline]
     pub(crate) fn copy_file(name: &CStr, backup: &CStr) -> i32 {
-        // SAFETY: `name` and `backup` are valid NUL-terminated C path strings.
-        unsafe {
-            crate::filesystem::operations::reovim_os_copy(
-                name.as_ptr().cast_mut().cast(),
-                backup.as_ptr().cast_mut().cast(),
-                UV_FS_COPYFILE_FICLONE,
-            )
-        }
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::copyfile(
+            name,
+            backup,
+            UV_FS_COPYFILE_FICLONE,
+        ))
     }
-    pub(crate) use crate::filesystem::operations::reovim_os_setperm as set_permissions;
     #[inline]
     pub(crate) fn set_file_owner(name: &CStr, owner: u64, group: u64) -> i32 {
-        // SAFETY: `name` is a valid NUL-terminated C path string.
-        unsafe {
-            crate::filesystem::operations::reovim_os_chown(
-                name.as_ptr().cast_mut().cast(),
-                owner as _,
-                group as _,
-            )
-        }
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::chown(
+            name, owner as _, group as _,
+        ))
     }
     #[inline]
     pub(crate) fn set_descriptor_owner(fd: i32, owner: u64, group: u64) -> i32 {
-        // SAFETY: `fchown` syscall wrapper taking scalar `fd`/`uid`/`gid` on the main thread.
-        unsafe { crate::filesystem::operations::reovim_os_fchown(fd, owner as _, group as _) }
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::fchown(
+            fd, owner as _, group as _,
+        ))
     }
-    pub(crate) use crate::filesystem::operations::reovim_os_file_settime as set_file_times;
     #[inline]
     pub(crate) fn set_file_acl(name: *mut u8, acl: *mut c_void) {
         crate::filesystem::attributes::reovim_os_set_acl(name, acl)
@@ -291,10 +267,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn file_is_writable(name: &CStr) -> bool {
-        // SAFETY: `name` is a valid NUL-terminated C path string.
-        unsafe {
-            crate::filesystem::reovim_os_file_is_writable(name.as_ptr().cast_mut().cast()) != 0
-        }
+        crate::runtime_rs::uv::fs::access(name, 2).is_ok()
     }
     #[inline]
     pub(crate) fn mkdir_backup(path: &CStr, failed: &mut *mut u8) -> i32 {
@@ -550,12 +523,12 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn list_message_kind() {
         // SAFETY: Static NUL-terminated CStr on the editor main thread.
-        unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()) }
+        unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()) };
     }
     #[inline]
     pub(crate) fn list_message_newline() {
         // SAFETY: Emits newline character on the editor main thread.
-        unsafe { crate::message::msg_putchar(b'\n' as i32) }
+        unsafe { crate::message::msg_putchar(b'\n' as i32) };
     }
     #[inline]
     pub(crate) fn list_message_output(text: &CStr) {
@@ -1239,9 +1212,8 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn write_user_id() -> u64 {
         #[cfg(unix)]
-        // SAFETY: `getuid` has no preconditions and cannot fail.
-        unsafe {
-            super::getuid() as u64
+        {
+            u64::from(crate::runtime_rs::uv::os::getuid())
         }
         #[cfg(not(unix))]
         {
@@ -1251,9 +1223,8 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn write_group_id() -> u64 {
         #[cfg(unix)]
-        // SAFETY: `getgid` has no preconditions and cannot fail.
-        unsafe {
-            super::getgid() as u64
+        {
+            u64::from(crate::runtime_rs::uv::os::getgid())
         }
         #[cfg(not(unix))]
         {
@@ -1707,16 +1678,16 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as write_should_abort;
     #[inline]
     pub(crate) fn split_clear_message() {
-        // SAFETY: Clears the command-line message row using live editor globals on the main thread.
+        let rows = super::host::rows_val();
+        reovim_base::editor_globals::set_msg_col(reovim_base::editor_globals::sc_col());
+        // SAFETY: Updates `msg_row` and clears the message area on the editor main thread.
         unsafe {
-            let rows = *super::host::rows();
             *crate::message::host::message_row() = rows - 1;
-            reovim_base::editor_globals::set_msg_col(reovim_base::editor_globals::sc_col());
             crate::message::reovim_msg_clr_eos_force();
             crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
             *crate::message::host::message_row() = rows - 1;
-            reovim_base::editor_globals::set_msg_col(0);
         }
+        reovim_base::editor_globals::set_msg_col(0);
     }
     #[inline]
     pub(crate) const fn default_fmark_value() -> crate::value::abi_types::Mark {
@@ -1789,9 +1760,9 @@ pub mod host_fns {
     pub(crate) fn buffer_is_fifo(name: Option<&CStr>) -> bool {
         #[cfg(unix)]
         {
-            let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
-            // SAFETY: `name_ptr` is null or a valid NUL-terminated C path string.
-            let perm = unsafe { crate::filesystem::os_getperm(name_ptr) };
+            let perm = name.map_or(-1, |path| {
+                crate::runtime_rs::uv::fs::stat(path).map_or(-1, |s| s.mode as i32)
+            });
             classify_fifo_perm(perm, name.map(CStr::to_bytes))
         }
         #[cfg(not(unix))]
@@ -1802,13 +1773,14 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn buffer_number_overflow() {
-        // SAFETY: Called on the main thread to emit the overflow warning message.
-        unsafe {
-            crate::message::emsg(c"W14: Warning: List of file names overflow".as_ptr().cast());
-            if *crate::message::host::error_silent() == 0 && !*crate::message::host::assert_fails()
-            {
-                crate::message::reovim_msg_delay(3001, true);
-            }
+        crate::message::emsg_cstr(c"W14: Warning: List of file names overflow");
+        // SAFETY: `error_silent` and `assert_fails` are live main-thread message flags.
+        let should_delay = unsafe {
+            *crate::message::host::error_silent() == 0 && !*crate::message::host::assert_fails()
+        };
+        if should_delay {
+            // SAFETY: Main-thread message delay after W14 warning.
+            unsafe { crate::message::reovim_msg_delay(3001, true) };
         }
     }
 }

@@ -146,10 +146,6 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u6
     // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).size }
 }
-pub(crate) unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) -> u64 {
-    // SAFETY: Caller passes a valid readable `Stat` pointer.
-    unsafe { (*info).links }
-}
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
     // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).block_size }
