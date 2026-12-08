@@ -5,7 +5,6 @@ use super::diag_async_parse::{
     submit_json_parse_job, submit_parse_job,
 };
 use super::stack::{LuaStack, SafeLuaFn};
-use crate::ffi::luajit::luaL_unref;
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
     DiagShowItem, DiagSignSpec, DiagUnderlineSpec, LiveDiagPos, OffsetEncoding,
@@ -239,19 +238,17 @@ thread_local! {
 
 pub(super) struct DiagHookGuard {
     prev: Option<DiagHookState>,
-    state: *mut State,
+    lua: Option<LuaStack>,
     owned_ref: i32,
 }
 
 impl Drop for DiagHookGuard {
     fn drop(&mut self) {
         DIAG_CHANGED_HOOK.with(|c| c.set(self.prev));
-        if self.owned_ref != LUA_NOREF && !self.state.is_null() {
-            // SAFETY: `self.state` is the live Lua state that created `self.owned_ref` in
-            // `exec_diag_changed` on this same call frame.
-            unsafe {
-                luaL_unref(self.state, LUA_REGISTRYINDEX, self.owned_ref);
-            }
+        if self.owned_ref != LUA_NOREF
+            && let Some(lua) = self.lua
+        {
+            lua.unref_registry(LUA_REGISTRYINDEX, self.owned_ref);
             self.owned_ref = LUA_NOREF;
         }
     }
@@ -269,7 +266,7 @@ pub(super) fn suspend_diag_changed_hook() -> DiagHookGuard {
     let prev = DIAG_CHANGED_HOOK.with(|c| c.replace(None));
     DiagHookGuard {
         prev,
-        state: std::ptr::null_mut(),
+        lua: None,
         owned_ref: LUA_NOREF,
     }
 }
@@ -277,15 +274,10 @@ pub(super) fn suspend_diag_changed_hook() -> DiagHookGuard {
 /// If a zero-C-marshal `DiagnosticChanged` dispatch is active and `tbl_idx` is its event table
 /// (`event == "DiagnosticChanged"`, `buf == hook_buf`, `data == nil`, `id != skip_id`), injects
 /// `tbl.data = { diagnostics = <fresh Lua tables> }` directly onto the Lua stack.
-///
-/// # Safety
-/// Caller supplies a live Lua state and valid absolute stack index `tbl_idx`.
-pub(super) unsafe fn maybe_inject_diag_changed_data(state: *mut State, tbl_idx: i32) {
+pub(super) fn maybe_inject_diag_changed_data(lua: LuaStack, tbl_idx: i32) {
     let Some(hook) = DIAG_CHANGED_HOOK.with(Cell::get) else {
         return;
     };
-    // SAFETY: Caller supplies a live Lua state and valid absolute stack index `tbl_idx`.
-    let lua = unsafe { LuaStack::from_raw(state) };
     if lua.type_at(tbl_idx) != LUA_TTABLE {
         return;
     }
@@ -1725,12 +1717,11 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
                 return 4;
             };
             let priorities = parse_u16_array(lua, 3, c"ul_prio", 200);
-            // SAFETY: called on the Neovim main loop to resolve highlight group IDs.
-            let deprecated_hl_id =
-                unsafe { resolve_hl_group_by_name("DiagnosticDeprecated") }.unwrap_or(0);
-            // SAFETY: called on the Neovim main loop to resolve highlight group IDs.
-            let unnecessary_hl_id =
-                unsafe { resolve_hl_group_by_name("DiagnosticUnnecessary") }.unwrap_or(0);
+            let [deprecated_hl_id, unnecessary_hl_id] =
+                ["DiagnosticDeprecated", "DiagnosticUnnecessary"].map(|name| {
+                    // SAFETY: called on the Neovim main loop to resolve highlight group IDs.
+                    unsafe { resolve_hl_group_by_name(name) }.unwrap_or(0)
+                });
             Some(DiagUnderlineSpec {
                 ns: ul_ns,
                 sev_mask,
@@ -1875,13 +1866,15 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
         };
 
         let clear_span = |slo: i32, shi: i32| {
-            if let Some(uc) = ul_spec.as_ref() {
+            for ns in [
+                ul_spec.as_ref().map(|u| u.ns),
+                sign_spec.as_ref().map(|s| s.ns),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-                unsafe { clear_diag_ns_range(bufnr, uc.ns, slo, shi) };
-            }
-            if let Some(sc) = sign_spec.as_ref() {
-                // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-                unsafe { clear_diag_ns_range(bufnr, sc.ns, slo, shi) };
+                unsafe { clear_diag_ns_range(bufnr, ns, slo, shi) };
             }
         };
 
@@ -1899,6 +1892,12 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
             _ => {}
         };
 
+        let apply_items = |items: &mut [DiagShowItem]| -> bool {
+            sort_items(items);
+            // SAFETY: called on the Neovim main loop with a valid buffer and specs.
+            unsafe { apply_diag_show_batch(bufnr, items, ul_spec.as_ref(), sign_spec.as_ref()) }
+        };
+
         match mode {
             0 => {
                 // Synchronous full apply (clear full namespace first)
@@ -1908,11 +1907,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
                     .enumerate()
                     .filter_map(|(idx, d)| resolve_item(idx, d))
                     .collect();
-                sort_items(&mut items);
-                // SAFETY: called on the Neovim main loop with a valid buffer and specs.
-                ok = unsafe {
-                    apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref())
-                };
+                ok = apply_items(&mut items);
                 done = true;
                 next_idx = line_count.max(0) as usize;
             }
@@ -1924,11 +1919,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
                         .enumerate()
                         .filter_map(|(idx, d)| resolve_item(idx, d))
                         .collect();
-                    sort_items(&mut items);
-                    // SAFETY: called on the Neovim main loop with a valid buffer and specs.
-                    ok = unsafe {
-                        apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref())
-                    };
+                    ok = apply_items(&mut items);
                     done = true;
                     next_idx = line_count.max(0) as usize;
                     return;
@@ -1950,11 +1941,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
                     }
                 }
                 if !vis.is_empty() {
-                    sort_items(&mut vis);
-                    // SAFETY: called on the Neovim main loop with a valid buffer and specs.
-                    ok = unsafe {
-                        apply_diag_show_batch(bufnr, &vis, ul_spec.as_ref(), sign_spec.as_ref())
-                    };
+                    ok = apply_items(&mut vis);
                 }
                 // Ensure off-screen regions outside `vp_ranges` are cleared by mode=2 even
                 // when all new diagnostics fall inside the viewport (prevents ghost extmarks).
@@ -1987,20 +1974,9 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
                                 chunk.push(item);
                             }
                         }
-                        if !chunk.is_empty() {
-                            sort_items(&mut chunk);
-                            // SAFETY: called on the Neovim main loop with a valid buffer and specs.
-                            if !unsafe {
-                                apply_diag_show_batch(
-                                    bufnr,
-                                    &chunk,
-                                    ul_spec.as_ref(),
-                                    sign_spec.as_ref(),
-                                )
-                            } {
-                                ok = false;
-                                return;
-                            }
+                        if !chunk.is_empty() && !apply_items(&mut chunk) {
+                            ok = false;
+                            return;
                         }
                     }
                     row = row_end + 1;
@@ -2042,11 +2018,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
                         }
                     }
                     if !vis.is_empty() {
-                        sort_items(&mut vis);
-                        // SAFETY: called on the Neovim main loop with a valid buffer and specs.
-                        ok = unsafe {
-                            apply_diag_show_batch(bufnr, &vis, ul_spec.as_ref(), sign_spec.as_ref())
-                        };
+                        ok = apply_items(&mut vis);
                     }
                 }
                 done = false;
@@ -3152,7 +3124,7 @@ extern "C-unwind" fn exec_diag_changed(lua: LuaStack) -> i32 {
     });
     let _guard = DiagHookGuard {
         prev,
-        state: lua.as_ptr(),
+        lua: Some(lua),
         owned_ref: mat_fn_ref,
     };
     // SAFETY: called on the Neovim main loop with a valid buffer handle.

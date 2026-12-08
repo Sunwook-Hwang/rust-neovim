@@ -141,19 +141,22 @@ fn push_vformat() -> unsafe extern "C-unwind" fn(*mut State, *const u8, *mut c_v
 }
 use crate::ffi::luajit::{
     lua_concat, lua_error, lua_getfield, lua_newuserdata, lua_pcall, lua_pushcclosure,
-    lua_setfield, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checkudata, luaL_error,
+    lua_setfield, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_error,
     luaL_newmetatable, luaL_register,
 };
 
 macro_rules! stdlib {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Lua state, native layouts, handles and callbacks must remain live.
- pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
- };
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
+        /// # Safety
+        /// Lua state, native layouts, handles and callbacks must remain live.
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret {
+            // SAFETY: Caller guarantees Lua state, native layouts, handles and callbacks are live.
+            unsafe { $body }
+        }
+    };
 }
-unsafe fn regex(state: *mut State) -> *mut *mut c_void {
-    unsafe { luaL_checkudata(state, 1, c"nvim_regex".as_ptr().cast()).cast() }
+fn regex(lua: LuaStack) -> *mut *mut c_void {
+    lua.check_udata(1, c"nvim_regex").cast()
 }
 unsafe fn match_text(state: *mut State, program: *mut *mut c_void, text: *mut u8) -> i32 {
     unsafe {
@@ -358,13 +361,13 @@ stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
     1
 });
 stdlib!(reovim_lua_std_regex_check,(state:*mut State)->*mut *mut c_void,{
-    regex(state)
+    regex(LuaStack::from_raw(state))
 });
 stdlib!(reovim_lua_std_regex_match,(state:*mut State,program:*mut *mut c_void,text:*mut u8)->i32,{
     match_text(state, program, text)
 });
 stdlib!(reovim_lua_std_regex_str,(state:*mut State)->i32,{
-    let program = regex(state);
+    let program = regex(LuaStack::from_raw(state));
     let text = luaL_checklstring(state, 2, ptr::null_mut());
     let result = match_text(state, program, text.cast_mut());
     if (*program).is_null() {
@@ -411,7 +414,7 @@ pub fn validate_regex_line_range(
 }
 
 stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
-    let program = regex(state);
+    let program = regex(LuaStack::from_raw(state));
     let argc = lua_gettop(state);
     if argc < 3 {
         return luaL_error(state, c"not enough args".as_ptr().cast());
@@ -469,7 +472,7 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     result
 });
 stdlib!(reovim_lua_std_regex_gc,(state:*mut State)->i32,{
-    let program = regex(state);
+    let program = regex(LuaStack::from_raw(state));
     crate::regex::entry_vim_regfree((*program).cast());
     0
 });

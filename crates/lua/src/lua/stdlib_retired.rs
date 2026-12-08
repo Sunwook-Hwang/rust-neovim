@@ -75,25 +75,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_vformat(
     }
 }
 
-// `static` Lua C functions of the retired file; each forwards to its Rust owner.
-macro_rules! lua_function {
-    ($port:ident, $target:ident) => {
-        pub(super) unsafe extern "C-unwind" fn $port(state: *mut State) -> i32 {
-            unsafe { $target(state) }
-        }
-    };
-}
-lua_function!(regex_gc, reovim_lua_std_regex_gc);
-lua_function!(regex_tostring, reovim_lua_std_regex_tostring);
-lua_function!(regex_match_str, reovim_lua_std_regex_str);
-lua_function!(regex_match_line, reovim_lua_std_regex_line);
-lua_function!(nlua_str_utf_pos, reovim_lua_std_utfpos);
-lua_function!(nlua_str_utf_start, reovim_lua_std_utfstart);
-lua_function!(nlua_str_utf_end, reovim_lua_std_utfend);
-lua_function!(nlua_stricmp, reovim_lua_std_stricmp);
-lua_function!(nlua_iconv, reovim_lua_std_iconv);
-lua_function!(nlua_foldupdate, reovim_lua_std_fold);
-lua_function!(nlua_with, reovim_lua_std_with);
+// `static` Lua C functions of the retired file; directly alias their `extern "C-unwind"` owners.
+pub(super) use super::{
+    reovim_lua_std_fold as nlua_foldupdate, reovim_lua_std_iconv as nlua_iconv,
+    reovim_lua_std_regex_gc as regex_gc, reovim_lua_std_regex_line as regex_match_line,
+    reovim_lua_std_regex_str as regex_match_str, reovim_lua_std_regex_tostring as regex_tostring,
+    reovim_lua_std_stricmp as nlua_stricmp, reovim_lua_std_utfend as nlua_str_utf_end,
+    reovim_lua_std_utfpos as nlua_str_utf_pos, reovim_lua_std_utfstart as nlua_str_utf_start,
+    reovim_lua_std_with as nlua_with,
+};
 
 // Exported C entry points of the retired file.
 macro_rules! entry {

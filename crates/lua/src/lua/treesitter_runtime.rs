@@ -88,8 +88,11 @@ pub unsafe extern "C-unwind" fn reovim_ts_build_meta(
     }
 }
 /// # Safety
-/// Metadata arrays and allocator functions are immutable for this Native library.
-pub unsafe extern "C-unwind" fn reovim_ts_initialize(state: *mut State) {
+/// Native registrations stay live and operate on the library table atop the Lua stack.
+pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
+    // SAFETY: `state` is a live `lua_State*` with the library table at stack top.
+    let lua = unsafe { LuaStack::from_raw(state) };
+    // SAFETY: `state` is live and `reovim_ts_metas` / allocator functions are static.
     unsafe {
         for (idx, m) in retired::metas().iter().enumerate() {
             reovim_ts_build_meta(state, m.name, m.functions);
@@ -104,14 +107,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_initialize(state: *mut State) {
             retired::xfree,
         );
     }
-}
-/// # Safety
-/// Native registrations stay live and operate on the library table atop the Lua stack.
-pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
-    // SAFETY: `state` is a live `lua_State*` with the library table at stack top.
-    let lua = unsafe { LuaStack::from_raw(state) };
-    // SAFETY: `state` is live and `reovim_ts_initialize` initializes static metatables.
-    unsafe { reovim_ts_initialize(state) };
     for r in retired::registrations() {
         lua.push_cclosure(r.callback, 0);
         lua.set_field(-2, r.name);

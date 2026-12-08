@@ -451,11 +451,9 @@ pub unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32) {
     unsafe {
         lua_createtable(state, 0, dict.size as i32);
         if dict.size == 0 {
-            executor::retired::nlua_pushref(
-                state,
-                converter_retired::reovim_lua_empty_dictionary(),
-            );
-            lua_setmetatable(state, -2);
+            let lua = LuaStack::from_raw(state);
+            lua.push_empty_dict_ref();
+            lua.set_metatable(-2);
         }
         for index in 0..dict.size {
             let pair = dict.items.add(index);
@@ -472,10 +470,7 @@ pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32)
                 if flags & 1 != 0 {
                     lua_pushnil(state);
                 } else {
-                    executor::retired::nlua_pushref(
-                        state,
-                        converter_retired::reovim_lua_nil_reference(),
-                    );
+                    LuaStack::from_raw(state).push_nil_ref();
                 }
             }
             1 => lua_pushboolean(state, i32::from((*object).data.boolean)),
@@ -789,11 +784,8 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     }
                 }
                 7 => {
-                    executor::retired::nlua_pushref(
-                        state,
-                        converter_retired::reovim_lua_nil_reference(),
-                    );
-                    let nil = lua_rawequal(state, -2, -1) != 0;
+                    lua.push_nil_ref();
+                    let nil = lua.raw_equal(-2, -1);
                     lua.pop(1);
                     if !nil {
                         crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
@@ -1206,11 +1198,8 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                     (*current.value).data.string = copy;
                 }
                 7 => {
-                    executor::retired::nlua_pushref(
-                        state,
-                        converter_retired::reovim_lua_nil_reference(),
-                    );
-                    let nil = lua_rawequal(state, -2, -1) != 0;
+                    lua.push_nil_ref();
+                    let nil = lua.raw_equal(-2, -1);
                     lua.pop(1);
                     if nil {
                         (*current.value).kind = 8;
