@@ -195,7 +195,7 @@ e!(reovim_upcall_l5i_dig_list, (a: B), idr::listdigraphs(a));
 e!(reovim_upcall_l5i_dig_put, (a: *mut u8), idr::putdigraph(a));
 e!(reovim_upcall_l5i_dig_do, (a: N) -> N, id::reovim_do_digraph(a));
 e!(reovim_upcall_l5i_dig_get, (a: B) -> N, id::reovim_get_digraph(a));
-e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(a.cast()));
+e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mut *a.cast()));
 e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N, ipr::prompt_for_input(a, b, c, d));
 e!(reovim_upcall_l5i_prompt_ask_yesno, (a: U) -> N, ipr::ask_yesno(a));
 e!(reovim_upcall_l5i_prompt_get_keystroke, (a: V) -> N, ip::reovim_get_keystroke(a));

@@ -174,29 +174,37 @@ macro_rules! entry {
             super::$kernel($($arg),*)
         }
     )*};
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
+    (body $($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty => $body:expr;)*) => {$(
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$kernel($($arg),*) }
+            // SAFETY: Caller upholds the C entry-point contract of the retired `digraph.c`.
+            unsafe { $body }
         }
+    )*};
+    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
+        entry!(body $name($($arg: $ty),*) -> $ret => super::$kernel($($arg),*););
     )*};
 }
 entry! {
     safe
     get_digraph_for_char => reovim_get_digraph_for_char(val_arg: i32) -> *mut u8;
     digraph_get => reovim_digraph_get(char1: i32, char2: i32, meta_char: bool) -> i32;
-}
-entry! {
     do_digraph => reovim_do_digraph(c: i32) -> i32;
     get_digraph => reovim_get_digraph(cmdline: bool) -> i32;
     check_digraph_chars_valid => reovim_check_digraph_chars_valid(char1: i32, char2: i32)
         -> bool;
-    putdigraph => reovim_putdigraph(str: *mut u8) -> ();
     listdigraphs => reovim_listdigraphs(use_headers: bool) -> ();
-    digraph_getlist_common => reovim_digraph_getlist_common(list_all: bool, rettv: *mut Value)
-        -> ();
+    keymap_init => reovim_keymap_init() -> *mut u8;
+}
+entry! {
+    body
+    putdigraph(str: *mut u8) -> () => super::reovim_putdigraph(core::ffi::CStr::from_ptr(str.cast()).to_bytes());
+    digraph_getlist_common(list_all: bool, rettv: *mut Value) -> () => super::reovim_digraph_getlist_common(list_all, &mut *rettv);
+    keymap_ga_clear(kmap_ga: *mut GArray) -> () => super::reovim_keymap_ga_clear(&mut *kmap_ga);
+}
+entry! {
     f_digraph_get => reovim_f_digraph_get(argvars: *mut Value, rettv: *mut Value,
         fptr: HistoryFunctionData) -> ();
     f_digraph_getlist => reovim_f_digraph_getlist(argvars: *mut Value, rettv: *mut Value,
@@ -205,9 +213,7 @@ entry! {
         fptr: HistoryFunctionData) -> ();
     f_digraph_setlist => reovim_f_digraph_setlist(argvars: *mut Value, rettv: *mut Value,
         fptr: HistoryFunctionData) -> ();
-    keymap_init => reovim_keymap_init() -> *mut u8;
     ex_loadkeymap => reovim_ex_loadkeymap(eap: *mut c_void) -> ();
-    keymap_ga_clear => reovim_keymap_ga_clear(kmap_ga: *mut GArray) -> ();
     get_keymap_str => reovim_get_keymap_str(wp: *mut c_void, fmt: *mut u8, buf: *mut u8,
         len: i32) -> i32;
 }
