@@ -925,38 +925,37 @@ fn set_kind(kind: *const u8) {
         host::redirection_column().store(0, core::sync::atomic::Ordering::Relaxed);
     }
 }
+#[inline]
+fn has_verbose_file() -> bool {
+    // SAFETY: `host::verbose_file()` points to the live NUL-terminated `p_vfile` option string on the main thread.
+    unsafe { **host::verbose_file() != 0 }
+}
+
 fn verbose_enter() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if **host::verbose_file() != 0 {
-            reovim_base::editor_globals::add_msg_silent(1);
-        }
-        if !reovim_base::editor_globals::msg_ext_skip_verbose() {
-            let current_kind = host::kind().load(core::sync::atomic::Ordering::Relaxed);
-            if current_kind.cast_const() != host::verbose_kind() {
-                host::previous_verbose_kind()
-                    .store(current_kind, core::sync::atomic::Ordering::Relaxed);
-            }
-            set_kind(host::verbose_kind());
-        }
-        reovim_base::editor_globals::set_msg_ext_skip_verbose(false);
+    if has_verbose_file() {
+        reovim_base::editor_globals::add_msg_silent(1);
     }
+    if !reovim_base::editor_globals::msg_ext_skip_verbose() {
+        let current_kind = host::kind().load(core::sync::atomic::Ordering::Relaxed);
+        if current_kind.cast_const() != host::verbose_kind() {
+            host::previous_verbose_kind()
+                .store(current_kind, core::sync::atomic::Ordering::Relaxed);
+        }
+        set_kind(host::verbose_kind());
+    }
+    reovim_base::editor_globals::set_msg_ext_skip_verbose(false);
 }
 fn verbose_leave() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if **host::verbose_file() != 0 {
-            reovim_base::editor_globals::add_msg_silent(-(1));
-            if reovim_base::editor_globals::msg_silent() < 0 {
-                reovim_base::editor_globals::set_msg_silent(0);
-            }
+    if has_verbose_file() {
+        reovim_base::editor_globals::add_msg_silent(-(1));
+        if reovim_base::editor_globals::msg_silent() < 0 {
+            reovim_base::editor_globals::set_msg_silent(0);
         }
-        let prev_kind = host::previous_verbose_kind().load(core::sync::atomic::Ordering::Relaxed);
-        if !prev_kind.is_null() {
-            set_kind(prev_kind.cast_const());
-            host::previous_verbose_kind()
-                .store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
-        }
+    }
+    let prev_kind = host::previous_verbose_kind().load(core::sync::atomic::Ordering::Relaxed);
+    if !prev_kind.is_null() {
+        set_kind(prev_kind.cast_const());
+        host::previous_verbose_kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
     }
 }
 export!(safe reovim_msg_ext_set_kind,(kind:*const u8)->(), {set_kind(kind)});
@@ -964,7 +963,7 @@ export!(safe reovim_msg_ext_set_append,(append:bool)->(), {flush_external();host
 export!(safe reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();host::trigger().store(trigger.cast_mut(), core::sync::atomic::Ordering::Relaxed);});
 export!(safe reovim_verbose_enter,()->(), {verbose_enter()});
 export!(safe reovim_verbose_leave,()->(), {verbose_leave()});
-export!(reovim_verbose_enter_scroll,()->(), {verbose_enter();if **host::verbose_file()==0 {reovim_base::editor_globals::set_msg_scroll(1);}});
+export!(safe reovim_verbose_enter_scroll,()->(), {verbose_enter();if !has_verbose_file() {reovim_base::editor_globals::set_msg_scroll(1);}});
 export!(reovim_verbose_leave_scroll,()->(), {verbose_leave();if **host::verbose_file()==0 {*host::command_row()= *host::message_row();}});
 
 unsafe fn puts(text: *const u8, highlight: i32, history: bool) {
@@ -1153,13 +1152,20 @@ fn format_i32_cstr(number: i32, buffer: &mut [u8; 20]) -> usize {
     index
 }
 
-fn out_number(number: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+/// Safe internal helper to deliver a borrowed byte slice to the message output pipeline.
+#[inline]
+fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool) {
+    // SAFETY: `bytes` is a valid readable slice of `bytes.len()` bytes on the editor main thread.
     unsafe {
-        let mut buffer = [0u8; 20];
-        let index = format_i32_cstr(number, &mut buffer);
-        puts(buffer.as_ptr().add(index), 0, false);
+        deliver(bytes.as_ptr(), bytes.len() as isize, highlight, history);
     }
+}
+
+fn out_number(number: i32) {
+    let mut buffer = [0u8; 20];
+    let index = format_i32_cstr(number, &mut buffer);
+    let end = buffer.len() - 1;
+    deliver_bytes(&buffer[index..end], 0, false);
 }
 #[inline]
 fn should_use_space_label(at_start: bool, cur: u8, next: u8) -> bool {
@@ -2336,6 +2342,20 @@ export!(reovim_msg_clr_cmdline,()->(), {*host::message_row()= *host::command_row
 export!(reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(*host::command_row());reovim_base::editor_globals::set_msg_didany(false);});
 export!(reovim_msg_advance,(column:i32)->(), {if reovim_base::editor_globals::msg_silent()!=0 {reovim_base::editor_globals::set_msg_col(column);}else{let target=column.min(*host::columns()-1);loop {if reovim_base::editor_globals::msg_col()>=target {break;}put_character(32,0);}}});
 export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {keep_message(text,highlight)});
+
+/// Clears the pending `keep_msg` safely on the editor main thread.
+#[inline]
+pub fn clear_keep_msg() {
+    // SAFETY: Passing null clears `keep_msg` on the editor main thread.
+    unsafe { keep_message(ptr::null(), 0) };
+}
+
+/// Sets `keep_msg` from a NUL-terminated `CStr` safely on the editor main thread.
+#[inline]
+pub fn set_keep_msg_cstr(text: &core::ffi::CStr, highlight: i32) {
+    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+    unsafe { keep_message(text.as_ptr().cast(), highlight) };
+}
 pub fn reovim_msg_id_exists(id: i64) -> bool {
     id > 0 && id < host::next_id().load(core::sync::atomic::Ordering::Relaxed)
 }
@@ -3120,6 +3140,20 @@ export!(reovim_msg_may_trunc,(force:bool,text:*mut u8)->*mut u8, {may_truncate(f
 export!(reovim_msg_multiline,(text:ApiString,highlight:i32,interrupt:bool,history:bool,clear:*mut bool)->(), {multiline(text,highlight,interrupt,history,clear)});
 export!(reovim_msg_keep,(text:*const u8,highlight:i32,keep:bool,multiple:bool)->bool, {message(text,highlight,keep,multiple)});
 export!(reovim_msg,(text:*const u8,highlight:i32)->bool, {message(text,highlight,false,false)});
+
+/// Emits a message from a NUL-terminated `CStr` safely on the editor main thread.
+#[inline]
+pub fn msg_cstr(text: &core::ffi::CStr, highlight: i32) -> bool {
+    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+    unsafe { message(text.as_ptr().cast(), highlight, false, false) }
+}
+
+/// Emits an error message (`emsg`) from a NUL-terminated `CStr` safely on the editor main thread.
+#[inline]
+pub fn emsg_cstr(text: &core::ffi::CStr) -> bool {
+    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+    unsafe { emsg(text.as_ptr().cast()) }
+}
 export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message(text,0,false,false);verbose_leave();i32::from(result)});
 export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history(text,-1,highlight);let text=may_truncate(force,text);reovim_base::editor_globals::set_msg_hist_off(true);let ok=message(text,highlight,false,false);reovim_base::editor_globals::set_msg_hist_off(false);if ok{text}else{ptr::null_mut()}});
 
@@ -3587,6 +3621,13 @@ pub extern "C-unwind" fn reovim_emsg_not_now() -> i32 {
 export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool, {error(text,kind,highlight,multiple)});
 export!(reovim_emsg,(text:*const u8)->bool, {error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false)});
 export!(reovim_iemsg,(text:*const u8)->(), {internal_message(text)});
+
+/// Emits an internal error message (`iemsg`) from a NUL-terminated `CStr` safely on the editor main thread.
+#[inline]
+pub fn iemsg_cstr(text: &core::ffi::CStr) {
+    // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+    unsafe { internal_message(text.as_ptr().cast()) };
+}
 export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false);reovim_base::allocation::ops::free(text.cast());});
 export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {let text=(*args).cast::<u8>();error(text,c"emsg".as_ptr().cast(),host::error_highlight(),true);reovim_base::allocation::ops::free(text.cast());});
 
