@@ -303,9 +303,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
                         ptr::from_mut(&mut last).cast(),
                     );
                 }
-                if inclusive
-                    && *VIRTUAL_MODE == 0
-                    && *funcs_retired::native::ml_get_pos(&last) == 0
+                if inclusive && *VIRTUAL_MODE == 0 && *funcs_retired::native::ml_get_pos(&last) == 0
                 {
                     inclusive = false;
                 }
@@ -462,11 +460,8 @@ pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
             match block {
                 None => list.append_bytes(line_bytes),
                 Some(block) => {
-                    let bytes = format_block_bytes(
-                        block.start_spaces,
-                        block.text_bytes,
-                        block.end_spaces,
-                    );
+                    let bytes =
+                        format_block_bytes(block.start_spaces, block.text_bytes, block.end_spaces);
                     list.append_bytes(&bytes);
                 }
             }

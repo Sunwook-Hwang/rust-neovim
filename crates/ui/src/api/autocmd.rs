@@ -454,12 +454,7 @@ fn arena_copy_bytes(a: *mut Arena, bytes: &[u8]) -> String {
     }
 }
 
-fn unpack<'a>(
-    v: Object,
-    k: &CStr,
-    required_value: bool,
-    e: &mut Error,
-) -> Vec<(String, &'a [u8])> {
+fn unpack<'a>(v: Object, k: &CStr, required_value: bool, e: &mut Error) -> Vec<(String, &'a [u8])> {
     match ApiValue::decode(v) {
         Some(ApiValue::String(s, bytes)) => vec![(s, bytes)],
         Some(ApiValue::Array(arr, items)) => {
@@ -495,13 +490,7 @@ fn resolve_group(v: Object, nil_group: i32, reject_negative: bool, e: &mut Error
                 id == AUGROUP_ERROR
             };
             if invalid_id {
-                helpers::invalid_cstr(
-                    e,
-                    c"group",
-                    Some(helpers::truncate_at_nul(bytes)),
-                    0,
-                    true,
-                );
+                helpers::invalid_cstr(e, c"group", Some(helpers::truncate_at_nul(bytes)), 0, true);
                 AUGROUP_ERROR
             } else {
                 id
@@ -541,13 +530,7 @@ fn lookup_event_id(s: String) -> i32 {
 fn event(s: String, bytes: &[u8], e: &mut Error) -> i32 {
     let id = lookup_event_id(s);
     if id >= NUM_EVENTS {
-        helpers::invalid_cstr(
-            e,
-            c"event",
-            Some(helpers::truncate_at_nul(bytes)),
-            0,
-            true,
-        );
+        helpers::invalid_cstr(e, c"event", Some(helpers::truncate_at_nul(bytes)), 0, true);
     }
     id
 }
@@ -1159,11 +1142,7 @@ fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<
                     }
                 }
                 put(&mut info, c"pattern", obj_string(borrowed(ap.pattern)));
-                put(
-                    &mut info,
-                    c"event",
-                    obj_string(borrowed(event_nr2name(ev))),
-                );
+                put(&mut info, c"event", obj_string(borrowed(event_nr2name(ev))));
                 put(&mut info, c"once", boolean(ac.once));
                 put(&mut info, c"buflocal", boolean(ap.buffer != 0));
                 if ap.buffer != 0 {
@@ -1399,8 +1378,8 @@ pub(crate) fn del_augroup_by_name(name: &str) -> Result<(), std::string::String>
 #[cfg(test)]
 mod autocmd_safe_tests {
     use super::{
-        EventFilter, NUM_EVENTS, PatternFilter, check_buf_or_pattern, cstr_to_api_string,
-        cstr_vec, format_buflocal_pattern, resolve_buflocal_nr, split_autocmd_patterns,
+        EventFilter, NUM_EVENTS, PatternFilter, check_buf_or_pattern, cstr_to_api_string, cstr_vec,
+        format_buflocal_pattern, resolve_buflocal_nr, split_autocmd_patterns,
     };
 
     #[test]

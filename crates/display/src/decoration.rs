@@ -3209,12 +3209,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 boolean(text.flags & 8 != 0),
             );
             if text.position == 5 {
-                put(
-                    h,
-                    dict,
-                    c"virt_text_win_col",
-                    integer(2, text.col as i64),
-                );
+                put(h, dict, c"virt_text_win_col", integer(2, text.col as i64));
             }
             if let Some(pos_cstr) = VIRT_TEXT_POS_CSTRS.get(text.position as usize) {
                 put(h, dict, c"virt_text_pos", string_object_cstr(pos_cstr));
@@ -3243,12 +3238,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 }
             }
             put(h, dict, c"virt_lines", array_object(chunks));
-            put(
-                h,
-                dict,
-                c"virt_lines_above",
-                boolean(lines.flags & 4 != 0),
-            );
+            put(h, dict, c"virt_lines_above", boolean(lines.flags & 4 != 0));
             put(h, dict, c"virt_lines_leftcol", boolean(flags & 1 != 0));
             put(
                 h,

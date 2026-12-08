@@ -425,11 +425,7 @@ pub(super) fn reovim_do_intro_line(
     special_key: unsafe extern "C" fn() -> i32,
 ) {
     let columns = crate::value::window::host::columns_val();
-    let spans = plan_intro_spans(
-        msg.to_bytes(),
-        logo,
-        crate::value::mbyte::arabic_shaping(),
-    );
+    let spans = plan_intro_spans(msg.to_bytes(), logo, crate::value::mbyte::arabic_shaping());
     // SAFETY: Caller supplies a live screen grid and valid `start`/`special_key` callbacks; `msg` is a `&CStr`.
     unsafe {
         let mut col = ((columns - vim_strsize(text(msg))) / 2).max(0);
@@ -506,10 +502,7 @@ mod intro_tests {
 
     #[test]
     fn format_intro_news_replaces_placeholders_only_for_news_lines() {
-        assert_eq!(
-            format_intro_news(b"Config: init.lua", b"0", b"12"),
-            None
-        );
+        assert_eq!(format_intro_news(b"Config: init.lua", b"0", b"12"), None);
         assert_eq!(
             format_intro_news(
                 b"type  :help news<Enter>     for v%s.%s notes ",

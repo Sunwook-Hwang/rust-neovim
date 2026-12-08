@@ -88,9 +88,9 @@ pub static reovim_fs_io: IoConstants = IoConstants {
 
 const STDIN_FILENO: i32 = 0;
 
-use reovim_base::libc_ext::{dup, fdopen};
 #[cfg(unix)]
 use reovim_base::libc_ext::{Iovec, fcntl, read, readv, write};
+use reovim_base::libc_ext::{dup, fdopen};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]

@@ -73,9 +73,7 @@ fn global_rw_at<T: Copy, const N: usize>(
             .checked_add(core::mem::size_of::<T>())
             .is_some_and(|end| end <= N)
     );
-    assert!(
-        core::mem::align_of::<T>() <= 8 && offset.is_multiple_of(core::mem::align_of::<T>())
-    );
+    assert!(core::mem::align_of::<T>() <= 8 && offset.is_multiple_of(core::mem::align_of::<T>()));
     // SAFETY: Single-threaded editor runtime; `slot` is 8-byte aligned `Align8<N>` and bounds/alignment were checked.
     unsafe {
         let ptr = slot.get().cast::<u8>().add(offset).cast::<T>();
@@ -673,7 +671,12 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         // When inside a range of folded lines, move to the last char of the
         // last line.
         let mut fold_last = cursor_pos().line;
-        if has_folding(crate::cursor::curwin(), fold_last, None, Some(&mut fold_last)) {
+        if has_folding(
+            crate::cursor::curwin(),
+            fold_last,
+            None,
+            Some(&mut fold_last),
+        ) {
             with_cursor_mut(|cur| cur.line = fold_last);
             let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), retired::MAXCOL);
         }
@@ -804,7 +807,12 @@ fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
         // When inside a range of folded lines, move to the last char of the
         // last line.
         let mut fold_last = cursor_pos().line;
-        if has_folding(crate::cursor::curwin(), fold_last, None, Some(&mut fold_last)) {
+        if has_folding(
+            crate::cursor::curwin(),
+            fold_last,
+            None,
+            Some(&mut fold_last),
+        ) {
             with_cursor_mut(|cur| cur.line = fold_last);
             let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), retired::MAXCOL);
         }
@@ -1609,7 +1617,8 @@ fn current_tagblock(
                     end += cluster_len_in_slice(line, end, arabic).max(1);
                 }
                 let slice = &line[start..end];
-                let nul_trimmed = &slice[..slice.iter().position(|b| *b == 0).unwrap_or(slice.len())];
+                let nul_trimmed =
+                    &slice[..slice.iter().position(|b| *b == 0).unwrap_or(slice.len())];
                 nul_trimmed.to_vec()
             });
             if name.is_empty() {
@@ -1766,7 +1775,8 @@ fn current_par(
                 let mut prev_start_is_white: i32 = -1;
                 for _ in 0..2 {
                     start_lnum += dir;
-                    let start_is_white = crate::search::patterns::state::reovim_search_line_white(start_lnum);
+                    let start_is_white =
+                        crate::search::patterns::state::reovim_search_line_white(start_lnum);
                     if prev_start_is_white == i32::from(start_is_white) {
                         start_lnum -= dir;
                         break;
@@ -1776,7 +1786,9 @@ fn current_par(
                             break;
                         }
                         if start_is_white
-                            != crate::search::patterns::state::reovim_search_line_white(start_lnum + dir)
+                            != crate::search::patterns::state::reovim_search_line_white(
+                                start_lnum + dir,
+                            )
                             || (!start_is_white
                                 && start_ps(start_lnum + i32::from(dir > 0), 0, false))
                         {
@@ -1819,7 +1831,9 @@ fn current_par(
 
         // Move past the end of any white lines.
         let mut end_lnum = start_lnum;
-        while end_lnum <= lines() && crate::search::patterns::state::reovim_search_line_white(end_lnum) {
+        while end_lnum <= lines()
+            && crate::search::patterns::state::reovim_search_line_white(end_lnum)
+        {
             end_lnum += 1;
         }
 
@@ -1873,7 +1887,9 @@ fn current_par(
             && !crate::search::patterns::state::reovim_search_line_white(end_lnum)
             && include
         {
-            while start_lnum > 1 && crate::search::patterns::state::reovim_search_line_white(start_lnum - 1) {
+            while start_lnum > 1
+                && crate::search::patterns::state::reovim_search_line_white(start_lnum - 1)
+            {
                 start_lnum -= 1;
             }
         }

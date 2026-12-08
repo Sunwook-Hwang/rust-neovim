@@ -480,7 +480,8 @@ impl<'a> Stream<'a> {
             let mut total = 0;
             loop {
                 let line_len = reovim_ml_length(self.buffer_line) as usize;
-                let line_bytes = core::slice::from_raw_parts(reovim_ml_get(self.buffer_line), line_len);
+                let line_bytes =
+                    core::slice::from_raw_parts(reovim_ml_get(self.buffer_line), line_len);
                 let src = &line_bytes[self.buffer_col as usize..];
                 let dst = &mut out[total..];
                 let take = src.len().min(dst.len());
@@ -550,7 +551,8 @@ impl<'a> Stream<'a> {
                 b.buffer = allocation;
                 b.start = allocation;
                 b.capacity = b.size as i32;
-                let read_budget = scaled_read_budget(b.size, self.state.iconv != NO_ICONV, self.fio);
+                let read_budget =
+                    scaled_read_budget(b.size, self.state.iconv != NO_ICONV, self.fio);
                 let carry_len = b.carry_len as usize;
                 if carry_len > 0 {
                     alloc_buf[linerest..linerest + carry_len]
@@ -843,7 +845,9 @@ impl<'a> Stream<'a> {
             // `pread` into a sparse 64-line index + CoW piece-table instead of `mmap` + copying
             // the entire file into 4 KiB `memline` DataBlocks. Eliminates SIGBUS and cuts RSS.
             if !self.state.read_undo && (file_size as u64) >= crate::large_file::threshold_bytes() {
-                if let Some(plan) = self.try_large_file_fast_path(current.as_ref(), file_size as u64) {
+                if let Some(plan) =
+                    self.try_large_file_fast_path(current.as_ref(), file_size as u64)
+                {
                     plan.enc.commit(self, &mut current);
                     if plan.update_fileformat {
                         reovim_set_fileformat(plan.format, 2);

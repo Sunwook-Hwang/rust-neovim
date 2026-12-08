@@ -1193,10 +1193,7 @@ mod window_api_safe_tests {
             validate_cursor_pos(Some((1, 101)), 10, 100),
             Err(CursorPosError::ColOutOfRange)
         );
-        assert_eq!(
-            validate_cursor_pos(Some((10, 100)), 10, 100),
-            Ok((10, 100))
-        );
+        assert_eq!(validate_cursor_pos(Some((10, 100)), 10, 100), Ok((10, 100)));
     }
 
     #[test]

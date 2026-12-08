@@ -376,7 +376,8 @@ fn parse_keymap_mode_spec(mode: &[u8]) -> KeymapModeSpec {
 }
 
 fn alloc_xmalloc_cstr_prefix(bytes: &[u8]) -> *mut u8 {
-    crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(bytes)).into_xmalloc_cstr()
+    crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(bytes))
+        .into_xmalloc_cstr()
 }
 pub(crate) mod host {
     pub(crate) use super::retired::host_retired::*;
@@ -1223,7 +1224,16 @@ fn parse_command_mode(bytes: &[u8], force: bool) -> (i32, usize) {
         Some(b's') => MODE_SELECT,
         Some(b'o') => MODE_OP_PENDING,
         Some(b't') => MODE_TERMINAL,
-        _ => return (if force { MODE_INSERT_CMDLINE } else { MODE_MAP_ALL }, 0),
+        _ => {
+            return (
+                if force {
+                    MODE_INSERT_CMDLINE
+                } else {
+                    MODE_MAP_ALL
+                },
+                0,
+            );
+        }
     };
     (mode, 1)
 }
@@ -2632,8 +2642,7 @@ mod tests {
         );
         assert_eq!(&buf[..=len], b" \0");
 
-        let len =
-            super::format_map_mode_chars(super::MODE_NORMAL | super::MODE_VISUAL, &mut buf);
+        let len = super::format_map_mode_chars(super::MODE_NORMAL | super::MODE_VISUAL, &mut buf);
         assert_eq!(&buf[..=len], b"nx\0");
 
         let len =

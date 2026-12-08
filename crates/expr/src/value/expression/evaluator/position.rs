@@ -1,7 +1,9 @@
 //! Vim position conversion shares Rust list and Unicode traversal.
 use super::retired::hosts;
 use super::*;
-use reovim_state::typed_refs::{FMarkTag, FieldOffset, LiveBuffer, LiveFMark, LiveWindow, fmark, win};
+use reovim_state::typed_refs::{
+    FMarkTag, FieldOffset, LiveBuffer, LiveFMark, LiveWindow, fmark, win,
+};
 pub type PositionHost = u8;
 /// `offsetof(fmark_T, fnum)`
 const FMARK_FNUM: FieldOffset<FMarkTag, i32> = FieldOffset::new(12);
@@ -279,7 +281,10 @@ mod tests {
         assert_eq!(count_clusters_bytes(b"abcdefghij", false), 10);
         assert_eq!(count_clusters_bytes(b"e\xcc\x81a", false), 2);
         assert_eq!(count_clusters_bytes(b"abcdefge\xcc\x81", false), 8);
-        assert_eq!(count_clusters_bytes("\u{0644}\u{0627}".as_bytes(), false), 2);
+        assert_eq!(
+            count_clusters_bytes("\u{0644}\u{0627}".as_bytes(), false),
+            2
+        );
         assert_eq!(count_clusters_bytes("\u{0644}\u{0627}".as_bytes(), true), 1);
     }
 
@@ -330,14 +335,8 @@ mod tests {
             parse_name_target(b"w$", true),
             Some(NamePosTarget::WindowBottom)
         );
-        assert_eq!(
-            parse_name_target(b"$", false),
-            Some(NamePosTarget::LineEnd)
-        );
-        assert_eq!(
-            parse_name_target(b"$", true),
-            Some(NamePosTarget::LastLine)
-        );
+        assert_eq!(parse_name_target(b"$", false), Some(NamePosTarget::LineEnd));
+        assert_eq!(parse_name_target(b"$", true), Some(NamePosTarget::LastLine));
         assert_eq!(parse_name_target(b"", false), None);
         assert_eq!(parse_name_target(b"foo", true), None);
     }

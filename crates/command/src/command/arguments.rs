@@ -733,14 +733,8 @@ mod tests {
                 advance: 4,
             })
         );
-        assert_eq!(
-            parse_register_arg(-1, 0x200, b"=1+2", |_, _| true),
-            None
-        );
-        assert_eq!(
-            parse_register_arg(0, 0x600, b"1 rest", |_, _| true),
-            None
-        );
+        assert_eq!(parse_register_arg(-1, 0x200, b"=1+2", |_, _| true), None);
+        assert_eq!(parse_register_arg(0, 0x600, b"1 rest", |_, _| true), None);
         assert_eq!(
             parse_register_arg(ids()[4], 0x200, b"a rest", |_, allow| !allow),
             Some(ParsedRegister {
