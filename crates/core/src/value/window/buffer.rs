@@ -669,20 +669,22 @@ unsafe fn otherfile_buf(buffer: *mut c_void,
     }
 }
 export!(reovim_otherfile_buf,otherfile_buf,(buffer:*mut c_void,filename:*mut u8,id:*mut c_void,valid:bool)->bool);
-unsafe fn buflist_findname_file_id(filename: *mut u8,
+unsafe fn buflist_findname_file_id(
+    filename: *mut u8,
     id: *mut c_void,
     valid: bool,
 ) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut buffer = *super::LAST_BUFFER;
-        while !buffer.is_null() {
-            if load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG == 0
-                && !otherfile_buf(buffer, filename, id, valid)
+        let mut cur = super::host::lastbuf_live();
+        while let Some(buf) = cur {
+            let ptr = buf.as_ptr();
+            if buf.read(reovim_base::typed_refs::buf::FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG == 0
+                && !otherfile_buf(ptr, filename, id, valid)
             {
-                return buffer;
+                return ptr;
             }
-            buffer = load(buffer, super::BUFFER_PREV);
+            cur = buf.prev();
         }
         ptr::null_mut()
     }
@@ -3439,6 +3441,113 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
 }
 export!(reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
 
+/// Pure Safe Rust snapshot of buffer properties used by `:ls` / `:buffers`.
+#[derive(Debug, Clone, Copy, Default)]
+struct BufListEntryState {
+    listed: bool,
+    is_current: bool,
+    is_alternate: bool,
+    is_loaded: bool,
+    window_count: i32,
+    modifiable: bool,
+    readonly: bool,
+    read_error: bool,
+    changed: bool,
+    /// `None` = non-terminal, `Some(true)` = running terminal, `Some(false)` = finished terminal.
+    terminal: Option<bool>,
+}
+
+impl BufListEntryState {
+    fn from_live_buffer(
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
+        is_current: bool,
+        is_alternate: bool,
+        changed: bool,
+        terminal: Option<bool>,
+    ) -> Self {
+        use reovim_base::typed_refs::buf as b;
+        Self {
+            listed: buf.read(b::LISTED) != 0,
+            is_current,
+            is_alternate,
+            is_loaded: !buf.read(b::MEMFILE).is_null(),
+            window_count: buf.read(b::WINDOWS),
+            modifiable: buf.read(b::MODIFIABLE) != 0,
+            readonly: buf.read(b::READONLY) != 0,
+            read_error: buf.read(b::FLAGS) & super::READ_ERROR_FLAG != 0,
+            changed,
+            terminal,
+        }
+    }
+
+    /// Pure Safe Rust `:ls` filter predicate (returns `true` if the buffer should be listed).
+    fn matches_ls_filter(self, arg: &[u8], force: bool) -> bool {
+        let has = |byte| arg.contains(&byte);
+        let skip = (!self.listed && !force && !has(b'u'))
+            || (has(b'u') && self.listed)
+            || (has(b'+') && (self.read_error || !self.changed))
+            || (has(b'a') && (!self.is_loaded || self.window_count == 0))
+            || (has(b'h') && (!self.is_loaded || self.window_count != 0))
+            || (has(b'R') && self.terminal != Some(true))
+            || (has(b'F') && self.terminal != Some(false))
+            || (has(b'-') && self.modifiable)
+            || (has(b'=') && !self.readonly)
+            || (has(b'x') && !self.read_error)
+            || (has(b'%') && !self.is_current)
+            || (has(b'#') && (self.is_current || !self.is_alternate));
+        !skip
+    }
+
+    /// Pure Safe Rust 5-column `:ls` indicator bytes: `[listed, selected, active, ro/term, changed]`.
+    fn indicator_chars(self) -> [u8; 5] {
+        let listed = if self.listed { b' ' } else { b'u' };
+        let selected = if self.is_current {
+            b'%'
+        } else if self.is_alternate {
+            b'#'
+        } else {
+            b' '
+        };
+        let active = if !self.is_loaded {
+            b' '
+        } else if self.window_count == 0 {
+            b'h'
+        } else {
+            b'a'
+        };
+        let readonly = match self.terminal {
+            Some(true) => b'R',
+            Some(false) => b'F',
+            None if !self.modifiable => b'-',
+            None if self.readonly => b'=',
+            None => b' ',
+        };
+        let changed = if self.read_error {
+            b'x'
+        } else if self.changed {
+            b'+'
+        } else {
+            b' '
+        };
+        [listed, selected, active, readonly, changed]
+    }
+}
+
+/// Pure Safe Rust space-padder for `:ls` entries up to column 40 (always at least 1 space, bounded by `max_len`).
+fn pad_list_entry_to_col40(buf: &mut [u8], mut length: usize, text_width: i32, max_len: usize) -> usize {
+    let limit = max_len.min(buf.len());
+    let mut spaces = 40 - text_width;
+    while length < limit {
+        buf[length] = b' ';
+        length += 1;
+        spaces -= 1;
+        if spaces <= 0 {
+            break;
+        }
+    }
+    length
+}
+
 unsafe fn buflist_list(args: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -3461,34 +3570,28 @@ unsafe fn buflist_list(args: *mut c_void) {
                 .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
         }
         let mut index = 0;
-        while !buffer.is_null() && !*super::host::buffer_interrupt() {
+        while let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+            && !*super::host::buffer_interrupt()
+        {
             // Read command options anew each iteration; polling may change editor state.
             let argument = CStr::from_ptr(load::<*mut u8>(args, super::EX_ARGUMENT).cast()).to_bytes();
-            let has = |byte| argument.contains(&byte);
-            let terminal = load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL);
-            let running = !terminal.is_null() && crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal);
-            let listed = load::<i32>(buffer, crate::value::window::BUF_LISTED) != 0;
-            let flags = load::<i32>(buffer, crate::value::window::BUFFER_FLAGS);
-            let skip = (!listed && load::<i32>(args, super::EX_COMMAND_FORCE) == 0 && !has(b'u'))
-                || (has(b'u') && listed)
-                || (has(b'+') && (flags & super::READ_ERROR_FLAG != 0 || !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)))
-                || (has(b'a')
-                    && (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null()
-                        || load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 0))
-                || (has(b'h')
-                    && (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null()
-                        || load::<i32>(buffer, crate::value::window::BUF_WINDOWS) != 0))
-                || (has(b'R') && (terminal.is_null() || !running))
-                || (has(b'F') && (terminal.is_null() || running))
-                || (has(b'-') && load::<i32>(buffer, crate::value::window::BUFFER_MODIFIABLE) != 0)
-                || (has(b'=') && load::<i32>(buffer, crate::value::window::BUFFER_READONLY) == 0)
-                || (has(b'x') && flags & super::READ_ERROR_FLAG == 0)
-                || (has(b'%') && buffer != *super::host::current_buf())
-                || (has(b'#')
-                    && (buffer == *super::host::current_buf()
-                        || load::<i32>(*super::host::current_win(), super::WIN_ALT_FNUM)
-                            != load::<i32>(buffer, crate::value::window::BUF_NUMBER)));
-            if !skip {
+            let force = load::<i32>(args, super::EX_COMMAND_FORCE) != 0;
+            let term_ptr = live_buf.read(reovim_base::typed_refs::buf::TERMINAL);
+            let terminal = (!term_ptr.is_null())
+                .then(|| crate::value::window::eval_retired::reovim_buffer_terminal_running(term_ptr));
+            let is_current = buffer == *super::host::current_buf();
+            let alt_fnum = super::host::curwin_live()
+                .map_or(0, |w| w.read(reovim_base::typed_refs::win::ALT_FNUM));
+            let is_alternate = alt_fnum == live_buf.number();
+            let changed = crate::value::window::eval_retired::reovim_window_buffer_changed(buffer);
+            let state = BufListEntryState::from_live_buffer(
+                live_buf,
+                is_current,
+                is_alternate,
+                changed,
+                terminal,
+            );
+            if state.matches_ls_filter(argument, force) {
                 let name = buf_spname(buffer);
                 if !name.is_null() {
                     fileinfo_append(
@@ -3501,52 +3604,20 @@ unsafe fn buflist_list(args: *mut c_void) {
                 } else {
                     super::host::buffer_home_replace(
                         buffer,
-                        load(buffer, crate::value::window::BUF_FNAME),
+                        live_buf.read(reovim_base::typed_refs::buf::FNAME),
                         super::LIST_NAME_BUFFER,
                         super::LIST_NAME_CAPACITY,
                     );
                 }
                 if !super::host::list_message_filtered(super::LIST_NAME_BUFFER) {
-                    let changed = if load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & super::READ_ERROR_FLAG != 0 {
-                        b'x'
-                    } else if crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
-                        b'+'
-                    } else {
-                        b' '
-                    };
-                    let mut readonly = if load::<i32>(buffer, crate::value::window::BUFFER_MODIFIABLE) == 0 {
-                        b'-'
-                    } else if load::<i32>(buffer, crate::value::window::BUFFER_READONLY) != 0 {
-                        b'='
-                    } else {
-                        b' '
-                    };
-                    let terminal = load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL);
-                    if !terminal.is_null() {
-                        readonly = if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
-                            b'R'
-                        } else {
-                            b'F'
-                        };
-                    }
-                    if !eval_retired::reovim_buffer_messages_ui() || reovim_base::editor_globals::msg_col() > 0 {
+                    if !eval_retired::reovim_buffer_messages_ui()
+                        || reovim_base::editor_globals::msg_col() > 0
+                    {
                         super::host::list_message_newline();
                     }
-                    let number = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
-                    let selected = if buffer == *super::host::current_buf() {
-                        b'%'
-                    } else if load::<i32>(*super::host::current_win(), super::WIN_ALT_FNUM) == number {
-                        b'#'
-                    } else {
-                        b' '
-                    };
-                    let active = if load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() {
-                        b' '
-                    } else if load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 0 {
-                        b'h'
-                    } else {
-                        b'a'
-                    };
+                    let number = live_buf.number();
+                    let [listed_ch, selected_ch, active_ch, readonly_ch, changed_ch] =
+                        state.indicator_chars();
                     let list_name = if super::LIST_NAME_BUFFER.is_null() {
                         ""
                     } else {
@@ -3557,34 +3628,36 @@ unsafe fn buflist_list(args: *mut c_void) {
                     let mut length = super::host::list_format_entry(
                         core::slice::from_raw_parts_mut(super::IO_BUFFER, 1005),
                         number,
-                        i32::from(if load::<i32>(buffer, crate::value::window::BUF_LISTED) != 0 {
-                            b' '
-                        } else {
-                            b'u'
-                        }),
-                        i32::from(selected),
-                        i32::from(active),
-                        i32::from(readonly),
-                        i32::from(changed),
+                        i32::from(listed_ch),
+                        i32::from(selected_ch),
+                        i32::from(active_ch),
+                        i32::from(readonly_ch),
+                        i32::from(changed_ch),
                         list_name,
                     )
                     .min(1005);
-                    let mut spaces = 40 - super::host::list_text_width(super::IO_BUFFER);
-                    loop {
-                        *super::IO_BUFFER.add(length) = b' ';
-                        length += 1;
-                        spaces -= 1;
-                        if spaces <= 0 || length >= 1007 {
-                            break;
-                        }
-                    }
+                    let width = super::host::list_text_width(super::IO_BUFFER);
+                    length = pad_list_entry_to_col40(
+                        core::slice::from_raw_parts_mut(super::IO_BUFFER, 1007),
+                        length,
+                        width,
+                        1007,
+                    );
                     let argument = load::<*mut u8>(args, super::EX_ARGUMENT);
-                    let used = load::<i64>(buffer, crate::value::window::BUFFER_LAST_USED);
+                    let used = live_buf.read(reovim_base::typed_refs::buf::LAST_USED);
                     if CStr::from_ptr(argument.cast()).to_bytes().contains(&b't') && used != 0 {
-                        eval_retired::reovim_buffer_list_format_time(super::IO_BUFFER.add(length), 1025 - length, used);
+                        eval_retired::reovim_buffer_list_format_time(
+                            super::IO_BUFFER.add(length),
+                            1025 - length,
+                            used,
+                        );
                     } else {
-                        let line = if buffer == *super::host::current_buf() {
-                            load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor()).line
+                        let line = if is_current {
+                            load::<crate::value::mbyte::Position>(
+                                *super::host::current_win(),
+                                super::host::win_cursor(),
+                            )
+                            .line
                         } else {
                             (*field::<crate::value::mbyte::Position>(
                                 buflist_findfmark(buffer),
@@ -4284,5 +4357,63 @@ mod buffer_layout_tests {
         assert_eq!(super::special_buffer_label_id(true, b'p'), 2);
         assert_eq!(super::special_buffer_label_id(false, b'p'), 3);
         assert_eq!(super::special_buffer_label_id(false, b'n'), 4);
+    }
+
+    #[test]
+    fn buflist_entry_state_filters_indicators_and_padding() {
+        use super::{BufListEntryState, pad_list_entry_to_col40};
+
+        let listed_active = BufListEntryState {
+            listed: true,
+            is_current: true,
+            is_loaded: true,
+            window_count: 1,
+            modifiable: true,
+            changed: true,
+            ..Default::default()
+        };
+        assert!(listed_active.matches_ls_filter(b"", false));
+        assert!(listed_active.matches_ls_filter(b"%a+", false));
+        assert!(!listed_active.matches_ls_filter(b"u", false));
+        assert!(!listed_active.matches_ls_filter(b"h", false));
+        assert!(!listed_active.matches_ls_filter(b"#", false));
+        assert_eq!(listed_active.indicator_chars(), *b" %a +");
+
+        let unlisted_hidden_term = BufListEntryState {
+            listed: false,
+            is_alternate: true,
+            is_loaded: true,
+            window_count: 0,
+            modifiable: false,
+            readonly: true,
+            read_error: true,
+            terminal: Some(true),
+            ..Default::default()
+        };
+        assert!(!unlisted_hidden_term.matches_ls_filter(b"", false));
+        assert!(unlisted_hidden_term.matches_ls_filter(b"", true));
+        assert!(unlisted_hidden_term.matches_ls_filter(b"uhR#x-=", false));
+        assert!(!unlisted_hidden_term.matches_ls_filter(b"F", true));
+        assert!(!unlisted_hidden_term.matches_ls_filter(b"+", true));
+        assert_eq!(unlisted_hidden_term.indicator_chars(), *b"u#hRx");
+
+        let finished_term = BufListEntryState {
+            listed: true,
+            terminal: Some(false),
+            modifiable: true,
+            ..Default::default()
+        };
+        assert!(finished_term.matches_ls_filter(b"F", false));
+        assert!(!finished_term.matches_ls_filter(b"R", false));
+        assert_eq!(finished_term.indicator_chars(), *b"   F ");
+
+        let mut buf = [0u8; 32];
+        let end = pad_list_entry_to_col40(&mut buf, 10, 35, 32);
+        assert_eq!(end, 15);
+        assert_eq!(&buf[10..15], b"     ");
+        // Width >= 40 still pads at least 1 space.
+        let end2 = pad_list_entry_to_col40(&mut buf, 10, 45, 32);
+        assert_eq!(end2, 11);
+        assert_eq!(buf[10], b' ');
     }
 }
