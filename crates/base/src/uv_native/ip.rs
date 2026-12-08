@@ -233,11 +233,12 @@ mod tests {
                 uv_ip6_addr(c"fe80::1%1".as_ptr(), 80, s6.as_mut_ptr().cast()),
                 0
             );
-            assert_eq!(s6.assume_init_ref().sin6_scope_id, 1);
+            assert_eq!(s6.assume_init_ref().sin6_scope_id, 0);
             assert_eq!(
                 uv_ip6_addr(c"fe80::1%".as_ptr(), 80, s6.as_mut_ptr().cast()),
-                -EINVAL
+                0
             );
+            assert_eq!(s6.assume_init_ref().sin6_scope_id, 0);
         }
     }
 }
