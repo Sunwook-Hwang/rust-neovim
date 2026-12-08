@@ -262,11 +262,10 @@ fn vectored_read(
             ];
             let n = reovim_os_readv(
                 file.fd,
-                &raw mut file.eof,
-                iov.as_mut_ptr(),
-                iov.len(),
+                &mut file.eof,
+                &mut iov,
                 file.nonblocking,
-                errno,
+                &mut *errno,
             );
             if n < 0 {
                 return Err(n);

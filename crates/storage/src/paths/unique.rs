@@ -55,15 +55,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         let mut cwd_buf = vec![0u8; MAXPATHL];
         let cwd = cwd_buf.as_mut_ptr();
         os_dirname(cwd, MAXPATHL);
-        reovim_path_expand_option(
-            cwd,
-            option,
-            &mut dirs,
-            buffer_file(),
-            platform,
-            isalpha,
-            core::ptr::null(),
-        );
+        reovim_path_expand_option(cwd, option, &mut dirs, buffer_file(), platform, isalpha);
         let count = (*gap).len as usize;
         let mut current: Vec<Option<Vec<u8>>> = vec![None; count];
         let mut sort = false;
@@ -110,9 +102,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 sort = true;
             } else if size > 0 {
                 let mut sep = path.add(size - 1);
-                while reovim_path_previous_separator(path, &mut sep, platform, core::ptr::null())
-                    != 0
-                {
+                while reovim_path_previous_separator(path, &mut sep, platform) {
                     let name = sep.add(1);
                     if crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, true, name)
                         && reovim_path_unique(name, &*gap, i as i32, platform)

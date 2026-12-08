@@ -444,53 +444,45 @@ pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocki
 #[cfg(unix)]
 pub use reovim_base::libc_ext::Iovec;
 
-/// # Safety
-/// Vectored read from `fd` into `iov[..count]`, handling nonblocking/EINTR retries.
+/// Vectored read from `fd` into `iov`, handling nonblocking/EINTR retries.
 #[cfg(unix)]
-pub unsafe fn reovim_os_readv(
+pub(crate) fn reovim_os_readv(
     fd: i32,
-    eof: *mut bool,
-    mut iov: *mut Iovec,
-    mut count: usize,
+    eof: &mut bool,
+    mut iov: &mut [Iovec],
     nonblocking: bool,
-    errno: *mut i32,
+    errno: &mut i32,
 ) -> isize {
-    // SAFETY: Caller provides open `fd`, writable `eof`, `errno`, and valid `iov[..count]`.
-    unsafe {
-        *eof = false;
-        let size: usize = core::slice::from_raw_parts(iov, count)
-            .iter()
-            .map(|v| v.len)
-            .sum();
-        let mut read = 0;
-        while read < size && count > 0 {
-            let n = readv(fd, iov, count as i32);
-            if n == 0 {
-                *eof = true;
-                break;
-            }
-            if n < 0 {
-                match retry_io(&mut *errno, nonblocking) {
-                    Ok(true) => continue,
-                    Ok(false) => break,
-                    Err(code) => return code as isize,
-                }
-            }
-            let mut remaining = n as usize;
-            read += remaining;
-            while count > 0 && remaining > 0 {
-                if remaining < (*iov).len {
-                    (*iov).len -= remaining;
-                    (*iov).base = (*iov).base.add(remaining);
-                    break;
-                }
-                remaining -= (*iov).len;
-                count -= 1;
-                iov = iov.add(1);
+    *eof = false;
+    let size: usize = iov.iter().map(|v| v.len).sum();
+    let mut read = 0;
+    while read < size && !iov.is_empty() {
+        // SAFETY: `fd` is an open file descriptor and `iov` entries point to writable caller buffers.
+        let n = unsafe { readv(fd, iov.as_mut_ptr(), iov.len() as i32) };
+        if n == 0 {
+            *eof = true;
+            break;
+        }
+        if n < 0 {
+            match retry_io(errno, nonblocking) {
+                Ok(true) => continue,
+                Ok(false) => break,
+                Err(code) => return code as isize,
             }
         }
-        read as isize
+        let mut remaining = n as usize;
+        read += remaining;
+        while !iov.is_empty() && remaining > 0 {
+            if remaining < iov[0].len {
+                iov[0].len -= remaining;
+                iov[0].base = iov[0].base.wrapping_add(remaining);
+                break;
+            }
+            remaining -= iov[0].len;
+            iov = &mut iov[1..];
+        }
     }
+    read as isize
 }
 
 pub fn script_open_flags(flags: &str) -> Option<i32> {

@@ -36,7 +36,7 @@ static STAR_DEPTH: AtomicUsize = AtomicUsize::new(0);
 static DOT_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(not(unix))]
-unsafe fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
+fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
     if dir.is_null() {
         DOT_COUNT.store(0, Relaxed);
         return ptr::null();
@@ -44,6 +44,7 @@ unsafe fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
     match DOT_COUNT.fetch_add(1, Relaxed) {
         0 => c".".as_ptr().cast(),
         1 => c"..".as_ptr().cast(),
+        // SAFETY: Caller passes a live `Directory` handle opened by `os_scandir`.
         _ => unsafe { os_scandir_next(dir) },
     }
 }
@@ -483,7 +484,10 @@ impl Expansion<'_> {
                     .cast::<bool>())
                 .read_volatile()
             {
-                path_sort(self.gap.data.cast::<*mut u8>().add(before as usize), count);
+                path_sort(core::slice::from_raw_parts_mut(
+                    self.gap.data.cast::<*mut u8>().add(before as usize),
+                    count,
+                ));
             }
             count
         }

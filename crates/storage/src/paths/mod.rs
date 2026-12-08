@@ -71,20 +71,21 @@ pub(crate) mod retired {
 
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_id as path_link_id;
 
-    pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
-        if count <= 1 {
+    pub(super) fn path_sort(names: &mut [*mut u8]) {
+        if names.len() <= 1 {
             return;
         }
         let ic = compare::ignore_case();
-        // SAFETY: Caller passes valid array of `count` NUL-terminated string pointers.
-        unsafe {
-            let slice = core::slice::from_raw_parts_mut(names, count);
-            slice.sort_unstable_by(|&a, &b| {
-                let ca = core::ffi::CStr::from_ptr(a.cast());
-                let cb = core::ffi::CStr::from_ptr(b.cast());
-                compare::path_compare_inline(ca, cb, -1, PLATFORM, ic).cmp(&0)
-            });
-        }
+        names.sort_unstable_by(|&a, &b| {
+            // SAFETY: Caller passes a slice of valid NUL-terminated path string pointers.
+            let (ca, cb) = unsafe {
+                (
+                    core::ffi::CStr::from_ptr(a.cast()),
+                    core::ffi::CStr::from_ptr(b.cast()),
+                )
+            };
+            compare::path_compare_inline(ca, cb, -1, PLATFORM, ic).cmp(&0)
+        });
     }
 
     pub(super) fn path_local_option() -> *mut u8 {

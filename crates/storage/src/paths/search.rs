@@ -11,12 +11,11 @@ use reovim_base::text::length;
 
 pub use super::reovim_path_head_length;
 
-pub unsafe extern "C" fn reovim_path_previous_separator(
+pub(super) fn reovim_path_previous_separator(
     base: *mut u8,
-    position: *mut *mut u8,
+    position: &mut *mut u8,
     flags: u32,
-    _mbyte: *const core::ffi::c_void,
-) -> i32 {
+) -> bool {
     // SAFETY: Caller provides valid NUL-terminated path `base` and `position` within `base`.
     unsafe {
         let mut p = *position;
@@ -29,11 +28,11 @@ pub unsafe extern "C" fn reovim_path_previous_separator(
             p = p.sub(crate::upcalls::reovim_upcall_l3_utf_head_off(base, p) as usize);
         }
         *position = p;
-        i32::from(p > base)
+        p > base
     }
 }
 
-pub unsafe extern "C" fn reovim_path_unique(
+pub(super) fn reovim_path_unique(
     candidate: *const u8,
     paths: &GArray,
     index: i32,
@@ -71,7 +70,7 @@ fn common_prefix_len(name: &[u8], directory: &[u8], flags: u32) -> usize {
         .count()
 }
 
-pub unsafe extern "C" fn reovim_path_cutoff(
+pub(super) fn reovim_path_cutoff(
     name: *mut u8,
     dirs: &GArray,
     flags: u32,
@@ -214,14 +213,13 @@ fn apply_path_option_action(
     }
 }
 
-pub unsafe extern "C" fn reovim_path_expand_option(
+pub(super) fn reovim_path_expand_option(
     cwd: *const u8,
     mut option: *mut u8,
-    dirs: *mut GArray,
+    dirs: &mut GArray,
     file: *const u8,
     flags: u32,
     alpha: Alpha,
-    _options: *const core::ffi::c_void,
 ) {
     // SAFETY: Caller provides valid NUL-terminated `cwd`, `option`, optional `file`, and live `GArray` `dirs`.
     unsafe {
@@ -264,8 +262,8 @@ pub unsafe extern "C" fn reovim_path_expand_option(
             };
             grow(dirs, 1);
             let entry = reovim_xmemdupz(buf.as_ptr().cast(), size).cast::<u8>();
-            *(*dirs).data.cast::<*mut u8>().add((*dirs).len as usize) = entry;
-            (*dirs).len += 1;
+            *dirs.data.cast::<*mut u8>().add(dirs.len as usize) = entry;
+            dirs.len += 1;
         }
     }
 }

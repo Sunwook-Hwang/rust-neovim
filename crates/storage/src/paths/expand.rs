@@ -64,15 +64,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
             growsize: 1,
             data: ptr::null_mut(),
         };
-        reovim_path_expand_option(
-            cwd.as_mut_ptr(),
-            option,
-            &mut dirs,
-            file,
-            platform,
-            isalpha,
-            core::ptr::null(),
-        );
+        reovim_path_expand_option(cwd.as_mut_ptr(), option, &mut dirs, file, platform, isalpha);
         if dirs.len == 0 {
             return 0;
         }
