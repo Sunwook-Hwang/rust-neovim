@@ -566,12 +566,24 @@ pub unsafe extern "C" fn reovim_win_redraw_last_status(frame: *const c_void) {
     }
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct FoldInfo {
     pub line: i32,
     pub level: i32,
     pub low_level: i32,
     pub lines: i32,
+}
+
+impl From<crate::fold::FoldInfo> for FoldInfo {
+    #[inline]
+    fn from(info: crate::fold::FoldInfo) -> Self {
+        Self {
+            line: info.line,
+            level: info.level,
+            low_level: info.low_level,
+            lines: info.lines,
+        }
+    }
 }
 fn conceal_cursor_mode_matches(concealcursor: &[u8], real_state: i32, state: i32) -> bool {
     if concealcursor.is_empty() {

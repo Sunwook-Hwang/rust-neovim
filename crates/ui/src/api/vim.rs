@@ -543,7 +543,20 @@ unsafe fn get_current_tab() -> i32 {
         .read(reovim_state::typed_refs::tab::HANDLE)
     }
 }
+fn parse_context_type_flag(name: &[u8]) -> Option<i32> {
+    match name {
+        b"regs" => Some(1),
+        b"jumps" => Some(2),
+        b"bufs" => Some(4),
+        b"gvars" => Some(8),
+        b"sfuncs" => Some(16),
+        b"funcs" => Some(32),
+        _ => None,
+    }
+}
+
 unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut Error) -> Dict {
+    // SAFETY: `opts`, `arena`, and `err` satisfy the Neovim API call contract.
     unsafe {
         let types = if (*opts).present & vim_hf::context_types_bit() != 0 {
             (*opts).types
@@ -555,9 +568,13 @@ unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut 
         } else {
             0
         };
-        for i in 0..types.size {
-            let o = *types.items.add(i);
-            if o.kind != 4 {
+        let items = if types.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(types.items, types.size)
+        };
+        for &o in items {
+            if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
                 continue;
             }
             let s = o.data.string;
@@ -565,24 +582,11 @@ unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut 
                 helpers::reovim_api_api_err_invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
                 return helpers::empty_dict();
             }
-            flags |= match helpers::bytes(s.data) {
-                b"regs" => 1,
-                b"jumps" => 2,
-                b"bufs" => 4,
-                b"gvars" => 8,
-                b"sfuncs" => 16,
-                b"funcs" => 32,
-                _ => {
-                    helpers::reovim_api_api_err_invalid(
-                        err,
-                        c"type".as_ptr().cast(),
-                        s.data,
-                        0,
-                        true,
-                    );
-                    return helpers::empty_dict();
-                }
+            let Some(bit) = parse_context_type_flag(helpers::bytes(s.data)) else {
+                helpers::reovim_api_api_err_invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
+                return helpers::empty_dict();
             };
+            flags |= bit;
         }
         let mut ctx: Context = mem::zeroed();
         context::ctx_save(&mut ctx, flags);
@@ -645,11 +649,16 @@ unsafe fn client_info(
     arena: *mut Arena,
     _err: *mut Error,
 ) {
+    // SAFETY: `version.items` has `version.size` initialized pairs; `arena` is caller-owned.
     unsafe {
-        let has_major = (0..version.size).any(|i| {
-            !(*version.items.add(i)).key.data.is_null()
-                && helpers::bytes((*version.items.add(i)).key.data) == b"major"
-        });
+        let version_pairs = if version.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(version.items, version.size)
+        };
+        let has_major = version_pairs
+            .iter()
+            .any(|p| !p.key.data.is_null() && helpers::bytes(p.key.data) == b"major");
         if !has_major {
             let mut v = helpers::reovim_api_arena_dict(arena, version.size + 1);
             if version.size != 0 {
@@ -764,17 +773,20 @@ unsafe fn color(name: String) -> i64 {
     }
 }
 unsafe fn color_map(arena: *mut Arena) -> Dict {
+    // SAFETY: `highlight_group::colors()` has `COLORS_COUNT` entries; `arena_dict` zero-initializes `COLORS_COUNT` slots.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, highlight_group::COLORS_COUNT);
-        for i in 0..highlight_group::COLORS_COUNT {
-            let c = &*highlight_group::colors().add(i);
+        let colors =
+            core::slice::from_raw_parts(highlight_group::colors(), highlight_group::COLORS_COUNT);
+        let dst = core::slice::from_raw_parts_mut(out.items, highlight_group::COLORS_COUNT);
+        for c in colors {
             if c.name.is_null() {
                 break;
             }
-            out.items.add(out.size).write(Pair {
+            dst[out.size] = Pair {
                 key: cstring(c.name),
                 value: integer(c.color as i64),
-            });
+            };
             out.size += 1;
         }
         out
@@ -818,8 +830,10 @@ unsafe fn proc_children(pid: i64, arena: *mut Arena, err: *mut Error) -> Array {
             }
         } else {
             out = helpers::reovim_api_arena_array(arena, n);
-            for i in 0..n {
-                append(&mut out, integer(*processes.add(i) as i64));
+            if n > 0 {
+                for &child in core::slice::from_raw_parts(processes, n) {
+                    append(&mut out, integer(child as i64));
+                }
             }
         }
         allocation::reovim_xfree(processes.cast());
@@ -984,24 +998,88 @@ unsafe fn set_highlight_ns_fast(ns: i64, _err: *mut Error) {
         hlcore::namespace::hl_check_ns();
     }
 }
-unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
-    unsafe {
-        let (mut remap, mut insert, mut typed, mut execute, mut dangerous, mut lowlevel) =
-            (true, false, false, false, false, false);
-        // Mode is length-delimited; key insertion deliberately retains Native C-string semantics.
-        for i in 0..mode.size {
-            match *mode.data.add(i) {
-                b'n' => remap = false,
-                b'm' => remap = true,
-                b't' => typed = true,
-                b'i' => insert = true,
-                b'x' => execute = true,
-                b'!' => dangerous = true,
-                b'L' => lowlevel = true,
-                _ => (),
-            }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FeedkeysMode {
+    remap: bool,
+    insert: bool,
+    typed: bool,
+    execute: bool,
+    dangerous: bool,
+    lowlevel: bool,
+}
+
+fn parse_feedkeys_mode(mode: &[u8]) -> FeedkeysMode {
+    let mut parsed = FeedkeysMode {
+        remap: true,
+        insert: false,
+        typed: false,
+        execute: false,
+        dangerous: false,
+        lowlevel: false,
+    };
+    for &b in mode {
+        match b {
+            b'n' => parsed.remap = false,
+            b'm' => parsed.remap = true,
+            b't' => parsed.typed = true,
+            b'i' => parsed.insert = true,
+            b'x' => parsed.execute = true,
+            b'!' => parsed.dangerous = true,
+            b'L' => parsed.lowlevel = true,
+            _ => (),
         }
-        if keys.size == 0 && !execute {
+    }
+    parsed
+}
+
+fn parse_mouse_code(button: &[u8], action: &[u8], codes: &[i32; 12]) -> Option<i32> {
+    let mut code = match button {
+        b"left" => codes[0],
+        b"middle" => codes[1],
+        b"right" => codes[2],
+        b"wheel" => codes[3],
+        b"x1" => codes[4],
+        b"x2" => codes[5],
+        b"move" => codes[6],
+        _ => return None,
+    };
+    if code == codes[3] {
+        code = match action {
+            b"down" => codes[7],
+            b"up" => code,
+            b"left" => codes[8],
+            b"right" => codes[9],
+            _ => return None,
+        };
+    } else if code != codes[6] {
+        code += match action {
+            b"press" => 0,
+            b"drag" => codes[10] - codes[0],
+            b"release" => codes[11] - codes[0],
+            _ => return None,
+        };
+    }
+    Some(code)
+}
+
+fn format_invalid_modifier_error(b: u8) -> Vec<u8> {
+    let mut message = Vec::with_capacity(19);
+    message.extend_from_slice(b"Invalid modifier: ");
+    message.push(b);
+    message
+}
+
+unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
+    // SAFETY: `keys` and `mode` are valid `ApiString`s; typebuf/input globals are live on main thread.
+    unsafe {
+        let mode_bytes = if mode.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(mode.data, mode.size)
+        };
+        // Mode is length-delimited; key insertion deliberately retains Native C-string semantics.
+        let parsed = parse_feedkeys_mode(mode_bytes);
+        if keys.size == 0 && !parsed.execute {
             return;
         }
         let escaped = if escape {
@@ -1015,18 +1093,18 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
         } else {
             keys.data
         };
-        if lowlevel {
+        if parsed.lowlevel {
             os::reovim_input_enqueue_raw(escaped, helpers::bytes(escaped).len());
         } else {
             buffer::reovim_ins_typebuf(
                 escaped,
-                vim_hf::remap()[usize::from(!remap)],
-                if insert {
+                vim_hf::remap()[usize::from(!parsed.remap)],
+                if parsed.insert {
                     0
                 } else {
                     (*crate::input::buffer::buffer_hf::type_buffer()).length
                 },
-                !typed,
+                !parsed.typed,
                 false,
             );
             if reovim_base::editor_globals::vgetc_busy() != 0 {
@@ -1036,14 +1114,14 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
         if escape {
             allocation::reovim_xfree(escaped.cast());
         }
-        if execute {
+        if parsed.execute {
             let saved = reovim_base::editor_globals::msg_scroll();
             reovim_base::editor_globals::set_msg_scroll(0);
-            if !dangerous {
+            if !parsed.dangerous {
                 reovim_base::editor_globals::add_ex_normal_busy(1);
             }
-            normal::reovim_execute_normal(true, lowlevel);
-            if !dangerous {
+            normal::reovim_execute_normal(true, parsed.lowlevel);
+            if !parsed.dangerous {
                 reovim_base::editor_globals::add_ex_normal_busy(-1);
             }
             reovim_base::editor_globals::set_msg_scroll(
@@ -1053,6 +1131,7 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
     }
 }
 unsafe fn input(id: u64, keys: String) -> i64 {
+    // SAFETY: Caller passes a valid channel id and `ApiString`.
     unsafe {
         crate::key_trace::on_enqueue();
         crate::api::ui::may_trigger_vim_suspend_resume(false);
@@ -1068,57 +1147,35 @@ unsafe fn input_mouse(
     col: i64,
     err: *mut Error,
 ) {
+    // SAFETY: `button`, `action`, `modifier` are valid `ApiString`s and `err` is writable.
     unsafe {
         crate::api::ui::may_trigger_vim_suspend_resume(false);
         if button.data.is_null() || action.data.is_null() {
             validation(err, b"invalid button or action");
             return;
         }
-        let mut code = match helpers::bytes(button.data) {
-            b"left" => vim_hf::mouse_codes()[0],
-            b"middle" => vim_hf::mouse_codes()[1],
-            b"right" => vim_hf::mouse_codes()[2],
-            b"wheel" => vim_hf::mouse_codes()[3],
-            b"x1" => vim_hf::mouse_codes()[4],
-            b"x2" => vim_hf::mouse_codes()[5],
-            b"move" => vim_hf::mouse_codes()[6],
-            _ => {
-                validation(err, b"invalid button or action");
-                return;
-            }
+        let Some(code) = parse_mouse_code(
+            helpers::bytes(button.data),
+            helpers::bytes(action.data),
+            &vim_hf::mouse_codes(),
+        ) else {
+            validation(err, b"invalid button or action");
+            return;
         };
-        if code == vim_hf::mouse_codes()[3] {
-            code = match helpers::bytes(action.data) {
-                b"down" => vim_hf::mouse_codes()[7],
-                b"up" => code,
-                b"left" => vim_hf::mouse_codes()[8],
-                b"right" => vim_hf::mouse_codes()[9],
-                _ => {
-                    validation(err, b"invalid button or action");
-                    return;
-                }
-            };
-        } else if code != vim_hf::mouse_codes()[6] {
-            code += match helpers::bytes(action.data) {
-                b"press" => 0,
-                b"drag" => vim_hf::mouse_codes()[10] - vim_hf::mouse_codes()[0],
-                b"release" => vim_hf::mouse_codes()[11] - vim_hf::mouse_codes()[0],
-                _ => {
-                    validation(err, b"invalid button or action");
-                    return;
-                }
-            };
-        }
         let mut modmask = 0;
-        for i in 0..modifier.size {
-            let b = *modifier.data.add(i);
+        let mod_bytes = if modifier.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(modifier.data, modifier.size)
+        };
+        for &b in mod_bytes {
             if b == b'-' {
                 continue;
             }
             // Native char is signed on the supported platforms.
             let m = keycodes::reovim_name_to_mod_mask(b as i8 as i32);
             if m == 0 {
-                let message = [b"Invalid modifier: ".as_slice(), &[b]].concat();
+                let message = format_invalid_modifier_error(b);
                 // A NUL formatted by %c terminates the resulting C error string.
                 validation(err, &message);
                 return;
@@ -1681,8 +1738,16 @@ unsafe fn put_text(
     arena: *mut Arena,
     err: *mut Error,
 ) {
+    // SAFETY: `lines.items` has `lines.size` initialized `Object`s, `arena` is caller-owned, and `err` is writable.
     unsafe {
-        let mut reg: YankRegister = mem::zeroed();
+        let mut reg = YankRegister {
+            lines: ptr::null_mut(),
+            count: 0,
+            motion: 0,
+            width: 0,
+            timestamp: 0,
+            additional: ptr::null_mut(),
+        };
         if !register::reovim_prepare_yankreg_from_object(&mut reg, type_, lines.size) {
             helpers::reovim_api_api_err_invalid(err, c"type".as_ptr().cast(), type_.data, 0, true);
             return;
@@ -1694,9 +1759,10 @@ unsafe fn put_text(
             allocation::reovim_arena_alloc(arena, lines.size * mem::size_of::<String>(), true)
                 .cast();
         reg.count = lines.size;
-        for i in 0..lines.size {
-            let o = *lines.items.add(i);
-            if o.kind != 4 {
+        let src_lines = core::slice::from_raw_parts(lines.items, lines.size);
+        let dst_lines = core::slice::from_raw_parts_mut(reg.lines, lines.size);
+        for (dst, &o) in dst_lines.iter_mut().zip(src_lines.iter()) {
+            if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
                 helpers::reovim_api_api_err_exp(
                     err,
                     c"line".as_ptr().cast(),
@@ -1707,7 +1773,7 @@ unsafe fn put_text(
             }
             let line = helpers::reovim_api_copy_string(o.data.string, arena);
             crate::text::reovim_text_memsub(line.data, 0, b'\n' as _, line.size);
-            reg.lines.add(i).write(line);
+            *dst = line;
         }
         register::reovim_finish_yankreg_from_object(&mut reg, false);
         let mut saved = helpers::TryState::default();
@@ -1786,56 +1852,89 @@ unsafe fn term_close(ch: *mut c_void) {
         channel::reovim_channel_channel_decref(ch);
     }
 }
+#[derive(Debug, PartialEq, Eq)]
+enum EchoValidationError {
+    ConflictWithKind(Vec<u8>),
+    InvalidStatus,
+    PercentOutOfRange,
+    MissingSource,
+}
+
+fn validate_echo_fields(
+    progress: bool,
+    kind: Option<&[u8]>,
+    has_progress_fields: bool,
+    status: Option<&[u8]>,
+    percent: i64,
+    has_source: bool,
+) -> Result<(), EchoValidationError> {
+    if !progress && has_progress_fields {
+        let mut message =
+            b"Conflict: title/source/status/percent/data not allowed with kind='".to_vec();
+        message.extend_from_slice(kind.unwrap_or(b"(null)"));
+        message.push(b'\'');
+        return Err(EchoValidationError::ConflictWithKind(message));
+    }
+    if progress {
+        let valid_status = matches!(
+            status,
+            Some(b"success" | b"failed" | b"running" | b"cancel")
+        );
+        if !valid_status {
+            return Err(EchoValidationError::InvalidStatus);
+        }
+        if !(0..=100).contains(&percent) {
+            return Err(EchoValidationError::PercentOutOfRange);
+        }
+        if !has_source {
+            return Err(EchoValidationError::MissingSource);
+        }
+    }
+    Ok(())
+}
+
 unsafe fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: *mut Error) -> bool {
+    // SAFETY: `kind` and `opts.status.data` are null or NUL-terminated; `err` is writable.
     unsafe {
-        if !progress
-            && (opts.status.size != 0
-                || opts.title.size != 0
-                || opts.percent != 0
-                || opts.data.size != 0
-                || opts.source.size != 0)
+        let has_progress_fields = opts.status.size != 0
+            || opts.title.size != 0
+            || opts.percent != 0
+            || opts.data.size != 0
+            || opts.source.size != 0;
+        let kind_slice = (!kind.is_null()).then(|| helpers::bytes(kind));
+        let status_slice = (!opts.status.data.is_null()).then(|| helpers::bytes(opts.status.data));
+        if let Err(err_kind) = validate_echo_fields(
+            progress,
+            kind_slice,
+            has_progress_fields,
+            status_slice,
+            opts.percent,
+            opts.source.size != 0,
+        ) {
+            match err_kind {
+                EchoValidationError::ConflictWithKind(message) => validation(err, &message),
+                EchoValidationError::InvalidStatus => helpers::reovim_api_api_err_exp(
+                    err,
+                    c"status".as_ptr().cast(),
+                    c"success|failed|running|cancel".as_ptr().cast(),
+                    opts.status.data,
+                ),
+                EchoValidationError::PercentOutOfRange => helpers::reovim_api_api_err_invalid(
+                    err,
+                    c"percent".as_ptr().cast(),
+                    c"out of range".as_ptr().cast(),
+                    0,
+                    false,
+                ),
+                EchoValidationError::MissingSource => {
+                    helpers::reovim_api_api_err_required(err, c"opts.source".as_ptr().cast())
+                }
+            }
+            return false;
+        }
+        if helpers::ApiObjectKind::from_raw(opts.id.kind) == Some(helpers::ApiObjectKind::Integer)
+            && !crate::message::reovim_msg_id_exists(opts.id.data.integer)
         {
-            let mut message =
-                b"Conflict: title/source/status/percent/data not allowed with kind='".to_vec();
-            message.extend_from_slice(if kind.is_null() {
-                b"(null)"
-            } else {
-                helpers::bytes(kind)
-            });
-            message.push(b'\'');
-            validation(err, &message);
-            return false;
-        }
-        if progress
-            && (opts.status.data.is_null()
-                || !matches!(
-                    helpers::bytes(opts.status.data),
-                    b"success" | b"failed" | b"running" | b"cancel"
-                ))
-        {
-            helpers::reovim_api_api_err_exp(
-                err,
-                c"status".as_ptr().cast(),
-                c"success|failed|running|cancel".as_ptr().cast(),
-                opts.status.data,
-            );
-            return false;
-        }
-        if progress && !(0..=100).contains(&opts.percent) {
-            helpers::reovim_api_api_err_invalid(
-                err,
-                c"percent".as_ptr().cast(),
-                c"out of range".as_ptr().cast(),
-                0,
-                false,
-            );
-            return false;
-        }
-        if progress && opts.source.size == 0 {
-            helpers::reovim_api_api_err_required(err, c"opts.source".as_ptr().cast());
-            return false;
-        }
-        if opts.id.kind == 2 && !crate::message::reovim_msg_id_exists(opts.id.data.integer) {
             validation(
                 err,
                 format!("Invalid 'id': {}", opts.id.data.integer).as_bytes(),
@@ -1976,6 +2075,16 @@ unsafe fn redraw_status(win: *mut c_void, opts: *mut RedrawOptions, flush: *mut 
         }
     }
 }
+fn clamp_redraw_range(begin_raw: i64, end_raw: i64, line_count: i32) -> (i32, i32) {
+    let begin = begin_raw.min(line_count as i64) as i32;
+    let end = if end_raw == -1 {
+        line_count
+    } else {
+        end_raw.max(begin as i64).min(line_count as i64) as i32
+    };
+    (begin, end)
+}
+
 unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
     unsafe {
         let s = &*vim_hf::screen();
@@ -2020,17 +2129,24 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         }
         if has_range {
             let range = (*opts).range;
-            if range.size != 2
-                || (*range.items).kind != 2
-                || (*range.items.add(1)).kind != 2
-                || (*range.items).data.integer < 0
-                || (*range.items.add(1)).data.integer < -1
+            let range_items = if range.size == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(range.items, range.size)
+            };
+            if range_items.len() != 2
+                || helpers::ApiObjectKind::from_raw(range_items[0].kind)
+                    != Some(helpers::ApiObjectKind::Integer)
+                || helpers::ApiObjectKind::from_raw(range_items[1].kind)
+                    != Some(helpers::ApiObjectKind::Integer)
+                || range_items[0].data.integer < 0
+                || range_items[1].data.integer < -1
             {
                 validation(err, b"Invalid 'range': Expected 2-tuple of Integers");
                 return;
             }
-            let begin_raw = (*range.items).data.integer;
-            let end_raw = (*range.items.add(1)).data.integer;
+            let begin_raw = range_items[0].data.integer;
+            let end_raw = range_items[1].data.integer;
             let rbuf = if !win.is_null() {
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BUFFER)
@@ -2042,12 +2158,7 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
             };
             let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(rbuf)
                 .read(reovim_state::typed_refs::buf::LINES);
-            let begin = begin_raw.min(count as i64) as i32;
-            let end = if end_raw == -1 {
-                count
-            } else {
-                end_raw.max(begin as i64).min(count as i64) as i32
-            };
+            let (begin, end) = clamp_redraw_range(begin_raw, end_raw, count);
             if begin < end {
                 screen::reovim_redraw_buf_range_later(rbuf, 1 + begin, end);
             }
@@ -2485,9 +2596,13 @@ unsafe fn eval_statusline(
             );
             return helpers::empty_dict();
         }
+        const EMPTY_SIGN: crate::decoration::SignTextAttrs = crate::decoration::SignTextAttrs {
+            text: [0, 0],
+            highlight: 0,
+        };
         let (mut stc_id, mut scl_id) = (0, 0);
-        let mut column: crate::statusline::StatusColumn = mem::zeroed();
-        let mut signs: [crate::decoration::SignTextAttrs; 9] = mem::zeroed();
+        let mut column = crate::statusline::StatusColumn::default();
+        let mut signs = [EMPTY_SIGN; 9];
         if line != 0 {
             let (mut line_id, mut cursor_id, mut number_id) = (0, 0, 0);
             crate::decoration::reovim_decor_redraw_signs(
@@ -2500,10 +2615,8 @@ unsafe fn eval_statusline(
                 &mut number_id,
             );
             column.signs = signs.as_mut_ptr();
-            column.fold = mem::transmute::<crate::fold::FoldInfo, crate::screen::FoldInfo>(
-                fold_info(win, line),
-            );
-            let mut fold = mem::zeroed();
+            column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
+            let mut fold = crate::screen::FoldInfo::default();
             screen::reovim_win_update_cursorline(win, &mut fold);
             column.sign_cursorline = if crate::drawline::reovim_use_cursor_line_highlight(
                 win,
@@ -2901,7 +3014,7 @@ pub unsafe extern "C" fn nvim__complete_set(
 ) -> Dict {
     // Native WinConfig scratch (the C wrapper's stack `WinConfig`); the
     // retirement test asserts sizeof/alignof(WinConfig) fit this storage.
-    let mut scratch = mem::MaybeUninit::<[usize; 128]>::uninit();
+    let mut scratch = [0usize; 128];
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { complete_set(index, opts, arena, err, scratch.as_mut_ptr().cast()) }
 }
@@ -2979,5 +3092,127 @@ mod vim_api_safe_tests {
         assert!(super::copy_cstr_into_bounded(&mut buf, b""));
         assert_eq!(buf[0], 0);
         assert!(!super::copy_cstr_into_bounded(&mut buf, b"12345678"));
+    }
+
+    #[test]
+    fn context_type_flag_parser_maps_known_and_rejects_unknown() {
+        assert_eq!(super::parse_context_type_flag(b"regs"), Some(1));
+        assert_eq!(super::parse_context_type_flag(b"jumps"), Some(2));
+        assert_eq!(super::parse_context_type_flag(b"bufs"), Some(4));
+        assert_eq!(super::parse_context_type_flag(b"gvars"), Some(8));
+        assert_eq!(super::parse_context_type_flag(b"sfuncs"), Some(16));
+        assert_eq!(super::parse_context_type_flag(b"funcs"), Some(32));
+        assert_eq!(super::parse_context_type_flag(b"unknown"), None);
+        assert_eq!(super::parse_context_type_flag(b""), None);
+    }
+
+    #[test]
+    fn feedkeys_mode_parser_decodes_flags_and_last_remap_wins() {
+        let default = super::parse_feedkeys_mode(b"");
+        assert!(default.remap);
+        assert!(
+            !default.insert
+                && !default.typed
+                && !default.execute
+                && !default.dangerous
+                && !default.lowlevel
+        );
+
+        let full = super::parse_feedkeys_mode(b"ntix!L");
+        assert!(!full.remap);
+        assert!(full.typed && full.insert && full.execute && full.dangerous && full.lowlevel);
+
+        let overridden = super::parse_feedkeys_mode(b"nm");
+        assert!(overridden.remap);
+    }
+
+    #[test]
+    fn mouse_code_parser_handles_buttons_wheel_move_and_invalid() {
+        let codes = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        assert_eq!(super::parse_mouse_code(b"left", b"press", &codes), Some(10));
+        assert_eq!(
+            super::parse_mouse_code(b"middle", b"drag", &codes),
+            Some(120)
+        );
+        assert_eq!(
+            super::parse_mouse_code(b"right", b"release", &codes),
+            Some(140)
+        );
+        assert_eq!(super::parse_mouse_code(b"wheel", b"up", &codes), Some(40));
+        assert_eq!(super::parse_mouse_code(b"wheel", b"down", &codes), Some(80));
+        assert_eq!(super::parse_mouse_code(b"wheel", b"left", &codes), Some(90));
+        assert_eq!(
+            super::parse_mouse_code(b"wheel", b"right", &codes),
+            Some(100)
+        );
+        assert_eq!(
+            super::parse_mouse_code(b"move", b"anything", &codes),
+            Some(70)
+        );
+        assert_eq!(super::parse_mouse_code(b"wheel", b"press", &codes), None);
+        assert_eq!(super::parse_mouse_code(b"left", b"up", &codes), None);
+        assert_eq!(super::parse_mouse_code(b"bad", b"press", &codes), None);
+        assert_eq!(
+            super::format_invalid_modifier_error(b'Z'),
+            b"Invalid modifier: Z"
+        );
+    }
+
+    #[test]
+    fn echo_field_validator_enforces_progress_and_conflict_rules() {
+        use super::EchoValidationError;
+        assert!(super::validate_echo_fields(false, Some(b"echo"), false, None, 0, false).is_ok());
+        assert_eq!(
+            super::validate_echo_fields(false, Some(b"echo"), true, None, 0, false),
+            Err(EchoValidationError::ConflictWithKind(
+                b"Conflict: title/source/status/percent/data not allowed with kind='echo'".to_vec()
+            ))
+        );
+        assert_eq!(
+            super::validate_echo_fields(false, None, true, None, 0, false),
+            Err(EchoValidationError::ConflictWithKind(
+                b"Conflict: title/source/status/percent/data not allowed with kind='(null)'"
+                    .to_vec()
+            ))
+        );
+        assert_eq!(
+            super::validate_echo_fields(true, Some(b"progress"), true, Some(b"bad"), 50, true),
+            Err(EchoValidationError::InvalidStatus)
+        );
+        assert_eq!(
+            super::validate_echo_fields(true, Some(b"progress"), true, Some(b"running"), 101, true),
+            Err(EchoValidationError::PercentOutOfRange)
+        );
+        assert_eq!(
+            super::validate_echo_fields(true, Some(b"progress"), true, Some(b"running"), 50, false),
+            Err(EchoValidationError::MissingSource)
+        );
+        assert!(
+            super::validate_echo_fields(true, Some(b"progress"), true, Some(b"success"), 100, true)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn redraw_range_and_statusline_defaults() {
+        assert_eq!(super::clamp_redraw_range(0, -1, 10), (0, 10));
+        assert_eq!(super::clamp_redraw_range(5, 2, 10), (5, 5));
+        assert_eq!(super::clamp_redraw_range(20, 30, 10), (10, 10));
+
+        let fold = crate::screen::FoldInfo::from(crate::fold::FoldInfo {
+            line: 3,
+            level: 2,
+            low_level: 1,
+            lines: 5,
+        });
+        assert_eq!(
+            (fold.line, fold.level, fold.low_level, fold.lines),
+            (3, 2, 1, 5)
+        );
+
+        let col = crate::statusline::StatusColumn::default();
+        assert!(col.highlights.is_null());
+        assert!(col.signs.is_null());
+        assert_eq!(col.fold_columns, [0; 9]);
     }
 }

@@ -30,6 +30,22 @@ pub struct StatusColumn {
     pub fold_columns: [i32; 9],
     pub signs: *mut crate::decoration::SignTextAttrs,
 }
+
+impl Default for StatusColumn {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            width: 0,
+            line: 0,
+            sign_cursorline: 0,
+            draw: false,
+            highlights: ptr::null_mut(),
+            fold: crate::screen::FoldInfo::default(),
+            fold_columns: [0; 9],
+            signs: ptr::null_mut(),
+        }
+    }
+}
 /// `MAXPATHL`
 pub(crate) const NAME_CAPACITY: usize = 4096;
 /// `offsetof(win_T, w_p_fcs_chars.stl)`
