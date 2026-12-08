@@ -175,12 +175,12 @@ impl TabOptions {
 }
 
 /// Unwind-safe RAII guard balancing `autocmd_no_enter`/`autocmd_no_leave` increments.
-struct AutocmdBlockGuard {
+pub(super) struct AutocmdBlockGuard {
     active: bool,
 }
 
 impl AutocmdBlockGuard {
-    fn enter(active: bool) -> Self {
+    pub(super) fn enter(active: bool) -> Self {
         if active {
             reovim_base::editor_globals::add_autocmd_no_enter(1);
             reovim_base::editor_globals::add_autocmd_no_leave(1);
@@ -222,17 +222,6 @@ fn number(n: i64) -> Object {
     Object {
         kind: 2,
         data: ApiData { integer: n },
-    }
-}
-unsafe fn pair(a: *mut Arena, x: i64, y: i64) -> Array {
-    // SAFETY: `reovim_api_arena_array(a, 2)` allocates writable capacity for 2 `Object`s.
-    unsafe {
-        let mut r = helpers::reovim_api_arena_array(a, 2);
-        let slots = core::slice::from_raw_parts_mut(r.items, 2);
-        slots[0] = number(x);
-        slots[1] = number(y);
-        r.size = 2;
-        r
     }
 }
 unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
@@ -277,7 +266,7 @@ unsafe fn get_cursor(id: i32, a: *mut Arena, e: *mut Error) -> Array {
             helpers::empty_array()
         } else {
             let pos = read::<Position>(p, crate::value::window::host::win_cursor());
-            pair(a, pos.line as i64, pos.col as i64)
+            helpers::arena_array_from_slice(a, &[number(pos.line as i64), number(pos.col as i64)])
         }
     }
 }
@@ -482,12 +471,20 @@ unsafe fn get_position(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         if p.is_null() {
             helpers::empty_array()
         } else {
-            pair(
+            helpers::arena_array_from_slice(
                 a,
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .read(reovim_state::typed_refs::win::ROW) as i64,
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .read(reovim_state::typed_refs::win::COL) as i64,
+                &[
+                    number(
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                            .read(reovim_state::typed_refs::win::ROW)
+                            as i64,
+                    ),
+                    number(
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                            .read(reovim_state::typed_refs::win::COL)
+                            as i64,
+                    ),
+                ],
             )
         }
     }

@@ -665,20 +665,52 @@ unsafe fn check_strings(arr: Array, name: *const u8, no_newline: bool, err: *mut
     }
 }
 pub unsafe fn arena_array(arena: *mut Arena, n: usize) -> Array {
+    // SAFETY: Caller supplies null or a valid writable `Arena`.
     unsafe {
+        let items = allocation::reovim_arena_alloc(arena, n * mem::size_of::<Object>(), true)
+            .cast::<Object>();
+        if n > 0 && !items.is_null() {
+            ptr::write_bytes(items, 0, n);
+        }
         Array {
             size: 0,
             capacity: n,
-            items: allocation::reovim_arena_alloc(arena, n * mem::size_of::<Object>(), true).cast(),
+            items,
+        }
+    }
+}
+/// Allocates an arena-backed `Array` and initializes it from `items`.
+///
+/// # Safety
+/// `arena` must be null or a valid writable `Arena`.
+pub(crate) unsafe fn arena_array_from_slice(arena: *mut Arena, items: &[Object]) -> Array {
+    // SAFETY: `reovim_arena_alloc` allocates writable capacity for `items.len()` `Object`s;
+    // `items` is a valid non-overlapping slice.
+    unsafe {
+        let dst =
+            allocation::reovim_arena_alloc(arena, mem::size_of_val(items), true).cast::<Object>();
+        if !items.is_empty() && !dst.is_null() {
+            ptr::copy_nonoverlapping(items.as_ptr(), dst, items.len());
+        }
+        Array {
+            size: items.len(),
+            capacity: items.len(),
+            items: dst,
         }
     }
 }
 pub unsafe fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
+    // SAFETY: Caller supplies null or a valid writable `Arena`.
     unsafe {
+        let items =
+            allocation::reovim_arena_alloc(arena, n * mem::size_of::<Pair>(), true).cast::<Pair>();
+        if n > 0 && !items.is_null() {
+            ptr::write_bytes(items, 0, n);
+        }
         Dict {
             size: 0,
             capacity: n,
-            items: allocation::reovim_arena_alloc(arena, n * mem::size_of::<Pair>(), true).cast(),
+            items,
         }
     }
 }

@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    mem, ptr, slice,
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -45,40 +45,488 @@ pub struct Options {
     pub title_pos: String,
     pub cmdline_offset: i64,
 }
-const EXTERNAL: usize = 0;
-const FIXED: usize = 1;
-const FOCUSABLE: usize = 2;
-const FOOTER: usize = 3;
-const FOOTER_POS: usize = 4;
-const HIDE: usize = 5;
-const HEIGHT: usize = 6;
-const MOUSE: usize = 7;
-const RELATIVE: usize = 8;
-const ROW: usize = 9;
-const STYLE: usize = 10;
-const NOAUTOCMD: usize = 11;
-const VERTICAL: usize = 12;
-const WIN: usize = 13;
-const WIDTH: usize = 14;
-const ZINDEX: usize = 15;
-const ANCHOR: usize = 16;
-const BORDER: usize = 17;
-const BUFPOS: usize = 18;
-const COL: usize = 19;
-const SPLIT: usize = 20;
-const TITLE: usize = 21;
-const TITLE_POS: usize = 22;
-const CMDLINE: usize = 23;
-use crate::screen::{field, load as read};
-fn has(o: &Options, key: usize) -> bool {
-    o.present & KEY_BITS[key] != 0
+
+const fn empty_object() -> Object {
+    Object {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    }
 }
+
+const fn empty_string() -> String {
+    String {
+        data: ptr::null_mut(),
+        size: 0,
+    }
+}
+
+const fn empty_array() -> Array {
+    Array {
+        items: ptr::null_mut(),
+        size: 0,
+        capacity: 0,
+    }
+}
+
+const fn string_object(string: String) -> Object {
+    Object {
+        kind: 4,
+        data: ApiData { string },
+    }
+}
+
+const fn array_object(array: Array) -> Object {
+    Object {
+        kind: 5,
+        data: ApiData { array },
+    }
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            present: 0,
+            external: false,
+            fixed: false,
+            focusable: false,
+            footer: empty_object(),
+            footer_pos: empty_string(),
+            hide: false,
+            height: 0,
+            mouse: false,
+            relative: empty_string(),
+            row: 0.0,
+            style: empty_string(),
+            noautocmd: false,
+            vertical: false,
+            win: 0,
+            width: 0,
+            zindex: 0,
+            anchor: empty_string(),
+            border: empty_object(),
+            bufpos: empty_array(),
+            col: 0.0,
+            split: empty_string(),
+            title: empty_object(),
+            title_pos: empty_string(),
+            cmdline_offset: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OptionKey {
+    External,
+    Fixed,
+    Focusable,
+    Footer,
+    FooterPos,
+    Hide,
+    Height,
+    Mouse,
+    Relative,
+    Row,
+    Style,
+    Noautocmd,
+    Vertical,
+    Win,
+    Width,
+    Zindex,
+    Anchor,
+    Border,
+    Bufpos,
+    Col,
+    Split,
+    Title,
+    TitlePos,
+    CmdlineOffset,
+}
+
+impl OptionKey {
+    const fn bit(self) -> u64 {
+        use super::keydict_masks::win_config as masks;
+        match self {
+            Self::External => masks::BIT_EXTERNAL,
+            Self::Fixed => masks::BIT_FIXED,
+            Self::Focusable => masks::BIT_FOCUSABLE,
+            Self::Footer => masks::BIT_FOOTER,
+            Self::FooterPos => masks::BIT_FOOTER_POS,
+            Self::Hide => masks::BIT_HIDE,
+            Self::Height => masks::BIT_HEIGHT,
+            Self::Mouse => masks::BIT_MOUSE,
+            Self::Relative => masks::BIT_RELATIVE,
+            Self::Row => masks::BIT_ROW,
+            Self::Style => masks::BIT_STYLE,
+            Self::Noautocmd => masks::BIT_NOAUTOCMD,
+            Self::Vertical => masks::BIT_VERTICAL,
+            Self::Win => masks::BIT_WIN,
+            Self::Width => masks::BIT_WIDTH,
+            Self::Zindex => masks::BIT_ZINDEX,
+            Self::Anchor => masks::BIT_ANCHOR,
+            Self::Border => masks::BIT_BORDER,
+            Self::Bufpos => masks::BIT_BUFPOS,
+            Self::Col => masks::BIT_COL,
+            Self::Split => masks::BIT_SPLIT,
+            Self::Title => masks::BIT_TITLE,
+            Self::TitlePos => masks::BIT_TITLE_POS,
+            Self::CmdlineOffset => masks::BIT__CMDLINE_OFFSET,
+        }
+    }
+}
+
+impl Options {
+    #[inline]
+    const fn has(&self, key: OptionKey) -> bool {
+        self.present & key.bit() != 0
+    }
+
+    #[inline]
+    fn mark(&mut self, key: OptionKey) {
+        self.present |= key.bit();
+    }
+
+    #[inline]
+    fn mark_all(&mut self, keys: &[OptionKey]) {
+        for &key in keys {
+            self.mark(key);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum FloatAnchor {
+    Nw = 0,
+    Ne = 1,
+    Sw = 2,
+    Se = 3,
+}
+
+impl FloatAnchor {
+    fn from_bytes(value: &[u8]) -> Option<Self> {
+        if value.eq_ignore_ascii_case(b"NW") {
+            Some(Self::Nw)
+        } else if value.eq_ignore_ascii_case(b"NE") {
+            Some(Self::Ne)
+        } else if value.eq_ignore_ascii_case(b"SW") {
+            Some(Self::Sw)
+        } else if value.eq_ignore_ascii_case(b"SE") {
+            Some(Self::Se)
+        } else {
+            None
+        }
+    }
+
+    const fn from_raw(raw: i32) -> Self {
+        match raw {
+            1 => Self::Ne,
+            2 => Self::Sw,
+            3 => Self::Se,
+            _ => Self::Nw,
+        }
+    }
+
+    const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Nw => c"NW",
+            Self::Ne => c"NE",
+            Self::Sw => c"SW",
+            Self::Se => c"SE",
+        }
+    }
+
+    const fn default_bufpos_row(self) -> f64 {
+        match self {
+            Self::Sw | Self::Se => 0.0,
+            Self::Nw | Self::Ne => 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum FloatRelative {
+    Editor = 0,
+    Win = 1,
+    Cursor = 2,
+    Mouse = 3,
+    Tabline = 4,
+    Laststatus = 5,
+}
+
+impl FloatRelative {
+    fn from_bytes(value: &[u8]) -> Option<Self> {
+        if value.eq_ignore_ascii_case(b"editor") {
+            Some(Self::Editor)
+        } else if value.eq_ignore_ascii_case(b"win") {
+            Some(Self::Win)
+        } else if value.eq_ignore_ascii_case(b"cursor") {
+            Some(Self::Cursor)
+        } else if value.eq_ignore_ascii_case(b"mouse") {
+            Some(Self::Mouse)
+        } else if value.eq_ignore_ascii_case(b"tabline") {
+            Some(Self::Tabline)
+        } else if value.eq_ignore_ascii_case(b"laststatus") {
+            Some(Self::Laststatus)
+        } else {
+            None
+        }
+    }
+
+    const fn from_raw(raw: i32) -> Self {
+        match raw {
+            1 => Self::Win,
+            2 => Self::Cursor,
+            3 => Self::Mouse,
+            4 => Self::Tabline,
+            5 => Self::Laststatus,
+            _ => Self::Editor,
+        }
+    }
+
+    const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Editor => c"editor",
+            Self::Win => c"win",
+            Self::Cursor => c"cursor",
+            Self::Mouse => c"mouse",
+            Self::Tabline => c"tabline",
+            Self::Laststatus => c"laststatus",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum SplitDir {
+    Left = 0,
+    Right = 1,
+    Above = 2,
+    Below = 3,
+}
+
+impl SplitDir {
+    fn from_bytes(value: &[u8]) -> Option<Self> {
+        if value.eq_ignore_ascii_case(b"left") {
+            Some(Self::Left)
+        } else if value.eq_ignore_ascii_case(b"right") {
+            Some(Self::Right)
+        } else if value.eq_ignore_ascii_case(b"above") {
+            Some(Self::Above)
+        } else if value.eq_ignore_ascii_case(b"below") {
+            Some(Self::Below)
+        } else {
+            None
+        }
+    }
+
+    const fn from_raw(raw: i32) -> Self {
+        match raw {
+            1 => Self::Right,
+            2 => Self::Above,
+            3 => Self::Below,
+            _ => Self::Left,
+        }
+    }
+
+    const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Left => c"left",
+            Self::Right => c"right",
+            Self::Above => c"above",
+            Self::Below => c"below",
+        }
+    }
+
+    const fn split_flags(self, toplevel: bool) -> i32 {
+        const WSP_VERT: i32 = 2;
+        const WSP_HOR: i32 = 4;
+        const WSP_TOP: i32 = 8;
+        const WSP_BOT: i32 = 16;
+        const WSP_BELOW: i32 = 64;
+        const WSP_ABOVE: i32 = 128;
+        let orient = match self {
+            Self::Above | Self::Below => WSP_HOR,
+            Self::Left | Self::Right => WSP_VERT,
+        };
+        let pos = match (toplevel, self) {
+            (true, Self::Above | Self::Left) => WSP_TOP,
+            (true, Self::Below | Self::Right) => WSP_BOT,
+            (false, Self::Above | Self::Left) => WSP_ABOVE,
+            (false, Self::Below | Self::Right) => WSP_BELOW,
+        };
+        orient | pos
+    }
+
+    const fn resolve_vertical(
+        vertical: bool,
+        old: Option<Self>,
+        split_right: bool,
+        split_below: bool,
+    ) -> Self {
+        if vertical {
+            if matches!(old, Some(Self::Right)) || split_right {
+                Self::Right
+            } else {
+                Self::Left
+            }
+        } else if matches!(old, Some(Self::Below)) || split_below {
+            Self::Below
+        } else {
+            Self::Above
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum WinStyle {
+    Default = 0,
+    Minimal = 1,
+}
+
+impl WinStyle {
+    fn from_bytes(value: &[u8]) -> Option<Self> {
+        if value.is_empty() {
+            Some(Self::Default)
+        } else if value.eq_ignore_ascii_case(b"minimal") {
+            Some(Self::Minimal)
+        } else {
+            None
+        }
+    }
+
+    const fn from_raw(raw: i32) -> Self {
+        match raw {
+            1 => Self::Minimal,
+            _ => Self::Default,
+        }
+    }
+
+    const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Default => c"",
+            Self::Minimal => c"minimal",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BorderTextKind {
+    Title,
+    Footer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum BorderTextAlign {
+    Left = 0,
+    Center = 1,
+    Right = 2,
+}
+
+impl BorderTextAlign {
+    fn from_bytes(value: &[u8]) -> Option<Self> {
+        match value {
+            b"left" => Some(Self::Left),
+            b"center" => Some(Self::Center),
+            b"right" => Some(Self::Right),
+            _ => None,
+        }
+    }
+
+    const fn from_raw(raw: i32) -> Self {
+        match raw {
+            1 => Self::Center,
+            2 => Self::Right,
+            _ => Self::Left,
+        }
+    }
+
+    const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Left => c"left",
+            Self::Center => c"center",
+            Self::Right => c"right",
+        }
+    }
+}
+
+const fn empty_config() -> Config {
+    Config {
+        window: 0,
+        bufpos: LinePosition { line: 0, col: 0 },
+        height: 0,
+        width: 0,
+        row: 0.0,
+        col: 0.0,
+        anchor: 0,
+        relative: 0,
+        external: false,
+        focusable: false,
+        mouse: false,
+        split: 0,
+        zindex: 0,
+        style: 0,
+        border: false,
+        shadow: false,
+        border_chars: [[0u8; 32]; 8],
+        border_hl_ids: [0i32; 8],
+        border_attr: [0i32; 8],
+        title: false,
+        title_pos: 0,
+        title_chunks: NativeVec {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        },
+        title_width: 0,
+        footer: false,
+        footer_pos: 0,
+        footer_chunks: NativeVec {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        },
+        footer_width: 0,
+        noautocmd: false,
+        fixed: false,
+        hide: false,
+        cmdline_offset: 0,
+    }
+}
+
+/// Unwind-safe RAII guard for `reovim_window_block(true)` / `reovim_window_block(false)`.
+struct WindowBlockGuard {
+    active: bool,
+}
+
+impl Drop for WindowBlockGuard {
+    fn drop(&mut self) {
+        if self.active {
+            // SAFETY: Paired with `reovim_window_block(true)` when this guard was constructed.
+            unsafe { crate::value::window::eval_retired::reovim_window_block(false) };
+        }
+    }
+}
+
+#[inline]
+fn native_tab_arg(tp: *mut c_void, current_tab: *mut c_void) -> *mut c_void {
+    if tp == current_tab {
+        ptr::null_mut()
+    } else {
+        tp
+    }
+}
+
 use super::helpers::{expect_cstr as expect, set_error as fail};
+use crate::screen::{field, load as read};
 unsafe fn invalid(e: *mut Error, name: &CStr, value: *const u8) {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_invalid(e, name.as_ptr().cast(), value, 0, true) }
 }
 unsafe fn required(e: *mut Error, name: &CStr) {
+    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_required(e, name.as_ptr().cast()) }
 }
 unsafe fn conflict(e: *mut Error, name: &CStr, other: &CStr) {
@@ -86,13 +534,15 @@ unsafe fn conflict(e: *mut Error, name: &CStr, other: &CStr) {
     unsafe { helpers::reovim_api_api_err_conflict(e, name.as_ptr().cast(), other.as_ptr().cast()) }
 }
 unsafe fn defaults() -> Config {
+    let mut c = empty_config();
+    // SAFETY: `c` is a valid initialized `Config` passed to `reovim_window_init_config`.
     unsafe {
-        let mut c = mem::MaybeUninit::<Config>::uninit();
-        crate::value::window::eval_retired::reovim_window_init_config(c.as_mut_ptr().cast());
-        c.assume_init()
+        crate::value::window::eval_retired::reovim_window_init_config(ptr::addr_of_mut!(c).cast());
     }
+    c
 }
 unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
+    // SAFETY: Caller supplies a valid string pointer and length for display-width calculation.
     unsafe {
         let g = &GridCtl;
         let widths = crate::value::mbyte::retired::reovim_width_options();
@@ -107,38 +557,17 @@ unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
         ) as i32
     }
 }
-fn enum_value(value: &[u8], choices: &[&[u8]]) -> Option<i32> {
-    choices
-        .iter()
-        .position(|c| value.eq_ignore_ascii_case(c))
-        .map(|n| n as i32)
-}
 fn parse_anchor(value: &[u8]) -> Option<i32> {
-    enum_value(value, &[b"NW", b"NE", b"SW", b"SE"])
+    FloatAnchor::from_bytes(value).map(|a| a as i32)
 }
 fn parse_relative(value: &[u8]) -> Option<i32> {
-    enum_value(
-        value,
-        &[
-            b"editor",
-            b"win",
-            b"cursor",
-            b"mouse",
-            b"tabline",
-            b"laststatus",
-        ],
-    )
+    FloatRelative::from_bytes(value).map(|r| r as i32)
 }
 fn parse_split(value: &[u8]) -> Option<i32> {
-    enum_value(value, &[b"left", b"right", b"above", b"below"])
+    SplitDir::from_bytes(value).map(|d| d as i32)
 }
 fn parse_bordertext_align(value: &[u8]) -> Option<i32> {
-    match value {
-        b"left" => Some(0),
-        b"center" => Some(1),
-        b"right" => Some(2),
-        _ => None,
-    }
+    BorderTextAlign::from_bytes(value).map(|a| a as i32)
 }
 fn expand_border_pattern(chars: &mut [[u8; 32]; 8], hl_ids: &mut [i32; 8], mut n: usize) {
     while n < 8 {
@@ -215,19 +644,19 @@ fn border_preset_chars(name: &[u8]) -> Option<[&'static [u8]; 8]> {
         .find(|(preset, _)| *preset == name)
         .map(|(_, chars)| *chars)
 }
-unsafe fn parse_bufpos(a: Array, out: *mut LinePosition) -> bool {
-    unsafe {
-        if a.size != 2 || (*a.items).kind != 2 || (*a.items.add(1)).kind != 2 {
-            return false;
-        }
-        *out = LinePosition {
-            line: (*a.items).data.integer as i32,
-            col: (*a.items.add(1)).data.integer as i32,
-        };
-        true
+fn parse_bufpos_items(items: &[Object]) -> Option<LinePosition> {
+    let [first, second] = items else {
+        return None;
+    };
+    if first.kind != 2 || second.kind != 2 {
+        return None;
     }
+    // SAFETY: `kind == 2` guarantees the `integer` union field is active in both `Object`s.
+    let (line, col) = unsafe { (first.data.integer as i32, second.data.integer as i32) };
+    Some(LinePosition { line, col })
 }
-unsafe fn parse_bordertext(text: Object, kind: i32, c: *mut Config, e: *mut Error) {
+unsafe fn parse_bordertext(text: Object, kind: BorderTextKind, c: *mut Config, e: *mut Error) {
+    // SAFETY: Caller supplies valid `c` and `e` pointers and a live API `Object`.
     unsafe {
         if text.kind != 4 && text.kind != 5 {
             expect(
@@ -243,10 +672,9 @@ unsafe fn parse_bordertext(text: Object, kind: i32, c: *mut Config, e: *mut Erro
             return;
         }
         let c = &mut *c;
-        let (present, chunks, width) = if kind == 0 {
-            (&mut c.title, &mut c.title_chunks, &mut c.title_width)
-        } else {
-            (&mut c.footer, &mut c.footer_chunks, &mut c.footer_width)
+        let (present, chunks, width) = match kind {
+            BorderTextKind::Title => (&mut c.title, &mut c.title_chunks, &mut c.title_width),
+            BorderTextKind::Footer => (&mut c.footer, &mut c.footer_chunks, &mut c.footer_width),
         };
         if text.kind == 4 {
             let s = text.data.string;
@@ -282,6 +710,7 @@ fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<i3
     parse_bordertext_align(value).map(Some).ok_or(())
 }
 unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
+    // SAFETY: Caller supplies valid `c` and `e` pointers and a live API `Object`.
     unsafe {
         let c = &mut *c;
         c.border = true;
@@ -292,22 +721,27 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                 expect(e, c"border", c"1, 2, 4, or 8 chars", ptr::null());
                 return;
             }
-            for i in 0..n {
-                let item = *a.items.add(i);
+            let items = if a.items.is_null() {
+                &[]
+            } else {
+                slice::from_raw_parts(a.items, n)
+            };
+            for (i, &item) in items.iter().enumerate() {
                 let mut hl = 0;
                 let s = if item.kind == 5 {
                     let pair = item.data.array;
-                    if pair.size == 0 || pair.size > 2 {
+                    if pair.size == 0 || pair.size > 2 || pair.items.is_null() {
                         expect(e, c"border", c"1 or 2-item Array", ptr::null());
                         return;
                     }
-                    if (*pair.items).kind != 4 {
+                    let pair_items = slice::from_raw_parts(pair.items, pair.size);
+                    if pair_items[0].kind != 4 {
                         expect(e, c"border", c"Array of Strings", ptr::null());
                         return;
                     }
-                    if pair.size == 2 {
+                    if let Some(&hl_obj) = pair_items.get(1) {
                         hl = helpers::reovim_api_object_to_hl_id(
-                            *pair.items.add(1),
+                            hl_obj,
                             c"border char highlight".as_ptr().cast(),
                             e,
                         );
@@ -315,7 +749,7 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                             return;
                         }
                     }
-                    (*pair.items).data.string
+                    pair_items[0].data.string
                 } else if item.kind == 4 {
                     item.data.string
                 } else {
@@ -332,7 +766,7 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                     return;
                 }
                 let src = if s.size > 0 && !s.data.is_null() {
-                    core::slice::from_raw_parts(s.data, s.size)
+                    slice::from_raw_parts(s.data, s.size)
                 } else {
                     &[]
                 };
@@ -437,27 +871,13 @@ unsafe fn parse_winborder(c: *mut Config, value: *mut u8, e: *mut Error) -> bool
             let Some(parts) = parse_winborder_parts(value_bytes) else {
                 return false;
             };
-            // The custom form accepts exactly eight parts; reserve that known bound once.
-            let mut chars = helpers::reovim_api_arena_array(ptr::null_mut(), 8);
-            for part in &parts {
-                let text = helpers::reovim_api_cstr_to_string(part.as_ptr());
-                chars.items.add(chars.size).write(Object {
-                    kind: 4,
-                    data: ApiData { string: text },
-                });
-                chars.size += 1;
-            }
-            Object {
-                kind: 5,
-                data: ApiData { array: chars },
-            }
+            // The custom form accepts exactly eight parts; build the array from a stack slice.
+            let objects: [Object; 8] = core::array::from_fn(|i| {
+                string_object(helpers::reovim_api_cstr_to_string(parts[i].as_ptr()))
+            });
+            array_object(helpers::arena_array_from_slice(ptr::null_mut(), &objects))
         } else {
-            Object {
-                kind: 4,
-                data: ApiData {
-                    string: helpers::reovim_api_cstr_to_string(value),
-                },
-            }
+            string_object(helpers::reovim_api_cstr_to_string(value))
         };
         parse_border(style, c, e);
         helpers::reovim_api_api_free_object(style);
@@ -505,18 +925,18 @@ unsafe fn parse_config_inner(
                 invalid(e, c"relative", o.relative.data);
                 return false;
             }
-            if !(has(o, ROW) && has(o, COL)) && !has(o, BUFPOS) {
+            if !(o.has(OptionKey::Row) && o.has(OptionKey::Col)) && !o.has(OptionKey::Bufpos) {
                 required(e, c"'relative' requires 'row'/'col' or 'bufpos'");
                 return false;
             }
             relative = true;
             c.external = false;
-            if c.relative == 1 {
+            if c.relative == FloatRelative::Win as i32 {
                 relative_win = true;
                 c.bufpos.line = -1;
             }
         } else if !o.external {
-            if has(o, VERTICAL) || has(o, SPLIT) {
+            if o.has(OptionKey::Vertical) || o.has(OptionKey::Split) {
                 split = true;
                 c.external = false;
             } else if wp.is_null() {
@@ -524,15 +944,15 @@ unsafe fn parse_config_inner(
                 return false;
             }
         }
-        if has(o, VERTICAL) && !split {
+        if o.has(OptionKey::Vertical) && !split {
             conflict(e, c"vertical", c"floating windows");
             return false;
         }
-        if has(o, SPLIT) && !split {
+        if o.has(OptionKey::Split) && !split {
             conflict(e, c"split", c"floating windows");
             return false;
         }
-        if has(o, SPLIT) {
+        if o.has(OptionKey::Split) {
             if let Some(dir) = parse_split(helpers::bytes(o.split.data)) {
                 c.split = dir;
             } else {
@@ -540,7 +960,7 @@ unsafe fn parse_config_inner(
                 return false;
             }
         }
-        if has(o, ANCHOR) {
+        if o.has(OptionKey::Anchor) {
             if o.anchor.size == 0 {
                 c.anchor = 0;
             }
@@ -551,37 +971,43 @@ unsafe fn parse_config_inner(
                 return false;
             }
         }
-        if has(o, ROW) {
+        if o.has(OptionKey::Row) {
             if !relative || split {
                 generate_error(wp, c"row", e);
                 return false;
             }
             c.row = o.row;
         }
-        if has(o, COL) {
+        if o.has(OptionKey::Col) {
             if !relative || split {
                 generate_error(wp, c"col", e);
                 return false;
             }
             c.col = o.col;
         }
-        if has(o, BUFPOS) {
+        if o.has(OptionKey::Bufpos) {
             if !relative || split {
                 generate_error(wp, c"bufpos", e);
                 return false;
             }
-            if !parse_bufpos(o.bufpos, &mut c.bufpos) {
+            let bufpos_items = if o.bufpos.items.is_null() {
+                &[]
+            } else {
+                slice::from_raw_parts(o.bufpos.items, o.bufpos.size)
+            };
+            let Some(pos) = parse_bufpos_items(bufpos_items) else {
                 expect(e, c"bufpos", c"[row, col] array", ptr::null());
                 return false;
+            };
+            c.bufpos = pos;
+            if !o.has(OptionKey::Row) {
+                c.row = FloatAnchor::from_raw(c.anchor).default_bufpos_row();
             }
-            if !has(o, ROW) {
-                c.row = if c.anchor & 2 != 0 { 0.0 } else { 1.0 };
-            }
-            if !has(o, COL) {
+            if !o.has(OptionKey::Col) {
                 c.col = 0.0;
             }
         }
-        if has(o, WIDTH) {
+        if o.has(OptionKey::Width) {
             if o.width <= 0 {
                 expect(e, c"width", c"positive Integer", ptr::null());
                 return false;
@@ -591,7 +1017,7 @@ unsafe fn parse_config_inner(
             required(e, c"width");
             return false;
         }
-        if has(o, HEIGHT) {
+        if o.has(OptionKey::Height) {
             if o.height <= 0 {
                 expect(e, c"height", c"positive Integer", ptr::null());
                 return false;
@@ -601,7 +1027,7 @@ unsafe fn parse_config_inner(
             required(e, c"height");
             return false;
         }
-        if has(o, EXTERNAL) {
+        if o.has(OptionKey::External) {
             c.external = o.external;
             if relative && c.external {
                 conflict(e, c"relative", c"external");
@@ -612,17 +1038,17 @@ unsafe fn parse_config_inner(
                 return false;
             }
         }
-        if has(o, WIN) && c.external {
+        if o.has(OptionKey::Win) && c.external {
             conflict(e, c"win", c"external window");
             return false;
         }
         if relative_win
-            || (has(o, WIN)
+            || (o.has(OptionKey::Win)
                 && !split
                 && !wp.is_null()
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
                     .read(reovim_state::typed_refs::win::FLOATING)
-                && c.relative == 1)
+                && c.relative == FloatRelative::Win as i32)
         {
             let target = helpers::reovim_api_find_window_by_handle(o.win, e);
             if target.is_null() {
@@ -635,7 +1061,7 @@ unsafe fn parse_config_inner(
             c.window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
                 .read(reovim_state::typed_refs::win::HANDLE);
         } else {
-            if has(o, WIN) {
+            if o.has(OptionKey::Win) {
                 if !split
                     && !relative
                     && (wp.is_null()
@@ -654,14 +1080,14 @@ unsafe fn parse_config_inner(
                 .read(reovim_state::typed_refs::win::HANDLE);
             }
         }
-        if has(o, FOCUSABLE) {
+        if o.has(OptionKey::Focusable) {
             c.focusable = o.focusable;
             c.mouse = o.focusable;
         }
-        if has(o, MOUSE) {
+        if o.has(OptionKey::Mouse) {
             c.mouse = o.mouse;
         }
-        if has(o, ZINDEX) {
+        if o.has(OptionKey::Zindex) {
             if split {
                 conflict(e, c"zindex", c"non-float window");
                 return false;
@@ -672,12 +1098,12 @@ unsafe fn parse_config_inner(
             }
             c.zindex = o.zindex as i32;
         }
-        if has(o, TITLE) {
+        if o.has(OptionKey::Title) {
             if split {
                 conflict(e, c"title", c"non-float window");
                 return false;
             }
-            parse_bordertext(o.title, 0, c, e);
+            parse_bordertext(o.title, BorderTextKind::Title, c, e);
             if (*e).kind != -1 {
                 return false;
             }
@@ -694,16 +1120,16 @@ unsafe fn parse_config_inner(
                     return false;
                 }
             }
-        } else if has(o, TITLE_POS) {
+        } else if o.has(OptionKey::TitlePos) {
             required(e, c"'title' requires 'title_pos'");
             return false;
         }
-        if has(o, FOOTER) {
+        if o.has(OptionKey::Footer) {
             if split {
                 conflict(e, c"footer", c"non-float window");
                 return false;
             }
-            parse_bordertext(o.footer, 1, c, e);
+            parse_bordertext(o.footer, BorderTextKind::Footer, c, e);
             if (*e).kind != -1 {
                 return false;
             }
@@ -720,11 +1146,11 @@ unsafe fn parse_config_inner(
                     return false;
                 }
             }
-        } else if has(o, FOOTER_POS) {
+        } else if o.has(OptionKey::FooterPos) {
             required(e, c"'footer' requires 'footer_pos'");
             return false;
         }
-        if has(o, BORDER) {
+        if o.has(OptionKey::Border) {
             if split {
                 conflict(e, c"border", c"non-float window");
                 return false;
@@ -746,31 +1172,28 @@ unsafe fn parse_config_inner(
                 return false;
             }
         }
-        if has(o, STYLE) {
-            let style = helpers::bytes(o.style.data);
-            if style.is_empty() {
-                c.style = 0;
-            } else if style.eq_ignore_ascii_case(b"minimal") {
-                c.style = 1;
+        if o.has(OptionKey::Style) {
+            if let Some(style) = WinStyle::from_bytes(helpers::bytes(o.style.data)) {
+                c.style = style as i32;
             } else {
                 invalid(e, c"style", o.style.data);
                 return false;
             }
         }
-        if has(o, NOAUTOCMD) {
+        if o.has(OptionKey::Noautocmd) {
             if !wp.is_null() && o.noautocmd != c.noautocmd {
                 fail(e, 1, b"'noautocmd' cannot be changed on existing window");
                 return false;
             }
             c.noautocmd = o.noautocmd;
         }
-        if has(o, FIXED) {
+        if o.has(OptionKey::Fixed) {
             c.fixed = o.fixed;
         }
-        if has(o, HIDE) {
+        if o.has(OptionKey::Hide) {
             c.hide = o.hide;
         }
-        if has(o, CMDLINE) {
+        if o.has(OptionKey::CmdlineOffset) {
             c.cmdline_offset = o.cmdline_offset as i32;
         }
         true
@@ -798,44 +1221,34 @@ unsafe fn split_dir(win: *mut c_void) -> i32 {
     }
 }
 fn split_flags(split: i32, toplevel: bool) -> i32 {
-    let horizontal = split == 2 || split == 3;
-    let before = split == 2 || split == 0;
-    [4i32, 2, 8, 16, 128, 64][usize::from(!horizontal)]
-        | [4i32, 2, 8, 16, 128, 64][if toplevel {
-            if before { 2 } else { 3 }
-        } else if before {
-            4
-        } else {
-            5
-        }]
+    SplitDir::from_raw(split).split_flags(toplevel)
 }
-unsafe fn output_bordertext(out: *mut Options, c: *mut Config, kind: i32, a: *mut Arena) {
+unsafe fn output_bordertext(
+    out: &mut Options,
+    c: *mut Config,
+    kind: BorderTextKind,
+    a: *mut Arena,
+) {
+    // SAFETY: Caller supplies a valid `Config` pointer and null/valid `Arena`.
     unsafe {
         let c = &*c;
-        let (chunks, align) = if kind == 0 {
-            (c.title_chunks, c.title_pos)
-        } else {
-            (c.footer_chunks, c.footer_pos)
+        let (chunks, align) = match kind {
+            BorderTextKind::Title => (c.title_chunks, c.title_pos),
+            BorderTextKind::Footer => (c.footer_chunks, c.footer_pos),
         };
-        let text = Object {
-            kind: 5,
-            data: ApiData {
-                array: extmark::reovim_api_virt_text_to_array(chunks, true, a),
-            },
-        };
-        let pos = helpers::borrowed(
-            [c"left", c"center", c"right"][align as usize]
-                .as_ptr()
-                .cast(),
-        );
-        if kind == 0 {
-            (*out).title = text;
-            (*out).title_pos = pos;
-            (*out).present |= KEY_BITS[TITLE] | KEY_BITS[TITLE_POS];
-        } else {
-            (*out).footer = text;
-            (*out).footer_pos = pos;
-            (*out).present |= KEY_BITS[FOOTER] | KEY_BITS[FOOTER_POS];
+        let text = array_object(extmark::reovim_api_virt_text_to_array(chunks, true, a));
+        let pos = helpers::borrowed(BorderTextAlign::from_raw(align).as_cstr().as_ptr().cast());
+        match kind {
+            BorderTextKind::Title => {
+                out.title = text;
+                out.title_pos = pos;
+                out.mark_all(&[OptionKey::Title, OptionKey::TitlePos]);
+            }
+            BorderTextKind::Footer => {
+                out.footer = text;
+                out.footer_pos = pos;
+                out.mark_all(&[OptionKey::Footer, OptionKey::FooterPos]);
+            }
         }
     }
 }
@@ -846,8 +1259,9 @@ fn integer(n: i64) -> Object {
     }
 }
 unsafe fn get_config(id: i32, a: *mut Arena, e: *mut Error) -> Options {
+    // SAFETY: Caller supplies valid `a` and `e` pointers under main-thread editor invariants.
     unsafe {
-        let mut out: Options = mem::zeroed();
+        let mut out = Options::default();
         let p = helpers::reovim_api_find_window_by_handle(id, e);
         if p.is_null() {
             return out;
@@ -860,137 +1274,105 @@ unsafe fn get_config(id: i32, a: *mut Arena, e: *mut Error) -> Options {
         out.external = cfg.external;
         out.hide = cfg.hide;
         out.mouse = cfg.mouse;
-        out.style = helpers::borrowed([c"", c"minimal"][cfg.style as usize].as_ptr().cast());
-        for key in [FOCUSABLE, EXTERNAL, HIDE, MOUSE, STYLE] {
-            out.present |= KEY_BITS[key];
-        }
+        out.style = helpers::borrowed(WinStyle::from_raw(cfg.style).as_cstr().as_ptr().cast());
+        out.mark_all(&[
+            OptionKey::Focusable,
+            OptionKey::External,
+            OptionKey::Hide,
+            OptionKey::Mouse,
+            OptionKey::Style,
+        ]);
         let floating = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
             .read(reovim_state::typed_refs::win::FLOATING);
         if floating {
             out.width = cfg.width as i64;
             out.height = cfg.height as i64;
-            out.present |= KEY_BITS[WIDTH] | KEY_BITS[HEIGHT];
+            out.mark_all(&[OptionKey::Width, OptionKey::Height]);
             if !cfg.external {
-                if cfg.relative == 1 {
+                if cfg.relative == FloatRelative::Win as i32 {
                     out.win = cfg.window;
-                    out.present |= KEY_BITS[WIN];
+                    out.mark(OptionKey::Win);
                     if cfg.bufpos.line >= 0 {
-                        out.bufpos = helpers::reovim_api_arena_array(a, 2);
-                        out.bufpos.items.write(integer(cfg.bufpos.line as i64));
-                        out.bufpos
-                            .items
-                            .add(1)
-                            .write(integer(cfg.bufpos.col as i64));
-                        out.bufpos.size = 2;
-                        out.present |= KEY_BITS[BUFPOS];
+                        out.bufpos = helpers::arena_array_from_slice(
+                            a,
+                            &[
+                                integer(cfg.bufpos.line as i64),
+                                integer(cfg.bufpos.col as i64),
+                            ],
+                        );
+                        out.mark(OptionKey::Bufpos);
                     }
                 }
-                out.anchor = helpers::borrowed(
-                    [c"NW", c"NE", c"SW", c"SE"][cfg.anchor as usize]
-                        .as_ptr()
-                        .cast(),
-                );
+                out.anchor =
+                    helpers::borrowed(FloatAnchor::from_raw(cfg.anchor).as_cstr().as_ptr().cast());
                 out.row = cfg.row;
                 out.col = cfg.col;
                 out.zindex = cfg.zindex as i64;
-                for key in [ANCHOR, ROW, COL, ZINDEX] {
-                    out.present |= KEY_BITS[key];
-                }
+                out.mark_all(&[
+                    OptionKey::Anchor,
+                    OptionKey::Row,
+                    OptionKey::Col,
+                    OptionKey::Zindex,
+                ]);
             }
             if cfg.border {
-                let mut border = helpers::reovim_api_arena_array(a, 8);
-                for (i, &hl_id) in cfg.border_hl_ids.iter().enumerate() {
+                let border_items: [Object; 8] = core::array::from_fn(|i| {
                     let s =
                         helpers::reovim_api_cstrn_as_string((*c).border_chars[i].as_mut_ptr(), 32);
-                    let name = crate::highlight_group::boundary::reovim_group_syn_id2name(hl_id);
-                    let object = if *name != 0 {
-                        let mut pair = helpers::reovim_api_arena_array(a, 2);
-                        pair.items.write(Object {
-                            kind: 4,
-                            data: ApiData { string: s },
-                        });
-                        pair.items.add(1).write(Object {
-                            kind: 4,
-                            data: ApiData {
-                                string: helpers::borrowed(name),
-                            },
-                        });
-                        pair.size = 2;
-                        Object {
-                            kind: 5,
-                            data: ApiData { array: pair },
-                        }
+                    let name = crate::highlight_group::boundary::reovim_group_syn_id2name(
+                        cfg.border_hl_ids[i],
+                    );
+                    if *name != 0 {
+                        let pair = helpers::arena_array_from_slice(
+                            a,
+                            &[string_object(s), string_object(helpers::borrowed(name))],
+                        );
+                        array_object(pair)
                     } else {
-                        Object {
-                            kind: 4,
-                            data: ApiData { string: s },
-                        }
-                    };
-                    border.items.add(border.size).write(object);
-                    border.size += 1;
-                }
-                out.border = Object {
-                    kind: 5,
-                    data: ApiData { array: border },
-                };
+                        string_object(s)
+                    }
+                });
+                out.border = array_object(helpers::arena_array_from_slice(a, &border_items));
                 if cfg.title {
-                    output_bordertext(&mut out, c, 0, a)
+                    output_bordertext(&mut out, c, BorderTextKind::Title, a)
                 }
                 if cfg.footer {
-                    output_bordertext(&mut out, c, 1, a)
+                    output_bordertext(&mut out, c, BorderTextKind::Footer, a)
                 }
             } else {
-                out.border = Object {
-                    kind: 4,
-                    data: ApiData {
-                        string: helpers::borrowed(c"none".as_ptr().cast()),
-                    },
-                };
+                out.border = string_object(helpers::borrowed(c"none".as_ptr().cast()));
             }
-            out.present |= KEY_BITS[BORDER];
+            out.mark(OptionKey::Border);
         } else if !cfg.external {
             out.width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
                 .read(reovim_state::typed_refs::win::WIDTH) as i64;
             out.height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
                 .read(reovim_state::typed_refs::win::HEIGHT) as i64;
-            out.split = helpers::borrowed(
-                [c"left", c"right", c"above", c"below"][split_dir(p) as usize]
-                    .as_ptr()
-                    .cast(),
-            );
-            out.present |= KEY_BITS[WIDTH] | KEY_BITS[HEIGHT] | KEY_BITS[SPLIT];
+            out.split =
+                helpers::borrowed(SplitDir::from_raw(split_dir(p)).as_cstr().as_ptr().cast());
+            out.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Split]);
         }
         out.relative = helpers::borrowed(
             if floating && !cfg.external {
-                [
-                    c"editor",
-                    c"win",
-                    c"cursor",
-                    c"mouse",
-                    c"tabline",
-                    c"laststatus",
-                ][cfg.relative as usize]
+                FloatRelative::from_raw(cfg.relative).as_cstr()
             } else {
                 c""
             }
             .as_ptr()
             .cast(),
         );
-        out.present |= KEY_BITS[RELATIVE];
+        out.mark(OptionKey::Relative);
         if cfg.cmdline_offset < i32::MAX {
             out.cmdline_offset = cfg.cmdline_offset as i64;
-            out.present |= KEY_BITS[CMDLINE];
+            out.mark(OptionKey::CmdlineOffset);
         }
         out
     }
 }
 unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
+    // SAFETY: Caller supplies valid `win`, `tp`, and `e` pointers.
     unsafe {
-        let native_tab = if tp == *crate::value::window::host::current_tab() {
-            ptr::null_mut()
-        } else {
-            tp
-        };
+        let native_tab = native_tab_arg(tp, *crate::value::window::host::current_tab());
         if window::reovim_one_window(win, native_tab) {
             fail(e, 0, b"Cannot move last non-floating window");
             return false;
@@ -1036,12 +1418,9 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
     }
 }
 unsafe fn find_altwin(win: *mut c_void, tp: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller supplies valid `win` and `tp` pointers.
     unsafe {
-        let native_tab = if tp == *crate::value::window::host::current_tab() {
-            ptr::null_mut()
-        } else {
-            tp
-        };
+        let native_tab = native_tab_arg(tp, *crate::value::window::host::current_tab());
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::FLOATING)
         {
@@ -1088,11 +1467,10 @@ unsafe fn open_window(bid: i32, enter: bool, o: *const Options, e: *mut Error) -
         if c.noautocmd {
             crate::value::window::eval_retired::reovim_window_block(true)
         }
-        let result = open_window_inner(b, enter, &*o, &mut c, e);
-        if c.noautocmd {
-            crate::value::window::eval_retired::reovim_window_block(false)
-        }
-        result
+        let _block_guard = WindowBlockGuard {
+            active: c.noautocmd,
+        };
+        open_window_inner(b, enter, &*o, &mut c, e)
     }
 }
 unsafe fn open_window_inner(
@@ -1102,8 +1480,9 @@ unsafe fn open_window_inner(
     c: &mut Config,
     e: *mut Error,
 ) -> i32 {
+    // SAFETY: Caller supplies valid buffer, options, config, and error pointers.
     unsafe {
-        let split = has(o, SPLIT) || has(o, VERTICAL);
+        let split = o.has(OptionKey::Split) || o.has(OptionKey::Vertical);
         let mut tp = *crate::value::window::host::current_tab();
         let mut parent = if o.win == 0 {
             *crate::value::window::host::current_win()
@@ -1135,35 +1514,30 @@ unsafe fn open_window_inner(
             ) {
                 return 0;
             }
-            if has(o, VERTICAL) && !has(o, SPLIT) {
-                c.split = if o.vertical {
-                    if *crate::value::window::host::split_right() != 0 {
-                        1
-                    } else {
-                        0
-                    }
-                } else if *crate::value::window::host::split_below() != 0 {
-                    3
-                } else {
-                    2
-                };
+            if o.has(OptionKey::Vertical) && !o.has(OptionKey::Split) {
+                c.split = SplitDir::resolve_vertical(
+                    o.vertical,
+                    None,
+                    *crate::value::window::host::split_right() != 0,
+                    *crate::value::window::host::split_below() != 0,
+                ) as i32;
             }
             let flags = split_flags(c.split, parent.is_null()) | 512i32;
-            let vertical = flags & [4i32, 2, 8, 16, 128, 64][1] != 0;
+            let vertical = flags & 2 != 0;
             let size = if vertical { c.width } else { c.height };
-            let mut saved = mem::zeroed();
+            let mut saved = helpers::TryState::default();
             helpers::reovim_api_try_enter(&mut saved);
             let created = if parent.is_null()
                 || parent == *crate::value::window::host::current_win()
             {
                 window::reovim_win_split_ins(size, flags, ptr::null_mut(), 0, ptr::null_mut())
             } else {
-                let mut switched = mem::zeroed();
-                let result = window::reovim_switch_win(&mut switched, parent, tp, true);
+                let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
+                let result = window::reovim_switch_win(switched.as_mut_ptr(), parent, tp, true);
                 debug_assert_eq!(result, 1);
                 let created =
                     window::reovim_win_split_ins(size, flags, ptr::null_mut(), 0, ptr::null_mut());
-                window::reovim_restore_win(&mut switched, true);
+                window::reovim_restore_win(switched.as_mut_ptr(), true);
                 created
             };
             helpers::reovim_api_try_leave(&saved, e);
@@ -1214,11 +1588,15 @@ unsafe fn open_window_inner(
                 .get()
                 .cast::<*mut c_void>() = win;
         }
-        let mut reference = mem::MaybeUninit::<window::BufferRef>::uninit();
-        crate::storage::buffer::reovim_buffer_reference(reference.as_mut_ptr().cast(), b);
+        let mut reference = window::BufferRef {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        };
+        crate::storage::buffer::reovim_buffer_reference(ptr::addr_of_mut!(reference).cast(), b);
         if !c.noautocmd {
-            let mut switched = mem::zeroed();
-            let result = window::reovim_switch_win_noblock(&mut switched, win, tp, true);
+            let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
+            let result = window::reovim_switch_win_noblock(switched.as_mut_ptr(), win, tp, true);
             debug_assert_eq!(result, 1);
             if crate::value::window::eval_retired::reovim_buffer_apply_event(
                 crate::value::window::EVENT_WINNEW,
@@ -1227,29 +1605,23 @@ unsafe fn open_window_inner(
             ) {
                 tp = window::reovim_win_find_tabpage(win);
             }
-            window::reovim_restore_win_noblock(&mut switched, true);
+            window::reovim_restore_win_noblock(switched.as_mut_ptr(), true);
         }
         if !tp.is_null() && enter {
             window::reovim_goto_tabpage_win(tp, win);
             tp = window::reovim_win_find_tabpage(win);
         }
         if !tp.is_null()
-            && window::reovim_bufref_valid(reference.as_mut_ptr())
+            && window::reovim_bufref_valid(&mut reference)
             && b != reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::BUFFER)
         {
-            let block = *crate::value::window::host::current_win() != win && !c.noautocmd;
-            if block {
-                reovim_base::editor_globals::add_autocmd_no_enter(1);
-                reovim_base::editor_globals::add_autocmd_no_leave(1)
-            }
+            let _autocmd_guard = super::window::AutocmdBlockGuard::enter(
+                *crate::value::window::host::current_win() != win && !c.noautocmd,
+            );
             window::reovim_win_set_buf(win, b, e.cast());
             if !c.noautocmd {
                 tp = window::reovim_win_find_tabpage(win);
-            }
-            if block {
-                reovim_base::editor_globals::add_autocmd_no_enter(-1);
-                reovim_base::editor_globals::add_autocmd_no_leave(-1)
             }
         }
         if tp.is_null() {
@@ -1257,7 +1629,7 @@ unsafe fn open_window_inner(
             fail(e, 0, b"Window was closed immediately");
             return 0;
         }
-        if c.style == 1 {
+        if c.style == WinStyle::Minimal as i32 {
             minimal_style(win)
         }
         reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -1265,6 +1637,7 @@ unsafe fn open_window_inner(
     }
 }
 unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
+    // SAFETY: Caller supplies valid options and error pointers.
     unsafe {
         let win = helpers::reovim_api_find_window_by_handle(id, e);
         if win.is_null() {
@@ -1279,8 +1652,8 @@ unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
             .read();
         let old_style = c.style;
         let split = o.relative.size == 0
-            && !(has(o, EXTERNAL) && o.external)
-            && (has(o, SPLIT) || has(o, VERTICAL) || was_split);
+            && !(o.has(OptionKey::External) && o.external)
+            && (o.has(OptionKey::Split) || o.has(OptionKey::Vertical) || was_split);
         if !parse_config(win, o, &mut c, !was_split || split, e) {
             return;
         }
@@ -1291,7 +1664,7 @@ unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
         } else if !config_float(win, o, &c, e) {
             return;
         }
-        if c.style == 1 && old_style != c.style {
+        if c.style == WinStyle::Minimal as i32 && old_style != c.style {
             minimal_style(win)
         }
         if c.cmdline_offset < i32::MAX {
@@ -1325,7 +1698,7 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
         let mut tp = window::reovim_win_find_tabpage(win);
         let mut parent = win;
         let mut parent_tp = tp;
-        if has(o, WIN) {
+        if o.has(OptionKey::Win) {
             parent = helpers::reovim_api_find_window_by_handle(c.window, e);
             if parent.is_null() {
                 return false;
@@ -1377,22 +1750,12 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
             crate::screen::reovim_redraw_later(win, 40i32);
         }
         if tp != parent_tp {
-            window::reovim_win_remove(
-                win,
-                if tp == *crate::value::window::host::current_tab() {
-                    ptr::null_mut()
-                } else {
-                    tp
-                },
-            );
-            let append_tp = if parent_tp == *crate::value::window::host::current_tab() {
-                ptr::null_mut()
-            } else {
-                parent_tp
-            };
+            let current_tab = *crate::value::window::host::current_tab();
+            window::reovim_win_remove(win, native_tab_arg(tp, current_tab));
+            let append_tp = native_tab_arg(parent_tp, current_tab);
             let last = window::reovim_lastwin_nofloating(append_tp);
             window::reovim_win_append(last, win, append_tp);
-            if tp != *crate::value::window::host::current_tab()
+            if tp != current_tab
                 && reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tp)
                     .read(reovim_state::typed_refs::tab::CURRENT)
                     == win
@@ -1414,11 +1777,12 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
     }
 }
 unsafe fn resize_split(win: *mut c_void, o: &Options, c: *mut Config, was_split: bool) -> bool {
+    // SAFETY: Caller supplies valid `win` and `c` pointers.
     unsafe {
-        if has(o, WIDTH) {
+        if o.has(OptionKey::Width) {
             window::reovim_win_setwidth_win((*c).width, win);
         }
-        if has(o, HEIGHT) {
+        if o.has(OptionKey::Height) {
             window::reovim_win_setheight_win((*c).height, win);
         }
         if !was_split {
@@ -1434,26 +1798,22 @@ unsafe fn resize_split(win: *mut c_void, o: &Options, c: *mut Config, was_split:
     }
 }
 unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Error) -> bool {
+    // SAFETY: Caller supplies valid `win`, `c`, and `e` pointers.
     unsafe {
         let was_split = !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::FLOATING);
-        let has_split = has(o, SPLIT);
-        let vertical = has(o, VERTICAL);
+        let has_split = o.has(OptionKey::Split);
+        let vertical = o.has(OptionKey::Vertical);
         let old = split_dir(win);
         if vertical && !has_split {
-            (*c).split = if o.vertical {
-                if old == 1 || *crate::value::window::host::split_right() != 0 {
-                    1
-                } else {
-                    0
-                }
-            } else if old == 3 || *crate::value::window::host::split_below() != 0 {
-                3
-            } else {
-                2
-            };
+            (*c).split = SplitDir::resolve_vertical(
+                o.vertical,
+                Some(SplitDir::from_raw(old)),
+                *crate::value::window::host::split_right() != 0,
+                *crate::value::window::host::split_below() != 0,
+            ) as i32;
         }
-        if (!vertical && !has_split) || (was_split && !has(o, WIN) && old == (*c).split) {
+        if (!vertical && !has_split) || (was_split && !o.has(OptionKey::Win) && old == (*c).split) {
             return resize_split(win, o, c, was_split);
         }
         let mut parent = ptr::null_mut();
@@ -1528,11 +1888,7 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
                 restore_current(win, moving);
                 return false;
             }
-            let native_tp = if tp == *crate::value::window::host::current_tab() {
-                ptr::null_mut()
-            } else {
-                tp
-            };
+            let native_tp = native_tab_arg(tp, *crate::value::window::host::current_tab());
             if !parent.is_null()
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(parent)
                     .read(reovim_state::typed_refs::win::HANDLE)
@@ -1577,37 +1933,27 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
         } else {
             alt = window::reovim_win_float_find_altwin(
                 win,
-                if tp == *crate::value::window::host::current_tab() {
-                    ptr::null_mut()
-                } else {
-                    tp
-                },
+                native_tab_arg(tp, *crate::value::window::host::current_tab()),
             );
         }
-        window::reovim_win_remove(
-            win,
-            if tp == *crate::value::window::host::current_tab() {
-                ptr::null_mut()
-            } else {
-                tp
-            },
-        );
-        if tp == *crate::value::window::host::current_tab() {
+        let current_tab = *crate::value::window::host::current_tab();
+        window::reovim_win_remove(win, native_tab_arg(tp, current_tab));
+        if tp == current_tab {
             window::reovim_last_status(false);
             window::reovim_win_comp_pos();
         }
         let flags = split_flags((*c).split, parent.is_null()) | 512i32;
         parent_tp = if parent.is_null() {
-            *crate::value::window::host::current_tab()
+            current_tab
         } else {
             window::reovim_win_find_tabpage(parent)
         };
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let need_switch = !parent.is_null() && parent != *crate::value::window::host::current_win();
-        let mut switched = mem::zeroed();
+        let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
         if need_switch {
-            let result = window::reovim_switch_win(&mut switched, parent, parent_tp, true);
+            let result = window::reovim_switch_win(switched.as_mut_ptr(), parent, parent_tp, true);
             debug_assert_eq!(result, 1);
         }
         let success = !window::reovim_win_split_ins(0, flags, win, 0, unflat).is_null();
@@ -1617,15 +1963,11 @@ unsafe fn config_split(win: *mut c_void, o: &Options, c: *mut Config, e: *mut Er
                     .read(reovim_state::typed_refs::win::PREV)
                     .cast(),
                 win,
-                if tp == *crate::value::window::host::current_tab() {
-                    ptr::null_mut()
-                } else {
-                    tp
-                },
+                native_tab_arg(tp, *crate::value::window::host::current_tab()),
             );
         }
         if need_switch {
-            window::reovim_restore_win(&mut switched, true);
+            window::reovim_restore_win(switched.as_mut_ptr(), true);
         }
         helpers::reovim_api_try_leave(&saved, e);
         if !success {
@@ -1676,32 +2018,6 @@ entry!("nvim_win_get_config",entry_nvim_win_get_config,get_config,(id:i32,a:*mut
 entry!("parse_border_style",entry_parse_border_style,parse_border,(style:Object,c:*mut Config,e:*mut Error)->());
 entry!("parse_winborder",entry_parse_winborder,parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool);
 
-const KEY_BITS: [u64; 24] = [
-    super::keydict_masks::win_config::BIT_EXTERNAL,
-    super::keydict_masks::win_config::BIT_FIXED,
-    super::keydict_masks::win_config::BIT_FOCUSABLE,
-    super::keydict_masks::win_config::BIT_FOOTER,
-    super::keydict_masks::win_config::BIT_FOOTER_POS,
-    super::keydict_masks::win_config::BIT_HIDE,
-    super::keydict_masks::win_config::BIT_HEIGHT,
-    super::keydict_masks::win_config::BIT_MOUSE,
-    super::keydict_masks::win_config::BIT_RELATIVE,
-    super::keydict_masks::win_config::BIT_ROW,
-    super::keydict_masks::win_config::BIT_STYLE,
-    super::keydict_masks::win_config::BIT_NOAUTOCMD,
-    super::keydict_masks::win_config::BIT_VERTICAL,
-    super::keydict_masks::win_config::BIT_WIN,
-    super::keydict_masks::win_config::BIT_WIDTH,
-    super::keydict_masks::win_config::BIT_ZINDEX,
-    super::keydict_masks::win_config::BIT_ANCHOR,
-    super::keydict_masks::win_config::BIT_BORDER,
-    super::keydict_masks::win_config::BIT_BUFPOS,
-    super::keydict_masks::win_config::BIT_COL,
-    super::keydict_masks::win_config::BIT_SPLIT,
-    super::keydict_masks::win_config::BIT_TITLE,
-    super::keydict_masks::win_config::BIT_TITLE_POS,
-    super::keydict_masks::win_config::BIT__CMDLINE_OFFSET,
-];
 #[allow(non_upper_case_globals)]
 pub static reovim_api_win_config_host: u8 = 0;
 
@@ -1826,5 +2142,76 @@ mod tests {
         super::copy_border_char_bytes(&mut cell, &long);
         assert_eq!(&cell[..31], &[b'x'; 31]);
         assert_eq!(cell[31], 0);
+    }
+
+    #[test]
+    fn options_default_and_presence_bits_roundtrip() {
+        let mut opts = Options::default();
+        assert_eq!(opts.present, 0);
+        assert!(!opts.has(OptionKey::Width));
+        assert!(!opts.has(OptionKey::Border));
+
+        opts.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Border]);
+        assert!(opts.has(OptionKey::Width));
+        assert!(opts.has(OptionKey::Height));
+        assert!(opts.has(OptionKey::Border));
+        assert!(!opts.has(OptionKey::Split));
+    }
+
+    #[test]
+    fn typed_enums_roundtrip_and_resolve_vertical_split() {
+        assert_eq!(FloatAnchor::from_raw(0).default_bufpos_row(), 1.0);
+        assert_eq!(FloatAnchor::from_raw(1).default_bufpos_row(), 1.0);
+        assert_eq!(FloatAnchor::from_raw(2).default_bufpos_row(), 0.0);
+        assert_eq!(FloatAnchor::from_raw(3).default_bufpos_row(), 0.0);
+        assert_eq!(FloatAnchor::from_raw(99), FloatAnchor::Nw);
+
+        assert_eq!(FloatRelative::from_raw(1).as_cstr(), c"win");
+        assert_eq!(FloatRelative::from_raw(5).as_cstr(), c"laststatus");
+        assert_eq!(WinStyle::from_bytes(b""), Some(WinStyle::Default));
+        assert_eq!(WinStyle::from_bytes(b"MINIMAL"), Some(WinStyle::Minimal));
+        assert_eq!(WinStyle::from_bytes(b"other"), None);
+
+        assert_eq!(
+            SplitDir::resolve_vertical(true, None, false, false),
+            SplitDir::Left
+        );
+        assert_eq!(
+            SplitDir::resolve_vertical(true, None, true, false),
+            SplitDir::Right
+        );
+        assert_eq!(
+            SplitDir::resolve_vertical(true, Some(SplitDir::Right), false, false),
+            SplitDir::Right
+        );
+        assert_eq!(
+            SplitDir::resolve_vertical(false, None, false, true),
+            SplitDir::Below
+        );
+        assert_eq!(
+            SplitDir::resolve_vertical(false, Some(SplitDir::Below), false, false),
+            SplitDir::Below
+        );
+        assert_eq!(
+            SplitDir::resolve_vertical(false, Some(SplitDir::Above), false, false),
+            SplitDir::Above
+        );
+    }
+
+    #[test]
+    fn parse_bufpos_items_validates_two_integers() {
+        let valid = [integer(12), integer(34)];
+        let parsed = parse_bufpos_items(&valid).expect("two integers");
+        assert_eq!(parsed.line, 12);
+        assert_eq!(parsed.col, 34);
+
+        assert!(parse_bufpos_items(&[integer(12)]).is_none());
+        assert!(parse_bufpos_items(&[integer(12), empty_object()]).is_none());
+        assert!(parse_bufpos_items(&[integer(1), integer(2), integer(3)]).is_none());
+
+        let cfg = empty_config();
+        assert_eq!(cfg.width, 0);
+        assert!(!cfg.border);
+        assert!(cfg.title_chunks.items.is_null());
     }
 }
