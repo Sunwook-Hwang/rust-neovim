@@ -1,8 +1,7 @@
 //! Retired `src/nvim/message.c` symbols and host table (`reovim_message_core_host`).
 
 use super::{Highlighted, MessageData};
-use crate::garray::GArray;
-use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
+use crate::script::api_object::{ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
 use core::ptr;
 use reovim_base::SyncCell;
@@ -91,16 +90,6 @@ static MSG_EXT_ID: SyncCell<ApiObject> = SyncCell::new(ApiObject {
     kind: K_OBJECT_TYPE_INTEGER,
     data: ApiData { integer: 1 },
 });
-static MSG_EXT_CHUNKS: SyncCell<*mut ApiArray> = SyncCell::new(ptr::null_mut());
-static MSG_EXT_LAST_CHUNK: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 1,
-    growsize: 40,
-    data: ptr::null_mut(),
-});
-static MSG_EXT_LAST_ATTR: SyncCell<i32> = SyncCell::new(-1);
-static MSG_EXT_LAST_HL_ID: SyncCell<i32> = SyncCell::new(0);
 static MSG_EXT_HISTORY: SyncCell<bool> = SyncCell::new(false);
 static MSG_EXT_APPEND: SyncCell<bool> = SyncCell::new(false);
 static MSG_GRID_POS_AT_FLUSH: SyncCell<i32> = SyncCell::new(0);
@@ -388,22 +377,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn highlights() -> [i32; 2] {
         [HLF_8, HLF_T]
-    }
-    #[inline(always)]
-    pub(crate) fn chunks() -> *mut *mut crate::script::api_object::ApiArray {
-        super::MSG_EXT_CHUNKS.get()
-    }
-    #[inline(always)]
-    pub(crate) fn last_chunk() -> *mut crate::garray::GArray {
-        super::MSG_EXT_LAST_CHUNK.get()
-    }
-    #[inline(always)]
-    pub(crate) fn last_attribute() -> *mut i32 {
-        super::MSG_EXT_LAST_ATTR.get()
-    }
-    #[inline(always)]
-    pub(crate) fn last_highlight() -> *mut i32 {
-        super::MSG_EXT_LAST_HL_ID.get()
     }
     #[inline(always)]
     pub(crate) fn message_id() -> *mut crate::script::api_object::ApiObject {

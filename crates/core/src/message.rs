@@ -188,6 +188,107 @@ impl MessageHistory {
 thread_local! {
     static HISTORY: core::cell::RefCell<MessageHistory> =
         core::cell::RefCell::new(MessageHistory::default());
+    static EXT_CHUNKS: core::cell::RefCell<ExtChunkBuffer> =
+        core::cell::RefCell::new(ExtChunkBuffer::default());
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExtChunk {
+    attr: i32,
+    /// NUL-terminated once sealed in `finish_current`; raw bytes while pending.
+    text: Vec<u8>,
+    highlight: i32,
+}
+
+/// Safe Rust external-UI message chunk accumulator replacing `MSG_EXT_CHUNKS` (`*mut ApiArray`),
+/// `MSG_EXT_LAST_CHUNK` (`GArray`), `MSG_EXT_LAST_ATTR`, and `MSG_EXT_LAST_HL_ID`.
+#[derive(Debug, Default)]
+struct ExtChunkBuffer {
+    chunks: Vec<ExtChunk>,
+    pending: Option<ExtChunk>,
+}
+
+impl ExtChunkBuffer {
+    fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn append(&mut self, attr: i32, highlight: i32, bytes: &[u8]) {
+        if self.pending.as_ref().is_none_or(|p| p.attr != attr) {
+            self.finish_current();
+            self.pending = Some(ExtChunk {
+                attr,
+                text: Vec::with_capacity(bytes.len().max(40)),
+                highlight,
+            });
+        }
+        if let Some(pending) = self.pending.as_mut() {
+            pending.text.extend_from_slice(bytes);
+        }
+    }
+
+    fn finish_current(&mut self) {
+        if let Some(mut pending) = self.pending.take() {
+            pending.text.push(0);
+            self.chunks.push(pending);
+        }
+    }
+
+    fn take_chunks(&mut self) -> Vec<ExtChunk> {
+        core::mem::take(&mut self.chunks)
+    }
+}
+
+fn with_ext_chunks_api_array<R>(
+    chunks: &[ExtChunk],
+    f: impl FnOnce(crate::script::api_object::ApiArray) -> R,
+) -> R {
+    use crate::script::api_object::{ApiArray, ApiData, ApiObject};
+    let mut tuples: Vec<[ApiObject; 3]> = chunks
+        .iter()
+        .map(|chunk| {
+            let text_len = chunk.text.len().saturating_sub(1);
+            let text = ApiString {
+                data: if text_len == 0 {
+                    ptr::null_mut()
+                } else {
+                    chunk.text.as_ptr().cast_mut()
+                },
+                size: text_len,
+            };
+            [
+                integer(i64::from(chunk.attr)),
+                ApiObject {
+                    kind: 4,
+                    data: ApiData { string: text },
+                },
+                integer(i64::from(chunk.highlight)),
+            ]
+        })
+        .collect();
+    let mut items: Vec<ApiObject> = tuples
+        .iter_mut()
+        .map(|tuple| ApiObject {
+            kind: 5,
+            data: ApiData {
+                array: ApiArray {
+                    size: 3,
+                    capacity: 3,
+                    items: tuple.as_mut_ptr(),
+                },
+            },
+        })
+        .collect();
+    let array = ApiArray {
+        size: items.len(),
+        capacity: items.capacity(),
+        items: if items.is_empty() {
+            ptr::null_mut()
+        } else {
+            items.as_mut_ptr()
+        },
+    };
+    f(array)
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScrollChunk {
@@ -642,20 +743,14 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *con
 unsafe fn special_save(text: *const u8, spaces: bool, less: bool) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated C string.
     unsafe {
-        let mut array = crate::garray::GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 40,
-            data: ptr::null_mut(),
-        };
+        let mut out = Vec::with_capacity(40);
         let mut cursor = text;
         while *cursor != 0 {
             let part = special_text(&mut cursor, spaces, less);
-            crate::garray::reovim_ga_concat(&mut array, part);
+            let bytes = core::ffi::CStr::from_ptr(part.cast()).to_bytes();
+            out.extend_from_slice(bytes);
         }
-        crate::garray::reovim_ga_append(&mut array, 0);
-        array.data
+        crate::allocation::reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
     }
 }
 #[inline(always)]
@@ -1168,54 +1263,50 @@ unsafe fn api_string(text: *const u8) -> ApiString {
     }
 }
 unsafe fn init_chunks() -> *mut crate::script::api_object::ApiArray {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
+    reovim_base::editor_globals::set_msg_col(0);
+    // SAFETY: Allocates an owned `ApiArray` for the legacy FFI export `reovim_msg_ext_init_chunks`.
     unsafe {
-        let previous = *host::chunks();
-        *host::chunks() = reovim_base::allocation::ops::calloc(
+        let out = reovim_base::allocation::ops::calloc(
             1,
             core::mem::size_of::<crate::script::api_object::ApiArray>(),
         )
-        .cast();
-        reovim_base::editor_globals::set_msg_col(0);
-        previous
+        .cast::<crate::script::api_object::ApiArray>();
+        for chunk in chunks {
+            let mut item = empty_array();
+            array_push(&mut item, integer(i64::from(chunk.attr)));
+            let text_len = chunk.text.len().saturating_sub(1);
+            let data = if text_len == 0 {
+                ptr::null_mut()
+            } else {
+                crate::allocation::reovim_xmemdupz(chunk.text.as_ptr().cast(), text_len).cast()
+            };
+            array_push(
+                &mut item,
+                crate::script::api_object::ApiObject {
+                    kind: 4,
+                    data: crate::script::api_object::ApiData {
+                        string: ApiString {
+                            data,
+                            size: text_len,
+                        },
+                    },
+                },
+            );
+            array_push(&mut item, integer(i64::from(chunk.highlight)));
+            array_push(
+                out,
+                crate::script::api_object::ApiObject {
+                    kind: 5,
+                    data: crate::script::api_object::ApiData { array: item },
+                },
+            );
+        }
+        out
     }
 }
-unsafe fn emit_chunk() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if (*host::chunks()).is_null() {
-            init_chunks();
-        }
-        if *host::last_attribute() == -1 {
-            return;
-        }
-        let mut chunk = empty_array();
-        array_push(&mut chunk, integer(i64::from(*host::last_attribute())));
-        *host::last_attribute() = -1;
-        let ga = host::last_chunk();
-        let text = ApiString {
-            data: (*ga).data,
-            size: (*ga).len as usize,
-        };
-        (*ga).data = ptr::null_mut();
-        (*ga).len = 0;
-        (*ga).maxlen = 0;
-        array_push(
-            &mut chunk,
-            crate::script::api_object::ApiObject {
-                kind: 4,
-                data: crate::script::api_object::ApiData { string: text },
-            },
-        );
-        array_push(&mut chunk, integer(i64::from(*host::last_highlight())));
-        array_push(
-            *host::chunks(),
-            crate::script::api_object::ApiObject {
-                kind: 5,
-                data: crate::script::api_object::ApiData { array: chunk },
-            },
-        );
-    }
+fn emit_chunk() {
+    EXT_CHUNKS.with(|cell| cell.borrow_mut().finish_current());
 }
 unsafe fn flush_external() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -1228,38 +1319,30 @@ unsafe fn flush_external() {
             return;
         }
         emit_chunk();
-        if (**host::chunks()).size > 0 {
-            let previous = init_chunks();
-            retired::ui_call_msg_show(
-                api_string(*host::kind()),
-                *previous,
-                reovim_base::editor_globals::msg_ext_overwrite(),
-                *host::history_added(),
-                *host::append(),
-                *host::message_id(),
-                api_string(*host::trigger()),
-            );
-            if *host::history_added() {
-                retired::reovim_api_direct_api_free_array(*previous);
-            } else {
-                let mut chunks = Vec::with_capacity((*previous).size);
-                for i in 0..(*previous).size {
-                    let chunk = (*(*previous).items.add(i)).data.array.items;
-                    let text = (*chunk.add(1)).data.string;
-                    let highlight = (*chunk.add(2)).data.integer as i32;
-                    let bytes = if text.data.is_null() || text.size == 0 {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(text.data, text.size)
-                    };
-                    chunks.push(HistoryChunk::from_bytes(bytes, highlight));
-                    reovim_base::allocation::ops::free(text.data.cast());
-                    reovim_base::allocation::ops::free(chunk.cast());
-                }
-                reovim_base::allocation::ops::free((*previous).items.cast());
-                push_history_chunks(chunks, true);
+        let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
+        if !chunks.is_empty() {
+            reovim_base::editor_globals::set_msg_col(0);
+            with_ext_chunks_api_array(&chunks, |content| {
+                retired::ui_call_msg_show(
+                    api_string(*host::kind()),
+                    content,
+                    reovim_base::editor_globals::msg_ext_overwrite(),
+                    *host::history_added(),
+                    *host::append(),
+                    *host::message_id(),
+                    api_string(*host::trigger()),
+                );
+            });
+            if !*host::history_added() {
+                let history_chunks = chunks
+                    .into_iter()
+                    .map(|chunk| HistoryChunk {
+                        text: chunk.text,
+                        highlight: chunk.highlight,
+                    })
+                    .collect();
+                push_history_chunks(history_chunks, true);
             }
-            reovim_base::allocation::ops::free(previous.cast());
             reovim_base::editor_globals::set_msg_ext_overwrite(false);
             *host::history_added() = false;
             *host::append() = false;
@@ -1272,13 +1355,15 @@ unsafe fn flush_external() {
 unsafe fn flush_showmode() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::ui_ext().add(4) && (*host::last_attribute() != -1 || *host::showmode_clear()) {
-            *host::showmode_clear() = *host::last_attribute() != -1;
+        let has_pending = EXT_CHUNKS.with(|cell| cell.borrow().has_pending());
+        if *host::ui_ext().add(4) && (has_pending || *host::showmode_clear()) {
+            *host::showmode_clear() = has_pending;
             emit_chunk();
-            let previous = init_chunks();
-            retired::ui_call_msg_showmode(*previous);
-            retired::reovim_api_direct_api_free_array(*previous);
-            reovim_base::allocation::ops::free(previous.cast());
+            let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
+            reovim_base::editor_globals::set_msg_col(0);
+            with_ext_chunks_api_array(&chunks, |content| {
+                retired::ui_call_msg_showmode(content);
+            });
         }
     }
 }
@@ -1339,7 +1424,9 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool)
     }
 }
 export!(reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray, {init_chunks()});
-export!(reovim_msg_ext_emit_chunk,()->(), {emit_chunk()});
+pub extern "C-unwind" fn reovim_msg_ext_emit_chunk() {
+    emit_chunk();
+}
 export!(reovim_msg_ext_ui_flush,()->(), {flush_external()});
 export!(reovim_msg_ext_flush_showmode,()->(), {flush_showmode()});
 export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {deliver(text,length,highlight,history)});
@@ -1862,22 +1949,13 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         };
         reovim_base::editor_globals::set_did_wait_return(false);
         if *host::ui_ext().add(4) {
-            if attr != *host::last_attribute() {
-                emit_chunk();
-                *host::last_attribute() = attr;
-                *host::last_highlight() = highlight;
-            }
             let mut len = 0;
             while (maximum < 0 || len < maximum as usize) && *text.add(len) != 0 {
                 len += 1;
             }
-            crate::garray::concat(host::last_chunk(), text, len);
-            let mut last = None;
-            for i in 0..len {
-                if *text.add(i) == b'\n' {
-                    last = Some(i);
-                }
-            }
+            let slice = core::slice::from_raw_parts(text, len);
+            EXT_CHUNKS.with(|cell| cell.borrow_mut().append(attr, highlight, slice));
+            let last = slice.iter().rposition(|&b| b == b'\n');
             if let Some(i) = last {
                 maximum -= i as i32;
             }
@@ -5941,5 +6019,42 @@ mod tests {
         assert_eq!(confirm.buttons_or_empty(), formatted);
         confirm.clear_text();
         assert!(!confirm.has_text());
+    }
+
+    #[test]
+    fn ext_chunk_buffer_coalesces_by_attr_and_seals_nul_terminated_chunks() {
+        let mut buf = super::ExtChunkBuffer::default();
+        assert!(!buf.has_pending());
+        assert!(buf.take_chunks().is_empty());
+
+        // Same attr coalesces into one pending chunk.
+        buf.append(10, 3, b"hello ");
+        assert!(buf.has_pending());
+        buf.append(10, 3, b"world");
+        // Switching attr flushes the previous chunk with trailing NUL.
+        buf.append(20, 7, b"!");
+        assert!(buf.has_pending());
+        buf.finish_current();
+        assert!(!buf.has_pending());
+
+        // Calling finish_current with no pending chunk is a no-op.
+        buf.finish_current();
+
+        let chunks = buf.take_chunks();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].attr, 10);
+        assert_eq!(chunks[0].highlight, 3);
+        assert_eq!(chunks[0].text, b"hello world\0");
+        assert_eq!(chunks[1].attr, 20);
+        assert_eq!(chunks[1].highlight, 7);
+        assert_eq!(chunks[1].text, b"!\0");
+        assert!(buf.take_chunks().is_empty());
+
+        // Borrowed ApiArray view exposes exact lengths without allocating C heap.
+        let mut seen_sizes = Vec::new();
+        super::with_ext_chunks_api_array(&chunks, |arr| {
+            seen_sizes.push(arr.size);
+        });
+        assert_eq!(seen_sizes, vec![2]);
     }
 }
