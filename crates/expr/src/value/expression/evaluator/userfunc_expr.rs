@@ -7,7 +7,6 @@
 //! the parser return `None`, and the function keeps the stage-1 source-text path.
 
 use super::*;
-use crate::value::expression::evaluator::retired::hosts;
 use crate::value::expression::safe_tv;
 use core::cell::Cell;
 use core::ffi::{CStr, c_void};
@@ -599,13 +598,13 @@ pub(super) fn take_number(v: &mut Value) -> Option<i64> {
 }
 
 fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
-    // SAFETY: `src` is NUL-terminated for `reovim_eval1`, and `out` is a valid writable `Value`.
-    unsafe {
-        with_mut_cstr(src, |start| {
-            let mut arg = EvalArg::parsing();
-            arg.flags = 1;
-            let (did, called) = (*hosts::did_emsg_ptr(), hosts::called_emsg());
-            let mut p = start;
+    with_mut_cstr(src, |start| {
+        let mut arg = EvalArg::parsing();
+        arg.flags = 1;
+        let (did, called) = (super::did_emsg(), reovim_base::editor_globals::called_emsg());
+        let mut p = start;
+        // SAFETY: `start` is NUL-terminated for `reovim_eval1`, and `out` is a valid writable `Value`.
+        unsafe {
             let ok = reovim_eval1(&mut p, out, &mut arg) != 0;
             let p = crate::text::reovim_text_skipwhite(p);
             let trailing = ok && !super::eval_host::ends_command(i32::from(*p));
@@ -616,19 +615,19 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
                 TypvalMut::from_mut(out).clear();
             }
             if !safe_tv::is_aborting()
-                && *hosts::did_emsg_ptr() == did
-                && hosts::called_emsg() == called
+                && super::did_emsg() == did
+                && reovim_base::editor_globals::called_emsg() == called
             {
                 let (msg, at) = if trailing {
-                    (super::eval_host::trailing_arg(), p)
+                    (c"E488: Trailing characters: %s", p)
                 } else {
-                    (super::eval_host::invexpr(), start)
+                    (c"E15: Invalid expression: \"%s\"", start)
                 };
-                safe_tv::emit_string_error(CStr::from_ptr(msg.cast()), CStr::from_ptr(at.cast()));
+                safe_tv::emit_string_error(msg, CStr::from_ptr(at.cast()));
             }
             false
-        })
-    }
+        }
+    })
 }
 
 fn eval_vim_var(var: VimVarKind) -> i64 {
@@ -636,12 +635,24 @@ fn eval_vim_var(var: VimVarKind) -> i64 {
 }
 
 fn eval_leader(op: u8, out: &mut Value) -> bool {
-    let lead = [op];
-    // SAFETY: `lead` has 1 readable byte and `end` points one past it per `reovim_eval7_leader`.
-    unsafe {
-        let mut end = lead.as_ptr().add(1);
-        reovim_eval7_leader(out, false, lead.as_ptr(), &mut end) != 0
+    use crate::value::expression::evaluator::{UnaryValue, apply_unary_leaders};
+    let initial = if let Some(f) = safe_tv::as_float(out) {
+        UnaryValue::Float(f)
+    } else {
+        let (n, error) = safe_tv::get_number_checked(out);
+        if error {
+            TypvalMut::from_mut(out).clear();
+            return false;
+        }
+        UnaryValue::Number(n)
+    };
+    let (result, _) = apply_unary_leaders(&[op], initial, false);
+    TypvalMut::from_mut(out).clear();
+    match result {
+        UnaryValue::Float(f) => safe_tv::set_float(out, f),
+        UnaryValue::Number(n) => TypvalMut::from_mut(out).set_number(n),
     }
+    true
 }
 
 fn eval_arith_binop(op: u8, kind: i32, out: &mut Value, rhs: &mut Value) -> bool {
@@ -994,6 +1005,21 @@ fn invoke_call(
     ok
 }
 
+fn is_wrong_slot_funcref_name(name: &[u8]) -> bool {
+    // `CompileEnv::intern` only admits lowercase/underscore `l:` or unscoped names without `#`,
+    // so `requires_capital_funcref_name` always rejects assigning a Funcref with E704.
+    let cname = CStr::from_bytes_with_nul(name).unwrap_or(c"");
+    if crate::value::expression::evaluator::requires_capital_funcref_name(cname.to_bytes()) {
+        safe_tv::emit_string_error(
+            c"E704: Funcref variable name must start with a capital: %s",
+            cname,
+        );
+        true
+    } else {
+        false
+    }
+}
+
 /// `:let` into a slot, as `ex_let` + `set_var_lval` would assign `l:name`.
 #[inline(never)]
 pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
@@ -1015,10 +1041,7 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
     let target = &mut ctx.locals[usize::from(slot)];
     if let_.op == b'=' {
         // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
-        let wrong_name = matches!(val.kind, FUNC | PARTIAL)
-            // SAFETY: `let_.name` is NUL-terminated.
-            && unsafe { reovim_var_wrong_func_name(let_.name.as_ptr(), target.kind == UNKNOWN) };
-        if wrong_name {
+        if matches!(val.kind, FUNC | PARTIAL) && is_wrong_slot_funcref_name(&let_.name) {
             TypvalMut::from_mut(&mut val).clear();
             return;
         }
@@ -1050,8 +1073,11 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
 #[cfg(test)]
 mod userfunc_expr_safe_tests {
     use super::{
-        BLOB, FLOAT, LIST, LeftOperandCheck, NUMBER, STRING, arith_left_check, regex_result_number,
+        BLOB, CompileEnv, FLOAT, LIST, LeftOperandCheck, NUMBER, STRING, Value, arith_left_check,
+        eval_leader, parse_let, regex_result_number,
     };
+    use crate::value::ScalarSnapshot;
+    use crate::value::expression::evaluator::requires_capital_funcref_name;
 
     #[test]
     fn arith_left_check_and_regex_result_match_vimscript_rules() {
@@ -1071,5 +1097,37 @@ mod userfunc_expr_safe_tests {
         assert_eq!(regex_result_number(7, None), 0);
         assert_eq!(regex_result_number(8, Some(0)), 0);
         assert_eq!(regex_result_number(8, None), 1);
+    }
+
+    #[test]
+    fn eval_leader_handles_numeric_and_float_values_safely() {
+        let mut n = Value::from_scalar(ScalarSnapshot::Number(7), 0);
+        assert!(eval_leader(b'-', &mut n));
+        assert_eq!(n.scalar_snapshot(), Some(ScalarSnapshot::Number(-7)));
+        assert!(eval_leader(b'+', &mut n));
+        assert_eq!(n.scalar_snapshot(), Some(ScalarSnapshot::Number(-7)));
+        assert!(eval_leader(b'!', &mut n));
+        assert_eq!(n.scalar_snapshot(), Some(ScalarSnapshot::Number(0)));
+        assert!(eval_leader(b'!', &mut n));
+        assert_eq!(n.scalar_snapshot(), Some(ScalarSnapshot::Number(1)));
+
+        let mut f = Value::from_scalar(ScalarSnapshot::Float(2.5), 0);
+        assert!(eval_leader(b'-', &mut f));
+        assert_eq!(f.scalar_snapshot(), Some(ScalarSnapshot::Float(-2.5)));
+        assert!(eval_leader(b'!', &mut f));
+        assert_eq!(f.scalar_snapshot(), Some(ScalarSnapshot::Number(0)));
+    }
+
+    #[test]
+    fn slot_let_targets_always_require_capital_funcref_name() {
+        let mut env = CompileEnv::new(Vec::new());
+        for line in [b"x = 1".as_slice(), b"l:foo_1 = 2", b"_bar = 3"] {
+            let let_ = parse_let(line, &mut env).expect("slot let");
+            assert!(let_.slot.is_some());
+            let name_bytes = let_.name.strip_suffix(&[0]).unwrap_or(&let_.name);
+            assert!(requires_capital_funcref_name(name_bytes));
+        }
+        assert!(parse_let(b"Foo = 1", &mut env).is_none());
+        assert!(parse_let(b"l:Foo = 1", &mut env).is_none());
     }
 }

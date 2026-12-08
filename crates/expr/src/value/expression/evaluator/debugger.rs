@@ -95,35 +95,25 @@ impl Drop for OwnedTv {
     }
 }
 
-/// RAII owner of an `xmalloc`-allocated NUL-terminated C string; frees via `xfree` on drop.
-pub(super) struct OwnedCStr(*mut u8);
+/// RAII owner of a non-null, `xmalloc`-allocated NUL-terminated C string.
+pub(super) struct OwnedCStr(userfunc::OwnedXString);
 
 impl OwnedCStr {
     pub(super) fn from_raw(ptr: *mut u8) -> Option<Self> {
-        (!ptr.is_null()).then_some(Self(ptr))
+        (!ptr.is_null()).then(|| Self(userfunc::OwnedXString::from_raw(ptr)))
     }
 
     pub(super) fn as_ptr(&self) -> *const u8 {
-        self.0.cast_const()
+        self.0.as_ptr()
     }
 
     pub(super) fn as_cstr(&self) -> &CStr {
         // SAFETY: `self.0` is a non-null, NUL-terminated C string owned by `self`.
-        unsafe { CStr::from_ptr(self.0.cast()) }
+        unsafe { CStr::from_ptr(self.0.as_ptr().cast()) }
     }
 
     pub(super) fn as_bytes(&self) -> &[u8] {
         self.as_cstr().to_bytes()
-    }
-}
-
-impl Drop for OwnedCStr {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was allocated by `xmalloc` and is uniquely owned by `self`.
-            unsafe { crate::allocation::xfree(self.0.cast()) };
-            self.0 = ptr::null_mut();
-        }
     }
 }
 
@@ -291,10 +281,7 @@ fn update_expr_breakpoint_flag() {
 
 fn eval_debug_expr(expr: &CStr) -> Option<OwnedTv> {
     reovim_base::editor_globals::add_emsg_off(1);
-    // SAFETY: `expr` is a valid NUL-terminated Vimscript expression evaluated on the main thread.
-    let raw = unsafe {
-        parser::reovim_eval_expr_ext(expr.as_ptr().cast_mut().cast(), ptr::null_mut(), false)
-    };
+    let raw = super::lifecycle::eval_expr(expr, None);
     reovim_base::editor_globals::add_emsg_off(-1);
     OwnedTv::from_raw(raw)
 }
@@ -321,11 +308,7 @@ pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
     }
     if command.skip != 0 {
         retired::debug_skipped_set(true);
-        retired::debug_skipped_name_set(if name.is_null() {
-            ptr::null_mut()
-        } else {
-            name
-        });
+        retired::debug_skipped_name_set(name);
         if !name.is_null() {
             retired::debug_breakpoint_name_set(ptr::null_mut());
         }
@@ -544,7 +527,12 @@ fn find_in_table(
                         (Some(curr), Some(prev)) => {
                             // SAFETY: Both `curr` and `prev` are live owned `Value*`s.
                             let differs = unsafe {
-                                reovim_typval_compare(curr.as_ptr(), prev.as_ptr(), 9, false) == 1
+                                reovim_typval_compare(
+                                    curr.as_ptr(),
+                                    prev.as_ptr(),
+                                    CompareOp::Is as i32,
+                                    false,
+                                ) == 1
                                     && reovim_features::safe_facade::TypvalRef::from_ref(
                                         &*curr.as_ptr(),
                                     )
@@ -607,15 +595,8 @@ pub(crate) fn reovim_debug_has_profiling(
 }
 
 #[inline]
-fn skip_ascii_white(mut bytes: &[u8]) -> &[u8] {
-    while let Some(&b) = bytes.first() {
-        if b == b' ' || b == b'\t' {
-            bytes = &bytes[1..];
-        } else {
-            break;
-        }
-    }
-    bytes
+fn skip_ascii_white(bytes: &[u8]) -> &[u8] {
+    &bytes[super::skip_ascii_whitespace_bytes(bytes)..]
 }
 
 /// Pure Safe Rust parsed breakpoint specification before host path/cursor resolution.
@@ -653,10 +634,7 @@ pub fn parse_break_spec(arg: &[u8], allow_here_expr: bool) -> Option<ParsedBreak
     }
 
     let line = if allow_here_expr && rest.first().is_some_and(u8::is_ascii_digit) {
-        let mut digits_end = 0usize;
-        while digits_end < rest.len() && rest[digits_end].is_ascii_digit() {
-            digits_end += 1;
-        }
+        let digits_end = super::skip_ascii_digits_bytes(rest);
         let parsed = super::features::parse_c_atoi_bytes(&rest[..digits_end]);
         rest = skip_ascii_white(&rest[digits_end..]);
         parsed
@@ -812,13 +790,16 @@ pub(super) enum DeleteTarget<'a> {
 }
 
 /// Pure Safe Rust index lookup for deleting a single breakpoint/profile entry.
-pub(super) fn find_delete_index(keys: &[BreakKey], target: &DeleteTarget<'_>) -> Option<usize> {
+pub(super) fn find_delete_index<'a>(
+    keys: impl IntoIterator<Item = &'a BreakKey>,
+    target: &DeleteTarget<'_>,
+) -> Option<usize> {
     match *target {
-        DeleteTarget::Number(number) => keys.iter().position(|e| e.number == number),
+        DeleteTarget::Number(number) => keys.into_iter().position(|e| e.number == number),
         DeleteTarget::Spec { kind, name, line } => {
             let mut found = None;
             let mut best = 0i32;
-            for (idx, item) in keys.iter().enumerate() {
+            for (idx, item) in keys.into_iter().enumerate() {
                 if item.kind == kind
                     && item.name.as_c_str() == name
                     && (line == item.line || (line == 0 && (best == 0 || item.line < best)))
@@ -830,14 +811,6 @@ pub(super) fn find_delete_index(keys: &[BreakKey], target: &DeleteTarget<'_>) ->
             found
         }
     }
-}
-
-fn find_delete_index_in_entries(
-    entries: &[BreakpointEntry],
-    target: &DeleteTarget<'_>,
-) -> Option<usize> {
-    let keys: Vec<BreakKey> = entries.iter().map(|e| e.key.clone()).collect();
-    find_delete_index(&keys, target)
 }
 
 pub(crate) fn reovim_debug_delete(command: &ExCommand) {
@@ -870,15 +843,18 @@ pub(crate) fn reovim_debug_delete(command: &ExCommand) {
     let remove_idx = if arg_bytes.first().is_some_and(u8::is_ascii_digit) {
         let number = super::features::parse_c_atoi_bytes(arg_bytes);
         retired::with_table(table, |entries| {
-            find_delete_index_in_entries(entries, &DeleteTarget::Number(number))
+            find_delete_index(
+                entries.iter().map(|e| &e.key),
+                &DeleteTarget::Number(number),
+            )
         })
     } else {
         let Some(spec) = resolve_break_spec(arg, table) else {
             return;
         };
         retired::with_table(table, |entries| {
-            find_delete_index_in_entries(
-                entries,
+            find_delete_index(
+                entries.iter().map(|e| &e.key),
                 &DeleteTarget::Spec {
                     kind: spec.kind,
                     name: spec.name.as_c_str(),
@@ -959,12 +935,12 @@ pub fn parse_debug_prompt_cmd(line: &[u8], prev_cmd: i32) -> (DebugPromptAction,
         };
         last_cmd = cmd;
         if cmd != 0 {
-            let mut pos = 1usize;
-            let mut ti = 0usize;
-            while pos < trimmed.len() && ti < tail.len() && trimmed[pos] == tail[ti] {
-                pos += 1;
-                ti += 1;
-            }
+            let matched_tail = trimmed[1..]
+                .iter()
+                .zip(tail.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let pos = 1 + matched_tail;
             let next_byte = trimmed.get(pos).copied().unwrap_or(0);
             if next_byte.is_ascii_alphabetic() && cmd != 8 {
                 last_cmd = 0;
@@ -1078,15 +1054,15 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
     let mut typeahead = empty_typeahead();
     let mut typeahead_saved = false;
     let mut saved_ignore = false;
+    let saved_error =
+        crate::value::expression::ExpressionFrame::new().with_did_emsg(|d| core::mem::replace(d, 0));
     // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
     unsafe {
         let saved_state = *retired::State();
-        let saved_error = *retired::did_emsg();
         let saved_silent_error = *retired::emsg_silent();
         let saved_redirection = *retired::redir_off();
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_add(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
-        (*retired::did_emsg()) = 0;
         reovim_base::editor_globals::set_cmd_silent(false);
         reovim_base::editor_globals::set_msg_silent(0);
         (*retired::emsg_silent()) = 0;
@@ -1159,13 +1135,13 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
         reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         (*retired::State()) = saved_state;
         reovim_base::editor_globals::set_debug_mode(false);
-        (*retired::did_emsg()) = saved_error;
         reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
         reovim_base::editor_globals::set_msg_silent(saved_silent_message);
         (*retired::emsg_silent()) = saved_silent_error;
         (*retired::redir_off()) = saved_redirection;
         reovim_base::editor_globals::set_debug_did_msg(1);
     }
+    crate::value::expression::ExpressionFrame::new().with_did_emsg(|d| *d = saved_error);
 }
 
 crate::foundations::layout!(
