@@ -918,7 +918,7 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn separator(c: i32) -> bool {
+    pub(crate) fn separator(c: i32) -> bool {
         crate::paths::reovim_path_separator(c, crate::value::abi_types::PATH_FLAGS, false)
     }
     #[inline]

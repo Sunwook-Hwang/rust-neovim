@@ -506,26 +506,46 @@ unsafe fn cin_has_js_key(text: *const u8) -> bool {
     }
 }
 
+/// Pure safe core of `cin_islabel_skip`: recognizes `"label:"` (excluding `"::"`)
+/// and returns the byte offset immediately after the `':'`.
+fn cin_islabel_skip_offset(
+    bytes: &[u8],
+    hash_comment: bool,
+    is_id: impl Fn(u8) -> bool,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> Option<usize> {
+    if !bytes.first().copied().is_some_and(&is_id) {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < bytes.len() && is_id(bytes[i]) {
+        let step = char_len(&bytes[i..]).max(1);
+        i = (i + step).min(bytes.len());
+    }
+    i += cin_skipcomment_offset(&bytes[i..], hash_comment);
+    // "::" is not a label, it's C++
+    if bytes.get(i) != Some(&b':') || bytes.get(i + 1) == Some(&b':') {
+        return None;
+    }
+    Some(i + 1)
+}
+
 /// Recognize a "label:"; skips the label and the colon in "*s".
 unsafe fn cin_islabel_skip(s: *mut *const u8) -> bool {
+    // SAFETY: `s` is a valid pointer to a NUL-terminated line pointer and `curbuf` is initialized.
     unsafe {
-        if !retired::vim_isIDc(i32::from(**s)) {
-            // need at least one ID character
-            return false;
+        let bytes = cstr_bytes(*s);
+        if let Some(off) = cin_islabel_skip_offset(
+            bytes,
+            curbuf_hash_comment(),
+            |b| retired::vim_isIDc(i32::from(b)),
+            |rest| retired::utfc_ptr2len(rest.as_ptr()) as usize,
+        ) {
+            *s = (*s).add(off);
+            true
+        } else {
+            false
         }
-
-        while retired::vim_isIDc(i32::from(**s)) {
-            *s = (*s).add(retired::utfc_ptr2len(*s) as usize);
-        }
-
-        *s = cin_skipcomment(*s);
-
-        // "::" is not a label, it's C++
-        if **s != b':' {
-            return false;
-        }
-        *s = (*s).add(1);
-        **s != b':'
     }
 }
 
@@ -4831,10 +4851,11 @@ mod tests {
         cin_is_cpp_extern_c_bytes, cin_is_cpp_namespace_bytes,
         cin_is_if_for_while_before_offset_bytes, cin_isbreak_bytes, cin_iscase_bytes,
         cin_isdefault_bytes, cin_isdo_bytes, cin_iselse_bytes, cin_isif_bytes, cin_isinit_bytes,
-        cin_ispreproc_bytes, cin_isscopedecl_match, cin_isterminated_bytes, cin_nocode_bytes,
-        cin_skip_comment_and_string_offset, cin_skip2pos_offset, cin_skipcomment_offset,
-        cin_starts_with_bytes, ends_in_backslash_bytes, find_last_paren_offset, is_c_comment_start,
-        is_line_comment_start, is_pos_in_string_bytes, skip_string_offset,
+        cin_islabel_skip_offset, cin_ispreproc_bytes, cin_isscopedecl_match,
+        cin_isterminated_bytes, cin_nocode_bytes, cin_skip_comment_and_string_offset,
+        cin_skip2pos_offset, cin_skipcomment_offset, cin_starts_with_bytes,
+        ends_in_backslash_bytes, find_last_paren_offset, is_c_comment_start, is_line_comment_start,
+        is_pos_in_string_bytes, skip_string_offset,
     };
 
     fn is_ascii_id(b: u8) -> bool {
@@ -5054,6 +5075,22 @@ mod tests {
             is_ascii_id,
             is_ascii_id
         ));
+        assert_eq!(
+            cin_islabel_skip_offset(b"done: x = 1;", false, is_ascii_id, |_| 1),
+            Some(5)
+        );
+        assert_eq!(
+            cin_islabel_skip_offset(b"done /* c */ : x", false, is_ascii_id, |_| 1),
+            Some(14)
+        );
+        assert_eq!(
+            cin_islabel_skip_offset(b"std::vector", false, is_ascii_id, |_| 1),
+            None
+        );
+        assert_eq!(
+            cin_islabel_skip_offset(b":leading", false, is_ascii_id, |_| 1),
+            None
+        );
     }
 
     #[test]
