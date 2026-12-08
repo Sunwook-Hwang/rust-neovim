@@ -444,7 +444,7 @@ pub unsafe fn entries(p: *mut PointerBlock) -> *mut Entry {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe { ptr::addr_of_mut!((*p).entries).cast() }
 }
-unsafe fn error_line(b: *mut c_void, n: i32) -> *mut u8 {
+fn error_line(b: *mut c_void, n: i32) -> *mut u8 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let l = lines(b);
@@ -513,7 +513,7 @@ pub unsafe fn ml_get_with_length(b: *mut c_void, n: i32) -> (*mut u8, i32) {
 }
 
 #[inline(never)]
-unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool) -> *mut u8 {
+fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool) -> *mut u8 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let l = lines(b);
@@ -922,7 +922,7 @@ pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
 /// or `None` if the block lacks free space and the caller must fall back to append+delete / dirty cache.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-unsafe fn datablock_replace_in_place(
+fn datablock_replace_in_place(
     b: *mut c_void,
     l: *mut Lines,
     d: *mut DataBlock,
@@ -1974,18 +1974,15 @@ pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
     len: i32,
     kind: i32,
 ) {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        if !add_line_cached(b, line, len, kind) {
-            update_chunk(b, line, len, kind);
-        }
+    if !add_line_cached(b, line, len, kind) {
+        update_chunk(b, line, len, kind);
     }
 }
 /// The common append case: a line added right after the previous one, in a chunk that
 /// neither grows the chunk array nor splits. Returns false, without changing anything,
 /// whenever the general update below has more to do.
 #[inline]
-unsafe fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32) -> bool {
+fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32) -> bool {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let l = lines(b);
@@ -2023,7 +2020,7 @@ unsafe fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32) -> boo
     }
 }
 #[inline(never)]
-unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32) {
+fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32) {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let l = lines(b);
@@ -2302,7 +2299,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_char(p: *const Position) -> i
     }
 }
 /// Per-line chunk update for `k` lines at slot `index` of `d`, as `reovim_ml_delete_impl` does.
-unsafe fn delete_block_lines_one_by_one(
+fn delete_block_lines_one_by_one(
     b: *mut c_void,
     first: i32,
     k: i32,
@@ -2326,7 +2323,7 @@ unsafe fn delete_block_lines_one_by_one(
 
 /// Updates `(*l).chunks` when deleting `k` contiguous lines starting at `first`
 /// from `DataBlock` `d` at slot `index` (`RS-088`).
-unsafe fn update_chunk_delete_block(
+fn update_chunk_delete_block(
     b: *mut c_void,
     first: i32,
     k: i32,

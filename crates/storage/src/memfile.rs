@@ -95,7 +95,8 @@ pub unsafe fn lookup(m: *mut Map, key: i64) -> *mut Block {
         .cast::<*mut Block>()
     }
 }
-unsafe fn insert(m: *mut Map, key: i64, b: *mut Block) {
+fn insert(m: *mut Map, key: i64, b: *mut Block) {
+    // SAFETY: Caller passes a live `Map` and valid `Block` pointer.
     unsafe {
         let empty: *mut Block = ptr::null_mut();
         reovim_map_put_ref(
@@ -112,7 +113,8 @@ unsafe fn insert(m: *mut Map, key: i64, b: *mut Block) {
         .write(b);
     }
 }
-unsafe fn remove(m: *mut Map, mut key: i64) {
+fn remove(m: *mut Map, mut key: i64) {
+    // SAFETY: Caller passes a live `Map`.
     unsafe {
         let mut old: *mut Block = ptr::null_mut();
         reovim_map_del(
@@ -547,9 +549,9 @@ pub unsafe extern "C-unwind" fn reovim_mf_release_all() -> bool {
         released
     }
 }
-/// # Safety
-/// pages and page size satisfy Native allocation bounds; inactive header fields stay uninitialized.
-pub unsafe extern "C" fn reovim_mf_alloc_block(m: *const MemFile, pages: u32) -> *mut Block {
+/// Allocates a block header and `pages * page_size` byte data buffer.
+fn reovim_mf_alloc_block(m: *const MemFile, pages: u32) -> *mut Block {
+    // SAFETY: Caller guarantees `m` is live and `pages * page_size` satisfies allocation bounds.
     unsafe {
         let b = reovim_xmalloc(mem::size_of::<Block>()).cast::<Block>();
         (*b).data = reovim_xmalloc((*m).page_size as usize * pages as usize);
@@ -557,25 +559,25 @@ pub unsafe extern "C" fn reovim_mf_alloc_block(m: *const MemFile, pages: u32) ->
         b
     }
 }
-/// # Safety
-/// b owns its data allocation and both allocations are released exactly once.
-pub unsafe extern "C" fn reovim_mf_free_block(b: *mut Block) {
+/// Frees a block header and its owned data allocation.
+fn reovim_mf_free_block(b: *mut Block) {
+    // SAFETY: Caller guarantees `b` and `(*b).data` are uniquely owned and released once.
     unsafe {
         reovim_xfree((*b).data);
         reovim_xfree(b.cast());
     }
 }
-/// # Safety
-/// b is an unowned free header, and m's free list contains headers without data allocations.
-pub unsafe extern "C" fn reovim_mf_insert_free(m: *mut MemFile, b: *mut Block) {
+/// Pushes an unowned block header onto `m`'s free list.
+fn reovim_mf_insert_free(m: *mut MemFile, b: *mut Block) {
+    // SAFETY: Caller guarantees `m` is live and `b` is an unowned free header.
     unsafe {
         (*b).data = (*m).free.cast();
         (*m).free = b;
     }
 }
-/// # Safety
-/// m's free list is nonempty.
-pub unsafe extern "C" fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
+/// Pops the head block header from `m`'s nonempty free list.
+fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
+    // SAFETY: Caller guarantees `m` is live and its free list is nonempty.
     unsafe {
         let b = (*m).free;
         (*m).free = (*b).data.cast();
@@ -684,9 +686,9 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(m: *mut MemFile, b: *mut Block) 
         1
     }
 }
-/// # Safety
-/// b belongs to m's map; free-list allocation and key translation preserve pointer identity.
-pub unsafe extern "C" fn reovim_mf_translate_add(m: *mut MemFile, b: *mut Block) -> i32 {
+/// Assigns a positive swap block number to a negative-numbered block `b`.
+fn reovim_mf_translate_add(m: *mut MemFile, b: *mut Block) -> i32 {
+    // SAFETY: Caller guarantees `m` is live and `b` belongs to `m`'s block map.
     unsafe {
         if (*b).number >= 0 {
             return 1;

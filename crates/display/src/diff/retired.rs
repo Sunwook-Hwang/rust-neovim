@@ -357,10 +357,8 @@ pub(super) fn diff_command_host() -> &'static Commands {
 }
 
 pub unsafe extern "C" fn diff_buf_adjust(win: *mut c_void) {
-    unsafe {
-        if !super::reovim_diff_buf_adjust(win, diff_tabs()) {
-            diff_file_error(4);
-        }
+    if !super::reovim_diff_buf_adjust(win, diff_tabs()) {
+        diff_file_error(4);
     }
 }
 
@@ -371,7 +369,7 @@ pub unsafe extern "C" fn diff_buf_add(buf: *mut c_void) {
 }
 
 pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
-    unsafe { super::reovim_diff_invalidate(buf, diff_tabs()) }
+    super::reovim_diff_invalidate(buf, diff_tabs())
 }
 
 pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
@@ -408,7 +406,7 @@ pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
 }
 
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
-    unsafe { super::reovim_diff_set_topline(fromwin, towin, diff_tabs()) }
+    super::reovim_diff_set_topline(fromwin, towin, diff_tabs())
 }
 
 pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
@@ -479,26 +477,24 @@ pub unsafe extern "C" fn diff_find_change(
 }
 
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
-    unsafe {
-        super::reovim_diff_infold(
-            wp,
-            lnum,
-            &reovim_base::editor_globals::diff_context(),
-            diff_tabs(),
-        )
-    }
+    super::reovim_diff_infold(
+        wp,
+        lnum,
+        &reovim_base::editor_globals::diff_context(),
+        diff_tabs(),
+    )
 }
 
 pub unsafe extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
-    unsafe { i32::from(super::reovim_diff_move_to(dir, count, diff_tabs())) }
+    i32::from(super::reovim_diff_move_to(dir, count, diff_tabs()))
 }
 
 pub unsafe extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> i32 {
-    unsafe { super::reovim_diff_get_corresponding_line(buf1, lnum1, diff_tabs()) }
+    super::reovim_diff_get_corresponding_line(buf1, lnum1, diff_tabs())
 }
 
 pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
-    unsafe { super::reovim_diff_lnum_win(lnum, wp, diff_tabs()) }
+    super::reovim_diff_lnum_win(lnum, wp, diff_tabs())
 }
 
 pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {

@@ -118,7 +118,7 @@ fn active_slots(buffers: &Buffers) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// Collect a linked list of live `Block`s into a Safe `Vec<BlockSpan>`.
-unsafe fn collect_spans(mut cur: *const Block) -> Vec<BlockSpan> {
+fn collect_spans(mut cur: *const Block) -> Vec<BlockSpan> {
     let mut spans = Vec::new();
     // SAFETY: Caller guarantees the linked list starting at `cur` is valid and immutable for this call.
     unsafe {
@@ -130,12 +130,7 @@ unsafe fn collect_spans(mut cur: *const Block) -> Vec<BlockSpan> {
     spans
 }
 
-unsafe extern "C" fn reovim_diff_copy_entry(
-    prev: *const Block,
-    block: *mut Block,
-    src: i32,
-    dst: i32,
-) {
+fn reovim_diff_copy_entry(prev: *const Block, block: *mut Block, src: i32, dst: i32) {
     let (src, dst) = (src as usize, dst as usize);
     // SAFETY: Caller passes optional `prev` and live mutable `block`.
     unsafe {
@@ -147,7 +142,7 @@ unsafe extern "C" fn reovim_diff_copy_entry(
     }
 }
 
-unsafe extern "C" fn reovim_diff_linematch(
+fn reovim_diff_linematch(
     block: *const Block,
     buffers: &Buffers,
     enabled: bool,
@@ -169,11 +164,7 @@ fn link(first: &mut *mut Block, prev: Option<&mut Block>, next: *mut Block) {
     }
 }
 
-unsafe extern "C" fn reovim_diff_alloc_new(
-    first: *mut *mut Block,
-    prev: *mut Block,
-    next: *mut Block,
-) -> *mut Block {
+fn reovim_diff_alloc_new(first: *mut *mut Block, prev: *mut Block, next: *mut Block) -> *mut Block {
     let block = Box::into_raw(Box::new(Block::new(next)));
     // SAFETY: `first` and `prev` are valid list links.
     unsafe {
@@ -182,18 +173,14 @@ unsafe extern "C" fn reovim_diff_alloc_new(
     block
 }
 
-unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
+fn reovim_clear_diffblock(block: *mut Block) {
     // SAFETY: `block` was allocated by `reovim_diff_alloc_new` via `Box::into_raw` and is uniquely owned.
     unsafe {
         drop(Box::from_raw(block));
     }
 }
 
-unsafe extern "C" fn reovim_diff_free(
-    first: *mut *mut Block,
-    prev: *mut Block,
-    block: *mut Block,
-) -> *mut Block {
+fn reovim_diff_free(first: *mut *mut Block, prev: *mut Block, block: *mut Block) -> *mut Block {
     // SAFETY: `block` is a live node in the list headed by `first` with predecessor `prev`.
     unsafe {
         let next = (*block).next;
@@ -203,7 +190,7 @@ unsafe extern "C" fn reovim_diff_free(
     }
 }
 
-unsafe extern "C" fn reovim_diff_clear(first: *mut *mut Block) {
+fn reovim_diff_clear(first: *mut *mut Block) {
     // SAFETY: `first` points to the head of a valid `Block` linked list.
     unsafe {
         let mut block = *first;
@@ -275,7 +262,7 @@ impl Drop for OwnedDiffFiles {
     }
 }
 
-unsafe extern "C" fn reovim_run_linematch_algorithm(
+fn reovim_run_linematch_algorithm(
     block: *mut Block,
     buffers: &Buffers,
     white: bool,
@@ -481,7 +468,7 @@ fn is_line_in_fold(spans: &[BlockSpan], slot: usize, line: i32, context: i64) ->
     true
 }
 
-unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
+fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
     // SAFETY: Caller passes live window pointers `from` and `to` and verified `tabs` offsets.
     unsafe {
         let from_buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
@@ -564,11 +551,7 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
     }
 }
 
-unsafe extern "C" fn reovim_diff_check_sanity(
-    block: &Block,
-    buffers: &Buffers,
-    line_count: usize,
-) -> bool {
+fn reovim_diff_check_sanity(block: &Block, buffers: &Buffers, line_count: usize) -> bool {
     active_slots(buffers).all(|slot| {
         let last = i64::from(block.line[slot]) + i64::from(block.count[slot]) - 1;
         // SAFETY: Every active `buffers[slot]` is a live buffer with valid `line_count` field.
@@ -616,7 +599,7 @@ impl DiffTabs {
         })
     }
 
-    unsafe fn updated_head(&self) -> *const Block {
+    fn updated_head(&self) -> *const Block {
         // SAFETY: Current tabpage is live; `reovim_ex_diffupdate` updates diff blocks in place.
         unsafe {
             if load::<i32>(*crate::value::window::host::current_tab(), self.invalid) != 0 {
@@ -643,7 +626,7 @@ pub(crate) fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool 
     true
 }
 
-unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
+fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
     // SAFETY: Caller passes a live window pointer `win` and valid `tabs` descriptor.
     unsafe {
         let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -693,7 +676,7 @@ fn reovim_diff_buf_clear(tabs: &DiffTabs) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
+pub(crate) fn reovim_diff_buf_delete(
     buf: *mut c_void,
     tabs: &DiffTabs,
     redraw: *mut bool,
@@ -718,7 +701,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
+pub(crate) fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
     // SAFETY: Caller passes a live `buf` pointer and valid `tabs`.
     unsafe {
         let mut tab = crate::value::window::host::firsttab_live_mut();
@@ -745,7 +728,7 @@ pub(crate) extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTa
     false
 }
 
-unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
+fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
     use crate::value::mbyte::Position;
     // SAFETY: Current window, buffer, and tabpage are live editor objects.
     unsafe {
@@ -783,11 +766,7 @@ unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) 
     }
 }
 
-unsafe extern "C" fn reovim_diff_get_corresponding_line(
-    source: *mut c_void,
-    line: i32,
-    tabs: &DiffTabs,
-) -> i32 {
+fn reovim_diff_get_corresponding_line(source: *mut c_void, line: i32, tabs: &DiffTabs) -> i32 {
     // SAFETY: Caller passes a live `source` buffer and valid `tabs`; editor globals are live.
     unsafe {
         let cur_buf = *crate::value::window::host::current_buf();
@@ -809,7 +788,7 @@ unsafe extern "C" fn reovim_diff_get_corresponding_line(
     }
 }
 
-unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 {
+fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 {
     // SAFETY: Caller passes a live `target` window and valid `tabs`; editor globals are live.
     unsafe {
         let cur_buf = *crate::value::window::host::current_buf();
@@ -843,12 +822,7 @@ unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: 
     }
 }
 
-unsafe extern "C" fn reovim_diff_infold(
-    win: *mut c_void,
-    line: i32,
-    context: *const i32,
-    tabs: &DiffTabs,
-) -> bool {
+fn reovim_diff_infold(win: *mut c_void, line: i32, context: *const i32, tabs: &DiffTabs) -> bool {
     // SAFETY: Caller passes a live window `win`, readable `context`, and valid `tabs`.
     unsafe {
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)

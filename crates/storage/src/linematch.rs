@@ -9,7 +9,7 @@ pub struct File {
 }
 
 impl File {
-    unsafe fn bytes(&self) -> &[u8] {
+    fn bytes(&self) -> &[u8] {
         if self.size == 0 {
             &[]
         } else {
@@ -18,12 +18,11 @@ impl File {
         }
     }
 
-    unsafe fn optional_bytes(&self) -> Option<&[u8]> {
+    fn optional_bytes(&self) -> Option<&[u8]> {
         if self.data.is_null() {
             None
         } else {
-            // SAFETY: Non-null `self.data` is valid for `self.size` readable bytes per caller contract.
-            Some(unsafe { self.bytes() })
+            Some(self.bytes())
         }
     }
 }
@@ -334,8 +333,7 @@ impl File {
         if line <= 1 {
             return self;
         }
-        // SAFETY: Caller guarantees `self.data` is valid for `self.size` readable bytes.
-        let bytes = unsafe { self.bytes() };
+        let bytes = self.bytes();
         match fastforward_offset(bytes, line) {
             Some(offset) => Self {
                 // SAFETY: `offset <= bytes.len() == self.size`, so `self.data.add(offset)` is in bounds.
@@ -730,8 +728,7 @@ pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -
     }
     let mut slices: [Option<&[u8]>; 8] = [None; 8];
     for (dst, file) in slices[..files.len()].iter_mut().zip(files) {
-        // SAFETY: Caller guarantees each non-null descriptor in `files` is readable for `file.size` bytes.
-        *dst = unsafe { file.optional_bytes() };
+        *dst = file.optional_bytes();
     }
     linematch_slices(&slices[..files.len()], lengths, white)
 }
