@@ -222,8 +222,7 @@ fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
         }
         if value.is_none() {
             if let Some(fallback) = XDG_DEFAULTS[index] {
-                let expanded =
-                    expand::reovim_expand_env_save(fallback.as_ptr().cast(), NAME_BUFF_SIZE as i32);
+                let expanded = expand::reovim_expand_env_save(fallback, NAME_BUFF_SIZE as i32);
                 if !expanded.is_null() {
                     let bytes = CStr::from_ptr(expanded.cast()).to_bytes().to_vec();
                     xfree(expanded.cast());

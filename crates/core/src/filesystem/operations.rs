@@ -41,15 +41,15 @@ pub(crate) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, f
         ))
     }
 }
-pub(crate) unsafe fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
-    unsafe {
-        let status = UvError::status(fs::fsync(fd));
-        *calls += 1;
-        status
-    }
+pub(crate) fn reovim_os_fsync(fd: i32, calls: &mut i64) -> i32 {
+    let status = UvError::status(fs::fsync(fd));
+    *calls += 1;
+    status
 }
 pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
-    unsafe { reovim_os_fsync(fd, crate::startup::globals_retired::g_stats.get().cast()) }
+    // SAFETY: Main-thread mutable access to `g_stats.fsync` counter.
+    let calls = unsafe { &mut *crate::startup::globals_retired::g_stats.get().cast::<i64>() };
+    reovim_os_fsync(fd, calls)
 }
 pub unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
@@ -112,19 +112,20 @@ fn mkdir_recurse_prefixes(
     to_create
 }
 
-pub(crate) unsafe fn reovim_os_mkdir_recurse(
-    path: *const u8,
+fn os_mkdir_recurse_cstr(
+    path: &CStr,
     mode: i32,
-    failed: *mut *mut u8,
-    created: *mut *mut u8,
+    failed: &mut *mut u8,
+    mut created: Option<&mut *mut u8>,
     sep: u8,
 ) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `path` and valid `failed`/optional `created` out-pointers.
+    let path_ptr = path.as_ptr().cast::<u8>();
+    let path_bytes = path.to_bytes();
+    let mut scratch = Vec::with_capacity(path_bytes.len() + 1);
+    let mut tail_scratch = Vec::with_capacity(path_bytes.len() + 1);
+    // SAFETY: `path_ptr`, `scratch`, and `tail_scratch` are valid NUL-terminated path buffers.
     unsafe {
-        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let head_len = crate::paths::native::past_head(path).offset_from_unsigned(path);
-        let mut scratch = Vec::with_capacity(path_bytes.len() + 1);
-        let mut tail_scratch = Vec::with_capacity(path_bytes.len() + 1);
+        let head_len = crate::paths::native::past_head(path_ptr).offset_from_unsigned(path_ptr);
         let prefixes = mkdir_recurse_prefixes(
             path_bytes,
             head_len,
@@ -149,15 +150,35 @@ pub(crate) unsafe fn reovim_os_mkdir_recurse(
             scratch.push(0);
             let status = reovim_os_mkdir(scratch.as_ptr(), mode);
             if status != 0 {
-                failed.write(xmemdupz(scratch.as_ptr().cast(), prefix_len).cast());
+                *failed = xmemdupz(scratch.as_ptr().cast(), prefix_len).cast();
                 return status;
             }
-            if !created.is_null() && (*created).is_null() {
-                created.write(full_name_save(scratch.as_ptr(), false));
+            if let Some(created_slot) = created.as_deref_mut()
+                && created_slot.is_null()
+            {
+                *created_slot = full_name_save(scratch.as_ptr(), false);
             }
         }
-        0
     }
+    0
+}
+
+pub(crate) unsafe fn reovim_os_mkdir_recurse(
+    path: *const u8,
+    mode: i32,
+    failed: *mut *mut u8,
+    created: *mut *mut u8,
+    sep: u8,
+) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `path` and valid `failed`/optional `created` out-pointers.
+    let (path_cstr, failed_ref, created_ref) = unsafe {
+        (
+            CStr::from_ptr(path.cast()),
+            &mut *failed,
+            (!created.is_null()).then(|| &mut *created),
+        )
+    };
+    os_mkdir_recurse_cstr(path_cstr, mode, failed_ref, created_ref, sep)
 }
 
 pub unsafe extern "C" fn os_mkdir_recurse_c(
@@ -170,37 +191,32 @@ pub unsafe extern "C" fn os_mkdir_recurse_c(
     unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, PATHSEP) }
 }
 
-unsafe fn reovim_os_file_mkdir(
-    path: *mut u8,
-    mode: i32,
-    sep: u8,
-    no_name: *const u8,
-    mkdir_error: *const u8,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `path` and static error format strings.
+fn os_file_mkdir_cstr(path: &CStr, mode: i32, sep: u8, no_name: &CStr, mkdir_error: &CStr) -> i32 {
+    let path_ptr = path.as_ptr().cast::<u8>().cast_mut();
+    let path_bytes = path.to_bytes();
+    // SAFETY: `path_ptr`, `no_name`, and `mkdir_error` are valid NUL-terminated strings.
     unsafe {
-        if crate::paths::native::directory_exists(path) {
+        if crate::paths::native::directory_exists(path_ptr) {
             return 0;
         }
-        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
         if path_bytes
             .last()
             .copied()
             .is_some_and(|b| is_pathsep(i32::from(b)))
         {
-            crate::message::emsg(no_name);
+            crate::message::emsg(no_name.as_ptr().cast());
             return -1;
         }
-        let tail_offset = path_tail_with_sep(path).offset_from_unsigned(path);
+        let tail_offset = path_tail_with_sep(path_ptr).offset_from_unsigned(path_ptr);
         let mut parent = Vec::with_capacity(tail_offset + 1);
         parent.extend_from_slice(&path_bytes[..tail_offset]);
         parent.push(0);
+        let parent_cstr = CStr::from_bytes_until_nul(&parent).unwrap_or(c"");
         let mut failed = ptr::null_mut();
-        let status =
-            reovim_os_mkdir_recurse(parent.as_ptr(), mode, &mut failed, ptr::null_mut(), sep);
+        let status = os_mkdir_recurse_cstr(parent_cstr, mode, &mut failed, None, sep);
         if status < 0 {
             crate::message::semsg_fmt(
-                mkdir_error,
+                mkdir_error.as_ptr().cast(),
                 &[
                     crate::message::FormatArg::Str(failed),
                     crate::message::FormatArg::Str(UvError(status).message_ptr()),
@@ -214,15 +230,14 @@ unsafe fn reovim_os_file_mkdir(
 
 pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated path buffer.
-    unsafe {
-        reovim_os_file_mkdir(
-            path,
-            mode,
-            PATHSEP,
-            c"E32: No file name".as_ptr().cast(),
-            c"E739: Cannot create directory %s: %s".as_ptr().cast(),
-        )
-    }
+    let path_cstr = unsafe { CStr::from_ptr(path.cast()) };
+    os_file_mkdir_cstr(
+        path_cstr,
+        mode,
+        PATHSEP,
+        c"E32: No file name",
+        c"E739: Cannot create directory %s: %s",
+    )
 }
 
 pub(super) unsafe extern "C" fn reovim_os_mkdtemp(

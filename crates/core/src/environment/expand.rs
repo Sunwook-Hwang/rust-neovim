@@ -255,32 +255,39 @@ pub unsafe fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> 
     unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
 }
 
-unsafe fn reovim_expand_env_save_opt(src: *const u8, one: bool, capacity: i32) -> *mut u8 {
+fn reovim_expand_env_save_opt(src: &CStr, one: bool, capacity: i32) -> *mut u8 {
+    // SAFETY: Allocates `capacity` writable bytes and expands valid NUL-terminated `src`.
     unsafe {
         let dst = xmalloc(capacity as usize).cast();
-        reovim_expand_env_esc(src, dst, capacity, false, one, ptr::null());
+        reovim_expand_env_esc(src.as_ptr().cast(), dst, capacity, false, one, ptr::null());
         dst
     }
 }
 
-pub(super) unsafe fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
-    unsafe { reovim_expand_env_save_opt(src, false, capacity) }
+pub(super) fn reovim_expand_env_save(src: &CStr, capacity: i32) -> *mut u8 {
+    reovim_expand_env_save_opt(src, false, capacity)
 }
 
 const MAXPATHL: i32 = 4096;
 
 pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
-    unsafe { reovim_expand_env_save_opt(src, one, MAXPATHL) }
+    // SAFETY: Caller passes a valid NUL-terminated `src` C string.
+    let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
+    reovim_expand_env_save_opt(src_cstr, one, MAXPATHL)
 }
 
 pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
-    unsafe { reovim_expand_env_save(src, MAXPATHL) }
+    // SAFETY: Caller passes a valid NUL-terminated `src` C string.
+    let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
+    reovim_expand_env_save(src_cstr, MAXPATHL)
 }
 
 pub use self::reovim_expand_env as expand_env;
 
 pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
-    unsafe { reovim_expand_env_save(src, MAXPATHL) }
+    // SAFETY: Caller passes a valid NUL-terminated `src` C string.
+    let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
+    reovim_expand_env_save(src_cstr, MAXPATHL)
 }
 
 #[cfg(test)]

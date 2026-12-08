@@ -35,8 +35,10 @@ const MAXPATHL: usize = 4096;
 use crate::ffi::libc_ext::_putenv_s;
 use crate::runtime_rs::uv::{error::UvError, os};
 
-unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: i32, line: u32) {
-    // SAFETY: Caller passes a valid NUL-terminated `name`; `UvError::name_ptr` returns a static C string.
+fn log_failure(caller: &CStr, operation: &CStr, name: &CStr, status: i32, line: u32) {
+    // SAFETY: `UvError::name_ptr` returns a static NUL-terminated C string.
+    let err_name = unsafe { crate::logging::cstr_lossy(UvError(status).name_ptr()) };
+    // SAFETY: `caller` is a static C string and `format_args!` produces valid UTF-8.
     unsafe {
         crate::logging::log_fmt(
             LOGLVL_ERR,
@@ -47,9 +49,9 @@ unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: 
             format_args!(
                 "{}({}) failed: {} {}",
                 operation.to_string_lossy(),
-                crate::logging::cstr_lossy(name),
+                name.to_string_lossy(),
                 status,
-                crate::logging::cstr_lossy(UvError(status).name_ptr()),
+                err_name,
             ),
         );
     }
@@ -63,21 +65,18 @@ fn clamped_copy_len(bufsize: usize, size: usize) -> usize {
     bufsize.min(size).saturating_sub(1)
 }
 
-unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u32) {
+fn check_read_status(caller: &CStr, name: &CStr, status: i32, line: u32) {
     if is_loggable_getenv_error(status) {
-        // SAFETY: Caller passes a valid NUL-terminated env var name.
-        unsafe {
-            log_failure(caller, c"uv_os_getenv", name, status, line);
-        }
+        log_failure(caller, c"uv_os_getenv", name, status, line);
     }
 }
 
 // After UV_ENOBUFS libuv reports the required allocation including the NUL.
 // The second call updates size again and can fail if the environment changed.
-unsafe fn retry_read(name: *const u8, size: &mut usize) -> (Vec<u8>, i32) {
+fn retry_read(name: &CStr, size: &mut usize) -> (Vec<u8>, i32) {
     let mut value = vec![0u8; *size];
-    // SAFETY: Caller passes a valid NUL-terminated `name` and `value` has `*size` writable bytes.
-    let status = unsafe { os::getenv_into(name, value.as_mut_ptr(), size) };
+    // SAFETY: `name` is a valid NUL-terminated C string and `value` has `*size` writable bytes.
+    let status = unsafe { os::getenv_into(name.as_ptr().cast(), value.as_mut_ptr(), size) };
     (value, status)
 }
 
@@ -121,13 +120,14 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
 ) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `name` and writable `buf` of `bufsize` bytes.
     unsafe {
-        if *name == 0 {
+        let name_cstr = CStr::from_ptr(name.cast());
+        if name_cstr.to_bytes().is_empty() {
             return ptr::null_mut();
         }
         let mut size = bufsize;
         let mut status = os::getenv_into(name, buf, &mut size);
         if status == UV_ENOBUFS {
-            let (value, retry_status) = retry_read(name, &mut size);
+            let (value, retry_status) = retry_read(name_cstr, &mut size);
             status = retry_status;
             if status == 0 && size > 0 && value[0] != 0 && bufsize != 0 {
                 reovim_xmemcpyz(
@@ -138,7 +138,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
             }
         }
         if status != 0 || size == 0 || bufsize == 0 || *buf == 0 {
-            check_read_status(c"os_getenv_buf", name, status, line!());
+            check_read_status(c"os_getenv_buf", name_cstr, status, line!());
             return ptr::null_mut();
         }
         buf
@@ -159,7 +159,8 @@ pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
 pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe {
-        if *name == 0 {
+        let name_cstr = CStr::from_ptr(name.cast());
+        if name_cstr.to_bytes().is_empty() {
             return false;
         }
         let mut buf = [0; 2];
@@ -170,7 +171,13 @@ pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -
             return true;
         }
         if status != 0 && status != UV_ENOENT {
-            log_failure(c"os_env_exists", c"uv_os_getenv", name, status, line!());
+            log_failure(
+                c"os_env_exists",
+                c"uv_os_getenv",
+                name_cstr,
+                status,
+                line!(),
+            );
         }
         status == 0 && (!nonempty || size > 0)
     }
@@ -188,12 +195,19 @@ pub unsafe extern "C" fn reovim_env_init() {
 pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
     unsafe {
-        if *name == 0 {
+        let name_cstr = CStr::from_ptr(name.cast());
+        if name_cstr.to_bytes().is_empty() {
             return -1;
         }
         let status = os::unsetenv(name);
         if status != 0 {
-            log_failure(c"os_unsetenv", c"uv_os_unsetenv", name, status, line!());
+            log_failure(
+                c"os_unsetenv",
+                c"uv_os_unsetenv",
+                name_cstr,
+                status,
+                line!(),
+            );
             return -1;
         }
         0
@@ -207,7 +221,8 @@ pub unsafe extern "C" fn reovim_os_setenv(
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated `name` and `value` pointers.
     unsafe {
-        if *name == 0 {
+        let name_cstr = CStr::from_ptr(name.cast());
+        if name_cstr.to_bytes().is_empty() {
             return -1;
         }
         #[cfg(windows)]
@@ -233,7 +248,7 @@ pub unsafe extern "C" fn reovim_os_setenv(
         let status = os::setenv(name, value);
         debug_assert_ne!(status, UV_EINVAL);
         if status != 0 {
-            log_failure(c"os_setenv", c"uv_os_setenv", name, status, line!());
+            log_failure(c"os_setenv", c"uv_os_setenv", name_cstr, status, line!());
             return -1;
         }
         0

@@ -83,26 +83,24 @@ fn classify_unix_nodetype(mode: u64, type_mask: u64, dir_mode: u64) -> i32 {
     }
 }
 
-unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
+fn save_abs_path(name: &CStr) -> *mut u8 {
+    let ptr = name.as_ptr().cast::<u8>();
+    // SAFETY: `ptr` is a valid NUL-terminated path string.
     unsafe {
-        if crate::paths::native::is_absolute(name) {
-            xstrdup(name)
+        if crate::paths::native::is_absolute(ptr) {
+            xstrdup(ptr)
         } else {
-            crate::paths::native::full_name(name, true)
+            crate::paths::native::full_name(ptr, true)
         }
     }
 }
 
-unsafe fn gettail_dir(path: *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe {
-        let bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let off = tail_dir_offset(bytes, crate::paths::native::is_separator, |tail| {
-            crate::paths::native::character_len(tail.as_ptr())
-        });
-        path.add(off)
-    }
+fn has_dir_component(path: &CStr) -> bool {
+    let bytes = path.to_bytes();
+    tail_dir_offset(bytes, crate::paths::native::is_separator, |tail| {
+        // SAFETY: `tail` is a non-empty subslice of NUL-terminated `path`.
+        unsafe { crate::paths::native::character_len(tail.as_ptr()) }
+    }) != 0
 }
 
 pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
@@ -194,22 +192,31 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
     }
 }
 
-unsafe fn reovim_is_executable(name: *const u8, absolute: *mut *mut u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
-    unsafe {
-        let mode = reovim_os_getperm(name);
+fn is_executable(name: &CStr, absolute: Option<&mut *mut u8>) -> bool {
+    let ptr = name.as_ptr().cast::<u8>();
+    // SAFETY: `ptr` is a valid NUL-terminated path string.
+    let ok = unsafe {
+        let mode = reovim_os_getperm(ptr);
         if mode < 0 || (mode as u64 & reovim_fs_modes.type_mask) != S_IFREG {
-            return false;
+            false
+        } else {
+            #[cfg(unix)]
+            {
+                super::accessible(ptr, X_OK)
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
         }
-        #[cfg(unix)]
-        if !super::accessible(name, X_OK) {
-            return false;
-        }
-        if !absolute.is_null() {
-            absolute.write(save_abs_path(name));
-        }
-        true
+    };
+    if !ok {
+        return false;
     }
+    if let Some(out) = absolute {
+        *out = save_abs_path(name);
+    }
+    true
 }
 
 #[cfg(windows)]
@@ -232,7 +239,8 @@ fn shell_contains(token: &[u8]) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *mut u8) -> bool {
+fn is_executable_ext(name: &CStr, mut absolute: Option<&mut *mut u8>) -> bool {
+    let name_ptr = name.as_ptr().cast::<u8>();
     // SAFETY: Called on the main thread with a valid NUL-terminated `name` and `MAXPATHL` `os_buf`.
     unsafe {
         let scratch = crate::startup::globals_retired::os_buf.get().cast::<u8>();
@@ -240,9 +248,9 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
         let separators = c";".as_ptr().cast::<u8>();
         let unix_shell =
             !shell_contains(b"powershell") && !shell_contains(b"pwsh") && shell_contains(b"sh");
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let bytes = name.to_bytes();
         let suffix = bytes.iter().rposition(|&b| b == b'.').map(|i| &bytes[i..]);
-        reovim_text_strlcpy(scratch, name, scratch_size);
+        reovim_text_strlcpy(scratch, name_ptr, scratch_size);
         let used = length(scratch);
         let mut extension =
             crate::environment::reovim_os_getenv_noalloc(c"PATHEXT".as_ptr().cast());
@@ -251,7 +259,7 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
         }
         while *extension != 0 {
             if *extension == b'.' && (*extension.add(1) == 0 || *extension.add(1) == ENV_SEP) {
-                if reovim_is_executable(name, absolute) {
+                if is_executable(name, absolute.as_deref_mut()) {
                     return true;
                 }
                 extension = extension.add(1);
@@ -270,8 +278,9 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
             if n != 0 {
                 let matches = suffix
                     .is_some_and(|s| s.len() == n && mb_strnicmp(s.as_ptr(), previous, n) == 0);
-                if ((matches || unix_shell) && reovim_is_executable(name, absolute))
-                    || reovim_is_executable(scratch, absolute)
+                let scratch_cstr = CStr::from_ptr(scratch.cast());
+                if ((matches || unix_shell) && is_executable(name, absolute.as_deref_mut()))
+                    || is_executable(scratch_cstr, absolute.as_deref_mut())
                 {
                     return true;
                 }
@@ -281,7 +290,9 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
     }
 }
 #[cfg(not(windows))]
-use reovim_is_executable as reovim_is_executable_ext;
+fn is_executable_ext(name: &CStr, absolute: Option<&mut *mut u8>) -> bool {
+    is_executable(name, absolute)
+}
 
 /// Pure Safe Rust `PATH` search loop building NUL-terminated `<dir>/<name>` candidates.
 fn find_executable_in_path_bytes(
@@ -310,30 +321,34 @@ fn find_executable_in_path_bytes(
         })
 }
 
-unsafe fn reovim_is_executable_in_path(name: *const u8, absolute: *mut *mut u8) -> bool {
+fn is_executable_in_path(name: &CStr, mut absolute: Option<&mut *mut u8>) -> bool {
     let Some(dirs) = getenv_bytes(c"PATH") else {
         return false;
     };
-    // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
-    unsafe {
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        #[cfg(windows)]
-        let prepend = !crate::environment::reovim_os_env_exists(
+    let name_bytes = name.to_bytes();
+    #[cfg(windows)]
+    // SAFETY: Static NUL-terminated env var name.
+    let prepend = !unsafe {
+        crate::environment::reovim_os_env_exists(
             c"NoDefaultCurrentDirectoryInExePath".as_ptr().cast(),
             false,
-        ) && shell_contains(b"cmd.exe");
-        #[cfg(not(windows))]
-        let prepend = false;
-        find_executable_in_path_bytes(
-            name_bytes,
-            &dirs,
-            ENV_SEP,
-            crate::paths::native::separator_byte(),
-            crate::paths::native::is_separator,
-            prepend,
-            |candidate_z| reovim_is_executable_ext(candidate_z.as_ptr(), absolute),
         )
-    }
+    } && shell_contains(b"cmd.exe");
+    #[cfg(not(windows))]
+    let prepend = false;
+    find_executable_in_path_bytes(
+        name_bytes,
+        &dirs,
+        ENV_SEP,
+        crate::paths::native::separator_byte(),
+        crate::paths::native::is_separator,
+        prepend,
+        |candidate_z| {
+            CStr::from_bytes_until_nul(candidate_z)
+                .ok()
+                .is_some_and(|cstr| is_executable_ext(cstr, absolute.as_deref_mut()))
+        },
+    )
 }
 
 pub unsafe extern "C" fn reovim_os_can_exe(
@@ -342,14 +357,18 @@ pub unsafe extern "C" fn reovim_os_can_exe(
     use_path: bool,
 ) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
-    unsafe {
-        let has_dir = gettail_dir(name) != name;
-        if !use_path || has_dir {
-            return (cfg!(windows) || use_path || has_dir)
-                && reovim_is_executable_ext(name, absolute);
-        }
-        reovim_is_executable_in_path(name, absolute)
+    let (name_cstr, absolute_ref) = unsafe {
+        (
+            CStr::from_ptr(name.cast()),
+            (!absolute.is_null()).then(|| &mut *absolute),
+        )
+    };
+    let has_dir = has_dir_component(name_cstr);
+    if !use_path || has_dir {
+        return (cfg!(windows) || use_path || has_dir)
+            && is_executable_ext(name_cstr, absolute_ref);
     }
+    is_executable_in_path(name_cstr, absolute_ref)
 }
 
 #[cfg(test)]

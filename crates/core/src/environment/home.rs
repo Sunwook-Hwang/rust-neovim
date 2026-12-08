@@ -271,12 +271,8 @@ pub unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) ->
     }
 }
 
-unsafe fn buf_is_help(buf: *const c_void) -> bool {
-    // SAFETY: Caller passes null or a live `buf_T*` on the main thread.
-    unsafe {
-        reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())
-            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::HELP))
-    }
+fn buf_is_help(buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
+    buf.is_some_and(|b| b.read(reovim_base::typed_refs::buf::HELP))
 }
 
 pub unsafe extern "C" fn home_replace_c(
@@ -287,12 +283,22 @@ pub unsafe extern "C" fn home_replace_c(
     one: bool,
 ) -> usize {
     // SAFETY: Caller passes valid C pointers per `home_replace` contract.
-    unsafe { reovim_home_replace(buf_is_help(buf), src, dst, capacity, one) }
+    unsafe {
+        let help = buf_is_help(reovim_base::typed_refs::LiveBuffer::from_raw(
+            buf.cast_mut(),
+        ));
+        reovim_home_replace(help, src, dst, capacity, one)
+    }
 }
 
 pub unsafe extern "C" fn home_replace_save_c(buf: *const c_void, src: *const u8) -> *mut u8 {
     // SAFETY: Caller passes valid C pointers per `home_replace_save` contract.
-    unsafe { reovim_home_replace_save(buf_is_help(buf), src) }
+    unsafe {
+        let help = buf_is_help(reovim_base::typed_refs::LiveBuffer::from_raw(
+            buf.cast_mut(),
+        ));
+        reovim_home_replace_save(help, src)
+    }
 }
 
 pub use reovim_home_replace as home_replace;
@@ -300,7 +306,7 @@ pub use reovim_home_replace_save as home_replace_save;
 pub(crate) use reovim_init_homedir as init_homedir;
 
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe fn free_homedir() {
+pub(crate) fn free_homedir() {
     clear_homedir();
 }
 
