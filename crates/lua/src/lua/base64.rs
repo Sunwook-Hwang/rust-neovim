@@ -1,4 +1,4 @@
-//! Lua binary codec argument and Native allocation ownership control.
+//! Pure Safe Rust Lua Base64 codec bindings (`vim.base64`).
 use super::*;
 use crate::codec;
 use crate::lua::stack::{LuaStack, SafeLuaLReg};
@@ -12,36 +12,44 @@ fn source(lua: &LuaStack) -> &[u8] {
     }
     lua.bytes_at(1)
 }
+
 /// Pure Safe Rust padded Base64 output length for an input of `input_len` bytes.
 pub const fn base64_encoded_len(input_len: usize) -> usize {
-    input_len.div_ceil(3) * 4
+    codec::base64_encoded_len(input_len)
 }
 
 extern "C-unwind" fn reovim_lua_base64_encode(lua: LuaStack) -> i32 {
     let bytes = source(&lua);
     let out_len = base64_encoded_len(bytes.len());
-    // SAFETY: `bytes` is valid for `bytes.len()`; `reovim_base64_encode` returns a heap buffer of `out_len` bytes freed immediately after pushing.
-    unsafe {
-        let encoded = codec::reovim_base64_encode(bytes.as_ptr(), bytes.len());
-        debug_assert!(!encoded.is_null());
-        lua.push_bytes(core::slice::from_raw_parts(encoded, out_len));
-        codec::free(encoded.cast());
+    let mut stack_buf = [0u8; 512];
+    if out_len <= stack_buf.len() {
+        let written = codec::base64_encode_into(bytes, &mut stack_buf[..out_len]);
+        lua.push_bytes(&stack_buf[..written]);
+    } else {
+        let mut heap_buf = vec![0u8; out_len];
+        let written = codec::base64_encode_into(bytes, &mut heap_buf);
+        lua.push_bytes(&heap_buf[..written]);
     }
     1
 }
+
 extern "C-unwind" fn reovim_lua_base64_decode(lua: LuaStack) -> i32 {
     let bytes = source(&lua);
-    let mut output_length = 0;
-    // SAFETY: `bytes` is valid for `bytes.len()`; `reovim_base64_decode` returns null on invalid input or a heap buffer of `output_length` bytes.
-    let decoded =
-        unsafe { codec::reovim_base64_decode(bytes.as_ptr(), bytes.len(), &mut output_length) };
-    if decoded.is_null() {
+    let Some(max_len) = codec::base64_decoded_len(bytes) else {
         lua.raise_error("Invalid input");
-    }
-    // SAFETY: `decoded` is non-null and valid for `output_length` bytes until `codec::free`.
-    unsafe {
-        lua.push_bytes(core::slice::from_raw_parts(decoded, output_length));
-        codec::free(decoded.cast());
+    };
+    let mut stack_buf = [0u8; 512];
+    if max_len <= stack_buf.len() {
+        let Some(written) = codec::base64_decode_into(bytes, &mut stack_buf[..max_len]) else {
+            lua.raise_error("Invalid input");
+        };
+        lua.push_bytes(&stack_buf[..written]);
+    } else {
+        let mut heap_buf = vec![0u8; max_len];
+        let Some(written) = codec::base64_decode_into(bytes, &mut heap_buf) else {
+            lua.raise_error("Invalid input");
+        };
+        lua.push_bytes(&heap_buf[..written]);
     }
     1
 }

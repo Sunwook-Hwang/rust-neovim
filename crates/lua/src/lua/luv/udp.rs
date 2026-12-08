@@ -104,7 +104,10 @@ unsafe extern "C" fn udp_alloc_cb(raw: *mut c_void, suggested: usize, buf: *mut 
     unsafe {
         let len = if libuv::uv_udp_using_recvmmsg(raw) != 0 {
             let data = handle::data(raw);
-            let count = (*data).extra.addr();
+            let count = match (*data).extra {
+                handle::HandleExtra::UdpMmsgs(n) => n,
+                _ => 0,
+            };
             udp_mmsg_alloc_len(count)
         } else {
             suggested
@@ -210,7 +213,7 @@ fn parse_udp_init_options(s: LuvStack) -> (u32, i32) {
 fn luv_new_udp(s: LuvStack) -> i32 {
     let (flags, mmsgs) = parse_udp_init_options(s);
     handle::init_handle_arg_with(s, HandleKind::Udp, flags, libuv::uv_udp_init_ex, |data| {
-        data.extra = ptr::without_provenance_mut(mmsgs as usize);
+        data.extra = handle::HandleExtra::UdpMmsgs(mmsgs as usize);
     })
 }
 

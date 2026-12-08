@@ -5,15 +5,9 @@ use std::sync::Mutex;
 
 use crate::ffi::libuv;
 
-use super::thread_arg::{ThreadArg, capture_args, clear_pushed_userdata, push_args};
+use super::handle::HandleExtra;
+use super::thread_arg::{capture_args, clear_pushed_userdata, push_args};
 use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
-
-type Payload = Mutex<Vec<ThreadArg>>;
-
-unsafe extern "C-unwind" fn payload_gc(raw: *mut c_void) {
-    // SAFETY: The async handle sidecar allocates and owns this payload.
-    unsafe { drop(Box::from_raw(raw.cast::<Payload>())) };
-}
 
 pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_async", luv_new_async),
@@ -29,12 +23,14 @@ unsafe extern "C" fn async_cb(raw: *mut c_void) {
         if data.is_null() {
             return;
         }
-        let payload = &*(*data).extra.cast::<Payload>();
-        let args = core::mem::take(
-            &mut *payload
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let args = match &(*data).extra {
+            HandleExtra::AsyncArgs(payload) => core::mem::take(
+                &mut *payload
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
+            _ => Vec::new(),
+        };
         let l = (*(*data).ctx).state;
         let (nargs, ud_refs) = push_args(l, &args);
         handle::call_callback(data, CallbackSlot::Event, nargs);
@@ -50,8 +46,7 @@ fn luv_new_async(s: LuvStack) -> i32 {
         async_cb as unsafe extern "C" fn(*mut c_void),
         libuv::uv_async_init,
         |data| {
-            data.extra = Box::into_raw(Box::new(Payload::default())).cast();
-            data.extra_gc = Some(payload_gc);
+            data.extra = HandleExtra::AsyncArgs(Mutex::default());
             handle::set_callback(s, data, CallbackSlot::Event, 1);
         },
     )
@@ -68,10 +63,11 @@ fn luv_async_send(s: LuvStack) -> i32 {
                 .map_or_else(|_| Vec::new(), |captured| captured.args),
         };
         let data = handle::data(raw);
-        let payload = &*(*data).extra.cast::<Payload>();
-        *payload
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = args;
+        if let HandleExtra::AsyncArgs(payload) = &(*data).extra {
+            *payload
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = args;
+        }
         libuv::uv_async_send(raw)
     };
     s.push_result(status)

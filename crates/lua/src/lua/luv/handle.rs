@@ -11,13 +11,21 @@ use core::{
 };
 
 use super::REGISTRY;
+use super::thread_arg::ThreadArg;
+use std::sync::Mutex;
+
+/// Typed per-handle auxiliary state owned by `Box<HandleData>` (replaces raw `*mut c_void` + `extra_gc`).
+pub(super) enum HandleExtra {
+    None,
+    AsyncArgs(Mutex<Vec<ThreadArg>>),
+    UdpMmsgs(usize),
+}
 
 pub(super) struct HandleData {
     reference: LuaRef,
     callbacks: [LuaRef; 2],
     pub(super) ctx: *mut LuvCtx,
-    pub(super) extra: *mut c_void,
-    pub(super) extra_gc: Option<unsafe extern "C-unwind" fn(*mut c_void)>,
+    pub(super) extra: HandleExtra,
     // Lua can invoke __gc while the registry still owns the userdata.
     rooted_userdata: LuaRef,
 }
@@ -97,8 +105,7 @@ pub(super) unsafe fn setup(
         reference,
         callbacks: [NOREF; 2],
         ctx,
-        extra: ptr::null_mut(),
-        extra_gc: None,
+        extra: HandleExtra::None,
         rooted_userdata: reference,
     }));
     // SAFETY: caller passes alloc's handle and matching top userdata; `data` is an owned `Box<HandleData>`.
@@ -254,9 +261,6 @@ unsafe extern "C-unwind" fn free_handle(h: RawHandle) {
             s.push_nil();
             s.raw_set(-3);
             s.pop(1);
-            if let Some(gc) = owned.extra_gc {
-                gc(owned.extra);
-            }
             drop(owned);
         }
         mem::free(h);
