@@ -124,10 +124,10 @@ pub unsafe extern "C" fn reovim_qf_set_errors(
     }
 }
 
-unsafe fn mark_stack_roots(s: *mut Stack, id: i32) -> bool {
+fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
     // SAFETY: `s` is a live `Stack` on the editor main thread during GC marking.
     unsafe {
-        for l in (*s).slots_mut() {
+        for l in s.slots_mut() {
             if !l.context.is_null()
                 && TypvalRef::from_ref(&*l.context).is_complex()
                 && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
@@ -178,7 +178,7 @@ pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
     unsafe {
         let s = *super::global();
         assert!(!s.is_null());
-        if mark_stack_roots(s, id)
+        if mark_stack_roots(&mut *s, id)
             || crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
                 retired::qftf_cb_ptr(),
                 id,
@@ -199,12 +199,12 @@ pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
             };
             while !w.is_null() {
                 let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
-                if !s.is_null() && mark_stack_roots(s, id) {
+                if !s.is_null() && mark_stack_roots(&mut *s, id) {
                     return true;
                 }
                 if properties::ll_window(w) {
                     let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF);
-                    if !s.is_null() && (*s).refs == 1 && mark_stack_roots(s, id) {
+                    if !s.is_null() && (*s).refs == 1 && mark_stack_roots(&mut *s, id) {
                         return true;
                     }
                 }

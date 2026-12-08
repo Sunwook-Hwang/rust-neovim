@@ -146,19 +146,19 @@ fn format_history_message(
 }
 
 #[inline(never)]
-unsafe fn history_message(s: *mut Stack, index: i32, lead: &CStr) {
-    // SAFETY: `s` is a valid quickfix/loclist `Stack` and `index` is within `0..(*s).capacity`.
+fn history_message(s: &Stack, index: i32, lead: &CStr) {
+    let Some(l) = usize::try_from(index).ok().and_then(|idx| s.slot(idx)) else {
+        return;
+    };
+    // SAFETY: `l.title` is NULL or a NUL-terminated C string; `columns` and `reovim_msg` run on the main thread.
     unsafe {
-        let Some(l) = usize::try_from(index).ok().and_then(|idx| (*s).slot(idx)) else {
-            return;
-        };
         let mut text = [0u8; 1025];
         let title_bytes = (!l.title.is_null()).then(|| CStr::from_ptr(l.title.cast()).to_bytes());
         format_history_message(
             &mut text,
             lead.to_bytes(),
             index + 1,
-            (*s).count,
+            s.count,
             l.count,
             title_bytes,
         );
@@ -185,7 +185,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_history(e: *mut Exarg) {
             }
             if (*e).line2 > 0 && (*e).line2 <= (*s).count {
                 (*s).current = (*e).line2 - 1;
-                history_message(s, (*s).current, c"");
+                history_message(&*s, (*s).current, c"");
                 buffer::reovim_qf_buffer_update(s, ptr::null_mut());
             } else {
                 NavigationError::InvalidRange.emit();
@@ -196,7 +196,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_history(e: *mut Exarg) {
             message::reovim_msg(c"No entries".as_ptr().cast(), 0);
         } else {
             for i in 0..(*s).count {
-                history_message(s, i, if i == (*s).current { c"> " } else { c"  " });
+                history_message(&*s, i, if i == (*s).current { c"> " } else { c"  " });
             }
         }
     }
@@ -217,7 +217,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_age(e: *mut Exarg) {
         if let Some(error) = err {
             error.emit();
         }
-        history_message(s, (*s).current, c"");
+        history_message(&*s, (*s).current, c"");
         buffer::reovim_qf_buffer_update(s, ptr::null_mut());
     }
 }

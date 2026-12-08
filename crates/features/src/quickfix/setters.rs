@@ -117,19 +117,17 @@ fn resolve_set_index(
     index
 }
 
-unsafe fn set_callback(l: *mut List, di: *mut DictItem) -> i32 {
-    // SAFETY: `l` and `di` are valid main-thread pointers; `cb` is initialized only when `cb_from_tv` returns true.
+fn set_callback(l: &mut List, di: &DictItem) -> i32 {
+    // SAFETY: `l` and `di` are valid main-thread refs; `cb` is initialized only when `cb_from_tv` returns true.
     unsafe {
         if retired::check_secure() {
             return 0;
         }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*l).callback);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut l.callback);
         let mut cb = retired::empty_callback();
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(
-            &raw mut cb,
-            &raw const (*di).value,
-        ) {
-            (*l).callback = cb;
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&raw mut cb, &raw const di.value)
+        {
+            l.callback = cb;
         }
         1
     }
@@ -280,30 +278,30 @@ pub unsafe extern "C" fn reovim_qf_add_entries(
     }
 }
 
-unsafe fn set_title(s: *mut Stack, index: i32, what: DictRef<'_>, di: *const DictItem) -> i32 {
-    // SAFETY: `s` has valid list at `index`; `di` is a valid `DictItem*` in `what`.
+fn set_title(s: &mut Stack, index: i32, what: DictRef<'_>, di: &DictItem) -> i32 {
+    if TypvalRef::from_ref(&di.value).kind() != TypvalKind::String {
+        return 0;
+    }
+    // SAFETY: `s` has a valid list at `index` on the editor main thread.
     unsafe {
-        let l = (*s).list_ptr_mut(index);
-        if TypvalRef::from_ref(&(*di).value).kind() != TypvalKind::String {
-            return 0;
-        }
+        let l = s.list_ptr_mut(index);
         crate::allocation::xfree((*l).title.cast());
         (*l).title = what.get_string_raw(c"title", true, retired::dict_number_buffer_ptr());
-        if index == (*s).current {
+        if index == s.current {
             super::buffer::reovim_qf_buffer_titles_native(s);
         }
         1
     }
 }
 
-unsafe fn set_items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -> i32 {
-    // SAFETY: `s` has valid list at `index`; `di` is a valid `DictItem*`.
+fn set_items(s: &mut Stack, index: i32, di: &DictItem, action: i32) -> i32 {
+    let tv = TypvalRef::from_ref(&di.value);
+    if tv.kind() != TypvalKind::List {
+        return 0;
+    }
+    // SAFETY: `s` has a valid list at `index`; `di.value` holds a `List` pointer.
     unsafe {
-        let tv = TypvalRef::from_ref(&(*di).value);
-        if tv.kind() != TypvalKind::List {
-            return 0;
-        }
-        let raw_title = (&*s).lists[index as usize].title;
+        let raw_title = s.lists[index as usize].title;
         let mut saved_title = (!raw_title.is_null()).then(|| {
             let bytes = core::ffi::CStr::from_ptr(raw_title.cast()).to_bytes();
             let mut v = Vec::with_capacity(bytes.len() + 1);
@@ -317,21 +315,18 @@ unsafe fn set_items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -
         reovim_qf_add_entries(
             s,
             index,
-            (*di).value.data.list,
+            di.value.data.list,
             saved_ptr,
             if action == 32 { 97 } else { action },
         )
     }
 }
 
-unsafe fn set_lines(
-    s: *mut Stack,
-    index: i32,
-    what: DictRef<'_>,
-    di: *mut DictItem,
-    action: i32,
-) -> i32 {
-    // SAFETY: `s` and `di` are valid main-thread pointers; `p_efm_ptr` is initialized.
+fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, di: &mut DictItem, action: i32) -> i32 {
+    if TypvalRef::from_ref(&di.value).as_list_ptr().is_none() {
+        return 0;
+    }
+    // SAFETY: `s` and `di` are valid main-thread refs; `p_efm_ptr` is initialized.
     unsafe {
         let mut format = *retired::p_efm_ptr();
         if let Some(efm) = what.find("efm") {
@@ -340,11 +335,8 @@ unsafe fn set_lines(
             };
             format = ptr.cast_mut();
         }
-        if TypvalRef::from_ref(&(*di).value).as_list_ptr().is_none() {
-            return 0;
-        }
         if action == 114 || action == 117 {
-            super::reovim_qf_free_items((*s).list_ptr_mut(index));
+            super::reovim_qf_free_items(s.list_ptr_mut(index));
         }
         i32::from(
             control::reovim_qf_initialize(
@@ -352,7 +344,7 @@ unsafe fn set_lines(
                 index,
                 ptr::null(),
                 ptr::null_mut(),
-                &raw mut (*di).value,
+                &raw mut di.value,
                 format,
                 false,
                 0,
@@ -364,33 +356,35 @@ unsafe fn set_lines(
     }
 }
 
-unsafe fn set_context(l: *mut List, di: *mut DictItem) -> i32 {
-    // SAFETY: `l` and `di` are valid main-thread pointers; `p` is zero-initialized `Value`.
+fn set_context(l: &mut List, di: &DictItem) -> i32 {
+    // SAFETY: `l` and `di` are valid main-thread refs; `p` is zero-initialized `Value`.
     unsafe {
-        value::reovim_tv_free((*l).context);
+        value::reovim_tv_free(l.context);
         let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
-        value::reovim_tv_copy(&raw const (*di).value, p);
-        (*l).context = p;
+        value::reovim_tv_copy(&raw const di.value, p);
+        l.context = p;
         1
     }
 }
 
-unsafe fn set_current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
-    // SAFETY: `s`, `l`, and `di` are valid main-thread pointers.
-    unsafe {
-        let v = TypvalRef::from_ref(&(*di).value);
-        let mut index = if v.is_dollar_string() {
-            (*l).count
-        } else {
-            let Some(num) = v.get_number_checked() else {
-                return 0;
-            };
-            num as i32
-        };
-        if index < 1 {
+fn set_current(s: &mut Stack, index_slot: i32, di: &DictItem) -> i32 {
+    let v = TypvalRef::from_ref(&di.value);
+    let list_count = s.lists[index_slot as usize].count;
+    let mut index = if v.is_dollar_string() {
+        list_count
+    } else {
+        let Some(num) = v.get_number_checked() else {
             return 0;
-        }
-        index = index.min((*l).count);
+        };
+        num as i32
+    };
+    if index < 1 {
+        return 0;
+    }
+    index = index.min(list_count);
+    // SAFETY: `s` has a valid list at `index_slot` on the editor main thread.
+    unsafe {
+        let l = s.list_ptr_mut(index_slot);
         let old = (*l).index;
         let p = control::reovim_qf_nth_entry(l, index, &mut index);
         if p.is_null() {
@@ -398,7 +392,7 @@ unsafe fn set_current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
         }
         (*l).current = p;
         (*l).index = index;
-        if (&*s).lists[(*s).current as usize].id == (*l).id {
+        if s.lists[s.current as usize].id == (*l).id {
             super::buffer::reovim_qf_buffer_position_native(s, old);
         }
         1
@@ -428,7 +422,6 @@ pub unsafe extern "C" fn reovim_qf_set_properties(
             super::reovim_qf_new_list(s, title_text);
             idx = (*s).current;
         }
-        let l = (*s).list_ptr_mut(idx);
         let mut result = 0;
         for (key, kind) in [
             ("title", 0),
@@ -441,17 +434,18 @@ pub unsafe extern "C" fn reovim_qf_set_properties(
             let Some(di) = what.find_item_ptr(key) else {
                 continue;
             };
+            let stack_mut = &mut *s;
             result = match kind {
-                0 => set_title(s, idx, what, di),
-                1 => set_items(s, idx, di, action),
-                2 => set_lines(s, idx, what, di, action),
-                3 => set_context(l, di),
-                4 => set_current(s, l, di),
-                _ => set_callback(l, di),
+                0 => set_title(stack_mut, idx, what, &*di),
+                1 => set_items(stack_mut, idx, &*di, action),
+                2 => set_lines(stack_mut, idx, what, &mut *di, action),
+                3 => set_context(&mut stack_mut.lists[idx as usize], &*di),
+                4 => set_current(stack_mut, idx, &*di),
+                _ => set_callback(&mut stack_mut.lists[idx as usize], &*di),
             };
         }
         if new || result == 1 {
-            (*l).bump_changed();
+            (&mut *s).lists[idx as usize].bump_changed();
         }
         if new {
             super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());

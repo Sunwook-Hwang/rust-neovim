@@ -7,10 +7,8 @@ use core::{ffi::c_void, ptr};
 pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
     // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
-        let b = *w
-            .cast::<u8>()
-            .add(crate::value::window::WIN_BUFFER)
-            .cast::<*mut c_void>();
+        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut());
+        let b = win.read(reovim_state::typed_refs::win::BUFFER).cast();
         crate::storage::buffer::reovim_buffer_type(b, 2)
             && !(*w
                 .cast::<u8>()
@@ -42,10 +40,9 @@ unsafe fn stack(w: *const c_void) -> *mut Stack {
 pub unsafe extern "C" fn reovim_qf_is_window(w: *const c_void, s: *const Stack) -> i32 {
     // SAFETY: Caller passes valid `win_T*` and `qf_info_T*` pointers on the main thread.
     unsafe {
-        let b = *w
-            .cast::<u8>()
-            .add(crate::value::window::WIN_BUFFER)
-            .cast::<*mut c_void>();
+        let b = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         if window::reovim_buf_valid(b) && crate::storage::buffer::reovim_buffer_type(b, 2) {
             let r = *w
                 .cast::<u8>()
@@ -69,10 +66,9 @@ pub unsafe extern "C" fn reovim_qf_find_window(s: *const Stack) -> *mut c_void {
             if reovim_qf_is_window(w, s) != 0 {
                 return w;
             }
-            w = *w
-                .cast::<u8>()
-                .add(crate::value::window::WIN_NEXT)
-                .cast::<*mut c_void>();
+            w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast();
         }
         ptr::null_mut()
     }
@@ -85,77 +81,69 @@ pub unsafe extern "C" fn reovim_qf_find_file_window(s: *const Stack) -> *mut c_v
     unsafe {
         let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
+            let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
             if *w
                 .cast::<u8>()
                 .add(crate::quickfix::OFF_WIN_LL)
                 .cast::<*const Stack>()
                 == s
                 && !crate::storage::buffer::reovim_buffer_type(
-                    *w.cast::<u8>()
-                        .add(crate::value::window::WIN_BUFFER)
-                        .cast::<*mut c_void>(),
+                    win.read(reovim_state::typed_refs::win::BUFFER).cast(),
                     2,
                 )
             {
                 return w;
             }
-            w = *w
-                .cast::<u8>()
-                .add(crate::value::window::WIN_NEXT)
-                .cast::<*mut c_void>();
+            w = win.read(reovim_state::typed_refs::win::NEXT).cast();
         }
         ptr::null_mut()
     }
 }
 
-unsafe fn winid(s: *const Stack) -> i32 {
-    if s.is_null() {
+fn winid(s: Option<&Stack>) -> i32 {
+    let Some(stack) = s else {
         return 0;
-    }
-    // SAFETY: `s` is non-null; `reovim_qf_find_window` returns NULL or a valid `win_T*`.
+    };
+    // SAFETY: `stack` is a valid `Stack`; `reovim_qf_find_window` returns NULL or a valid `win_T*`.
     unsafe {
-        let w = reovim_qf_find_window(s);
+        let w = reovim_qf_find_window(stack);
         if w.is_null() {
             0
         } else {
-            *w.cast::<u8>()
-                .add(crate::value::window::WIN_HANDLE)
-                .cast::<i32>()
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::HANDLE)
         }
     }
 }
 
-unsafe fn buffer_number_val(s: *const Stack) -> i32 {
-    // SAFETY: If `s` is non-null, `(*s).buffer` is a valid buffer number to query.
-    unsafe {
-        if !s.is_null() && !window::reovim_buflist_findnr((*s).buffer).is_null() {
-            (*s).buffer
-        } else {
-            0
-        }
+fn buffer_number_val(s: Option<&Stack>) -> i32 {
+    let Some(stack) = s else {
+        return 0;
+    };
+    if !window::reovim_buflist_findnr(stack.buffer).is_null() {
+        stack.buffer
+    } else {
+        0
     }
 }
 
-unsafe fn filewinid_val(w: *const c_void, s: *const Stack) -> i32 {
-    // SAFETY: `w` and `s` are valid main-thread pointers when non-null.
+unsafe fn filewinid_val(w: *const c_void, s: &Stack) -> i32 {
+    // SAFETY: `w` is a valid main-thread `win_T*` when non-null; `s` is a live `Stack`.
     unsafe {
         if !w.is_null() && ll_window(w) {
             let other = reovim_qf_find_file_window(s);
             if !other.is_null() {
-                return *other
-                    .cast::<u8>()
-                    .add(crate::value::window::WIN_HANDLE)
-                    .cast::<i32>();
+                return reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
+                    .read(reovim_state::typed_refs::win::HANDLE);
             }
         }
         0
     }
 }
 
-unsafe fn entry(e: *mut Entry, list: *mut Values) -> i32 {
-    // SAFETY: `e` is a valid `qfline_T*` and `list` is a valid `list_T*`.
+unsafe fn entry(ent: &Entry, list: *mut Values) -> i32 {
+    // SAFETY: `ent` is a valid `qfline_T` and `list` is a valid `list_T*`.
     unsafe {
-        let ent = &*e;
         let mut n = ent.buffer;
         if n != 0 && window::reovim_buflist_findnr(n).is_null() {
             n = 0;
@@ -246,7 +234,7 @@ pub unsafe extern "C" fn reovim_qf_export_errors(
                     break;
                 }
                 if i == selected {
-                    return entry(e, list);
+                    return entry(&*e, list);
                 }
                 e = (*e).previous;
             }
@@ -257,9 +245,9 @@ pub unsafe extern "C" fn reovim_qf_export_errors(
         while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*l).count && !e.is_null() {
             if selected > 0 {
                 if selected == i {
-                    return entry(e, list);
+                    return entry(&*e, list);
                 }
-            } else if entry(e, list) == 0 {
+            } else if entry(&*e, list) == 0 {
                 return 0;
             }
             i += 1;
@@ -478,7 +466,14 @@ pub unsafe extern "C" fn reovim_qf_query_properties(
             });
         }
         if s.is_null() || (*s).count <= 0 || selected == -1 {
-            return write_defaults(mask, local, &mut out, || winid(s), || buffer_number_val(s));
+            let s_ref = s.as_ref();
+            return write_defaults(
+                mask,
+                local,
+                &mut out,
+                || winid(s_ref),
+                || buffer_number_val(s_ref),
+            );
         }
         let l = &mut *(*s).list_ptr_mut(selected);
         let mut eidx = 0;
@@ -494,7 +489,7 @@ pub unsafe extern "C" fn reovim_qf_query_properties(
                 status = match bit {
                     1 => i32::from(out.add_cstr_ptr("title", l.title)),
                     4 => i32::from(out.add_number("nr", selected.wrapping_add(1) as i64)),
-                    8 => i32::from(out.add_number("winid", winid(s) as i64)),
+                    8 => i32::from(out.add_number("winid", winid(Some(&*s)) as i64)),
                     2 => {
                         let list = value::reovim_tv_list_alloc(-3);
                         reovim_qf_export_errors(s, ptr::null_mut(), selected, eidx, list);
@@ -506,8 +501,10 @@ pub unsafe extern "C" fn reovim_qf_query_properties(
                     64 => write_entry_index(l, eidx, &mut out),
                     128 => i32::from(out.add_number("size", l.count as i64)),
                     256 => i32::from(out.add_number("changedtick", l.changed as i64)),
-                    512 => i32::from(out.add_number("filewinid", filewinid_val(w, s) as i64)),
-                    1024 => i32::from(out.add_number("qfbufnr", buffer_number_val(s) as i64)),
+                    512 => i32::from(out.add_number("filewinid", filewinid_val(w, &*s) as i64)),
+                    1024 => {
+                        i32::from(out.add_number("qfbufnr", buffer_number_val(Some(&*s)) as i64))
+                    }
                     2048 => write_callback(l, &mut out),
                     _ => unreachable!(),
                 };
