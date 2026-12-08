@@ -181,11 +181,11 @@ const fn compute_undo_bottom(
     }
 }
 
-unsafe fn current() -> *mut c_void {
-    // SAFETY: Caller runs on the main editor thread with a live `curbuf` pointer.
+fn current() -> *mut c_void {
+    // SAFETY: Runs on the main editor thread with a live `curbuf` pointer.
     unsafe { *memline::current() }
 }
-unsafe fn current_buf() -> BufferRef {
+fn current_buf() -> BufferRef {
     // SAFETY: `current()` returns the live current `buf_T*`.
     unsafe { BufferRef::from_raw_unchecked(current()) }
 }
@@ -193,8 +193,8 @@ unsafe fn state(b: *mut c_void) -> *mut Lines {
     // SAFETY: Caller guarantees `b` is a live `buf_T*` with an initialized memline `Lines` field.
     unsafe { BufferRef::from_raw_unchecked(b).field(buf::LINES).cast() }
 }
-unsafe fn cursor() -> *mut Position {
-    // SAFETY: Caller runs on the main editor thread with a live `curwin` window pointer.
+fn cursor() -> *mut Position {
+    // SAFETY: Runs on the main editor thread with a live `curwin` window pointer.
     unsafe {
         WindowRef::from_raw_unchecked(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),

@@ -141,29 +141,29 @@ fn classify_io_retry(status: i32, nonblocking: bool) -> Result<bool, i32> {
 /// Translates a platform system error number into a libuv negative status code.
 pub use uv_from_sys_error as translate_sys_error;
 
-unsafe fn read_once(fd: i32, buf: *mut u8, len: usize) -> isize {
+fn read_once(fd: i32, buf: &mut [u8]) -> isize {
     #[cfg(unix)]
-    // SAFETY: Caller provides an open `fd` and writable `buf[..len]`.
+    // SAFETY: `buf` is a valid mutable byte slice; `read` safely handles any `fd` (returning EBADF if invalid).
     unsafe {
-        read(fd, buf.cast(), len)
+        read(fd, buf.as_mut_ptr().cast(), buf.len())
     }
     #[cfg(windows)]
-    // SAFETY: Caller provides an open CRT `fd` and writable `buf[..len]`.
+    // SAFETY: `buf` is a valid mutable byte slice; `_read` safely handles any CRT `fd`.
     unsafe {
-        _read(fd, buf, len as u32) as isize
+        _read(fd, buf.as_mut_ptr(), buf.len() as u32) as isize
     }
 }
 
-unsafe fn write_once(fd: i32, buf: *const u8, len: usize) -> isize {
+fn write_once(fd: i32, buf: &[u8]) -> isize {
     #[cfg(unix)]
-    // SAFETY: Caller provides an open `fd` and readable `buf[..len]`.
+    // SAFETY: `buf` is a valid byte slice; `write` safely handles any `fd` (returning EBADF if invalid).
     unsafe {
-        write(fd, buf.cast(), len)
+        write(fd, buf.as_ptr().cast(), buf.len())
     }
     #[cfg(windows)]
-    // SAFETY: Caller provides an open CRT `fd` and readable `buf[..len]`.
+    // SAFETY: `buf` is a valid byte slice; `_write` safely handles any CRT `fd`.
     unsafe {
-        _write(fd, buf, len as u32) as isize
+        _write(fd, buf.as_ptr(), buf.len() as u32) as isize
     }
 }
 
@@ -176,10 +176,15 @@ pub unsafe extern "C" fn reovim_fileio_read_eintr(
     errno: *const i32,
     eintr: i32,
 ) -> isize {
-    // SAFETY: Caller provides open `fd`, writable `buf[..len]`, and readable `errno`.
+    // SAFETY: Caller provides writable `buf[..len]` and readable `errno`.
     unsafe {
+        let slice = if len == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(buf, len)
+        };
         loop {
-            let n = read_once(fd, buf, len);
+            let n = read_once(fd, slice);
             if n >= 0 || *errno != eintr {
                 return n;
             }
@@ -190,21 +195,26 @@ pub unsafe extern "C" fn reovim_fileio_read_eintr(
 /// # Safety
 /// Writes `len` bytes to `fd`, retrying on `EINTR`.
 pub unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
-    // SAFETY: Caller provides open `fd` and readable `buf[..len]`.
-    unsafe {
-        let mut count = 0;
-        while count < len {
-            let n = write_once(fd, buf.add(count), len - count);
-            if n < 0 {
-                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                    break;
-                }
-            } else {
-                count += n as usize;
-            }
+    // SAFETY: Caller provides readable `buf[..len]`.
+    let slice = unsafe {
+        if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(buf, len)
         }
-        count as isize
+    };
+    let mut count = 0;
+    while count < slice.len() {
+        let n = write_once(fd, &slice[count..]);
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                break;
+            }
+        } else {
+            count += n as usize;
+        }
     }
+    count as isize
 }
 
 /// # Safety
@@ -216,11 +226,16 @@ pub unsafe extern "C" fn reovim_fileio_write_eintr(
     errno: *const i32,
     eintr: i32,
 ) -> isize {
-    // SAFETY: Caller provides open `fd`, readable `buf[..len]`, and readable `errno`.
+    // SAFETY: Caller provides readable `buf[..len]` and readable `errno`.
     unsafe {
+        let slice = if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(buf, len)
+        };
         let mut count = 0;
-        while count < len {
-            let n = write_once(fd, buf.add(count), len - count);
+        while count < slice.len() {
+            let n = write_once(fd, &slice[count..]);
             if n < 0 {
                 if *errno != eintr {
                     break;
@@ -261,36 +276,34 @@ pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *
     }
 }
 
-unsafe fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
-    // SAFETY: Caller passes valid `fd` and writable `errno`.
-    unsafe {
-        loop {
-            let new = dup(fd);
-            if new >= 0 {
-                return new;
-            }
-            let error = uv_from_sys_error(*errno);
-            *errno = 0;
-            if error != reovim_fs_io.interrupted {
-                return error;
-            }
+fn reovim_os_dup(fd: i32, errno: &mut i32) -> i32 {
+    loop {
+        // SAFETY: `dup` safely returns `-1` if `fd` is invalid; `uv_from_sys_error` is a pure error-code mapping.
+        let new = unsafe { dup(fd) };
+        if new >= 0 {
+            return new;
+        }
+        // SAFETY: `uv_from_sys_error` maps an integer errno to a libuv status code.
+        let error = unsafe { uv_from_sys_error(*errno) };
+        *errno = 0;
+        if error != reovim_fs_io.interrupted {
+            return error;
         }
     }
 }
 
-/// # Safety
 /// Returns a readable stdin file descriptor, duplicating `stdin_` if `saved <= 0`.
-pub unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
+pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: &mut i32) -> i32 {
     if saved > 0 {
         return saved;
     }
-    // SAFETY: `errno` is writable; duplicates stdin and replaces console input on Windows.
+    let fd = reovim_os_dup(stdin_, errno);
+    #[cfg(windows)]
+    // SAFETY: Replaces console input on Windows when duplicating stdin.
     unsafe {
-        let fd = reovim_os_dup(stdin_, errno);
-        #[cfg(windows)]
         replace_stdin_to_conin();
-        fd
     }
+    fd
 }
 
 /// # Safety
@@ -301,7 +314,7 @@ pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
         reovim_os_open_stdin_fd(
             reovim_base::editor_globals::stdin_fd(),
             STDIN_FILENO,
-            errno_ptr(),
+            &mut *errno_ptr(),
         )
     }
 }
@@ -361,90 +374,71 @@ pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
 }
 
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
-unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
-    // SAFETY: caller guarantees `errno` points to valid thread-local errno storage.
-    let status = unsafe {
-        let s = uv_from_sys_error(*errno);
-        *errno = 0;
-        s
-    };
+fn retry_io(errno: &mut i32, nonblocking: bool) -> Result<bool, i32> {
+    // SAFETY: `uv_from_sys_error` maps an integer errno to a libuv status code.
+    let status = unsafe { uv_from_sys_error(*errno) };
+    *errno = 0;
     classify_io_retry(status, nonblocking)
 }
 
-/// # Safety
-/// Reads from `fd` into `buf[..len]`, handling nonblocking/EINTR retries.
-pub unsafe fn reovim_os_read(
+/// Reads from `fd` into `buf`, handling nonblocking/EINTR retries.
+pub fn reovim_os_read(
     fd: i32,
-    eof: *mut bool,
-    buf: *mut u8,
-    len: usize,
+    eof: &mut bool,
+    buf: &mut [u8],
     nonblocking: bool,
-    errno: *mut i32,
+    errno: &mut i32,
 ) -> isize {
-    // SAFETY: Caller provides open `fd`, writable `eof`, `errno`, and `buf[..len]` when non-null.
-    unsafe {
-        *eof = false;
-        if buf.is_null() {
-            debug_assert_eq!(len, 0);
-            return 0;
-        }
-        let mut count = 0;
-        while count < len {
-            let n = read_once(fd, buf.add(count), len - count);
-            if n > 0 {
-                count += n as usize;
-            } else if n == 0 {
-                *eof = true;
-                break;
-            } else {
-                match retry_io(errno, nonblocking) {
-                    Ok(true) => (),
-                    Ok(false) => break,
-                    Err(code) => return code as isize,
-                }
+    *eof = false;
+    let mut count = 0;
+    while count < buf.len() {
+        let n = read_once(fd, &mut buf[count..]);
+        if n > 0 {
+            count += n as usize;
+        } else if n == 0 {
+            *eof = true;
+            break;
+        } else {
+            match retry_io(errno, nonblocking) {
+                Ok(true) => (),
+                Ok(false) => break,
+                Err(code) => return code as isize,
             }
         }
-        count as isize
     }
+    count as isize
 }
 
-/// # Safety
-/// Writes `buf[..len]` to `fd`, handling nonblocking/EINTR retries.
-pub unsafe fn reovim_os_write(
-    fd: i32,
-    buf: *const u8,
-    len: usize,
-    nonblocking: bool,
-    errno: *mut i32,
-) -> isize {
-    // SAFETY: Caller provides open `fd`, writable `errno`, and readable `buf[..len]` when non-null.
-    unsafe {
-        if buf.is_null() {
-            debug_assert_eq!(len, 0);
-            return 0;
-        }
-        let mut count = 0;
-        while count < len {
-            let n = write_once(fd, buf.add(count), len - count);
-            if n > 0 {
-                count += n as usize;
-            } else if n == 0 {
-                return reovim_fs_io.unknown as isize;
-            } else {
-                match retry_io(errno, nonblocking) {
-                    Ok(true) => (),
-                    Ok(false) => break,
-                    Err(code) => return code as isize,
-                }
+/// Writes `buf` to `fd`, handling nonblocking/EINTR retries.
+pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool, errno: &mut i32) -> isize {
+    let mut count = 0;
+    while count < buf.len() {
+        let n = write_once(fd, &buf[count..]);
+        if n > 0 {
+            count += n as usize;
+        } else if n == 0 {
+            return reovim_fs_io.unknown as isize;
+        } else {
+            match retry_io(errno, nonblocking) {
+                Ok(true) => (),
+                Ok(false) => break,
+                Err(code) => return code as isize,
             }
         }
-        count as isize
     }
+    count as isize
 }
 
 pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocking: bool) -> isize {
-    // SAFETY: Caller provides open `fd` and readable `buf[..len]`.
-    unsafe { reovim_os_write(fd, buf, len, nonblocking, errno_ptr()) }
+    // SAFETY: Caller provides open `fd` and readable `buf[..len]` when non-null.
+    unsafe {
+        if buf.is_null() {
+            debug_assert_eq!(len, 0);
+            return 0;
+        }
+        let slice = core::slice::from_raw_parts(buf, len);
+        reovim_os_write(fd, slice, nonblocking, &mut *errno_ptr())
+    }
 }
 
 #[cfg(unix)]
@@ -476,7 +470,7 @@ pub unsafe fn reovim_os_readv(
                 break;
             }
             if n < 0 {
-                match retry_io(errno, nonblocking) {
+                match retry_io(&mut *errno, nonblocking) {
                     Ok(true) => continue,
                     Ok(false) => break,
                     Err(code) => return code as isize,

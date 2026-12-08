@@ -146,7 +146,7 @@ pub(super) fn format_leaf_saved(dst: &mut [u8], saved: i32) {
 /// 6=p_fs, 7=p_cpo, 8=KeyTyped, 9=IObuff, 10=global_busy, 11=fdo_flags,
 /// 12=VIsual_active, 13=VIsual
 #[inline]
-pub(super) unsafe fn global_ptr<T>(which: i32) -> *mut T {
+pub(super) fn global_ptr<T>(which: i32) -> *mut T {
     // SAFETY: `reovim_upcall_l2_undo_global_ptr` returns a valid static global pointer.
     unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(which).cast() }
 }

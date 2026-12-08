@@ -79,9 +79,7 @@ pub fn read_header_extra_fields(stream: &mut BufferInfo) -> Option<i32> {
     }
 }
 
-/// # Safety
-/// Initialized buffer and writable Native stream; the supplied hash has 32 bytes.
-pub unsafe fn serialize_buffer(b: &mut BufferInfo, hash: &[u8; 32]) -> bool {
+pub fn serialize_buffer(b: &mut BufferInfo, hash: &[u8; 32]) -> bool {
     let buffer = b.buffer;
     if !b.write_bytes(&MAGIC) {
         return false;

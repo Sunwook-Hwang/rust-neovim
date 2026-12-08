@@ -13,10 +13,8 @@ fn next_undo_direction(redo: bool, vi_compatible: bool, current_undoes: bool) ->
     }
 }
 
-/// # Safety
-/// Current buffer is loaded; apply/warning callbacks may change current buffer and undo links.
-pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
-    // SAFETY: Caller guarantees current buffer and undo tree are live on the main editor thread.
+pub fn undo_do(count: i32, quiet: bool, event: bool) {
+    // SAFETY: Current buffer and undo tree are live on the main editor thread.
     unsafe {
         if !reovim_undo_allowed(current()) {
             return;

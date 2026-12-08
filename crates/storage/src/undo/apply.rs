@@ -22,16 +22,13 @@ fn update_op_end_line(end_line: i32, top: i32, new_size: i32) -> i32 {
     end_line.max(candidate)
 }
 
-unsafe fn operator(b: BufferRef, offset: FieldOffset<BufferTag, c_void>) -> *mut Position {
-    // SAFETY: Caller guarantees `b` is a live `BufferRef` and `offset` points to a `Position` field.
+fn operator(b: BufferRef, offset: FieldOffset<BufferTag, c_void>) -> *mut Position {
+    // SAFETY: `b` is a live `BufferRef` and `offset` points to a `Position` field.
     unsafe { b.field(offset).cast() }
 }
 
-/// # Safety
-/// Current header/entries own their line arrays; Native autocommands are blocked during reversal.
-pub unsafe fn undo_apply(undo: bool, event: bool) {
-    // SAFETY: Caller guarantees the current buffer, window, and `U_CURHEAD` undo tree are live
-    // and well formed on the main editor thread.
+pub fn undo_apply(undo: bool, event: bool) {
+    // SAFETY: Current buffer, window, and `U_CURHEAD` undo tree are live on the main editor thread.
     unsafe {
         let mut new_line = i32::MAX;
         let mut new_cursor = *cursor();

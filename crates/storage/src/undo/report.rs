@@ -96,10 +96,8 @@ pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
     format_time_slice(dst, stamp);
 }
 
-/// # Safety
-/// Undo counters/current tree and window links satisfy the Native completion contract.
-pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
-    // SAFETY: Caller guarantees current buffer, undo tree, window list, and editor globals are live.
+pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
+    // SAFETY: Current buffer, undo tree, window list, and editor globals are live on the main thread.
     unsafe {
         if *super::retired::global_ptr::<u32>(11) & retired::FDO_FLAG_UNDO != 0
             && *super::retired::global_ptr::<bool>(8)

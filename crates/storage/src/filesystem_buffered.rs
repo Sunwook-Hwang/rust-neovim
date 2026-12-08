@@ -167,13 +167,8 @@ fn plan_buffered_write(used: usize, block_size: usize, incoming: usize) -> Write
 }
 
 impl Descriptor {
-    unsafe fn available(&self) -> usize {
-        if self.write == self.read {
-            0
-        } else {
-            // SAFETY: `self.read <= self.write` within the same buffer allocation.
-            unsafe { self.write.offset_from(self.read) as usize }
-        }
+    fn available(&self) -> usize {
+        self.write.addr().saturating_sub(self.read.addr())
     }
 
     fn reset(&mut self) {
@@ -186,87 +181,79 @@ impl Descriptor {
         self.bytes_read += n as u64;
     }
 
-    unsafe fn init_fd(file: *mut Self, fd: i32, flags: i32) -> i32 {
+    fn new_fd(fd: i32, flags: i32) -> Self {
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        // SAFETY: `file` is writable; `reovim_alloc_block` returns a `ARENA_BLOCK_SIZE`-byte block.
-        unsafe {
-            let buffer = reovim_alloc_block().cast();
-            file.write(Self {
-                fd,
-                buffer,
-                read: buffer,
-                write: buffer,
-                writing,
-                eof: false,
-                nonblocking,
-                bytes_read: 0,
-            });
+        // SAFETY: `reovim_alloc_block` returns a `ARENA_BLOCK_SIZE`-byte arena block.
+        let buffer = unsafe { reovim_alloc_block().cast() };
+        Self {
+            fd,
+            buffer,
+            read: buffer,
+            write: buffer,
+            writing,
+            eof: false,
+            nonblocking,
+            bytes_read: 0,
         }
-        0
     }
 
-    unsafe fn full_write(&self, data: *const u8, count: usize, errno: *mut i32) -> isize {
-        // SAFETY: Caller ensures `data[..count]` is readable and `errno` is writable.
-        let written = unsafe { reovim_os_write(self.fd, data, count, self.nonblocking, errno) };
-        if written >= 0 && written as usize != count {
+    fn full_write(&self, data: &[u8], errno: &mut i32) -> isize {
+        let written = reovim_os_write(self.fd, data, self.nonblocking, errno);
+        if written >= 0 && written as usize != data.len() {
             UV_EIO as isize
         } else {
             written
         }
     }
 
-    unsafe fn flush(&mut self, errno: *mut i32) -> i32 {
+    fn flush(&mut self, errno: &mut i32) -> i32 {
         if !self.writing {
             return 0;
         }
-        // SAFETY: `self.read..self.write` is valid buffered output and `errno` is writable.
-        unsafe {
-            let count = self.available();
-            if count == 0 {
-                return 0;
-            }
-            let written = self.full_write(self.read, count, errno);
-            self.reset();
-            written.min(0) as i32
+        let count = self.available();
+        if count == 0 {
+            return 0;
         }
+        // SAFETY: `self.read..self.write` is valid buffered output within `self.buffer`.
+        let data = unsafe { core::slice::from_raw_parts(self.read, count) };
+        let written = self.full_write(data, errno);
+        self.reset();
+        written.min(0) as i32
     }
 
-    unsafe fn fsync(&mut self, errno: *mut i32) -> i32 {
+    fn fsync(&mut self, errno: &mut i32) -> i32 {
         if !self.writing {
             return 0;
         }
-        // SAFETY: `self.fd` is an open descriptor and `errno` is writable.
-        unsafe {
-            let flush = self.flush(errno);
-            if flush != 0 {
-                return flush;
-            }
-            let status = reovim_os_fsync_fd(self.fd);
-            if is_ignorable_fsync_error(status) {
-                0
-            } else {
-                status
-            }
+        let flush = self.flush(errno);
+        if flush != 0 {
+            return flush;
+        }
+        // SAFETY: `reovim_os_fsync_fd` safely returns a negative libuv status on invalid `fd`.
+        let status = unsafe { reovim_os_fsync_fd(self.fd) };
+        if is_ignorable_fsync_error(status) {
+            0
+        } else {
+            status
         }
     }
 }
 
 #[cfg(unix)]
-unsafe fn vectored_read(
+fn vectored_read(
     file: &mut Descriptor,
-    mut out: *mut u8,
-    mut remaining: usize,
-    errno: *mut i32,
+    mut out: &mut [u8],
+    errno: &mut i32,
 ) -> Result<usize, isize> {
-    // SAFETY: Caller ensures `out[..remaining]` and `file.write[..ARENA_BLOCK_SIZE]` are writable.
+    // SAFETY: `out` is a valid mutable slice and `file.write[..ARENA_BLOCK_SIZE]` is writable.
     unsafe {
-        while remaining > 0 && !file.eof {
+        while !out.is_empty() && !file.eof {
             let mut iov = [
                 Iovec {
-                    base: out,
-                    len: remaining,
+                    base: out.as_mut_ptr(),
+                    len: out.len(),
                 },
                 Iovec {
                     base: file.write,
@@ -285,60 +272,49 @@ unsafe fn vectored_read(
                 return Err(n);
             }
             let n = n as usize;
-            if n > remaining {
-                file.write = file.write.add(n - remaining);
-                remaining = 0;
+            if n > out.len() {
+                file.write = file.write.add(n - out.len());
+                out = &mut [];
             } else {
-                out = out.add(n);
-                remaining -= n;
+                out = &mut out[n..];
             }
             if file.nonblocking {
                 break;
             }
         }
-        Ok(remaining)
+        Ok(out.len())
     }
 }
 
 #[cfg(not(unix))]
-unsafe fn scalar_read(
-    file: &mut Descriptor,
-    out: *mut u8,
-    remaining: usize,
-    errno: *mut i32,
-) -> Result<usize, isize> {
-    // SAFETY: Caller ensures `out[..remaining]` and `file.write[..ARENA_BLOCK_SIZE]` are writable.
-    unsafe {
-        if file.eof {
-            return Ok(remaining);
-        }
-        let block = ARENA_BLOCK_SIZE;
-        let direct = remaining >= block;
-        let (buffer, size) = if direct {
-            (out, remaining)
-        } else {
-            (file.write, block)
-        };
-        let n = reovim_os_read(
-            file.fd,
-            &raw mut file.eof,
-            buffer,
-            size,
-            file.nonblocking,
-            errno,
-        );
-        if n < 0 {
-            return Err(n);
-        }
-        let n = n as usize;
-        let copied = n.min(remaining);
-        if !direct {
+fn scalar_read(file: &mut Descriptor, out: &mut [u8], errno: &mut i32) -> Result<usize, isize> {
+    if file.eof {
+        return Ok(out.len());
+    }
+    let block = ARENA_BLOCK_SIZE;
+    let direct = out.len() >= block;
+    let remaining = out.len();
+    let n = if direct {
+        reovim_os_read(file.fd, &mut file.eof, out, file.nonblocking, errno)
+    } else {
+        // SAFETY: `file.write[..block]` is writable within the arena block.
+        let buf = unsafe { core::slice::from_raw_parts_mut(file.write, block) };
+        reovim_os_read(file.fd, &mut file.eof, buf, file.nonblocking, errno)
+    };
+    if n < 0 {
+        return Err(n);
+    }
+    let n = n as usize;
+    let copied = n.min(remaining);
+    if !direct {
+        // SAFETY: `file.read[..copied]` is freshly read into the arena block.
+        unsafe {
             file.write = file.write.add(n);
-            ptr::copy_nonoverlapping(file.read, out, copied);
+            ptr::copy_nonoverlapping(file.read, out.as_mut_ptr(), copied);
             file.read = file.read.add(copied);
         }
-        Ok(remaining - copied)
     }
+    Ok(remaining - copied)
 }
 
 /// # Safety
@@ -412,7 +388,8 @@ pub unsafe extern "C" fn entry_file_open(
         if fd < 0 {
             fd
         } else {
-            Descriptor::init_fd(ret_fp, fd, flags)
+            ret_fp.write(Descriptor::new_fd(fd, flags));
+            0
         }
     }
 }
@@ -425,9 +402,10 @@ pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
         let fd = reovim_os_open_stdin_fd(
             reovim_base::editor_globals::stdin_fd(),
             STDIN_FILENO,
-            errno_ptr(),
+            &mut *errno_ptr(),
         );
-        Descriptor::init_fd(fp, fd, READ | NONBLOCK)
+        fp.write(Descriptor::new_fd(fd, READ | NONBLOCK));
+        0
     }
 }
 
@@ -440,7 +418,7 @@ pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -
         if file.fd < 0 {
             return 0;
         }
-        let errno = errno_ptr();
+        let errno = &mut *errno_ptr();
         let flushed = if do_fsync {
             file.fsync(errno)
         } else {
@@ -456,7 +434,7 @@ pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -
 /// Retains Neovim's `file_flush` C entry point contract.
 pub unsafe extern "C" fn entry_file_flush(fp: *mut Descriptor) -> i32 {
     // SAFETY: caller provides a valid `Descriptor`.
-    unsafe { (&mut *fp).flush(errno_ptr()) }
+    unsafe { (&mut *fp).flush(&mut *errno_ptr()) }
 }
 
 /// # Safety
@@ -480,12 +458,12 @@ pub unsafe extern "C" fn entry_file_read(
             return buffered as isize;
         }
         file.reset();
-        let out = ret_buf.add(buffered);
-        let errno = errno_ptr();
+        let out = core::slice::from_raw_parts_mut(ret_buf.add(buffered), remaining);
+        let errno = &mut *errno_ptr();
         #[cfg(unix)]
-        let remaining = vectored_read(file, out, remaining, errno);
+        let remaining = vectored_read(file, out, errno);
         #[cfg(not(unix))]
-        let remaining = scalar_read(file, out, remaining, errno);
+        let remaining = scalar_read(file, out, errno);
         match remaining {
             Ok(left) => {
                 let consumed = size - left;
@@ -508,7 +486,7 @@ pub unsafe extern "C" fn entry_file_write(
     unsafe {
         let file = &mut *fp;
         debug_assert!(file.writing);
-        let errno = errno_ptr();
+        let errno = &mut *errno_ptr();
         let used = file.write.offset_from(file.buffer) as usize;
         match plan_buffered_write(used, ARENA_BLOCK_SIZE, size) {
             WriteStrategy::Buffer => {}
@@ -517,7 +495,12 @@ pub unsafe extern "C" fn entry_file_write(
                 if status < 0 {
                     return status as isize;
                 }
-                return file.full_write(buf, size, errno);
+                let data = if size == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(buf, size)
+                };
+                return file.full_write(data, errno);
             }
             WriteStrategy::FlushThenBuffer => {
                 let status = file.flush(errno);
@@ -548,16 +531,10 @@ pub unsafe extern "C" fn entry_file_skip(fp: *mut Descriptor, size: usize) -> is
             return from_buffer as isize;
         }
         file.reset();
-        let errno = errno_ptr();
+        let errno = &mut *errno_ptr();
         while remaining > 0 && !file.eof {
-            let n = reovim_os_read(
-                file.fd,
-                &raw mut file.eof,
-                file.buffer,
-                ARENA_BLOCK_SIZE,
-                file.nonblocking,
-                errno,
-            );
+            let buf = core::slice::from_raw_parts_mut(file.buffer, ARENA_BLOCK_SIZE);
+            let n = reovim_os_read(file.fd, &mut file.eof, buf, file.nonblocking, errno);
             if n < 0 {
                 return n;
             }
