@@ -1,7 +1,7 @@
 //! Pure Safe Rust Lua Base64 codec bindings (`vim.base64`).
 use super::*;
 use crate::codec;
-use crate::lua::stack::{LuaStack, SafeLuaLReg};
+use crate::lua::stack::{LuaStack, SafeLuaFn};
 
 fn source(lua: &LuaStack) -> &[u8] {
     if lua.get_top() < 1 {
@@ -54,25 +54,15 @@ extern "C-unwind" fn reovim_lua_base64_decode(lua: LuaStack) -> i32 {
     1
 }
 
-static BASE64_FUNCTIONS: [SafeLuaLReg; 3] = [
-    SafeLuaLReg {
-        name: c"encode".as_ptr().cast(),
-        func: Some(reovim_lua_base64_encode),
-    },
-    SafeLuaLReg {
-        name: c"decode".as_ptr().cast(),
-        func: Some(reovim_lua_base64_decode),
-    },
-    SafeLuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
+const BASE64_FUNCTIONS: &[(&core::ffi::CStr, SafeLuaFn)] = &[
+    (c"encode", reovim_lua_base64_encode),
+    (c"decode", reovim_lua_base64_decode),
 ];
 
 /// Registers the `vim.base64` module table on the Lua stack.
 pub extern "C-unwind" fn entry_luaopen_base64(lua: LuaStack) -> i32 {
-    lua.create_table(0, 0);
-    lua.register_lib(&BASE64_FUNCTIONS);
+    lua.create_table(0, BASE64_FUNCTIONS.len() as i32);
+    lua.register_fns(BASE64_FUNCTIONS);
     1
 }
 

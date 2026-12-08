@@ -1,6 +1,6 @@
 //! Lua spelling result assembly preserves the temporary Native window option.
 use super::*;
-use crate::lua::stack::{LuaStack, SafeLuaLReg};
+use crate::lua::stack::{LuaStack, SafeLuaFn};
 use crate::spell::{
     characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
     retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR},
@@ -93,21 +93,12 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
     }
 }
 
-static SPELL_FUNCTIONS: [SafeLuaLReg; 2] = [
-    SafeLuaLReg {
-        name: c"check".as_ptr().cast(),
-        func: Some(reovim_lua_spell_check),
-    },
-    SafeLuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
-];
+const SPELL_FUNCTIONS: &[(&core::ffi::CStr, SafeLuaFn)] = &[(c"check", reovim_lua_spell_check)];
 
 /// Registers the `vim.spell` module table on the Lua stack.
 pub extern "C-unwind" fn entry_luaopen_spell(lua: LuaStack) -> i32 {
-    lua.create_table(0, 0);
-    lua.register_lib(&SPELL_FUNCTIONS);
+    lua.create_table(0, SPELL_FUNCTIONS.len() as i32);
+    lua.register_fns(SPELL_FUNCTIONS);
     1
 }
 

@@ -83,13 +83,12 @@ use crate::ffi::luajit::{
     lua_getfield, lua_getmetatable, lua_gettable, lua_gettop, lua_insert, lua_isnumber,
     lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
     lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil,
-    lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti,
-    lua_rawset, lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable,
-    lua_settable, lua_settop, lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber,
-    lua_touserdata, lua_type, luaL_argerror, luaL_checkinteger, luaL_checklstring,
-    luaL_checknumber, luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_loadbuffer,
-    luaL_newmetatable, luaL_newstate, luaL_openlibs, luaL_ref, luaL_register, luaL_unref,
-    luaL_where,
+    lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
+    lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
+    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_touserdata, lua_type,
+    luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
+    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_newstate,
+    luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
@@ -101,16 +100,6 @@ pub(crate) struct LuaStack(*mut State);
 /// Safe Lua C callback signature; ABI-identical to `unsafe extern "C-unwind" fn(*mut State) -> i32`
 /// because `LuaStack` is `#[repr(transparent)]` over `*mut State`.
 pub(crate) type SafeLuaFn = extern "C-unwind" fn(LuaStack) -> i32;
-
-/// ABI-compatible `luaL_Reg` entry for registering safe `LuaStack` callbacks.
-#[repr(C)]
-pub(crate) struct SafeLuaLReg {
-    pub(crate) name: *const u8,
-    pub(crate) func: Option<SafeLuaFn>,
-}
-
-// SAFETY: `SafeLuaLReg` only holds static C-string pointers and function pointers.
-unsafe impl Sync for SafeLuaLReg {}
 
 impl LuaStack {
     /// # Safety
@@ -239,8 +228,7 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn pop(self, n: i32) {
-        // SAFETY: `self.0` is a live `lua_State*`.
-        unsafe { lua_settop(self.0, -n - 1) };
+        self.set_top(-n - 1);
     }
 
     #[inline]
@@ -336,21 +324,22 @@ impl LuaStack {
     }
 
     #[inline]
-    pub(crate) fn push_empty_dict_ref(self) {
+    fn push_singleton_ref(self, getter: unsafe extern "C-unwind" fn(*mut State) -> i32) {
         // SAFETY: `self.0` is a live `lua_State*`.
         unsafe {
-            let r = nlua_get_empty_dict_ref(self.0);
+            let r = getter(self.0);
             nlua_pushref(self.0, r);
         }
     }
 
     #[inline]
+    pub(crate) fn push_empty_dict_ref(self) {
+        self.push_singleton_ref(nlua_get_empty_dict_ref);
+    }
+
+    #[inline]
     pub(crate) fn push_nil_ref(self) {
-        // SAFETY: `self.0` is a live `lua_State*`.
-        unsafe {
-            let r = nlua_get_nil_ref(self.0);
-            nlua_pushref(self.0, r);
-        }
+        self.push_singleton_ref(nlua_get_nil_ref);
     }
 
     #[inline]
@@ -415,8 +404,7 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn push_cstr(self, s: &core::ffi::CStr) {
-        // SAFETY: `self.0` is a live `lua_State*` and `s` is NUL-terminated.
-        unsafe { lua_pushstring(self.0, s.as_ptr().cast()) };
+        self.push_bytes(s.to_bytes());
     }
 
     #[inline]
@@ -543,14 +531,9 @@ impl LuaStack {
     /// Allocates a Lua userdata holding a `Box<T>` pointer and attaches registry metatable `meta`.
     /// The metatable is attached before storing the pointer so a Lua error cannot leak `val`.
     pub(crate) fn push_boxed<T>(self, val: T, meta: &core::ffi::CStr) {
-        let ud = self
-            .new_userdata(core::mem::size_of::<*mut T>())
-            .cast::<*mut T>();
+        self.push_copy_userdata(Box::into_raw(Box::new(val)));
         self.get_field(-10000, meta);
         self.set_metatable(-2);
-        // SAFETY: `ud` was just allocated by `lua_newuserdata` with `size_of::<*mut T>()`;
-        // `get_field`/`set_metatable` cannot collect the userdata sitting on top of the stack.
-        unsafe { *ud = Box::into_raw(Box::new(val)) };
     }
 
     /// Takes ownership of a `Box<T>` stored in userdata `idx` (validated against `meta`),
@@ -596,17 +579,7 @@ impl LuaStack {
         meta: &core::ffi::CStr,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
-        let ud = self.check_udata(idx, meta).cast::<*mut T>();
-        // SAFETY: `check_udata` guarantees `ud` points to a userdata created by `push_boxed::<T>`
-        // with matching metatable `meta`; when non-null the `Box<T>` is live for this call.
-        let val = unsafe {
-            let ptr = *ud;
-            if ptr.is_null() {
-                return None;
-            }
-            &*ptr
-        };
-        Some(f(val))
+        self.with_boxed_mut(idx, meta, |val| f(val))
     }
 
     /// Borrows the `T` stored in userdata `idx` (validated against `meta`) for the duration of `f`.
@@ -636,16 +609,13 @@ impl LuaStack {
         unsafe { luaL_loadbuffer(self.0, buf.as_ptr().cast(), buf.len(), name.as_ptr().cast()) }
     }
 
-    /// Registers a sentinel-terminated `SafeLuaLReg` table onto the table at top of stack.
+    /// Registers safe `LuaStack` functions onto the table at top of stack.
     #[inline]
-    pub(crate) fn register_lib(self, regs: &[SafeLuaLReg]) {
-        assert!(
-            regs.last().is_some_and(|r| r.name.is_null()),
-            "SafeLuaLReg slice must be sentinel-terminated"
-        );
-        // SAFETY: `self.0` is a live `lua_State*`, `regs` is sentinel-terminated, and
-        // `SafeLuaLReg` is ABI-identical to `luaL_Reg` because `LuaStack` is `#[repr(transparent)]`.
-        unsafe { luaL_register(self.0, ptr::null(), regs.as_ptr().cast()) };
+    pub(crate) fn register_fns(self, funcs: &[(&core::ffi::CStr, SafeLuaFn)]) {
+        for &(name, func) in funcs {
+            self.push_cclosure(func, 0);
+            self.set_field(-2, name);
+        }
     }
 
     #[inline]
@@ -827,12 +797,6 @@ mod tests {
     fn lua_stack_is_pointer_sized_transparent_abi() {
         assert_eq!(size_of::<LuaStack>(), size_of::<*mut State>());
         assert_eq!(align_of::<LuaStack>(), align_of::<*mut State>());
-    }
-
-    #[test]
-    fn safe_lua_l_reg_matches_c_layout() {
-        assert_eq!(size_of::<SafeLuaLReg>(), 2 * size_of::<usize>());
-        assert_eq!(align_of::<SafeLuaLReg>(), align_of::<usize>());
     }
 
     #[test]

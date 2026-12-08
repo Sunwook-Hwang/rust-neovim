@@ -33,11 +33,8 @@ use super::{
     UnpackerReader, pack_array, pack_bin, pack_boolean, pack_ext, pack_map, pack_nil, pack_number,
     pack_str, read_slice, unpack_boolean, unpack_number, write_token,
 };
-use crate::lua::stack::{LuaStack, SafeLuaLReg};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::lua::stack::{LuaStack, SafeLuaFn};
+use core::ffi::{CStr, c_void};
 
 const LUA_REGISTRYINDEX: i32 = -10000;
 const LUA_NOREF: i32 = -2;
@@ -170,11 +167,11 @@ fn with_session<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut SessionState) 
         .unwrap_or_else(|| lua.raise_error("mpack.Session already finalized"))
 }
 
-fn register_metatable(lua: LuaStack, meta: &CStr, methods: &[SafeLuaLReg]) {
+fn register_metatable(lua: LuaStack, meta: &CStr, methods: &[(&CStr, SafeLuaFn)]) {
     lua.new_metatable(meta);
     lua.push_value(-1);
     lua.set_field(-2, c"__index");
-    lua.register_lib(methods);
+    lua.register_fns(methods);
     lua.pop(1);
 }
 
@@ -1300,95 +1297,37 @@ extern "C-unwind" fn lmpack_pack(lua: LuaStack) -> i32 {
     1
 }
 
-static UNPACKER_METHODS: [SafeLuaLReg; 3] = [
-    SafeLuaLReg {
-        name: c"__call".as_ptr().cast(),
-        func: Some(lmpack_unpacker_unpack),
-    },
-    SafeLuaLReg {
-        name: c"__gc".as_ptr().cast(),
-        func: Some(lmpack_unpacker_delete),
-    },
-    SafeLuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
+const UNPACKER_METHODS: &[(&CStr, SafeLuaFn)] = &[
+    (c"__call", lmpack_unpacker_unpack),
+    (c"__gc", lmpack_unpacker_delete),
 ];
 
-static PACKER_METHODS: [SafeLuaLReg; 3] = [
-    SafeLuaLReg {
-        name: c"__call".as_ptr().cast(),
-        func: Some(lmpack_packer_pack),
-    },
-    SafeLuaLReg {
-        name: c"__gc".as_ptr().cast(),
-        func: Some(lmpack_packer_delete),
-    },
-    SafeLuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
+const PACKER_METHODS: &[(&CStr, SafeLuaFn)] = &[
+    (c"__call", lmpack_packer_pack),
+    (c"__gc", lmpack_packer_delete),
 ];
 
-static SESSION_METHODS: [SafeLuaLReg; 6] = [
-    SafeLuaLReg {
-        name: c"receive".as_ptr().cast(),
-        func: Some(lmpack_session_receive),
-    },
-    SafeLuaLReg {
-        name: c"request".as_ptr().cast(),
-        func: Some(lmpack_session_request),
-    },
-    SafeLuaLReg {
-        name: c"reply".as_ptr().cast(),
-        func: Some(lmpack_session_reply),
-    },
-    SafeLuaLReg {
-        name: c"notify".as_ptr().cast(),
-        func: Some(lmpack_session_notify),
-    },
-    SafeLuaLReg {
-        name: c"__gc".as_ptr().cast(),
-        func: Some(lmpack_session_delete),
-    },
-    SafeLuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
+const SESSION_METHODS: &[(&CStr, SafeLuaFn)] = &[
+    (c"receive", lmpack_session_receive),
+    (c"request", lmpack_session_request),
+    (c"reply", lmpack_session_reply),
+    (c"notify", lmpack_session_notify),
+    (c"__gc", lmpack_session_delete),
 ];
 
-static MPACK_FUNCTIONS: [SafeLuaLReg; 6] = [
-    SafeLuaLReg {
-        name: c"Unpacker".as_ptr().cast(),
-        func: Some(lmpack_unpacker_new),
-    },
-    SafeLuaLReg {
-        name: c"Packer".as_ptr().cast(),
-        func: Some(lmpack_packer_new),
-    },
-    SafeLuaLReg {
-        name: c"Session".as_ptr().cast(),
-        func: Some(lmpack_session_new),
-    },
-    SafeLuaLReg {
-        name: c"decode".as_ptr().cast(),
-        func: Some(lmpack_unpack),
-    },
-    SafeLuaLReg {
-        name: c"encode".as_ptr().cast(),
-        func: Some(lmpack_pack),
-    },
-    SafeLuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
+const MPACK_FUNCTIONS: &[(&CStr, SafeLuaFn)] = &[
+    (c"Unpacker", lmpack_unpacker_new),
+    (c"Packer", lmpack_packer_new),
+    (c"Session", lmpack_session_new),
+    (c"decode", lmpack_unpack),
+    (c"encode", lmpack_pack),
 ];
 
 /// Register the `mpack` Lua module (`vim.mpack`).
 pub(crate) extern "C-unwind" fn luaopen_mpack(lua: LuaStack) -> i32 {
-    register_metatable(lua, UNPACKER_META_NAME, &UNPACKER_METHODS);
-    register_metatable(lua, PACKER_META_NAME, &PACKER_METHODS);
-    register_metatable(lua, SESSION_META_NAME, &SESSION_METHODS);
+    register_metatable(lua, UNPACKER_META_NAME, UNPACKER_METHODS);
+    register_metatable(lua, PACKER_META_NAME, PACKER_METHODS);
+    register_metatable(lua, SESSION_META_NAME, SESSION_METHODS);
 
     lua.get_field(LUA_REGISTRYINDEX, NIL_NAME);
     if lua_isnil(lua, -1) {
@@ -1403,7 +1342,7 @@ pub(crate) extern "C-unwind" fn luaopen_mpack(lua: LuaStack) -> i32 {
     lua.pop(1);
 
     lua_newtable(lua);
-    lua.register_lib(&MPACK_FUNCTIONS);
+    lua.register_fns(MPACK_FUNCTIONS);
     lua.get_field(LUA_REGISTRYINDEX, NIL_NAME);
     lua.set_field(-2, c"NIL");
     1
