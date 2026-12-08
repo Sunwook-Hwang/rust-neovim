@@ -1,8 +1,6 @@
 #![allow(unused_variables)]
 //! Mode, event-loop and safe-state control preserve native callback order.
-use crate::value::expression::evaluator::parser::{
-    SavedEvent, reovim_get_v_event, reovim_restore_v_event,
-};
+use crate::value::expression::evaluator::parser::{reovim_get_v_event, reovim_restore_v_event};
 use crate::value::{reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly};
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -208,7 +206,7 @@ export!(reovim_may_trigger_modechanged,()->(),h,{
     let current = CStr::from_ptr(mode.as_ptr().cast()).to_bytes();
     let previous = CStr::from_ptr(state_hf::previous_mode().cast()).to_bytes();
     if current == previous { return; }
-    let mut saved:SavedEvent = core::mem::zeroed();
+    let mut saved = crate::input::empty_saved_event();
     let event = reovim_get_v_event(&mut saved);
     reovim_tv_dict_add_str_len(event,c"new_mode".as_ptr().cast(),8,mode.as_ptr(),-1);
     reovim_tv_dict_add_str_len(event,c"old_mode".as_ptr().cast(),8,state_hf::previous_mode(),-1);

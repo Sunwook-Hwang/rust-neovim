@@ -8,7 +8,6 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
 };
 #[inline]
@@ -424,8 +423,8 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
         let Some(_yank_guard) = super::YankPostGuard::try_enter() else {
             return;
         };
-        let mut saved = MaybeUninit::<value::expression::evaluator::parser::SavedEvent>::uninit();
-        let dict = value::expression::evaluator::parser::reovim_get_v_event(saved.as_mut_ptr());
+        let mut saved = crate::input::empty_saved_event();
+        let dict = value::expression::evaluator::parser::reovim_get_v_event(&mut saved);
         let list = value::reovim_tv_list_alloc((*reg).count as isize);
         for index in 0..(*reg).count {
             let string = &*(*reg).lines.add(index);
@@ -457,7 +456,7 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
         *crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>() -= 1;
-        value::expression::evaluator::parser::reovim_restore_v_event(dict, saved.as_mut_ptr());
+        value::expression::evaluator::parser::reovim_restore_v_event(dict, &mut saved);
     }
 }
 

@@ -13,12 +13,12 @@ use core::{
     ptr,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, RefCell, UnsafeCell},
     collections::{BTreeMap, HashMap},
 };
 
-/// Safe Rust thread-local runtime flags, counters, positions, and timing state for insert-mode
-/// completion, replacing 35 `SyncCell` globals in `complete/retired.rs`.
+/// Safe Rust thread-local runtime flags, counters, positions, strings, callbacks, and scan state
+/// for insert-mode completion (0 `SyncCell` globals remaining in `input/complete`).
 pub(super) struct CompleteRuntimeState {
     pub(super) enter_selects: Cell<bool>,
     pub(super) used_match: Cell<bool>,
@@ -68,6 +68,15 @@ pub(super) struct CompleteRuntimeState {
     pub(super) old_match: Cell<*mut Match>,
     pub(super) pattern: Cell<ApiString>,
     pub(super) source_pattern: Cell<ApiString>,
+    pub(super) leader: UnsafeCell<ApiString>,
+    pub(super) orig_text: UnsafeCell<ApiString>,
+    pub(super) adjusted_leader: UnsafeCell<ApiString>,
+    expand: UnsafeCell<retired::Expand>,
+    pub(super) cfu_cb: UnsafeCell<Callback>,
+    pub(super) ofu_cb: UnsafeCell<Callback>,
+    pub(super) tsrfu_cb: UnsafeCell<Callback>,
+    pub(super) match_reference: UnsafeCell<[u8; 81]>,
+    pub(super) next_state: UnsafeCell<NextState>,
 }
 
 impl CompleteRuntimeState {
@@ -130,6 +139,28 @@ impl CompleteRuntimeState {
             source_pattern: Cell::new(ApiString {
                 data: ptr::null_mut(),
                 size: 0,
+            }),
+            leader: UnsafeCell::new(retired::EMPTY_STRING),
+            orig_text: UnsafeCell::new(retired::EMPTY_STRING),
+            adjusted_leader: UnsafeCell::new(retired::EMPTY_STRING),
+            expand: UnsafeCell::new(retired::Expand([0; retired::EXPAND_SIZE])),
+            cfu_cb: UnsafeCell::new(retired::EMPTY_CALLBACK),
+            ofu_cb: UnsafeCell::new(retired::EMPTY_CALLBACK),
+            tsrfu_cb: UnsafeCell::new(retired::EMPTY_CALLBACK),
+            match_reference: UnsafeCell::new([0; 81]),
+            next_state: UnsafeCell::new(NextState {
+                source_copy: ptr::null_mut(),
+                source: ptr::null_mut(),
+                buffer: ptr::null_mut(),
+                current_position: ptr::null_mut(),
+                previous_position: retired::EMPTY_POS,
+                set_position: false,
+                first_position: retired::EMPTY_POS,
+                last_position: retired::EMPTY_POS,
+                found_all: false,
+                dictionary: ptr::null_mut(),
+                dictionary_flags: 0,
+                callback: ptr::null_mut(),
             }),
         }
     }
@@ -1059,24 +1090,10 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) unsafe fn format_reference(number: i32, count: i32) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+        // SAFETY: `match_reference` points to our thread-local `[u8; 81]` buffer and is not aliased during formatting.
         unsafe {
-            let mut args = [
-                completion_number(number),
-                if count > 0 {
-                    completion_number(count)
-                } else {
-                    completion_unknown()
-                },
-                completion_unknown(),
-            ];
-            format_into(
-                match_reference(),
-                match_reference_capacity(),
-                completion_formats()[if count > 0 { 1 } else { 2 }],
-                args.as_mut_ptr(),
-                true,
-            );
+            let out = &mut *super::compl_state(|s| s.match_reference.get());
+            let _ = super::format_match_reference_into(out, number, count);
         }
     }
     #[inline]
@@ -2793,8 +2810,9 @@ export!(reovim_ins_compl_col_range_attr,(line:i32,column:i32)->i32,{
     if (line== compl_state(|s| s.completion_line.get()) && column>=start && column<host::maximum_column()) || (line>compl_state(|s| s.completion_line.get()) && line<(*cursor).line) || (line==(*cursor).line && column<= compl_state(|s| s.insertion_end.get())) {attribute} else {-1}
 });
 export!(reovim_do_autocmd_completedone,(key:i32,mode:i32,word:*mut u8)->(),{
-    use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
-let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(&mut saved);
+    use crate::value::expression::evaluator::parser::{reovim_get_v_event,reovim_restore_v_event};
+    let mut saved = crate::input::empty_saved_event();
+    let event=reovim_get_v_event(&mut saved);
     let mode=mode & !256;let name= *host::mode_names().add(mode as usize);
     let word_text=if word.is_null() {c"".as_ptr().cast()} else {word};let mode_text=if name.is_null() {c"".as_ptr().cast()} else {name};
     crate::value::reovim_tv_dict_add_str_len(event,c"complete_word".as_ptr().cast(),13,word_text,-1);
@@ -2804,10 +2822,11 @@ let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(&mut s
     crate::value::reovim_tv_dict_set_keys_readonly(event);host::completion_event(false);reovim_restore_v_event(event,&mut saved);
 });
 export!(reovim_trigger_complete_changed_event,(current:i32)->(),{
-    use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
+    use crate::value::expression::evaluator::parser::{reovim_get_v_event,reovim_restore_v_event};
     let Some(_guard) = CompletionEventGuard::try_enter() else {return;};
     let item=if current<0 {crate::value::reovim_tv_dict_alloc()} else {reovim_ins_compl_dict_alloc(compl_curr_match())};
-let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(&mut saved);
+    let mut saved = crate::input::empty_saved_event();
+    let event=reovim_get_v_event(&mut saved);
     crate::value::reovim_tv_dict_add_dict(event,c"completed_item".as_ptr().cast(),14,item);
     host::popup_event_info(event);crate::value::reovim_tv_dict_set_keys_readonly(event);
     *host::text_lock()+=1;host::completion_event(true);*host::text_lock()-=1;
@@ -5008,6 +5027,19 @@ mod safe_scanner_tests {
     }
 }
 
+/// Pure Safe Rust formatter for the insert-completion status reference (`"match N of M"` or `"match N"`).
+fn format_match_reference_into<const N: usize>(
+    out: &mut [u8; N],
+    number: i32,
+    count: i32,
+) -> usize {
+    if count > 0 {
+        crate::message::format_into_stack_buf(out, format_args!("match {number} of {count}"))
+    } else {
+        crate::message::format_into_stack_buf(out, format_args!("match {number}"))
+    }
+}
+
 #[cfg(test)]
 mod arena_tests {
     use super::*;
@@ -5568,5 +5600,37 @@ mod arena_tests {
         });
         assert_eq!(encoded, "Hé😀".as_bytes());
         assert!(encode_wide_chars_into_vec(&[], |_, _| 0).is_empty());
+    }
+
+    #[test]
+    fn format_match_reference_and_empty_saved_event_are_safe() {
+        let mut buf = [0xAAu8; 81];
+        let n = format_match_reference_into(&mut buf, 3, 12);
+        assert_eq!(&buf[..n], b"match 3 of 12");
+        assert_eq!(buf[n], 0);
+
+        let n2 = format_match_reference_into(&mut buf, 7, 0);
+        assert_eq!(&buf[..n2], b"match 7");
+        assert_eq!(buf[n2], 0);
+
+        let mut tiny = [0xAAu8; 8];
+        let n3 = format_match_reference_into(&mut tiny, 12, 34);
+        assert_eq!(n3, 7);
+        assert_eq!(&tiny[..8], b"match 1\0");
+
+        let mut state = CompleteRuntimeState::new();
+        assert!(state.leader.get_mut().data.is_null());
+        assert!(state.orig_text.get_mut().data.is_null());
+        assert!(state.adjusted_leader.get_mut().data.is_null());
+        assert_eq!(state.cfu_cb.get_mut().kind, 0);
+        assert_eq!(state.ofu_cb.get_mut().kind, 0);
+        assert_eq!(state.tsrfu_cb.get_mut().kind, 0);
+        assert_eq!(state.match_reference.get_mut()[0], 0);
+        assert!(!state.next_state.get_mut().found_all);
+
+        let ev = crate::input::empty_saved_event();
+        assert!(!ev.saved);
+        assert!(ev.table.array.is_null());
+        assert!(ev.table.smallarray.iter().all(|slot| slot.is_empty()));
     }
 }

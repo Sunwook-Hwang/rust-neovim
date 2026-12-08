@@ -20,7 +20,6 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::SyncCell;
 
 #[repr(C)]
 struct PumWant {
@@ -35,9 +34,9 @@ const _: () = {
     assert!(offset_of!(PumWant, insert) == 8);
 };
 
-const EXPAND_SIZE: usize = 392;
+pub(super) const EXPAND_SIZE: usize = 392;
 #[repr(C, align(8))]
-struct Expand([u8; EXPAND_SIZE]);
+pub(super) struct Expand(pub(super) [u8; EXPAND_SIZE]);
 const _: () = assert!(size_of::<Expand>() == EXPAND_SIZE);
 const _: () = assert!(size_of::<Source>() == 32);
 const _: () = assert!(offset_of!(Source, start_column) == 4);
@@ -55,19 +54,19 @@ const fn sm(text: &CStr) -> SyncMutPtr {
     SyncMutPtr(text.as_ptr().cast::<u8>().cast_mut())
 }
 
-const EMPTY_STRING: ApiString = ApiString {
+pub(super) const EMPTY_STRING: ApiString = ApiString {
     data: ptr::null_mut(),
     size: 0,
 };
 
-const EMPTY_CALLBACK: Callback = Callback {
+pub(super) const EMPTY_CALLBACK: Callback = Callback {
     data: CallbackPayload {
         pointer: ptr::null_mut(),
     },
     kind: 0,
 };
 
-const EMPTY_POS: Position = Position {
+pub(super) const EMPTY_POS: Position = Position {
     line: 0,
     col: 0,
     extra: 0,
@@ -119,30 +118,6 @@ static ctrl_x_mode_names: [SyncMutPtr; 20] = [
     SyncMutPtr(ptr::null_mut()),
     sm(c"register"),
 ];
-
-static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_orig_text: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
-static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
-static ofu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
-static tsrfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
-
-static reovim_adjusted_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static reovim_completion_match_reference: SyncCell<[u8; 81]> = SyncCell::new([0; 81]);
-static reovim_completion_next_state: SyncCell<NextState> = SyncCell::new(NextState {
-    source_copy: ptr::null_mut(),
-    source: ptr::null_mut(),
-    buffer: ptr::null_mut(),
-    current_position: ptr::null_mut(),
-    previous_position: EMPTY_POS,
-    set_position: false,
-    first_position: EMPTY_POS,
-    last_position: EMPTY_POS,
-    found_all: false,
-    dictionary: ptr::null_mut(),
-    dictionary_flags: 0,
-    callback: ptr::null_mut(),
-});
 
 // Live `insexpand.c` entry points re-exported directly without redundant wrappers.
 pub use super::{
@@ -347,7 +322,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn leader() -> *mut ApiString {
-        compl_leader.get()
+        super::super::compl_state(|s| s.leader.get())
     }
     #[inline(always)]
     pub fn menu_one() -> u32 {
@@ -378,7 +353,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn global_callbacks() -> [*mut Callback; 3] {
-        [cfu_cb.get(), ofu_cb.get(), tsrfu_cb.get()]
+        super::super::compl_state(|s| [s.cfu_cb.get(), s.ofu_cb.get(), s.tsrfu_cb.get()])
     }
     #[inline(always)]
     pub fn global_thesaurus() -> *mut *mut u8 {
@@ -400,7 +375,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn original() -> *mut ApiString {
-        compl_orig_text.get()
+        super::super::compl_state(|s| s.orig_text.get())
     }
     #[inline(always)]
     pub fn backspace() -> i32 {
@@ -415,7 +390,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn adjusted_leader() -> *mut ApiString {
-        reovim_adjusted_leader.get()
+        super::super::compl_state(|s| s.adjusted_leader.get())
     }
     #[inline(always)]
     pub fn interrupted() -> *const bool {
@@ -639,7 +614,7 @@ pub mod host_retired {
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
     #[inline(always)]
     pub fn command_expansion() -> *mut c_void {
-        compl_xp.get().cast()
+        super::super::compl_state(|s| s.expand.get().cast())
     }
     #[inline(always)]
     pub fn expansion_modes() -> [i32; 4] {
@@ -685,7 +660,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn match_reference() -> *mut u8 {
-        reovim_completion_match_reference.get().cast()
+        super::super::compl_state(|s| s.match_reference.get().cast())
     }
     #[inline(always)]
     pub fn show_mode_option() -> *const i32 {
@@ -714,7 +689,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn next_state() -> *mut NextState {
-        reovim_completion_next_state.get()
+        super::super::compl_state(|s| s.next_state.get())
     }
     #[inline(always)]
     pub fn autocomplete_timeout() -> *const i64 {

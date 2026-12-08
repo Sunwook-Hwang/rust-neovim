@@ -1074,9 +1074,10 @@ export!(reovim_do_record,(character:i32)->i32,h,{
         reovim_base::editor_globals::set_reg_recording(character);host::show_mode();REG_STATE.with(|s| s.recording_name.set(character));
         host::recording_event(true);return 1;
     }
-    use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
+    use crate::value::expression::evaluator::parser::{reovim_get_v_event,reovim_restore_v_event};
 
-    let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(&mut saved);
+    let mut saved = crate::input::empty_saved_event();
+    let event=reovim_get_v_event(&mut saved);
     let text=super::buffer::reovim_get_recorded();
     if !text.is_null() {
         crate::text_unicode::reovim_text_unescape_keys(text,128,254,88);
