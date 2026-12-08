@@ -353,9 +353,7 @@ fn select_haslocaldir_scope(scope: i32, has_win_dir: bool, has_tab_dir: bool) ->
 }
 
 /// Pure Safe Rust lookup of a 1-based tabpage (0 returns current tabpage).
-fn find_tabpage_safe<'a>(
-    tab_nr: i32,
-) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+fn find_tabpage_safe<'a>(tab_nr: i32) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
     if tab_nr == 0 {
         crate::value::window::host::curtab_live()
     } else if tab_nr > 0 {
@@ -418,9 +416,7 @@ fn directory_scope(
             return None;
         }
         Err(DirScopeError::HigherScopeInvalid) => {
-            crate::message::emsg_cstr(
-                c"E5001: Higher scope cannot be -1 if lower scope is >= 0.",
-            );
+            crate::message::emsg_cstr(c"E5001: Higher scope cannot be -1 if lower scope is >= 0.");
             return None;
         }
     };

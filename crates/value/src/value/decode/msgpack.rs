@@ -111,7 +111,8 @@ fn mpack_enter(
                     );
                 }
                 Some(MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext) => {
-                    data1 = Box::into_raw(Box::new(Vec::<u8>::with_capacity(length as usize))).cast();
+                    data1 =
+                        Box::into_raw(Box::new(Vec::<u8>::with_capacity(length as usize))).cast();
                 }
                 Some(MpackTokenKind::Array) => {
                     if let Some(mut list) = ValueMut::from_value(out).alloc_list(length as isize) {

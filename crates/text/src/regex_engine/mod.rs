@@ -5293,9 +5293,7 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         let mut expr = expr_arg;
         let opt_engine = *option_engine_ptr() as i32;
         let extmatch = extmatch_flags_get();
-        let can_cache = !expr_arg.is_null()
-            && extmatch == 0
-            && verbose_level() == 0;
+        let can_cache = !expr_arg.is_null() && extmatch == 0 && verbose_level() == 0;
         let mut pat_bytes: &[u8] = &[];
         let mut cpo_lit = false;
         if can_cache {

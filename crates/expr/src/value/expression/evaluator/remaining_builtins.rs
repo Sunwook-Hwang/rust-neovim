@@ -1,7 +1,7 @@
 //! Remaining name/path builtin bodies share existing Rust value and user-function kernels.
 use super::*;
-use crate::value::{ScalarSnapshot, ValueMut};
 use crate::value::expression::safe_tv;
+use crate::value::{ScalarSnapshot, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
 
@@ -321,8 +321,15 @@ pub(crate) fn reovim_remaining_expand(
 ) {
     let flags = &remaining_builtins_funcs_retired::reovim_remaining_expand_constants;
     let fields = &remaining_builtins_funcs_retired::reovim_remaining_expand_fields;
-    let [base_options, keep_all_flag, icase_flag, _, expand_files_ctx, wild_all, wild_all_keep] =
-        *flags;
+    let [
+        base_options,
+        keep_all_flag,
+        icase_flag,
+        _,
+        expand_files_ctx,
+        wild_all,
+        wild_all_keep,
+    ] = *flags;
     let [xp_context_off, xp_numfiles_off, xp_files_off] = *fields;
     let _csl_guard = CompleteSlashGuard::enter();
 

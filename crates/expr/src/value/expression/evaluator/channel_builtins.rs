@@ -207,13 +207,8 @@ pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
     let mut error = ptr::null();
     // SAFETY: `input` is an owned heap buffer of `len` bytes; `error` is a valid out-pointer on the main thread.
     let sent = unsafe {
-        let sent = funcs_retired::native::reovim_channel_send_native(
-            id,
-            input,
-            len,
-            true,
-            &mut error,
-        );
+        let sent =
+            funcs_retired::native::reovim_channel_send_native(id, input, len, true, &mut error);
         if !error.is_null() {
             (crate::value::typval_retired::reovim_value_message)(error);
         }
@@ -313,7 +308,9 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
     let mut rpc = false;
     let mut reader = empty_callback_reader();
-    let opts_ptr = args.get(2).and_then(|v| TypvalRef::from_ref(v).as_dict_ptr());
+    let opts_ptr = args
+        .get(2)
+        .and_then(|v| TypvalRef::from_ref(v).as_dict_ptr());
     if let Some(arg2) = args.get(2)
         && let Some(dref) = safe_tv::dict_ref(arg2).map(DictRef::from_ref)
     {
@@ -426,11 +423,7 @@ pub(crate) fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 Some(ch)
                     if channel_builtins_funcs_retired::jobwait_stopped(ch.field_ptr(CH_PROC)) =>
                 {
-                    funcs_retired::native::proc_wait(
-                        ch.field_ptr(CH_PROC),
-                        -1,
-                        ptr::null_mut(),
-                    );
+                    funcs_retired::native::proc_wait(ch.field_ptr(CH_PROC), -1, ptr::null_mut());
                     jobs.push(None);
                 }
                 Some(ch) => {
@@ -462,11 +455,8 @@ pub(crate) fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 break;
             }
             if let Some(ch) = jobs.get(i).copied().flatten() {
-                if funcs_retired::native::proc_wait(
-                    ch.field_ptr(CH_PROC),
-                    remaining,
-                    queue.cast(),
-                ) < 0
+                if funcs_retired::native::proc_wait(ch.field_ptr(CH_PROC), remaining, queue.cast())
+                    < 0
                 {
                     break;
                 }

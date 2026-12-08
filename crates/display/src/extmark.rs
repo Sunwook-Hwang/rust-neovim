@@ -14,7 +14,9 @@ use crate::{
 };
 use core::{ffi::c_void, mem, ptr};
 pub use reovim_state::extmark::{Move, NAMESPACE, SavePos, Splice, UndoData, UndoObject};
-use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields};
+use reovim_state::typed_refs::{
+    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
+};
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
 #[inline(always)]

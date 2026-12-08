@@ -595,7 +595,11 @@ pub(super) fn entry_open_script_output(path: &CStr, append: bool) -> bool {
 }
 
 pub(super) fn entry_script_output_error(path: &CStr) {
-    write_stderr_parts(&[b"Cannot open for script output: \"", path.to_bytes(), b"\"\n"]);
+    write_stderr_parts(&[
+        b"Cannot open for script output: \"",
+        path.to_bytes(),
+        b"\"\n",
+    ]);
 }
 
 pub(super) fn entry_mark_init() {
