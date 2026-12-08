@@ -34,12 +34,12 @@ pub mod proc_hf {
         &0u8 as *const u8
     }
     #[inline(always)]
-    pub fn tearing_down() -> *mut bool {
-        crate::event::libuv_proc::retired::REOVIM_PROC_IS_TEARING_DOWN.get()
+    pub fn tearing_down() -> &'static core::sync::atomic::AtomicBool {
+        &crate::event::libuv_proc::retired::REOVIM_PROC_IS_TEARING_DOWN
     }
     #[inline(always)]
-    pub fn exit_delay() -> *mut i32 {
-        crate::event::libuv_proc::retired::REOVIM_EXIT_NEED_DELAY.get()
+    pub fn exit_delay() -> &'static core::sync::atomic::AtomicI32 {
+        &crate::event::libuv_proc::retired::REOVIM_EXIT_NEED_DELAY
     }
     #[inline(always)]
     pub fn got_int() -> *mut bool {

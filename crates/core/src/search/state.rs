@@ -1,12 +1,28 @@
 //! Pattern slots and incremental highlights retain their canonical Native storage.
 use super::Pattern;
-use crate::ffi::libc_ext::strnlen;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 /// `LSIZE`.
 pub(crate) const LINE_CAPACITY: usize = 512;
+
+/// Copies at most `dst.len() - 1` bytes from `src` into `dst`, stopping at any NUL byte,
+/// and NUL-terminates `dst`. Returns the number of bytes copied.
+pub(crate) fn copy_cstr_bounded(src: &[u8], dst: &mut [u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let limit = dst.len() - 1;
+    let len = src
+        .iter()
+        .take(limit)
+        .position(|&b| b == 0)
+        .unwrap_or_else(|| src.len().min(limit));
+    dst[..len].copy_from_slice(&src[..len]);
+    dst[len] = 0;
+    len
+}
 
 /// Returns `true` if `line` contains only ASCII spaces and tabs.
 pub(crate) fn is_line_white(line: &[u8]) -> bool {
@@ -96,9 +112,9 @@ export!(reovim_search_line_white, (line: i32) -> bool, {
 });
 export!(reovim_search_copy_line, (line: i32, buffer: *mut u8) -> *mut u8, {
     let source = crate::storage::memline::native::ml_get_buf(*super::retired::current_buf(), line);
-    let copied = strnlen(source.cast(), LINE_CAPACITY - 1);
-    ptr::copy_nonoverlapping(source, buffer, copied);
-    *buffer.add(copied) = 0;
+    let src = CStr::from_ptr(source.cast()).to_bytes();
+    let dst = core::slice::from_raw_parts_mut(buffer, LINE_CAPACITY);
+    copy_cstr_bounded(src, dst);
     buffer
 });
 export!(reovim_search_get_pattern, (pat: *mut Pattern) -> (), {
@@ -167,5 +183,17 @@ mod tests {
         assert!(!reovim_search_used_last());
         reovim_search_set_last_used(false);
         assert!(reovim_search_used_last());
+    }
+
+    #[test]
+    fn copy_cstr_bounded_truncates_and_nul_terminates() {
+        use super::copy_cstr_bounded;
+        let mut dst = [0xffu8; 6];
+        assert_eq!(copy_cstr_bounded(b"hi", &mut dst), 2);
+        assert_eq!(&dst[..3], b"hi\0");
+        assert_eq!(copy_cstr_bounded(b"abcdefg", &mut dst), 5);
+        assert_eq!(&dst, b"abcde\0");
+        assert_eq!(copy_cstr_bounded(b"xy\0z", &mut dst), 2);
+        assert_eq!(&dst[..3], b"xy\0");
     }
 }

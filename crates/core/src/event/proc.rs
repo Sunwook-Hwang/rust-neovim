@@ -248,7 +248,7 @@ unsafe fn close(p: *mut c_void) {
         let closed = lp.read_field::<bool>(proc_host::CLOSED);
         let detach = lp.read_field::<bool>(proc_host::DETACH);
         if should_ignore_closed_during_teardown(
-            *proc_host::proc_hf::tearing_down(),
+            proc_host::proc_hf::tearing_down().load(core::sync::atomic::Ordering::Relaxed),
             closed,
             detach,
             kind == proc_host::PTY_KIND,
@@ -457,7 +457,7 @@ unsafe fn teardown(loop_: *mut c_void) {
         let Some(ev_loop) = LiveEventLoop::from_raw(loop_) else {
             return;
         };
-        *proc_host::proc_hf::tearing_down() = true;
+        proc_host::proc_hf::tearing_down().store(true, core::sync::atomic::Ordering::Relaxed);
         let mut i = 0;
         while i < ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE) {
             let p_raw = *ev_loop
@@ -546,7 +546,9 @@ unsafe fn flush(lp: LiveProc<'_>, s: *mut c_void) {
         }
         let kind = lp.read_field::<i32>(proc_host::KIND);
         let mut maximum = usize::MAX;
-        if proc_host::WINDOWS || kind != proc_host::PTY_KIND || *proc_host::proc_hf::tearing_down()
+        if proc_host::WINDOWS
+            || kind != proc_host::PTY_KIND
+            || proc_host::proc_hf::tearing_down().load(core::sync::atomic::Ordering::Relaxed)
         {
             let mut size = 0i32;
             if legacy::receive_buffer_size(s.byte_add(stream_host::UV), &mut size) != 0 {
@@ -591,12 +593,12 @@ unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
         let Some(lp) = LiveProc::from_raw(*argv) else {
             return;
         };
-        *proc_host::proc_hf::exit_delay() = (*proc_host::proc_hf::exit_delay()).wrapping_add(1);
+        proc_host::proc_hf::exit_delay().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         flush(lp, lp.field_ptr(proc_host::OUT));
         flush(lp, lp.field_ptr(proc_host::ERR));
         close_streams(lp.as_ptr());
         close(lp.as_ptr());
-        *proc_host::proc_hf::exit_delay() = (*proc_host::proc_hf::exit_delay()).wrapping_sub(1);
+        proc_host::proc_hf::exit_delay().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     }
 }
 unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
@@ -604,7 +606,7 @@ unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
     unsafe {
         let status = *argv as isize as i32;
         let timer = proc_host::proc_hf::main_loop().byte_add(event_runtime::EXIT_DELAY_TIMER);
-        if *proc_host::proc_hf::exit_delay() != 0 {
+        if proc_host::proc_hf::exit_delay().load(core::sync::atomic::Ordering::Relaxed) != 0 {
             legacy::set_handle_data(timer, *argv);
             legacy::start_timer(timer, legacy::process_exit_delay, 0, 0);
             return;

@@ -16,14 +16,16 @@ pub use super::{
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     event::socket,
-    ffi::libc_ext::snprintf,
     startup::{
         globals_retired as globals,
         main_retired::{os_exit, preserve_exit},
     },
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicBool, AtomicI32},
+};
 
 pub use crate::logging::retired::log_uv_handles;
 pub use crate::upcalls_features::{
@@ -45,8 +47,8 @@ const K_XDG_RUNTIME_DIR: i32 = 4;
 const VV_SEND_SERVER: i32 = 28;
 
 // File-scope statics previously defined in `event/libuv_proc.c`.
-pub(crate) static REOVIM_PROC_IS_TEARING_DOWN: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static REOVIM_EXIT_NEED_DELAY: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static REOVIM_PROC_IS_TEARING_DOWN: AtomicBool = AtomicBool::new(false);
+pub(crate) static REOVIM_EXIT_NEED_DELAY: AtomicI32 = AtomicI32::new(0);
 
 // Static callbacks previously defined in `event/libuv_proc.c`.
 
@@ -292,6 +294,32 @@ pub fn server_init_non_uv_reason(status: i32) -> &'static core::ffi::CStr {
     if status == 1 { c"empty address" } else { c"?" }
 }
 
+/// Pure Safe Rust formatter for server initialization errors into a NUL-terminated byte buffer.
+pub fn format_server_init_error(
+    supplied: bool,
+    reason: &[u8],
+    address: &[u8],
+    dst: &mut [u8],
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let prefix: &[u8] = if supplied {
+        b"Failed to --listen: "
+    } else {
+        b"Failed $NVIM_LISTEN_ADDRESS: "
+    };
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [prefix, reason, b": \"", address, b"\""] {
+        let take = part.len().min(max_len.saturating_sub(pos));
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
+
 pub(crate) unsafe extern "C" fn reovim_server_init_error(
     supplied: bool,
     status: i32,
@@ -299,25 +327,28 @@ pub(crate) unsafe extern "C" fn reovim_server_init_error(
 ) {
     // SAFETY: `IObuff` is a valid global buffer of size `IOSIZE`; `address` is a NUL-terminated string.
     unsafe {
-        let fmt = server_init_error_fmt(supplied);
-        let reason: *const u8 = if status < 0 {
+        let reason_ptr: *const u8 = if status < 0 {
             UvError(status).message_ptr()
         } else {
             server_init_non_uv_reason(status).as_ptr().cast()
         };
-        let _ = snprintf(
-            globals::IObuff.get().cast(),
-            IOSIZE,
-            fmt.as_ptr().cast(),
-            reason,
-            address,
-        );
+        let reason = core::ffi::CStr::from_ptr(reason_ptr.cast()).to_bytes();
+        let addr = if address.is_null() {
+            b""
+        } else {
+            core::ffi::CStr::from_ptr(address.cast()).to_bytes()
+        };
+        let io_buf = core::slice::from_raw_parts_mut(globals::IObuff.get().cast::<u8>(), IOSIZE);
+        format_server_init_error(supplied, reason, addr, io_buf);
     }
 }
 
 #[cfg(test)]
 mod libuv_proc_retired_safe_tests {
-    use super::{server_init_error_fmt, server_init_non_uv_reason, truncate_server_address};
+    use super::{
+        format_server_init_error, server_init_error_fmt, server_init_non_uv_reason,
+        truncate_server_address,
+    };
 
     #[test]
     fn server_diagnostic_helpers_format_and_truncate_safely() {
@@ -335,5 +366,16 @@ mod libuv_proc_retired_safe_tests {
         assert_eq!(server_init_non_uv_reason(1), c"empty address");
         assert_eq!(server_init_non_uv_reason(0), c"?");
         assert_eq!(server_init_non_uv_reason(2), c"?");
+
+        let mut buf = [0u8; 64];
+        let n = format_server_init_error(true, b"empty address", b"/tmp/s", &mut buf);
+        assert_eq!(
+            &buf[..=n],
+            b"Failed to --listen: empty address: \"/tmp/s\"\0"
+        );
+        let mut small = [0u8; 16];
+        let m = format_server_init_error(false, b"bad", b"addr", &mut small);
+        assert_eq!(m, 15);
+        assert_eq!(&small, b"Failed $NVIM_LI\0");
     }
 }

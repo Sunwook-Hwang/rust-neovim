@@ -6,8 +6,6 @@ use core::{
     ptr,
 };
 
-use crate::ffi::libc_ext::isalpha;
-
 #[repr(C)]
 struct Guid {
     data1: u32,
@@ -204,7 +202,7 @@ pub(crate) unsafe fn reovim_os_is_reparse_point_include(
             return false;
         }
         let mut start = wide;
-        if isalpha(i32::from(*wide as u8)) != 0
+        if u8::try_from(*wide).is_ok_and(|b| b.is_ascii_alphabetic())
             && *wide.add(1) == u16::from(b':')
             && separator(*wide.add(2))
         {
