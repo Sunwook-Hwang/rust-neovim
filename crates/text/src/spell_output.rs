@@ -53,8 +53,7 @@ pub(crate) fn window() -> *mut c_void {
     }
 }
 fn cursor() -> *mut Position {
-    // SAFETY: `window()` is a live window pointer on the main editor thread.
-    unsafe { field(window(), OFF_W_CURSOR) }
+    field(window(), OFF_W_CURSOR)
 }
 pub(crate) fn buffer() -> *mut c_void {
     // SAFETY: `curbuf_ptr` returns a valid pointer to the global current buffer slot.

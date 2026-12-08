@@ -13,9 +13,7 @@ pub struct TreeDebug {
 }
 
 impl TreeDebug {
-    /// # Safety
-    /// Caller guarantees `self.msg` is a valid C callback.
-    pub unsafe fn print_tree(&self, arena: &mut WordTreeArena, root: Option<NodeId>) {
+    pub fn print_tree(&self, arena: &mut WordTreeArena, root: Option<NodeId>) {
         if let Some(root_id) = root {
             clear_flags(arena, Some(root_id));
             let msg_cb = self.msg;

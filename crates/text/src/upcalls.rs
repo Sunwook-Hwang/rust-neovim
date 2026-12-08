@@ -214,10 +214,7 @@ unsafe extern "C-unwind" {
 }
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).
-///
-/// # Safety
-/// Must be called on the main editor thread with initialized global options.
-pub unsafe fn arabic_shaping() -> bool {
+pub fn arabic_shaping() -> bool {
     // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
     unsafe {
         *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0

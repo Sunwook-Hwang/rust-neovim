@@ -83,13 +83,12 @@ const OK: i32 = 1;
 const LOCAL: i32 = 2;
 const BAD: i32 = 3;
 use crate::spell_dictionary::field;
-unsafe fn advance(p: *mut u8) -> *mut u8 {
-    unsafe { characters::advance(p).cast_mut() }
+fn advance(p: *mut u8) -> *mut u8 {
+    characters::advance(p).cast_mut()
 }
 use crate::spell_navigation::back;
-unsafe fn languages(w: *mut c_void) -> *mut GArray {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe { field(characters::syntax(w), OFF_B_LANGP) }
+fn languages(w: *mut c_void) -> *mut GArray {
+    field(characters::syntax(w), OFF_B_LANGP)
 }
 use characters::{reovim_spell_isword as word, reovim_spell_isword_nmw as word_nmw};
 /// Pure Safe Rust C `strncmp(a, b, n) == 0` on NUL-trimmed byte slices.

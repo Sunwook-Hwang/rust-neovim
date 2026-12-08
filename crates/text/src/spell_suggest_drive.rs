@@ -44,9 +44,13 @@ const SCORE_FILE: i32 = 30;
 const SCORE_MAXINIT: i32 = 350;
 const SCORE_SFMAX: [i32; 3] = [200, 300, 400];
 
-pub(crate) unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
-    // SAFETY: caller supplies a NUL-terminated C string pointer.
-    unsafe { CStr::from_ptr(s.cast()).to_bytes() }
+pub(crate) fn bytes<'a>(s: *const u8) -> &'a [u8] {
+    if s.is_null() {
+        &[]
+    } else {
+        // SAFETY: caller supplies a NUL-terminated C string pointer.
+        unsafe { CStr::from_ptr(s.cast()).to_bytes() }
+    }
 }
 
 /// Pure Safe Rust domain classification for a single `'spellsuggest'` option entry.

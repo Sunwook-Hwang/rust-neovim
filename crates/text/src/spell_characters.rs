@@ -116,12 +116,12 @@ fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
     }
 }
 
-pub unsafe fn syntax(w: *const c_void) -> *mut c_void {
+pub(crate) fn syntax(w: *const c_void) -> *mut c_void {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { *field(w, OFF_W_S) }
 }
 
-pub unsafe fn advance(p: *const u8) -> *const u8 {
+pub(crate) fn advance(p: *const u8) -> *const u8 {
     // SAFETY: caller guarantees `p` is a valid NUL-terminated UTF-8 byte string.
     unsafe {
         p.add(grapheme::reovim_cluster_len(

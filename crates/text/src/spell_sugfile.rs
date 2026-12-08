@@ -285,14 +285,8 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     }
 
     if free_slang {
-        // SAFETY: `slang_ptr` was freshly loaded by `reovim_spell_file_load` above.
-        unsafe {
-            dictionary::free(slang_ptr);
-        }
+        dictionary::free(slang_ptr);
     }
     spin.arena.clear();
-    // SAFETY: `spin.spellbuf` is null or the suggestion buffer opened by `make_table`.
-    unsafe {
-        dictionary::close_buffer(spin.spellbuf);
-    }
+    dictionary::close_buffer(spin.spellbuf);
 }

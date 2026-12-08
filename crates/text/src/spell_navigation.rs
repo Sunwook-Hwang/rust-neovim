@@ -43,29 +43,28 @@ struct Position {
 }
 
 use crate::spell_dictionary::field;
-unsafe fn buffer(w: *mut c_void) -> *mut c_void {
+fn buffer(w: *mut c_void) -> *mut c_void {
     // SAFETY: `w` is a live window pointer with `OFF_W_BUFFER` holding `*mut buf_T`.
     unsafe { *field(w, OFF_W_BUFFER) }
 }
-unsafe fn cursor(w: *mut c_void) -> *mut Position {
-    // SAFETY: `w` is a live window pointer with `OFF_W_CURSOR` holding `pos_T`.
-    unsafe { field(w, OFF_W_CURSOR) }
+fn cursor(w: *mut c_void) -> *mut Position {
+    field(w, OFF_W_CURSOR)
 }
-unsafe fn lines(w: *mut c_void) -> i32 {
+fn lines(w: *mut c_void) -> i32 {
     // SAFETY: `buffer(w)` is a live buffer with `OFF_B_ML_LINE_COUNT`.
     unsafe { *field(buffer(w), OFF_B_ML_LINE_COUNT) }
 }
-unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
+fn line(w: *mut c_void, n: i32) -> *mut u8 {
     // SAFETY: `buffer(w)` is a live buffer and `n` is a valid 1-based line number.
     unsafe { ml_get_buf(buffer(w), n) }
 }
-pub(crate) unsafe fn back(base: *const u8, p: *mut u8) -> *mut u8 {
+pub(crate) fn back(base: *const u8, p: *mut u8) -> *mut u8 {
     // SAFETY: `p > base` points within the NUL-terminated UTF-8 line starting at `base`.
     unsafe { p.sub(utf_head_off(base, p.sub(1)) as usize + 1) }
 }
 use decor_spell_col as decor_column;
 use syn_can_spell as can_syntax;
-unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
+fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
     // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
     unsafe {
         if (*field::<*mut Prog>(characters::syntax(w), OFF_B_CAP_PROG)).is_null() {
@@ -123,7 +122,7 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
         result
     }
 }
-unsafe fn move_to(
+fn move_to(
     w: *mut c_void,
     dir: i32,
     behavior: i32,
@@ -368,8 +367,7 @@ macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live editor state and preserves original callback and buffer contracts.
 pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
-    // SAFETY: Caller satisfies the exported spell navigation ABI contract.
-    unsafe{$inner($($a),*)}
+    $inner($($a),*)
 }
 };}
 export!(reovim_spell_navigation_move,move_to,(w:*mut c_void,d:i32,b:i32,c:bool,a:*mut i32)->usize);

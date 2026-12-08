@@ -132,9 +132,8 @@ fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
     .max(1);
     (decoded.1, len)
 }
-pub unsafe fn field<T>(p: *const c_void, n: usize) -> *mut T {
-    // SAFETY: caller supplies a valid struct pointer and known field byte offset.
-    unsafe { p.cast::<u8>().add(n).cast_mut().cast() }
+pub fn field<T>(p: *const c_void, n: usize) -> *mut T {
+    p.wrapping_byte_add(n).cast_mut().cast()
 }
 pub(crate) fn alloc(lang: Option<&[u8]>) -> *mut Slang {
     let mut slang = Box::new(Slang::new());
@@ -143,7 +142,7 @@ pub(crate) fn alloc(lang: Option<&[u8]>) -> *mut Slang {
     }
     Box::into_raw(slang)
 }
-pub(crate) unsafe fn close_buffer(b: *mut c_void) {
+pub(crate) fn close_buffer(b: *mut c_void) {
     // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
     unsafe {
         if b.is_null() {
@@ -156,10 +155,7 @@ pub(crate) unsafe fn close_buffer(b: *mut c_void) {
 pub(crate) fn clear_suggestion(slang: &mut Slang) {
     slang.sl_strie.clear();
     if !slang.sl_sugbuf.is_null() {
-        // SAFETY: `sl_sugbuf` is a live suggestion buffer owned by `slang`.
-        unsafe {
-            close_buffer(slang.sl_sugbuf);
-        }
+        close_buffer(slang.sl_sugbuf);
         slang.sl_sugbuf = ptr::null_mut();
     }
     slang.sl_sugloaded = false;
@@ -214,7 +210,7 @@ pub(crate) fn clear(slang: &mut Slang) {
     reset_rust_fields(slang);
 }
 
-pub(crate) unsafe fn free(p: *mut Slang) {
+pub(crate) fn free(p: *mut Slang) {
     // SAFETY: `p` was allocated by `alloc` via `Box::into_raw` and is uniquely owned by the caller.
     let mut slang = unsafe { Box::from_raw(p) };
     clear(&mut slang);
@@ -339,7 +335,7 @@ pub(crate) fn count_syllables_bytes(slang: &Slang, mut word: &[u8], arabic: bool
     count
 }
 
-pub(crate) unsafe fn clear_midword(w: *mut c_void) {
+pub(crate) fn clear_midword(w: *mut c_void) {
     // SAFETY: Caller passes a live window pointer `w` whose syntax buffer has valid midword fields.
     unsafe {
         let s = characters::syntax(w);
@@ -371,7 +367,7 @@ pub(crate) fn partition_midword_bytes(
     }
 }
 
-pub(crate) unsafe fn midword(slang: &Slang, w: *mut c_void) {
+pub(crate) fn midword(slang: &Slang, w: *mut c_void) {
     let Some(mid) = slang.sl_midword.as_deref() else {
         return;
     };
