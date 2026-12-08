@@ -303,18 +303,6 @@ pub(crate) fn inmacro_bytes(opt: &[u8], line: &[u8]) -> bool {
     false
 }
 
-/// Check if the string 's' is a nroff macro that is in option 'opt'.
-unsafe fn inmacro(opt: *const u8, s: *const u8) -> bool {
-    // SAFETY: Caller guarantees `opt` and `s` are valid NUL-terminated C strings.
-    let (opt_bytes, line_bytes) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(opt.cast()).to_bytes(),
-            core::ffi::CStr::from_ptr(s.cast()).to_bytes(),
-        )
-    };
-    inmacro_bytes(opt_bytes, line_bytes)
-}
-
 /// Whether line "lnum" starts a section or paragraph.
 /// If "para" is '{' or '}' only check for sections.
 /// If "both" is true also stop at '}'.
@@ -324,9 +312,18 @@ unsafe fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
         if i32::from(*s) == para || *s == 0x0c || (both && *s == b'}') {
             return true;
         }
-        *s == b'.'
-            && (inmacro(*retired::p_sections(), s.add(1))
-                || (para == 0 && inmacro(*retired::p_para(), s.add(1))))
+        if *s != b'.' {
+            return false;
+        }
+        let tail = core::ffi::CStr::from_ptr(s.add(1).cast()).to_bytes();
+        let sections = core::ffi::CStr::from_ptr((*retired::p_sections()).cast()).to_bytes();
+        if inmacro_bytes(sections, tail) {
+            return true;
+        }
+        para == 0 && {
+            let para_opt = core::ffi::CStr::from_ptr((*retired::p_para()).cast()).to_bytes();
+            inmacro_bytes(para_opt, tail)
+        }
     }
 }
 export!(reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
@@ -1607,62 +1604,70 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
 }
 export!(reovim_current_par,current_par,(oap:*mut c_void,count:i32,include:bool,kind:i32) -> i32);
 
-/// Search quote char from string line[col].
-/// Quote character escaped by one of the characters in "escape" is not counted
-/// as a quote.  Returns column number of "quotechar" or -1 when not found.
-unsafe fn find_next_quote(line: *mut u8, mut col: i32, quotechar: i32, escape: *mut u8) -> i32 {
-    unsafe {
-        loop {
-            let c = i32::from(*line.offset(col as isize));
-            if c == 0 {
-                return -1;
-            } else if !escape.is_null() && !retired::vim_strchr(escape, c).is_null() {
-                col += 1;
-                if *line.offset(col as isize) == 0 {
-                    return -1;
-                }
-            } else if c == quotechar {
-                break;
-            }
-            col += retired::utfc_ptr2len(line.offset(col as isize));
-        }
-        col
+/// Returns whether `escape` (a `'quoteescape'` UTF-8 option string) contains `byte`,
+/// matching `vim_strchr(escape, byte as i32)` semantics without C pointer scans.
+fn escape_contains_byte(escape: &[u8], byte: u8) -> bool {
+    if escape.is_empty() {
+        return false;
+    }
+    if byte < 0x80 {
+        escape.contains(&byte)
+    } else {
+        let needle = [0xc0 | (byte >> 6), 0x80 | (byte & 0x3f)];
+        escape.windows(2).any(|w| w == needle)
     }
 }
 
-/// Search backwards in "line" from column "col_start" to find "quotechar".
-/// Quote character escaped by one of the characters in "escape" is not counted
-/// as a quote.  Return the found column or zero.
-unsafe fn find_prev_quote(
-    line: *mut u8,
-    mut col_start: i32,
+/// Search forward for `quotechar` in `line[col..]`, skipping characters escaped by `escape`.
+/// Returns `Some(col)` when found, or `None` when not found.
+fn find_next_quote_bytes(
+    line: &[u8],
+    mut col: usize,
     quotechar: i32,
-    escape: *mut u8,
-) -> i32 {
-    unsafe {
-        while col_start > 0 {
-            col_start -= 1;
-            col_start -= retired::utf_head_off(line, line.offset(col_start as isize));
-            let mut n = 0;
-            if !escape.is_null() {
-                while col_start - n > 0
-                    && !retired::vim_strchr(
-                        escape,
-                        i32::from(*line.offset((col_start - n - 1) as isize)),
-                    )
-                    .is_null()
-                {
-                    n += 1;
-                }
+    escape: &[u8],
+    char_len: impl Fn(&[u8]) -> usize,
+) -> Option<usize> {
+    while col < line.len() {
+        let c = line[col];
+        if escape_contains_byte(escape, c) {
+            col += 1;
+            if col >= line.len() {
+                return None;
             }
-            if n & 1 != 0 {
-                col_start -= n; // uneven number of escape chars, skip it
-            } else if i32::from(*line.offset(col_start as isize)) == quotechar {
-                break;
+        } else if i32::from(c) == quotechar {
+            return Some(col);
+        }
+        col += char_len(&line[col..]).max(1);
+    }
+    None
+}
+
+/// Search backward in `line[..col_start]` for an unescaped `quotechar`.
+/// Returns the byte offset of the found quote, or `0` when not found.
+fn find_prev_quote_bytes(
+    line: &[u8],
+    col_start: usize,
+    quotechar: i32,
+    escape: &[u8],
+    head_off: impl Fn(&[u8], usize) -> usize,
+) -> usize {
+    let mut col = col_start.min(line.len());
+    while col > 0 {
+        col -= 1;
+        col -= head_off(line, col);
+        let mut n = 0usize;
+        if !escape.is_empty() {
+            while col > n && escape_contains_byte(escape, line[col - n - 1]) {
+                n += 1;
             }
         }
-        col_start
+        if n & 1 != 0 {
+            col -= n; // uneven number of escape chars, skip it
+        } else if i32::from(line[col]) == quotechar {
+            break;
+        }
     }
+    col
 }
 
 /// Find quote under the cursor, cursor at end.
@@ -1712,6 +1717,24 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
         }
 
         let qe = load::<*mut u8>(*retired::curbuf(), retired::B_P_QE);
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let qe_bytes: &[u8] = if qe.is_null() {
+            &[]
+        } else {
+            core::ffi::CStr::from_ptr(qe.cast()).to_bytes()
+        };
+        let next_quote = |col: i32, escape: &[u8]| -> i32 {
+            find_next_quote_bytes(line_bytes, col as usize, quotechar, escape, |rest| {
+                retired::utfc_ptr2len(rest.as_ptr().cast_mut()) as usize
+            })
+            .map_or(-1, |idx| idx as i32)
+        };
+        let prev_quote = |col: i32, escape: &[u8]| -> i32 {
+            find_prev_quote_bytes(line_bytes, col as usize, quotechar, escape, |buf, idx| {
+                retired::utf_head_off(buf.as_ptr().cast_mut(), buf.as_ptr().add(idx).cast_mut())
+                    as usize
+            }) as i32
+        };
         let found = 'search: {
             if !vis_empty {
                 // Check if the existing selection exactly spans the text inside
@@ -1754,22 +1777,22 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                 if vis_bef_curs {
                     // Assume we are on a closing quote: move to after the next
                     // opening quote.
-                    col_start = find_next_quote(line, col_start + 1, quotechar, ptr::null_mut());
+                    col_start = next_quote(col_start + 1, &[]);
                     if col_start < 0 {
                         break 'search false;
                     }
-                    col_end = find_next_quote(line, col_start + 1, quotechar, qe);
+                    col_end = next_quote(col_start + 1, qe_bytes);
                     if col_end < 0 {
                         // We were on a starting quote perhaps?
                         col_end = col_start;
                         col_start = (*cursor()).col;
                     }
                 } else {
-                    col_end = find_prev_quote(line, col_start, quotechar, ptr::null_mut());
+                    col_end = prev_quote(col_start, &[]);
                     if at(col_end) != quotechar {
                         break 'search false;
                     }
-                    col_start = find_prev_quote(line, col_end, quotechar, qe);
+                    col_start = prev_quote(col_end, qe_bytes);
                     if at(col_start) != quotechar {
                         // We were on an ending quote perhaps?
                         col_start = col_end;
@@ -1781,9 +1804,9 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
 
                 if !vis_empty {
                     if vis_bef_curs {
-                        first_col = find_next_quote(line, col_start, quotechar, ptr::null_mut());
+                        first_col = next_quote(col_start, &[]);
                     } else {
-                        first_col = find_prev_quote(line, col_start, quotechar, ptr::null_mut());
+                        first_col = prev_quote(col_start, &[]);
                     }
                 }
                 // The cursor is on a quote, we don't know if it's the opening or
@@ -1793,12 +1816,12 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                 col_start = 0;
                 loop {
                     // Find open quote character.
-                    col_start = find_next_quote(line, col_start, quotechar, ptr::null_mut());
+                    col_start = next_quote(col_start, &[]);
                     if col_start < 0 || col_start > first_col {
                         break 'search false;
                     }
                     // Find close quote character.
-                    col_end = find_next_quote(line, col_start + 1, quotechar, qe);
+                    col_end = next_quote(col_start + 1, qe_bytes);
                     if col_end < 0 {
                         break 'search false;
                     }
@@ -1811,17 +1834,17 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                 }
             } else {
                 // Search backward for a starting quote.
-                col_start = find_prev_quote(line, col_start, quotechar, qe);
+                col_start = prev_quote(col_start, qe_bytes);
                 if at(col_start) != quotechar {
                     // No quote before the cursor, look after the cursor.
-                    col_start = find_next_quote(line, col_start, quotechar, ptr::null_mut());
+                    col_start = next_quote(col_start, &[]);
                     if col_start < 0 {
                         break 'search false;
                     }
                 }
 
                 // Find close quote character.
-                col_end = find_next_quote(line, col_start + 1, quotechar, qe);
+                col_end = next_quote(col_start + 1, qe_bytes);
                 if col_end < 0 {
                     break 'search false;
                 }
@@ -1958,5 +1981,89 @@ mod inmacro_safe_tests {
     fn preserves_non_utf8_bytes() {
         assert!(inmacro_bytes(b"\x80\xff", b"\x80\xfftail"));
         assert!(!inmacro_bytes(b"\x80\xff", b"\x80\xfe"));
+    }
+
+    #[test]
+    fn escape_contains_byte_handles_ascii_and_latin1_utf8() {
+        use super::escape_contains_byte;
+        assert!(!escape_contains_byte(b"", b'\\'));
+        assert!(escape_contains_byte(b"\\/", b'\\'));
+        assert!(!escape_contains_byte(b"\\/", b'"'));
+        // U+00A5 ('¥') is encoded as [0xC2, 0xA5] in UTF-8
+        assert!(escape_contains_byte("¥".as_bytes(), 0xA5));
+        assert!(!escape_contains_byte("¥".as_bytes(), 0xA4));
+    }
+
+    #[test]
+    fn find_next_quote_bytes_skips_escaped_and_trailing_escape() {
+        use super::find_next_quote_bytes;
+        let step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        assert_eq!(
+            find_next_quote_bytes(br#"a "b\"c" d"#, 0, i32::from(b'"'), b"\\", step),
+            Some(2)
+        );
+        assert_eq!(
+            find_next_quote_bytes(br#"a "b\"c" d"#, 3, i32::from(b'"'), b"\\", step),
+            Some(7)
+        );
+        assert_eq!(
+            find_next_quote_bytes(br#"a "b\\" d"#, 3, i32::from(b'"'), b"\\", step),
+            Some(6)
+        );
+        assert_eq!(
+            find_next_quote_bytes(br#"abc\"#, 0, i32::from(b'"'), b"\\", step),
+            None
+        );
+        assert_eq!(
+            find_next_quote_bytes(br#"abc"#, 0, i32::from(b'"'), b"", step),
+            None
+        );
+        assert_eq!(
+            find_next_quote_bytes("한\"글\"".as_bytes(), 0, i32::from(b'"'), b"\\", step),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn find_prev_quote_bytes_handles_even_odd_escapes_and_utf8() {
+        use super::find_prev_quote_bytes;
+        let head = |buf: &[u8], idx: usize| {
+            let mut off = 0;
+            while idx > off && (buf[idx - off] & 0xc0) == 0x80 {
+                off += 1;
+            }
+            off
+        };
+        assert_eq!(
+            find_prev_quote_bytes(br#"a "b" c"#, 6, i32::from(b'"'), b"\\", head),
+            4
+        );
+        assert_eq!(
+            find_prev_quote_bytes(br#"a \"b"#, 4, i32::from(b'"'), b"\\", head),
+            0
+        );
+        assert_eq!(
+            find_prev_quote_bytes(br#"a \\"b"#, 5, i32::from(b'"'), b"\\", head),
+            4
+        );
+        assert_eq!(
+            find_prev_quote_bytes(br#"no quote"#, 5, i32::from(b'"'), b"\\", head),
+            0
+        );
+        assert_eq!(
+            find_prev_quote_bytes(
+                "한\"글".as_bytes(),
+                "한\"글".len(),
+                i32::from(b'"'),
+                b"\\",
+                head
+            ),
+            3
+        );
     }
 }
