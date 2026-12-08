@@ -314,8 +314,7 @@ fn tree_has_signs(tree: &crate::marktree::Tree) -> bool {
 }
 
 pub(crate) fn buf_has_signs(buffer: BufferRef) -> bool {
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree.
-    unsafe { tree_has_signs(&*tree(buffer)) }
+    with_buf_tree(buffer, |t| tree_has_signs(t))
 }
 
 pub(crate) fn sign_cmd_idx_bytes(word: &[u8]) -> i32 {
@@ -398,14 +397,14 @@ pub unsafe extern "C" fn init_sign_text(
     // SAFETY: Caller passes writable `output` (2 `u32` slots) and NUL-terminated `text` on the main thread.
     unsafe {
         let len = garray::string_len(text);
+        let bytes = core::slice::from_raw_parts_mut(text, len + 1);
         let new_len = if definition.is_null() {
             len
         } else {
-            let n = unescape_sign_text_in_place(core::slice::from_raw_parts_mut(text, len));
-            *text.add(n) = 0;
+            let n = unescape_sign_text_in_place(&mut bytes[..len]);
+            bytes[n] = 0;
             n
         };
-        let end = text.add(new_len);
         let arabic = *crate::startup::globals_retired::p_arshape
             .get()
             .cast_const()
@@ -418,8 +417,9 @@ pub unsafe extern "C" fn init_sign_text(
                 == 0;
         let out = &mut *output.cast::<[u32; 2]>();
         let mut cells = 0i32;
-        let mut s = text;
-        while s < end {
+        let mut offset = 0usize;
+        while offset < new_len {
+            let s = bytes[offset..].as_ptr();
             let mut code = 0;
             let mut length = 0;
             let sc = crate::render::decode_cluster(
@@ -456,11 +456,13 @@ pub unsafe extern "C" fn init_sign_text(
                 out[cells as usize + 1] = 0;
             }
             cells += width;
-            s = s.add(length as usize);
+            offset += length as usize;
         }
-        if s != end || cells > 2 {
-            if !definition.is_null() {
-                report_sign_error(SignError::InvalidSignText, CStr::from_ptr(text.cast()));
+        if offset != new_len || cells > 2 {
+            if !definition.is_null()
+                && let Ok(cstr) = CStr::from_bytes_until_nul(bytes)
+            {
+                report_sign_error(SignError::InvalidSignText, cstr);
             }
             return 0;
         }
@@ -510,17 +512,20 @@ pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, prior
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
             });
         }
-        if let Some(buf) = text_buf.as_mut()
-            && init_sign_text(sp, ptr::addr_of_mut!((*sp).text).cast(), buf.as_mut_ptr()) == 0
-        {
-            return 0;
+        if let Some(buf) = text_buf.as_mut() {
+            let mut text_cells = (*sp).text;
+            if init_sign_text(sp, text_cells.as_mut_ptr(), buf.as_mut_ptr()) == 0 {
+                return 0;
+            }
+            (*sp).text = text_cells;
         }
-        (*sp).priority = priority;
+        let def = &mut *sp;
+        def.priority = priority;
         for (arg, dst) in [
-            (line, ptr::addr_of_mut!((*sp).line)),
-            (highlight, ptr::addr_of_mut!((*sp).highlight)),
-            (cursorline, ptr::addr_of_mut!((*sp).cursorline)),
-            (number, ptr::addr_of_mut!((*sp).number)),
+            (line, &mut def.line),
+            (highlight, &mut def.highlight),
+            (cursorline, &mut def.cursorline),
+            (number, &mut def.number),
         ] {
             if let Some(bytes) = arg {
                 *dst = if bytes.is_empty() {
@@ -540,11 +545,11 @@ pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, prior
             };
             for sh in slice {
                 if !sh.sign_name.is_null() && CStr::from_ptr(sh.sign_name.cast()) == name {
-                    sh.text = (*sp).text;
-                    sh.highlight = (*sp).highlight;
-                    sh.line_highlight = (*sp).line;
-                    sh.number_highlight = (*sp).number;
-                    sh.cursorline_highlight = (*sp).cursorline;
+                    sh.text = def.text;
+                    sh.highlight = def.highlight;
+                    sh.line_highlight = def.line;
+                    sh.number_highlight = def.number;
+                    sh.cursorline_highlight = def.cursorline;
                     if !redrawn {
                         for win in crate::value::window::host::windows_live_iter() {
                             if let Some(buf) = win.buffer()
@@ -608,6 +613,11 @@ pub(crate) fn sign_get_info_dict(sp: &Definition) -> *mut Dict {
     if sp.priority > 0 {
         dict.add_number(b"priority", i64::from(sp.priority));
     }
+    let mut text_buffer = [0u8; 64];
+    let has_text = sp.text[0] != 0;
+    if has_text {
+        describe_sign_text_into(&mut text_buffer, &sp.text);
+    }
     let dict_ptr = dict.into_raw();
     // SAFETY: `sp` is a live sign `Definition` on the main editor thread; dict/highlight APIs are live.
     unsafe {
@@ -615,10 +625,8 @@ pub(crate) fn sign_get_info_dict(sp: &Definition) -> *mut Dict {
         if !sp.icon.is_null() {
             put_text(dict_ptr, c"icon", sp.icon);
         }
-        if sp.text[0] != 0 {
-            let mut buffer = [0u8; 64];
-            describe_sign_text_into(&mut buffer, &sp.text);
-            put_text(dict_ptr, c"text", buffer.as_ptr());
+        if has_text {
+            put_text(dict_ptr, c"text", text_buffer.as_ptr());
         }
         for (key, id) in [
             (c"linehl", sp.line),
@@ -744,6 +752,23 @@ pub(crate) fn tree(buffer: BufferRef) -> *mut crate::marktree::Tree {
     unsafe { buffer.field(reovim_state::typed_refs::buf::MARKTREE).cast() }
 }
 
+fn with_buf_tree<R>(buffer: BufferRef, f: impl FnOnce(&mut crate::marktree::Tree) -> R) -> R {
+    // SAFETY: `buffer` is a live `BufferRef` with an initialized inline `MARKTREE` on the main editor thread.
+    let tree_ref = unsafe {
+        &mut *buffer
+            .field(reovim_state::typed_refs::buf::MARKTREE)
+            .cast::<crate::marktree::Tree>()
+    };
+    f(tree_ref)
+}
+
+fn lookup_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> crate::marktree::Key {
+    let lookup_id = crate::marktree::lookup_id(ns, id, false);
+    with_buf_tree(buffer, |t| {
+        crate::marktree::iterator::marktree_lookup(t, lookup_id, None)
+    })
+}
+
 pub(crate) fn mark_decor(mark: crate::marktree::Key) -> crate::decoration::InlineDecoration {
     // SAFETY: `marktree::DecorData` and `decoration::InlineData` share the identical C union layout.
     let data = unsafe {
@@ -842,16 +867,7 @@ pub(crate) fn buf_mod_sign(
     if ns < 0 || (group.is_some() && ns == 0) {
         return 0;
     }
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree.
-    let mark = unsafe {
-        crate::marktree::iterator::marktree_lookup_ns(
-            tree(buffer),
-            ns as u32,
-            *id,
-            false,
-            ptr::null_mut(),
-        )
-    };
+    let mark = lookup_sign_mark(buffer, ns as u32, *id);
     if mark.pos.row >= 0 {
         buf_set_sign(buffer, id, group, priority, mark.pos.row + 1, sp);
     }
@@ -863,18 +879,7 @@ pub(crate) fn buf_findsign(buffer: BufferRef, id: i32, group: Option<&CStr>) -> 
     if ns < 0 || (group.is_some() && ns == 0) {
         return 0;
     }
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree.
-    unsafe {
-        crate::marktree::iterator::marktree_lookup_ns(
-            tree(buffer),
-            ns as u32,
-            id as u32,
-            false,
-            ptr::null_mut(),
-        )
-        .pos
-        .row + 1
-    }
+    lookup_sign_mark(buffer, ns as u32, id as u32).pos.row + 1
 }
 
 fn compare_sign_rows(a_row: i32, b_row: i32) -> Option<Ordering> {
@@ -884,20 +889,27 @@ fn compare_sign_rows(a_row: i32, b_row: i32) -> Option<Ordering> {
     }
 }
 
+fn compare_sign_highlights(
+    sa: &SignHighlight,
+    a_id: u32,
+    sb: &SignHighlight,
+    b_id: u32,
+) -> Ordering {
+    (sb.priority, b_id, sb.sign_add_id).cmp(&(sa.priority, a_id, sa.sign_add_id))
+}
+
 pub(crate) fn sign_row_cmp(a: &crate::marktree::Key, b: &crate::marktree::Key) -> Ordering {
     if let Some(ord) = compare_sign_rows(a.pos.row, b.pos.row) {
         return ord;
     }
     // SAFETY: Both `a` and `b` are sign marktree keys with valid sign decoration indices.
-    unsafe {
+    let (sa, sb) = unsafe {
         let sa = crate::decoration::reovim_decor_find_sign(mark_decor(*a));
         let sb = crate::decoration::reovim_decor_find_sign(mark_decor(*b));
         assert!(!sa.is_null() && !sb.is_null());
-        let ia = crate::decoration::SignItem { sign: sa, id: a.id };
-        let ib = crate::decoration::SignItem { sign: sb, id: b.id };
-        crate::decoration::reovim_sign_item_cmp(ptr::addr_of!(ia).cast(), ptr::addr_of!(ib).cast())
-            .cmp(&0)
-    }
+        (&*sa, &*sb)
+    };
+    compare_sign_highlights(sa, a.id, sb, b.id)
 }
 
 fn is_matching_sign_ns(ns: i64, mark_ns: u32) -> bool {
@@ -1054,7 +1066,7 @@ pub(crate) fn sign_unplace(
     result
 }
 
-pub(crate) fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict {
+fn sign_get_placed_info_dict_mut<'a>(mark: crate::marktree::Key) -> value::DictMut<'a> {
     let mut dict = value::DictMut::alloc().expect("sign placed info dict alloc");
     dict.add_number(b"id", mark.id as i32 as i64);
     dict.add_number(b"lnum", (mark.pos.row + 1) as i64);
@@ -1063,85 +1075,34 @@ pub(crate) fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict
     unsafe {
         let sign = &*crate::decoration::reovim_decor_find_sign(mark_decor(mark));
         dict.add_number(b"priority", sign.priority as i64);
-        let dict_ptr = dict.into_raw();
+        let dict_ptr = dict.as_ptr();
         put_text(dict_ptr, c"name", sign_get_name(sign));
         put_text(dict_ptr, c"group", group_ptr);
-        dict_ptr
     }
+    dict
+}
+
+pub(crate) fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict {
+    sign_get_placed_info_dict_mut(mark).into_raw()
 }
 
 const SIGN_META_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 
-pub(crate) fn get_buffer_signs(buffer: BufferRef) -> *mut List {
-    use crate::marktree::iterator::*;
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main thread.
-    unsafe {
-        let list = value::reovim_tv_list_alloc(-3);
-        let mut itr = crate::marktree::Iter::default();
-        let t = tree(buffer);
-        if crate::marktree::has_invalidated_mark() {
-            marktree_itr_get(t, 0, 0, &mut itr);
-            while !itr.node.is_null() {
-                let mark = marktree_itr_current(&itr);
-                if mark.flags & crate::marktree::END == 0 && is_sign(mark) {
-                    value::reovim_tv_list_append_dict(list, sign_get_placed_info_dict(mark));
-                }
-                marktree_itr_next(t, &mut itr);
-            }
-        } else {
-            let mut has = marktree_itr_get_filter(
-                t,
-                0,
-                0,
-                i32::MAX,
-                i32::MAX,
-                SIGN_META_FILTER.as_ptr(),
-                &mut itr,
-            );
-            while has {
-                let mark = marktree_itr_current(&itr);
-                value::reovim_tv_list_append_dict(list, sign_get_placed_info_dict(mark));
-                has = marktree_itr_next_filter(
-                    t,
-                    &mut itr,
-                    i32::MAX,
-                    i32::MAX,
-                    SIGN_META_FILTER.as_ptr(),
-                );
-            }
-        }
-        list
-    }
-}
-
-/// # Safety
-pub(crate) fn sign_get_placed_in_buf(
+fn visit_buffer_sign_marks(
     buffer: BufferRef,
     line: i32,
     id: i32,
-    group: Option<&CStr>,
-    out: &mut List,
+    ns: i64,
+    mut visit: impl FnMut(crate::marktree::Key),
 ) {
     use crate::marktree::iterator::*;
-    let mut dict = value::DictMut::alloc().expect("sign placed buf dict alloc");
-    let ns = group_get_ns(group);
-    // SAFETY: `buffer` is a live `BufferRef` and `out` is a valid writable `List` on the main thread.
+    let t = tree(buffer);
+    let mut itr = crate::marktree::Iter::default();
+    let start_row = if line != 0 { line - 1 } else { 0 };
+    let stop_row = if line != 0 { line } else { i32::MAX };
+    let stop_col = if line != 0 { 0 } else { i32::MAX };
+    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main thread.
     unsafe {
-        let nr = buffer.number();
-        dict.add_number(b"bufnr", nr as i64);
-        let list = value::reovim_tv_list_alloc(-3);
-        let dict_ptr = dict.into_raw();
-        value::reovim_tv_list_append_dict(out, dict_ptr);
-        value::reovim_tv_dict_add_list(dict_ptr, c"signs".as_ptr().cast(), 5, list);
-        if !buf_has_signs(buffer) || ns < 0 {
-            return;
-        }
-        let t = tree(buffer);
-        let mut itr = crate::marktree::Iter::default();
-        let mut signs: Vec<crate::marktree::Key> = Vec::new();
-        let start_row = if line != 0 { line - 1 } else { 0 };
-        let stop_row = if line != 0 { line } else { i32::MAX };
-        let stop_col = if line != 0 { 0 } else { i32::MAX };
         if crate::marktree::has_invalidated_mark() {
             marktree_itr_get(t, start_row, 0, &mut itr);
             while !itr.node.is_null() {
@@ -1153,7 +1114,7 @@ pub(crate) fn sign_get_placed_in_buf(
                     && sign_matches_filter(mark, ns, line, id)
                     && is_sign(mark)
                 {
-                    signs.push(mark);
+                    visit(mark);
                 }
                 marktree_itr_next(t, &mut itr);
             }
@@ -1170,7 +1131,7 @@ pub(crate) fn sign_get_placed_in_buf(
             while has {
                 let mark = marktree_itr_current(&itr);
                 if sign_matches_filter(mark, ns, line, id) {
-                    signs.push(mark);
+                    visit(mark);
                 }
                 has = marktree_itr_next_filter(
                     t,
@@ -1181,11 +1142,48 @@ pub(crate) fn sign_get_placed_in_buf(
                 );
             }
         }
-        signs.sort_unstable_by(sign_row_cmp);
-        for &mark in signs.as_slice() {
-            value::reovim_tv_list_append_dict(list, sign_get_placed_info_dict(mark));
-        }
     }
+}
+
+pub(crate) fn get_buffer_signs(buffer: BufferRef) -> *mut List {
+    // SAFETY: `reovim_tv_list_alloc(-3)` returns a live `List` on the main editor thread.
+    let mut list = unsafe { value::ListMut::from_raw(value::reovim_tv_list_alloc(-3)) }
+        .expect("buffer signs list alloc");
+    visit_buffer_sign_marks(buffer, 0, 0, u32::MAX as i64, |mark| {
+        list.append_dict(sign_get_placed_info_dict_mut(mark));
+    });
+    list.as_ptr()
+}
+
+/// # Safety
+pub(crate) fn sign_get_placed_in_buf(
+    buffer: BufferRef,
+    line: i32,
+    id: i32,
+    group: Option<&CStr>,
+    out: &mut List,
+) {
+    let ns = group_get_ns(group);
+    // SAFETY: `buffer` is a live `BufferRef` and `out` is a live writable `List` on the main thread.
+    let (nr, mut out_list) = unsafe {
+        (
+            buffer.number(),
+            value::ListMut::from_raw(out).expect("non-null List"),
+        )
+    };
+    let mut dict = value::DictMut::alloc().expect("sign placed buf dict alloc");
+    dict.add_number(b"bufnr", i64::from(nr));
+    let mut signs = Vec::new();
+    if buf_has_signs(buffer) && ns >= 0 {
+        visit_buffer_sign_marks(buffer, line, id, ns, |mark| signs.push(mark));
+        signs.sort_unstable_by(sign_row_cmp);
+    }
+    dict.add_new_list(b"signs", -3, |list| {
+        for &mark in &signs {
+            list.append_dict(sign_get_placed_info_dict_mut(mark));
+        }
+    });
+    out_list.append_dict(dict);
 }
 
 pub(crate) fn sign_get_placed(
@@ -1297,17 +1295,14 @@ const MESSAGE_END: value::Value = value::Value {
 
 pub(crate) fn report_plain_error(err: SignError) {
     debug_assert!(err.is_plain_emsg());
-    // SAFETY: `ERROR_TEXTS` has 14 static NUL-terminated entries matching `SignError`.
-    unsafe {
-        let format = *host_error_texts().add(err.index());
-        crate::message::reovim_emsg(format);
-    }
+    report_sign_error(err, c"");
 }
 
 pub(crate) fn report_sign_error(err: SignError, text: &CStr) {
     // SAFETY: `ERROR_TEXTS` has 14 static NUL-terminated entries and `text` is a valid `&CStr`.
     unsafe {
-        let format = *host_error_texts().add(err.index());
+        let texts = core::slice::from_raw_parts(host_error_texts(), 14);
+        let format = texts[err.index()];
         if err.is_plain_emsg() {
             crate::message::reovim_emsg(format);
         } else {
@@ -1319,11 +1314,8 @@ pub(crate) fn report_sign_error(err: SignError, text: &CStr) {
 pub(crate) fn report_invalid_id(id: i32) {
     // SAFETY: `MESSAGE_FORMATS[6]` is a static NUL-terminated `"E157: Invalid sign ID: %d"` format string.
     unsafe {
-        crate::message::typed_error_value(
-            *host_message_formats().add(6),
-            message_number(id as i64),
-            false,
-        );
+        let formats = core::slice::from_raw_parts(host_message_formats(), 7);
+        crate::message::typed_error_value(formats[6], message_number(id as i64), false);
     }
 }
 
@@ -1375,9 +1367,9 @@ pub(crate) unsafe fn show_message(
 ) {
     // SAFETY: `MESSAGE_FORMATS` has 7 static entries; caller passes null or valid NUL-terminated C strings.
     unsafe {
-        let translated = |index: usize| *host_message_formats().add(index);
+        let formats = core::slice::from_raw_parts(host_message_formats(), 7);
         match code {
-            0 => crate::message::reovim_msg_puts_title(translated(0)),
+            0 => crate::message::reovim_msg_puts_title(formats[0]),
             1 => crate::message::reovim_msg_putchar(10),
             2 => {
                 let mut buffer = [0u8; 480];
@@ -1437,7 +1429,7 @@ pub(crate) unsafe fn show_message(
             6 => {
                 crate::message::reovim_msg_outtrans(text, 0, false);
             }
-            7 => crate::message::reovim_msg_puts(translated(5)),
+            7 => crate::message::reovim_msg_puts(formats[5]),
             8 => crate::message::reovim_msg_puts(c" text=".as_ptr().cast()),
             9 => {
                 let mut buffer = [0u8; 480];
@@ -1671,5 +1663,52 @@ mod signs_safe_tests {
             b"    line=12  id=7  group=g1  name=err  priority=10"
         );
         assert_eq!(line_buf[l_len], 0);
+    }
+
+    #[test]
+    fn compare_sign_highlights_orders_by_priority_then_id() {
+        use core::cmp::Ordering;
+        let make_sh = |priority: u16, add_id: i32| crate::decoration::SignHighlight {
+            flags: 1,
+            priority,
+            highlight: 0,
+            text: [0, 0],
+            sign_name: core::ptr::null_mut(),
+            sign_add_id: add_id,
+            number_highlight: 0,
+            line_highlight: 0,
+            cursorline_highlight: 0,
+            next: u32::MAX,
+            url: core::ptr::null(),
+        };
+        let high_prio = make_sh(20, 1);
+        let low_prio = make_sh(10, 5);
+        assert_eq!(
+            super::compare_sign_highlights(&high_prio, 1, &low_prio, 99),
+            Ordering::Less
+        );
+        assert_eq!(
+            super::compare_sign_highlights(&low_prio, 99, &high_prio, 1),
+            Ordering::Greater
+        );
+        // Same priority: higher id sorts earlier (Less).
+        let a = make_sh(10, 1);
+        let b = make_sh(10, 1);
+        assert_eq!(super::compare_sign_highlights(&a, 8, &b, 3), Ordering::Less);
+        assert_eq!(
+            super::compare_sign_highlights(&a, 3, &b, 8),
+            Ordering::Greater
+        );
+        // Same priority and id: higher sign_add_id sorts earlier (Less).
+        let older = make_sh(10, 2);
+        let newer = make_sh(10, 9);
+        assert_eq!(
+            super::compare_sign_highlights(&newer, 5, &older, 5),
+            Ordering::Less
+        );
+        assert_eq!(
+            super::compare_sign_highlights(&older, 5, &older, 5),
+            Ordering::Equal
+        );
     }
 }

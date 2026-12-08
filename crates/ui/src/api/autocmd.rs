@@ -10,10 +10,7 @@ use crate::{
     upcalls as executor,
     value::{Callback, CallbackPayload, expression},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 #[repr(C)]
 pub struct ClearOptions {
     pub present: u64,
@@ -110,7 +107,7 @@ fn expect(e: &mut Error, key: &CStr, want: &CStr, kind: i32) {
     helpers::expect_cstr_bytes(e, key, want.to_bytes(), Some(actual));
 }
 
-use super::helpers::{invalid_str as invalid, set_exception as fail};
+use super::helpers::set_exception as fail;
 
 fn conflict(e: &mut Error, a: &CStr, b: &CStr) {
     helpers::set_conflict(e, a, b);
@@ -143,6 +140,72 @@ fn boolean(b: bool) -> Object {
 
 use super::helpers::reovim_api_cstr_as_string as borrowed;
 
+const fn cstr_to_api_string(s: &CStr) -> String {
+    String {
+        data: s.as_ptr().cast_mut().cast(),
+        size: s.to_bytes().len(),
+    }
+}
+
+/// Decoded Neovim API `Object` value extracted at the ABI boundary.
+#[derive(Clone, Copy)]
+enum ApiValue<'a> {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Float(f64),
+    String(String, &'a [u8]),
+    Array(Array, &'a [Object]),
+    Dict(Dict),
+    LuaRef(i32),
+    Buffer(i64),
+    Window(i64),
+    Tabpage(i64),
+    ScriptRef(Option<(crate::script::ScriptEngine, i32)>),
+}
+
+impl<'a> ApiValue<'a> {
+    fn decode(o: Object) -> Option<Self> {
+        // SAFETY: `o.kind` selects the active initialized field of `o.data`; string/array
+        // payloads are valid for `size` elements whenever `size > 0` and the pointer is non-null.
+        unsafe {
+            Some(match o.kind {
+                0 => Self::Nil,
+                1 => Self::Boolean(o.data.boolean),
+                2 => Self::Integer(o.data.integer),
+                3 => Self::Float(o.data.floating),
+                4 => {
+                    let s = o.data.string;
+                    let bytes = if s.size == 0 || s.data.is_null() {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(s.data, s.size)
+                    };
+                    Self::String(s, bytes)
+                }
+                5 => {
+                    let arr = o.data.array;
+                    let items = if arr.size == 0 || arr.items.is_null() {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(arr.items, arr.size)
+                    };
+                    Self::Array(arr, items)
+                }
+                6 => Self::Dict(o.data.dict),
+                7 => Self::LuaRef(o.data.lua_ref),
+                8 => Self::Buffer(o.data.integer),
+                9 => Self::Window(o.data.integer),
+                10 => Self::Tabpage(o.data.integer),
+                crate::script::api_object::SCRIPT_REF => {
+                    Self::ScriptRef(crate::script::api_object::script_ref_parts(&o))
+                }
+                _ => return None,
+            })
+        }
+    }
+}
+
 /// Pure Safe Rust formatter for `<buffer=N>` autocmd patterns.
 fn format_buflocal_pattern(id: i32, out: &mut [u8; 25]) -> usize {
     let mut number = [0u8; 11];
@@ -167,33 +230,107 @@ fn format_buflocal_pattern(id: i32, out: &mut [u8; 25]) -> usize {
     9 + digits.len()
 }
 
-unsafe fn array_slice<'a>(arr: Array) -> &'a [Object] {
-    if arr.items.is_null() || arr.size == 0 {
-        &[]
+/// Pure Safe Rust resolver for `<buffer>`, `<buffer=abuf>`, and `<buffer=N>` pattern targets.
+fn resolve_buflocal_nr(pat: &[u8], curbuf_nr: i32, autocmd_nr: i32) -> i32 {
+    debug_assert!(reovim_base::text::is_buflocal_pattern(pat));
+    let raw = if pat.len() == 8 {
+        curbuf_nr
+    } else if pat.len() > 9 && pat[7] == b'=' {
+        if pat.eq_ignore_ascii_case(b"<buffer=abuf>") {
+            autocmd_nr
+        } else {
+            let digits = &pat[8..pat.len() - 1];
+            if digits.iter().all(u8::is_ascii_digit) {
+                core::str::from_utf8(digits)
+                    .ok()
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            }
+        }
     } else {
-        // SAFETY: Caller guarantees `arr.items` points to `arr.size` initialized `Object`s.
-        unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
+        0
+    };
+    if raw == 0 { curbuf_nr } else { raw }
+}
+
+/// Safe Rust autocmd pattern filter for `nvim_get_autocmds`, avoiding arena allocation.
+#[derive(Clone, Copy)]
+enum PatternFilter<'a> {
+    Borrowed(&'a [u8]),
+    Inline { buf: [u8; 25], len: usize },
+}
+
+impl<'a> PatternFilter<'a> {
+    fn from_pattern_bytes(bytes: &'a [u8]) -> Self {
+        let trimmed = helpers::truncate_at_nul(bytes);
+        if reovim_base::text::is_buflocal_pattern(trimmed) {
+            let nr = resolve_buflocal_nr(
+                trimmed,
+                crate::value::window::host::curbuf_live().map_or(0, |b| b.number()),
+                reovim_base::editor_globals::autocmd_bufnr(),
+            );
+            Self::from_buf_nr(nr)
+        } else {
+            Self::Borrowed(trimmed)
+        }
+    }
+
+    fn from_buf_nr(nr: i32) -> Self {
+        let mut buf = [0u8; 25];
+        let len = format_buflocal_pattern(nr, &mut buf);
+        Self::Inline { buf, len }
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Inline { buf, len } => &buf[..*len],
+        }
     }
 }
 
-fn commands_slice(cmds: &Commands) -> &[Command] {
-    if cmds.items.is_null() || cmds.size == 0 {
-        &[]
-    } else {
-        // SAFETY: `cmds` is a valid `Commands` buffer returned by `aucmd_get` for `cmds.size` entries.
-        unsafe { core::slice::from_raw_parts(cmds.items, cmds.size) }
+/// Pure Safe Rust iterator over comma-separated autocmd patterns (respecting `{...}` and `\,`).
+struct AutocmdPatternIter<'a>(&'a [u8]);
+
+impl<'a> Iterator for AutocmdPatternIter<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (offset, len) = reovim_base::text::autocmd_pattern_span_bytes(self.0);
+        if len == 0 {
+            self.0 = &[];
+            return None;
+        }
+        let pat = &self.0[offset..offset + len];
+        self.0 = &self.0[offset + len..];
+        Some(pat)
     }
 }
 
-fn put(d: &mut Dict, k: &CStr, v: Object) {
+fn split_autocmd_patterns(bytes: &[u8]) -> AutocmdPatternIter<'_> {
+    AutocmdPatternIter(helpers::truncate_at_nul(bytes))
+}
+
+fn autocmds_for_event(ev: i32) -> &'static [Command] {
+    // SAFETY: `au_get_autocmds_for_event` returns a valid `Commands` descriptor for `ev` on the main thread.
+    unsafe {
+        let cmds = &*au_get_autocmds_for_event(ev);
+        if cmds.items.is_null() || cmds.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(cmds.items, cmds.size)
+        }
+    }
+}
+
+fn put(d: &mut Dict, k: &'static CStr, v: Object) {
     assert!(!d.items.is_null() && d.size < d.capacity);
     // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
     unsafe {
         d.items.add(d.size).write(Pair {
-            key: String {
-                data: k.as_ptr().cast_mut().cast(),
-                size: k.to_bytes().len(),
-            },
+            key: cstr_to_api_string(k),
             value: v,
         });
         d.size += 1
@@ -203,195 +340,185 @@ fn put(d: &mut Dict, k: &CStr, v: Object) {
 fn array_from(a: Option<&mut Arena>, values: &[Object]) -> Array {
     let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
     // SAFETY: `a` is a valid arena pointer (or null for heap allocation) on the main thread.
+    unsafe { helpers::arena_array_from_slice(a, values) }
+}
+
+fn arena_copy_bytes(a: Option<&mut Arena>, bytes: &[u8]) -> String {
+    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `a` is a valid arena pointer (or null) and `bytes` is readable for `bytes.len()` bytes.
     unsafe {
-        let mut out = helpers::arena_array(a, values.len());
-        if !values.is_empty() {
-            ptr::copy_nonoverlapping(values.as_ptr(), out.items, values.len());
-        }
-        out.size = values.len();
-        out
+        helpers::arena_string(
+            a,
+            String {
+                data: bytes.as_ptr().cast_mut(),
+                size: bytes.len(),
+            },
+        )
     }
 }
 
-fn unpack(
+fn unpack<'a>(
     v: Object,
     k: &CStr,
     required_value: bool,
-    a: Option<&mut Arena>,
     e: &mut Error,
-) -> Array {
-    // SAFETY: `v` is a valid API `Object`, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        match v.kind {
-            4 => array_from(a, &[v]),
-            5 => {
-                if helpers::check_strings(v.data.array, k.to_bytes(), true, e) {
-                    v.data.array
-                } else {
-                    helpers::empty_array()
-                }
+) -> Vec<(String, &'a [u8])> {
+    match ApiValue::decode(v) {
+        Some(ApiValue::String(s, bytes)) => vec![(s, bytes)],
+        Some(ApiValue::Array(arr, items)) => {
+            if !helpers::check_strings(arr, k.to_bytes(), true, e) {
+                return Vec::new();
             }
-            _ => {
-                if required_value || v.kind != 0 {
-                    expect(e, k, c"Array or String", v.kind);
-                }
-                helpers::empty_array()
+            items
+                .iter()
+                .filter_map(|&item| match ApiValue::decode(item) {
+                    Some(ApiValue::String(s, bytes)) => Some((s, bytes)),
+                    _ => None,
+                })
+                .collect()
+        }
+        _ => {
+            if required_value || v.kind != 0 {
+                expect(e, k, c"Array or String", v.kind);
             }
+            Vec::new()
         }
     }
 }
 
-fn group(v: Object, e: &mut Error) -> i32 {
-    // SAFETY: Main-thread augroup lookup with valid API `Object` `v` and live `Error` `e`.
-    unsafe {
-        match v.kind {
-            0 => AUGROUP_DEFAULT,
-            4 => {
-                let id = augroup_find(v.data.string.data);
-                if id == AUGROUP_ERROR {
-                    invalid(e, c"group", v.data.string.data, 0);
-                }
+fn resolve_group(v: Object, nil_group: i32, reject_negative: bool, e: &mut Error) -> i32 {
+    match ApiValue::decode(v) {
+        Some(ApiValue::Nil) => nil_group,
+        Some(ApiValue::String(s, bytes)) => {
+            // SAFETY: Main-thread augroup lookup with valid `ApiString` `s`.
+            let id = unsafe { augroup_find(s.data) };
+            let invalid_id = if reject_negative {
+                id < 0
+            } else {
+                id == AUGROUP_ERROR
+            };
+            if invalid_id {
+                helpers::invalid_cstr(
+                    e,
+                    c"group",
+                    Some(helpers::truncate_at_nul(bytes)),
+                    0,
+                    true,
+                );
+                AUGROUP_ERROR
+            } else {
                 id
             }
-            2 => {
-                let id = v.data.integer as i32;
+        }
+        Some(ApiValue::Integer(n)) => {
+            let id = n as i32;
+            // SAFETY: Main-thread augroup existence check for `id`.
+            let exists = unsafe {
                 let name = if id == 0 {
                     ptr::null_mut()
                 } else {
                     augroup_name(id)
                 };
-                if !augroup_exists(name) {
-                    invalid(e, c"group", ptr::null(), id as i64);
-                    AUGROUP_ERROR
-                } else {
-                    id
-                }
-            }
-            _ => {
-                expect(e, c"group", c"String or Integer", v.kind);
+                augroup_exists(name)
+            };
+            if !exists {
+                let display_n = if reject_negative { n } else { id as i64 };
+                helpers::invalid_cstr(e, c"group", None, display_n, true);
                 AUGROUP_ERROR
+            } else {
+                id
             }
         }
-    }
-}
-
-fn event(v: Object, e: &mut Error) -> i32 {
-    // SAFETY: Main-thread event lookup with valid API string `Object` `v` and live `Error` `e`.
-    unsafe {
-        let id = event_name2nr_str(v.data.string);
-        if id >= NUM_EVENTS {
-            invalid(e, c"event", v.data.string.data, 0);
+        _ => {
+            expect(e, c"group", c"String or Integer", v.kind);
+            AUGROUP_ERROR
         }
-        id
     }
 }
 
-fn local_pattern(a: Option<&mut Arena>, buf: i32, e: &mut Error) -> Object {
-    let Some(b) = helpers::find_buffer_live(buf, e) else {
-        return helpers::nil();
-    };
+fn lookup_event_id(s: String) -> i32 {
+    // SAFETY: Main-thread event lookup with valid `ApiString` `s`.
+    unsafe { event_name2nr_str(s) }
+}
+
+fn event(s: String, bytes: &[u8], e: &mut Error) -> i32 {
+    let id = lookup_event_id(s);
+    if id >= NUM_EVENTS {
+        helpers::invalid_cstr(
+            e,
+            c"event",
+            Some(helpers::truncate_at_nul(bytes)),
+            0,
+            true,
+        );
+    }
+    id
+}
+
+fn local_pattern(a: Option<&mut Arena>, buf: i32, e: &mut Error) -> Option<String> {
+    let b = helpers::find_buffer_live(buf, e)?;
     let mut text = [0u8; 25];
     let size = format_buflocal_pattern(b.number(), &mut text);
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `a` is a valid arena pointer (or null) and `text[..size]` is valid for `size` bytes.
-    obj_string(unsafe {
-        helpers::arena_string(
-            a,
-            String {
-                data: text.as_mut_ptr(),
-                size,
-            },
-        )
-    })
+    Some(arena_copy_bytes(a, &text[..size]))
 }
 
 fn patterns(
     pattern: Object,
     has_buf: bool,
     buf: i32,
-    fallback: Option<&CStr>,
-    a: Option<&mut Arena>,
+    fallback: Option<&'static CStr>,
+    mut a: Option<&mut Arena>,
     e: &mut Error,
-) -> Array {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `pattern` is a valid API `Object`, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        let mut inline_output = [helpers::nil(); 4];
-        let mut overflow_output = Vec::new();
-        let mut output_count = 0;
-        let mut push_output = |value| {
-            if output_count < inline_output.len() {
-                inline_output[output_count] = value;
-            } else {
-                if overflow_output.is_empty() {
-                    overflow_output.extend_from_slice(&inline_output);
-                }
-                overflow_output.push(value);
+) -> Vec<String> {
+    let mut output = Vec::new();
+    match ApiValue::decode(pattern) {
+        Some(ApiValue::String(_, bytes)) => {
+            for pat in split_autocmd_patterns(bytes) {
+                output.push(arena_copy_bytes(a.as_deref_mut(), pat));
             }
-            output_count += 1;
-        };
-        let mut single = [pattern];
-        if pattern.kind != 0 {
-            let input = if pattern.kind == 4 {
-                Array {
-                    size: 1,
-                    capacity: 1,
-                    items: single.as_mut_ptr(),
-                }
-            } else if pattern.kind == 5 {
-                if !helpers::check_strings(pattern.data.array, b"pattern", true, e) {
-                    return helpers::empty_array();
-                }
-                pattern.data.array
-            } else {
-                expect(e, c"pattern", c"String or Table", pattern.kind);
-                return helpers::empty_array();
-            };
-            for item in array_slice(input) {
-                let mut pat = item.data.string.data.cast_const();
-                let mut len = aucmd_span_pattern(pat, &mut pat);
-                while len > 0 {
-                    push_output(obj_string(helpers::arena_string(
-                        a,
-                        String {
-                            data: pat.cast_mut(),
-                            size: len,
-                        },
-                    )));
-                    len = aucmd_span_pattern(pat.add(len), &mut pat);
-                }
-            }
-        } else if has_buf {
-            let value = local_pattern(a.as_mut(), buf, e);
-            if e.kind != -1 {
-                return helpers::empty_array();
-            }
-            push_output(value);
         }
-        if output_count == 0
-            && let Some(fb) = fallback
-        {
-            return array_from(a.as_mut(), &[obj_string(borrowed(fb.as_ptr().cast()))]);
+        Some(ApiValue::Array(arr, items)) => {
+            if !helpers::check_strings(arr, b"pattern", true, e) {
+                return Vec::new();
+            }
+            for &item in items {
+                if let Some(ApiValue::String(_, bytes)) = ApiValue::decode(item) {
+                    for pat in split_autocmd_patterns(bytes) {
+                        output.push(arena_copy_bytes(a.as_deref_mut(), pat));
+                    }
+                }
+            }
         }
-        let output = if output_count <= inline_output.len() {
-            &inline_output[..output_count]
-        } else {
-            overflow_output.as_slice()
-        };
-        array_from(a.as_mut(), output)
+        Some(ApiValue::Nil) => {
+            if has_buf {
+                let Some(value) = local_pattern(a, buf, e) else {
+                    return Vec::new();
+                };
+                output.push(value);
+            }
+        }
+        _ => {
+            expect(e, c"pattern", c"String or Table", pattern.kind);
+            return Vec::new();
+        }
     }
+    if output.is_empty()
+        && let Some(fb) = fallback
+    {
+        output.push(cstr_to_api_string(fb));
+    }
+    output
 }
 
-unsafe fn clear_one(event: i32, pat: *const u8, group: i32, e: &mut Error) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `pat` and live `Error` `e` on the main thread.
-    unsafe {
-        if do_autocmd_event(event, pat, false, 0, c"".as_ptr().cast(), true, group) == 0 {
-            fail(e, b"Failed to clear autocmd");
-            false
-        } else {
-            true
-        }
+fn clear_event_pattern(event: i32, pat: String, group: i32, e: &mut Error) -> bool {
+    // SAFETY: `pat.data` is NUL-terminated (from `arena_copy_bytes` or static `c""`) and `e` is live.
+    let ok = unsafe {
+        do_autocmd_event(event, pat.data, false, 0, c"".as_ptr().cast(), true, group) != 0
+    };
+    if !ok {
+        fail(e, b"Failed to clear autocmd");
     }
+    ok
 }
 
 fn del(id: i64, e: &mut Error) {
@@ -408,35 +535,34 @@ fn del(id: i64, e: &mut Error) {
 }
 
 fn group_del_name(name: String, e: &mut Error) {
-    // SAFETY: Main-thread augroup deletion with valid `ApiString` `name` and live `Error` `e`.
-    unsafe {
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        augroup_del(name.data, false);
-        helpers::try_leave(&saved, e);
-    }
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: Main-thread augroup deletion with valid NUL-terminated `ApiString` `name`.
+    unsafe { augroup_del(name.data, false) };
+    helpers::try_leave(&saved, e);
 }
 
 fn group_del_id(id: i64, e: &mut Error) {
-    // SAFETY: `e` is a live `Error` and augroup tables are initialized on the main editor thread.
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: Main-thread augroup lookup and deletion for `id`.
     unsafe {
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
         let name = if id == 0 {
             ptr::null_mut()
         } else {
             augroup_name(id as i32)
         };
         augroup_del(name, false);
-        helpers::try_leave(&saved, e);
     }
+    helpers::try_leave(&saved, e);
 }
 
 fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> i64 {
-    // SAFETY: Main-thread augroup creation with valid `ApiString` `name` and live `Error` `e`.
+    let clear = o.present & GROUP_CLEAR == 0 || o.clear;
+    let old = helpers::sctx(channel);
+    // SAFETY: Main-thread augroup creation with valid NUL-terminated `ApiString` `name`;
+    // restores the prior script context when `augroup_add` succeeds.
     unsafe {
-        let clear = o.present & GROUP_CLEAR == 0 || o.clear;
-        let old = helpers::sctx(channel);
         let id = augroup_add(name.data);
         if id == AUGROUP_ERROR {
             fail(e, b"Failed to set augroup");
@@ -449,6 +575,34 @@ fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> 
         id as i64
     }
 }
+
+fn lua_ref_is_function(reference: i32) -> bool {
+    // SAFETY: Main-thread Lua registry check for `reference`.
+    unsafe { executor::reovim_lua_ref_is_function(reference) }
+}
+
+fn dup_api_cstr(s: String) -> *mut u8 {
+    // SAFETY: `s` is a valid `ApiString` whose bytes are readable for `s.size`.
+    unsafe { helpers::string_cstr(s) }
+}
+
+struct OwnedCreateResources {
+    command: *mut u8,
+    callback: Callback,
+}
+
+impl Drop for OwnedCreateResources {
+    fn drop(&mut self) {
+        if !self.command.is_null() {
+            // SAFETY: `self.command` was allocated via `helpers::string_cstr` (`reovim_xstrndup`).
+            unsafe { crate::allocation::reovim_xfree(self.command.cast()) };
+        } else {
+            // SAFETY: `self.callback` holds valid callback resources initialized in `create`.
+            unsafe { expression::reovim_callback_free(&mut self.callback) };
+        }
+    }
+}
+
 fn create(
     channel: u64,
     ev: Object,
@@ -456,473 +610,410 @@ fn create(
     a: Option<&mut Arena>,
     e: &mut Error,
 ) -> i64 {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `ev`/`o` are valid API objects, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        let mut id = -1;
-        let mut command = ptr::null_mut();
-        let mut callback = Callback {
+    let events = unpack(ev, c"event", true, e);
+    if e.kind != -1 {
+        return -1;
+    }
+    let has = |n: usize| o.present & CREATE_BITS[n] != 0;
+    if has(2) && has(3) {
+        conflict(e, c"callback", c"command");
+        return -1;
+    }
+    let mut res = OwnedCreateResources {
+        command: ptr::null_mut(),
+        callback: Callback {
             data: CallbackPayload {
                 pointer: ptr::null_mut(),
             },
             kind: 0,
-        };
-        'create: {
-            let events = unpack(ev, c"event", true, a.as_mut(), e);
-            if e.kind != -1 {
-                break 'create;
-            }
-            let has = |n: usize| o.present & CREATE_BITS[n] != 0;
-            if has(2) && has(3) {
-                conflict(e, c"callback", c"command");
-                break 'create;
-            }
-            if has(2) {
-                match o.callback.kind {
-                    7 => {
-                        let reference = o.callback.data.lua_ref;
-                        if reference == LUA_NOREF {
-                            helpers::invalid_cstr(e, c"callback", Some(b"<no value>"), 0, true);
-                            break 'create;
-                        }
-                        if !executor::reovim_lua_ref_is_function(reference) {
-                            helpers::invalid_cstr(
-                                e,
-                                c"callback",
-                                Some(b"<not a function>"),
-                                0,
-                                true,
-                            );
-                            break 'create;
-                        }
-                        callback.kind = 3;
-                        callback.data.lua_ref = reference;
-                        o.callback.data.lua_ref = LUA_NOREF;
-                    }
-                    crate::script::api_object::SCRIPT_REF => {
-                        // Native callable: the autocmd takes over the reference,
-                        // as with a Lua ref.
-                        let Some((engine, id)) =
-                            crate::script::api_object::script_ref_parts(&o.callback)
-                        else {
-                            helpers::invalid_cstr(
-                                e,
-                                c"callback",
-                                Some(b"<not a function>"),
-                                0,
-                                true,
-                            );
-                            break 'create;
-                        };
-                        callback.kind = engine.callback_kind();
-                        callback.data.lua_ref = id;
-                        o.callback = Object {
-                            kind: 0,
-                            data: ApiData { integer: 0 },
-                        };
-                    }
-                    4 => {
-                        callback.kind = 1;
-                        callback.data.pointer = helpers::string_cstr(o.callback.data.string).cast();
-                    }
-                    _ => {
-                        expect(
-                            e,
-                            c"callback",
-                            c"Lua function or Vim function name",
-                            o.callback.kind,
-                        );
-                        break 'create;
-                    }
+        },
+    };
+    if has(2) {
+        match ApiValue::decode(o.callback) {
+            Some(ApiValue::LuaRef(reference)) => {
+                if reference == LUA_NOREF {
+                    helpers::invalid_cstr(e, c"callback", Some(b"<no value>"), 0, true);
+                    return -1;
                 }
-            } else if has(3) {
-                command = helpers::string_cstr(o.command);
-            } else {
-                required(e, c"'command' or 'callback'");
-                break 'create;
-            }
-            let group = group(o.group, e);
-            if group == AUGROUP_ERROR {
-                break 'create;
-            }
-            let has = |n: usize| o.present & CREATE_BITS[n] != 0;
-            let has_buf = has(0) || has(1);
-            let buf = if has(1) { o.buf } else { o.buffer };
-            if has(0) && has(1) {
-                conflict(e, c"buf", c"buffer");
-                break 'create;
-            }
-            if has(8) && has_buf {
-                conflict(e, c"pattern", c"buf");
-                break 'create;
-            }
-            let pats = patterns(o.pattern, has_buf, buf, Some(c"*"), a.as_mut(), e);
-            if e.kind != -1 {
-                break 'create;
-            }
-            let desc = if has(4) { o.desc.data } else { ptr::null_mut() };
-            let event_items = array_slice(events);
-            if event_items.is_empty() {
-                required(e, c"event");
-                break 'create;
-            }
-            let pat_items = array_slice(pats);
-            id = NEXT_AUTOCMD_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            for &ev_obj in event_items {
-                let event = event(ev_obj, e);
-                if e.kind != -1 {
-                    break 'create;
+                if !lua_ref_is_function(reference) {
+                    helpers::invalid_cstr(e, c"callback", Some(b"<not a function>"), 0, true);
+                    return -1;
                 }
-                for pat_obj in pat_items {
-                    let pat = pat_obj.data.string;
-                    let old = helpers::sctx(channel);
-                    let result = autocmd_register(
-                        id,
-                        event,
-                        pat.data,
-                        pat.size as i32,
-                        group,
-                        o.once,
-                        o.nested,
-                        desc,
-                        command,
-                        &mut callback,
-                    );
-                    *crate::api::helpers::helpers_hf::script() = old;
-                    if result == 0 {
-                        fail(e, b"Failed to set autocmd");
-                        break 'create;
-                    }
-                }
+                res.callback.kind = 3;
+                res.callback.data.lua_ref = reference;
+                o.callback = Object {
+                    kind: 7,
+                    data: ApiData { lua_ref: LUA_NOREF },
+                };
+            }
+            Some(ApiValue::ScriptRef(parts)) => {
+                // Native callable: the autocmd takes over the reference,
+                // as with a Lua ref.
+                let Some((engine, ref_id)) = parts else {
+                    helpers::invalid_cstr(e, c"callback", Some(b"<not a function>"), 0, true);
+                    return -1;
+                };
+                res.callback.kind = engine.callback_kind();
+                res.callback.data.lua_ref = ref_id;
+                o.callback = Object {
+                    kind: 0,
+                    data: ApiData { integer: 0 },
+                };
+            }
+            Some(ApiValue::String(s, _)) => {
+                res.callback.kind = 1;
+                res.callback.data.pointer = dup_api_cstr(s).cast();
+            }
+            _ => {
+                expect(
+                    e,
+                    c"callback",
+                    c"Lua function or Vim function name",
+                    o.callback.kind,
+                );
+                return -1;
             }
         }
-        if !command.is_null() {
-            crate::allocation::reovim_xfree(command.cast());
-        } else {
-            expression::reovim_callback_free(&mut callback);
-        }
-        id
+    } else if has(3) {
+        res.command = dup_api_cstr(o.command);
+    } else {
+        required(e, c"'command' or 'callback'");
+        return -1;
     }
+    let group = resolve_group(o.group, AUGROUP_DEFAULT, false, e);
+    if group == AUGROUP_ERROR {
+        return -1;
+    }
+    let has_buf = has(0) || has(1);
+    let buf = if has(1) { o.buf } else { o.buffer };
+    if has(0) && has(1) {
+        conflict(e, c"buf", c"buffer");
+        return -1;
+    }
+    if has(8) && has_buf {
+        conflict(e, c"pattern", c"buf");
+        return -1;
+    }
+    let pats = patterns(o.pattern, has_buf, buf, Some(c"*"), a, e);
+    if e.kind != -1 {
+        return -1;
+    }
+    let desc = if has(4) { o.desc.data } else { ptr::null_mut() };
+    if events.is_empty() {
+        required(e, c"event");
+        return -1;
+    }
+    let id = NEXT_AUTOCMD_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    'register: for (ev_s, ev_bytes) in events {
+        let ev_nr = event(ev_s, ev_bytes, e);
+        if e.kind != -1 {
+            break 'register;
+        }
+        for &pat in &pats {
+            let old = helpers::sctx(channel);
+            // SAFETY: Main-thread autocmd registration with valid NUL-terminated pattern/desc/command
+            // and initialized `res.callback`; `old` restores the prior script context.
+            let result = unsafe {
+                let r = autocmd_register(
+                    id,
+                    ev_nr,
+                    pat.data,
+                    pat.size as i32,
+                    group,
+                    o.once,
+                    o.nested,
+                    desc,
+                    res.command,
+                    &mut res.callback,
+                );
+                *crate::api::helpers::helpers_hf::script() = old;
+                r
+            };
+            if result == 0 {
+                fail(e, b"Failed to set autocmd");
+                break 'register;
+            }
+        }
+    }
+    id
 }
 
 fn clear(o: &ClearOptions, a: Option<&mut Arena>, e: &mut Error) {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `o` is a valid API struct, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        let events = unpack(o.event, c"event", false, a.as_mut(), e);
-        if e.kind != -1 {
-            return;
-        }
-        let has = |n: usize| o.present & CLEAR_BITS[n] != 0;
-        let has_buf = has(0) || has(1);
-        let buf = if has(1) { o.buf } else { o.buffer };
-        if has(0) && has(1) {
-            conflict(e, c"buf", c"buffer");
-            return;
-        }
-        if has(4) && has_buf {
-            conflict(e, c"pattern", c"buf");
-            return;
-        }
-        let group = group(o.group, e);
-        if group == AUGROUP_ERROR {
-            return;
-        }
-        let pats = patterns(o.pattern, has_buf, buf, Some(c""), a.as_mut(), e);
-        if e.kind != -1 {
-            return;
-        }
-        let event_items = array_slice(events);
-        let pat_items = array_slice(pats);
-        if event_items.is_empty() {
-            for event in 0..NUM_EVENTS {
-                for pat_obj in pat_items {
-                    if !clear_one(event, pat_obj.data.string.data, group, e) {
-                        return;
-                    }
-                }
-            }
-        } else {
-            for &ev_obj in event_items {
-                let event = event(ev_obj, e);
-                if e.kind != -1 {
+    let events = unpack(o.event, c"event", false, e);
+    if e.kind != -1 {
+        return;
+    }
+    let has = |n: usize| o.present & CLEAR_BITS[n] != 0;
+    let has_buf = has(0) || has(1);
+    let buf = if has(1) { o.buf } else { o.buffer };
+    if has(0) && has(1) {
+        conflict(e, c"buf", c"buffer");
+        return;
+    }
+    if has(4) && has_buf {
+        conflict(e, c"pattern", c"buf");
+        return;
+    }
+    let group = resolve_group(o.group, AUGROUP_DEFAULT, false, e);
+    if group == AUGROUP_ERROR {
+        return;
+    }
+    let pats = patterns(o.pattern, has_buf, buf, Some(c""), a, e);
+    if e.kind != -1 {
+        return;
+    }
+    if events.is_empty() {
+        for ev_nr in 0..NUM_EVENTS {
+            for &pat in &pats {
+                if !clear_event_pattern(ev_nr, pat, group, e) {
                     return;
                 }
-                for pat_obj in pat_items {
-                    if !clear_one(event, pat_obj.data.string.data, group, e) {
-                        return;
-                    }
+            }
+        }
+    } else {
+        for (ev_s, ev_bytes) in events {
+            let ev_nr = event(ev_s, ev_bytes, e);
+            if e.kind != -1 {
+                return;
+            }
+            for &pat in &pats {
+                if !clear_event_pattern(ev_nr, pat, group, e) {
+                    return;
                 }
             }
         }
+    }
+}
+
+fn apply_autocmds_group_safe(
+    event: i32,
+    fname: *mut u8,
+    group: i32,
+    buf: *mut core::ffi::c_void,
+    data: *mut Object,
+) -> bool {
+    // SAFETY: Caller passes a valid event id, optional NUL-terminated `fname`, live `buf`,
+    // and optional `Object` `data` on the main editor thread.
+    unsafe {
+        apply_autocmds_group_direct(
+            event,
+            fname,
+            ptr::null_mut(),
+            true,
+            group,
+            buf,
+            ptr::null_mut(),
+            data,
+        )
     }
 }
 
 fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error) {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `ev`/`o` are valid API objects, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        let events = unpack(ev, c"event", true, a.as_mut(), e);
+    let events = unpack(ev, c"event", true, e);
+    if e.kind != -1 {
+        return;
+    }
+    let group = if o.group.kind == 0 {
+        AUGROUP_ALL
+    } else {
+        resolve_group(o.group, AUGROUP_DEFAULT, false, e)
+    };
+    if group == AUGROUP_ERROR {
+        return;
+    }
+    let has = |n: usize| o.present & EXEC_BITS[n] != 0;
+    let has_buf = has(0) || has(1);
+    let buf = if has(1) { o.buf } else { o.buffer };
+    let mut b =
+        crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |live| live.as_ptr());
+    if has(0) && has(1) {
+        conflict(e, c"buf", c"buffer");
+        return;
+    }
+    if has_buf {
+        if has(4) {
+            conflict(e, c"pattern", c"buf");
+            return;
+        }
+        let Some(live) = helpers::find_buffer_live(buf, e) else {
+            return;
+        };
+        b = live.as_ptr();
+    }
+    let pats = patterns(o.pattern, has_buf, buf, Some(c""), a, e);
+    if e.kind != -1 {
+        return;
+    }
+    let data = if has(5) {
+        ptr::addr_of_mut!(o.data)
+    } else {
+        ptr::null_mut()
+    };
+    let modeline = !has(3) || o.modeline;
+    let mut did = false;
+    for (ev_s, ev_bytes) in events {
+        let ev_nr = event(ev_s, ev_bytes, e);
         if e.kind != -1 {
             return;
         }
-        let group = if o.group.kind == 0 {
-            AUGROUP_ALL
-        } else {
-            group(o.group, e)
-        };
-        if group == AUGROUP_ERROR {
-            return;
+        for &pat in &pats {
+            let fname = if has_buf { ptr::null_mut() } else { pat.data };
+            did |= apply_autocmds_group_safe(ev_nr, fname, group, b, data);
         }
-        let has = |n: usize| o.present & EXEC_BITS[n] != 0;
-        let has_buf = has(0) || has(1);
-        let buf = if has(1) { o.buf } else { o.buffer };
-        let mut b =
-            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |live| live.as_ptr());
-        if has(0) && has(1) {
-            conflict(e, c"buf", c"buffer");
-            return;
-        }
-        if has_buf {
-            if has(4) {
-                conflict(e, c"pattern", c"buf");
-                return;
-            }
-            let Some(live) = helpers::find_buffer_live(buf, e) else {
-                return;
-            };
-            b = live.as_ptr();
-        }
-        let pats = patterns(o.pattern, has_buf, buf, Some(c""), a.as_mut(), e);
-        if e.kind != -1 {
-            return;
-        }
-        let data = if has(5) {
-            ptr::addr_of_mut!(o.data)
-        } else {
-            ptr::null_mut()
-        };
-        let modeline = !has(3) || o.modeline;
-        let mut did = false;
-        let pat_items = array_slice(pats);
-        for &ev_obj in array_slice(events) {
-            let event = event(ev_obj, e);
-            if e.kind != -1 {
-                return;
-            }
-            for pat_obj in pat_items {
-                let fname = if has_buf {
-                    ptr::null_mut()
-                } else {
-                    pat_obj.data.string.data
-                };
-                did |= apply_autocmds_group_direct(
-                    event,
-                    fname,
-                    ptr::null_mut(),
-                    true,
-                    group,
-                    b,
-                    ptr::null_mut(),
-                    data,
-                );
-            }
-        }
-        if did && modeline {
-            crate::value::window::reovim_do_modelines(0);
-        }
+    }
+    if did && modeline {
+        // SAFETY: Editor state is initialized on the main thread after autocmd execution.
+        unsafe { crate::value::window::reovim_do_modelines(0) };
     }
 }
 
-fn get(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Array {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `o` is a valid API options struct, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        let mut output = Vec::new();
-        'query: {
-            let group = match o.group.kind {
-                0 => 0,
-                4 => {
-                    let id = augroup_find(o.group.data.string.data);
-                    if id < 0 {
-                        invalid(e, c"group", o.group.data.string.data, 0);
-                        break 'query;
-                    }
-                    id
-                }
-                2 => {
-                    let id = o.group.data.integer as i32;
-                    let name = if id == 0 {
-                        ptr::null_mut()
-                    } else {
-                        augroup_name(id)
-                    };
-                    if !augroup_exists(name) {
-                        invalid(e, c"group", ptr::null(), o.group.data.integer);
-                        break 'query;
-                    }
-                    id
-                }
-                _ => {
-                    expect(e, c"group", c"String or Integer", o.group.kind);
-                    break 'query;
-                }
-            };
-            let has = |n: usize| o.present & GET_BITS[n] != 0;
-            let id = if has(5) { o.id as i32 } else { -1 };
-            let check_event = has(0);
-            let mut single_event: i32 = -1;
-            let mut inline_events = [false; 256];
-            let mut overflow_events = Vec::new();
-            let mut event_set: &mut [bool] = &mut [];
-            if check_event {
-                match o.event.kind {
-                    4 => {
-                        let nr = event(o.event, e);
-                        if e.kind != -1 {
-                            break 'query;
-                        }
-                        single_event = nr;
-                    }
-                    5 => {
-                        event_set = if NUM_EVENTS as usize > inline_events.len() {
-                            overflow_events.resize(NUM_EVENTS as usize, false);
-                            overflow_events.as_mut_slice()
-                        } else {
-                            &mut inline_events[..]
-                        };
-                        for &value in array_slice(o.event.data.array) {
-                            if value.kind != 4 {
-                                expect(e, c"event item", c"String", value.kind);
-                                break 'query;
-                            }
-                            let nr = event(value, e);
-                            if e.kind != -1 {
-                                break 'query;
-                            }
-                            event_set[nr as usize] = true;
-                        }
-                    }
-                    _ => {
-                        helpers::expect_cstr_bytes(e, c"event", b"String or Array", None);
-                        break 'query;
-                    }
-                }
-            }
-            let has_buf = has(3) || has(4);
-            let buf = if has(4) { o.buf } else { o.buffer };
-            if has(3) && has(4) {
-                conflict(e, c"buf", c"buffer");
-                break 'query;
-            }
-            if has(2) && has_buf {
-                conflict(e, c"pattern", c"buf");
-                break 'query;
-            }
-            let mut filters = [ptr::null::<u8>(); 256];
-            let mut count = 0usize;
-            if has(2) {
-                match o.pattern.kind {
-                    4 => {
-                        filters[0] = o.pattern.data.string.data;
-                        count = 1;
-                    }
-                    5 => {
-                        let input = o.pattern.data.array;
-                        if input.size > 256 {
-                            helpers::set_error(e, 1, b"Too many patterns (maximum of 256)");
-                            break 'query;
-                        }
-                        for &value in array_slice(input) {
-                            if value.kind != 4 {
-                                expect(e, c"pattern", c"String", value.kind);
-                                break 'query;
-                            }
-                            filters[count] = value.data.string.data;
-                            count += 1;
-                        }
-                    }
-                    _ => {
-                        expect(e, c"pattern", c"String or Array", o.pattern.kind);
-                        break 'query;
-                    }
-                }
-            }
-            if matches!(buf.kind, 2 | 8) {
-                let value = local_pattern(a.as_mut(), buf.data.integer as i32, e);
-                if e.kind != -1 {
-                    break 'query;
-                }
-                filters[count] = value.data.string.data;
-                count += 1;
-            } else if buf.kind == 5 {
-                let input = buf.data.array;
-                if input.size > 256 {
-                    helpers::set_error(e, 1, b"Too many buffers (maximum of 256)");
-                    break 'query;
-                }
-                for &value in array_slice(input) {
-                    if !matches!(value.kind, 2 | 8) {
-                        expect(e, c"buffer", c"Integer", value.kind);
-                        break 'query;
-                    }
-                    let pat = local_pattern(a.as_mut(), value.data.integer as i32, e);
+fn get(o: &GetOptions, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
+    let mut output = Vec::new();
+    'query: {
+        let group = resolve_group(o.group, 0, true, e);
+        if group == AUGROUP_ERROR {
+            break 'query;
+        }
+        let has = |n: usize| o.present & GET_BITS[n] != 0;
+        let id = if has(5) { o.id as i32 } else { -1 };
+        let check_event = has(0);
+        let mut single_event: i32 = -1;
+        let mut inline_events = [false; 256];
+        let mut overflow_events = Vec::new();
+        let mut event_set: &mut [bool] = &mut [];
+        if check_event {
+            match ApiValue::decode(o.event) {
+                Some(ApiValue::String(s, bytes)) => {
+                    let nr = event(s, bytes, e);
                     if e.kind != -1 {
                         break 'query;
                     }
-                    filters[count] = pat.data.string.data;
-                    count += 1;
+                    single_event = nr;
                 }
-            } else if has_buf {
+                Some(ApiValue::Array(_, items)) => {
+                    event_set = if NUM_EVENTS as usize > inline_events.len() {
+                        overflow_events.resize(NUM_EVENTS as usize, false);
+                        overflow_events.as_mut_slice()
+                    } else {
+                        &mut inline_events[..]
+                    };
+                    for &value in items {
+                        let Some(ApiValue::String(s, bytes)) = ApiValue::decode(value) else {
+                            expect(e, c"event item", c"String", value.kind);
+                            break 'query;
+                        };
+                        let nr = event(s, bytes, e);
+                        if e.kind != -1 {
+                            break 'query;
+                        }
+                        event_set[nr as usize] = true;
+                    }
+                }
+                _ => {
+                    helpers::expect_cstr_bytes(e, c"event", b"String or Array", None);
+                    break 'query;
+                }
+            }
+        }
+        let has_buf = has(3) || has(4);
+        let buf = if has(4) { o.buf } else { o.buffer };
+        if has(3) && has(4) {
+            conflict(e, c"buf", c"buffer");
+            break 'query;
+        }
+        if has(2) && has_buf {
+            conflict(e, c"pattern", c"buf");
+            break 'query;
+        }
+        let mut filters: Vec<PatternFilter<'_>> = Vec::new();
+        if has(2) {
+            match ApiValue::decode(o.pattern) {
+                Some(ApiValue::String(_, bytes)) => {
+                    filters.push(PatternFilter::from_pattern_bytes(bytes));
+                }
+                Some(ApiValue::Array(arr, items)) => {
+                    if arr.size > 256 {
+                        helpers::set_error(e, 1, b"Too many patterns (maximum of 256)");
+                        break 'query;
+                    }
+                    filters.reserve(items.len());
+                    for &value in items {
+                        let Some(ApiValue::String(_, bytes)) = ApiValue::decode(value) else {
+                            expect(e, c"pattern", c"String", value.kind);
+                            break 'query;
+                        };
+                        filters.push(PatternFilter::from_pattern_bytes(bytes));
+                    }
+                }
+                _ => {
+                    expect(e, c"pattern", c"String or Array", o.pattern.kind);
+                    break 'query;
+                }
+            }
+        }
+        match ApiValue::decode(buf) {
+            Some(ApiValue::Integer(n) | ApiValue::Buffer(n)) => {
+                let Some(b) = helpers::find_buffer_live(n as i32, e) else {
+                    break 'query;
+                };
+                filters.push(PatternFilter::from_buf_nr(b.number()));
+            }
+            Some(ApiValue::Array(arr, items)) => {
+                if arr.size > 256 {
+                    helpers::set_error(e, 1, b"Too many buffers (maximum of 256)");
+                    break 'query;
+                }
+                filters.reserve(items.len());
+                for &value in items {
+                    let Some(ApiValue::Integer(n) | ApiValue::Buffer(n)) = ApiValue::decode(value)
+                    else {
+                        expect(e, c"buffer", c"Integer", value.kind);
+                        break 'query;
+                    };
+                    let Some(b) = helpers::find_buffer_live(n as i32, e) else {
+                        break 'query;
+                    };
+                    filters.push(PatternFilter::from_buf_nr(b.number()));
+                }
+            }
+            _ if has_buf => {
                 expect(e, c"buffer", c"Integer or Array", buf.kind);
                 break 'query;
             }
-            let active_filters = &mut filters[..count];
-            for filter in active_filters.iter_mut() {
-                let n = CStr::from_ptr((*filter).cast()).to_bytes().len() as i32;
-                if aupat_is_buflocal(*filter, n) {
-                    let mut local = [0u8; 25];
-                    aupat_normalize_buflocal_pat(
-                        local.as_mut_ptr(),
-                        *filter,
-                        n,
-                        aupat_get_buflocal_nr(*filter, n),
-                    );
-                    *filter = helpers::arena_string(a, borrowed(local.as_ptr())).data;
-                }
+            _ => {}
+        }
+        let ev_start = if single_event >= 0 { single_event } else { 0 };
+        let ev_end = if single_event >= 0 {
+            single_event + 1
+        } else {
+            NUM_EVENTS
+        };
+        for ev in ev_start..ev_end {
+            if check_event && single_event < 0 && !event_set[ev as usize] {
+                continue;
             }
-            let ev_start = if single_event >= 0 { single_event } else { 0 };
-            let ev_end = if single_event >= 0 {
-                single_event + 1
-            } else {
-                NUM_EVENTS
-            };
-            for ev in ev_start..ev_end {
-                if check_event && single_event < 0 && !event_set[ev as usize] {
+            for ac in autocmds_for_event(ev) {
+                if ac.pattern.is_null() {
                     continue;
                 }
-                let commands = &*au_get_autocmds_for_event(ev);
-                for ac in commands_slice(commands) {
-                    if ac.pattern.is_null() {
-                        continue;
-                    }
+                if id != -1 && ac.id != id as i64 {
+                    continue;
+                }
+                let a_ptr: *mut Arena = a.as_deref_mut().map_or(ptr::null_mut(), core::ptr::from_mut);
+                // SAFETY: `ac.pattern` is a valid non-null `Pattern`; `a_ptr` is an optional live `Arena`;
+                // all C string and callback pointers on `ac`/`ap` are valid for the main thread.
+                let info = unsafe {
                     let ap = &*ac.pattern;
-                    if id != -1 && ac.id != id as i64 {
-                        continue;
-                    }
                     if group != 0 && ap.group != group {
                         continue;
                     }
-                    if count > 0 {
+                    if !filters.is_empty() {
                         let ap_pat = CStr::from_ptr(ap.pattern.cast()).to_bytes();
-                        let matched = active_filters
-                            .iter()
-                            .any(|&pat| ap_pat == CStr::from_ptr(pat.cast()).to_bytes());
-                        if !matched {
+                        if !filters.iter().any(|f| f.as_bytes() == ap_pat) {
                             continue;
                         }
                     }
-                    let mut info = helpers::arena_dict(a, 12);
+                    let mut info = helpers::arena_dict(a_ptr, 12);
                     if ap.group != AUGROUP_DEFAULT {
                         put(&mut info, c"group", integer(ap.group as i64));
                         put(
@@ -944,7 +1035,7 @@ fn get(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Array {
                         let cb = ptr::addr_of!(ac.callback).cast_mut();
                         match ac.callback.kind {
                             3 => {
-                                if executor::reovim_lua_ref_is_function(ac.callback.data.lua_ref) {
+                                if lua_ref_is_function(ac.callback.data.lua_ref) {
                                     put(
                                         &mut info,
                                         c"callback",
@@ -965,7 +1056,7 @@ fn get(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Array {
                                     c"callback",
                                     obj_string(borrowed(expression::reovim_callback_to_string(
                                         cb,
-                                        a.cast(),
+                                        a_ptr.cast(),
                                     ))),
                                 );
                             }
@@ -995,24 +1086,24 @@ fn get(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Array {
                         put(&mut info, c"buf", integer(ap.buffer as i64));
                         put(&mut info, c"buffer", integer(ap.buffer as i64));
                     }
-                    output.push(Object {
-                        kind: 6,
-                        data: ApiData { dict: info },
-                    });
-                }
+                    info
+                };
+                output.push(Object {
+                    kind: 6,
+                    data: ApiData { dict: info },
+                });
             }
         }
-        array_from(a.as_mut(), &output)
     }
+    array_from(a, &output)
 }
 // `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
 // and API entry points live here.
 static NEXT_AUTOCMD_ID: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(1);
 use crate::autocmd::retired::{
-    apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group,
-    aucmd_span_pattern, augroup_add, augroup_del, augroup_exists, augroup_find, augroup_name,
-    aupat_get_buflocal_nr, aupat_is_buflocal, aupat_normalize_buflocal_pat, autocmd_delete_id,
-    autocmd_register, do_autocmd_event, event_name2nr_str, event_nr2name,
+    apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group, augroup_add,
+    augroup_del, augroup_exists, augroup_find, augroup_name, autocmd_delete_id, autocmd_register,
+    do_autocmd_event, event_name2nr_str, event_nr2name,
 };
 use apply_autocmds_group as apply_autocmds_group_direct;
 macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$result:ty,$body:expr)=>{
@@ -1050,45 +1141,32 @@ entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptio
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
-    // SAFETY: Caller runs on the main editor thread with live autocmd/buffer state.
-    unsafe {
-        let diag_ev = event_name2nr_str(String {
-            data: c"DiagnosticChanged".as_ptr().cast_mut().cast(),
-            size: "DiagnosticChanged".len(),
-        });
-        if !(0..NUM_EVENTS).contains(&diag_ev) {
-            return false;
-        }
-        let commands = &*au_get_autocmds_for_event(diag_ev);
-        for ac in commands_slice(commands) {
-            if ac.pattern.is_null() {
-                continue;
-            }
-            // Fall back to standard C-Object marshaling if ANY non-Lua autocmd is present.
-            if !ac.command.is_null() || ac.callback.kind != 3 {
-                return false;
-            }
-        }
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
-            helpers::clear_error_ref(&mut err);
-            return false;
-        };
-        let _ = apply_autocmds_group_direct(
-            diag_ev,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            true,
-            AUGROUP_ALL,
-            b.as_ptr(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        true
+    let diag_ev = lookup_event_id(cstr_to_api_string(c"DiagnosticChanged"));
+    if !(0..NUM_EVENTS).contains(&diag_ev) {
+        return false;
     }
+    for ac in autocmds_for_event(diag_ev) {
+        if ac.pattern.is_null() {
+            continue;
+        }
+        // Fall back to standard C-Object marshaling if ANY non-Lua autocmd is present.
+        if !ac.command.is_null() || ac.callback.kind != 3 {
+            return false;
+        }
+    }
+    let mut err = no_error();
+    let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
+        helpers::clear_error_ref(&mut err);
+        return false;
+    };
+    let _ = apply_autocmds_group_safe(
+        diag_ev,
+        ptr::null_mut(),
+        AUGROUP_ALL,
+        b.as_ptr(),
+        ptr::null_mut(),
+    );
+    true
 }
 
 fn no_error() -> Error {
@@ -1167,8 +1245,9 @@ pub fn create_autocmd(
     if let Some(desc) = opts.desc {
         o.present |= CREATE_BITS[4];
         let obj = arena.object(&ScriptObject::Str(desc.to_owned()));
-        // SAFETY: `obj` is a string object.
-        o.desc = unsafe { obj.data.string };
+        if let Some(ApiValue::String(s, _)) = ApiValue::decode(obj) {
+            o.desc = s;
+        }
     }
     if let Some(group) = &opts.group {
         o.present |= CREATE_BITS[5];
@@ -1205,14 +1284,16 @@ pub fn create_autocmd(
 #[allow(dead_code)]
 pub fn create_augroup(name: &str, clear: bool) -> Result<i64, std::string::String> {
     let mut arena = crate::script::api_object::ApiArena::new();
-    let name = arena.object(&crate::script::Object::Str(name.to_owned()));
+    let name_obj = arena.object(&crate::script::Object::Str(name.to_owned()));
+    let Some(ApiValue::String(name_str, _)) = ApiValue::decode(name_obj) else {
+        unreachable!("ApiArena::object(Str) always returns a String object");
+    };
     let o = GroupOptions {
         present: GROUP_CLEAR,
         clear,
     };
     let mut e = no_error();
-    // SAFETY: `name` is a NUL-terminated string in `arena`, alive for the call.
-    let id = unsafe { group_create(LUA_INTERNAL_CALL, name.data.string, &o, &mut e) };
+    let id = group_create(LUA_INTERNAL_CALL, name_str, &o, &mut e);
     take_error(&mut e).map(|()| id)
 }
 
@@ -1228,16 +1309,21 @@ pub(crate) fn del_augroup_by_id(id: i64) -> Result<(), std::string::String> {
 #[allow(dead_code)]
 pub(crate) fn del_augroup_by_name(name: &str) -> Result<(), std::string::String> {
     let mut arena = crate::script::api_object::ApiArena::new();
-    let name = arena.object(&crate::script::Object::Str(name.to_owned()));
+    let name_obj = arena.object(&crate::script::Object::Str(name.to_owned()));
+    let Some(ApiValue::String(name_str, _)) = ApiValue::decode(name_obj) else {
+        unreachable!("ApiArena::object(Str) always returns a String object");
+    };
     let mut e = no_error();
-    // SAFETY: `name` is a NUL-terminated string in `arena`, alive for the call.
-    unsafe { group_del_name(name.data.string, &mut e) };
+    group_del_name(name_str, &mut e);
     take_error(&mut e)
 }
 
 #[cfg(test)]
 mod autocmd_safe_tests {
-    use super::format_buflocal_pattern;
+    use super::{
+        PatternFilter, cstr_to_api_string, format_buflocal_pattern, resolve_buflocal_nr,
+        split_autocmd_patterns,
+    };
 
     #[test]
     fn format_buflocal_pattern_formats_zero_positive_and_negative_ids() {
@@ -1253,5 +1339,43 @@ mod autocmd_safe_tests {
             let n = format_buflocal_pattern(id, &mut buf);
             assert_eq!(&buf[..n], expected);
         }
+    }
+
+    #[test]
+    fn split_autocmd_patterns_respects_commas_braces_escapes_and_nul() {
+        let pats: Vec<&[u8]> = split_autocmd_patterns(b",*.rs,*.{c,h},a\\,b,,\0ignored").collect();
+        assert_eq!(
+            pats,
+            vec![
+                b"*.rs".as_slice(),
+                b"*.{c,h}".as_slice(),
+                b"a\\,b".as_slice(),
+            ]
+        );
+        assert!(split_autocmd_patterns(b"").next().is_none());
+        assert!(split_autocmd_patterns(b",,,").next().is_none());
+    }
+
+    #[test]
+    fn resolve_buflocal_nr_and_pattern_filter_handle_all_forms() {
+        assert_eq!(resolve_buflocal_nr(b"<buffer>", 7, 12), 7);
+        assert_eq!(resolve_buflocal_nr(b"<buffer=abuf>", 7, 12), 12);
+        assert_eq!(resolve_buflocal_nr(b"<buffer=ABUF>", 7, 0), 7);
+        assert_eq!(resolve_buflocal_nr(b"<buffer=42>", 7, 12), 42);
+        assert_eq!(resolve_buflocal_nr(b"<buffer=0>", 7, 12), 7);
+        assert_eq!(resolve_buflocal_nr(b"<buffer=bad>", 7, 12), 7);
+
+        let inline = PatternFilter::from_buf_nr(19);
+        assert_eq!(inline.as_bytes(), b"<buffer=19>");
+
+        let borrowed_pat = PatternFilter::from_pattern_bytes(b"*.rs\0tail");
+        assert_eq!(borrowed_pat.as_bytes(), b"*.rs");
+    }
+
+    #[test]
+    fn cstr_to_api_string_preserves_size() {
+        let s = cstr_to_api_string(c"DiagnosticChanged");
+        assert_eq!(s.size, "DiagnosticChanged".len());
+        assert!(!s.data.is_null());
     }
 }

@@ -171,11 +171,14 @@ fn parse_and_validate_cursor_pos(
     max_line: i64,
     max_col: i64,
 ) -> Result<(i32, i32), CursorPosError> {
-    if items.len() != 2 || items[0].kind != 2 || items[1].kind != 2 {
+    let [row_obj, col_obj] = items else {
+        return Err(CursorPosError::InvalidShape);
+    };
+    if row_obj.kind != 2 || col_obj.kind != 2 {
         return Err(CursorPosError::InvalidShape);
     }
     // SAFETY: Checked `kind == 2` (Integer) on both elements above.
-    let (row, col) = unsafe { (items[0].data.integer, items[1].data.integer) };
+    let (row, col) = unsafe { (row_obj.data.integer, col_obj.data.integer) };
     if row <= 0 || row > max_line {
         return Err(CursorPosError::LineOutOfRange);
     }
@@ -234,10 +237,46 @@ use reovim_state::typed_refs::{
     WindowRef, tab as tab_fields, win as win_fields,
 };
 
+/// RAII owner for an API `Error` that clears any heap-allocated error message on drop.
+struct OwnedError(Error);
+
+impl OwnedError {
+    fn new() -> Self {
+        Self(Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        })
+    }
+
+    fn as_mut(&mut self) -> &mut Error {
+        &mut self.0
+    }
+
+    fn has_error(&self) -> bool {
+        self.0.kind != -1
+    }
+
+    fn take_message(&mut self, fallback: &str) -> std::string::String {
+        helpers::take_error_message(&mut self.0, fallback)
+    }
+}
+
+impl Drop for OwnedError {
+    fn drop(&mut self) {
+        helpers::clear_error_ref(&mut self.0);
+    }
+}
+
+fn is_curtab(tab: LiveTabpage<'_>) -> bool {
+    is_same_tab(
+        window::host::curtab_live().map(LiveTabpage::raw),
+        Some(tab.raw()),
+    )
+}
+
 fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
-    let first = if crate::value::window::host::curtab_live().is_some_and(|ct| ct.raw() == tab.raw())
-    {
-        crate::value::window::host::firstwin_live()
+    let first = if is_curtab(tab) {
+        window::host::firstwin_live()
     } else {
         tab.first_win()
     };
@@ -356,16 +395,20 @@ impl Drop for SwitchWinGuard {
     }
 }
 
+fn array_as_slice(arr: &Array) -> &[Object] {
+    if arr.items.is_null() || arr.size == 0 {
+        return &[];
+    }
+    // SAFETY: `arr.items` has `arr.size` initialized `Object`s when non-null.
+    unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
+}
+
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    if let Some(w) = helpers::find_window_live(id, &mut err) {
+    let mut err = OwnedError::new();
+    if let Some(w) = helpers::find_window_live(id, err.as_mut()) {
         reovim_features::reovim_upcall_feat_fold_update(w.as_ptr(), 1, last);
     }
-    helpers::clear_error_ref(&mut err);
 }
 
 fn number(n: i64) -> Object {
@@ -408,12 +451,9 @@ fn get_cursor(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
 /// `nvim_win_get_cursor` for Rust callers: (1-based line, byte column).
 #[cfg(not(test))]
 pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
-    let mut e = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    let Some(w) = helpers::find_window_live(id, &mut e) else {
-        return Err(helpers::take_error_message(&mut e, "Invalid window id"));
+    let mut err = OwnedError::new();
+    let Some(w) = helpers::find_window_live(id, err.as_mut()) else {
+        return Err(err.take_message("Invalid window id"));
     };
     let pos = w.read(win_fields::CURSOR);
     Ok((pos.line as i64, pos.col as i64))
@@ -424,14 +464,7 @@ fn set_cursor(id: i32, pos: Array, e: &mut Error) {
     };
     let max_line = w.as_ref().buffer().map_or(0, LiveBuffer::line_count) as i64;
     let max_col = crate::api::helpers::helpers_hf::max_column();
-    // SAFETY: `pos.items` has `pos.size` initialized `Object`s when non-null.
-    let items = unsafe {
-        if pos.items.is_null() || pos.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(pos.items, pos.size)
-        }
-    };
+    let items = array_as_slice(&pos);
     let (row, col) = match parse_and_validate_cursor_pos(items, max_line, max_col) {
         Ok(coords) => coords,
         Err(err) => {
@@ -523,14 +556,8 @@ fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e
 }
 /// Non-erroring window variable lookup (zero allocations on miss).
 pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Object> {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    let Some(d) = vars::<false>(id, &mut err) else {
-        helpers::clear_error_ref(&mut err);
-        return None;
-    };
+    let mut err = OwnedError::new();
+    let d = vars::<false>(id, err.as_mut())?;
     // SAFETY: `d` is a live window vars dict and `n`/`a` follow the API lookup contract.
     unsafe { helpers::try_dict_get_value(d.as_ptr(), n, arena_ptr(a)) }
 }
@@ -555,28 +582,41 @@ fn get_tabpage(id: i32, e: &mut Error) -> i32 {
         .and_then(find_win_tabpage_live)
         .map_or(0, LiveTabpage::handle)
 }
+fn resolve_window_number(
+    windows: impl IntoIterator<Item = (WindowRef, bool)>,
+    target: WindowRef,
+) -> Option<i64> {
+    let mut winnr = 1i64;
+    for (win, visible) in windows {
+        if win == target {
+            return Some(if visible { winnr } else { 0 });
+        }
+        winnr += i64::from(visible);
+    }
+    None
+}
+
+fn window_number_in_tab(target: WindowRef) -> i64 {
+    window::host::tabpages_live_iter()
+        .find_map(|tp| {
+            resolve_window_number(
+                tab_windows_live(tp).map(|wp| (wp.raw(), window::win_has_winnr_live(wp, tp))),
+                target,
+            )
+        })
+        .unwrap_or(0)
+}
+
 fn get_number(id: i32, e: &mut Error) -> i64 {
-    let Some(w) = helpers::find_window_live(id, e) else {
-        return 0;
-    };
-    let mut t = 0;
-    let mut n = 0;
-    // SAFETY: `w.handle()` is a valid window handle on the main thread.
-    unsafe { window::reovim_win_get_tabwin(w.handle(), &mut t, &mut n) };
-    n as i64
+    helpers::find_window_live(id, e).map_or(0, |w| window_number_in_tab(w.raw()))
 }
 fn valid<const TAB: bool>(id: i32) -> bool {
-    let mut e = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    let found = if TAB {
-        helpers::find_tab_live(id, &mut e).is_some()
+    let mut err = OwnedError::new();
+    if TAB {
+        helpers::find_tab_live(id, err.as_mut()).is_some()
     } else {
-        helpers::find_window_live(id, &mut e).is_some()
-    };
-    helpers::clear_error_ref(&mut e);
-    found
+        helpers::find_window_live(id, err.as_mut()).is_some()
+    }
 }
 fn is_valid(id: i32) -> bool {
     valid::<false>(id)
@@ -632,7 +672,7 @@ fn hide(id: i32, e: &mut Error) {
             // SAFETY: `target.win` is a live window in the current tabpage on the main thread.
             unsafe { window::reovim_win_close(target.win.as_ptr(), false, false) };
         } else {
-            let t_ptr = target.tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+            let t_ptr = target.other_tab_ptr();
             // SAFETY: `target.win` is a live window in inactive tabpage `t_ptr` on the main thread.
             unsafe { window::reovim_win_close_othertab(target.win.as_ptr(), 0, t_ptr, false) };
         }
@@ -656,25 +696,27 @@ struct WinCallGuard {
 }
 
 impl WinCallGuard {
-    fn new() -> Self {
-        Self {
+    fn enter(win: LiveWindow<'_>, tab: Option<LiveTabpage<'_>>) -> (Self, bool) {
+        let mut guard = Self {
             scratch: WinExecute::new(),
             saved: helpers::TryState::default(),
             restored: false,
-        }
-    }
-
-    fn enter(&mut self, win: LiveWindow<'_>, tab: Option<LiveTabpage<'_>>) -> bool {
-        helpers::try_enter(&mut self.saved);
+        };
+        helpers::try_enter(&mut guard.saved);
         let tab_ptr = tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
         // SAFETY: `scratch` has `win_execute_T` layout and lives in-place across the synchronous call on the main thread.
-        unsafe {
-            window::reovim_win_execute_before((&raw mut self.scratch).cast(), win.as_ptr(), tab_ptr)
-        }
+        let entered = unsafe {
+            window::reovim_win_execute_before(
+                (&raw mut guard.scratch).cast(),
+                win.as_ptr(),
+                tab_ptr,
+            )
+        };
+        (guard, entered)
     }
 
     fn restore(&mut self, err: &mut Error) {
-        // SAFETY: `scratch` was initialized via `reovim_win_execute_before` before entering this guard.
+        // SAFETY: `scratch` was initialized via `reovim_win_execute_before` in `enter`.
         unsafe {
             window::reovim_win_execute_after((&raw mut self.scratch).cast());
         }
@@ -690,12 +732,8 @@ impl WinCallGuard {
 impl Drop for WinCallGuard {
     fn drop(&mut self) {
         if !self.restored {
-            let mut ignore_err = Error {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
-            self.restore(&mut ignore_err);
-            helpers::clear_error_ref(&mut ignore_err);
+            let mut ignore_err = OwnedError::new();
+            self.restore(ignore_err.as_mut());
         }
     }
 }
@@ -705,8 +743,8 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
         return helpers::nil();
     };
     let tab = find_win_tabpage_live(w);
-    let mut guard = WinCallGuard::new();
-    let result = if guard.enter(w, tab) {
+    let (guard, entered) = WinCallGuard::enter(w, tab);
+    let result = if entered {
         // SAFETY: `w` is active via `WinCallGuard` and `fun` is a live Lua ref on the main thread.
         unsafe {
             executor::reovim_lua_call_ref(
@@ -861,8 +899,8 @@ fn tab_get_win(id: i32, e: &mut Error) -> i32 {
     if !window::reovim_valid_tabpage(t.as_ptr()) {
         return 0;
     }
-    if crate::value::window::host::curtab_live().is_some_and(|ct| ct.raw() == t.raw()) {
-        return crate::value::window::host::curwin_live().map_or(0, LiveWindow::handle);
+    if is_curtab(t) {
+        return window::host::curwin_live().map_or(0, LiveWindow::handle);
     }
     if let Some(current) = t.current_win()
         && let Some(found) = tab_windows_live(t).find(|w| w.raw() == current.raw())
@@ -883,7 +921,7 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
         error(e, message.as_bytes());
         return;
     }
-    if crate::value::window::host::curtab_live().is_some_and(|ct| ct.raw() == t.raw()) {
+    if is_curtab(t) {
         with_try(e, || {
             // SAFETY: `w` is a live window in the current tabpage inside a try block.
             unsafe { window::reovim_win_goto(w.as_ptr()) };
@@ -1056,34 +1094,27 @@ pub fn win_call<T>(
     win_id: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    let Some(w) = helpers::find_window_live(win_id, &mut err) else {
-        return Err(api_error_message(&mut err));
+    let mut err = OwnedError::new();
+    let Some(w) = helpers::find_window_live(win_id, err.as_mut()) else {
+        return Err(api_error_message(err.as_mut()));
     };
     let t = find_win_tabpage_live(w);
 
-    let mut guard = WinCallGuard::new();
-    let entered = guard.enter(w, t);
+    let (guard, entered) = WinCallGuard::enter(w, t);
     let result = if entered { Some(f()) } else { None };
-    guard.finish(&mut err);
+    guard.finish(err.as_mut());
 
     match result {
         Some(Ok(val)) => {
-            if err.kind != -1 {
-                Err(api_error_message(&mut err))
+            if err.has_error() {
+                Err(api_error_message(err.as_mut()))
             } else {
                 Ok(val)
             }
         }
-        Some(Err(e)) => {
-            helpers::clear_error_ref(&mut err);
-            Err(e)
-        }
-        None => Err(if err.kind != -1 {
-            api_error_message(&mut err)
+        Some(Err(e)) => Err(e),
+        None => Err(if err.has_error() {
+            api_error_message(err.as_mut())
         } else {
             "nvim_win_call: failed to enter window context".to_owned()
         }),
@@ -1105,10 +1136,10 @@ pub static reovim_api_window_host: u8 = 0;
 #[cfg(test)]
 mod window_api_safe_tests {
     use super::{
-        CursorPosError, HeightOptionError, HeightOptions, TabOptions, TextHeightMetrics,
-        ValidatedHeightRange, WINDOW_KIND, WinExecute, is_cmdwin_restricted, is_same_tab, number,
-        parse_and_validate_cursor_pos, resolve_hl_ns, should_block_open_tab,
-        validate_height_options, window_object,
+        CursorPosError, HeightOptionError, HeightOptions, OwnedError, TabOptions,
+        TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, WinExecute, is_cmdwin_restricted,
+        is_same_tab, number, parse_and_validate_cursor_pos, resolve_hl_ns, resolve_window_number,
+        should_block_open_tab, validate_height_options, window_object,
     };
     use crate::decoration::{ApiData, ApiObject as Object};
     use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef};
@@ -1327,5 +1358,27 @@ mod window_api_safe_tests {
         assert_eq!(resolve_hl_ns(42), Some(42));
 
         assert_eq!(window_object(1000).kind, WINDOW_KIND);
+    }
+
+    #[test]
+    fn resolve_window_number_and_owned_error_are_pure_safe_rust() {
+        let mut w1 = 0u8;
+        let mut w2 = 0u8;
+        let mut w3 = 0u8;
+        let mut w4 = 0u8;
+        let win1 = WindowRef::from_raw(core::ptr::from_mut(&mut w1).cast()).unwrap();
+        let win2 = WindowRef::from_raw(core::ptr::from_mut(&mut w2).cast()).unwrap();
+        let win3 = WindowRef::from_raw(core::ptr::from_mut(&mut w3).cast()).unwrap();
+        let win4 = WindowRef::from_raw(core::ptr::from_mut(&mut w4).cast()).unwrap();
+
+        let entries = [(win1, true), (win2, false), (win3, true)];
+        assert_eq!(resolve_window_number(entries, win1), Some(1));
+        assert_eq!(resolve_window_number(entries, win2), Some(0));
+        assert_eq!(resolve_window_number(entries, win3), Some(2));
+        assert_eq!(resolve_window_number(entries, win4), None);
+
+        let mut err = OwnedError::new();
+        assert!(!err.has_error());
+        assert_eq!(err.take_message("fallback"), "fallback");
     }
 }
