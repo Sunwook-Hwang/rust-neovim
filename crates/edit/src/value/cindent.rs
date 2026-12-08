@@ -461,9 +461,8 @@ unsafe fn cin_skipcomment(s: *const u8) -> *const u8 {
 
 /// Return true if there is no code at *s.  White space and comments are
 /// not considered code.
-unsafe fn cin_nocode(s: *const u8) -> i32 {
-    // SAFETY: `s` is a valid NUL-terminated line.
-    unsafe { i32::from(*cin_skipcomment(s) == 0) }
+fn cin_nocode(s: &[u8]) -> i32 {
+    i32::from(cin_skipcomment_offset(s, curbuf_hash_comment()) >= s.len())
 }
 
 fn is_c_comment_start(bytes: &[u8]) -> bool {
@@ -610,7 +609,7 @@ fn cin_islabel() -> bool {
         if cin_isdefault_bytes(cstr_bytes(s), curbuf_hash_comment()) {
             return false;
         }
-        if cin_isscopedecl(s) {
+        if cin_isscopedecl(cstr_bytes(s)) {
             return false;
         }
         if !cin_islabel_skip(&raw mut s) {
@@ -646,10 +645,10 @@ fn cin_islabel() -> bool {
             }
 
             *cursor() = cursor_save;
-            return cin_isterminated(line, 1, 0) != 0
-                || cin_isscopedecl(line)
-                || cin_iscase(line, true)
-                || (cin_islabel_skip(&raw mut line) && cin_nocode(line) != 0);
+            return cin_isterminated(cstr_bytes(line), 1, 0) != 0
+                || cin_isscopedecl(cstr_bytes(line))
+                || cin_iscase(cstr_bytes(line), true)
+                || (cin_islabel_skip(&raw mut line) && cin_nocode(cstr_bytes(line)) != 0);
         }
         *cursor() = cursor_save;
         true // label at start of file???
@@ -825,10 +824,10 @@ fn cin_iscase_bytes(
 }
 
 /// Recognize a switch label: "case .*:" or "default:".
-unsafe fn cin_iscase(s: *const u8, strict: bool) -> bool {
-    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
+fn cin_iscase(s: &[u8], strict: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `vim_isIDc` table are initialized.
     unsafe {
-        cin_iscase_bytes(cstr_bytes(s), strict, curbuf_hash_comment(), |b| {
+        cin_iscase_bytes(s, strict, curbuf_hash_comment(), |b| {
             retired::vim_isIDc(i32::from(b))
         })
     }
@@ -850,11 +849,11 @@ fn cin_isscopedecl_bytes(bytes: &[u8], cinscopedecls: &[u8], hash_comment: bool)
 }
 
 /// Recognize a scope declaration label from the 'cinscopedecls' option.
-unsafe fn cin_isscopedecl(p: *const u8) -> bool {
-    // SAFETY: `p` is a valid NUL-terminated line and `curbuf` is initialized.
+fn cin_isscopedecl(p: &[u8]) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `B_P_CINSD` are initialized.
     unsafe {
         let cinsd = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINSD);
-        cin_isscopedecl_bytes(cstr_bytes(p), cstr_bytes(cinsd), curbuf_hash_comment())
+        cin_isscopedecl_bytes(p, cstr_bytes(cinsd), curbuf_hash_comment())
     }
 }
 
@@ -1011,7 +1010,7 @@ unsafe fn skip_label(lnum: i32, pp: *mut *const u8) -> i32 {
         (*cursor()).line = lnum;
         let mut l: *const u8 = retired::get_cursor_line_ptr();
         // XXX
-        if cin_iscase(l, false) || cin_isscopedecl(l) || cin_islabel() {
+        if cin_iscase(cstr_bytes(l), false) || cin_isscopedecl(cstr_bytes(l)) || cin_islabel() {
             amount = get_indent_nolabel(lnum);
             l = after_label(retired::get_cursor_line_ptr());
             if l.is_null() {
@@ -1297,11 +1296,11 @@ fn cin_isterminated_bytes(
 /// opening braces follow (handle "else { foo();" correctly).
 /// Return the character terminating the line (ending char's have precedence if
 /// both apply in order to determine initializations).
-unsafe fn cin_isterminated(s: *const u8, incl_open: i32, incl_comma: i32) -> i8 {
-    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
+fn cin_isterminated(s: &[u8], incl_open: i32, incl_comma: i32) -> i8 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `vim_isIDc` table are initialized.
     unsafe {
         cin_isterminated_bytes(
-            cstr_bytes(s),
+            s,
             incl_open != 0,
             incl_comma != 0,
             curbuf_hash_comment(),
@@ -1414,7 +1413,7 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
         };
 
         (*cursor()).line = lnum;
-        if find_last_paren(s, b'(' as i8, b')' as i8) != 0
+        if find_last_paren(cstr_bytes(s), b'(' as i8, b')' as i8) != 0
             && let Some(trypos) = find_match_paren(
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                     .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
@@ -1470,36 +1469,38 @@ fn cin_isdo(p: &[u8]) -> i32 {
 /// Check if this is a "while" that should have a matching "do".
 /// We only accept a "while (condition) ;", with only white space between the
 /// ')' and ';'. The condition may be spread over several lines.
-unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
+fn cin_iswhileofdo(p: &[u8], lnum: i32) -> i32 {
+    let hash_comment = curbuf_hash_comment();
+    let mut rest = &p[cin_skipcomment_offset(p, hash_comment)..];
+    if let Some(after_brace) = rest.strip_prefix(b"}") {
+        // accept "} while (cond);"
+        rest = &after_brace[cin_skipcomment_offset(after_brace, hash_comment)..];
+    }
+    if cin_starts_with(rest, b"while") == 0 {
+        return 0;
+    }
+    // SAFETY: Single-threaded editor runtime; `curwin`/`curbuf` and cursor are live.
     unsafe {
         let mut retval = 0;
-
-        let mut p = cin_skipcomment(p);
-        if *p == b'}' {
-            // accept "} while (cond);"
-            p = cin_skipcomment(p.add(1));
+        let cursor_save = *cursor();
+        (*cursor()).line = lnum;
+        (*cursor()).col = 0;
+        let line_bytes = cstr_bytes(retired::get_cursor_line_ptr());
+        // skip any '}', until the 'w' of the "while"
+        (*cursor()).col = find_byte_or_len(line_bytes, b'w') as i32;
+        let trypos = retired::findmatchlimit(
+            ptr::null_mut(),
+            0,
+            0,
+            i64::from(
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                    .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
+            ),
+        );
+        if !trypos.is_null() && *cin_skipcomment(retired::ml_get_pos(trypos).add(1)) == b';' {
+            retval = 1;
         }
-        if cin_starts_with(p, c"while".as_ptr().cast()) != 0 {
-            let cursor_save = *cursor();
-            (*cursor()).line = lnum;
-            (*cursor()).col = 0;
-            let line_bytes = cstr_bytes(retired::get_cursor_line_ptr());
-            // skip any '}', until the 'w' of the "while"
-            (*cursor()).col = find_byte_or_len(line_bytes, b'w') as i32;
-            let trypos = retired::findmatchlimit(
-                ptr::null_mut(),
-                0,
-                0,
-                i64::from(
-                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
-                        .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
-                ),
-            );
-            if !trypos.is_null() && *cin_skipcomment(retired::ml_get_pos(trypos).add(1)) == b';' {
-                retval = 1;
-            }
-            *cursor() = cursor_save;
-        }
+        *cursor() = cursor_save;
         retval
     }
 }
@@ -1544,22 +1545,19 @@ fn cin_is_if_for_while_before_offset_bytes(
 /// Return 0 if there is none.
 /// Otherwise return !0 and update "*poffset" to point to the place where the
 /// string was found.
-unsafe fn cin_is_if_for_while_before_offset(line: *const u8, poffset: *mut i32) -> i32 {
-    // SAFETY: `line` is a valid NUL-terminated line and `poffset` is a valid pointer.
-    unsafe {
-        let Ok(offset) = usize::try_from(*poffset) else {
-            return 0;
-        };
-        if let Some(found) =
-            cin_is_if_for_while_before_offset_bytes(cstr_bytes(line), offset, |b| {
-                retired::vim_isIDc(i32::from(b))
-            })
-        {
-            *poffset = found as i32;
-            1
-        } else {
-            0
-        }
+fn cin_is_if_for_while_before_offset(line: &[u8], poffset: &mut i32) -> i32 {
+    let Ok(offset) = usize::try_from(*poffset) else {
+        return 0;
+    };
+    // SAFETY: Single-threaded editor runtime; `vim_isIDc` table is initialized.
+    let found = unsafe {
+        cin_is_if_for_while_before_offset_bytes(line, offset, |b| retired::vim_isIDc(i32::from(b)))
+    };
+    if let Some(found) = found {
+        *poffset = found as i32;
+        1
+    } else {
+        0
     }
 }
 
@@ -1583,7 +1581,7 @@ fn cin_iswhileofdo_end(terminated: i32) -> i32 {
             p = cin_skipcomment(p);
             if *p == b')' {
                 let mut s = skipwhite(p.add(1));
-                if *s == b';' && cin_nocode(s.add(1)) != 0 {
+                if *s == b';' && cin_nocode(cstr_bytes(s.add(1))) != 0 {
                     // Found ");" at end of the line, now check there is "while"
                     // before the matching '('.  XXX
                     let i = p.offset_from(line) as i32;
@@ -1597,7 +1595,7 @@ fn cin_iswhileofdo_end(terminated: i32) -> i32 {
                             // accept "} while (cond);"
                             s = cin_skipcomment(s.add(1));
                         }
-                        if cin_starts_with(s, c"while".as_ptr().cast()) != 0 {
+                        if cin_starts_with(cstr_bytes(s), b"while") != 0 {
                             (*cursor()).line = trypos.line;
                             return 1;
                         }
@@ -1622,14 +1620,12 @@ fn cin_isbreak(p: &[u8]) -> i32 {
 }
 
 /// Return true when "s" starts with "word" and then a non-ID character.
-unsafe fn cin_starts_with(s: *const u8, word: *const u8) -> i32 {
-    // SAFETY: `s` and `word` are valid NUL-terminated strings.
+fn cin_starts_with(s: &[u8], word: &[u8]) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `vim_isIDc` table is initialized.
     unsafe {
-        i32::from(cin_starts_with_bytes(
-            cstr_bytes(s),
-            cstr_bytes(word),
-            |b| retired::vim_isIDc(i32::from(b)),
-        ))
+        i32::from(cin_starts_with_bytes(s, word, |b| {
+            retired::vim_isIDc(i32::from(b))
+        }))
     }
 }
 
@@ -1793,7 +1789,11 @@ fn get_baseclass_amount(col: i32) -> i32 {
 
         if col == 0 {
             amount = retired::get_indent();
-            if find_last_paren(retired::get_cursor_line_ptr(), b'(' as i8, b')' as i8) != 0
+            if find_last_paren(
+                cstr_bytes(retired::get_cursor_line_ptr()),
+                b'(' as i8,
+                b')' as i8,
+            ) != 0
                 && let Some(trypos) = find_match_paren(
                     reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                         .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
@@ -1801,7 +1801,7 @@ fn get_baseclass_amount(col: i32) -> i32 {
             {
                 amount = retired::get_indent_lnum(trypos.line); // XXX
             }
-            if cin_ends_in(retired::get_cursor_line_ptr(), c",".as_ptr().cast()) == 0 {
+            if cin_ends_in(cstr_bytes(retired::get_cursor_line_ptr()), b",") == 0 {
                 amount += base;
             }
         } else {
@@ -1844,15 +1844,8 @@ fn cin_ends_in_bytes(bytes: &[u8], find: &[u8], hash_comment: bool) -> bool {
 
 /// Return true if string "s" ends with the string "find", possibly followed by
 /// white space and comments.  Skip strings and comments.
-unsafe fn cin_ends_in(s: *const u8, find: *const u8) -> i32 {
-    // SAFETY: `s` and `find` are valid NUL-terminated strings and `curbuf` is initialized.
-    unsafe {
-        i32::from(cin_ends_in_bytes(
-            cstr_bytes(s),
-            cstr_bytes(find),
-            curbuf_hash_comment(),
-        ))
-    }
+fn cin_ends_in(s: &[u8], find: &[u8]) -> i32 {
+    i32::from(cin_ends_in_bytes(s, find, curbuf_hash_comment()))
 }
 
 fn cin_is_cpp_extern_c_bytes(
@@ -2082,19 +2075,13 @@ fn find_last_paren_offset(bytes: &[u8], start: u8, end: u8, hash_comment: bool) 
 
 /// Set w_cursor.col to the column number of the last unmatched ')' or '{' in
 /// line "l".  "l" must point to the start of the line.
-unsafe fn find_last_paren(l: *const u8, start: i8, end: i8) -> i32 {
-    // SAFETY: `l` is a valid NUL-terminated line and `curwin`/`curbuf` are initialized.
+fn find_last_paren(l: &[u8], start: i8, end: i8) -> i32 {
+    let found = find_last_paren_offset(l, start as u8, end as u8, curbuf_hash_comment());
+    // SAFETY: Single-threaded editor runtime; `curwin` cursor is live.
     unsafe {
-        (*cursor()).col = 0; // default is start of line
-        if let Some(col) =
-            find_last_paren_offset(cstr_bytes(l), start as u8, end as u8, curbuf_hash_comment())
-        {
-            (*cursor()).col = col as i32;
-            1
-        } else {
-            0
-        }
+        (*cursor()).col = found.map_or(0, |col| col as i32);
     }
+    i32::from(found.is_some())
 }
 
 fn set_ind(buf: reovim_state::typed_refs::BufferRef, offset: usize, value: i32) {
@@ -2735,7 +2722,7 @@ fn get_c_indent() -> i32 {
                             'paren: while lnum > our_paren_pos.line {
                                 'body: {
                                     l = skipwhite(gl(lnum));
-                                    if cin_nocode(l) != 0 {
+                                    if cin_nocode(cstr_bytes(l)) != 0 {
                                         // skip comment lines
                                         break 'body;
                                     }
@@ -2802,8 +2789,10 @@ fn get_c_indent() -> i32 {
 
                                 let line = gl(outermost.line);
 
-                                is_if_for_while =
-                                    cin_is_if_for_while_before_offset(line, &raw mut outermost.col);
+                                is_if_for_while = cin_is_if_for_while_before_offset(
+                                    cstr_bytes(line),
+                                    &mut outermost.col,
+                                );
                             }
 
                             amount = skip_label(our_paren_pos.line, &raw mut look);
@@ -2850,7 +2839,7 @@ fn get_c_indent() -> i32 {
                                     cur_amount = MAXCOL;
                                     l = gl(our_paren_pos.line);
                                     if ind(retired::B_IND_UNCLOSED_WRAPPED) != 0
-                                        && cin_ends_in(l, c"(".as_ptr().cast()) != 0
+                                        && cin_ends_in(cstr_bytes(l), b"(") != 0
                                     {
                                         // look for opening unmatched paren, indent one level
                                         // for each additional level
@@ -3000,7 +2989,7 @@ fn get_c_indent() -> i32 {
                             // Position the cursor over the rightmost paren, so that
                             // matching it will take us back to the start of the line.
                             lnum = ourscope;
-                            if find_last_paren(start, LPAREN, RPAREN) != 0
+                            if find_last_paren(cstr_bytes(start), LPAREN, RPAREN) != 0
                                 && let Some(p) = find_match_paren(maxparen())
                             {
                                 lnum = p.line;
@@ -3012,7 +3001,7 @@ fn get_c_indent() -> i32 {
                             //		    }
                             if (ind(retired::B_IND_JS) != 0
                                 || ind(retired::B_IND_KEEP_CASE_LABEL) != 0)
-                                && cin_iscase(skipwhite(cl()), false)
+                                && cin_iscase(cstr_bytes(skipwhite(cl())), false)
                             {
                                 amount = retired::get_indent();
                             } else if ind(retired::B_IND_JS) != 0 {
@@ -3043,7 +3032,7 @@ fn get_c_indent() -> i32 {
                             lookfor = LOOKFOR_INITIAL;
                             if cin_iselse(cstr_bytes(theline)) != 0 {
                                 lookfor = LOOKFOR_IF;
-                            } else if cin_iswhileofdo(theline, cur_curpos.line) != 0 {
+                            } else if cin_iswhileofdo(cstr_bytes(theline), cur_curpos.line) != 0 {
                                 // XXX
                                 lookfor = LOOKFOR_DO;
                             }
@@ -3087,11 +3076,11 @@ fn get_c_indent() -> i32 {
 
                             lookfor_break = false;
 
-                            if cin_iscase(theline, false) {
+                            if cin_iscase(cstr_bytes(theline), false) {
                                 // it's a switch() label
                                 lookfor = LOOKFOR_CASE; // find a previous switch() label
                                 amount += ind(retired::B_IND_CASE);
-                            } else if cin_isscopedecl(theline) {
+                            } else if cin_isscopedecl(cstr_bytes(theline)) {
                                 // private:, ...
                                 lookfor = LOOKFOR_SCOPEDECL; // class decl is this block
                                 amount += ind(retired::B_IND_SCOPEDECL);
@@ -3165,11 +3154,12 @@ fn get_c_indent() -> i32 {
                                             continue 'main;
                                         }
 
-                                        if cin_nocode(l) != 0 {
+                                        if cin_nocode(cstr_bytes(l)) != 0 {
                                             continue 'main;
                                         }
 
-                                        let terminated = cin_isterminated(l, 0, 1) as u8;
+                                        let terminated =
+                                            cin_isterminated(cstr_bytes(l), 0, 1) as u8;
 
                                         // If we are at top level and the line looks like a
                                         // function declaration, we are done
@@ -3205,12 +3195,13 @@ fn get_c_indent() -> i32 {
                                             // will take us back to the start of the line.
                                             // XXX
                                             trypos = None;
-                                            if find_last_paren(l, LPAREN, RPAREN) != 0 {
+                                            if find_last_paren(cstr_bytes(l), LPAREN, RPAREN) != 0 {
                                                 trypos = find_match_paren(maxparen());
                                             }
 
                                             if trypos.is_none()
-                                                && find_last_paren(l, LBRACE, RBRACE) != 0
+                                                && find_last_paren(cstr_bytes(l), LBRACE, RBRACE)
+                                                    != 0
                                             {
                                                 trypos = find_start_brace();
                                             }
@@ -3285,7 +3276,7 @@ fn get_c_indent() -> i32 {
                                                 break 'main;
                                             }
 
-                                            if cin_nocode(l) != 0 {
+                                            if cin_nocode(cstr_bytes(l)) != 0 {
                                                 continue 'main;
                                             }
                                         }
@@ -3306,8 +3297,8 @@ fn get_c_indent() -> i32 {
 
                                 // If this is a switch() label, may line up relative to that.
                                 // If this is a C++ scope declaration, do the same.
-                                let mut iscase = cin_iscase(l, false);
-                                if iscase || cin_isscopedecl(l) {
+                                let mut iscase = cin_iscase(cstr_bytes(l), false);
+                                if iscase || cin_isscopedecl(cstr_bytes(l)) {
                                     // we are only looking for cpp base class
                                     // declaration/initialization any longer
                                     if lookfor == LOOKFOR_CPP_BASECLASS {
@@ -3409,7 +3400,7 @@ fn get_c_indent() -> i32 {
                                 // Looking for a switch() label or C++ scope declaration,
                                 // ignore other lines, skip {}-blocks.
                                 if lookfor == LOOKFOR_CASE || lookfor == LOOKFOR_SCOPEDECL {
-                                    if find_last_paren(l, LBRACE, RBRACE) != 0
+                                    if find_last_paren(cstr_bytes(l), LBRACE, RBRACE) != 0
                                         && let Some(p) = find_start_brace()
                                     {
                                         (*cur).line = p.line + 1;
@@ -3421,7 +3412,7 @@ fn get_c_indent() -> i32 {
                                 // Ignore jump labels with nothing after them.
                                 if ind(retired::B_IND_JS) == 0 && cin_islabel() {
                                     l = after_label(cl());
-                                    if l.is_null() || cin_nocode(l) != 0 {
+                                    if l.is_null() || cin_nocode(cstr_bytes(l)) != 0 {
                                         continue 'main;
                                     }
                                 }
@@ -3436,7 +3427,7 @@ fn get_c_indent() -> i32 {
                                     &raw mut (*cur).line,
                                     &raw mut amount,
                                 ) != 0
-                                    || cin_nocode(l) != 0
+                                    || cin_nocode(cstr_bytes(l)) != 0
                                 {
                                     continue 'main;
                                 }
@@ -3465,7 +3456,7 @@ fn get_c_indent() -> i32 {
                                 } else if lookfor == LOOKFOR_CPP_BASECLASS {
                                     // only look, whether there is a cpp base class
                                     // declaration or initialization before the opening brace.
-                                    if cin_isterminated(l, 1, 0) != 0 {
+                                    if cin_isterminated(cstr_bytes(l), 1, 0) != 0 {
                                         break 'main;
                                     }
                                     continue 'main;
@@ -3480,7 +3471,7 @@ fn get_c_indent() -> i32 {
                                 // Otherwise check whether it is an enumeration or structure
                                 // initialisation (not indented) or a variable declaration
                                 // (indented).
-                                let terminated = cin_isterminated(l, 0, 1) as u8;
+                                let terminated = cin_isterminated(cstr_bytes(l), 0, 1) as u8;
 
                                 if js_cur_has_key {
                                     js_cur_has_key = false; // only check the first line
@@ -3534,7 +3525,7 @@ fn get_c_indent() -> i32 {
                                     // Position the cursor over the rightmost paren, so that
                                     // matching it will take us back to the start of the line.
                                     // Ignore a match before the start of the block.
-                                    find_last_paren(l, LPAREN, RPAREN);
+                                    find_last_paren(cstr_bytes(l), LPAREN, RPAREN);
                                     trypos = find_match_paren(corr_ind_maxparen(&cur_curpos));
                                     if let (Some(p), Some(b)) = (trypos, trypos_brace)
                                         && is_position_before(p, b)
@@ -3547,7 +3538,7 @@ fn get_c_indent() -> i32 {
                                     // If we are looking for ',', we also look for matching
                                     // braces.
                                     if trypos.is_none() && terminated == b',' {
-                                        if find_last_paren(l, LBRACE, RBRACE) != 0 {
+                                        if find_last_paren(cstr_bytes(l), LBRACE, RBRACE) != 0 {
                                             trypos = find_start_brace();
                                         }
                                         l = cl();
@@ -3560,7 +3551,9 @@ fn get_c_indent() -> i32 {
                                         //			    asdf)
                                         *cur = p;
                                         l = cl();
-                                        if cin_iscase(l, false) || cin_isscopedecl(l) {
+                                        if cin_iscase(cstr_bytes(l), false)
+                                            || cin_isscopedecl(cstr_bytes(l))
+                                        {
                                             (*cur).line += 1;
                                             (*cur).col = 0;
                                             continue 'main;
@@ -3885,7 +3878,7 @@ fn get_c_indent() -> i32 {
                                             // take us back to the start of the line.
                                             // XXX
                                             l = cl();
-                                            if find_last_paren(l, LPAREN, RPAREN) != 0
+                                            if find_last_paren(cstr_bytes(l), LPAREN, RPAREN) != 0
                                                 && let Some(p) = find_match_paren(maxparen())
                                             {
                                                 // Check if we are on a case label now.
@@ -3894,7 +3887,9 @@ fn get_c_indent() -> i32 {
                                                 //			    asdf)
                                                 *cur = p;
                                                 l = cl();
-                                                if cin_iscase(l, false) || cin_isscopedecl(l) {
+                                                if cin_iscase(cstr_bytes(l), false)
+                                                    || cin_isscopedecl(cstr_bytes(l))
+                                                {
                                                     (*cur).line += 1;
                                                     (*cur).col = 0;
                                                     continue 'main;
@@ -3910,7 +3905,7 @@ fn get_c_indent() -> i32 {
                                             //	stat;
                                             // }
                                             iscase = ind(retired::B_IND_KEEP_CASE_LABEL) != 0
-                                                && cin_iscase(l, false);
+                                                && cin_iscase(cstr_bytes(l), false);
 
                                             // Get indent and pointer to text for current
                                             // line, ignoring any jump label.
@@ -3950,7 +3945,7 @@ fn get_c_indent() -> i32 {
                                             // If we're at the end of a block, skip to the
                                             // start of that block.
                                             l = cl();
-                                            if find_last_paren(l, LBRACE, RBRACE) != 0 {
+                                            if find_last_paren(cstr_bytes(l), LBRACE, RBRACE) != 0 {
                                                 // XXX
                                                 if let Some(p) = find_start_brace() {
                                                     *cur = p;
@@ -4006,16 +4001,16 @@ fn get_c_indent() -> i32 {
                 // current line is terminated, ie. ends in ';', or if the current line
                 // contains { or }: "void f() {\n if (1)"
                 if cur_curpos.line < line_count()
-                    && cin_nocode(theline) == 0
+                    && cin_nocode(cstr_bytes(theline)) == 0
                     && !core::ffi::CStr::from_ptr(theline.cast())
                         .to_bytes()
                         .iter()
                         .any(|c| *c == b'{' || *c == b'}')
-                    && cin_ends_in(theline, c":".as_ptr().cast()) == 0
-                    && cin_ends_in(theline, c",".as_ptr().cast()) == 0
+                    && cin_ends_in(cstr_bytes(theline), b":") == 0
+                    && cin_ends_in(cstr_bytes(theline), b",") == 0
                     && cin_isfuncdecl(ptr::null_mut(), cur_curpos.line + 1, cur_curpos.line + 1)
                         != 0
-                    && cin_isterminated(theline, 0, 1) == 0
+                    && cin_isterminated(cstr_bytes(theline), 0, 1) == 0
                 {
                     amount = ind(retired::B_IND_FUNC_TYPE);
                     break 'theend;
@@ -4057,7 +4052,7 @@ fn get_c_indent() -> i32 {
                         continue;
                     }
 
-                    if cin_nocode(l) != 0 {
+                    if cin_nocode(cstr_bytes(l)) != 0 {
                         continue;
                     }
 
@@ -4071,14 +4066,14 @@ fn get_c_indent() -> i32 {
                     //   ...
                     // } foo,
                     //   bar;
-                    let mut continues = cin_ends_in(l, c",".as_ptr().cast()) != 0;
+                    let mut continues = cin_ends_in(cstr_bytes(l), b",") != 0;
                     if !continues && *l != 0 {
                         n = i32::from(*l.add(strlen(l) - 1));
                         continues = n == i32::from(b'\\');
                     }
                     if continues {
                         // take us back to opening paren
-                        if find_last_paren(l, LPAREN, RPAREN) != 0
+                        if find_last_paren(cstr_bytes(l), LPAREN, RPAREN) != 0
                             && let Some(p) = find_match_paren(maxparen())
                         {
                             *cur = p;
@@ -4128,7 +4123,7 @@ fn get_c_indent() -> i32 {
                     // comments) align at column 0.  For example:
                     // char *string_array[] = { "foo",
                     //     / * x * / "b};ar" }; / * foobar * /
-                    if cin_ends_in(l, c"};".as_ptr().cast()) != 0 {
+                    if cin_ends_in(cstr_bytes(l), b"};") != 0 {
                         break;
                     }
 
@@ -4136,7 +4131,7 @@ fn get_c_indent() -> i32 {
                     // array constant:
                     // something = [
                     //     234,  <- extra indent
-                    if cin_ends_in(l, c"[".as_ptr().cast()) != 0 {
+                    if cin_ends_in(cstr_bytes(l), b"[") != 0 {
                         amount = retired::get_indent() + ind_continuation;
                         break;
                     }
@@ -4145,13 +4140,13 @@ fn get_c_indent() -> i32 {
                     // line ending in '}', e.g. before an #endif.  Don't increase
                     // indent then.
                     look = skipwhite(l);
-                    if *look == b';' && cin_nocode(look.add(1)) != 0 {
+                    if *look == b';' && cin_nocode(cstr_bytes(look.add(1))) != 0 {
                         let curpos_save = *cur;
 
                         while (*cur).line > 1 {
                             (*cur).line -= 1;
                             look = gl((*cur).line);
-                            if !(cin_nocode(look) != 0
+                            if !(cin_nocode(cstr_bytes(look)) != 0
                                 || cin_ispreproc_cont(
                                     &raw mut look,
                                     &raw mut (*cur).line,
@@ -4161,7 +4156,7 @@ fn get_c_indent() -> i32 {
                                 break;
                             }
                         }
-                        if (*cur).line > 0 && cin_ends_in(look, c"}".as_ptr().cast()) != 0 {
+                        if (*cur).line > 0 && cin_ends_in(cstr_bytes(look), b"}") != 0 {
                             break;
                         }
 
@@ -4181,10 +4176,9 @@ fn get_c_indent() -> i32 {
                     // int foo,
                     //     bar;
                     // indent_to_0 here;
-                    if cin_ends_in(l, c";".as_ptr().cast()) != 0 {
+                    if cin_ends_in(cstr_bytes(l), b";") != 0 {
                         l = gl((*cur).line - 1);
-                        if cin_ends_in(l, c",".as_ptr().cast()) != 0
-                            || ends_in_backslash(cstr_bytes(l))
+                        if cin_ends_in(cstr_bytes(l), b",") != 0 || ends_in_backslash(cstr_bytes(l))
                         {
                             break;
                         }
@@ -4196,7 +4190,7 @@ fn get_c_indent() -> i32 {
                     //
                     // Position the cursor over the rightmost paren, so that
                     // matching it will take us back to the start of the line.
-                    find_last_paren(l, LPAREN, RPAREN);
+                    find_last_paren(cstr_bytes(l), LPAREN, RPAREN);
 
                     if let Some(p) = find_match_paren(maxparen()) {
                         *cur = p;
@@ -4268,7 +4262,7 @@ fn find_match(lookfor: i32, ourscope: i32) -> i32 {
             if cin_iselse(cstr_bytes(look)) == 0
                 && cin_isif(cstr_bytes(look)) == 0
                 && cin_isdo(cstr_bytes(look)) == 0 // XXX
-                && cin_iswhileofdo(look, (*cur).line) == 0
+                && cin_iswhileofdo(cstr_bytes(look), (*cur).line) == 0
             {
                 continue;
             }
@@ -4318,7 +4312,7 @@ fn find_match(lookfor: i32, ourscope: i32) -> i32 {
                 }
             }
 
-            if cin_iswhileofdo(look, (*cur).line) != 0 {
+            if cin_iswhileofdo(cstr_bytes(look), (*cur).line) != 0 {
                 whilelevel += 1;
                 continue;
             }
@@ -4669,14 +4663,19 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                     IndentKeyKind::Colon => {
                         if try_match && keytyped == i32::from(b':') {
                             let mut p = retired::get_cursor_line_ptr();
-                            if cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel() {
+                            if cin_iscase(cstr_bytes(p), false)
+                                || cin_isscopedecl(cstr_bytes(p))
+                                || cin_islabel()
+                            {
                                 return true;
                             }
                             p = retired::get_cursor_line_ptr();
                             let col = (*cur).col as isize;
                             if col > 2 && *p.offset(col - 1) == b':' && *p.offset(col - 2) == b':' {
                                 *p.offset(col - 1) = b' ';
-                                let i = cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel();
+                                let i = cin_iscase(cstr_bytes(p), false)
+                                    || cin_isscopedecl(cstr_bytes(p))
+                                    || cin_islabel();
                                 p = retired::get_cursor_line_ptr();
                                 *p.offset(col - 1) = b':';
                                 if i {
