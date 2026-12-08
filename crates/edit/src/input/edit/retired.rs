@@ -25,7 +25,8 @@ const B_META_INLINE: usize = 12504 + 8;
 // `static` C callbacks of the retired file, ported one to one.
 /// `RESET_FMARK(&curbuf->b_last_insert, curwin->w_cursor, curbuf->b_fnum,
 /// mark_view_make(curwin, curwin->w_cursor))`.
-pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
+pub(super) extern "C" fn reovim_insert_exit_mark() {
+    // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
     unsafe {
         let window = *crate::value::marks::host::current_win();
         let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
@@ -52,7 +53,8 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
     }
 }
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.
-pub(super) unsafe extern "C" fn reovim_insert_inline_text() -> bool {
+pub(super) extern "C" fn reovim_insert_inline_text() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `B_META_INLINE` is valid.
     unsafe {
         *(*crate::value::marks::host::current_buf())
             .cast::<u8>()
@@ -93,50 +95,76 @@ pub(super) use crate::value::window::host::{command_height as p_ch, start_of_lin
 
 // C entry points of the retired file.
 macro_rules! entry {
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,safe $body:expr)=>{
+        entry!(@emit $c,$name,($($arg:$ty),*)->$ret,$body);
+    };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(@emit $c,$name,($($arg:$ty),*)->$ret,{
+            // SAFETY: Caller upholds the C entry-point contract of the retired `edit.c`.
+            unsafe{$body}
+        });
+    };
+    (@emit $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `edit.c`; same contract as the C function.
-        // SAFETY: Caller upholds the C entry-point contract of retired `edit.c`.
-        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-    };
-    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
-entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,machine::reovim_edit(cmdchar,startln,count));
-entry!(safe "ins_need_undo_get",entry_ins_need_undo_get,()->bool,super::reovim_ins_need_undo_get());
-entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),redraw::reovim_ins_redraw(ready));
-entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),ui::reovim_edit_putchar(c,highlight));
+entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,safe machine::reovim_edit(cmdchar,startln,count));
+#[unsafe(export_name = "ins_need_undo_get")]
+pub extern "C" fn entry_ins_need_undo_get() -> bool {
+    super::reovim_ins_need_undo_get()
+}
+entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),safe redraw::reovim_ins_redraw(ready));
+entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),safe ui::reovim_edit_putchar(c,highlight));
 entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf));
 entry!("prompt_text",entry_prompt_text,()->*mut u8,super::reovim_prompt_text());
 entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,super::reovim_prompt_curpos_editable());
-entry!("edit_unputchar",entry_edit_unputchar,()->(),ui::reovim_edit_unputchar());
-entry!("display_dollar",entry_display_dollar,(col:i32)->(),ui::reovim_display_dollar(col));
-entry!("undisplay_dollar",entry_undisplay_dollar,()->(),ui::reovim_undisplay_dollar());
+entry!("edit_unputchar",entry_edit_unputchar,()->(),safe ui::reovim_edit_unputchar());
+entry!("display_dollar",entry_display_dollar,(col:i32)->(),safe ui::reovim_display_dollar(col));
+entry!("undisplay_dollar",entry_undisplay_dollar,()->(),safe ui::reovim_undisplay_dollar());
 entry!("truncate_spaces",entry_truncate_spaces,(line:*mut u8,len:usize)->(),super::reovim_truncate_spaces(line,len));
 entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),lifecycle::reovim_backspace_until_column(col));
 entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,super::reovim_get_literal(no_simplify));
-entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),text::reovim_insertchar(c,flags,second_indent));
+entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),safe text::reovim_insertchar(c,flags,second_indent));
 entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::reovim_start_arrow(end_insert_pos));
-entry!("stop_arrow",entry_stop_arrow,()->i32,arrow::reovim_stop_arrow());
+entry!("stop_arrow",entry_stop_arrow,()->i32,safe arrow::reovim_stop_arrow());
 entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),super::reovim_set_last_insert(c));
-entry!(safe "free_last_insert",entry_free_last_insert,()->(),super::reovim_free_last_insert());
-entry!("beginline",entry_beginline,(flags:i32)->(),motion::reovim_beginline(flags));
-entry!("oneright",entry_oneright,()->i32,motion::reovim_oneright());
-entry!("oneleft",entry_oneleft,()->i32,motion::reovim_oneleft());
+#[unsafe(export_name = "free_last_insert")]
+pub extern "C" fn entry_free_last_insert() {
+    super::reovim_free_last_insert();
+}
+entry!("beginline",entry_beginline,(flags:i32)->(),safe motion::reovim_beginline(flags));
+entry!("oneright",entry_oneright,()->i32,safe motion::reovim_oneright());
+entry!("oneleft",entry_oneleft,()->i32,safe motion::reovim_oneleft());
 entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_up_inner(wp,n,skip_conceal));
-entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_up(n,upd_topline));
+entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,safe motion::reovim_cursor_up(n,upd_topline));
 entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_down_inner(wp,n,skip_conceal));
-entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,motion::reovim_cursor_down(n,upd_topline));
-entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,text::reovim_stuff_inserted(c,count,no_esc));
-entry!(safe "get_last_insert",entry_get_last_insert,()->ApiString,super::reovim_get_last_insert());
+entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,safe motion::reovim_cursor_down(n,upd_topline));
+entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,safe text::reovim_stuff_inserted(c,count,no_esc));
+#[unsafe(export_name = "get_last_insert")]
+pub extern "C" fn entry_get_last_insert() -> ApiString {
+    super::reovim_get_last_insert()
+}
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save());
 entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
-entry!(safe "replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul());
-entry!(safe "replace_join",entry_replace_join,(off:i32)->(),super::reovim_replace_join(off));
+#[unsafe(export_name = "replace_push_nul")]
+pub extern "C" fn entry_replace_push_nul() {
+    super::reovim_replace_push_nul();
+}
+#[unsafe(export_name = "replace_join")]
+pub extern "C" fn entry_replace_join(off: i32) {
+    super::reovim_replace_join(off);
+}
 entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c));
-entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,text::reovim_ins_copychar(lnum));
-entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,ui::reovim_get_nolist_virtcol());
-entry!(safe "get_can_cindent",entry_get_can_cindent,()->bool,super::reovim_get_can_cindent());
-entry!(safe "set_can_cindent",entry_set_can_cindent,(val:bool)->(),super::reovim_set_can_cindent(val));
-entry!("ins_apply_autocmds",entry_ins_apply_autocmds,(event:i32)->i32,controller::reovim_ins_apply_autocmds(event));
+entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,safe text::reovim_ins_copychar(lnum));
+entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,safe ui::reovim_get_nolist_virtcol());
+#[unsafe(export_name = "get_can_cindent")]
+pub extern "C" fn entry_get_can_cindent() -> bool {
+    super::reovim_get_can_cindent()
+}
+#[unsafe(export_name = "set_can_cindent")]
+pub extern "C" fn entry_set_can_cindent(val: bool) {
+    super::reovim_set_can_cindent(val);
+}
+entry!("ins_apply_autocmds",entry_ins_apply_autocmds,(event:i32)->i32,safe controller::reovim_ins_apply_autocmds(event));

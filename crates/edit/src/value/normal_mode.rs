@@ -2035,8 +2035,7 @@ const K_CMDWIN: usize = 15;
 // The production `oneleft` and `oneright` callbacks are C relays to these Rust
 // owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
 fn oneright() -> bool {
-    // SAFETY: Single-threaded editor runtime; cursor/buffer globals are initialized.
-    unsafe { crate::input::edit::motion::reovim_oneright() != 0 }
+    crate::input::edit::motion::reovim_oneright() != 0
 }
 
 /// Cursor left commands.

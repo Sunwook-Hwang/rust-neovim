@@ -1,6 +1,7 @@
 //! Tab insertion composes Rust input/indent/memline ownership without a Native controller hop.
 use super::{buffer, cursor, text::CharacterSizeContext};
 use core::ptr;
+use reovim_state::typed_refs::BufferRef;
 /// `offsetof(buf_T,b_p_sw)`.
 pub(crate) const SHIFT: usize = 10624;
 /// `offsetof(buf_T,b_p_vsts_array)`.
@@ -9,46 +10,36 @@ pub(crate) const VARIABLE_SOFT: usize = 10760;
 pub(crate) const SOFT: usize = 10648;
 /// `offsetof(buf_T,b_p_et)`.
 pub(crate) const EXPAND: usize = 10388;
-pub(super) unsafe fn variable(offset: usize) -> *mut i32 {
+pub(super) fn variable(offset: usize) -> *mut i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `offset` is a `buf_T` `i32*` field.
     unsafe { *buffer().add(offset).cast::<*mut i32>() }
 }
-pub(super) unsafe fn count(offset: usize) -> i32 {
-    unsafe {
-        let p = variable(offset);
-        if p.is_null() { 0 } else { *p }
+pub(super) fn count(offset: usize) -> i32 {
+    let p = variable(offset);
+    if p.is_null() {
+        0
+    } else {
+        // SAFETY: Non-null `buf_T` variable-tabstop array stores its element count at index 0.
+        unsafe { *p }
     }
 }
-unsafe fn option(offset: usize) -> i64 {
-    unsafe { *buffer().add(offset).cast::<i64>() }
+pub(super) fn shift() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is a live initialized `buf_T`.
+    let curbuf = unsafe { BufferRef::from_raw_unchecked(buffer().cast()) };
+    crate::value::indent_options::get_sw_value(curbuf)
 }
-pub(super) unsafe fn shift() -> i32 {
-    unsafe {
-        let value = option(SHIFT);
-        if value != 0 {
-            value as i32
-        } else {
-            crate::regex::reovim_tabstop_at(
-                0,
-                option(crate::value::indent::retired::B_P_TS),
-                variable(crate::value::indent::retired::B_P_VTS_ARRAY),
-                false,
-            )
-        }
-    }
+pub(super) fn soft() -> i32 {
+    crate::value::indent_options::get_sts_value()
 }
-pub(super) unsafe fn soft() -> i32 {
-    unsafe {
-        let value = option(SOFT);
-        if value < 0 { shift() } else { value as i32 }
-    }
-}
-pub(super) unsafe fn lines() -> *mut crate::storage::memline::Lines {
+pub(super) fn lines() -> *mut crate::storage::memline::Lines {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `LINES_OFFSET` is `b_ml`.
     unsafe { buffer().add(crate::storage::memline::LINES_OFFSET).cast() }
 }
-/// # Safety
-/// Current line cache and insert services obey Native tab/replace ownership and reentry ordering.
-pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool {
+/// Handle `<Tab>` insertion in Insert/Replace mode.
+pub fn reovim_ins_tab() -> bool {
+    // SAFETY: Single-threaded editor runtime; current buffer/window and insert services are live.
     unsafe {
+        let curbuf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast());
         if super::with_edit_state(|s| s.insstart_blank_vcol)
             == crate::input::edit::movement::MAX_COLUMN
             && (*cursor()).line
@@ -76,7 +67,8 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                             crate::value::indent::retired::B_P_VTS_ARRAY,
                         )) != shift())
                     || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 0
-                        && option(crate::value::indent::retired::B_P_TS) != i64::from(shift()))))
+                        && curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
+                            != i64::from(shift()))))
             && count(VARIABLE_SOFT) == 0
             && soft() == 0
         {
@@ -93,7 +85,9 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
         let mut padding = if *super::retired::p_sta() != 0 && in_indent {
             let width = shift();
             width - super::ui::reovim_get_nolist_virtcol() % width
-        } else if count(VARIABLE_SOFT) > 0 || option(SOFT) != 0 {
+        } else if count(VARIABLE_SOFT) > 0
+            || curbuf.read(reovim_state::typed_refs::buf::SOFT_TABSTOP) != 0
+        {
             crate::render::reovim_tabstop_padding(
                 super::ui::reovim_get_nolist_virtcol(),
                 i64::from(soft()),
@@ -102,7 +96,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
         } else {
             crate::render::reovim_tabstop_padding(
                 super::ui::reovim_get_nolist_virtcol(),
-                option(crate::value::indent::retired::B_P_TS),
+                curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
                 variable(crate::value::indent::retired::B_P_VTS_ARRAY),
             )
         };

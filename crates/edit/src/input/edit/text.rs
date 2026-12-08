@@ -27,7 +27,8 @@ pub(crate) fn alphanumeric(c: i32) -> bool {
 }
 pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
 #[inline]
-pub(crate) unsafe fn no_text() {
+pub(crate) fn no_text() {
+    // SAFETY: Single-threaded editor runtime; `E_NOINSTEXT` is a static NUL-terminated error string.
     unsafe {
         crate::input::buffer::host::error(
             crate::input::edit::retired::E_NOINSTEXT
@@ -44,11 +45,12 @@ pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd_c as sh
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing as redrawing;
 
 macro_rules! text {
- ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Native insert services and key buffers obey the original literal/replay contract.
- pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
- };
+    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        pub fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Single-threaded editor runtime; insert services and key buffers are live.
+            unsafe{$body}
+        }
+    };
 }
 text!(reovim_insert_special,(character:i32,allow_modifiers:i32,literal:i32)->(),h,{
 let mut character=character;let allow=allow_modifiers!=0||reovim_base::editor_globals::mod_mask()&128!=0;let mut literal=literal!=0;
@@ -99,7 +101,8 @@ fn special(character: i32) -> bool {
 fn white(character: i32) -> bool {
     matches!(character, 32 | 9)
 }
-unsafe fn word(character: i32) -> bool {
+fn word(character: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf->b_chartab` is initialized.
     unsafe {
         crate::unicode::reovim_isword(
             character,
@@ -173,7 +176,8 @@ let mode=crate::input::state::state_hf::mode().cast_mut();let saved= *mode;
  }
  crate::input::edit::controller::set_variable(CHARACTER_VARIABLE,core::ptr::null(),-1);*crate::startup::globals_retired::textlock.get().cast::<i32>()-=1;*mode=saved;result
 });
-unsafe fn prompt_start() -> *mut super::Position {
+fn prompt_start() -> *mut super::Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `PROMPT_START_OFFSET` is `b_prompt_start`.
     unsafe { super::buffer().add(super::PROMPT_START_OFFSET).cast() }
 }
 text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
@@ -258,3 +262,30 @@ if super::arrow::reovim_stop_arrow()==0{return;}buffer::reovim_AppendCharToRedob
 
 pub(crate) use crate::cursor::viewport::scroll::reovim_scrolldown_clamp as scroll_down;
 pub(crate) use crate::cursor::viewport::scroll::reovim_scrollup_clamp as scroll_up;
+
+#[cfg(test)]
+mod tests {
+    use super::{alphanumeric, special, white};
+
+    #[test]
+    fn insert_text_char_predicates() {
+        assert!(alphanumeric(b'a' as i32));
+        assert!(alphanumeric(b'Z' as i32));
+        assert!(alphanumeric(b'7' as i32));
+        assert!(!alphanumeric(b'_' as i32));
+        assert!(!alphanumeric(-1));
+        assert!(!alphanumeric(256));
+
+        assert!(white(b' ' as i32));
+        assert!(white(b'\t' as i32));
+        assert!(!white(b'\n' as i32));
+
+        assert!(special(0));
+        assert!(special(31));
+        assert!(special(127));
+        assert!(special(b'0' as i32));
+        assert!(special(b'^' as i32));
+        assert!(!special(b'a' as i32));
+        assert!(!special(b' ' as i32));
+    }
+}

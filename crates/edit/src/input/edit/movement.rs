@@ -37,7 +37,8 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redra
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as beep;
 
 use crate::input::edit::motion::window;
-unsafe fn wraps(byte: u8) -> bool {
+fn wraps(byte: u8) -> bool {
+    // SAFETY: Single-threaded editor runtime; `p_ww` is a live NUL-terminated option string.
     unsafe {
         let mut p = *crate::startup::globals_retired::p_ww
             .get()
@@ -52,7 +53,8 @@ unsafe fn wraps(byte: u8) -> bool {
         false
     }
 }
-unsafe fn prepare() {
+fn prepare() {
+    // SAFETY: Single-threaded editor runtime; `fdo_flags`, `KeyTyped`, and current window are live.
     unsafe {
         if *crate::startup::globals_retired::fdo_flags
             .get()
@@ -71,11 +73,12 @@ unsafe fn prepare() {
     }
 }
 macro_rules! movement {
- ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
- /// # Safety
- /// Native insert state and motion services follow the original window movement contract.
- pub unsafe fn $name($($arg:$typ),*){unsafe{$body}}
- };
+    ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
+        pub fn $name($($arg:$typ),*){
+            // SAFETY: Single-threaded editor runtime; insert state and motion services are live.
+            unsafe{$body}
+        }
+    };
 }
 movement!(reovim_ins_left, (), _h, {
     let end_change = super::with_edit_state(|s| s.undo_sync.should_sync_undo());
@@ -197,7 +200,8 @@ movement!(reovim_ins_s_right, (), _h, {
     }
     super::with_edit_state(|s| s.undo_sync.reset());
 });
-unsafe fn vertical(start_column: bool, up: bool) {
+fn vertical(start_column: bool, up: bool) {
+    // SAFETY: Single-threaded editor runtime; current window, cursor, and `Insstart` are live.
     unsafe {
         let top = *window().add(TOP_LINE_OFFSET).cast::<i32>();
         let fill = *window().add(TOP_FILL_OFFSET).cast::<i32>();
@@ -232,9 +236,14 @@ unsafe fn vertical(start_column: bool, up: bool) {
         }
     }
 }
-movement!(reovim_ins_up,(start_column:bool), _h, {vertical(start_column,true);});
-movement!(reovim_ins_down,(start_column:bool), _h, {vertical(start_column,false);});
-unsafe fn page(up: bool) {
+pub fn reovim_ins_up(start_column: bool) {
+    vertical(start_column, true);
+}
+pub fn reovim_ins_down(start_column: bool) {
+    vertical(start_column, false);
+}
+fn page(up: bool) {
+    // SAFETY: Single-threaded editor runtime; `first_tabpage`, cursor, and scroll services are live.
     unsafe {
         super::ui::reovim_undisplay_dollar();
         if reovim_base::editor_globals::mod_mask() & 4 != 0 {
@@ -261,16 +270,16 @@ unsafe fn page(up: bool) {
         }
     }
 }
-movement!(reovim_ins_pageup, (), _h, {
+pub fn reovim_ins_pageup() {
     page(true);
-});
-movement!(reovim_ins_pagedown, (), _h, {
+}
+pub fn reovim_ins_pagedown() {
     page(false);
-});
+}
 
 pub(crate) use crate::cursor::plines::reovim_getvcol_nolist as start_column;
 #[inline]
-pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
+pub(crate) fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
     let mut op = crate::cursor::mouse::control::empty_operator_arguments();
     let mut cmd = crate::cursor::mouse::control::Command::empty();
     cmd.operator = &raw mut op;

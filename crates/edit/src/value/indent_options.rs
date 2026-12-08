@@ -77,8 +77,7 @@ pub(crate) fn get_sw_value(b: BufferRef) -> i32 {
 
 fn get_sw_value_pos(b: BufferRef, pos: Position, left: bool) -> i32 {
     let _guard = CursorRestoreGuard::replace_curwin_cursor(pos);
-    // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are initialized.
-    let col = unsafe { retired::get_nolist_virtcol() };
+    let col = retired::get_nolist_virtcol();
     get_sw_value_col(b, col, left)
 }
 

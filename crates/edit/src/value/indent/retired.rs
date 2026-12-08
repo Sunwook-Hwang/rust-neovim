@@ -14,11 +14,11 @@ use core::{
 
 pub(super) use crate::command::ex_docmd_retired::handle_did_throw;
 pub(crate) use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
-pub(crate) use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::edit::retired::{
     entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
     entry_replace_join as replace_join, entry_replace_push_nul as replace_push_nul,
 };
+pub(crate) use crate::input::edit::ui::reovim_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::emsg;
 use crate::options::copy_option_part;

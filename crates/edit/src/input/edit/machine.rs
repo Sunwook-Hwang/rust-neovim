@@ -150,8 +150,8 @@ pub unsafe extern "C" fn reovim_insert_execute(
             (*s).character = crate::input::digraph::reovim_do_digraph((*s).character);
         }
         if matches!((*s).character, 22 | 17) && complete::tail::reovim_ctrl_x_mode_cmdline() {
-            super::controller::reovim_insert_do_complete(s);
-            super::controller::reovim_insert_handle_key_post(s);
+            super::controller::reovim_insert_do_complete(&*s);
+            super::controller::reovim_insert_handle_key_post(&mut *s);
             return 1;
         }
         if matches!((*s).character, 22 | 17) {
@@ -437,8 +437,8 @@ pub unsafe extern "C" fn reovim_insert_check(
                 ) {
                     complete::tail::reovim_ins_compl_enable_autocomplete();
                     complete::tail::reovim_ins_compl_init_get_longest();
-                    super::controller::reovim_insert_do_complete(s);
-                    super::controller::reovim_insert_handle_key_post(s);
+                    super::controller::reovim_insert_do_complete(&*s);
+                    super::controller::reovim_insert_handle_key_post(&mut *s);
                     return 1;
                 }
             }
@@ -470,9 +470,9 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
 unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
     unsafe { reovim_insert_execute(state, key, core::ptr::null()) }
 }
-/// # Safety
-/// Native insert/terminal callbacks obey ownership and do not retain the stack session.
-pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
+/// Enter Insert/Replace mode for `command` with repeat `count`.
+pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; insert/terminal globals and session state are live.
     unsafe {
         if !(*super::buffer()
             .add(TERMINAL_OFFSET)

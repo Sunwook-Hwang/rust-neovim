@@ -27,38 +27,34 @@ pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
 pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line as conceal_line;
 pub(crate) use reovim_display::decoration_lifecycle::reovim_win_lines_concealed as concealed;
 
-pub(crate) unsafe fn window() -> *mut u8 {
+pub(crate) fn window() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curwin` is a live global window pointer.
     unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
 }
-unsafe fn position(win: *mut c_void) -> *mut Position {
-    unsafe {
-        win.cast::<u8>()
-            .add(crate::input::buffer::WINDOW_CURSOR)
-            .cast()
-    }
-}
-unsafe fn line_count(win: *mut c_void) -> i32 {
-    unsafe {
-        let buf = *win.cast::<u8>().add(WINDOW_BUFFER).cast::<*mut u8>();
-        *buf.add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-            .cast::<i32>()
-    }
-}
 macro_rules! motion {
- ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Native window, line storage and folding services obey their original motion contracts.
- pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
- };
+    (safe $name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        pub fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Single-threaded editor runtime; current window, buffer, and folding state are live.
+            unsafe{$body}
+        }
+    };
+    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        /// # Safety
+        /// Native window, line storage and folding services obey their original motion contracts.
+        pub unsafe fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Caller upholds the enclosing unsafe fn and Native window motion contract.
+            unsafe{$body}
+        }
+    };
 }
-motion!(reovim_beginline,(flags:i32)->(),_h,{
+motion!(safe reovim_beginline,(flags:i32)->(),_h,{
  if flags&2!=0&&*super::retired::p_sol()==0{crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());}else{
   (*cursor()).col=0;(*cursor()).extra=0;
   if flags&3!=0{let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t')&&!(flags&4!=0&&*p.add(1)==0){(*cursor()).col+=1;p=p.add(1);}}
   *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
  }adjust_skip();
 });
-motion!(reovim_oneright,()->i32,_h,{
+motion!(safe reovim_oneright,()->i32,_h,{
  if super::lifecycle::virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast())){
   let saved= *cursor();let p=super::lifecycle::cursor_text();let width=if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),crate::value::expression::text::chartab()){crate::value::expression::text::reovim_ptr2cells(p)}else{1};
   crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),crate::input::edit::lifecycle::visual_column()+width);*window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
@@ -70,7 +66,7 @@ motion!(reovim_oneright,()->i32,_h,{
  if *p.add(length as usize)==0&&virtual_flags(win.cast())&ONEMORE==0{return 0;}
  (*cursor()).col+=length;*win.add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;crate::cursor::viewport::reovim_adjust_skipcol();1
 });
-motion!(reovim_oneleft,()->i32,_h,{
+motion!(safe reovim_oneleft,()->i32,_h,{
  if super::lifecycle::virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast())){
   let v=crate::input::edit::lifecycle::visual_column();if v==0{return 0;}let mut width=1;
   loop{crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),v-width);if crate::input::edit::lifecycle::visual_column()<v{break;}width+=1;}
@@ -82,29 +78,34 @@ motion!(reovim_oneleft,()->i32,_h,{
 *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;(*cursor()).col-=1;if (*cursor()).col>0||(*cursor()).extra>1{super::lifecycle::adjust_cursor();}crate::cursor::viewport::reovim_adjust_skipcol();1
 });
 motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),_h,{
- let mut n=count;let mut line=(*position(win)).line;
+ let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
+ let mut n=count;let mut line=(*win_ref.field(reovim_state::typed_refs::win::CURSOR)).line;
  if n>=line{line=1;}else if concealed(win){
   fold(win,line,&mut line,ptr::null_mut());
   loop{let old=n;n-=1;if old==0{break;}line-=1;if line<=1{break;}n+=i32::from(skip_conceal&&conceal_line(win,line-1,true));
    if n>0||!(*crate::input::state::state_hf::mode()&16!=0||*crate::startup::globals_retired::fdo_flags.get().cast_const().cast::<u32>()&ALL_FOLDS!=0){fold(win,line,&mut line,ptr::null_mut());}
   }line=line.max(1);
- }else{line-=n;}(*position(win)).line=line;
+ }else{line-=n;}(*win_ref.field(reovim_state::typed_refs::win::CURSOR)).line=line;
 });
-motion!(reovim_cursor_up,(count:i32,update:bool)->i32,h,{
+motion!(safe reovim_cursor_up,(count:i32,update:bool)->i32,h,{
  if count>0&&(*cursor()).line<=1{return 0;}reovim_cursor_up_inner(window().cast(),count,false);
  crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
 });
 motion!(reovim_cursor_down_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),_h,{
- let mut n=count;let mut line=(*position(win)).line;let lines=line_count(win);
+ let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
+ let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(win_ref.read(reovim_state::typed_refs::win::BUFFER));
+ let mut n=count;let mut line=(*win_ref.field(reovim_state::typed_refs::win::CURSOR)).line;let lines=buf_ref.read(reovim_state::typed_refs::buf::LINES);
  if line+n>=lines{line=lines;}else if concealed(win){
   loop{let old=n;n-=1;if old==0{break;}let mut last=0;if fold_window(win,line,ptr::null_mut(),&mut last,true,ptr::null_mut()){line=last+1;}else{line+=1;}
  if line>=lines{break;}n+=i32::from(skip_conceal&&conceal_line(win,line-1,true));}line=line.min(lines);
- }else{line+=n;}(*position(win)).line=line;
+ }else{line+=n;}(*win_ref.field(reovim_state::typed_refs::win::CURSOR)).line=line;
 });
-motion!(reovim_cursor_down,(count:i32,update:bool)->i32,h,{
+motion!(safe reovim_cursor_down,(count:i32,update:bool)->i32,h,{
+let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast());
+let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(win_ref.read(reovim_state::typed_refs::win::BUFFER));
 let mut line=(*cursor()).line;
- fold_window(window().cast(),line,ptr::null_mut(),&mut line,true,ptr::null_mut());if count>0&&line>=line_count(window().cast()){return 0;}
- reovim_cursor_down_inner(window().cast(),count,false);crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
+ fold_window(window().cast(),line,ptr::null_mut(),&mut line,true,ptr::null_mut());if count>0&&line>=buf_ref.read(reovim_state::typed_refs::buf::LINES){return 0;}
+ reovim_cursor_down_inner(window().cast(),count,false);crate::input::edit::lifecycle::advance(win_ref,*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
 });
 
 pub(crate) use crate::cursor::viewport::reovim_adjust_skipcol as adjust_skip;

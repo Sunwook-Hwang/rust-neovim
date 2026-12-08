@@ -8,17 +8,27 @@ pub(crate) const LINE_COUNT_OFFSET: usize = 8;
 pub(crate) use crate::fold::reovim_fold_open_cursor as open_fold;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redraw_line;
 
-pub(crate) unsafe fn current_line() -> *mut u8 {
+pub(crate) fn current_line() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.lnum` is valid for `ml_get`.
     unsafe { crate::storage::memline::reovim_ml_get((*cursor()).line) }
 }
 macro_rules! controller {
- ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Insert/undo globals and current buffer/window services obey the Native controller contract.
- pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
- };
+    (safe $name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        pub fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Single-threaded editor runtime; insert/undo globals and current buffer/window are live.
+            unsafe{$body}
+        }
+    };
+    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        /// # Safety
+        /// Insert/undo globals and current buffer/window services obey the Native controller contract.
+        pub unsafe fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Caller upholds the enclosing unsafe fn and Native insert controller contract.
+            unsafe{$body}
+        }
+    };
 }
-controller!(reovim_check_spell_redraw,()->(),_h,{
+controller!(safe reovim_check_spell_redraw,()->(),_h,{
  if *crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>()!=0{let line= *crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>();*crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>()=0;redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
 });
 controller!(reovim_start_arrow_common,(end:*mut Position,end_change:bool)->(),h,{
@@ -29,7 +39,7 @@ controller!(reovim_start_arrow,(end:*mut Position)->(),h,{reovim_start_arrow_com
 controller!(reovim_start_arrow_with_change,(end:*mut Position,end_change:bool)->(),h,{
  reovim_start_arrow_common(end,end_change);if !end_change{input_buffer::reovim_AppendCharToRedobuff(7);input_buffer::reovim_AppendCharToRedobuff(85);}
 });
-controller!(reovim_stop_arrow, () -> i32, h, {
+controller!(safe reovim_stop_arrow, () -> i32, h, {
     if reovim_base::editor_globals::arrow_used() {
         *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>()) =
             *cursor();
@@ -64,7 +74,7 @@ controller!(reovim_stop_arrow, () -> i32, h, {
     open_fold();
     i32::from(!(reovim_base::editor_globals::arrow_used() || super::with_edit_state(|s| s.ins_need_undo)))
 });
-controller!(reovim_echeck_abbr,(character:i32)->bool,h,{
+controller!(safe reovim_echeck_abbr,(character:i32)->bool,h,{
  if *crate::startup::globals_retired::p_paste.get().cast_const().cast::<i32>()!=0||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
 let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line{(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col}else{0})
 });

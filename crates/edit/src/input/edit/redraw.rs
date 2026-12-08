@@ -27,13 +27,27 @@ const fn empty_autocmd_save() -> AutoCommandSave {
 pub(crate) const INVALID: usize = 212;
 pub(crate) const TICKS: [usize; 2] = [256, 264];
 pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
-#[inline]
-pub(crate) unsafe fn prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
-    unsafe { crate::autocmd::context::reovim_autocmd_prepare(save.cast(), buf) }
-}
-#[inline]
-pub(crate) unsafe fn restore(save: *mut AutoCommandSave) {
-    unsafe { crate::autocmd::context::reovim_autocmd_restore(save.cast()) }
+/// Execute `f` inside a `reovim_autocmd_prepare` / `reovim_autocmd_restore` scope.
+///
+/// # Safety
+/// `buf` must be a live `buf_T` pointer.
+unsafe fn with_autocmd_save(buf: *mut c_void, f: impl FnOnce()) {
+    struct Guard<'a>(&'a mut AutoCommandSave);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            // SAFETY: Paired with `reovim_autocmd_prepare` on the same pinned `AutoCommandSave`.
+            unsafe {
+                crate::autocmd::context::reovim_autocmd_restore(core::ptr::from_mut(self.0).cast());
+            }
+        }
+    }
+    let mut saved = empty_autocmd_save();
+    // SAFETY: Caller guarantees `buf` is a live `buf_T`; `saved` stays pinned on this stack frame.
+    unsafe {
+        crate::autocmd::context::reovim_autocmd_prepare((&raw mut saved).cast(), buf);
+    }
+    let _guard = Guard(&mut saved);
+    f();
 }
 pub(crate) use crate::value::window::reovim_may_trigger_win_scrolled_resized as scrolled_resized;
 
@@ -43,9 +57,9 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_late
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as screen;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax;
 
-/// # Safety
-/// Native insert buffers, event state and current-window services obey redraw reentry contracts.
-pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
+/// Redraw and fire insert-mode cursor/text-changed autocommands.
+pub fn reovim_ins_redraw(ready: bool) {
+    // SAFETY: Single-threaded editor runtime; insert buffers, event state, and current window are live.
     unsafe {
         if crate::input::buffer::reovim_char_avail() {
             return;
@@ -92,16 +106,15 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
                 let tick = *buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>();
-                let mut saved = empty_autocmd_save();
-                prepare(&raw mut saved, buffer().cast());
-                crate::input::edit::controller::autocommands(
-                    EVENTS[index + 1],
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    false,
-                    buffer().cast(),
-                );
-                restore(&raw mut saved);
+                with_autocmd_save(buffer().cast(), || {
+                    crate::input::edit::controller::autocommands(
+                        EVENTS[index + 1],
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                        false,
+                        buffer().cast(),
+                    );
+                });
                 *buffer().add(TICKS[index]).cast::<i64>() = *buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>();

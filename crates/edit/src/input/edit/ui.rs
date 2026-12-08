@@ -38,11 +38,12 @@ pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts as grid_
 
 use crate::input::edit::motion::window;
 macro_rules! ui {
- ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Current window, saved insert display state and grid services follow the Native contracts.
- pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
- };
+    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        pub fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Single-threaded editor runtime; current window, saved insert display state, and grid services are live.
+            unsafe{$body}
+        }
+    };
 }
 ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
     if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()

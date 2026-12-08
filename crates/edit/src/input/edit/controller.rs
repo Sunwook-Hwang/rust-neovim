@@ -62,13 +62,13 @@ pub(crate) use crate::value::expression::evaluator::reovim_set_vim_var_string as
 pub(crate) use crate::value::indent::retired::entry_may_do_si as may_smart_indent;
 pub(crate) use crate::value::operators::reovim_do_join as join;
 
-/// # Safety
-/// InsertState and completion globals must follow the Native nested-completion contract.
-pub unsafe extern "C" fn reovim_insert_do_complete(state: *mut InsertState) {
+/// Trigger insert-mode completion for `state.character`.
+pub fn reovim_insert_do_complete(state: &InsertState) {
+    // SAFETY: Single-threaded editor runtime; completion and fold globals are live.
     unsafe {
         let _compl_busy = super::ComplBusyGuard::enter();
         reovim_base::editor_globals::add_disable_fold_update(1);
-        if complete::reovim_ins_complete((*state).character, true) == 0 {
+        if complete::reovim_ins_complete(state.character, true) == 0 {
             complete::tail::reovim_compl_status_clear();
         }
         reovim_base::editor_globals::add_disable_fold_update(-1);
@@ -76,22 +76,22 @@ pub unsafe extern "C" fn reovim_insert_do_complete(state: *mut InsertState) {
         reovim_base::editor_globals::set_can_si(may_smart_indent());
     }
 }
-/// # Safety
-/// InsertState and Native indent services must remain valid across the undo boundary.
-pub unsafe extern "C" fn reovim_insert_do_cindent(state: *mut InsertState) {
+/// Apply cindent/indentexpr after a key in Insert mode.
+pub fn reovim_insert_do_cindent(state: &InsertState) {
+    // SAFETY: Single-threaded editor runtime; indent services are live.
     unsafe {
-        if indent_key((*state).character, 32, (*state).line_white)
+        if indent_key(state.character, 32, state.line_white)
             && super::arrow::reovim_stop_arrow() == 1
         {
             expression_indent();
         }
     }
 }
-/// # Safety
-/// Current window and completion state obey the Native post-key reentry contract.
-pub unsafe extern "C" fn reovim_insert_handle_key_post(state: *mut InsertState) {
+/// Post-key housekeeping in Insert mode (CursorHold reset, completion cancel, cindent).
+pub fn reovim_insert_handle_key_post(state: &mut InsertState) {
+    // SAFETY: Single-threaded editor runtime; current window and completion state are live.
     unsafe {
-        if (*state).character != EVENT_KEY && complete::tail::reovim_ctrl_x_mode_normal() {
+        if state.character != EVENT_KEY && complete::tail::reovim_ctrl_x_mode_normal() {
             *super::retired::did_cursorhold() = false;
         }
         if complete::tail::reovim_ins_compl_active()
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(state: *mut InsertState) 
             complete::tail::reovim_ins_compl_cancel();
         }
         if reovim_base::editor_globals::arrow_used() {
-            (*state).inserted_space = 0;
+            state.inserted_space = 0;
         }
         if super::with_edit_state(|s| s.can_cindent)
             && indent_on()
@@ -113,9 +113,9 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(state: *mut InsertState) 
     }
 }
 
-/// # Safety
-/// Native current buffer and callback ordering obey insert-mode autocommand contracts.
-pub unsafe extern "C" fn reovim_ins_apply_autocmds(event: i32) -> i32 {
+/// Apply insert-mode autocommands for `event`, saving undo if buffer changedtick moved.
+pub fn reovim_ins_apply_autocmds(event: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; current buffer and autocommand dispatch are live.
     unsafe {
         let tick = *super::buffer().add(CHANGED_TICK_OFFSET).cast::<i64>();
         let result = autocommands(
@@ -132,9 +132,9 @@ pub unsafe extern "C" fn reovim_ins_apply_autocmds(event: i32) -> i32 {
         i32::from(result)
     }
 }
-/// # Safety
-/// Language mapping state and local/global option storage follow the Native mode contract.
-pub unsafe extern "C" fn reovim_ins_ctrl_hat() {
+/// Toggle language mappings (`<C-^>`) in Insert mode.
+pub fn reovim_ins_ctrl_hat() {
+    // SAFETY: Single-threaded editor runtime; language mapping and option globals are live.
     unsafe {
         if crate::input::mapping::reovim_map_to_exists_mode(c"".as_ptr().cast(), 32, false) {
             let mode = crate::input::state::state_hf::mode().cast_mut();
@@ -151,9 +151,9 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat() {
         status_buffer();
     }
 }
-/// # Safety
-/// Reverse insertion globals and cursor storage must remain valid for insert mode.
-pub unsafe extern "C" fn reovim_ins_ctrl_() {
+/// Toggle reverse-insert mode (`<C-_>`).
+pub fn reovim_ins_ctrl_() {
+    // SAFETY: Single-threaded editor runtime; reverse-insert globals and cursor are live.
     unsafe {
         if super::with_edit_state(|s| s.revins.on && s.revins.chars != 0 && s.revins.scol >= 0) {
             while crate::input::edit::lifecycle::cursor_character() != 0 {
@@ -189,9 +189,9 @@ pub unsafe extern "C" fn reovim_ins_ctrl_() {
         show_mode();
     }
 }
-/// # Safety
-/// Current insert/replace mode may change during InsertChange callbacks.
-pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32) {
+/// Toggle Insert/Replace mode (`<Insert>`).
+pub fn reovim_ins_insert(replace_state: i32) {
+    // SAFETY: Single-threaded editor runtime; insert/replace mode state and redraw services are live.
     unsafe {
         let mode = crate::input::state::state_hf::mode().cast_mut();
         let name = if *mode & 0x100 != 0 {
@@ -214,9 +214,9 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32) {
         cursor_shape();
     }
 }
-/// # Safety
-/// Native deletion/join services and insert state follow the original deletion ordering.
-pub unsafe extern "C" fn reovim_ins_del() {
+/// Handle `<Del>` in Insert mode.
+pub fn reovim_ins_del() {
+    // SAFETY: Single-threaded editor runtime; deletion/join services and insert state are live.
     unsafe {
         if super::arrow::reovim_stop_arrow() == 0 {
             return;
@@ -251,9 +251,9 @@ pub unsafe extern "C" fn reovim_ins_del() {
     }
 }
 
-/// # Safety
-/// Native key buffers and undo state obey CTRL-G insert-mode dispatch ordering.
-pub unsafe extern "C" fn reovim_ins_ctrl_g() {
+/// Handle `<C-G>` prefix commands in Insert mode.
+pub fn reovim_ins_ctrl_g() {
+    // SAFETY: Single-threaded editor runtime; key buffers and undo state are live.
     unsafe {
         set_cursor();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
