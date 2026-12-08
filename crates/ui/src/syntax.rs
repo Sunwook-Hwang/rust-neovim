@@ -2250,32 +2250,29 @@ fn syn_apply_match_offset(
     let (line, mut column, offset) = resolve_match_offset_base(m, pat, index, extra, is_start);
     result.line = line;
     let buf = with_rt(|rt| rt.syn_buf);
-    // SAFETY: `buf` points to a live `buf_T` whose line pointers are valid for `result.line`.
-    unsafe {
-        let max_lines = LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
-        if result.line > max_lines {
-            if is_start {
-                result.line = max_lines;
-                column = syn_hf::line_len(buf, result.line);
-            } else {
-                result.col = 0;
-                return;
-            }
+    // SAFETY: `buf` points to a live `buf_T` on the main editor thread.
+    let max_lines = unsafe { LiveBuffer::from_raw(buf) }.map_or(0, LiveBuffer::line_count);
+    if result.line > max_lines {
+        if is_start {
+            result.line = max_lines;
+            column = syn_line_bytes(buf, result.line).len() as i32;
+        } else {
+            result.col = 0;
+            return;
         }
-        if offset != 0 {
-            let base = syn_hf::line(buf, result.line);
-            let line_len = syn_hf::line_len(buf, result.line).max(0) as usize;
-            let line_bytes = core::slice::from_raw_parts(base, line_len);
-            column = step_line_by_chars(
-                line_len,
-                column.max(0) as usize,
-                offset,
-                |col| syn_hf::advance_slice(&line_bytes[col..]) as usize,
-                |col| crate::value::mbyte::utf_head_off_slice(line_bytes, col - 1) + 1,
-            ) as i32;
-        }
-        result.col = column;
     }
+    if offset != 0 {
+        let line_bytes = syn_line_bytes(buf, result.line);
+        let line_len = line_bytes.len();
+        column = step_line_by_chars(
+            line_len,
+            column.max(0) as usize,
+            offset,
+            |col| syn_hf::advance_slice(&line_bytes[col..]) as usize,
+            |col| crate::value::mbyte::utf_head_off_slice(line_bytes, col - 1) + 1,
+        ) as i32;
+    }
+    result.col = column;
 }
 fn syntax_start(window: LiveWindow<'_>, line: i32) {
     let win_ptr = window.as_ptr();
@@ -2680,10 +2677,9 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
         validate_current_state();
     }
 }
-#[repr(C)]
 pub struct SynCluster {
-    name: *mut u8,
-    upper: *mut u8,
+    name: std::ffi::CString,
+    upper: Vec<u8>,
     list: *mut i16,
 }
 #[repr(C)]
@@ -2859,8 +2855,6 @@ fn syntax_clear(block: &mut SynBlock) {
         }
         block.patterns.len = 0;
         for entry in clusters.iter().rev() {
-            crate::allocation::xfree(entry.name.cast());
-            crate::allocation::xfree(entry.upper.cast());
             crate::allocation::xfree(entry.list.cast());
         }
         block.clusters.len = 0;
@@ -3572,21 +3566,15 @@ fn slice_eq_ascii_upper(raw: &[u8], upper: &[u8]) -> bool {
             .all(|(&a, &b)| a.to_ascii_uppercase() == b)
 }
 
-fn find_cluster_id_slice(block: &SynBlock, name: &[u8]) -> i32 {
-    // SAFETY: `block`'s cluster entries own valid NUL-terminated `upper` C strings.
-    unsafe {
-        with_clusters(block_key(block), |clusters| {
-            for (index, entry) in clusters.iter().enumerate().rev() {
-                if !entry.upper.is_null() {
-                    let candidate_bytes = std::ffi::CStr::from_ptr(entry.upper.cast()).to_bytes();
-                    if slice_eq_ascii_upper(name, candidate_bytes) {
-                        return index as i32 + 23000;
-                    }
-                }
+fn find_cluster_id_slice(key: usize, name: &[u8]) -> i32 {
+    with_clusters(key, |clusters| {
+        for (index, entry) in clusters.iter().enumerate().rev() {
+            if slice_eq_ascii_upper(name, &entry.upper) {
+                return index as i32 + 23000;
             }
-            0
-        })
-    }
+        }
+        0
+    })
 }
 
 fn syn_combine_list_slice(first: &mut *mut i16, second: &[i16], operation: ClusterOp) {
@@ -3629,31 +3617,25 @@ fn syn_incl_toplevel(id: i32, flags: &mut i32) {
     }
 }
 fn syn_check_cluster(bytes: &[u8]) -> i32 {
-    // SAFETY: `window_block()` is live on the main editor thread; `bytes` is a valid byte slice.
-    unsafe {
-        let id = find_cluster_id_slice(&*window_block(), bytes);
-        if id == 0 {
-            let owned = syn_hf::strndup(bytes.as_ptr(), bytes.len());
-            syn_add_cluster(owned)
-        } else {
-            id
-        }
-    }
+    let id = find_cluster_id_slice(block_key(window_block()), bytes);
+    if id == 0 { syn_add_cluster(bytes) } else { id }
 }
-unsafe fn syn_add_cluster(name: *mut u8) -> i32 {
+fn syn_add_cluster(bytes: &[u8]) -> i32 {
     let block = window_block();
-    // SAFETY: `block` is live and `name` is a NUL-terminated C string allocated for the cluster.
+    let key = block_key(block);
+    let length = with_clusters(key, |c| c.len() as i32);
+    // SAFETY: `block` is live on the main editor thread; `reovim_value_message` takes a NUL-terminated C string.
     unsafe {
-        let key = block_key(block);
-        let length = with_clusters(key, |c| c.len() as i32);
         if length >= 32767 - 23000 {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E848: Too many syntax clusters".as_ptr().cast(),
             );
-            crate::allocation::xfree(name.cast());
             return 0;
         }
-        let upper = syn_hf::save_upper(name, 0, false);
+        let nul_pos = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        let trimmed = &bytes[..nul_pos];
+        let name = std::ffi::CString::new(trimmed).unwrap_or_default();
+        let upper = trimmed.iter().map(u8::to_ascii_uppercase).collect();
         let new_len = with_store_mut(key, |store| {
             store.clusters.push(SynCluster {
                 name,
@@ -3664,11 +3646,10 @@ unsafe fn syn_add_cluster(name: *mut u8) -> i32 {
         });
         (*block).clusters.len = new_len;
         // STRICMP in C: ASCII case only, not the UTF-8 folding of strcmp_ic.
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if bytes.eq_ignore_ascii_case(b"Spell") {
+        if trimmed.eq_ignore_ascii_case(b"Spell") {
             (*block).spell_cluster = length + 23000;
         }
-        if bytes.eq_ignore_ascii_case(b"NoSpell") {
+        if trimmed.eq_ignore_ascii_case(b"NoSpell") {
             (*block).nospell_cluster = length + 23000;
         }
         length + 23000
@@ -4014,7 +3995,7 @@ fn syn_cmd_clear(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 if *arg == b'@' {
                     let len = (end.offset_from(arg) as i32 - 1).max(0) as usize;
                     let id = find_cluster_id_slice(
-                        &*window_block(),
+                        block_key(window_block()),
                         core::slice::from_raw_parts(arg.add(1), len),
                     );
                     if id == 0 {
@@ -4123,10 +4104,10 @@ unsafe fn put_id_list(name: *const u8, list: *const i16, hl_id: i32) {
                 SyntaxIdEntry::Contained => syn_hf::puts(c"CONTAINED".as_ptr().cast()),
                 SyntaxIdEntry::Cluster(cluster_idx) => {
                     syn_hf::putchar(i32::from(b'@'));
-                    let name_ptr = with_clusters(block_key(window_block()), |clusters| {
-                        clusters[cluster_idx as usize].name
+                    let name = with_clusters(block_key(window_block()), |clusters| {
+                        clusters[cluster_idx as usize].name.clone()
                     });
-                    syn_hf::msg_outtrans(name_ptr, 0, false);
+                    syn_hf::msg_outtrans(name.as_ptr().cast(), 0, false);
                 }
                 SyntaxIdEntry::Group(group_idx) => {
                     syn_hf::msg_outtrans(reovim_syntax_group_name(group_idx), 0, false);
@@ -4144,11 +4125,11 @@ fn syn_list_cluster(index: i32) {
     unsafe {
         let mut end_column = 15;
         syn_hf::putchar(i32::from(b'\n'));
-        let (name_ptr, list) = with_clusters(block_key(window_block()), |clusters| {
+        let (name, list) = with_clusters(block_key(window_block()), |clusters| {
             let entry = &clusters[index as usize];
-            (entry.name, entry.list)
+            (entry.name.clone(), entry.list)
         });
-        syn_hf::msg_outtrans(name_ptr, 0, false);
+        syn_hf::msg_outtrans(name.as_ptr().cast(), 0, false);
         if reovim_base::editor_globals::msg_col() >= end_column {
             end_column = reovim_base::editor_globals::msg_col() + 1;
         }
@@ -4672,7 +4653,7 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 if *arg == b'@' {
                     let len = (end.offset_from(arg) as i32 - 1).max(0) as usize;
                     let id = find_cluster_id_slice(
-                        &*window_block(),
+                        block_key(window_block()),
                         core::slice::from_raw_parts(arg.add(1), len),
                     );
                     if id == 0 {
@@ -5110,13 +5091,14 @@ unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
             .cast(),
             4 => {
                 let source = with_clusters(block_key(window_block()), |clusters| {
-                    clusters.get(index as usize).map(|c| c.name)
+                    clusters
+                        .get(index as usize)
+                        .map(|c| c.name.as_bytes().to_vec())
                 });
-                if let Some(source) = source {
-                    let name = std::ffi::CStr::from_ptr(source.cast()).to_bytes();
+                if let Some(name) = source {
                     let output = field::<u8>(xp, syn_hf::xp_buf());
                     let out_slice = core::slice::from_raw_parts_mut(output, syn_hf::xp_buf_len());
-                    format_cluster_completion_name(name, out_slice);
+                    format_cluster_completion_name(&name, out_slice);
                     output
                 } else {
                     ptr::null_mut()
@@ -6863,7 +6845,6 @@ mod layout_tests {
             mem::size_of::<SynBlock>()
                 >= mem::offset_of!(SynBlock, last_tick) + mem::size_of::<u64>()
         );
-        assert_eq!(mem::offset_of!(SynCluster, name), 0);
         assert_eq!(mem::offset_of!(Keyword, next), 0);
         assert_eq!(mem::offset_of!(TimeEntry, total), 0);
         assert_eq!(mem::offset_of!(SynOptions, flags), 0);
