@@ -1850,7 +1850,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         let number=if (*arguments).kind==0 || ((*arguments).kind==1 && (*arguments).data.number== -1) {
             if !reovim_char_avail() {
                 host::flush_ui();super::os::reovim_input_get(ptr::null_mut(),0,-1,(*buffer_hf::type_buffer()).changed,*crate::input::state::state_hf::events());
-                if super::os::reovim_input_available()==0 && !super::state::queue_empty(*crate::input::state::state_hf::events()) {super::state::reovim_state_handle_k_event();continue;}
+                if super::os::reovim_input_available()==0 && !super::state::main_queue_empty() {super::state::reovim_state_handle_k_event();continue;}
             }
             reovim_safe_vgetc()
         } else if crate::input::value_number_checked(arguments,&mut error)==1 {reovim_vpeekc_any()}

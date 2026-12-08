@@ -166,12 +166,12 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
     }
 }
 
-/// # Safety
-/// `timer` must point to a live libuv timer whose data pointer is a valid `TermInput *`.
-pub(crate) unsafe fn handle_tui_input_timeout(timer: Input) {
-    // SAFETY: Caller supplies a live libuv timer attached to a valid `TermInput`.
+pub(crate) use legacy::handle_data as timer_input_data;
+
+#[inline]
+pub(crate) fn handle_tui_input_timeout(input: InputRef) {
+    // SAFETY: `input` is a validated live `TermInput` handle from the TUI FFI boundary.
     unsafe {
-        let input = InputRef::from_raw(legacy::handle_data(timer));
         let stream = input.as_ptr().byte_add(tinput_layout().stream);
         let size = rs::reovim_event_rstream_rstream_available(stream);
         if size != 0 {

@@ -95,11 +95,9 @@ pub(super) fn reovim_tinput_modereport(input: InputRef, key: &Key) {
     }
 }
 
-/// # Safety
-/// `timer` must point to a live libuv timer whose data pointer is a valid `TermInput *`.
-pub(crate) unsafe fn handle_tui_bg_query_timeout(timer: Input) {
-    // SAFETY: Caller supplies a live libuv timer attached to a valid `TermInput`.
-    unsafe { tui_query_bg_color(read(legacy::handle_data(timer), tinput_layout().tui)) }
+pub(crate) fn handle_tui_bg_query_timeout(input: InputRef) {
+    // SAFETY: `input` is a validated live `TermInput` handle from the TUI FFI boundary.
+    unsafe { tui_query_bg_color(read(input.as_ptr(), tinput_layout().tui)) }
 }
 
 pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {

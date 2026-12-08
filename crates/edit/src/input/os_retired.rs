@@ -95,11 +95,11 @@ unsafe extern "C" fn cursorhold_event(argv: *mut *mut c_void) {
     unsafe { reovim_cursorhold_event(argv) }
 }
 
-pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
-    // SAFETY: Caller guarantees `stream` is a live `RStream` pointer.
+pub(super) fn reovim_os_stream_start() {
+    // SAFETY: Single-threaded editor runtime; global stdin `RStream` was initialized by `stream_initialize`.
     unsafe {
         crate::event::rstream::reovim_event_rstream_rstream_start(
-            stream,
+            crate::input::os::os_hf::stream(),
             Some(input_read_cb),
             ptr::null_mut(),
         )

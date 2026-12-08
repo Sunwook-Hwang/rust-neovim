@@ -420,17 +420,18 @@ struct MatchTextKey {
 
 impl MatchTextKey {
     #[inline]
-    unsafe fn from_raw(ptr: *const u8, max_len: usize) -> Self {
-        if ptr.is_null() || max_len == 0 {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        if bytes.is_empty() {
             return Self {
                 ptr: ptr::null(),
                 len: 0,
             };
         }
-        // SAFETY: caller guarantees `ptr` is readable for `max_len` bytes.
-        let slice = unsafe { core::slice::from_raw_parts(ptr, max_len) };
-        let len = slice.iter().position(|&b| b == 0).unwrap_or(max_len);
-        Self { ptr, len }
+        let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        Self {
+            ptr: bytes.as_ptr(),
+            len,
+        }
     }
 
     #[inline]
@@ -495,7 +496,8 @@ fn compl_index_invalidate_fuzzy() {
     });
 }
 
-unsafe fn compl_index_rebuild(first: *mut Match) {
+fn compl_index_rebuild(first: Option<&mut Match>) {
+    let first = first.map_or(ptr::null_mut(), |m| m as *mut Match);
     COMPL_INDEX.with_borrow_mut(|idx| {
         idx.by_text.clear();
         idx.fuzzy_tails.clear();
@@ -505,7 +507,12 @@ unsafe fn compl_index_rebuild(first: *mut Match) {
             // SAFETY: `cur` is a live node in the completion list.
             unsafe {
                 if (*cur).flags & 1 == 0 {
-                    let key = MatchTextKey::from_raw((*cur).text.data, (*cur).text.size);
+                    let bytes = if (*cur).text.data.is_null() || (*cur).text.size == 0 {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts((*cur).text.data, (*cur).text.size)
+                    };
+                    let key = MatchTextKey::from_bytes(bytes);
                     idx.by_text.entry(key).or_insert(cur);
                 }
                 cur = (*cur).next;
@@ -532,21 +539,19 @@ fn compl_index_insert_text(key: MatchTextKey, entry: *mut Match) {
 /// Returns the node after which `entry` (with `score`) should be inserted to keep
 /// the list after `first` sorted in descending `score` order (ties in insertion order),
 /// and records `entry` as the new tail for `score`.
-unsafe fn compl_index_fuzzy_insert_after(
-    first: *mut Match,
-    score: i32,
-    entry: *mut Match,
-) -> *mut Match {
+fn compl_index_fuzzy_insert_after(first: &mut Match, score: i32, entry: &mut Match) -> *mut Match {
+    let first: *mut Match = first;
+    let entry: *mut Match = entry;
     COMPL_INDEX.with_borrow_mut(|idx| {
         if !idx.fuzzy_valid {
             idx.fuzzy_tails.clear();
-            // SAFETY: `entry` / `text` borrows a live completion node or caller-validated C string.
+            // SAFETY: `first` is a live completion list head on the main editor thread.
             let mut cur = unsafe { (*first).next };
             while !cur.is_null() && cur != first {
                 // SAFETY: `cur` is a live node in the completion list.
                 let s = unsafe { (*cur).score };
                 idx.fuzzy_tails.insert(Reverse(s), cur);
-                // SAFETY: `entry` / `text` borrows a live completion node or caller-validated C string.
+                // SAFETY: `cur` is a live node in the completion list.
                 cur = unsafe { (*cur).next };
             }
             idx.fuzzy_valid = true;
@@ -942,14 +947,17 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn merge_list(head: *mut Match, compare: Compare) -> *mut Match {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn merge_list(head: Option<&mut Match>, compare: Compare) -> *mut Match {
+        let Some(head) = head else {
+            return ptr::null_mut();
+        };
+        // SAFETY: `head` is a live doubly-linked `Match` list head; comparator layout matches `allocation::Compare`.
         unsafe {
             // Both C signatures use identical pointer arguments. Constness changes
             // the Rust view only; the comparator must not mutate list links.
             let compare: crate::allocation::Compare = core::mem::transmute(compare);
             crate::allocation::reovim_mergesort_list(
-                head.cast(),
+                (head as *mut Match).cast(),
                 completion_next,
                 completion_set_next,
                 completion_previous,
@@ -1162,17 +1170,31 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn free_wild(count: i32, files: *mut *mut u8) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            if count <= 0 || files.is_null() {
+    pub(crate) struct WildMatches {
+        ptr: *mut *mut u8,
+        count: usize,
+    }
+    impl WildMatches {
+        #[inline]
+        pub(crate) fn from_raw(ptr: *mut *mut u8, count: i32) -> Self {
+            Self {
+                ptr,
+                count: count.max(0) as usize,
+            }
+        }
+    }
+    impl Drop for WildMatches {
+        fn drop(&mut self) {
+            if self.count == 0 || self.ptr.is_null() {
                 return;
             }
-            for i in (0..count as usize).rev() {
-                crate::allocation::xfree((*files.add(i)).cast());
+            // SAFETY: `self.ptr` is an xmalloc-allocated array of `self.count` xmalloc-owned C strings.
+            unsafe {
+                for i in (0..self.count).rev() {
+                    crate::allocation::xfree((*self.ptr.add(i)).cast());
+                }
+                crate::allocation::xfree(self.ptr.cast());
             }
-            crate::allocation::xfree(files.cast());
         }
     }
     #[inline]
@@ -1243,11 +1265,17 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn word_class(text: *const u8) -> i32 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn word_class(text: &[u8]) -> i32 {
+        if text.is_empty() {
+            return 0;
+        }
+        let mut buf = [0u8; 8];
+        let copy_len = text.len().min(7);
+        buf[..copy_len].copy_from_slice(&text[..copy_len]);
+        // SAFETY: `buf` is NUL-terminated and `curbuf->b_chartab` is initialized on the main thread.
         unsafe {
             crate::unicode::reovim_mb_class(
-                text,
+                buf.as_ptr(),
                 (*current_buffer())
                     .cast::<u8>()
                     .add(crate::input::edit::text::KEYWORD_OFFSET)
@@ -1723,7 +1751,7 @@ export!(reovim_find_word_end,(text:*mut u8)->*mut u8,{
     let arabic = *crate::options::host::arabic_shape() != 0 && *crate::options::host::terminal_bidi() == 0;
     let offset = find_word_end_offset(
         bytes,
-        |s| host::word_class(s.as_ptr()),
+        host::word_class,
         |s| {
             crate::grapheme::reovim_cluster_len(
                 s.as_ptr(),
@@ -2315,7 +2343,13 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
         compl_index_clear();
         match_arena_clear();
     } else if !allow_duplicate
-        && let Some(entry) = compl_index_find(MatchTextKey::from_raw(text, length as usize))
+        && let Some(entry) = compl_index_find(MatchTextKey::from_bytes(
+            if text.is_null() || length <= 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(text, length as usize)
+            },
+        ))
     {
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
             && !fuzzy()
@@ -2401,14 +2435,18 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
     LAST_FUZZY_SCORE.with_borrow_mut(|last| *last=None);
     if flags & 1 == 0 {
         compl_index_insert_text(
-            MatchTextKey::from_raw((*entry).text.data, (*entry).text.size),
+            MatchTextKey::from_bytes(if (*entry).text.data.is_null() || (*entry).text.size == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*entry).text.data, (*entry).text.size)
+            }),
             entry,
         );
     }
     if compl_first_match().is_null() {(*entry).next=ptr::null_mut();(*entry).previous=ptr::null_mut();}
     else if fuzzy() && score!=i32::MIN && compl_state(|s| s.get_longest.get()) {
         let first = compl_first_match();
-        let after = compl_index_fuzzy_insert_after(first, score, entry);
+        let after = compl_index_fuzzy_insert_after(&mut *first, score, &mut *entry);
         let next = (*after).next;
         (*entry).previous = after;
         (*entry).next = if next.is_null() { first } else { next };
@@ -3013,9 +3051,9 @@ export!(safe reovim_sort_compl_match_list,(compare:Compare)->(),{
     });
     if !used_vec_sort {
         if forward {
-            (*(*first).next).previous=ptr::null_mut();(*first).next=host::merge_list((*first).next,compare);(*(*first).next).previous=first;
+            (*(*first).next).previous=ptr::null_mut();(*first).next=host::merge_list((*first).next.as_mut(),compare);(*(*first).next).previous=first;
         } else {
-            (*(*last).previous).next=ptr::null_mut();set_compl_first_match(host::merge_list(first,compare));
+            (*(*last).previous).next=ptr::null_mut();set_compl_first_match(host::merge_list(first.as_mut(),compare));
             let mut tail= compl_first_match();while !(*tail).next.is_null() {tail=(*tail).next;}(*tail).next=last;(*last).previous=tail;
         }
     }
@@ -3282,7 +3320,7 @@ export!(reovim_find_word_start,(text:*mut u8)->*mut u8,{
     let compose = crate::value::mbyte::retired::utf_composinglike;
     let offset = find_word_start_offset(
         bytes,
-        |s| host::word_class(s.as_ptr()),
+        host::word_class,
         |s| crate::grapheme::reovim_utfc_ptr2len(s.as_ptr(), compose) as usize,
     );
     text.add(offset)
@@ -3312,7 +3350,7 @@ export!(safe reovim_remove_old_matches,()->(),{
     while !current.is_null() {
         if if forward {(*current).source_index<source} else {(*current).source_index>source} {set_compl_curr_match(if forward {current} else {(*current).next});current=(*current).next;} else {break;}
     }
-    compl_index_rebuild(compl_first_match());
+    compl_index_rebuild(compl_first_match().as_mut());
 });
 /// Upstream `find_common_prefix` `memcmp()`s and counts `size` bytes (`MB_BYTE2LEN` of
 /// the lead byte). `a` and `b` run to their NUL; stop there so a truncated lead byte at
@@ -3621,7 +3659,7 @@ export!(reovim_ins_compl_dictionaries,(start:*mut u8,pattern:*mut u8,flags:i32,t
                 else if core::ffi::CStr::from_ptr(buffer.as_ptr().cast()).to_bytes().contains(&b'`') || host::expand_dictionary(core::ffi::CStr::from_ptr(buffer.as_ptr().cast()),&mut count,&mut files)!=1 {count=0;}
             }
             if count== -1 {let text=if *pattern==b'\\' && *pattern.add(1)==b'<' {pattern.add(2)} else {pattern};host::spell_dump(text,i32::from(expression.ic),&mut direction,0);}
-            else if count>0 {reovim_ins_compl_files(count,files,thesaurus,flags,&mut expression,buffer.as_mut_ptr(),&mut direction);if flags!=2 {host::free_wild(count,files);}}
+            else if count>0 {reovim_ins_compl_files(count,files,thesaurus,flags,&mut expression,buffer.as_mut_ptr(),&mut direction);if flags!=2 {drop(host::WildMatches::from_raw(files,count));}}
             if flags!=0 {break;}
         }
     }
@@ -3994,8 +4032,9 @@ export!(reovim_get_normal_compl_info,(line:*mut u8,start:i32,column:i32)->i32,{
             });
         } else {
             start-=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize));
-            let class=host::word_class(line.add(start as usize));
-            loop {start-=1;if start<0 {break;}let offset=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize));if class!=host::word_class(line.add((start-offset) as usize)) {break;}start-=offset;}
+            let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+            let class=host::word_class(&line_bytes[start as usize..]);
+            loop {start-=1;if start<0 {break;}let offset=crate::value::mbyte::reovim_utf_head_off(line,line.add(start as usize));if class!=host::word_class(&line_bytes[(start-offset) as usize..]) {break;}start-=offset;}
             start += 1;
             compl_state(|s| s.column.set(s.column.get() + start));
             compl_state(|s| s.length.set(column - start));
@@ -4647,8 +4686,8 @@ export!(safe reovim_get_next_filename_completion,()->(),{
                 if reovim_ins_compl_add(text,-1,ptr::null_mut(),ptr::null(),false,ptr::null_mut(),direction,32 | if *host::file_ignore_case()!=0 || *host::wild_ignore_case()!=0 {16} else {0},false,ptr::null(),score)==1 {direction=1;}
                 if best && (index==0 || score==maximum) {compl_state(|s| s.add_best_count(1));maximum=score;}
             }
-            host::free_wild(count,matches);
-        } else if leader_length>0 {host::free_wild(count,matches);}
+            drop(host::WildMatches::from_raw(matches,count));
+        } else if leader_length>0 {drop(host::WildMatches::from_raw(matches,count));}
         if compl_state(|s| s.best_count.get())>0 && compl_state(|s| s.get_longest.get()) {reovim_fuzzy_longest_match();}return;
     }
     if count>0 {reovim_ins_compl_add_matches(count,matches,i32::from(*host::file_ignore_case()!=0 || *host::wild_ignore_case()!=0));}

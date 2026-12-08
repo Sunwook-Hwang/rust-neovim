@@ -523,7 +523,7 @@ macro_rules! export {
     };
 }
 export!(safe reovim_input_start,()->(),_h,{
-    if !*os_hf::stream_closed() {return;}reovim_base::editor_globals::set_used_stdin(true);os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start(os_hf::stream());
+    if !*os_hf::stream_closed() {return;}reovim_base::editor_globals::set_used_stdin(true);os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start();
 });
 export!(safe reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
 
@@ -531,9 +531,10 @@ pub(crate) use reovim_input_stop as stop;
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
     let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
 });
-export!(safe reovim_create_cursorhold_event,(events_enabled:bool)->(),_h,{
-    debug_assert!(!events_enabled || super::state::queue_empty(*crate::input::state::state_hf::events()));retired::reovim_os_queue_hold();
-});
+pub fn reovim_create_cursorhold_event(events_enabled: bool) {
+    debug_assert!(!events_enabled || super::state::main_queue_empty());
+    retired::reovim_os_queue_hold();
+}
 pub fn reovim_reset_cursorhold_wait(change: i32) {
     with_os_state(|s| s.reset_cursorhold_wait(change));
 }
@@ -543,7 +544,7 @@ pub fn reovim_input_available() -> usize {
 pub fn reovim_input_space() -> usize {
     OS_INPUT_BUF.with_borrow(OsInputBuffer::space)
 }
-export!(reovim_pending_events,(events:*mut c_void)->bool,_h,{!events.is_null() && !super::state::queue_empty(events)});
+export!(reovim_pending_events,(events:*mut c_void)->bool,_h,{!events.is_null() && !crate::event::multiqueue::reovim_multiqueue_empty(events.cast())});
 export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*crate::input::buffer::buffer_hf::filled() || reovim_input_available()!=0 || reovim_pending_events(events)});
 pub fn reovim_input_blocking() -> bool {
     with_os_state(|s| s.blocking)

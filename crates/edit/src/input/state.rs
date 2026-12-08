@@ -24,16 +24,16 @@ pub(crate) const VIRTUAL_INSERT: u32 = 6;
 pub(crate) use crate::foundations::state_retired::state_hf;
 
 #[inline]
-pub(crate) unsafe fn queue_empty(events: *mut c_void) -> bool {
-    // SAFETY: Caller supplies a valid `MultiQueue` pointer.
-    unsafe { crate::event::multiqueue::reovim_multiqueue_empty(events.cast()) }
+pub(crate) fn main_queue_empty() -> bool {
+    // SAFETY: Single-threaded editor runtime; `main_loop.events` multiqueue is live.
+    unsafe { crate::event::multiqueue::reovim_multiqueue_empty((*state_hf::events()).cast()) }
 }
 #[inline]
-pub(crate) unsafe fn queue_get(events: *mut c_void) -> Event {
-    // SAFETY: Caller supplies a valid non-empty `MultiQueue` pointer; `Event` matches ABI layout.
+pub(crate) fn main_queue_get() -> Event {
+    // SAFETY: Single-threaded editor runtime; `main_loop.events` is live and non-empty, `Event` matches ABI layout.
     unsafe {
         core::mem::transmute(crate::event::multiqueue::reovim_multiqueue_get(
-            events.cast(),
+            (*state_hf::events()).cast(),
         ))
     }
 }
@@ -82,7 +82,7 @@ pub fn reovim_state_enter(state: &mut VimState) {
                     if super::buffer::reovim_vpeekc() != 0 || *state_hf::typeahead_length() > 0 {
                         break super::buffer::reovim_safe_vgetc();
                     }
-                    if !queue_empty(*state_hf::events()) {
+                    if !main_queue_empty() {
                         flush();
                         break EVENT_KEY;
                     }
@@ -101,8 +101,7 @@ pub fn reovim_state_enter(state: &mut VimState) {
                         *state_hf::typeahead_change(),
                         *state_hf::events(),
                     );
-                    if super::os::reovim_input_available() == 0 && !queue_empty(*state_hf::events())
-                    {
+                    if super::os::reovim_input_available() == 0 && !main_queue_empty() {
                         break EVENT_KEY;
                     }
                 };
@@ -126,11 +125,11 @@ pub fn reovim_state_handle_k_event() {
     // SAFETY: Single-threaded editor runtime; `main_loop.events` and interrupt flags are live.
     unsafe {
         loop {
-            let mut event = queue_get(*state_hf::events());
+            let mut event = main_queue_get();
             if let Some(handler) = event.handler {
                 handler(event.arguments.as_mut_ptr());
             }
-            if queue_empty(*state_hf::events()) {
+            if main_queue_empty() {
                 return;
             }
             super::os::reovim_os_breakcheck();

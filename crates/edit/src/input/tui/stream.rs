@@ -17,18 +17,18 @@ type Input = *mut c_void;
 
 /// Validated live `TermInput *` handle constructed at the TUI FFI boundary.
 #[derive(Clone, Copy)]
-struct InputRef(Input);
+pub(crate) struct InputRef(Input);
 
 impl InputRef {
     /// # Safety
     /// `ptr` must point to a live Neovim `TermInput` for the duration of the call.
     #[inline]
-    unsafe fn from_raw(ptr: Input) -> Self {
+    pub(crate) unsafe fn from_raw(ptr: Input) -> Self {
         Self(ptr)
     }
 
     #[inline]
-    fn as_ptr(self) -> Input {
+    pub(crate) fn as_ptr(self) -> Input {
         self.0
     }
 }

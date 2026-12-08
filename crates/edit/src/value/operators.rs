@@ -748,11 +748,6 @@ impl Default for BlockDef {
 const MODE_INSERT: i32 = 0x10;
 const TAB: u8 = b'\t';
 
-unsafe fn strlen(p: *const u8) -> usize {
-    // SAFETY: Caller guarantees `p` is a valid NUL-terminated C string.
-    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes().len() }
-}
-
 /// Shift one line of the current block one shiftwidth right or left.
 /// Leaves cursor on first character in block.
 fn shift_block(oap: &mut crate::input::buffer::OperatorArguments, amount: i32) {
@@ -2749,14 +2744,6 @@ fn leading_ascii_blanks(bytes: &[u8]) -> usize {
         .unwrap_or(bytes.len())
 }
 
-unsafe fn skipwhite(p: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(leading_ascii_blanks(bytes))
-    }
-}
-
 /// Join 'count' lines (minimal 2) at cursor position.
 /// When "save_undo" is true save lines for undo first.
 /// Set "use_formatoptions" to false when e.g. processing backspace and comment
@@ -2819,7 +2806,7 @@ fn do_join(
                 let wb: *mut c_void = load(*ops_hf::current_win(), ops_hf::win_buffer());
                 let s = field::<Position>(wb, ops_hf::buf_op_start());
                 (*s).line = (*cur).line;
-                (*s).col = strlen(curr) as i32;
+                (*s).col = core::ffi::CStr::from_ptr(curr.cast()).to_bytes().len() as i32;
             }
             if remove_comments {
                 // We don't want to remove the comment leader if the
@@ -2843,7 +2830,9 @@ fn do_join(
 
             // An on_bytes callback on the preceding splice may have changed the options.
             if insert_space && t > 0 {
-                curr = skipwhite(curr);
+                curr = curr.add(leading_ascii_blanks(
+                    core::ffi::CStr::from_ptr(curr.cast()).to_bytes(),
+                ));
                 if *curr != 0
                     && *curr != b')'
                     && sumsize != 0
@@ -2890,7 +2879,7 @@ fn do_join(
                     1,
                 );
             }
-            currsize = strlen(curr) as i32;
+            currsize = core::ffi::CStr::from_ptr(curr.cast()).to_bytes().len() as i32;
             if t == 0 {
                 first_line_len = currsize;
             }
@@ -3191,7 +3180,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
                                     )
                                     .field(reovim_state::typed_refs::buf::FIXEOL)
                                         == 0))
-                            && (strlen(s) as i32) < len
+                            && (core::ffi::CStr::from_ptr(s.cast()).to_bytes().len() as i32) < len
                         {
                             byte_count_cursor -= i64::from(eol_size);
                         }
@@ -3918,7 +3907,9 @@ fn op_delete(oap: &mut crate::input::buffer::OperatorArguments) -> i32 {
                 if *p != 0 {
                     p = p.add(usize::from(load::<bool>(oap, ops_hf::op_inclusive())));
                 }
-                p = skipwhite(p);
+                p = p.add(leading_ascii_blanks(
+                    core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                ));
                 if *p == 0 && ops_hf::inindent(0) {
                     *motion = MT_LINE_WISE;
                 }
