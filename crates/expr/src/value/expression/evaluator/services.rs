@@ -55,13 +55,7 @@ pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
         }
     }
     if btn_cstr.is_none_or(|b| b.to_bytes().is_empty()) {
-        // SAFETY: `c"&Ok"` is a static NUL-terminated string; translation returns a live C string.
-        let ok = unsafe {
-            core::ffi::CStr::from_ptr(
-                crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast()).cast(),
-            )
-        };
-        btn_cstr = Some(ok);
+        btn_cstr = Some(c"&Ok");
     }
     if !error {
         let choice = services_funcs_retired::service_dialog(kind, msg_cstr, btn_cstr, default);
@@ -69,12 +63,26 @@ pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-fn libcall_common(args: &[Value], ret: &mut Value, output_kind: i32) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LibcallOutput {
+    String,
+    Number,
+}
+
+#[inline]
+fn libcall_int_arg(arg: &Value) -> i32 {
+    match arg.scalar_snapshot() {
+        Some(crate::value::ScalarSnapshot::Number(n)) => n as i32,
+        Some(crate::value::ScalarSnapshot::Bool(b)) => b,
+        _ => 0,
+    }
+}
+
+fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
     let mut ret_mut = ValueMut::from_value(ret);
-    if output_kind == NUMBER {
-        ret_mut.set_number(0);
-    } else {
-        ret_mut.set_empty_string();
+    match output_kind {
+        LibcallOutput::Number => ret_mut.set_number(0),
+        LibcallOutput::String => ret_mut.set_empty_string(),
     }
     if safe_tv::is_secure() {
         return;
@@ -86,23 +94,20 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: i32) {
     {
         return;
     }
-    let library = arg0.as_str_ptr().unwrap_or(ptr::null()).cast_mut();
-    let function = arg1.as_str_ptr().unwrap_or(ptr::null()).cast_mut();
-    let arg2 = TypvalRef::from_ref(&args[2]);
-    let string = arg2.as_str_ptr().unwrap_or(ptr::null()).cast_mut();
-    let input = match args[2].scalar_snapshot() {
-        Some(crate::value::ScalarSnapshot::Number(n)) => n as i32,
-        Some(crate::value::ScalarSnapshot::Bool(b)) => b,
-        _ => 0,
-    };
+    let library = arg0.as_str_ptr().unwrap_or(ptr::null());
+    let function = arg1.as_str_ptr().unwrap_or(ptr::null());
+    let string = TypvalRef::from_ref(&args[2])
+        .as_str_ptr()
+        .unwrap_or(ptr::null());
+    let input = libcall_int_arg(&args[2]);
     let mut out_str: *mut u8 = ptr::null_mut();
-    let output = if output_kind == STRING {
-        &raw mut out_str
-    } else {
-        ptr::null_mut()
+    let output = match output_kind {
+        LibcallOutput::String => &raw mut out_str,
+        LibcallOutput::Number => ptr::null_mut(),
     };
     let mut number = 0;
-    // SAFETY: `library`, `function`, and `string` are null or valid C string pointers from `TypvalRef`.
+    // SAFETY: `library`, `function`, and `string` are null or NUL-terminated C string pointers
+    // borrowed from `args`, and `output` is either null or points to `out_str`.
     let ok = unsafe {
         funcs_retired::native::os_libcall(library, function, string, input, output, &mut number)
     };
@@ -113,19 +118,18 @@ fn libcall_common(args: &[Value], ret: &mut Value, output_kind: i32) {
         );
         return;
     }
-    if output_kind == NUMBER {
-        ret_mut.set_number(i64::from(number));
-    } else {
-        ret_mut.set_owned_string(out_str);
+    match output_kind {
+        LibcallOutput::Number => ret_mut.set_number(i64::from(number)),
+        LibcallOutput::String => ret_mut.set_owned_string(out_str),
     }
 }
 
 pub(crate) fn reovim_f_libcall(args: &mut [Value], ret: &mut Value) {
-    libcall_common(args, ret, STRING);
+    libcall_common(args, ret, LibcallOutput::String);
 }
 
 pub(crate) fn reovim_f_libcallnr(args: &mut [Value], ret: &mut Value) {
-    libcall_common(args, ret, NUMBER);
+    libcall_common(args, ret, LibcallOutput::Number);
 }
 
 #[path = "services_funcs_retired.rs"]
@@ -134,9 +138,10 @@ pub(crate) mod services_funcs_retired;
 #[cfg(test)]
 mod tests {
     use super::{
-        DIALOG_ERROR, DIALOG_GENERIC, DIALOG_INFO, DIALOG_QUESTION, DIALOG_WARNING,
-        parse_dialog_kind,
+        DIALOG_ERROR, DIALOG_GENERIC, DIALOG_INFO, DIALOG_QUESTION, DIALOG_WARNING, Value,
+        libcall_int_arg, parse_dialog_kind,
     };
+    use crate::value::ScalarSnapshot;
 
     #[test]
     fn parse_dialog_kind_handles_case_and_fallback() {
@@ -146,5 +151,15 @@ mod tests {
         assert_eq!(parse_dialog_kind(b'W', DIALOG_GENERIC), DIALOG_WARNING);
         assert_eq!(parse_dialog_kind(b'g', DIALOG_ERROR), DIALOG_GENERIC);
         assert_eq!(parse_dialog_kind(b'x', DIALOG_INFO), DIALOG_INFO);
+    }
+
+    #[test]
+    fn libcall_int_arg_extracts_number_and_bool_scalars() {
+        let num = Value::from_scalar(ScalarSnapshot::Number(42), 0);
+        let bool_true = Value::from_scalar(ScalarSnapshot::Bool(1), 0);
+        let flt = Value::from_scalar(ScalarSnapshot::Float(3.5), 0);
+        assert_eq!(libcall_int_arg(&num), 42);
+        assert_eq!(libcall_int_arg(&bool_true), 1);
+        assert_eq!(libcall_int_arg(&flt), 0);
     }
 }
