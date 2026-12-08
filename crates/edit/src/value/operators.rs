@@ -1361,49 +1361,64 @@ export!(safe reovim_adjust_cursor_eol,adjust_cursor_eol,() -> ());
 /// Reset 'linebreak' and take care of side effects.
 /// @return  the previous value, to be passed to restore_lbr().
 fn reset_lbr() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curwin` is live.
-    unsafe {
-        let lbr = field::<i32>(*ops_hf::current_win(), ops_hf::win_lbr());
-        if *lbr == 0 {
-            return false;
-        }
-        // changing 'linebreak' may require w_virtcol to be updated
-        *lbr = 0;
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::VALID) &= !(0x01 | 0x02 | 0x08);
-        true
+    let w = crate::cursor::curwin();
+    let lbr_field =
+        reovim_state::typed_refs::FieldOffset::<reovim_state::typed_refs::WindowTag, i32>::new(
+            ops_hf::win_lbr(),
+        );
+    if crate::cursor::win_read(w, lbr_field) == 0 {
+        return false;
     }
+    // changing 'linebreak' may require w_virtcol to be updated
+    crate::cursor::win_write(w, lbr_field, 0);
+    crate::cursor::win_flags_and_not(w, 0x01 | 0x02 | 0x08);
+    true
 }
 export!(safe reovim_reset_lbr,reset_lbr,() -> bool);
 
 /// Restore 'linebreak' and take care of side effects.
 fn restore_lbr(lbr_saved: bool) {
-    // SAFETY: Single-threaded editor runtime; `curwin` is live.
-    unsafe {
-        let lbr = field::<i32>(*ops_hf::current_win(), ops_hf::win_lbr());
-        if *lbr != 0 || !lbr_saved {
-            return;
-        }
-
-        // changing 'linebreak' may require w_virtcol to be updated
-        *lbr = 1;
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::VALID) &= !(0x01 | 0x02 | 0x08);
+    let w = crate::cursor::curwin();
+    let lbr_field =
+        reovim_state::typed_refs::FieldOffset::<reovim_state::typed_refs::WindowTag, i32>::new(
+            ops_hf::win_lbr(),
+        );
+    if crate::cursor::win_read(w, lbr_field) != 0 || !lbr_saved {
+        return;
     }
+
+    // changing 'linebreak' may require w_virtcol to be updated
+    crate::cursor::win_write(w, lbr_field, 1);
+    crate::cursor::win_flags_and_not(w, 0x01 | 0x02 | 0x08);
 }
 export!(safe reovim_restore_lbr,restore_lbr,(lbr_saved:bool) -> ());
 
 fn clear_oparg(oap: &mut crate::input::buffer::OperatorArguments) {
-    // SAFETY: `OperatorArguments` is a `#[repr(C)]` POD struct whose all-zero bit pattern is valid.
-    unsafe { ptr::write_bytes(ptr::from_mut(oap).cast::<u8>(), 0, ops_hf::op_size()) }
+    let zero_pos = Position {
+        line: 0,
+        col: 0,
+        extra: 0,
+    };
+    *oap = crate::input::buffer::OperatorArguments {
+        operation: 0,
+        register: 0,
+        motion: 0,
+        force: 0,
+        use_register_one: false,
+        inclusive: false,
+        end_adjusted: false,
+        start: zero_pos,
+        end: zero_pos,
+        cursor_start: zero_pos,
+        line_count: 0,
+        empty: false,
+        visual: false,
+        start_column: 0,
+        end_column: 0,
+        previous_operator_count: 0,
+        previous_count: 0,
+        exclude_whitespace: false,
+    };
 }
 export!(reovim_clear_oparg,(oap:*mut c_void) -> () => clear_oparg(&mut *oap.cast()));
 
@@ -1448,31 +1463,27 @@ fn get_region_bytecount(
     start_col: i32,
     end_col: i32,
 ) -> i64 {
-    let buf = buf.as_ptr();
-    // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` on the main editor thread.
-    unsafe {
-        let max_lnum: i32 = load(buf, ops_hf::buf_lines());
-        if start_lnum > max_lnum {
-            return 0;
-        }
-        if start_lnum == end_lnum {
-            return i64::from(end_col - start_col);
-        }
-        let mut deleted_bytes = i64::from(ops_hf::buf_line_len(buf, start_lnum) - start_col + 1);
+    let max_lnum = crate::cursor::buf_line_count(buf);
+    if start_lnum > max_lnum {
+        return 0;
+    }
+    if start_lnum == end_lnum {
+        return i64::from(end_col - start_col);
+    }
+    let mut deleted_bytes = i64::from(crate::cursor::buf_line_len(buf, start_lnum) - start_col + 1);
 
-        let mut i = 1;
-        while i < end_lnum - start_lnum {
-            if start_lnum + i > max_lnum {
-                return deleted_bytes;
-            }
-            deleted_bytes += i64::from(ops_hf::buf_line_len(buf, start_lnum + i) + 1);
-            i += 1;
-        }
-        if end_lnum > max_lnum {
+    let mut i = 1;
+    while i < end_lnum - start_lnum {
+        if start_lnum + i > max_lnum {
             return deleted_bytes;
         }
-        deleted_bytes + i64::from(end_col)
+        deleted_bytes += i64::from(crate::cursor::buf_line_len(buf, start_lnum + i) + 1);
+        i += 1;
     }
+    if end_lnum > max_lnum {
+        return deleted_bytes;
+    }
+    deleted_bytes + i64::from(end_col)
 }
 export!(reovim_get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64 => get_region_bytecount(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf),start_lnum,end_lnum,start_col,end_col));
 
