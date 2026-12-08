@@ -4,10 +4,7 @@ use super::{
     output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
     read, write,
 };
-use crate::{
-    allocation::xstrdup, format::output::Builder, highlight::HlAttrs, maps::reovim_mh_put,
-    storage::updates::Vector, terminfo::Param,
-};
+use crate::{allocation::xstrdup, highlight::HlAttrs, maps::reovim_mh_put, terminfo::Param};
 
 #[repr(C)]
 pub(super) struct Attrs {
@@ -65,11 +62,11 @@ unsafe fn attrs(tui: Tui, id: i32) -> HlAttrs {
     unsafe {
         let v = &*tui
             .byte_add(super::retired::attrs_host().attrs)
-            .cast::<Vector<HlAttrs>>();
-        if id < 0 || (id as usize) >= v.size {
-            return super::render::events::DEFAULT_HL_ATTRS;
-        }
-        *v.items.add(id as usize)
+            .cast::<Vec<HlAttrs>>();
+        usize::try_from(id)
+            .ok()
+            .and_then(|idx| v.get(idx).copied())
+            .unwrap_or(super::render::events::DEFAULT_HL_ATTRS)
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_attrs_differ(
@@ -246,17 +243,17 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
                     .keys
                     .cast::<*const u8>()
                     .add(a.url as usize);
-                let buf = tui.byte_add(h.urlbuf).cast::<Builder>();
-                (*buf).size = 0;
+                let buf = &mut *tui.byte_add(h.urlbuf).cast::<Vec<u8>>();
+                buf.clear();
                 let url_s = crate::logging::cstr_lossy(url);
-                crate::format::output::kv_push_fmt(
-                    buf.cast(),
+                let _ = std::io::Write::write_fmt(
+                    buf,
                     format_args!(
                         "\x1b]8;id={};{url_s}\x1b\\",
                         0xe1ea0000u32.wrapping_add(a.url as u32)
                     ),
                 );
-                output::reovim_tui_out(tui, (*buf).items, (*buf).size);
+                output::reovim_tui_out(tui, buf.as_ptr(), buf.len());
             } else {
                 out(tui, b"\x1b]8;;\x1b\\");
             }

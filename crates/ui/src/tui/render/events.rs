@@ -1,12 +1,10 @@
 //! Apply UI grid events and repaint invalid rectangles.
 use super::*;
 use crate::{
-    allocation::xrealloc,
     decoration::ApiString,
     event::{loop_state, runtime},
     grid::controller::abi::reovim_grid_schar_cache_clear_if_full,
     highlight::HlAttrs,
-    storage::updates::Vector,
     ui_client::reovim_ui_client_set_size,
 };
 
@@ -65,7 +63,7 @@ pub(in crate::tui) struct Layout {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Rect {
+pub(in crate::tui) struct Rect {
     top: i32,
     bot: i32,
     left: i32,
@@ -114,38 +112,16 @@ fn merge_dirty_rect(rects: &mut [Rect], incoming: Rect) -> bool {
     false
 }
 
-/// Merges `cterm` fields into `attrs`, fills any skipped gap slots `old_size..index`
-/// with `DEFAULT_HL_ATTRS`, stores `attrs` at `slots[index]`, and returns the new length.
-fn write_hl_attr_slot(
-    slots: &mut [HlAttrs],
-    old_size: usize,
-    index: usize,
-    mut attrs: HlAttrs,
-    cterm: HlAttrs,
-) -> usize {
+/// Merges `cterm` fields into `attrs`, fills any skipped gap slots `slots.len()..index`
+/// with `DEFAULT_HL_ATTRS`, and stores `attrs` at `slots[index]`.
+fn set_hl_attr_slot(slots: &mut Vec<HlAttrs>, index: usize, mut attrs: HlAttrs, cterm: HlAttrs) {
     attrs.cterm_ae_attr = cterm.cterm_ae_attr;
     attrs.cterm_fg_color = cterm.cterm_fg_color;
     attrs.cterm_bg_color = cterm.cterm_bg_color;
-    if index >= old_size {
-        for slot in &mut slots[old_size..index] {
-            *slot = DEFAULT_HL_ATTRS;
-        }
+    if index >= slots.len() {
+        slots.resize(index + 1, DEFAULT_HL_ATTRS);
     }
     slots[index] = attrs;
-    old_size.max(index + 1)
-}
-
-unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
-    unsafe {
-        tui.byte_add(super::super::retired::grid_events_host().invalid_regions)
-            .cast()
-    }
-}
-unsafe fn grow<T>(vec: *mut Vector<T>, capacity: usize) {
-    unsafe {
-        (*vec).items = xrealloc((*vec).items.cast(), capacity * size_of::<T>()).cast();
-        (*vec).capacity = capacity;
-    }
 }
 
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
@@ -155,7 +131,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
     left: i32,
     right: i32,
 ) {
-    // SAFETY: `tui` holds a valid `Vector<Rect>` at `invalid_regions` with `size <= capacity`.
+    // SAFETY: `tui` holds a valid `Vec<Rect>` at `invalid_regions`.
     unsafe {
         if top >= bot || left >= right {
             return;
@@ -166,27 +142,13 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
             left,
             right,
         };
-        let v = regions(tui);
-        let existing = if (*v).size == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut((*v).items, (*v).size)
-        };
-        if merge_dirty_rect(existing, incoming) {
+        let v = &mut *tui
+            .byte_add(super::super::retired::grid_events_host().invalid_regions)
+            .cast::<Vec<Rect>>();
+        if merge_dirty_rect(v, incoming) {
             return;
         }
-        if (*v).size == (*v).capacity {
-            grow(
-                v,
-                if (*v).capacity == 0 {
-                    8
-                } else {
-                    (*v).capacity * 2
-                },
-            );
-        }
-        (*v).items.add((*v).size).write(incoming);
-        (*v).size += 1;
+        v.push(incoming);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, height: i64) {
@@ -195,9 +157,8 @@ pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, hei
         let g = grid(tui);
         clear_pending_wraps();
         (*g).resize(width as i32, height as i32);
-        let v = regions(tui);
-        for i in 0..(*v).size {
-            let r = &mut *(*v).items.add(i);
+        let v = &mut *tui.byte_add(h.invalid_regions).cast::<Vec<Rect>>();
+        for r in v.iter_mut() {
             r.bot = r.bot.min((*g).height);
             r.right = r.right.min((*g).width);
         }
@@ -222,7 +183,10 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
         let h = super::super::retired::render_host();
         (*grid(tui)).clear();
         reovim_grid_schar_cache_clear_if_full();
-        (*regions(tui)).size = 0;
+        (*tui
+            .byte_add(super::super::retired::grid_events_host().invalid_regions)
+            .cast::<Vec<Rect>>())
+        .clear();
         clear_pending_wraps();
         reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);
     }
@@ -267,7 +231,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
         );
         let fullwidth = left == 0 && right == read::<i32>(tui, r.width) - 1;
         let full = fullwidth && top == 0 && bot == read::<i32>(tui, r.height) - 1;
-        if (*regions(tui)).size > 0 {
+        if !(&*tui.byte_add(h.invalid_regions).cast::<Vec<Rect>>()).is_empty() {
             if region_covered_by_invalid(tui, top, bot + 1, left, right + 1) {
                 (*grid(tui)).scroll(top, bot, left, right, rows as i32);
                 return;
@@ -331,20 +295,15 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
     attrs: HlAttrs,
     cterm: HlAttrs,
 ) {
-    // SAFETY: `tui` holds a valid `Vector<HlAttrs>` at `attrs`; after `grow`, `index < capacity`.
+    // SAFETY: `tui` holds a valid `Vec<HlAttrs>` at `attrs`.
     unsafe {
         if id < 0 {
             return;
         }
-        let v = tui
+        let v = &mut *tui
             .byte_add(super::super::retired::grid_events_host().attrs)
-            .cast::<Vector<HlAttrs>>();
-        let index = id as usize;
-        if index >= (*v).capacity {
-            grow(v, (index + 1).next_power_of_two());
-        }
-        let slots = core::slice::from_raw_parts_mut((*v).items, (*v).capacity);
-        (*v).size = write_hl_attr_slot(slots, (*v).size, index, attrs, cterm);
+            .cast::<Vec<HlAttrs>>();
+        set_hl_attr_slot(v, id as usize, attrs, cterm);
     }
 }
 pub unsafe extern "C" fn reovim_tui_default_colors_set(
@@ -433,24 +392,23 @@ unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
 }
 unsafe fn region_covered_by_invalid(tui: Tui, top: i32, bot: i32, left: i32, right: i32) -> bool {
     unsafe {
-        let v = regions(tui);
-        for i in 0..(*v).size {
-            let r = &*(*v).items.add(i);
-            if r.top <= top && bot <= r.bot && r.left <= left && right <= r.right {
-                return true;
-            }
-        }
-        false
+        let v = &*tui
+            .byte_add(super::super::retired::grid_events_host().invalid_regions)
+            .cast::<Vec<Rect>>();
+        v.iter()
+            .any(|r| r.top <= top && bot <= r.bot && r.left <= left && right <= r.right)
     }
 }
 unsafe fn flush_invalid_regions(tui: Tui) {
     unsafe {
-        let v = regions(tui);
+        let v = tui
+            .byte_add(super::super::retired::grid_events_host().invalid_regions)
+            .cast::<Vec<Rect>>();
         let g = grid(tui);
         let tui_width = read::<i32>(tui, super::super::retired::render_host().width);
-        let count = (*v).size;
+        let count = (*v).len();
         for idx in 0..count {
-            let r = *(*v).items.add(idx);
+            let r = (&*v)[idx];
             let top = r.top.max(0);
             let bot = r.bot.min((*g).height);
             let left = r.left.max(0);
@@ -490,7 +448,7 @@ unsafe fn flush_invalid_regions(tui: Tui) {
                 }
             }
         }
-        (*v).size = 0;
+        (*v).clear();
     }
 }
 pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
@@ -607,19 +565,7 @@ mod tests {
 
     #[test]
     fn attr_table_growth_fills_defaults_for_skipped_ids() {
-        let sentinel = HlAttrs {
-            rgb_ae_attr: 0x5a,
-            cterm_ae_attr: 0x5a,
-            rgb_fg_color: 0x123456,
-            rgb_bg_color: 0x654321,
-            rgb_sp_color: 0x111111,
-            cterm_fg_color: 7,
-            cterm_bg_color: 9,
-            hl_blend: 50,
-            url: 42,
-        };
-        let mut slots = vec![sentinel; 16];
-        slots[0] = DEFAULT_HL_ATTRS;
+        let mut slots = vec![DEFAULT_HL_ATTRS];
         let defined = HlAttrs {
             rgb_ae_attr: 1,
             cterm_ae_attr: 2,
@@ -631,8 +577,8 @@ mod tests {
             hl_blend: -1,
             url: -1,
         };
-        let size = write_hl_attr_slot(&mut slots, 1, 5, defined, defined);
-        assert_eq!(size, 6);
+        set_hl_attr_slot(&mut slots, 5, defined, defined);
+        assert_eq!(slots.len(), 6);
         assert!(attrs_eq(slots[5], defined));
         for (slot, item) in slots.iter().enumerate().take(5).skip(1) {
             assert!(
@@ -641,8 +587,8 @@ mod tests {
             );
         }
 
-        let size = write_hl_attr_slot(&mut slots, size, 12, defined, defined);
-        assert_eq!(size, 13);
+        set_hl_attr_slot(&mut slots, 12, defined, defined);
+        assert_eq!(slots.len(), 13);
         assert!(attrs_eq(slots[12], defined));
         for (slot, item) in slots.iter().enumerate().take(12).skip(6) {
             assert!(

@@ -133,7 +133,7 @@ struct TuiData {
     loop_: *mut c_void,
     winch_handle: [u64; 40],
     startup_delay_timer: [u64; 40],
-    attrs: [u64; 3], // kvec_t(HlAttrs)
+    attrs: Vec<HlAttrs>,
     print_attr_id: i32,
     input: TermInput,
     grid: crate::grid::tui::Grid,
@@ -185,8 +185,8 @@ struct TuiData {
     url: i32,
     clear_attrs: HlAttrs,
     cursor_shapes: [crate::cursor::shape::Entry; 18],
-    invalid_regions: [u64; 3], // kvec_t(Rect)
-    urlbuf: [u64; 3],          // StringBuilder
+    invalid_regions: Vec<super::render::events::Rect>,
+    urlbuf: Vec<u8>,
     screenshot: *mut c_void,
     ext_enable_focus_reporting: *const u8,
     ext_disable_focus_reporting: *const u8,

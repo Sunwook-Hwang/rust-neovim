@@ -8,7 +8,6 @@ use crate::{
     grid::controller::abi::reovim_grid_schar_get,
     highlight::HlAttrs,
     input::tui::stream::{boolean, send, string},
-    storage::updates::Vector,
     terminfo::{Param, entries::terminfo_info_msg},
 };
 use core::{
@@ -132,9 +131,9 @@ unsafe extern "C" fn reovim_tui_set_mode(tui: Tui, mode: i32) {
             .byte_add(h.cursor_shapes)
             .cast::<Entry>()
             .add(mode as usize);
-        let attrs = &*tui.byte_add(h.attrs).cast::<Vector<HlAttrs>>();
-        if c.id != 0 && c.id < attrs.size as i32 && read::<bool>(tui, h.rgb) {
-            let a = *attrs.items.add(c.id as usize);
+        let attrs = &*tui.byte_add(h.attrs).cast::<Vec<HlAttrs>>();
+        if c.id > 0 && (c.id as usize) < attrs.len() && read::<bool>(tui, h.rgb) {
+            let a = attrs[c.id as usize];
             let hide = a.hl_blend == 100;
             write(tui, h.want_invisible, hide);
             if !hide && a.rgb_ae_attr & 1 != 0 {

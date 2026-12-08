@@ -7,16 +7,13 @@ use super::{
 };
 use crate::runtime_rs::uv::legacy;
 use crate::{
-    allocation::{
-        self, Arena, reovim_arena_finish, reovim_arena_mem_free, xcalloc, xfree, xmalloc,
-    },
+    allocation::{self, Arena, reovim_arena_finish, reovim_arena_mem_free, xcalloc, xfree},
     decoration::ApiString,
     event::{loop_state as lp, multiqueue as q, runtime, watchers},
     grid::tui::Grid,
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
     maps::reovim_set_destroy,
-    storage::updates::Vector,
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
 use core::{ffi::c_void, ptr};
@@ -83,13 +80,13 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         let sig = tui.byte_add(h.winch_handle);
         watchers::reovim_event_signal_signal_watcher_init(loop_, sig, tui);
         watchers::reovim_event_signal_signal_watcher_start(sig, winch_cb, h.winch);
-        let attrs = tui.byte_add(h.attrs).cast::<Vector<HlAttrs>>();
-        (*attrs).capacity = 8;
-        (*attrs).size = 1;
-        (*attrs).items = xmalloc(8 * size_of::<HlAttrs>()).cast();
-        (*attrs)
-            .items
-            .write(super::render::events::DEFAULT_HL_ATTRS);
+        tui.byte_add(h.attrs)
+            .cast::<Vec<HlAttrs>>()
+            .write(vec![super::render::events::DEFAULT_HL_ATTRS]);
+        tui.byte_add(h.invalid_regions)
+            .cast::<Vec<super::render::events::Rect>>()
+            .write(Vec::new());
+        tui.byte_add(h.urlbuf).cast::<Vec<u8>>().write(Vec::new());
         write(
             tui,
             h.tk_ti_hook_fn,
@@ -325,19 +322,17 @@ pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
         ptr::drop_in_place(tui.byte_add(h.grid).cast::<Grid>());
-        xfree(
-            (*tui.byte_add(h.invalid_regions).cast::<Vector<u8>>())
-                .items
-                .cast(),
+        ptr::drop_in_place(
+            tui.byte_add(h.invalid_regions)
+                .cast::<Vec<super::render::events::Rect>>(),
         );
         let urls = super::retired::urls();
         for i in 0..(*urls).hash.keys as usize {
             xfree(*(*urls).keys.cast::<*mut c_void>().add(i));
         }
         reovim_set_destroy(urls);
-        for offset in [h.attrs, h.urlbuf] {
-            xfree((*tui.byte_add(offset).cast::<Vector<u8>>()).items.cast());
-        }
+        ptr::drop_in_place(tui.byte_add(h.attrs).cast::<Vec<HlAttrs>>());
+        ptr::drop_in_place(tui.byte_add(h.urlbuf).cast::<Vec<u8>>());
         xfree(tui);
     }
 }
