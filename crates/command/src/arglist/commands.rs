@@ -1,36 +1,53 @@
 //! Ex commands that select, display and edit argument-list entries.
 use super::edit::{ArglistAction, reovim_arglist_edit};
-use super::{Host, current_list, entry, list_of, retired};
+use super::{ArgList, Entry, Host, current_list, entry_name, retired, with_current_list};
 use crate::allocation::{reovim_xfree, reovim_xstrdup};
 use crate::command::{
     buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
 };
-use crate::options::{field, load};
 use crate::value::window::{
     reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_curbuf_reusable, reovim_maketitle,
     reovim_otherfile_buf, reovim_win_split,
 };
 use core::ptr;
+use reovim_state::typed_refs::{buf, win};
 
 const CMD_ARGS: i32 = 7;
 const CMD_ARGDO: i32 = 10;
 const CMD_ARGGLOBAL: i32 = 13;
 const CMD_ARGLOCAL: i32 = 14;
 const CMD_SNEXT: i32 = 414;
-const MEMLINE_FLAGS: usize = 40;
 
-fn index(_h: &Host) -> *mut i32 {
-    // SAFETY: Editor main thread has a valid `curwin`.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::ARG_INDEX)
+#[inline]
+fn cur_arg_idx() -> i32 {
+    crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::ARG_INDEX))
+}
+
+#[inline]
+fn set_cur_arg_idx(idx: i32) {
+    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+        w.write(win::ARG_INDEX, idx);
     }
 }
-fn count(h: &Host) -> i32 {
-    // SAFETY: Editor main thread has a valid current argument list.
-    unsafe { (*current_list(h)).entries.len }
+
+#[inline]
+fn current_list_len() -> i32 {
+    with_current_list(ArgList::len).unwrap_or(0)
+}
+
+#[inline]
+fn reset_window_bind_flags() {
+    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+        w.write(win::SCROLLBIND, 0);
+        w.write(win::CURSORBIND, 0);
+    }
+}
+
+#[inline]
+fn set_curwin_alist(list: *mut ArgList) {
+    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+        w.write(win::ALIST, list.cast());
+    }
 }
 
 /// Pure Safe Rust error-code classifier when an arglist index is out of range.
@@ -72,76 +89,163 @@ pub(super) fn adjust_index_after_delete(
     }
 }
 
+#[inline]
+const fn previous_target(cur_idx: i32, line2: i32, count: i32) -> i32 {
+    let target = cur_idx - line2;
+    if target >= count { count - 1 } else { target }
+}
+
+#[inline]
+const fn argument_target(addr_count: i32, line2: i32, cur_idx: i32) -> i32 {
+    if addr_count > 0 { line2 - 1 } else { cur_idx }
+}
+
+#[inline]
+const fn next_check_flags(forceit: i32) -> i32 {
+    1 | 16 | if forceit != 0 { 4 } else { 0 }
+}
+
+#[inline]
+const fn argfile_check_changed_flags(other: bool, forceit: i32) -> i32 {
+    1 | 16 | if other { 0 } else { 2 } | if forceit != 0 { 4 } else { 0 }
+}
+
+#[inline]
+const fn argfile_ecmd_flags(buf_hide: bool, forceit: i32) -> i32 {
+    (if buf_hide { 1 } else { 0 }) | if forceit != 0 { 8 } else { 0 }
+}
+
+#[inline]
+const fn should_set_arg_had_last(arg: i32, count: i32, is_global: bool) -> bool {
+    arg == count - 1 && is_global
+}
+
+#[inline]
+const fn argedit_reuse_slot(
+    cur_idx: i32,
+    mlflags: i32,
+    has_full_name: bool,
+    reusable: bool,
+) -> bool {
+    cur_idx == 0 && (mlflags & 1 != 0) && (!has_full_name || reusable)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeletePlan {
+    Range {
+        first: i32,
+        end: i32,
+        line1: i32,
+        line2: i32,
+    },
+    Error(i32),
+    Noop,
+}
+
+fn resolve_delete_plan(
+    addr_count: i32,
+    cur_idx: i32,
+    count: i32,
+    mut line1: i32,
+    mut line2: i32,
+    arg_empty: bool,
+) -> DeletePlan {
+    if addr_count == 0 {
+        if cur_idx >= count {
+            return DeletePlan::Error(3);
+        }
+        line1 = cur_idx + 1;
+        line2 = line1;
+    } else if line2 > count {
+        line2 = count;
+    }
+    let n = line2 - line1 + 1;
+    if !arg_empty {
+        DeletePlan::Error(4)
+    } else if n <= 0 {
+        if line1 != 1 || line2 != 0 {
+            DeletePlan::Error(5)
+        } else {
+            DeletePlan::Noop
+        }
+    } else {
+        DeletePlan::Range {
+            first: line1 - 1,
+            end: line2,
+            line1,
+            line2,
+        }
+    }
+}
+
+fn display_current_args() {
+    if current_list_len() <= 0 {
+        return;
+    }
+    // SAFETY: Main-thread command display switches to the command line before printing.
+    unsafe { crate::completion::reovim_gotocmdline(true) };
+    let items: Vec<*mut u8> =
+        with_current_list(|list| list.view().iter().map(entry_name).collect::<Vec<*mut u8>>())
+            .unwrap_or_default();
+    retired::list_in_columns(&items, cur_arg_idx());
+}
+
 pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
+    let h = retired::state_host();
+    let saved = cur_arg_idx();
+    let total = current_list_len();
+    if let Some(err) = argfile_range_error(total, arg) {
+        retired::command_error(err);
+        return;
+    }
+    let entry_buf_num = with_current_list(|l| l.get(arg).map(Entry::buf_number))
+        .flatten()
+        .unwrap_or(0);
+    let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, |b| b.read(buf::NUMBER));
+    let tab_mod = crate::value::window::host::tab_modifier_val();
     // SAFETY: `e` is a valid main-thread `Exarg` pointer and window/arglist globals are live.
     unsafe {
-        let h = super::retired::state_host();
         let split = *(*e).cmd == b's';
-        let saved = *index(h);
-        if let Some(err) = argfile_range_error(count(h), arg) {
-            super::retired::command_error(err);
-            return;
-        }
-        if !split
-            && (*entry(current_list(h), arg)).number
-                != reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::buf::NUMBER)
-            && !reovim_check_can_set_curbuf_forceit((*e).forceit)
-        {
+        let forceit = (*e).forceit;
+        if !split && entry_buf_num != cur_buf_num && !reovim_check_can_set_curbuf_forceit(forceit) {
             return;
         }
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-        if split || *crate::value::window::host::tab_modifier() != 0 {
+        if split || tab_mod != 0 {
             if reovim_win_split(0, 0) == 0 {
                 return;
             }
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::SCROLLBIND) = 0;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::CURSORBIND) = 0;
+            reset_window_bind_flags();
         } else {
+            let cur_buf = *crate::value::window::host::current_buf();
             let mut other = true;
-            if reovim_buf_hide(*crate::value::window::host::current_buf()) {
-                let p = crate::paths::native::fix_name(retired::alist_name(entry(
-                    current_list(h),
-                    arg,
-                )));
-                other = reovim_otherfile_buf(
-                    *crate::value::window::host::current_buf(),
-                    p,
-                    ptr::null_mut(),
-                    false,
-                );
+            if reovim_buf_hide(cur_buf) {
+                let raw_name = with_current_list(|l| l.get(arg).map(entry_name))
+                    .flatten()
+                    .unwrap_or(ptr::null_mut());
+                let p = crate::paths::native::fix_name(raw_name);
+                other = reovim_otherfile_buf(cur_buf, p, ptr::null_mut(), false);
                 reovim_xfree(p.cast());
             }
-            if (!reovim_buf_hide(*crate::value::window::host::current_buf()) || !other)
-                && reovim_cmd_check_changed(
-                    *crate::value::window::host::current_buf(),
-                    1 | 16 | if other { 0 } else { 2 } | if (*e).forceit != 0 { 4 } else { 0 },
-                )
+            if (!reovim_buf_hide(cur_buf) || !other)
+                && reovim_cmd_check_changed(cur_buf, argfile_check_changed_flags(other, forceit))
             {
                 return;
             }
         }
-        *index(h) = arg;
-        if arg == count(h) - 1 && current_list(h) == h.global {
+        set_cur_arg_idx(arg);
+        if should_set_arg_had_last(arg, current_list_len(), current_list(h) == h.global) {
             reovim_base::editor_globals::set_arg_had_last(true);
         }
-        let win = *crate::value::window::host::current_win();
-        let name = retired::alist_name(entry(current_list(h), *index(h)));
-        let flags = i32::from(reovim_buf_hide(
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-        )) | if (*e).forceit != 0 { 8 } else { 0 };
-        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win) == 0 {
-            *index(h) = saved;
+        let win = crate::value::window::host::curwin_live();
+        let win_ptr = win.map_or(ptr::null_mut(), |w| w.as_ptr());
+        let win_buf = win.map_or(ptr::null_mut(), |w| w.read(win::BUFFER).cast());
+        let name = with_current_list(|l| l.get(cur_arg_idx()).map(entry_name))
+            .flatten()
+            .unwrap_or(ptr::null_mut());
+        let flags = argfile_ecmd_flags(reovim_buf_hide(win_buf), forceit);
+        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win_ptr) == 0 {
+            set_cur_arg_idx(saved);
         } else if (*e).cmdidx != CMD_ARGDO {
             crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
         }
@@ -149,51 +253,45 @@ pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) 
 }
 
 pub(super) fn reovim_arglist_previous(e: *mut Exarg) {
+    let cur_idx = cur_arg_idx();
+    let len = current_list_len();
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:previous`.
     unsafe {
-        let h = super::retired::state_host();
-        let target = *index(h) - (*e).line2;
-        reovim_arglist_argfile(
-            e,
-            if target >= count(h) {
-                count(h) - 1
-            } else {
-                target
-            },
-        );
-    }
-}
-pub(super) fn reovim_arglist_rewind(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:rewind`.
-    unsafe {
-        reovim_arglist_argfile(e, 0);
-    }
-}
-pub(super) fn reovim_arglist_last(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:last`.
-    unsafe {
-        reovim_arglist_argfile(e, count(super::retired::state_host()) - 1);
-    }
-}
-pub(super) fn reovim_arglist_argument(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argument`.
-    unsafe {
-        let target = if (*e).addr_count > 0 {
-            (*e).line2 - 1
-        } else {
-            *index(super::retired::state_host())
-        };
+        let target = previous_target(cur_idx, (*e).line2, len);
         reovim_arglist_argfile(e, target);
     }
 }
+
+pub(super) fn reovim_arglist_rewind(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:rewind`.
+    unsafe { reovim_arglist_argfile(e, 0) }
+}
+
+pub(super) fn reovim_arglist_last(e: *mut Exarg) {
+    let last = current_list_len() - 1;
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:last`.
+    unsafe { reovim_arglist_argfile(e, last) }
+}
+
+pub(super) fn reovim_arglist_argument(e: *mut Exarg) {
+    let cur_idx = cur_arg_idx();
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argument`.
+    unsafe {
+        let target = argument_target((*e).addr_count, (*e).line2, cur_idx);
+        reovim_arglist_argfile(e, target);
+    }
+}
+
 pub(super) fn reovim_arglist_next(e: *mut Exarg) {
+    let h = retired::state_host();
+    let cur_idx = cur_arg_idx();
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:next`.
     unsafe {
-        let h = super::retired::state_host();
-        let flags = 1 | 16 | if (*e).forceit != 0 { 4 } else { 0 };
-        if !reovim_buf_hide(*crate::value::window::host::current_buf())
+        let flags = next_check_flags((*e).forceit);
+        let cur_buf = *crate::value::window::host::current_buf();
+        if !reovim_buf_hide(cur_buf)
             && (*e).cmdidx != CMD_SNEXT
-            && reovim_cmd_check_changed(*crate::value::window::host::current_buf(), flags)
+            && reovim_cmd_check_changed(cur_buf, flags)
         {
             return;
         }
@@ -203,140 +301,222 @@ pub(super) fn reovim_arglist_next(e: *mut Exarg) {
             }
             0
         } else {
-            *index(h) + (*e).line2
+            cur_idx + (*e).line2
         };
         reovim_arglist_argfile(e, target);
     }
 }
 
 pub(super) fn reovim_arglist_args(e: *mut Exarg) {
+    let h = retired::state_host();
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:args`/`:arglocal`/`:argglobal`.
-    unsafe {
-        let h = super::retired::state_host();
-        if (*e).cmdidx != CMD_ARGS {
-            if super::reovim_arglist_check_locked(h) == 0 {
-                return;
-            }
-            retired::alist_unlink(current_list(h));
-            if (*e).cmdidx == CMD_ARGGLOBAL {
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                )
-                .field(reovim_state::typed_refs::win::ALIST)
-                .cast() = h.global;
-            } else {
-                super::reovim_arglist_new(h);
-            }
-        }
-        if *(*e).arg != 0 {
-            if super::reovim_arglist_check_locked(h) != 0 {
-                reovim_arglist_next(e);
-            }
+    let (cmdidx, has_arg) = unsafe { ((*e).cmdidx, *(*e).arg != 0) };
+    if cmdidx != CMD_ARGS {
+        if super::reovim_arglist_check_locked(h) == 0 {
             return;
         }
-        if (*e).cmdidx == CMD_ARGS {
-            let len = count(h);
-            if len <= 0 {
-                return;
-            }
-            crate::completion::reovim_gotocmdline(true);
-            let items: Vec<*mut u8> = (*current_list(h))
-                .entries()
-                .iter()
-                .map(|item| retired::alist_name(item))
-                .collect();
-            super::retired::list_in_columns(&items, *index(h));
-        } else if (*e).cmdidx == CMD_ARGLOCAL {
-            let dest = list_of(*crate::value::window::host::current_win(), h);
-            crate::garray::grow(&raw mut (*dest).entries, (*h.global).entries.len);
-            for i in 0..(*h.global).entries.len {
-                let item = entry(h.global, i);
-                if !(*item).name.is_null() {
-                    let copy = entry(current_list(h), (*dest).entries.len);
-                    (*copy).name = reovim_xstrdup((*item).name);
-                    (*copy).number = (*item).number;
-                    (*dest).entries.len += 1;
+        retired::alist_unlink(current_list(h));
+        if cmdidx == CMD_ARGGLOBAL {
+            set_curwin_alist(h.global);
+        } else {
+            super::reovim_arglist_new(h);
+        }
+    }
+    if has_arg {
+        if super::reovim_arglist_check_locked(h) != 0 {
+            reovim_arglist_next(e);
+        }
+        return;
+    }
+    if cmdidx == CMD_ARGS {
+        display_current_args();
+    } else if cmdidx == CMD_ARGLOCAL {
+        let dest = current_list(h);
+        // SAFETY: `dest` and `h.global` are live, distinct `ArgList` pointers on the main thread.
+        unsafe {
+            let src = &*h.global;
+            let dst = &mut *dest;
+            crate::garray::grow(&raw mut dst.entries, src.len());
+            for item in src.view() {
+                if !item.name_ptr().is_null() {
+                    let dup = reovim_xstrdup(item.name_ptr());
+                    dst.view_mut().push_slot(Entry::new(dup, item.buf_number()));
                 }
             }
         }
     }
 }
 
-fn after(e: &Exarg, h: &Host) -> i32 {
+fn after(e: &Exarg) -> i32 {
     if e.addr_count > 0 {
         e.line2
     } else {
-        // SAFETY: Editor main thread has a valid `curwin` arg index.
-        unsafe { *index(h) + 1 }
+        cur_arg_idx() + 1
     }
 }
+
 pub(super) fn reovim_arglist_argedit(e: *mut Exarg) {
+    let h = retired::state_host();
+    let cur_idx = cur_arg_idx();
+    let (mlflags, has_full_name) = crate::value::window::host::curbuf_live()
+        .map_or((0, false), |b| {
+            (b.read(buf::MLFLAGS), !b.read(buf::FULL_NAME).is_null())
+        });
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argedit`.
     unsafe {
-        let h = super::retired::state_host();
-        let mut target = after(&*e, h);
+        let mut target = after(&*e);
         let reusable = reovim_curbuf_reusable();
         if reovim_arglist_edit((*e).arg, ArglistAction::Add, target, true, h) == 0 {
             return;
         }
         reovim_maketitle();
-        if *index(h) == 0
-            && load::<i32>(*crate::value::window::host::current_buf(), MEMLINE_FLAGS) & 1 != 0
-            && (reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::buf::FULL_NAME)
-            .is_null()
-                || reusable)
-        {
+        if argedit_reuse_slot(cur_idx, mlflags, has_full_name, reusable) {
             target = 0;
         }
-        if target < count(h) {
+        if target < current_list_len() {
             reovim_arglist_argfile(e, target);
         }
     }
 }
+
 pub(super) fn reovim_arglist_argadd(e: *mut Exarg) {
+    let h = retired::state_host();
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argadd`.
     unsafe {
-        let h = super::retired::state_host();
-        reovim_arglist_edit((*e).arg, ArglistAction::Add, after(&*e, h), false, h);
+        reovim_arglist_edit((*e).arg, ArglistAction::Add, after(&*e), false, h);
         reovim_maketitle();
     }
 }
+
 pub(super) fn reovim_arglist_argdelete(e: *mut Exarg) {
+    let h = retired::state_host();
+    if super::reovim_arglist_check_locked(h) == 0 {
+        return;
+    }
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argdelete`.
-    unsafe {
-        let h = super::retired::state_host();
-        if super::reovim_arglist_check_locked(h) == 0 {
-            return;
-        }
-        if (*e).addr_count > 0 || *(*e).arg == 0 {
-            if (*e).addr_count == 0 {
-                if *index(h) >= count(h) {
-                    super::retired::command_error(3);
-                    return;
-                }
-                (*e).line1 = *index(h) + 1;
-                (*e).line2 = (*e).line1;
-            } else if (*e).line2 > count(h) {
-                (*e).line2 = count(h);
+    let (addr_count, line1, line2, arg_ptr, arg_empty) = unsafe {
+        (
+            (*e).addr_count,
+            (*e).line1,
+            (*e).line2,
+            (*e).arg,
+            *(*e).arg == 0,
+        )
+    };
+    if addr_count > 0 || arg_empty {
+        match resolve_delete_plan(
+            addr_count,
+            cur_arg_idx(),
+            current_list_len(),
+            line1,
+            line2,
+            arg_empty,
+        ) {
+            DeletePlan::Error(code) => {
+                retired::command_error(code);
+                return;
             }
-            let n = (*e).line2 - (*e).line1 + 1;
-            if *(*e).arg != 0 {
-                super::retired::command_error(4);
-            } else if n <= 0 {
-                if (*e).line1 != 1 || (*e).line2 != 0 {
-                    super::retired::command_error(5);
-                }
-            } else {
-                super::index::delete_range((*e).line1 - 1, (*e).line2, h);
-                let i = index(h);
-                *i = adjust_index_after_delete(*i, (*e).line1, (*e).line2, count(h));
+            DeletePlan::Noop => {}
+            DeletePlan::Range {
+                first,
+                end,
+                line1: new_line1,
+                line2: new_line2,
+            } => {
+                super::index::delete_range(first, end, h);
+                let next_idx = adjust_index_after_delete(
+                    cur_arg_idx(),
+                    new_line1,
+                    new_line2,
+                    current_list_len(),
+                );
+                set_cur_arg_idx(next_idx);
             }
-        } else {
-            reovim_arglist_edit((*e).arg, ArglistAction::Delete, 0, false, h);
         }
-        reovim_maketitle();
+    } else {
+        reovim_arglist_edit(arg_ptr, ArglistAction::Delete, 0, false, h);
+    }
+    // SAFETY: Main-thread window/buffer state is initialized for title update.
+    unsafe { reovim_maketitle() };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argfile_range_error_classifies_bounds() {
+        assert_eq!(argfile_range_error(3, 0), None);
+        assert_eq!(argfile_range_error(3, 2), None);
+        assert_eq!(argfile_range_error(0, 0), Some(0));
+        assert_eq!(argfile_range_error(1, -1), Some(0));
+        assert_eq!(argfile_range_error(1, 1), Some(0));
+        assert_eq!(argfile_range_error(2, -1), Some(1));
+        assert_eq!(argfile_range_error(2, 2), Some(2));
+    }
+
+    #[test]
+    fn adjust_index_after_delete_updates_and_clamps() {
+        assert_eq!(adjust_index_after_delete(0, 2, 3, 2), 0);
+        assert_eq!(adjust_index_after_delete(2, 1, 3, 2), 1);
+        assert_eq!(adjust_index_after_delete(4, 2, 3, 3), 2);
+        assert_eq!(adjust_index_after_delete(2, 1, 2, 1), 0);
+        assert_eq!(adjust_index_after_delete(1, 1, 3, 0), 0);
+    }
+
+    #[test]
+    fn navigation_and_flag_helpers() {
+        assert_eq!(previous_target(2, 1, 5), 1);
+        assert_eq!(previous_target(5, 0, 5), 4);
+        assert_eq!(argument_target(0, 99, 3), 3);
+        assert_eq!(argument_target(1, 4, 3), 3);
+        assert_eq!(next_check_flags(0), 17);
+        assert_eq!(next_check_flags(1), 21);
+        assert_eq!(argfile_check_changed_flags(true, 0), 17);
+        assert_eq!(argfile_check_changed_flags(false, 1), 23);
+        assert_eq!(argfile_ecmd_flags(false, 0), 0);
+        assert_eq!(argfile_ecmd_flags(true, 1), 9);
+        assert!(should_set_arg_had_last(2, 3, true));
+        assert!(!should_set_arg_had_last(2, 3, false));
+        assert!(!should_set_arg_had_last(1, 3, true));
+        assert!(argedit_reuse_slot(0, 1, false, false));
+        assert!(argedit_reuse_slot(0, 1, true, true));
+        assert!(!argedit_reuse_slot(1, 1, false, true));
+        assert!(!argedit_reuse_slot(0, 0, false, true));
+    }
+
+    #[test]
+    fn resolve_delete_plan_handles_ranges_and_errors() {
+        assert_eq!(
+            resolve_delete_plan(0, 3, 3, 0, 0, true),
+            DeletePlan::Error(3)
+        );
+        assert_eq!(
+            resolve_delete_plan(0, 1, 3, 0, 0, true),
+            DeletePlan::Range {
+                first: 1,
+                end: 2,
+                line1: 2,
+                line2: 2,
+            }
+        );
+        assert_eq!(
+            resolve_delete_plan(2, 0, 3, 2, 10, true),
+            DeletePlan::Range {
+                first: 1,
+                end: 3,
+                line1: 2,
+                line2: 3,
+            }
+        );
+        assert_eq!(
+            resolve_delete_plan(1, 0, 3, 1, 1, false),
+            DeletePlan::Error(4)
+        );
+        assert_eq!(resolve_delete_plan(1, 0, 3, 1, 0, true), DeletePlan::Noop);
+        assert_eq!(
+            resolve_delete_plan(1, 0, 3, 3, 1, true),
+            DeletePlan::Error(5)
+        );
     }
 }

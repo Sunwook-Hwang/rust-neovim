@@ -37,11 +37,187 @@ pub struct Entry {
     number: i32,
 }
 
+impl Entry {
+    /// Creates an argument-list entry with raw filename pointer `name` and buffer `number`.
+    #[inline]
+    pub(super) const fn new(name: *mut u8, number: i32) -> Self {
+        Self { name, number }
+    }
+
+    /// Returns the raw NUL-terminated filename pointer stored on this entry.
+    #[inline]
+    pub(super) const fn name_ptr(self) -> *mut u8 {
+        self.name
+    }
+
+    /// Returns the buffer number associated with this entry.
+    #[inline]
+    pub(super) const fn buf_number(&self) -> i32 {
+        self.number
+    }
+
+    /// Updates the entry's raw filename pointer.
+    #[inline]
+    pub(super) fn set_name(&mut self, name: *mut u8) {
+        self.name = name;
+    }
+
+    /// Updates the entry's associated buffer number.
+    #[inline]
+    pub(super) fn set_number(&mut self, number: i32) {
+        self.number = number;
+    }
+}
+
 #[repr(C)]
 pub struct ArgList {
     entries: GArray,
     refs: i32,
     id: i32,
+}
+
+/// Returns a mutable slice over the first `limit` `Entry` slots of `ga`, bounded by `ga.maxlen`.
+#[inline]
+fn entries_slice_mut(ga: &mut GArray, limit: i32) -> &mut [Entry] {
+    let count = limit.min(ga.maxlen);
+    if count <= 0 || ga.data.is_null() {
+        &mut []
+    } else {
+        // SAFETY: `ga.data` owns `ga.maxlen` zero-initialized/valid `Entry` slots and `count <= ga.maxlen`.
+        unsafe { core::slice::from_raw_parts_mut(ga.data.cast::<Entry>(), count as usize) }
+    }
+}
+
+/// Borrowed read-only Safe Rust view over initialized entries of an [`ArgList`].
+#[derive(Clone, Copy)]
+pub(super) struct ArgEntries<'a>(&'a [Entry]);
+
+impl<'a> ArgEntries<'a> {
+    #[inline]
+    pub(super) fn len(self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    pub(super) fn count(self) -> i32 {
+        self.0.len() as i32
+    }
+
+    #[inline]
+    pub(super) fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[inline]
+    pub(super) fn get(self, index: i32) -> Option<&'a Entry> {
+        if index < 0 {
+            return None;
+        }
+        self.0.get(index as usize)
+    }
+
+    #[inline]
+    pub(super) fn as_slice(self) -> &'a [Entry] {
+        self.0
+    }
+
+    #[inline]
+    pub(super) fn iter(self) -> core::slice::Iter<'a, Entry> {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for ArgEntries<'a> {
+    type Item = &'a Entry;
+    type IntoIter = core::slice::Iter<'a, Entry>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// Borrowed mutable Safe Rust view over an [`ArgList`]'s backing `GArray` storage.
+pub(super) struct ArgEntriesMut<'a>(&'a mut ArgList);
+
+impl<'a> ArgEntriesMut<'a> {
+    #[inline]
+    pub(super) fn count(&self) -> i32 {
+        self.0.entries.len
+    }
+
+    #[inline]
+    pub(super) fn as_slice(&self) -> &[Entry] {
+        self.0.entries()
+    }
+
+    #[inline]
+    pub(super) fn as_mut_slice(&mut self) -> &mut [Entry] {
+        self.0.entries_mut()
+    }
+
+    #[inline]
+    fn allocated_mut(&mut self) -> &mut [Entry] {
+        let maxlen = self.0.entries.maxlen;
+        entries_slice_mut(&mut self.0.entries, maxlen)
+    }
+
+    /// Shifts initialized entries `[from..len)` right by `count` slots within allocated capacity.
+    pub(super) fn shift_tail_right(&mut self, from: i32, count: i32) {
+        let len = self.0.entries.len;
+        if from < 0 || count <= 0 || from >= len {
+            return;
+        }
+        let from_u = from as usize;
+        let len_u = len as usize;
+        let dst_u = from_u + count as usize;
+        let needed = len_u + count as usize;
+        let alloc = self.allocated_mut();
+        if needed <= alloc.len() {
+            alloc.copy_within(from_u..len_u, dst_u);
+        }
+    }
+
+    /// Sets the raw filename pointer on allocated slot `index` (within `0..maxlen`).
+    #[inline]
+    pub(super) fn set_slot_name(&mut self, index: i32, name: *mut u8) {
+        if index >= 0
+            && let Some(slot) = self.allocated_mut().get_mut(index as usize)
+        {
+            slot.set_name(name);
+        }
+    }
+
+    /// Sets the buffer number on allocated slot `index` (within `0..maxlen`).
+    #[inline]
+    pub(super) fn set_slot_number(&mut self, index: i32, number: i32) {
+        if index >= 0
+            && let Some(slot) = self.allocated_mut().get_mut(index as usize)
+        {
+            slot.set_number(number);
+        }
+    }
+
+    /// Appends `entry` into spare capacity if `len < maxlen`, advancing `len` by 1.
+    pub(super) fn push_slot(&mut self, entry: Entry) -> bool {
+        let len = self.0.entries.len;
+        if len < 0 {
+            return false;
+        }
+        let Some(slot) = self.allocated_mut().get_mut(len as usize) else {
+            return false;
+        };
+        *slot = entry;
+        self.0.entries.len = len + 1;
+        true
+    }
+
+    /// Advances the active entry count by `delta` (clamped to `0..=maxlen`).
+    #[inline]
+    pub(super) fn advance_len(&mut self, delta: i32) {
+        let next = self.0.entries.len.saturating_add(delta);
+        self.0.entries.len = next.clamp(0, self.0.entries.maxlen);
+    }
 }
 
 impl ArgList {
@@ -64,17 +240,20 @@ impl ArgList {
     /// Returns the initialized entries as a mutable safe Rust slice.
     #[inline]
     pub(super) fn entries_mut(&mut self) -> &mut [Entry] {
-        if self.entries.len <= 0 || self.entries.data.is_null() {
-            &mut []
-        } else {
-            // SAFETY: Exclusive `&mut self` grants mutable access to `len` initialized `Entry` records.
-            unsafe {
-                core::slice::from_raw_parts_mut(
-                    self.entries.data.cast::<Entry>(),
-                    self.entries.len as usize,
-                )
-            }
-        }
+        let len = self.entries.len;
+        entries_slice_mut(&mut self.entries, len)
+    }
+
+    /// Returns a Safe Rust read-only view over the initialized entries.
+    #[inline]
+    pub(super) fn view(&self) -> ArgEntries<'_> {
+        ArgEntries(self.entries())
+    }
+
+    /// Returns a Safe Rust mutable view over this argument list's entries and capacity.
+    #[inline]
+    pub(super) fn view_mut(&mut self) -> ArgEntriesMut<'_> {
+        ArgEntriesMut(self)
     }
 
     /// Returns the number of entries in this argument list.
@@ -83,13 +262,39 @@ impl ArgList {
         self.entries.len
     }
 
+    /// Returns `true` when the argument list contains no entries.
+    #[inline]
+    pub(super) const fn is_empty(&self) -> bool {
+        self.entries.len <= 0
+    }
+
     /// Returns a reference to the entry at `index`, if in bounds.
     #[inline]
     pub(super) fn get(&self, index: i32) -> Option<&Entry> {
+        self.view().get(index)
+    }
+
+    /// Returns a mutable reference to the entry at `index`, if in bounds.
+    #[inline]
+    pub(super) fn get_mut(&mut self, index: i32) -> Option<&mut Entry> {
         if index < 0 {
             return None;
         }
-        self.entries().get(index as usize)
+        self.entries_mut().get_mut(index as usize)
+    }
+
+    /// Initializes reference count and identifier for a newly allocated argument list.
+    #[inline]
+    pub(super) fn init_header(&mut self, id: i32) {
+        self.refs = 1;
+        self.id = id;
+    }
+
+    /// Decrements the reference count and returns `true` when the last reference was dropped.
+    #[inline]
+    pub(super) fn release_ref(&mut self) -> bool {
+        self.refs -= 1;
+        self.refs <= 0
     }
 }
 
@@ -113,9 +318,38 @@ fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
     }
 }
 
-fn current_list(h: &Host) -> *mut ArgList {
-    // SAFETY: Editor main thread has a valid `curwin`.
-    unsafe { list_of(*crate::value::window::host::current_win(), h) }
+fn current_list(_h: &Host) -> *mut ArgList {
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |win| {
+        win.read(reovim_state::typed_refs::win::ALIST).cast()
+    })
+}
+
+/// Runs `f` with a shared reference to the current window's `ArgList`, if present.
+pub(super) fn with_current_list<R>(f: impl FnOnce(&ArgList) -> R) -> Option<R> {
+    let ptr = crate::value::window::host::curwin_live()?
+        .read(reovim_state::typed_refs::win::ALIST)
+        .cast::<ArgList>();
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `curwin`'s `w_alist` points to a live `ArgList` on the editor main thread.
+    Some(f(unsafe { &*ptr }))
+}
+
+/// Resolves the display filename pointer for an `Entry`, preferring its buffer's `FNAME`.
+pub(super) fn entry_name(entry: &Entry) -> *mut u8 {
+    let buf = reovim_buflist_findnr(entry.buf_number());
+    if !buf.is_null() {
+        // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.
+        let name = unsafe {
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::FNAME)
+        };
+        if !name.is_null() {
+            return name;
+        }
+    }
+    entry.name_ptr()
 }
 
 fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
@@ -131,25 +365,36 @@ fn reovim_arglist_check_locked(h: &Host) -> i32 {
     1
 }
 
-fn reovim_arglist_new(h: &Host) {
-    // SAFETY: Main-thread window and allocator are initialized.
+fn reovim_arglist_new(_h: &Host) {
+    let next_id = reovim_base::editor_globals::max_alist_id() + 1;
+    reovim_base::editor_globals::set_max_alist_id(next_id);
+    // SAFETY: Main-thread allocator is initialized and `list` is uniquely owned until attached.
     unsafe {
-        let win = *crate::value::window::host::current_win();
         let list = reovim_xmalloc(size_of::<ArgList>()).cast::<ArgList>();
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .field(reovim_state::typed_refs::win::ALIST)
-            .cast() = list;
-        (*list).refs = 1;
-        let next_id = reovim_base::editor_globals::max_alist_id() + 1;
-        reovim_base::editor_globals::set_max_alist_id(next_id);
-        (*list).id = next_id;
+        if let Some(mut win) = crate::value::window::host::curwin_live_mut() {
+            win.write(reovim_state::typed_refs::win::ALIST, list.cast());
+        }
+        (*list).init_header(next_id);
         retired::alist_init(list);
-        let _ = h;
     }
 }
 
 const LISTED: i32 = 2;
 const REUSE_CURRENT: i32 = 1;
+
+#[inline]
+const fn arg_add_flags(will_edit: bool) -> i32 {
+    LISTED | if will_edit { REUSE_CURRENT } else { 0 }
+}
+
+#[inline]
+fn adjusted_index_after_insert(cur_idx: i32, old_count: i32, after: i32, count: i32) -> i32 {
+    if old_count > 0 && cur_idx >= after {
+        cur_idx + count
+    } else {
+        cur_idx
+    }
+}
 
 fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
     set_arglist_locked(locked);
@@ -161,41 +406,45 @@ fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
 }
 
 fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edit: bool, h: &Host) {
+    let old_count = with_current_list(ArgList::len).unwrap_or(0);
+    if reovim_arglist_check_locked(h) == 0 {
+        return;
+    }
+    let Some(win) = crate::value::window::host::curwin_live() else {
+        return;
+    };
+    let win_ptr = win.as_ptr();
+    let list = list_of(win_ptr, h);
+    let flags = arg_add_flags(will_edit);
     // SAFETY: `files` points to `count` NUL-terminated filenames and main-thread window/arglist state is live.
     unsafe {
-        let old_count = (*current_list(h)).entries.len;
-        if reovim_arglist_check_locked(h) == 0 {
-            return;
-        }
-        let win = *crate::value::window::host::current_win();
-        let list = list_of(win, h);
         grow(&raw mut (*list).entries, count);
-        let current = current_list(h);
-        let len = (*current).entries.len;
+        let current = &mut *current_list(h);
+        let len = current.len();
         let after = after.clamp(0, len);
-        if after < len {
-            ptr::copy(
-                entry(current, after),
-                entry(current, after + count),
-                (len - after) as usize,
-            );
-        }
-        set_locked(win, true, h);
-        let flags = LISTED | if will_edit { REUSE_CURRENT } else { 0 };
-        for i in 0..count {
-            let name = *files.add(i as usize);
-            (*entry(current_list(h), after + i)).name = name;
+        current.view_mut().shift_tail_right(after, count);
+        set_locked(win_ptr, true, h);
+        let file_slice = if count > 0 && !files.is_null() {
+            core::slice::from_raw_parts(files, count as usize)
+        } else {
+            &[]
+        };
+        for (i, &name) in file_slice.iter().enumerate() {
+            let slot_idx = after + i as i32;
+            (&mut *current_list(h))
+                .view_mut()
+                .set_slot_name(slot_idx, name);
             // BufAdd can switch the current window while the original window stays locked.
             let number = reovim_buflist_add(name, flags);
-            (*entry(current_list(h), after + i)).number = number;
+            (&mut *current_list(h))
+                .view_mut()
+                .set_slot_number(slot_idx, number);
         }
-        set_locked(win, false, h);
-        (*list_of(win, h)).entries.len += count;
-        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+        set_locked(win_ptr, false, h);
+        (*list_of(win_ptr, h)).view_mut().advance_len(count);
+        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win_ptr)
             .field(reovim_state::typed_refs::win::ARG_INDEX);
-        if old_count > 0 && *index >= after {
-            *index += count;
-        }
+        *index = adjusted_index_after_insert(*index, old_count, after, count);
     }
 }
 
@@ -231,8 +480,7 @@ pub mod retired {
     }
 
     fn emit_emsg(msg: &'static core::ffi::CStr) {
-        // SAFETY: Static NUL-terminated error string on the editor main thread.
-        unsafe { crate::message::emsg(msg.as_ptr().cast()) };
+        crate::message::emsg_cstr(msg);
     }
 
     fn lock_error() {
@@ -307,16 +555,17 @@ pub mod retired {
     }
 
     pub(crate) fn alist_clear(al: *mut ArgList) {
+        let h = state_host();
+        if reovim_arglist_check_locked(h) == 0 {
+            return;
+        }
         // SAFETY: `al` is a live `ArgList` pointer and we are on the editor thread.
         unsafe {
-            let h = state_host();
-            if reovim_arglist_check_locked(h) == 0 {
-                return;
+            let list = &mut *al;
+            for item in list.entries() {
+                reovim_xfree(item.name_ptr().cast());
             }
-            for item in (*al).entries() {
-                reovim_xfree(item.name.cast());
-            }
-            clear(&raw mut (*al).entries);
+            clear(&raw mut list.entries);
         }
     }
     pub(crate) fn alist_init(al: *mut ArgList) {
@@ -324,39 +573,44 @@ pub mod retired {
         unsafe { reovim_ga_init(&raw mut (*al).entries, size_of::<Entry>() as i32, 5) }
     }
     pub(crate) fn alist_unlink(al: *mut ArgList) {
-        // SAFETY: `al` is a live `ArgList` pointer and we are on the editor thread.
+        let h = state_host();
+        if al == h.global {
+            return;
+        }
+        // SAFETY: `al` is a live heap-allocated `ArgList` pointer on the editor thread.
         unsafe {
-            let h = state_host();
-            if al != h.global {
-                (*al).refs -= 1;
-                if (*al).refs <= 0 {
-                    alist_clear(al);
-                    reovim_xfree(al.cast());
-                }
+            if (*al).release_ref() {
+                alist_clear(al);
+                reovim_xfree(al.cast());
             }
         }
     }
     pub(crate) fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
-        // SAFETY: `al` and `fname` obey the `alist_add` main-thread contract.
-        unsafe {
-            let h = state_host();
-            let win = *crate::value::window::host::current_win();
-            if fname.is_null() || reovim_arglist_check_locked(h) == 0 {
-                return;
-            }
-            set_locked(win, true, h);
-            if let Some(adjust) = h.adjust_slashes {
-                adjust(fname);
-            }
-            (*entry(al, (*al).entries.len)).name = fname;
-            if set_fnum > 0 {
-                let flags = LISTED | if set_fnum == 2 { REUSE_CURRENT } else { 0 };
-                let number = reovim_buflist_add(fname, flags);
-                (*entry(al, (*al).entries.len)).number = number;
-            }
-            (*al).entries.len += 1;
-            set_locked(win, false, h);
+        let h = state_host();
+        if fname.is_null() || reovim_arglist_check_locked(h) == 0 {
+            return;
         }
+        let Some(win) = crate::value::window::host::curwin_live() else {
+            return;
+        };
+        let win_ptr = win.as_ptr();
+        set_locked(win_ptr, true, h);
+        if let Some(adjust) = h.adjust_slashes {
+            adjust(fname);
+        }
+        // SAFETY: `al` is a live `ArgList` with spare capacity and `fname` is valid for `buflist_add`.
+        unsafe {
+            let list = &mut *al;
+            let slot_idx = list.len();
+            list.view_mut().set_slot_name(slot_idx, fname);
+            if set_fnum > 0 {
+                let flags = arg_add_flags(set_fnum == 2);
+                let number = reovim_buflist_add(fname, flags);
+                list.view_mut().set_slot_number(slot_idx, number);
+            }
+            list.view_mut().advance_len(1);
+        }
+        set_locked(win_ptr, false, h);
     }
     pub(crate) fn alist_set(
         al: *mut ArgList,
@@ -366,59 +620,52 @@ pub mod retired {
         fnum_list: *const i32,
         fnum_len: i32,
     ) {
+        let h = state_host();
+        if reovim_arglist_check_locked(h) == 0 {
+            return;
+        }
+        alist_clear(al);
         // SAFETY: `al`, `files`, and `fnum_list` obey the `alist_set` main-thread contract.
         unsafe {
-            let h = state_host();
-            if reovim_arglist_check_locked(h) == 0 {
-                return;
-            }
-            alist_clear(al);
             grow(&raw mut (*al).entries, count);
-            for i in 0..count {
+            let file_slice = if count > 0 && !files.is_null() {
+                core::slice::from_raw_parts(files, count as usize)
+            } else {
+                &[]
+            };
+            let fnum_slice = if !fnum_list.is_null() && fnum_len > 0 {
+                core::slice::from_raw_parts(fnum_list, fnum_len as usize)
+            } else {
+                &[]
+            };
+            for (i, &name) in file_slice.iter().enumerate() {
                 if *h.interrupted {
-                    for j in i..count {
-                        reovim_xfree((*files.add(j as usize)).cast());
+                    for &remaining in &file_slice[i..] {
+                        reovim_xfree(remaining.cast());
                     }
                     break;
                 }
-                let name = *files.add(i as usize);
-                if !fnum_list.is_null() && i < fnum_len {
+                if let Some(&fnum) = fnum_slice.get(i) {
                     set_arglist_locked(true);
-                    reovim_buf_set_name(*fnum_list.add(i as usize), name);
+                    reovim_buf_set_name(fnum, name);
                     set_arglist_locked(false);
                 }
                 alist_add(al, name, if use_curbuf != 0 { 2 } else { 1 });
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             }
             reovim_xfree(files.cast());
-            if al == h.global {
-                reovim_base::editor_globals::set_arg_had_last(false);
-            }
+        }
+        if al == h.global {
+            reovim_base::editor_globals::set_arg_had_last(false);
         }
     }
     pub unsafe fn alist_name(aep: *const Entry) -> *mut u8 {
         // SAFETY: `aep` is a valid `Entry` pointer on the editor main thread.
-        unsafe {
-            let buf = reovim_buflist_findnr((*aep).number);
-            if !buf.is_null() {
-                let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                    .read(reovim_state::typed_refs::buf::FNAME);
-                if !name.is_null() {
-                    return name;
-                }
-            }
-            (*aep).name
-        }
+        entry_name(unsafe { &*aep })
     }
     pub fn get_arglist_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-        // SAFETY: Editor main thread has a valid current window and argument list.
-        unsafe {
-            let list = &*current_list(state_host());
-            let Some(item) = list.get(idx) else {
-                return ptr::null_mut();
-            };
-            alist_name(item)
-        }
+        with_current_list(|list| list.get(idx).map_or(ptr::null_mut(), entry_name))
+            .unwrap_or(ptr::null_mut())
     }
     pub unsafe extern "C-unwind" fn get_arglist_exp(
         str_: *mut u8,
@@ -513,5 +760,110 @@ pub mod retired {
     #[cfg(windows)]
     pub extern "C" fn alist_slash_adjust() {
         platform::reovim_arglist_adjust_slashes(state_host());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_list(backing: &mut [Entry], len: i32) -> ArgList {
+        ArgList {
+            entries: GArray {
+                len,
+                maxlen: backing.len() as i32,
+                itemsize: size_of::<Entry>() as i32,
+                growsize: 5,
+                data: backing.as_mut_ptr().cast::<u8>(),
+            },
+            refs: 1,
+            id: 0,
+        }
+    }
+
+    #[test]
+    fn arg_entries_view_handles_bounds_and_iteration() {
+        let mut backing = [
+            Entry::new(ptr::null_mut(), 11),
+            Entry::new(ptr::null_mut(), 22),
+            Entry::new(ptr::null_mut(), 33),
+        ];
+        let mut list = make_list(&mut backing, 2);
+        assert_eq!(list.len(), 2);
+        assert!(!list.is_empty());
+        assert_eq!(list.get(-1).map(|e| e.buf_number()), None);
+        assert_eq!(list.get(0).map(|e| e.buf_number()), Some(11));
+        assert_eq!(list.get(1).map(|e| e.buf_number()), Some(22));
+        assert_eq!(list.get(2).map(|e| e.buf_number()), None);
+
+        let nums: Vec<i32> = list.view().into_iter().map(|e| e.buf_number()).collect();
+        assert_eq!(nums, vec![11, 22]);
+        assert_eq!(list.view().len(), 2);
+        assert_eq!(list.view().count(), 2);
+
+        if let Some(entry) = list.get_mut(1) {
+            entry.set_number(44);
+        }
+        assert_eq!(list.view().as_slice()[1].buf_number(), 44);
+    }
+
+    #[test]
+    fn arg_entries_mut_shift_push_and_slot_updates_preserve_order() {
+        let mut backing = [
+            Entry::new(ptr::null_mut(), 10),
+            Entry::new(ptr::null_mut(), 20),
+            Entry::new(ptr::null_mut(), 0),
+            Entry::new(ptr::null_mut(), 0),
+            Entry::new(ptr::null_mut(), 0),
+        ];
+        let mut list = make_list(&mut backing, 2);
+        {
+            let mut view = list.view_mut();
+            assert_eq!(view.count(), 2);
+            assert_eq!(view.as_slice().len(), 2);
+            view.shift_tail_right(1, 2);
+            view.set_slot_number(1, 101);
+            view.set_slot_number(2, 102);
+            view.advance_len(2);
+            assert!(view.push_slot(Entry::new(ptr::null_mut(), 30)));
+            assert!(!view.push_slot(Entry::new(ptr::null_mut(), 40)));
+            view.as_mut_slice()[0].set_number(5);
+        }
+        let nums: Vec<i32> = list.view().iter().map(|e| e.buf_number()).collect();
+        assert_eq!(nums, vec![5, 101, 102, 20, 30]);
+    }
+
+    #[test]
+    fn arglist_header_refcount_and_empty_storage() {
+        let mut empty = ArgList {
+            entries: GArray {
+                len: 0,
+                maxlen: 0,
+                itemsize: size_of::<Entry>() as i32,
+                growsize: 5,
+                data: ptr::null_mut(),
+            },
+            refs: 0,
+            id: 0,
+        };
+        assert!(empty.is_empty());
+        assert!(empty.view().is_empty());
+        assert!(empty.entries_mut().is_empty());
+
+        empty.init_header(42);
+        assert_eq!(empty.refs, 1);
+        assert_eq!(empty.id, 42);
+        empty.refs = 2;
+        assert!(!empty.release_ref());
+        assert!(empty.release_ref());
+    }
+
+    #[test]
+    fn insert_index_and_flags_helpers() {
+        assert_eq!(arg_add_flags(false), LISTED);
+        assert_eq!(arg_add_flags(true), LISTED | REUSE_CURRENT);
+        assert_eq!(adjusted_index_after_insert(0, 0, 0, 3), 0);
+        assert_eq!(adjusted_index_after_insert(1, 2, 2, 3), 1);
+        assert_eq!(adjusted_index_after_insert(2, 2, 2, 3), 5);
     }
 }
