@@ -484,49 +484,35 @@ unsafe fn get_winopts(buffer: *mut c_void) {
     }
 }
 export!(reovim_get_winopts,get_winopts,(buffer:*mut c_void)->());
+fn bt_nofilename_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    let bt = live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
+    let has_terminal = !live_buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
+    buftype_has_no_filename(bt, has_terminal)
+}
+
+fn bt_dontwrite_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    let bt = live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
+    let has_terminal = !live_buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
+    buftype_is_dontwrite(bt, has_terminal)
+}
+
 pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer) else {
-            return false;
-        };
-        let kind = live_buf.read(reovim_base::typed_refs::buf::BUFTYPE);
-        let bt = if kind.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(kind.cast()).to_bytes()
-        };
-        let has_terminal = !live_buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
-        buftype_has_no_filename(bt, has_terminal)
-    }
+    // SAFETY: Caller guarantees `buffer` is null or a live `buf_T` on the main thread.
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }.is_some_and(bt_nofilename_live)
 }
 export!(reovim_bt_nofilename,bt_nofilename,(buffer:*mut c_void)->bool);
 unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer) else {
-            return false;
-        };
-        let kind = live_buf.read(reovim_base::typed_refs::buf::BUFTYPE);
-        let bt = if kind.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(kind.cast()).to_bytes()
-        };
-        let has_terminal = !live_buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
-        buftype_is_dontwrite(bt, has_terminal)
-    }
+    // SAFETY: Caller guarantees `buffer` is null or a live `buf_T` on the main thread.
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }.is_some_and(bt_dontwrite_live)
 }
 export!(reovim_bt_dontwrite,bt_dontwrite,(buffer:*mut c_void)->bool);
 unsafe fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if bt_dontwrite(buffer) {
-            super::host::buffer_write_error();
-            true
-        } else {
-            false
-        }
+    // SAFETY: Caller guarantees `buffer` is null or a live `buf_T` on the main thread.
+    if unsafe { bt_dontwrite(buffer) } {
+        super::host::buffer_write_error();
+        true
+    } else {
+        false
     }
 }
 export!(reovim_bt_dontwrite_msg,bt_dontwrite_msg,(buffer:*mut c_void)->bool);

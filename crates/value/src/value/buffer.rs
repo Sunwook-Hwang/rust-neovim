@@ -166,10 +166,8 @@ fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         }
     };
     if let Some(buf) = live_buf {
-        let s: *const u8 = buf.read(reovim_base::typed_refs::buf::FNAME).cast_const();
-        if !s.is_null() {
-            // SAFETY: `b_fname` is a valid NUL-terminated C string owned by `buf`.
-            let bytes = unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes() };
+        let bytes = buf.read_cstr_bytes(buf::FNAME);
+        if !buf.read(buf::FNAME).is_null() {
             ret.set_bytes(bytes);
         }
     }

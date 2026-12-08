@@ -1,217 +1,334 @@
 // Float configuration shares borrowed window state with lifecycle controllers.
-unsafe fn append_float_option(slot: *mut *mut u8, suffix: &[u8]) {
-    unsafe {
-        let old = *slot;
+const _: () = {
+    use crate::value::abi_types::Config;
+    assert!(core::mem::size_of::<Config>() == crate::value::window::CONFIG_SIZE);
+    assert!(core::mem::offset_of!(Config, window) == super::CONFIG_WINDOW);
+    assert!(core::mem::offset_of!(Config, bufpos) == super::CONFIG_BUFPOS);
+    assert!(core::mem::offset_of!(Config, height) == crate::value::window::CONFIG_HEIGHT);
+    assert!(core::mem::offset_of!(Config, width) == crate::value::window::CONFIG_WIDTH);
+    assert!(core::mem::offset_of!(Config, row) == crate::value::window::CONFIG_ROW);
+    assert!(core::mem::offset_of!(Config, col) == crate::value::window::CONFIG_COL);
+    assert!(core::mem::offset_of!(Config, anchor) == crate::value::window::CONFIG_ANCHOR);
+    assert!(core::mem::offset_of!(Config, relative) == super::CONFIG_RELATIVE);
+    assert!(core::mem::offset_of!(Config, external) == super::CONFIG_EXTERNAL);
+    assert!(core::mem::offset_of!(Config, focusable) == super::CONFIG_FOCUSABLE);
+    assert!(core::mem::offset_of!(Config, mouse) == crate::value::window::CONFIG_MOUSE);
+    assert!(core::mem::offset_of!(Config, zindex) == super::CONFIG_ZINDEX);
+    assert!(core::mem::offset_of!(Config, style) == super::CONFIG_STYLE);
+    assert!(core::mem::offset_of!(Config, border) == crate::value::window::CONFIG_BORDER);
+    assert!(core::mem::offset_of!(Config, border_chars) == crate::value::window::CONFIG_BORDER_CHARS);
+    assert!(core::mem::offset_of!(Config, border_hl_ids) == crate::value::window::CONFIG_BORDER_HL);
+    assert!(core::mem::offset_of!(Config, noautocmd) == super::CONFIG_NOAUTOCMD);
+    assert!(core::mem::offset_of!(Config, hide) == super::CONFIG_HIDE);
+};
+
+/// Pure Safe Rust predicate for whether a floating window displays its statusline.
+#[inline]
+fn should_show_float_statusline(has_statusline: bool, last_status: i64) -> bool {
+    has_statusline && (last_status == 1 || last_status == 2)
+}
+
+/// Pure Safe Rust predicate for whether `'signcolumn'` needs to be reset to `"auto"` in minimal style.
+#[inline]
+fn should_replace_signcolumn(sign: &[u8]) -> bool {
+    sign.first() != Some(&b'a') || sign.len() >= 8
+}
+
+/// Pure Safe Rust border adjustment calculation for `[top, right, bottom, left]`.
+/// Returns `(new_adjust, changed)`.
+#[inline]
+fn compute_border_adjust(
+    has_border: bool,
+    border_chars: &[[u8; 32]; 8],
+    current: [i32; 4],
+) -> ([i32; 4], bool) {
+    let mut next = current;
+    let mut changed = false;
+    for i in 0..4 {
+        let side = i32::from(has_border && border_chars[2 * i + 1][0] != 0);
+        if side != next[i] {
+            changed = true;
+            next[i] = side;
+        }
+    }
+    (next, changed)
+}
+
+/// Pure Safe Rust non-multigrid float dimension clamping against screen rows/columns and border/cmdline.
+#[inline]
+fn clamp_float_dimensions(
+    height: i32,
+    width: i32,
+    rows: i32,
+    columns: i32,
+    adjust: [i32; 4],
+    zindex: i32,
+    cmdheight: i32,
+) -> (i32, i32) {
+    let above = if zindex < super::MESSAGES_ZINDEX {
+        cmdheight
+    } else {
+        0
+    };
+    let clamped_h = height.min(rows - adjust[0] - adjust[2] - above);
+    let clamped_w = width.min(columns - adjust[1] - adjust[3]);
+    (clamped_h, clamped_w)
+}
+
+/// Pure Safe Rust descending zindex comparator for `qsort`.
+#[inline]
+fn compare_zindex_desc(za: i32, zb: i32) -> i32 {
+    if za == zb {
+        0
+    } else if za < zb {
+        1
+    } else {
+        -1
+    }
+}
+
+fn append_window_option(
+    win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
+    suffix: &[u8],
+) {
+    let old = win.read(opt);
+    // SAFETY: `win` owns a live NUL-terminated option string at `opt`; `xmalloc` allocates the replacement.
+    let new = unsafe {
         let text = CStr::from_ptr(old.cast()).to_bytes();
         let tail = if text.is_empty() {
             &suffix[1..]
         } else {
             suffix
         };
-        let new = crate::allocation::xmalloc(text.len() + tail.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
-        ptr::copy_nonoverlapping(tail.as_ptr(), new.add(text.len()), tail.len());
-        *new.add(text.len() + tail.len()) = 0;
+        let buf = crate::allocation::xmalloc(text.len() + tail.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(text.as_ptr(), buf, text.len());
+        ptr::copy_nonoverlapping(tail.as_ptr(), buf.add(text.len()), tail.len());
+        *buf.add(text.len() + tail.len()) = 0;
         super::host::free_string_option(old);
-        *slot = new;
-    }
+        buf
+    };
+    win.write(opt, new);
 }
-unsafe fn replace_float_option(slot: *mut *mut u8, text: &[u8]) {
-    unsafe {
-        super::host::free_string_option(*slot);
-        let new = crate::allocation::xmalloc(text.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
-        *new.add(text.len()) = 0;
-        *slot = new;
-    }
+
+fn replace_window_option(
+    win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
+    text: &[u8],
+) {
+    let old = win.read(opt);
+    // SAFETY: `old` is an option string owned by `win`; `xmalloc` allocates the NUL-terminated replacement.
+    let new = unsafe {
+        super::host::free_string_option(old);
+        let buf = crate::allocation::xmalloc(text.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(text.as_ptr(), buf, text.len());
+        *buf.add(text.len()) = 0;
+        buf
+    };
+    win.write(opt, new);
 }
+
+fn clear_window_option_if_nonempty(
+    win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
+) -> bool {
+    if win.read_cstr_bytes(opt).is_empty() {
+        return false;
+    }
+    let old = win.read(opt);
+    // SAFETY: `old` is a live non-empty option string owned by `win`; `empty_option()` returns the shared empty sentinel.
+    let empty = unsafe {
+        super::host::free_string_option(old);
+        super::host::empty_option()
+    };
+    win.write(opt, empty);
+    true
+}
+
 unsafe fn win_set_minimal_style(window: *mut c_void) {
-    unsafe {
-        for offset in [
-            crate::value::window::WIN_NUMBER,
-            crate::value::window::WIN_RELATIVENUMBER,
-            crate::value::window::WIN_CURSORLINE,
-            crate::value::window::WIN_CURSORCOLUMN,
-            super::WIN_SPELL,
-            crate::value::window::WIN_LIST,
-        ] {
-            *field::<i32>(window, offset) = 0;
-        }
-        if load::<u32>(window, super::WIN_FILL_EOB) != u32::from(b' ') {
-            append_float_option(field(window, super::WIN_FILLCHARS), b",eob: ");
-        }
-        append_float_option(field(window, super::WIN_HIGHLIGHTS), b",EndOfBuffer:");
-        super::host::parse_highlights(window);
-        let sign = load::<*mut u8>(window, super::WIN_SIGNCOLUMN);
-        if *sign != b'a' || CStr::from_ptr(sign.cast()).to_bytes().len() >= 8 {
-            replace_float_option(field(window, super::WIN_SIGNCOLUMN), b"auto");
-        }
-        if *load::<*mut u8>(window, crate::value::window::WIN_FOLDCOLUMN) != b'0' {
-            replace_float_option(field(window, crate::value::window::WIN_FOLDCOLUMN), b"0");
-        }
-        let color = load::<*mut u8>(window, super::WIN_COLORCOLUMN);
-        if !color.is_null() && *color != 0 {
-            replace_float_option(field(window, super::WIN_COLORCOLUMN), b"");
-        }
-        let statuscol = load::<*mut u8>(window, crate::value::window::WIN_STATUSCOLUMN);
-        if !statuscol.is_null() && *statuscol != 0 {
-            super::host::free_string_option(statuscol);
-            *field::<*mut u8>(window, crate::value::window::WIN_STATUSCOLUMN) = super::host::empty_option();
-        }
-        let status = load::<*mut u8>(window, crate::value::window::WIN_STATUSLINE);
-        if load::<bool>(window, crate::value::window::WIN_FLOATING) && !status.is_null() && *status != 0 {
-            super::host::free_string_option(status);
-            *field::<*mut u8>(window, crate::value::window::WIN_STATUSLINE) = super::host::empty_option();
-            if load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) > 0 {
-                configure_float_copy(window, field(window, crate::value::window::WIN_CONFIG));
-            }
-        }
+    use reovim_base::typed_refs::{LiveWindowMut, win};
+    // SAFETY: FFI caller guarantees `window` is a live writable `win_T*` on the main thread.
+    let Some(mut w) = (unsafe { LiveWindowMut::from_raw(window) }) else {
+        return;
+    };
+    for opt in [
+        win::NUMBER,
+        win::RELATIVENUMBER,
+        win::CURSORLINE,
+        win::CURSORCOLUMN,
+        win::SPELL,
+        win::LIST,
+    ] {
+        w.write(opt, 0);
+    }
+    if w.read(win::FILL_EOB) != u32::from(b' ') {
+        append_window_option(&mut w, win::FILLCHARS, b",eob: ");
+    }
+    append_window_option(&mut w, win::HIGHLIGHTS, b",EndOfBuffer:");
+    // SAFETY: `w` is a live `win_T` on the main thread.
+    unsafe { super::host::parse_highlights(w.as_ptr()) };
+    if should_replace_signcolumn(w.read_cstr_bytes(win::SIGN_OPTION)) {
+        replace_window_option(&mut w, win::SIGN_OPTION, b"auto");
+    }
+    if w.read_cstr_bytes(win::FOLDCOLUMN).first() != Some(&b'0') {
+        replace_window_option(&mut w, win::FOLDCOLUMN, b"0");
+    }
+    if !w.read_cstr_bytes(win::COLORCOLUMN).is_empty() {
+        replace_window_option(&mut w, win::COLORCOLUMN, b"");
+    }
+    clear_window_option_if_nonempty(&mut w, win::STATUSCOLUMN);
+    if w.read(win::FLOATING)
+        && clear_window_option_if_nonempty(&mut w, win::STATUSLINE)
+        && w.read(win::STATUS_HEIGHT) > 0
+    {
+        reconfig_float_list(&[w.raw()]);
     }
 }
 export!(entry "win_set_minimal_style", entry_win_set_minimal_style, reovim_win_set_minimal_style, win_set_minimal_style, (window: *mut c_void) -> ());
 
 pub unsafe fn configure_float_copy(window: *mut c_void, source: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T*` and initialized `Config*` on the main thread.
     unsafe {
-        let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-        let config = storage.as_mut_ptr().cast::<c_void>();
-        ptr::copy_nonoverlapping(source.cast::<u8>(), config.cast(), crate::value::window::CONFIG_SIZE);
-        win_config_float(window, config);
+        let mut config = *source.cast::<crate::value::abi_types::Config>();
+        win_config_float(window, (&raw mut config).cast());
     }
 }
+
 unsafe fn win_config_float(window: *mut c_void, config: *mut c_void) {
+    use crate::value::abi_types::Config;
+    use reovim_base::typed_refs::{LiveWindow, LiveWindowMut, win};
+    // SAFETY: Caller passes a live writable `win_T*` and initialized `Config*` on the main thread.
     unsafe {
-        let status = load::<*mut u8>(window, crate::value::window::WIN_STATUSLINE);
-        let show_status = *status != 0 && (*super::host::last_status() == 1 || *super::host::last_status() == 2);
-        if load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) != 0 && !show_status {
-            win_remove_status_line(window, false);
-        } else if load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) == 0 && show_status {
-            *field::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) = 1;
+        let Some(mut w) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        let cfg = &mut *config.cast::<Config>();
+        let status = w.read(win::STATUSLINE);
+        let show_status =
+            should_show_float_statusline(!status.is_null() && *status != 0, super::host::last_status_val());
+        let status_height = w.read(win::STATUS_HEIGHT);
+        if status_height != 0 && !show_status {
+            win_remove_status_line(w.as_ptr(), false);
+        } else if status_height == 0 && show_status {
+            w.write(win::STATUS_HEIGHT, 1);
         }
-        *field::<i32>(window, crate::value::window::WIN_WIDTH) = load::<i32>(config, crate::value::window::CONFIG_WIDTH).max(1);
-        *field::<i32>(window, crate::value::window::WIN_HEIGHT) = load::<i32>(config, crate::value::window::CONFIG_HEIGHT).max(1);
-        let relative = load::<i32>(config, super::CONFIG_RELATIVE);
-        if relative == super::RELATIVE_CURSOR {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*super::host::current_win());
-            *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
-            *field::<f64>(config, crate::value::window::CONFIG_ROW) +=
-                f64::from(load::<i32>(*super::host::current_win(), crate::value::window::WIN_WROW));
-            *field::<f64>(config, crate::value::window::CONFIG_COL) +=
-                f64::from(load::<i32>(*super::host::current_win(), crate::value::window::WIN_WCOL));
-            *field::<i32>(config, super::CONFIG_WINDOW) = load(*super::host::current_win(), crate::value::window::WIN_HANDLE);
-        } else if relative == super::RELATIVE_MOUSE {
+        w.write(win::WIDTH, cfg.width.max(1));
+        w.write(win::HEIGHT, cfg.height.max(1));
+        if cfg.relative == super::RELATIVE_CURSOR {
+            if let Some(cw) = super::host::curwin_live() {
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(cw.as_ptr());
+                cfg.relative = super::RELATIVE_WINDOW;
+                cfg.row += f64::from(cw.read(win::WROW));
+                cfg.col += f64::from(cw.read(win::WCOL));
+                cfg.window = cw.handle();
+            }
+        } else if cfg.relative == super::RELATIVE_MOUSE {
             let (mut grid, mut row, mut col) = (
                 reovim_base::editor_globals::mouse_grid(),
                 reovim_base::editor_globals::mouse_row(),
                 reovim_base::editor_globals::mouse_col(),
             );
-            let mouse = crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(&mut grid, &mut row, &mut col);
-            if !mouse.is_null() {
-                *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
-                *field::<f64>(config, crate::value::window::CONFIG_ROW) += f64::from(row);
-                *field::<f64>(config, crate::value::window::CONFIG_COL) += f64::from(col);
-                *field::<i32>(config, super::CONFIG_WINDOW) = load(mouse, crate::value::window::WIN_HANDLE);
+            if let Some(mouse) = LiveWindow::from_raw(
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(
+                    &mut grid, &mut row, &mut col,
+                ),
+            ) {
+                cfg.relative = super::RELATIVE_WINDOW;
+                cfg.row += f64::from(row);
+                cfg.col += f64::from(col);
+                cfg.window = mouse.handle();
             }
         }
-        let destination = field::<c_void>(window, crate::value::window::WIN_CONFIG);
-        let external_changed =
-            load::<bool>(config, super::CONFIG_EXTERNAL) != load::<bool>(destination, super::CONFIG_EXTERNAL);
-        let old_hl = core::slice::from_raw_parts(
-            field::<u8>(destination, crate::value::window::CONFIG_BORDER_HL),
-            super::CONFIG_BORDER_HL_SIZE,
-        );
-        let new_hl = core::slice::from_raw_parts(
-            field::<u8>(config, crate::value::window::CONFIG_BORDER_HL),
-            super::CONFIG_BORDER_HL_SIZE,
-        );
-        let mut border_changed = load::<bool>(config, crate::value::window::CONFIG_BORDER)
-            != load::<bool>(destination, crate::value::window::CONFIG_BORDER)
-            || old_hl != new_hl;
-        merge_win_config(destination, config);
-        let border =
-            load::<bool>(window, crate::value::window::WIN_FLOATING) && load::<bool>(destination, crate::value::window::CONFIG_BORDER);
-        let adjust = field::<i32>(window, crate::value::window::WIN_BORDER_ADJ);
-        for i in 0..4 {
-            let new = i32::from(
-                border
-                    && *field::<u8>(destination, crate::value::window::CONFIG_BORDER_CHARS)
-                        .add((2 * i + 1) * crate::value::window::CONFIG_BORDER_CHAR_SIZE)
-                        != 0,
-            );
-            if new != *adjust.add(i) {
-                border_changed = true;
-                *adjust.add(i) = new;
-            }
+        let dest_ptr = w.field_ptr(win::CONFIG);
+        let dest_before = &*dest_ptr.cast::<Config>();
+        let external_changed = cfg.external != dest_before.external;
+        let mut border_changed = cfg.border != dest_before.border
+            || dest_before.border_hl_ids != cfg.border_hl_ids;
+        merge_win_config(dest_ptr, (cfg as *mut Config).cast());
+        let dest = &*dest_ptr.cast::<Config>();
+        let has_border = w.read(win::FLOATING) && dest.border;
+        let (adjust, adj_changed) =
+            compute_border_adjust(has_border, &dest.border_chars, w.read(win::BORDER_ADJ));
+        if adj_changed {
+            border_changed = true;
+            w.write(win::BORDER_ADJ, adjust);
         }
         if !super::host::multigrid() {
-            let above = if load::<i32>(destination, super::CONFIG_ZINDEX) < super::MESSAGES_ZINDEX {
-                *super::host::command_height() as i32
-            } else {
-                0
-            };
-            *field::<i32>(window, crate::value::window::WIN_HEIGHT) =
-                load::<i32>(window, crate::value::window::WIN_HEIGHT).min(*super::host::rows() - *adjust - *adjust.add(2) - above);
-            *field::<i32>(window, crate::value::window::WIN_WIDTH) =
-                load::<i32>(window, crate::value::window::WIN_WIDTH).min(*super::host::columns() - *adjust.add(1) - *adjust.add(3));
+            let (h, wd) = clamp_float_dimensions(
+                w.read(win::HEIGHT),
+                w.read(win::WIDTH),
+                *super::host::rows(),
+                *super::host::columns(),
+                adjust,
+                dest.zindex,
+                *super::host::command_height() as i32,
+            );
+            w.write(win::HEIGHT, h);
+            w.write(win::WIDTH, wd);
         }
-        crate::value::window::frame::reovim_win_set_inner_size(window, true);
+        crate::value::window::frame::reovim_win_set_inner_size(w.as_ptr(), true);
         super::host::must_redraw(super::UPDATE_VALID);
-        *field::<bool>(window, crate::value::window::WIN_REDR_STATUS) = load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) != 0;
-        *field::<bool>(window, super::WIN_POS_CHANGED) = true;
+        w.write(win::REDR_STATUS, w.read(win::STATUS_HEIGHT) != 0);
+        w.write(win::POS_CHANGED, true);
         if external_changed || border_changed {
-            *field::<i32>(window, super::WIN_HIGHLIGHT_UPDATE) = 1;
-            crate::value::window::eval_retired::reovim_window_redraw_level(window, crate::value::window::UPDATE_INVALID);
+            w.write(win::HIGHLIGHT_UPDATE, 1);
+            crate::value::window::eval_retired::reovim_window_redraw_level(
+                w.as_ptr(),
+                crate::value::window::UPDATE_INVALID,
+            );
         }
-        let mut row = load::<f64>(destination, crate::value::window::CONFIG_ROW) as i32;
-        let mut col = load::<f64>(destination, crate::value::window::CONFIG_COL) as i32;
-        if load::<i32>(destination, super::CONFIG_RELATIVE) == super::RELATIVE_WINDOW {
-            let parent = eval_retired::reovim_api_indirect_reovim_window_find_api_window(load(destination, super::CONFIG_WINDOW));
-            if !parent.is_null() {
-                row += load::<i32>(parent, crate::value::window::WIN_ROW);
-                col += load::<i32>(parent, crate::value::window::WIN_COL);
-                super::host::adjust_grid(field(parent, crate::value::window::WIN_GRIDVIEW), &mut row, &mut col);
-                let pos = load::<[i32; 2]>(destination, super::CONFIG_BUFPOS);
-                if pos[0] >= 0 {
-                    let mut position = crate::value::mbyte::Position {
-                        line: (pos[0] + 1)
-                            .min(load::<i32>(load(parent, crate::value::window::WIN_BUFFER), crate::value::window::BUF_LINES)),
-                        col: pos[1],
-                        extra: 0,
-                    };
-                    let (mut text_row, mut text_col) = (0, 0);
-                    text_screenpos(parent, &mut position, &mut text_row, &mut text_col);
-                    row += text_row - 1;
-                    col += text_col - 1;
-                }
+        let mut row = dest.row as i32;
+        let mut col = dest.col as i32;
+        if dest.relative == super::RELATIVE_WINDOW
+            && let Some(parent) = LiveWindow::from_raw(
+                eval_retired::reovim_api_indirect_reovim_window_find_api_window(dest.window),
+            )
+        {
+            row += parent.read(win::ROW);
+            col += parent.read(win::COL);
+            super::host::adjust_grid(parent.field_ptr(win::GRIDVIEW), &mut row, &mut col);
+            if dest.bufpos.line >= 0 {
+                let max_line = parent
+                    .buffer()
+                    .map_or(0, reovim_base::typed_refs::LiveBuffer::line_count);
+                let mut position = crate::value::mbyte::Position {
+                    line: (dest.bufpos.line + 1).min(max_line),
+                    col: dest.bufpos.col,
+                    extra: 0,
+                };
+                let (mut text_row, mut text_col) = (0, 0);
+                text_screenpos(parent.as_ptr(), &mut position, &mut text_row, &mut text_col);
+                row += text_row - 1;
+                col += text_col - 1;
             }
         }
-        *field::<i32>(window, crate::value::window::WIN_ROW) = row;
-        *field::<i32>(window, crate::value::window::WIN_COL) = col;
-        if load::<bool>(config, crate::value::window::CONFIG_BORDER) {
-            *field::<bool>(window, super::WIN_BORDER_REDRAW) = true;
-            crate::value::window::eval_retired::reovim_window_redraw_level(window, super::UPDATE_VALID);
+        w.write(win::ROW, row);
+        w.write(win::COL, col);
+        if cfg.border {
+            w.write(win::BORDER_REDRAW, true);
+            crate::value::window::eval_retired::reovim_window_redraw_level(
+                w.as_ptr(),
+                super::UPDATE_VALID,
+            );
         }
     }
 }
 export!(internal reovim_win_config_float, win_config_float, (window: *mut c_void, config: *mut c_void) -> ());
+
 unsafe extern "C" fn float_zindex_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe {
-        let za = load::<i32>(
-            field::<c_void>(*a.cast::<*mut c_void>(), crate::value::window::WIN_CONFIG),
-            super::CONFIG_ZINDEX,
-        );
-        let zb = load::<i32>(
-            field::<c_void>(*b.cast::<*mut c_void>(), crate::value::window::WIN_CONFIG),
-            super::CONFIG_ZINDEX,
-        );
-        if za == zb {
-            0
-        } else if za < zb {
-            1
-        } else {
-            -1
-        }
-    }
+    use crate::value::abi_types::Config;
+    use reovim_base::typed_refs::{LiveWindow, win};
+    // SAFETY: `qsort` passes pointers to live floating `win_T*` entries whose `w_config` is initialized.
+    let (za, zb) = unsafe {
+        let wa = LiveWindow::from_raw(*a.cast::<*mut c_void>());
+        let wb = LiveWindow::from_raw(*b.cast::<*mut c_void>());
+        let za = wa.map_or(0, |w| (*w.field_ptr(win::CONFIG).cast::<Config>()).zindex);
+        let zb = wb.map_or(0, |w| (*w.field_ptr(win::CONFIG).cast::<Config>()).zindex);
+        (za, zb)
+    };
+    compare_zindex_desc(za, zb)
 }
+
 unsafe fn win_float_remove(bang: bool, mut count: i32) {
     let mut windows = Vec::<WindowRef>::new();
     let mut cur = super::host::lastwin_live();
@@ -245,6 +362,7 @@ unsafe fn win_float_remove(bang: bool, mut count: i32) {
     }
 }
 export!(entry "win_float_remove", entry_win_float_remove, win_float_remove, (bang: bool, count: i32) -> ());
+
 unsafe fn win_check_anchored_floats(anchor: *mut c_void) {
     // SAFETY: FFI caller guarantees `anchor` is a live `win_T*` for the duration of this call.
     let Some(anchor_win) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(anchor) }) else {
@@ -265,6 +383,7 @@ unsafe fn win_check_anchored_floats(anchor: *mut c_void) {
     }
 }
 export!(entry "win_check_anchored_floats", entry_win_check_anchored_floats, reovim_win_check_anchored_floats, win_check_anchored_floats, (anchor: *mut c_void) -> ());
+
 fn reconfig_float_list(windows: &[WindowRef]) {
     for &wref in windows {
         let window = wref.as_ptr();
@@ -274,19 +393,17 @@ fn reconfig_float_list(windows: &[WindowRef]) {
         }
     }
 }
+
 unsafe fn win_float_update_statusline() {
     let last_status = super::host::last_status_val();
-    let show_when_nonempty = last_status == 1 || last_status == 2;
     let mut cur = super::host::lastwin_live();
     let mut to_reconfig = Vec::<WindowRef>::new();
     while let Some(win) = cur {
         if !win.is_floating() {
             break;
         }
-        let stl = win.read(reovim_base::typed_refs::win::STATUSLINE);
-        // SAFETY: `w_p_stl` is a live NUL-terminated option string owned by the window.
-        let has_stl = !stl.is_null() && unsafe { *stl } != 0;
-        let show = has_stl && show_when_nonempty;
+        let has_stl = !win.read_cstr_bytes(reovim_base::typed_refs::win::STATUSLINE).is_empty();
+        let show = should_show_float_statusline(has_stl, last_status);
         if show != (win.status_height() > 0) {
             to_reconfig.push(win.raw());
         }
@@ -295,6 +412,7 @@ unsafe fn win_float_update_statusline() {
     reconfig_float_list(&to_reconfig);
 }
 export!(entry "win_float_update_statusline", entry_win_float_update_statusline, reovim_win_float_update_statusline, win_float_update_statusline, () -> ());
+
 unsafe fn win_float_anchor_laststatus() {
     let mut cur = super::host::firstwin_live_mut();
     while let Some(mut win) = cur {
@@ -305,6 +423,7 @@ unsafe fn win_float_anchor_laststatus() {
     }
 }
 export!(entry "win_float_anchor_laststatus", entry_win_float_anchor_laststatus, win_float_anchor_laststatus, () -> ());
+
 unsafe fn win_reconfig_floats() {
     let mut cur = super::host::lastwin_live();
     let mut to_reconfig = Vec::<WindowRef>::new();
@@ -318,6 +437,7 @@ unsafe fn win_reconfig_floats() {
     reconfig_float_list(&to_reconfig);
 }
 export!(entry "win_reconfig_floats", entry_win_reconfig_floats, win_reconfig_floats, () -> ());
+
 unsafe fn win_float_valid(window: *mut c_void) -> bool {
     let Some(target) = WindowRef::from_raw(window) else {
         return false;
@@ -331,6 +451,7 @@ unsafe fn win_float_valid(window: *mut c_void) -> bool {
     }
     false
 }
+
 unsafe fn win_float_find_preview() -> *mut c_void {
     let mut cur = super::host::lastwin_live();
     while let Some(win) = cur {
@@ -345,6 +466,7 @@ unsafe fn win_float_find_preview() -> *mut c_void {
     ptr::null_mut()
 }
 export!(entry "win_float_find_preview", entry_win_float_find_preview, reovim_win_float_find_preview, win_float_find_preview, () -> *mut c_void);
+
 unsafe fn win_float_find_altwin(window: *mut c_void, tab: *mut c_void) -> *mut c_void {
     // SAFETY: When non-null, FFI caller guarantees `tab` is a live `tabpage_T*`.
     let explicit_tab = unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) };
@@ -377,69 +499,80 @@ unsafe fn win_float_find_altwin(window: *mut c_void, tab: *mut c_void) -> *mut c
     }
 }
 export!(internal reovim_win_float_find_altwin, win_float_find_altwin, (window: *mut c_void, tab: *mut c_void) -> *mut c_void);
-unsafe fn handle_error_and_cleanup(window: *mut c_void,
-    error: *mut ApiError,
-) -> *mut c_void {
+
+unsafe fn handle_error_and_cleanup(window: *mut c_void, error: &mut ApiError) -> *mut c_void {
+    // SAFETY: Main-thread cleanup for a failed floating preview window creation.
     unsafe {
-        if (*error).kind != super::ERROR_NONE {
-            super::host::show_api_error(error.cast());
+        if error.kind != super::ERROR_NONE {
+            super::host::show_api_error((error as *mut ApiError).cast());
         }
         if !window.is_null() {
             win_remove(window, ptr::null_mut());
             win_free(window, ptr::null_mut());
         }
         crate::value::window::eval_retired::reovim_window_block(false);
-        ptr::null_mut()
     }
+    ptr::null_mut()
 }
+
 unsafe fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
+    use crate::value::abi_types::Config;
+    use reovim_base::typed_refs::{LiveBufferMut, LiveWindowMut, buf, win};
+    let (wcol, wrow) = super::host::curwin_live()
+        .map_or((0, 0), |cw| (cw.read(win::WCOL), cw.read(win::WROW)));
+    let mut storage = core::mem::MaybeUninit::<Config>::uninit();
+    // SAFETY: Main-thread creation of a floating preview window with initialized `Config` and `ApiError`.
     unsafe {
-        let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-        let config = storage.as_mut_ptr().cast::<c_void>();
-        crate::value::window::eval_retired::reovim_window_init_config(config);
-        *field::<f64>(config, crate::value::window::CONFIG_COL) = f64::from(load::<i32>(*super::host::current_win(), crate::value::window::WIN_WCOL));
-        *field::<f64>(config, crate::value::window::CONFIG_ROW) = f64::from(load::<i32>(*super::host::current_win(), crate::value::window::WIN_WROW));
-        *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_EDITOR;
-        *field::<bool>(config, super::CONFIG_FOCUSABLE) = false;
-        *field::<bool>(config, crate::value::window::CONFIG_MOUSE) = true;
-        *field::<i32>(config, crate::value::window::CONFIG_ANCHOR) = 0;
-        *field::<bool>(config, super::CONFIG_NOAUTOCMD) = true;
-        *field::<bool>(config, crate::value::window::CONFIG_HIDE) = true;
-        *field::<i32>(config, super::CONFIG_STYLE) = super::MINIMAL_STYLE;
+        crate::value::window::eval_retired::reovim_window_init_config(storage.as_mut_ptr().cast());
+        let cfg = storage.assume_init_mut();
+        cfg.col = f64::from(wcol);
+        cfg.row = f64::from(wrow);
+        cfg.relative = super::RELATIVE_EDITOR;
+        cfg.focusable = false;
+        cfg.mouse = true;
+        cfg.anchor = 0;
+        cfg.noautocmd = true;
+        cfg.hide = true;
+        cfg.style = super::MINIMAL_STYLE;
         let mut error = ApiError {
             kind: super::ERROR_NONE,
             message: ptr::null_mut(),
         };
         crate::value::window::eval_retired::reovim_window_block(true);
-        let window = win_new_float(ptr::null_mut(), false, config, &mut error);
-        if window.is_null() {
+        let window = win_new_float(ptr::null_mut(), false, (cfg as *mut Config).cast(), &mut error);
+        let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
             return handle_error_and_cleanup(window, &mut error);
-        }
+        };
         if new_buffer {
-            let number = eval_retired::reovim_api_indirect_reovim_window_create_preview_buffer((&mut error as *mut ApiError).cast());
+            let number = eval_retired::reovim_api_indirect_reovim_window_create_preview_buffer(
+                (&mut error as *mut ApiError).cast(),
+            );
             if number == 0 {
-                return handle_error_and_cleanup(window, &mut error);
+                return handle_error_and_cleanup(live_win.as_ptr(), &mut error);
             }
-            let buffer = eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(number, (&mut error as *mut ApiError).cast());
-            if buffer.is_null() {
-                return handle_error_and_cleanup(window, &mut error);
-            }
-            *field::<i32>(buffer, crate::value::window::BUF_LISTED) = 0;
-            super::host::preview_buffer_wipe(buffer);
-            win_set_buf(window, buffer, &mut error);
+            let buffer = eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(
+                number,
+                (&mut error as *mut ApiError).cast(),
+            );
+            let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
+                return handle_error_and_cleanup(live_win.as_ptr(), &mut error);
+            };
+            live_buf.write(buf::LISTED, 0);
+            super::host::preview_buffer_wipe(live_buf.as_ptr());
+            win_set_buf(live_win.as_ptr(), live_buf.as_ptr(), &mut error);
             if error.kind != super::ERROR_NONE {
-                return handle_error_and_cleanup(window, &mut error);
+                return handle_error_and_cleanup(live_win.as_ptr(), &mut error);
             }
         }
         crate::value::window::eval_retired::reovim_window_block(false);
-        *field::<i32>(window, crate::value::window::WIN_DIFF) = 0;
-        *field::<bool>(window, crate::value::window::WIN_FLOAT_INFO) = true;
-        *field::<i32>(window, crate::value::window::WIN_WRAP) = 1;
-        *field::<i64>(window, crate::value::window::WIN_SCROLLOFF) = 0;
+        live_win.write(win::DIFF, 0);
+        live_win.write(win::FLOAT_INFO, true);
+        live_win.write(win::WRAP, 1);
+        live_win.write(win::SCROLLOFF, 0);
         if enter {
-            enter_window(window, false);
+            enter_window(live_win.as_ptr(), false);
         }
-        window
+        live_win.as_ptr()
     }
 }
 export!(entry "win_float_create_preview", entry_win_float_create_preview, reovim_win_float_create_preview, win_float_create_preview, (enter: bool, new_buffer: bool) -> *mut c_void);
@@ -449,6 +582,7 @@ unsafe fn win_border_height(window: *mut c_void) -> i32 {
     unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
         .map_or(0, reovim_base::typed_refs::LiveWindow::border_height)
 }
+
 unsafe fn win_border_width(window: *mut c_void) -> i32 {
     // SAFETY: FFI caller guarantees `window` is a live `win_T*` for the duration of this call.
     unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
@@ -502,3 +636,70 @@ export!(
     (win: *const c_void, tp: *const c_void) -> *mut c_void,
     { win_float_find_altwin(win.cast_mut(), tp.cast_mut()) }
 );
+
+#[cfg(test)]
+mod float_tests {
+    use super::{
+        clamp_float_dimensions, compare_zindex_desc, compute_border_adjust,
+        should_replace_signcolumn, should_show_float_statusline,
+    };
+
+    #[test]
+    fn float_statusline_and_signcolumn_predicates() {
+        assert!(!should_show_float_statusline(false, 2));
+        assert!(!should_show_float_statusline(true, 0));
+        assert!(should_show_float_statusline(true, 1));
+        assert!(should_show_float_statusline(true, 2));
+        assert!(!should_show_float_statusline(true, 3));
+
+        assert!(!should_replace_signcolumn(b"auto"));
+        assert!(!should_replace_signcolumn(b"auto:2"));
+        assert!(should_replace_signcolumn(b"yes"));
+        assert!(should_replace_signcolumn(b""));
+        assert!(should_replace_signcolumn(b"auto:123"));
+    }
+
+    #[test]
+    fn border_adjust_tracks_each_side_and_changes() {
+        let mut chars = [[0u8; 32]; 8];
+        chars[1][0] = b'-'; // top
+        chars[5][0] = b'-'; // bottom
+        let (adj, changed) = compute_border_adjust(true, &chars, [0, 0, 0, 0]);
+        assert_eq!(adj, [1, 0, 1, 0]);
+        assert!(changed);
+
+        let (adj2, changed2) = compute_border_adjust(true, &chars, adj);
+        assert_eq!(adj2, [1, 0, 1, 0]);
+        assert!(!changed2);
+
+        let (adj3, changed3) = compute_border_adjust(false, &chars, adj);
+        assert_eq!(adj3, [0, 0, 0, 0]);
+        assert!(changed3);
+    }
+
+    #[test]
+    fn clamp_float_dimensions_respects_borders_and_cmdline_zindex() {
+        // Below MESSAGES_ZINDEX: cmdheight is subtracted from rows.
+        assert_eq!(
+            clamp_float_dimensions(50, 100, 24, 80, [1, 1, 1, 1], 50, 2),
+            (20, 78)
+        );
+        // At/above MESSAGES_ZINDEX: cmdheight is not subtracted.
+        assert_eq!(
+            clamp_float_dimensions(50, 100, 24, 80, [1, 1, 1, 1], super::MESSAGES_ZINDEX, 2),
+            (22, 78)
+        );
+        // Smaller than screen: preserved.
+        assert_eq!(
+            clamp_float_dimensions(10, 30, 24, 80, [1, 1, 1, 1], 50, 1),
+            (10, 30)
+        );
+    }
+
+    #[test]
+    fn compare_zindex_desc_orders_highest_first() {
+        assert_eq!(compare_zindex_desc(50, 50), 0);
+        assert_eq!(compare_zindex_desc(40, 50), 1);
+        assert_eq!(compare_zindex_desc(60, 50), -1);
+    }
+}

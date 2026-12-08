@@ -98,14 +98,7 @@ pub fn buffer_type_live(buf: LiveBuffer<'_>, kind: BufferTypeKind) -> bool {
     if kind == BufferTypeKind::Help {
         return buf.is_help();
     }
-    let text = buf.buftype_ptr();
-    let bytes = if text.is_null() {
-        &[][..]
-    } else {
-        // SAFETY: `LiveBuffer` guarantees `b_p_bt` is a valid NUL-terminated option string.
-        unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() }
-    };
-    matches_buftype_bytes(kind, false, bytes)
+    matches_buftype_bytes(kind, false, buf.read_cstr_bytes(buf::BUFTYPE))
 }
 
 /// # Safety

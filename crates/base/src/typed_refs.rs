@@ -283,8 +283,11 @@ impl<Tag> TypedRef<Tag> {
     /// `self` must point to a live struct whose layout matches `offset`.
     #[inline(always)]
     pub unsafe fn field<T>(self, offset: FieldOffset<Tag, T>) -> *mut T {
-        // SAFETY: `offset` is a verified field offset for `Tag` and caller guarantees `self` is live.
-        unsafe { self.ptr.as_ptr().cast::<u8>().add(offset.offset).cast() }
+        self.ptr
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(offset.offset)
+            .cast()
     }
 
     /// Reads a `Copy` field described by `offset`.
@@ -327,8 +330,7 @@ impl<Tag> TypedRef<Tag> {
     /// `offset` must be in-bounds and properly aligned for `T` within `self`.
     #[inline(always)]
     pub unsafe fn raw_field<T>(self, offset: usize) -> *mut T {
-        // SAFETY: Caller guarantees `offset` is a valid field offset for `T` within `self`.
-        unsafe { self.ptr.as_ptr().cast::<u8>().add(offset).cast() }
+        self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
     }
 
     /// Reads a `Copy` value at a dynamic byte offset.
@@ -514,6 +516,18 @@ impl<'a, Tag> LiveRef<'a, Tag> {
         unsafe { self.raw.read(offset) }
     }
 
+    /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
+    #[inline(always)]
+    pub fn read_cstr_bytes(self, offset: FieldOffset<Tag, *mut u8>) -> &'a [u8] {
+        let ptr = self.read(offset);
+        if ptr.is_null() {
+            &[]
+        } else {
+            // SAFETY: `LiveRef<'a, Tag>` guarantees non-null string fields are valid NUL-terminated C strings.
+            unsafe { core::ffi::CStr::from_ptr(ptr.cast()).to_bytes() }
+        }
+    }
+
     /// Safely follows a typed nullable pointer field to another live native struct.
     #[inline(always)]
     pub fn read_linked<OtherTag>(
@@ -571,6 +585,12 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     #[inline(always)]
     pub fn read<T: Copy>(&self, offset: FieldOffset<Tag, T>) -> T {
         self.as_ref().read(offset)
+    }
+
+    /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
+    #[inline(always)]
+    pub fn read_cstr_bytes(&self, offset: FieldOffset<Tag, *mut u8>) -> &[u8] {
+        self.as_ref().read_cstr_bytes(offset)
     }
 
     /// Safely writes a value to the field described by `offset`.
@@ -1802,6 +1822,7 @@ pub mod win {
         FieldOffset::new(window::WIN_SIDESCROLLOFF);
     pub const SIGN_OPTION: FieldOffset<WindowTag, *mut u8> =
         FieldOffset::new(oc::WINDOW_SIGN_OPTION);
+    pub const HIGHLIGHTS: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_HIGHLIGHT);
     pub const SIGN_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_SIGN_WIDTH);
     pub const SMOOTHSCROLL: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_SMOOTHSCROLL);
     pub const VIRTUALEDIT: FieldOffset<WindowTag, *mut u8> =
@@ -2546,6 +2567,14 @@ mod tests {
         assert_eq!(
             win::CURSORBIND.offset(),
             crate::window_consts::WIN_CURSORBIND
+        );
+        assert_eq!(
+            win::HIGHLIGHTS.offset(),
+            crate::options_consts::WINDOW_HIGHLIGHT
+        );
+        assert_eq!(
+            win::SIGN_OPTION.offset(),
+            crate::options_consts::WINDOW_SIGN_OPTION
         );
         assert_eq!(win::FILL_EOB.offset(), crate::window_consts::WIN_FILL_EOB);
         assert_eq!(
