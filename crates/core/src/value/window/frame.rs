@@ -5020,43 +5020,55 @@ unsafe fn close_others(message: i32, force: i32) {
 }
 export!(reovim_close_others,close_others,(message:i32,force:i32)->());
 
+/// Pure Safe Rust lookup of the initial frame to shrink/grow when `'cmdheight'` changes.
+fn find_cmdheight_resize_frame_live(cols: i32) -> Option<reovim_base::typed_refs::FrameRef> {
+    let mut cur_win = super::host::lastwin_live();
+    let last_nonfloat = loop {
+        let wp = cur_win?;
+        if !wp.is_floating() {
+            break wp;
+        }
+        cur_win = wp.prev();
+    };
+    let mut frame = last_nonfloat.frame()?;
+    while frame.width() != cols {
+        let Some(parent) = frame.parent() else {
+            break;
+        };
+        frame = parent;
+    }
+    while let Some(prev) = frame.prev() {
+        if frame.is_leaf() && frame.win().is_some_and(LiveWindow::fixheight) {
+            frame = prev;
+        } else {
+            break;
+        }
+    }
+    Some(frame.raw())
+}
+
 unsafe fn command_height() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut old = load::<i64>(*super::host::current_tab(), super::TAB_CH_USED) as i32;
-        let mut frame = load::<*mut c_void>(
-            lastwin_nofloating(ptr::null_mut()),
-            crate::value::window::WIN_FRAME,
-        );
-        while load::<i32>(frame, crate::value::window::FRAME_WIDTH) != *super::host::columns()
-            && !load::<*mut c_void>(frame, crate::value::window::FRAME_PARENT).is_null()
-        {
-            frame = load(frame, crate::value::window::FRAME_PARENT);
-        }
-        while !load::<*mut c_void>(frame, super::FRAME_PREV).is_null()
-            && load::<u8>(frame, crate::value::window::FRAME_LAYOUT) == 0
-            && load::<i32>(
-                load(frame, crate::value::window::FRAME_WIN),
-                crate::value::window::WIN_FIXHEIGHT,
-            ) != 0
-        {
-            frame = load(frame, super::FRAME_PREV);
-        }
+        let mut old = super::host::curtab_live()
+            .map_or(0, |tp| tp.read(reovim_base::typed_refs::tab::CH_USED))
+            as i32;
+        let mut frame = find_cmdheight_resize_frame_live(super::host::columns_val())
+            .map_or(ptr::null_mut(), reovim_base::typed_refs::FrameRef::as_ptr);
         while *super::host::command_height() > i64::from(old)
             && *retired::reovim_window_command_frame()
         {
-            if frame.is_null() {
+            let Some(live_fr) = LiveFrame::from_raw(frame) else {
                 super::host::error(5, "");
                 *super::host::command_height().cast_mut() = i64::from(old);
                 break;
-            }
-            let amount = ((*super::host::command_height() - i64::from(old)) as i32).min(
-                load::<i32>(frame, crate::value::window::FRAME_HEIGHT)
-                    - LiveFrame::from_raw(frame).map_or(0, |f| frame_minimum_live::<true>(f, None)),
-            );
+            };
+            let amount = ((*super::host::command_height() - i64::from(old)) as i32)
+                .min(live_fr.height() - frame_minimum_live::<true>(live_fr, None));
+            let prev = live_fr.prev().map_or(ptr::null_mut(), LiveFrame::as_ptr);
             frame_add_height(frame, -amount);
             old += amount;
-            frame = load(frame, super::FRAME_PREV);
+            frame = prev;
         }
         if *super::host::command_height() < i64::from(old)
             && *retired::reovim_window_command_frame()
@@ -5074,9 +5086,11 @@ unsafe fn command_height() {
             eval_retired::reovim_window_clear_command_area();
             *super::host::message_row() = *super::host::cmdline_row();
         }
-        *field::<i64>(*super::host::current_tab(), super::TAB_CH_USED) =
-            *super::host::command_height();
-        *retired::reovim_window_min_ch() = *super::host::command_height();
+        let ch = *super::host::command_height();
+        if let Some(mut curtab) = super::host::curtab_live_mut() {
+            curtab.write(reovim_base::typed_refs::tab::CH_USED, ch);
+        }
+        *retired::reovim_window_min_ch() = ch;
     }
 }
 export!(reovim_command_height,command_height,()->());
@@ -5111,81 +5125,163 @@ unsafe fn win_alloc_aucmd_win(index: i32) {
 }
 export!(reovim_win_alloc_aucmd_win,win_alloc_aucmd_win,(index:i32)->());
 
+/// Input state for computing `win_viewport` scroll delta.
+#[derive(Debug, Clone, Copy)]
+struct ViewportDeltaInput {
+    line_count: i32,
+    top: i32,
+    bottom: i32,
+    skip: i64,
+    fill: i32,
+    last_top: i32,
+    last_bottom: i32,
+    last_fill: i32,
+    last_skip: i64,
+}
+
+/// Optional `win_text_height` measurement span required to finish a viewport scroll delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ViewportHeightSpan {
+    sign: i64,
+    start_line: i32,
+    start_col: i64,
+    end_line: i32,
+    end_col: i64,
+}
+
+/// Pure Safe Rust plan for `ui_ext_win_viewport` scroll delta calculation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ViewportDeltaPlan {
+    base_delta: i64,
+    height_span: Option<ViewportHeightSpan>,
+}
+
+fn plan_viewport_delta(input: ViewportDeltaInput) -> ViewportDeltaPlan {
+    let count = input.line_count;
+    let top = input.top.min(count);
+    let bottom = input.bottom.min(count);
+    let mut delta = 0i64;
+    let mut last_top = input.last_top;
+    let last_bottom = input.last_bottom.min(count);
+    let mut last_fill = input.last_fill;
+    let mut last_skip = input.last_skip;
+
+    if last_top > count {
+        delta -= i64::from(last_top - count);
+        last_top = count;
+        last_fill = 0;
+        last_skip = i64::from(i32::MAX);
+    }
+
+    let height_span = if top < last_top || (top == last_top && input.skip < last_skip) {
+        let (mut end, mut col) = (last_top, last_skip);
+        if last_top > 0 && bottom < last_top {
+            delta -= i64::from(last_top - bottom);
+            end = bottom;
+            col = 0;
+        }
+        Some(ViewportHeightSpan {
+            sign: -1,
+            start_line: top,
+            start_col: input.skip,
+            end_line: end,
+            end_col: col,
+        })
+    } else if top > last_top || (top == last_top && input.skip > last_skip) {
+        let (mut end, mut col) = (top, input.skip);
+        if last_bottom > 0 && top > last_bottom {
+            delta += i64::from(top - last_bottom);
+            end = last_bottom;
+            col = 0;
+        }
+        Some(ViewportHeightSpan {
+            sign: 1,
+            start_line: last_top,
+            start_col: last_skip,
+            end_line: end,
+            end_col: col,
+        })
+    } else {
+        None
+    };
+
+    delta += i64::from(last_fill) - i64::from(input.fill);
+    ViewportDeltaPlan {
+        base_delta: delta,
+        height_span,
+    }
+}
+
+/// Pure Safe Rust bottom line adjustment for `win_viewport` event emission.
+#[inline]
+const fn compute_viewport_event_bottom(
+    actual_bottom: i32,
+    line_count: i32,
+    empty_rows: i32,
+) -> i32 {
+    if actual_bottom == line_count + 1 && empty_rows == 0 {
+        line_count
+    } else {
+        actual_bottom
+    }
+}
+
 unsafe fn ui_ext_win_viewport(window: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let Some(win) = LiveWindow::from_raw(window) else {
+            return;
+        };
         if (window != *super::host::current_win() && !super::host::multigrid())
             || !load::<bool>(window, super::WIN_VIEWPORT_INVALID)
-            || load::<i32>(window, crate::value::window::WIN_REDRAW_TYPE) != 0
+            || win.read(reovim_base::typed_refs::win::REDRAW_TYPE) != 0
         {
             return;
         }
-        let count = load::<i32>(
-            load(window, crate::value::window::WIN_BUFFER),
-            crate::value::window::BUF_LINES,
+        let Some(buf) = win.buffer() else {
+            return;
+        };
+        let count = buf.read(reovim_base::typed_refs::buf::LINES);
+        let topline = win.topline();
+        let actual_bottom = win.botline();
+        let skip = i64::from(win.skipcol());
+        let fill = win.topfill();
+        let plan = plan_viewport_delta(ViewportDeltaInput {
+            line_count: count,
+            top: topline,
+            bottom: actual_bottom,
+            skip,
+            fill,
+            last_top: load::<i32>(window, super::WIN_VIEWPORT_TOPLINE),
+            last_bottom: load::<i32>(window, super::WIN_VIEWPORT_BOTLINE),
+            last_fill: load::<i32>(window, super::WIN_VIEWPORT_TOPFILL),
+            last_skip: i64::from(load::<i32>(window, super::WIN_VIEWPORT_SKIPCOL)),
+        });
+        let mut delta = plan.base_delta;
+        if let Some(span) = plan.height_span {
+            let (mut end, mut col) = (span.end_line, span.end_col);
+            let measured = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_text_height(
+                window,
+                span.start_line,
+                span.start_col,
+                &mut end,
+                &mut col,
+                ptr::null_mut(),
+                i64::MAX,
+            );
+            delta += span.sign * measured;
+        }
+        let event_bottom = compute_viewport_event_bottom(
+            actual_bottom,
+            count,
+            load::<i32>(window, super::WIN_EMPTY_ROWS),
         );
-        let top = load::<i32>(window, crate::value::window::WIN_TOPLINE).min(count);
-        let bottom = load::<i32>(window, crate::value::window::WIN_BOTLINE).min(count);
-        let skip = i64::from(load::<i32>(window, crate::value::window::WIN_SKIPCOL));
-        let mut delta = 0i64;
-        let mut last_top = load::<i32>(window, super::WIN_VIEWPORT_TOPLINE);
-        let last_bottom = load::<i32>(window, super::WIN_VIEWPORT_BOTLINE).min(count);
-        let mut last_fill = load::<i32>(window, super::WIN_VIEWPORT_TOPFILL);
-        let mut last_skip = i64::from(load::<i32>(window, super::WIN_VIEWPORT_SKIPCOL));
-        if last_top > count {
-            delta -= i64::from(last_top - count);
-            last_top = count;
-            last_fill = 0;
-            last_skip = i64::from(i32::MAX);
-        }
-        if top < last_top || (top == last_top && skip < last_skip) {
-            let (mut end, mut col) = (last_top, last_skip);
-            if last_top > 0 && bottom < last_top {
-                delta -= i64::from(last_top - bottom);
-                end = bottom;
-                col = 0;
-            }
-            delta -= crate::upcalls_l5_cursor::reovim_upcall_l5c_win_text_height(
-                window,
-                top,
-                skip,
-                &mut end,
-                &mut col,
-                ptr::null_mut(),
-                i64::MAX,
-            );
-        } else if top > last_top || (top == last_top && skip > last_skip) {
-            let (mut end, mut col) = (top, skip);
-            if last_bottom > 0 && top > last_bottom {
-                delta += i64::from(top - last_bottom);
-                end = last_bottom;
-                col = 0;
-            }
-            delta += crate::upcalls_l5_cursor::reovim_upcall_l5c_win_text_height(
-                window,
-                last_top,
-                last_skip,
-                &mut end,
-                &mut col,
-                ptr::null_mut(),
-                i64::MAX,
-            );
-        }
-        let fill = load::<i32>(window, crate::value::window::WIN_TOPFILL);
-        delta += i64::from(last_fill) - i64::from(fill);
-        let actual_bottom = load::<i32>(window, crate::value::window::WIN_BOTLINE);
-        let event_bottom =
-            if actual_bottom == count + 1 && load::<i32>(window, super::WIN_EMPTY_ROWS) == 0 {
-                count
-            } else {
-                actual_bottom
-            };
         let cursor = load::<crate::value::mbyte::Position>(window, super::host::win_cursor());
         let grid = field::<c_void>(window, crate::value::window::WIN_GRID);
         eval_retired::reovim_window_send_viewport(
             load(grid, super::SCREEN_HANDLE),
-            load(window, crate::value::window::WIN_HANDLE),
-            load::<i32>(window, crate::value::window::WIN_TOPLINE) - 1,
+            win.handle(),
+            topline - 1,
             event_bottom,
             cursor.line - 1,
             cursor.col,
@@ -5193,8 +5289,7 @@ unsafe fn ui_ext_win_viewport(window: *mut c_void) {
             delta,
         );
         *field::<bool>(window, super::WIN_VIEWPORT_INVALID) = false;
-        *field::<i32>(window, super::WIN_VIEWPORT_TOPLINE) =
-            load(window, crate::value::window::WIN_TOPLINE);
+        *field::<i32>(window, super::WIN_VIEWPORT_TOPLINE) = topline;
         *field::<i32>(window, super::WIN_VIEWPORT_BOTLINE) = actual_bottom;
         *field::<i32>(window, super::WIN_VIEWPORT_TOPFILL) = fill;
         *field::<i32>(window, super::WIN_VIEWPORT_SKIPCOL) = skip as i32;
@@ -7548,5 +7643,111 @@ mod frame_geometry_tests {
                 | crate::value::window::ENTER_AUTOCMD
                 | crate::value::window::LEAVE_AUTOCMD
         );
+    }
+
+    #[test]
+    fn viewport_delta_plan_and_event_bottom_cover_scroll_cases() {
+        use super::{
+            ViewportDeltaInput, ViewportDeltaPlan, ViewportHeightSpan,
+            compute_viewport_event_bottom, plan_viewport_delta,
+        };
+
+        // Unchanged topline/skipcol with topfill change only.
+        assert_eq!(
+            plan_viewport_delta(ViewportDeltaInput {
+                line_count: 100,
+                top: 10,
+                bottom: 30,
+                skip: 0,
+                fill: 1,
+                last_top: 10,
+                last_bottom: 30,
+                last_fill: 3,
+                last_skip: 0,
+            }),
+            ViewportDeltaPlan {
+                base_delta: 2,
+                height_span: None,
+            }
+        );
+
+        // Scroll down overlapping.
+        assert_eq!(
+            plan_viewport_delta(ViewportDeltaInput {
+                line_count: 100,
+                top: 15,
+                bottom: 35,
+                skip: 0,
+                fill: 0,
+                last_top: 10,
+                last_bottom: 30,
+                last_fill: 0,
+                last_skip: 0,
+            }),
+            ViewportDeltaPlan {
+                base_delta: 0,
+                height_span: Some(ViewportHeightSpan {
+                    sign: 1,
+                    start_line: 10,
+                    start_col: 0,
+                    end_line: 15,
+                    end_col: 0,
+                }),
+            }
+        );
+
+        // Disjoint jump up (bottom < last_top) clamps end to bottom and subtracts gap.
+        assert_eq!(
+            plan_viewport_delta(ViewportDeltaInput {
+                line_count: 100,
+                top: 1,
+                bottom: 20,
+                skip: 0,
+                fill: 0,
+                last_top: 50,
+                last_bottom: 70,
+                last_fill: 0,
+                last_skip: 4,
+            }),
+            ViewportDeltaPlan {
+                base_delta: -30,
+                height_span: Some(ViewportHeightSpan {
+                    sign: -1,
+                    start_line: 1,
+                    start_col: 0,
+                    end_line: 20,
+                    end_col: 0,
+                }),
+            }
+        );
+
+        // last_top > line_count clamps last_top and zeroes last_fill.
+        assert_eq!(
+            plan_viewport_delta(ViewportDeltaInput {
+                line_count: 20,
+                top: 20,
+                bottom: 21,
+                skip: 0,
+                fill: 0,
+                last_top: 25,
+                last_bottom: 30,
+                last_fill: 2,
+                last_skip: 0,
+            }),
+            ViewportDeltaPlan {
+                base_delta: -5,
+                height_span: Some(ViewportHeightSpan {
+                    sign: -1,
+                    start_line: 20,
+                    start_col: 0,
+                    end_line: 20,
+                    end_col: i64::from(i32::MAX),
+                }),
+            }
+        );
+
+        assert_eq!(compute_viewport_event_bottom(21, 20, 0), 20);
+        assert_eq!(compute_viewport_event_bottom(21, 20, 2), 21);
+        assert_eq!(compute_viewport_event_bottom(15, 20, 0), 15);
     }
 }
