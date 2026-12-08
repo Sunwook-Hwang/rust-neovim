@@ -1,7 +1,7 @@
 //! Sorting and adjacent duplicate removal keep Native line ownership and interrupted cleanup order.
 use super::{
     arguments::reovim_cmd_check_nextcmd,
-    ex_cmds_retired::{sort_ic, sort_lc},
+    ex_cmds_retired::{sort_ic_ptr, sort_lc_ptr},
     operations::cursor,
     printing::reovim_sort_string_compare,
     ranges::Exarg,
@@ -125,8 +125,8 @@ use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strt
 unsafe fn reset() {
     unsafe {
         SORT_ABORT.store(false, core::sync::atomic::Ordering::Relaxed);
-        *sort_lc.get() = false;
-        *sort_ic.get() = false;
+        *sort_lc_ptr() = false;
+        *sort_ic_ptr() = false;
         SORT_NR.store(false, core::sync::atomic::Ordering::Relaxed);
         SORT_RX.store(false, core::sync::atomic::Ordering::Relaxed);
         SORT_FLT.store(false, core::sync::atomic::Ordering::Relaxed);
@@ -248,8 +248,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             while *arg != 0 {
                 match classify_sort_flag(*arg) {
                     SortFlagAction::Whitespace => {}
-                    SortFlagAction::IgnoreCase => *sort_ic.get() = true,
-                    SortFlagAction::Locale => *sort_lc.get() = true,
+                    SortFlagAction::IgnoreCase => *sort_ic_ptr() = true,
+                    SortFlagAction::Locale => *sort_lc_ptr() = true,
                     SortFlagAction::PatternMatch => {
                         SORT_RX.store(true, core::sync::atomic::Ordering::Relaxed)
                     }
@@ -528,8 +528,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             while *arg != 0 {
                 match *arg {
                     b' ' | b'\t' => {}
-                    b'i' => *sort_ic.get() = true,
-                    b'l' => *sort_lc.get() = true,
+                    b'i' => *sort_ic_ptr() = true,
+                    b'l' => *sort_lc_ptr() = true,
                     b'r' => SORT_RX.store(true, core::sync::atomic::Ordering::Relaxed),
                     b'u' => {
                         if !duplicates {
