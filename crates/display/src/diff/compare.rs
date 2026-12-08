@@ -1,17 +1,19 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{Block, Buffers, DiffTabs, active_slots, reovim_diff_check_sanity};
 use crate::{
-    allocation::{xfree, xstrdup},
-    grapheme::reovim_cluster_len,
+    allocation::xstrdup,
+    grapheme::{cluster_len_slice, reovim_cluster_len, utf8proc_grapheme_break_stateful},
     options::field,
     storage::memline::reovim_ml_get_buf,
-    text_unicode::{reovim_text_fold, reovim_text_utf_compare},
-    utf8::reovim_utf_ptr2char,
+    text_unicode::{
+        reovim_text_utf_compare, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char,
+    },
+    utf8::decode_with_length_slice,
+    utf8proc::{fold_single, grapheme_break_stateful},
 };
 use core::{
     cmp::Ordering,
     ffi::{CStr, c_void},
-    slice,
 };
 
 const IGNORE_BLANK: i32 = 2;
@@ -21,9 +23,6 @@ const ALL_SPACE: i32 = 16;
 const END_SPACE: i32 = 32;
 // Checked against utf8proc.h by the native adapter.
 const CASEFOLD: i32 = 1 << 10;
-
-use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 fn skip_ascii_white(mut s: &[u8]) -> &[u8] {
     while let Some(&b) = s.first() {
@@ -49,6 +48,43 @@ fn compare_c_bytes(a: &[u8], b: &[u8]) -> i32 {
 
 fn equal_single_byte(a: u8, b: u8, icase: bool) -> bool {
     a == b || (icase && a.eq_ignore_ascii_case(&b))
+}
+
+#[inline]
+pub(crate) fn cluster_slice(bytes: &[u8], arabic: bool) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first == 0 {
+        return 0;
+    }
+    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
+        return 1;
+    }
+    cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
+        grapheme_break_stateful(a, b, Some(state))
+    })
+}
+
+#[inline]
+pub(crate) fn fold(code: i32) -> i32 {
+    fold_single(code)
+}
+
+fn equal_cluster_bytes(a: &[u8], b: &[u8], icase: bool, arabic: bool) -> Option<usize> {
+    let n = cluster_slice(a, arabic);
+    if n != cluster_slice(b, arabic) {
+        return None;
+    }
+    let equal = if n > 1 {
+        a[..n] == b[..n]
+            || (icase && fold(decode_with_length_slice(a).1) == fold(decode_with_length_slice(b).1))
+    } else if n == 1 {
+        equal_single_byte(a[0], b[0], icase)
+    } else {
+        true
+    };
+    equal.then_some(n.max(1))
 }
 
 fn diff_cmp_with_spaces(
@@ -78,6 +114,7 @@ fn diff_cmp_with_spaces(
 }
 
 pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte string.
     unsafe {
         if (*p).is_ascii() && (*p == 0 || (*p.add(1)).is_ascii()) {
             return i32::from(*p != 0);
@@ -92,10 +129,6 @@ pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
     }
 }
 
-pub(crate) unsafe fn fold(code: i32) -> i32 {
-    unsafe { reovim_text_fold(code, CASEFOLD, utf8proc_decompose_char) }
-}
-
 pub(super) unsafe extern "C" fn reovim_diff_equal_char(
     a: *const u8,
     b: *const u8,
@@ -103,33 +136,26 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_char(
     flags: i32,
 ) -> bool {
     // SAFETY: Caller provides valid NUL-terminated UTF-8 strings `a`/`b` and a writable `len`.
-    unsafe {
-        let n = cluster(a);
-        if n != cluster(b) {
-            return false;
-        }
-        let icase = flags & IGNORE_CASE != 0;
-        let equal = if n > 1 {
-            slice::from_raw_parts(a, n as usize) == slice::from_raw_parts(b, n as usize)
-                || (icase && fold(reovim_utf_ptr2char(a)) == fold(reovim_utf_ptr2char(b)))
-        } else {
-            equal_single_byte(*a, *b, icase)
-        };
-        if equal {
-            *len = n.max(1);
-        }
-        equal
-    }
-}
-
-unsafe extern "C" fn reovim_diff_cmp(a: *const u8, b: *const u8, flags: i32) -> i32 {
-    // SAFETY: Caller provides valid NUL-terminated strings `a` and `b`.
     let (a_bytes, b_bytes) = unsafe {
         (
             CStr::from_ptr(a.cast()).to_bytes(),
             CStr::from_ptr(b.cast()).to_bytes(),
         )
     };
+    let icase = flags & IGNORE_CASE != 0;
+    let arabic = crate::value::mbyte::arabic_shaping();
+    if let Some(n) = equal_cluster_bytes(a_bytes, b_bytes, icase, arabic) {
+        // SAFETY: Caller provides a writable `len` out-pointer.
+        unsafe {
+            *len = n as i32;
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i32 {
     if flags & IGNORE_BLANK != 0 && (is_blank_line(a_bytes) || is_blank_line(b_bytes)) {
         return 0;
     }
@@ -137,31 +163,27 @@ unsafe extern "C" fn reovim_diff_cmp(a: *const u8, b: *const u8, flags: i32) -> 
         if flags & IGNORE_CASE == 0 {
             return compare_c_bytes(a_bytes, b_bytes);
         }
-        // SAFETY: `a` and `b` are valid NUL-terminated UTF-8 strings.
+        // `reovim_text_utf_compare` reads up to the bounded slice lengths without requiring NUL.
+        // SAFETY: Both pointers are valid for their respective slice lengths.
         return unsafe {
             reovim_text_utf_compare(
-                a,
-                b,
-                i32::MAX as usize,
-                i32::MAX as usize,
+                a_bytes.as_ptr(),
+                b_bytes.as_ptr(),
+                a_bytes.len(),
+                b_bytes.len(),
                 CASEFOLD,
                 utf8proc_decompose_char,
             )
         };
     }
-    diff_cmp_with_spaces(a_bytes, b_bytes, flags, |sa, sb, _| {
-        let mut n = 0;
-        // SAFETY: `sa` and `sb` are non-empty suffixes of the NUL-terminated inputs `a` and `b`.
-        let matched = unsafe { reovim_diff_equal_char(sa.as_ptr(), sb.as_ptr(), &mut n, flags) };
-        matched.then_some(n as usize)
+    diff_cmp_with_spaces(a_bytes, b_bytes, flags, |sa, sb, icase| {
+        equal_cluster_bytes(sa, sb, icase, arabic)
     })
 }
 
 pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
+    // SAFETY: Caller passes a live buffer and valid 1-based line number.
     unsafe { xstrdup(reovim_ml_get_buf(buffer, line)) }
-}
-unsafe fn matches_line(text: *const u8, buffer: *mut c_void, line: i32, flags: i32) -> bool {
-    unsafe { reovim_diff_cmp(text, reovim_ml_get_buf(buffer, line), flags) == 0 }
 }
 
 pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
@@ -170,6 +192,9 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
     b: usize,
     tabs: &DiffTabs,
 ) -> bool {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let mut scratch = Vec::new();
+    // SAFETY: Current tabpage, its diff buffers, and `tabs` offsets are live editor state.
     unsafe {
         let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         if block.count[a] != block.count[b]
@@ -177,11 +202,15 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
         {
             return false;
         }
+        let flags = *tabs.flags;
         (0..block.count[a]).all(|off| {
-            let line = copy_line(buffers[a], block.line[a] + off);
-            let eq = matches_line(line, buffers[b], block.line[b] + off, *tabs.flags);
-            xfree(line.cast());
-            eq
+            let line_a = CStr::from_ptr(reovim_ml_get_buf(buffers[a], block.line[a] + off).cast())
+                .to_bytes();
+            scratch.clear();
+            scratch.extend_from_slice(line_a);
+            let line_b = CStr::from_ptr(reovim_ml_get_buf(buffers[b], block.line[b] + off).cast())
+                .to_bytes();
+            diff_cmp_bytes(&scratch, line_b, flags, arabic) == 0
         })
     }
 }
@@ -191,6 +220,9 @@ pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
     block: &mut Block,
     tabs: &DiffTabs,
 ) {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let mut scratch = Vec::new();
+    // SAFETY: Caller passes a live tabpage `tab`, mutable `block`, and verified `tabs`.
     unsafe {
         let buffers = &*field::<Buffers>(tab, tabs.buffers);
         let Some(first) = active_slots(buffers).next() else {
@@ -199,20 +231,26 @@ pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
         if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
             return;
         }
+        let flags = *tabs.flags;
         for at_end in [false, true] {
             while block.count[first] > 0 {
                 let off = |slot: usize| if at_end { block.count[slot] - 1 } else { 0 };
-                let text = copy_line(buffers[first], block.line[first] + off(first));
+                let line_first = CStr::from_ptr(
+                    reovim_ml_get_buf(buffers[first], block.line[first] + off(first)).cast(),
+                )
+                .to_bytes();
+                scratch.clear();
+                scratch.extend_from_slice(line_first);
                 let same = active_slots(buffers).skip(1).all(|slot| {
-                    block.count[slot] > 0
-                        && matches_line(
-                            text,
-                            buffers[slot],
-                            block.line[slot] + off(slot),
-                            *tabs.flags,
-                        )
+                    if block.count[slot] <= 0 {
+                        return false;
+                    }
+                    let other = CStr::from_ptr(
+                        reovim_ml_get_buf(buffers[slot], block.line[slot] + off(slot)).cast(),
+                    )
+                    .to_bytes();
+                    diff_cmp_bytes(&scratch, other, flags, arabic) == 0
                 });
-                xfree(text.cast());
                 if !same {
                     break;
                 }
@@ -261,6 +299,23 @@ mod tests {
         assert!(equal_single_byte(b'z', b'Z', true));
         assert!(!equal_single_byte(b'a', b'b', true));
         assert!(!equal_single_byte(0xc0, 0xe0, true));
+    }
+
+    #[test]
+    fn equal_cluster_bytes_handles_utf8_and_casefold() {
+        assert_eq!(
+            equal_cluster_bytes("É".as_bytes(), "é".as_bytes(), true, false),
+            Some(2)
+        );
+        assert_eq!(
+            equal_cluster_bytes("É".as_bytes(), "é".as_bytes(), false, false),
+            None
+        );
+        assert_eq!(
+            equal_cluster_bytes("한".as_bytes(), "한".as_bytes(), false, false),
+            Some(3)
+        );
+        assert_eq!(equal_cluster_bytes(b"", b"", false, false), Some(1));
     }
 
     #[test]
