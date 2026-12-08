@@ -2,9 +2,14 @@
 use super::{Tui, read, write};
 use crate::{
     decoration::ApiString,
+    ffi::libc_ext::fwrite,
+    runtime_rs::uv::os,
     terminfo::{Param, terminfo_fmt},
 };
 use core::{ffi::CStr, ptr};
+
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+const SYNC_END: &[u8] = b"\x1b[?2026l";
 
 #[repr(C)]
 pub(super) struct Output {
@@ -26,10 +31,98 @@ pub(super) struct Output {
     pub(super) fg: i32,
     pub(super) bg: i32,
 }
-use crate::ffi::libc_ext::fwrite;
-use crate::runtime_rs::uv::os;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorCapKind {
+    Hide,
+    Normal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CursorVisibility {
+    invisible: bool,
+    busy: bool,
+    want_invisible: bool,
+    sync_enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FlushAffixPlan {
+    sync_seq: &'static [u8],
+    cursor_cap: Option<CursorCapKind>,
+}
+
+impl CursorVisibility {
+    #[inline]
+    const fn should_invisible(self) -> bool {
+        self.busy || self.want_invisible
+    }
+
+    #[inline]
+    const fn needs_flush(self, buffered_len: usize) -> bool {
+        buffered_len != 0 || self.invisible != self.should_invisible()
+    }
+
+    fn plan_start(&mut self) -> FlushAffixPlan {
+        if self.sync_enabled {
+            return FlushAffixPlan {
+                sync_seq: SYNC_BEGIN,
+                cursor_cap: None,
+            };
+        }
+        if self.invisible {
+            return FlushAffixPlan {
+                sync_seq: &[],
+                cursor_cap: None,
+            };
+        }
+        self.invisible = true;
+        FlushAffixPlan {
+            sync_seq: &[],
+            cursor_cap: Some(CursorCapKind::Hide),
+        }
+    }
+
+    fn plan_end(&mut self) -> FlushAffixPlan {
+        let sync_seq = if self.sync_enabled { SYNC_END } else { &[] };
+        let hide = self.should_invisible();
+        let cursor_cap = if self.invisible != hide {
+            self.invisible = hide;
+            Some(if hide {
+                CursorCapKind::Hide
+            } else {
+                CursorCapKind::Normal
+            })
+        } else {
+            None
+        };
+        FlushAffixPlan {
+            sync_seq,
+            cursor_cap,
+        }
+    }
+}
+
+impl FlushAffixPlan {
+    fn write_into(
+        self,
+        buf: &mut [u8; 32],
+        format_cap: impl FnOnce(CursorCapKind, &mut [u8]) -> usize,
+    ) -> usize {
+        let mut offset = 0;
+        if !self.sync_seq.is_empty() {
+            buf[..self.sync_seq.len()].copy_from_slice(self.sync_seq);
+            offset = self.sync_seq.len();
+        }
+        if let Some(kind) = self.cursor_cap {
+            offset += format_cap(kind, &mut buf[offset..]);
+        }
+        offset
+    }
+}
 
 pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
+    // SAFETY: Caller passes a live `Tui` instance and valid capability index `what`.
     unsafe {
         tui.byte_add(super::retired::output_host().defs)
             .cast::<*const u8>()
@@ -37,6 +130,7 @@ pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_str(tui: Tui, what: i32, val: *const u8) {
+    // SAFETY: Caller passes a live `Tui` instance, valid capability index `what`, and live `val`.
     unsafe {
         *cap(tui, what) = val;
     }
@@ -46,6 +140,7 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
     what: i32,
     val: *const u8,
 ) {
+    // SAFETY: Caller passes a live `Tui` instance, valid capability index `what`, and live `val`.
     unsafe {
         let slot = cap(tui, what);
         if (*slot).is_null() {
@@ -56,22 +151,34 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
 fn colorterm_has_truecolor(colorterm: Option<&[u8]>) -> bool {
     matches!(colorterm, Some(b"truecolor" | b"24bit"))
 }
+fn has_truecolor(
+    colorterm: Option<&[u8]>,
+    has_rgb_cap: bool,
+    has_fg_cap: bool,
+    has_bg_cap: bool,
+) -> bool {
+    colorterm_has_truecolor(colorterm) || has_rgb_cap || (has_fg_cap && has_bg_cap)
+}
 pub(super) unsafe extern "C" fn reovim_tui_term_has_truecolor(
     tui: Tui,
     colorterm: *const u8,
 ) -> bool {
     // SAFETY: `colorterm` is either null or a live NUL-terminated env string; `tui` is a live TUI instance.
-    unsafe {
+    let (colorterm_bytes, has_rgb, has_fg, has_bg) = unsafe {
         let colorterm_bytes = if colorterm.is_null() {
             None
         } else {
             Some(CStr::from_ptr(colorterm.cast()).to_bytes())
         };
         let h = super::retired::output_host();
-        colorterm_has_truecolor(colorterm_bytes)
-            || read::<bool>(tui, h.rgb)
-            || !(*cap(tui, h.fg)).is_null() && !(*cap(tui, h.bg)).is_null()
-    }
+        (
+            colorterm_bytes,
+            read::<bool>(tui, h.rgb),
+            !(*cap(tui, h.fg)).is_null(),
+            !(*cap(tui, h.bg)).is_null(),
+        )
+    };
+    has_truecolor(colorterm_bytes, has_rgb, has_fg, has_bg)
 }
 
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
@@ -79,6 +186,7 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
     what: i32,
     params: *mut [Param; 9],
 ) {
+    // SAFETY: Caller passes a live `Tui`, valid capability index `what`, and valid `params`.
     unsafe {
         let h = super::retired::output_host();
         if what as u32 >= h.caps as u32 {
@@ -88,13 +196,14 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
         if text.is_null() || *text == 0 {
             return;
         }
-        let buf = tui.byte_add(h.buf).cast::<u8>();
-        let end = buf.add(h.capacity);
         let pos = read::<usize>(tui, h.pos);
-        if h.capacity - pos > 128 {
+        if h.capacity.saturating_sub(pos) > 128 {
             // Expansion may mutate the parameter set before running out of space.
             let mut copy = *params;
-            let n = terminfo_fmt(buf.add(pos), end, text, &mut copy);
+            let dst =
+                core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+            let range = dst[pos..].as_mut_ptr_range();
+            let n = terminfo_fmt(range.start, range.end, text, &mut copy);
             if n != 0 {
                 write(tui, h.pos, pos + n);
                 return;
@@ -102,13 +211,17 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
         }
         reovim_tui_flush_buf(tui);
         let pos = read::<usize>(tui, h.pos);
-        let n = terminfo_fmt(buf.add(pos), end, text, params);
+        let dst = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+        let range = dst[pos..].as_mut_ptr_range();
+        let n = terminfo_fmt(range.start, range.end, text, params);
         write(tui, h.pos, pos + n);
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_out(tui: Tui, what: i32) {
+    let mut params = [Param::default(); 9];
+    // SAFETY: Caller passes a live `Tui` handle and valid capability index `what`.
     unsafe {
-        reovim_tui_terminfo_print(tui, what, &mut [Param::default(); 9]);
+        reovim_tui_terminfo_print(tui, what, &mut params);
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_print_num(
@@ -122,15 +235,17 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print_num(
     for (param, n) in params.iter_mut().zip([n1, n2, n3]) {
         *param = Param::number(n.into());
     }
+    // SAFETY: Caller passes a live `Tui` handle and valid capability index `what`.
     unsafe {
         reovim_tui_terminfo_print(tui, what, &mut params);
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_tui_out(tui: Tui, data: *const u8, len: usize) {
+    // SAFETY: Caller passes a live `Tui` and `data` valid for `len` bytes when `len > 0`.
     unsafe {
         let h = super::retired::output_host();
-        if len > h.capacity - read::<usize>(tui, h.pos) {
+        if len > h.capacity.saturating_sub(read::<usize>(tui, h.pos)) {
             reovim_tui_flush_buf(tui);
             if len > h.capacity {
                 write(tui, h.alternate, data.cast_mut());
@@ -141,13 +256,17 @@ pub(super) unsafe extern "C" fn reovim_tui_out(tui: Tui, data: *const u8, len: u
         }
         let pos = read::<usize>(tui, h.pos);
         if len != 0 {
-            ptr::copy_nonoverlapping(data, tui.byte_add(h.buf + pos).cast(), len);
+            let src = core::slice::from_raw_parts(data, len);
+            let buf =
+                core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+            buf[pos..pos + len].copy_from_slice(src);
         }
         write(tui, h.pos, pos + len);
     }
 }
 pub(super) unsafe extern "C" fn reovim_tui_out_len(tui: Tui, data: *const u8) {
     if !data.is_null() {
+        // SAFETY: Caller passes a live `Tui` and a non-null NUL-terminated C string `data`.
         unsafe {
             reovim_tui_out(tui, data, CStr::from_ptr(data.cast()).to_bytes().len());
         }
@@ -203,78 +322,37 @@ pub(in crate::tui) unsafe fn out_fmt(tui: Tui, args: core::fmt::Arguments<'_>) {
     let mut buf = StackOut::<128>::new();
     let _ = core::fmt::Write::write_fmt(&mut buf, args);
     let bytes = buf.as_slice();
+    // SAFETY: Caller passes a live `Tui` handle; `bytes` is a valid initialized slice.
     unsafe {
         reovim_tui_out(tui, bytes.as_ptr(), bytes.len());
     }
 }
 
-unsafe fn should_invisible(tui: Tui) -> bool {
-    unsafe {
-        let h = super::retired::output_host();
-        read::<bool>(tui, h.busy) || read::<bool>(tui, h.want_invisible)
-    }
-}
-unsafe fn sync(tui: Tui) -> bool {
-    unsafe {
-        read::<bool>(tui, super::retired::output_host().sync_output)
-            && read::<bool>(tui, super::retired::modes().sync_mode)
-    }
-}
 unsafe fn cursor_cap(tui: Tui, what: i32, buf: &mut [u8]) -> usize {
+    // SAFETY: Caller guarantees `tui` is a live `Tui` and `what` is a valid capability index.
     unsafe {
         let text = *cap(tui, what);
         if text.is_null() {
             return 0;
         }
-        terminfo_fmt(
-            buf.as_mut_ptr(),
-            buf.as_mut_ptr().add(buf.len()),
-            text,
-            &mut [Param::default(); 9],
-        )
+        let range = buf.as_mut_ptr_range();
+        terminfo_fmt(range.start, range.end, text, &mut [Param::default(); 9])
     }
 }
-unsafe fn flush_buf_start(tui: Tui, buf: &mut [u8; 32]) -> usize {
-    unsafe {
-        let h = super::retired::output_host();
-        if sync(tui) {
-            let seq = b"\x1b[?2026h";
-            buf[..seq.len()].copy_from_slice(seq);
-            return seq.len();
-        }
-        if read::<bool>(tui, h.invisible) {
-            return 0;
-        }
-        write(tui, h.invisible, true);
-        cursor_cap(tui, h.hide, buf)
-    }
-}
-unsafe fn flush_buf_end(tui: Tui, buf: &mut [u8; 32]) -> usize {
-    unsafe {
-        let h = super::retired::output_host();
-        let mut offset = 0;
-        if sync(tui) {
-            let seq = b"\x1b[?2026l";
-            buf[..seq.len()].copy_from_slice(seq);
-            offset = seq.len();
-        }
-        let hide = should_invisible(tui);
-        if read::<bool>(tui, h.invisible) != hide {
-            write(tui, h.invisible, hide);
-            offset += cursor_cap(
-                tui,
-                if hide { h.hide } else { h.normal },
-                &mut buf[offset..],
-            );
-        }
-        offset
-    }
-}
+
 pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
+    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
     unsafe {
         let h = super::retired::output_host();
         let len = read::<usize>(tui, h.pos);
-        if len == 0 && read::<bool>(tui, h.invisible) == should_invisible(tui) {
+        let mut visibility = CursorVisibility {
+            invisible: read::<bool>(tui, h.invisible),
+            busy: read::<bool>(tui, h.busy),
+            want_invisible: read::<bool>(tui, h.want_invisible),
+            sync_enabled: read::<bool>(tui, h.sync_output)
+                && read::<bool>(tui, super::retired::modes().sync_mode),
+        };
+        if !visibility.needs_flush(len) {
             return;
         }
         let mut pre = [0; 32];
@@ -283,8 +361,17 @@ pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
         if data.is_null() {
             data = tui.byte_add(h.buf).cast();
         }
-        let pre_len = flush_buf_start(tui, &mut pre);
-        let post_len = flush_buf_end(tui, &mut post);
+        let cap_id = |kind| match kind {
+            CursorCapKind::Hide => h.hide,
+            CursorCapKind::Normal => h.normal,
+        };
+        let pre_len = visibility
+            .plan_start()
+            .write_into(&mut pre, |kind, dst| cursor_cap(tui, cap_id(kind), dst));
+        let post_len = visibility
+            .plan_end()
+            .write_into(&mut post, |kind, dst| cursor_cap(tui, cap_id(kind), dst));
+        write(tui, h.invisible, visibility.invisible);
         let parts = [
             ApiString {
                 data: pre.as_mut_ptr(),
@@ -313,21 +400,25 @@ pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
     }
 }
 pub unsafe extern "C" fn reovim_tui_busy_start(tui: Tui) {
+    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
     unsafe {
         write(tui, super::retired::output_host().busy, true);
     }
 }
 pub unsafe extern "C" fn reovim_tui_busy_stop(tui: Tui) {
+    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
     unsafe {
         write(tui, super::retired::output_host().busy, false);
     }
 }
 pub unsafe extern "C" fn reovim_tui_bell(tui: Tui) {
+    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
     unsafe {
         super::out(tui, b"\x07");
     }
 }
 pub unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
+    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
     unsafe {
         if read::<bool>(tui, super::retired::output_host().screen_or_tmux) {
             super::out(tui, b"\x1bg");
@@ -341,18 +432,22 @@ pub unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
     }
 }
 pub unsafe extern "C" fn reovim_tui_ui_send(tui: Tui, content: ApiString) {
+    // SAFETY: Caller passes a live `Tui` instance and valid `ApiString` slice.
     unsafe {
         super::retired::tui_write(tui, &content, 1, c"tui_ui_send".as_ptr().cast());
     }
 }
 
 pub(super) unsafe fn spaces(tui: Tui, mut left: usize) {
+    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
     unsafe {
         let h = super::retired::output_host();
         loop {
             let pos = read::<usize>(tui, h.pos);
-            let copied = left.min(h.capacity - pos);
-            ptr::write_bytes(tui.byte_add(h.buf + pos).cast::<u8>(), b' ', copied);
+            let copied = left.min(h.capacity.saturating_sub(pos));
+            let buf =
+                core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+            buf[pos..pos + copied].fill(b' ');
             write(tui, h.pos, pos + copied);
             left -= copied;
             if left == 0 {
@@ -365,7 +460,20 @@ pub(super) unsafe fn spaces(tui: Tui, mut left: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::colorterm_has_truecolor;
+    use super::{
+        CursorCapKind, CursorVisibility, SYNC_BEGIN, SYNC_END, StackOut, colorterm_has_truecolor,
+        has_truecolor,
+    };
+    use core::fmt::Write as _;
+
+    fn encode_cap(kind: CursorCapKind, dst: &mut [u8]) -> usize {
+        let seq: &[u8] = match kind {
+            CursorCapKind::Hide => b"[HIDE]",
+            CursorCapKind::Normal => b"[NORM]",
+        };
+        dst[..seq.len()].copy_from_slice(seq);
+        seq.len()
+    }
 
     #[test]
     fn colorterm_truecolor_detection() {
@@ -375,5 +483,72 @@ mod tests {
         assert!(!colorterm_has_truecolor(Some(b"")));
         assert!(!colorterm_has_truecolor(Some(b"256color")));
         assert!(!colorterm_has_truecolor(Some(b"TRUECOLOR")));
+    }
+
+    #[test]
+    fn truecolor_falls_back_to_rgb_or_fg_bg_caps() {
+        assert!(has_truecolor(None, true, false, false));
+        assert!(has_truecolor(None, false, true, true));
+        assert!(!has_truecolor(None, false, true, false));
+        assert!(!has_truecolor(None, false, false, true));
+        assert!(has_truecolor(Some(b"truecolor"), false, false, false));
+    }
+
+    #[test]
+    fn stack_out_handles_inline_and_overflow_writes() {
+        let mut out = StackOut::<8>::new();
+        write!(out, "abcd").unwrap();
+        assert_eq!(out.as_slice(), b"abcd");
+        write!(out, "efgh").unwrap();
+        assert_eq!(out.as_slice(), b"abcdefgh");
+        write!(out, "ijkl").unwrap();
+        assert_eq!(out.as_slice(), b"abcdefghijkl");
+        write!(out, "!").unwrap();
+        assert_eq!(out.as_slice(), b"abcdefghijkl!");
+    }
+
+    #[test]
+    fn cursor_visibility_non_sync_flush_cycle() {
+        let mut vis = CursorVisibility {
+            invisible: false,
+            busy: false,
+            want_invisible: false,
+            sync_enabled: false,
+        };
+        assert!(!vis.needs_flush(0));
+        assert!(vis.needs_flush(4));
+
+        let mut pre = [0u8; 32];
+        let mut post = [0u8; 32];
+        let pre_len = vis.plan_start().write_into(&mut pre, encode_cap);
+        assert!(vis.invisible);
+        assert_eq!(&pre[..pre_len], b"[HIDE]");
+
+        let post_len = vis.plan_end().write_into(&mut post, encode_cap);
+        assert!(!vis.invisible);
+        assert_eq!(&post[..post_len], b"[NORM]");
+    }
+
+    #[test]
+    fn cursor_visibility_sync_flush_keeps_busy_invisible() {
+        let mut vis = CursorVisibility {
+            invisible: false,
+            busy: true,
+            want_invisible: false,
+            sync_enabled: true,
+        };
+        assert!(vis.needs_flush(0));
+
+        let mut pre = [0u8; 32];
+        let mut post = [0u8; 32];
+        let pre_len = vis.plan_start().write_into(&mut pre, encode_cap);
+        assert!(!vis.invisible);
+        assert_eq!(&pre[..pre_len], SYNC_BEGIN);
+
+        let post_len = vis.plan_end().write_into(&mut post, encode_cap);
+        assert!(vis.invisible);
+        let mut expected = Vec::from(SYNC_END);
+        expected.extend_from_slice(b"[HIDE]");
+        assert_eq!(&post[..post_len], expected.as_slice());
     }
 }

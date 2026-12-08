@@ -520,8 +520,86 @@ fn native_tab_arg(tp: *mut c_void, current_tab: *mut c_void) -> *mut c_void {
 
 use super::helpers::set_error as fail;
 use reovim_state::typed_refs::{
-    LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, buf, tab, win,
+    FieldOffset, LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef,
+    WindowTag, buf, tab, win,
 };
+
+const WIN_CONFIG: FieldOffset<WindowTag, Config> = FieldOffset::new(win::CONFIG.offset());
+
+enum ApiValue {
+    Integer(i64),
+    String(String),
+    Array(Array),
+    Other,
+}
+
+fn decode_object(obj: Object) -> ApiValue {
+    // SAFETY: `obj.kind` selects the active field of the `#[repr(C)]` `ApiData` union.
+    unsafe {
+        match obj.kind {
+            2 => ApiValue::Integer(obj.data.integer),
+            4 => ApiValue::String(obj.data.string),
+            5 => ApiValue::Array(obj.data.array),
+            _ => ApiValue::Other,
+        }
+    }
+}
+
+fn cstr_bytes_inner<'a>(p: *const u8, max_len: Option<usize>) -> &'a [u8] {
+    if p.is_null() {
+        return &[];
+    }
+    // SAFETY: Caller supplies null or a valid NUL-terminated string pointer (and for `Some(n)`,
+    // at least `n` readable bytes at `p`).
+    unsafe {
+        match max_len {
+            Some(n) => helpers::truncate_at_nul(slice::from_raw_parts(p, n)),
+            None => helpers::bytes(p),
+        }
+    }
+}
+
+fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
+    cstr_bytes_inner(p, None)
+}
+
+fn api_str_bytes<'a>(s: &String) -> &'a [u8] {
+    if s.size == 0 || s.data.is_null() {
+        &[]
+    } else {
+        cstr_bytes_inner(s.data, Some(s.size))
+    }
+}
+
+fn api_array_slice<'a>(arr: &Array) -> &'a [Object] {
+    if arr.size == 0 || arr.items.is_null() {
+        return &[];
+    }
+    // SAFETY: Non-empty `Array` holds `arr.size` initialized `Object`s at `arr.items`.
+    unsafe { slice::from_raw_parts(arr.items, arr.size) }
+}
+
+fn borrowed_cstrn(bytes: &[u8]) -> String {
+    let size = helpers::truncate_at_nul(bytes).len();
+    String {
+        data: bytes.as_ptr().cast_mut(),
+        size,
+    }
+}
+
+fn window_border_bytes<'a>() -> &'a [u8] {
+    // SAFETY: `options::host::window_border()` points to the global `'winborder'` option slot.
+    let ptr = unsafe { *crate::options::host::window_border() };
+    cstr_bytes(ptr)
+}
+
+fn clear_float_config_fields(cfg: &mut Config) {
+    let style = cfg.style;
+    let cmdline_offset = cfg.cmdline_offset;
+    *cfg = Config::default();
+    cfg.style = style;
+    cfg.cmdline_offset = cmdline_offset;
+}
 
 fn invalid(e: &mut Error, name: &CStr, value: &[u8]) {
     helpers::invalid_cstr(e, name, Some(value), 0, true);
@@ -550,14 +628,17 @@ fn conflict(e: &mut Error, name: &CStr, other: &CStr) {
 fn defaults() -> Config {
     Config::default()
 }
-fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
-    // SAFETY: Caller supplies a valid string pointer and length for display-width calculation.
+fn cells(s: &String, bounded: bool) -> i32 {
+    if s.data.is_null() || (bounded && s.size == 0) {
+        return 0;
+    }
+    // SAFETY: Caller supplies a valid `ApiString` (`s.data` non-null) for display-width calculation.
     unsafe {
         let g = &GridCtl;
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
-            s,
-            len,
+            s.data,
+            if bounded { s.size } else { 0 },
             bounded,
             &widths,
             crate::options::host::unicode_property(),
@@ -657,58 +738,65 @@ fn parse_bufpos_items(items: &[Object]) -> Option<LinePosition> {
     let [first, second] = items else {
         return None;
     };
-    if first.kind != 2 || second.kind != 2 {
+    let (ApiValue::Integer(line), ApiValue::Integer(col)) =
+        (decode_object(*first), decode_object(*second))
+    else {
         return None;
-    }
-    // SAFETY: `kind == 2` guarantees the `integer` union field is active in both `Object`s.
-    let (line, col) = unsafe { (first.data.integer as i32, second.data.integer as i32) };
-    Some(LinePosition { line, col })
-}
-fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut Error) {
-    if text.kind != 4 && text.kind != 5 {
-        expect_bytes(
-            e,
-            c"title/footer",
-            c"String or Array",
-            Some(object_type_name(text.kind)),
-        );
-        return;
-    }
-    let (present, chunks, width) = match kind {
-        BorderTextKind::Title => (&mut c.title, &mut c.title_chunks, &mut c.title_width),
-        BorderTextKind::Footer => (&mut c.footer, &mut c.footer_chunks, &mut c.footer_width),
     };
-    // SAFETY: `text` is a live API `Object` (`String` for kind 4, `Array` for kind 5).
+    Some(LinePosition {
+        line: line as i32,
+        col: col as i32,
+    })
+}
+fn alloc_single_virt_chunk(text: &[u8]) -> NativeVec<VirtChunk> {
+    // SAFETY: `text` is a valid slice; `reovim_xmalloc` and `reovim_xmemdupz` allocate a
+    // `VirtChunk` array of length 1 and a NUL-terminated text copy owned by `NativeVec`.
     unsafe {
-        if text.kind == 5 {
-            if text.data.array.size == 0 {
-                expect_bytes(e, c"title/footer", c"non-empty Array", None);
-                return;
-            }
-            *width = 0;
-            *chunks = extmark::parse_text(text.data.array, e, Some(width));
-            *present = true;
-            return;
-        }
-        let s = text.data.string;
-        if s.size == 0 {
-            *present = false;
-            return;
-        }
         let items = allocation::reovim_xmalloc(mem::size_of::<VirtChunk>()).cast::<VirtChunk>();
-        let copy =
-            allocation::reovim_xmemdupz(s.data.cast(), helpers::bytes(s.data).len()).cast::<u8>();
+        let copy = allocation::reovim_xmemdupz(text.as_ptr().cast(), text.len()).cast::<u8>();
         items.write(VirtChunk {
             text: copy,
             highlight: -1,
         });
-        *chunks = NativeVec {
+        NativeVec {
             size: 1,
             capacity: 1,
             items,
-        };
-        *width = cells(s.data, 0, false);
-        *present = true;
+        }
+    }
+}
+fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut Error) {
+    let (present, chunks, width) = match kind {
+        BorderTextKind::Title => (&mut c.title, &mut c.title_chunks, &mut c.title_width),
+        BorderTextKind::Footer => (&mut c.footer, &mut c.footer_chunks, &mut c.footer_width),
+    };
+    match decode_object(text) {
+        ApiValue::Array(arr) => {
+            if arr.size == 0 {
+                expect_bytes(e, c"title/footer", c"non-empty Array", None);
+                return;
+            }
+            *width = 0;
+            *chunks = extmark::parse_text(arr, e, Some(width));
+            *present = true;
+        }
+        ApiValue::String(s) => {
+            if s.size == 0 {
+                *present = false;
+                return;
+            }
+            *chunks = alloc_single_virt_chunk(api_str_bytes(&s));
+            *width = cells(&s, false);
+            *present = true;
+        }
+        ApiValue::Integer(_) | ApiValue::Other => {
+            expect_bytes(
+                e,
+                c"title/footer",
+                c"String or Array",
+                Some(object_type_name(text.kind)),
+            );
+        }
     }
 }
 fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<i32>, ()> {
@@ -717,114 +805,116 @@ fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<i3
     }
     parse_bordertext_align(value).map(Some).ok_or(())
 }
-fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
-    c.border = true;
-    if style.kind != 5 && style.kind != 4 {
+fn apply_border_preset(text: &[u8], c: &mut Config, e: &mut Error) {
+    if text.is_empty() || text == b"none" {
+        c.border = false;
+        c.title = false;
+        c.footer = false;
         return;
     }
-    // SAFETY: `style` is a live API `Object` and highlight lookups run on the main thread.
-    unsafe {
-        if style.kind == 5 {
-            let a = style.data.array;
+    let Some(chars) = border_preset_chars(text) else {
+        invalid(e, c"border", text);
+        return;
+    };
+    for (dst, ch) in c.border_chars.iter_mut().zip(chars.iter()) {
+        *dst = [0; 32];
+        dst[..ch.len()].copy_from_slice(ch);
+    }
+    c.border_hl_ids = [0; 8];
+    if text == b"shadow" {
+        let mut hl_err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let blend = helpers::hl_id(
+            string_object(cstr_api_string(c"FloatShadow")),
+            b"shadow",
+            &mut hl_err,
+        );
+        let through = helpers::hl_id(
+            string_object(cstr_api_string(c"FloatShadowThrough")),
+            b"shadow",
+            &mut hl_err,
+        );
+        helpers::clear_error_ref(&mut hl_err);
+        for (i, id) in [
+            (2, through),
+            (3, blend),
+            (4, blend),
+            (5, blend),
+            (6, through),
+        ] {
+            c.border_hl_ids[i] = id;
+        }
+    }
+}
+fn set_border_cell(
+    c: &mut Config,
+    idx: usize,
+    s: &String,
+    hl: i32,
+    e: &mut Error,
+) -> bool {
+    if s.size > 0 && cells(s, true) > 1 {
+        expect_bytes(e, c"border", c"only one-cell chars", None);
+        return false;
+    }
+    copy_border_char_bytes(&mut c.border_chars[idx], api_str_bytes(s));
+    c.border_hl_ids[idx] = hl;
+    true
+}
+fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
+    c.border = true;
+    match decode_object(style) {
+        ApiValue::Array(a) => {
             let n = a.size;
             if n == 0 || n > 8 || !n.is_power_of_two() {
                 expect_bytes(e, c"border", c"1, 2, 4, or 8 chars", None);
                 return;
             }
-            let items = if a.items.is_null() {
-                &[]
-            } else {
-                slice::from_raw_parts(a.items, n)
-            };
-            for (i, &item) in items.iter().enumerate() {
+            for (i, &item) in api_array_slice(&a).iter().enumerate() {
                 let mut hl = 0;
-                let s = if item.kind == 5 {
-                    let pair = item.data.array;
-                    if pair.size == 0 || pair.size > 2 || pair.items.is_null() {
-                        expect_bytes(e, c"border", c"1 or 2-item Array", None);
-                        return;
-                    }
-                    let pair_items = slice::from_raw_parts(pair.items, pair.size);
-                    if pair_items[0].kind != 4 {
-                        expect_bytes(e, c"border", c"Array of Strings", None);
-                        return;
-                    }
-                    if let Some(&hl_obj) = pair_items.get(1) {
-                        hl = helpers::hl_id(hl_obj, b"border char highlight", e);
-                        if e.kind != -1 {
+                let s = match decode_object(item) {
+                    ApiValue::Array(pair) => {
+                        let pair_items = api_array_slice(&pair);
+                        if pair_items.is_empty() || pair_items.len() > 2 {
+                            expect_bytes(e, c"border", c"1 or 2-item Array", None);
                             return;
                         }
+                        let ApiValue::String(ch) = decode_object(pair_items[0]) else {
+                            expect_bytes(e, c"border", c"Array of Strings", None);
+                            return;
+                        };
+                        if let Some(&hl_obj) = pair_items.get(1) {
+                            hl = helpers::hl_id(hl_obj, b"border char highlight", e);
+                            if e.kind != -1 {
+                                return;
+                            }
+                        }
+                        ch
                     }
-                    pair_items[0].data.string
-                } else if item.kind == 4 {
-                    item.data.string
-                } else {
-                    expect_bytes(
-                        e,
-                        c"border",
-                        c"String or Array",
-                        Some(object_type_name(item.kind)),
-                    );
-                    return;
+                    ApiValue::String(ch) => ch,
+                    _ => {
+                        expect_bytes(
+                            e,
+                            c"border",
+                            c"String or Array",
+                            Some(object_type_name(item.kind)),
+                        );
+                        return;
+                    }
                 };
-                if s.size > 0 && cells(s.data, s.size, true) > 1 {
-                    expect_bytes(e, c"border", c"only one-cell chars", None);
+                if !set_border_cell(c, i, &s, hl, e) {
                     return;
                 }
-                let src = if s.size > 0 && !s.data.is_null() {
-                    slice::from_raw_parts(s.data, s.size)
-                } else {
-                    &[]
-                };
-                copy_border_char_bytes(&mut c.border_chars[i], src);
-                c.border_hl_ids[i] = hl;
             }
             expand_border_pattern(&mut c.border_chars, &mut c.border_hl_ids, n);
             if border_has_missing_corner(&c.border_chars) {
                 expect_bytes(e, c"border", c"corner char between edge chars", None);
             }
-        } else {
-            let s = style.data.string;
-            let text = if s.size == 0 || s.data.is_null() {
-                &[]
-            } else {
-                helpers::bytes(s.data)
-            };
-            if s.size == 0 || text == b"none" {
-                c.border = false;
-                c.title = false;
-                c.footer = false;
-                return;
-            }
-            if let Some(chars) = border_preset_chars(text) {
-                for (i, ch) in chars.iter().enumerate() {
-                    c.border_chars[i] = [0; 32];
-                    c.border_chars[i][..ch.len()].copy_from_slice(ch);
-                }
-                c.border_hl_ids = [0; 8];
-                if text == b"shadow" {
-                    let blend = crate::highlight_group::reovim_syn_check_group(
-                        c"FloatShadow".as_ptr().cast(),
-                        11,
-                    );
-                    let through = crate::highlight_group::reovim_syn_check_group(
-                        c"FloatShadowThrough".as_ptr().cast(),
-                        18,
-                    );
-                    for (i, id) in [
-                        (2, through),
-                        (3, blend),
-                        (4, blend),
-                        (5, blend),
-                        (6, through),
-                    ] {
-                        c.border_hl_ids[i] = id
-                    }
-                }
-                return;
-            }
-            invalid(e, c"border", text);
         }
+        ApiValue::String(s) => apply_border_preset(api_str_bytes(&s), c, e),
+        _ => {}
     }
 }
 fn generate_error(wp: Option<LiveWindow<'_>>, attribute: &CStr, e: &mut Error) {
@@ -866,28 +956,37 @@ fn parse_winborder_parts(value: &[u8]) -> Option<[[u8; 32]; 8]> {
     (count == 8).then_some(parts)
 }
 
+fn apply_winborder_bytes(c: &mut Config, value_bytes: &[u8], e: &mut Error) -> bool {
+    if value_bytes.contains(&b',') {
+        let Some(parts) = parse_winborder_parts(value_bytes) else {
+            return false;
+        };
+        c.border = true;
+        for (i, part) in parts.iter().enumerate() {
+            let part_bytes = helpers::truncate_at_nul(part);
+            let part_str = String {
+                data: part.as_ptr().cast_mut(),
+                size: part_bytes.len(),
+            };
+            if !set_border_cell(c, i, &part_str, 0, e) {
+                return false;
+            }
+        }
+        if border_has_missing_corner(&c.border_chars) {
+            expect_bytes(e, c"border", c"corner char between edge chars", None);
+        }
+    } else {
+        c.border = true;
+        apply_border_preset(value_bytes, c, e);
+    }
+    e.kind == -1
+}
+
 pub(crate) fn parse_winborder(c: Option<&mut Config>, value: *mut u8, e: &mut Error) -> bool {
     let Some(c) = c else {
         return false;
     };
-    // SAFETY: Caller passes a NUL-terminated `value` string on the main thread.
-    unsafe {
-        let value_bytes = helpers::bytes(value);
-        let style = if value_bytes.contains(&b',') {
-            let Some(parts) = parse_winborder_parts(value_bytes) else {
-                return false;
-            };
-            // The custom form accepts exactly eight parts; build the array from a stack slice.
-            let objects: [Object; 8] =
-                core::array::from_fn(|i| string_object(helpers::cstr(parts[i].as_ptr())));
-            array_object(helpers::arena_array_from_slice(ptr::null_mut(), &objects))
-        } else {
-            string_object(helpers::cstr(value))
-        };
-        parse_border(style, c, e);
-        helpers::free_object(style);
-        e.kind == -1
-    }
+    apply_winborder_bytes(c, cstr_bytes(value), e)
 }
 fn parse_config(
     wp: Option<LiveWindow<'_>>,
@@ -899,12 +998,9 @@ fn parse_config(
     if parse_config_inner(wp, o, c, reconf, e) {
         return true;
     }
-    // SAFETY: `wp`, when present, is a live `WindowRef`, and `reovim_merge_win_config` restores defaults.
+    let mut source = wp.map_or_else(defaults, |wref| wref.read(WIN_CONFIG));
+    // SAFETY: `c` and `source` are initialized non-aliasing `Config` structs on the main thread.
     unsafe {
-        let mut source = match wp {
-            None => defaults(),
-            Some(wref) => wref.field_ptr(win::CONFIG).cast::<Config>().read(),
-        };
         window::reovim_merge_win_config(ptr::from_mut(c).cast(), ptr::addr_of_mut!(source).cast());
     }
     false
@@ -916,280 +1012,265 @@ fn parse_config_inner(
     reconf: bool,
     e: &mut Error,
 ) -> bool {
-    // SAFETY: API strings/arrays in `o` and `window_border` option pointer are live on the main thread.
-    unsafe {
-        let api_str_bytes = |s: String| -> &[u8] {
-            if s.size == 0 || s.data.is_null() {
-                &[]
-            } else {
-                helpers::bytes(s.data)
-            }
-        };
-        let mut relative = false;
-        let mut relative_win = false;
-        let mut split = false;
-        if o.relative.size > 0 {
-            let rel_bytes = api_str_bytes(o.relative);
-            if let Some(rel) = parse_relative(rel_bytes) {
-                c.relative = rel;
-            } else {
-                invalid(e, c"relative", rel_bytes);
-                return false;
-            }
-            if !(o.has(OptionKey::Row) && o.has(OptionKey::Col)) && !o.has(OptionKey::Bufpos) {
-                required(e, c"'relative' requires 'row'/'col' or 'bufpos'");
-                return false;
-            }
-            relative = true;
+    let mut relative = false;
+    let mut relative_win = false;
+    let mut split = false;
+    if o.relative.size > 0 {
+        let rel_bytes = api_str_bytes(&o.relative);
+        if let Some(rel) = parse_relative(rel_bytes) {
+            c.relative = rel;
+        } else {
+            invalid(e, c"relative", rel_bytes);
+            return false;
+        }
+        if !(o.has(OptionKey::Row) && o.has(OptionKey::Col)) && !o.has(OptionKey::Bufpos) {
+            required(e, c"'relative' requires 'row'/'col' or 'bufpos'");
+            return false;
+        }
+        relative = true;
+        c.external = false;
+        if c.relative == FloatRelative::Win as i32 {
+            relative_win = true;
+            c.bufpos.line = -1;
+        }
+    } else if !o.external {
+        if o.has(OptionKey::Vertical) || o.has(OptionKey::Split) {
+            split = true;
             c.external = false;
-            if c.relative == FloatRelative::Win as i32 {
-                relative_win = true;
-                c.bufpos.line = -1;
-            }
-        } else if !o.external {
-            if o.has(OptionKey::Vertical) || o.has(OptionKey::Split) {
-                split = true;
-                c.external = false;
-            } else if wp.is_none() {
-                required(e, c"'relative' or 'external' when creating a float");
-                return false;
-            }
-        }
-        if o.has(OptionKey::Vertical) && !split {
-            conflict(e, c"vertical", c"floating windows");
+        } else if wp.is_none() {
+            required(e, c"'relative' or 'external' when creating a float");
             return false;
         }
-        if o.has(OptionKey::Split) && !split {
-            conflict(e, c"split", c"floating windows");
-            return false;
-        }
-        if o.has(OptionKey::Split) {
-            let split_bytes = api_str_bytes(o.split);
-            if let Some(dir) = parse_split(split_bytes) {
-                c.split = dir;
-            } else {
-                invalid(e, c"split", split_bytes);
-                return false;
-            }
-        }
-        if o.has(OptionKey::Anchor) {
-            if o.anchor.size == 0 {
-                c.anchor = 0;
-            }
-            let anchor_bytes = api_str_bytes(o.anchor);
-            if let Some(anchor) = parse_anchor(anchor_bytes) {
-                c.anchor = anchor;
-            } else {
-                invalid(e, c"anchor", anchor_bytes);
-                return false;
-            }
-        }
-        if o.has(OptionKey::Row) {
-            if !relative || split {
-                generate_error(wp, c"row", e);
-                return false;
-            }
-            c.row = o.row;
-        }
-        if o.has(OptionKey::Col) {
-            if !relative || split {
-                generate_error(wp, c"col", e);
-                return false;
-            }
-            c.col = o.col;
-        }
-        if o.has(OptionKey::Bufpos) {
-            if !relative || split {
-                generate_error(wp, c"bufpos", e);
-                return false;
-            }
-            let bufpos_items = if o.bufpos.items.is_null() {
-                &[]
-            } else {
-                slice::from_raw_parts(o.bufpos.items, o.bufpos.size)
-            };
-            let Some(pos) = parse_bufpos_items(bufpos_items) else {
-                expect_bytes(e, c"bufpos", c"[row, col] array", None);
-                return false;
-            };
-            c.bufpos = pos;
-            if !o.has(OptionKey::Row) {
-                c.row = FloatAnchor::from_raw(c.anchor).default_bufpos_row();
-            }
-            if !o.has(OptionKey::Col) {
-                c.col = 0.0;
-            }
-        }
-        if o.has(OptionKey::Width) {
-            if o.width <= 0 {
-                expect_bytes(e, c"width", c"positive Integer", None);
-                return false;
-            }
-            c.width = o.width as i32;
-        } else if !reconf && !split {
-            required(e, c"width");
-            return false;
-        }
-        if o.has(OptionKey::Height) {
-            if o.height <= 0 {
-                expect_bytes(e, c"height", c"positive Integer", None);
-                return false;
-            }
-            c.height = o.height as i32;
-        } else if !reconf && !split {
-            required(e, c"height");
-            return false;
-        }
-        if o.has(OptionKey::External) {
-            c.external = o.external;
-            if relative && c.external {
-                conflict(e, c"relative", c"external");
-                return false;
-            }
-            if c.external && !crate::ui::reovim_ui_has(6) {
-                fail(e, 1, b"UI doesn't support external windows");
-                return false;
-            }
-        }
-        if o.has(OptionKey::Win) && c.external {
-            conflict(e, c"win", c"external window");
-            return false;
-        }
-        if relative_win
-            || (o.has(OptionKey::Win)
-                && !split
-                && wp.is_some_and(LiveWindow::is_floating)
-                && c.relative == FloatRelative::Win as i32)
-        {
-            let Some(target) = helpers::find_window_live(o.win, e) else {
-                return false;
-            };
-            if wp.is_some_and(|wref| wref.as_ptr() == target.as_ptr()) {
-                fail(e, 0, b"floating window cannot be relative to itself");
-                return false;
-            }
-            c.window = target.handle();
-        } else {
-            if o.has(OptionKey::Win) {
-                if !split && !relative && wp.is_none_or(|wref| !wref.is_floating()) {
-                    required(e, c"non-float with 'win' requires 'split' or 'vertical'");
-                    return false;
-                }
-                c.window = o.win;
-            }
-            if c.window == 0 {
-                c.window = crate::value::window::host::curwin_live().map_or(0, LiveWindow::handle);
-            }
-        }
-        if o.has(OptionKey::Focusable) {
-            c.focusable = o.focusable;
-            c.mouse = o.focusable;
-        }
-        if o.has(OptionKey::Mouse) {
-            c.mouse = o.mouse;
-        }
-        if o.has(OptionKey::Zindex) {
-            if split {
-                conflict(e, c"zindex", c"non-float window");
-                return false;
-            }
-            if o.zindex <= 0 {
-                expect_bytes(e, c"zindex", c"positive Integer", None);
-                return false;
-            }
-            c.zindex = o.zindex as i32;
-        }
-        if o.has(OptionKey::Title) {
-            if split {
-                conflict(e, c"title", c"non-float window");
-                return false;
-            }
-            parse_bordertext(o.title, BorderTextKind::Title, c, e);
-            if e.kind != -1 {
-                return false;
-            }
-            let title_pos_bytes = api_str_bytes(o.title_pos);
-            match resolve_bordertext_pos(wp.is_none(), title_pos_bytes) {
-                Ok(Some(align)) => c.title_pos = align,
-                Ok(None) => {}
-                Err(()) => {
-                    invalid(e, c"title_pos", title_pos_bytes);
-                    return false;
-                }
-            }
-        } else if o.has(OptionKey::TitlePos) {
-            required(e, c"'title' requires 'title_pos'");
-            return false;
-        }
-        if o.has(OptionKey::Footer) {
-            if split {
-                conflict(e, c"footer", c"non-float window");
-                return false;
-            }
-            parse_bordertext(o.footer, BorderTextKind::Footer, c, e);
-            if e.kind != -1 {
-                return false;
-            }
-            let footer_pos_bytes = api_str_bytes(o.footer_pos);
-            match resolve_bordertext_pos(wp.is_none(), footer_pos_bytes) {
-                Ok(Some(align)) => c.footer_pos = align,
-                Ok(None) => {}
-                Err(()) => {
-                    invalid(e, c"footer_pos", footer_pos_bytes);
-                    return false;
-                }
-            }
-        } else if o.has(OptionKey::FooterPos) {
-            required(e, c"'footer' requires 'footer_pos'");
-            return false;
-        }
-        if o.has(OptionKey::Border) {
-            if split {
-                conflict(e, c"border", c"non-float window");
-                return false;
-            }
-            if o.border.kind != 0 {
-                parse_border(o.border, c, e);
-                if e.kind != -1 {
-                    return false;
-                }
-            }
-        } else {
-            let border = *crate::options::host::window_border();
-            if *border != 0
-                && wp.is_none_or(|wref| !wref.is_floating())
-                && !parse_winborder(Some(c), border, e)
-            {
-                return false;
-            }
-        }
-        if o.has(OptionKey::Style) {
-            let style_bytes = api_str_bytes(o.style);
-            if let Some(style) = WinStyle::from_bytes(style_bytes) {
-                c.style = style as i32;
-            } else {
-                invalid(e, c"style", style_bytes);
-                return false;
-            }
-        }
-        if o.has(OptionKey::Noautocmd) {
-            if wp.is_some() && o.noautocmd != c.noautocmd {
-                fail(e, 1, b"'noautocmd' cannot be changed on existing window");
-                return false;
-            }
-            c.noautocmd = o.noautocmd;
-        }
-        if o.has(OptionKey::Fixed) {
-            c.fixed = o.fixed;
-        }
-        if o.has(OptionKey::Hide) {
-            c.hide = o.hide;
-        }
-        if o.has(OptionKey::CmdlineOffset) {
-            c.cmdline_offset = o.cmdline_offset as i32;
-        }
-        true
     }
+    if o.has(OptionKey::Vertical) && !split {
+        conflict(e, c"vertical", c"floating windows");
+        return false;
+    }
+    if o.has(OptionKey::Split) && !split {
+        conflict(e, c"split", c"floating windows");
+        return false;
+    }
+    if o.has(OptionKey::Split) {
+        let split_bytes = api_str_bytes(&o.split);
+        if let Some(dir) = parse_split(split_bytes) {
+            c.split = dir;
+        } else {
+            invalid(e, c"split", split_bytes);
+            return false;
+        }
+    }
+    if o.has(OptionKey::Anchor) {
+        if o.anchor.size == 0 {
+            c.anchor = 0;
+        }
+        let anchor_bytes = api_str_bytes(&o.anchor);
+        if let Some(anchor) = parse_anchor(anchor_bytes) {
+            c.anchor = anchor;
+        } else {
+            invalid(e, c"anchor", anchor_bytes);
+            return false;
+        }
+    }
+    if o.has(OptionKey::Row) {
+        if !relative || split {
+            generate_error(wp, c"row", e);
+            return false;
+        }
+        c.row = o.row;
+    }
+    if o.has(OptionKey::Col) {
+        if !relative || split {
+            generate_error(wp, c"col", e);
+            return false;
+        }
+        c.col = o.col;
+    }
+    if o.has(OptionKey::Bufpos) {
+        if !relative || split {
+            generate_error(wp, c"bufpos", e);
+            return false;
+        }
+        let Some(pos) = parse_bufpos_items(api_array_slice(&o.bufpos)) else {
+            expect_bytes(e, c"bufpos", c"[row, col] array", None);
+            return false;
+        };
+        c.bufpos = pos;
+        if !o.has(OptionKey::Row) {
+            c.row = FloatAnchor::from_raw(c.anchor).default_bufpos_row();
+        }
+        if !o.has(OptionKey::Col) {
+            c.col = 0.0;
+        }
+    }
+    if o.has(OptionKey::Width) {
+        if o.width <= 0 {
+            expect_bytes(e, c"width", c"positive Integer", None);
+            return false;
+        }
+        c.width = o.width as i32;
+    } else if !reconf && !split {
+        required(e, c"width");
+        return false;
+    }
+    if o.has(OptionKey::Height) {
+        if o.height <= 0 {
+            expect_bytes(e, c"height", c"positive Integer", None);
+            return false;
+        }
+        c.height = o.height as i32;
+    } else if !reconf && !split {
+        required(e, c"height");
+        return false;
+    }
+    if o.has(OptionKey::External) {
+        c.external = o.external;
+        if relative && c.external {
+            conflict(e, c"relative", c"external");
+            return false;
+        }
+        if c.external && !crate::ui::reovim_ui_has(6) {
+            fail(e, 1, b"UI doesn't support external windows");
+            return false;
+        }
+    }
+    if o.has(OptionKey::Win) && c.external {
+        conflict(e, c"win", c"external window");
+        return false;
+    }
+    if relative_win
+        || (o.has(OptionKey::Win)
+            && !split
+            && wp.is_some_and(LiveWindow::is_floating)
+            && c.relative == FloatRelative::Win as i32)
+    {
+        let Some(target) = helpers::find_window_live(o.win, e) else {
+            return false;
+        };
+        if wp.is_some_and(|wref| wref.as_ptr() == target.as_ptr()) {
+            fail(e, 0, b"floating window cannot be relative to itself");
+            return false;
+        }
+        c.window = target.handle();
+    } else {
+        if o.has(OptionKey::Win) {
+            if !split && !relative && wp.is_none_or(|wref| !wref.is_floating()) {
+                required(e, c"non-float with 'win' requires 'split' or 'vertical'");
+                return false;
+            }
+            c.window = o.win;
+        }
+        if c.window == 0 {
+            c.window = crate::value::window::host::curwin_live().map_or(0, LiveWindow::handle);
+        }
+    }
+    if o.has(OptionKey::Focusable) {
+        c.focusable = o.focusable;
+        c.mouse = o.focusable;
+    }
+    if o.has(OptionKey::Mouse) {
+        c.mouse = o.mouse;
+    }
+    if o.has(OptionKey::Zindex) {
+        if split {
+            conflict(e, c"zindex", c"non-float window");
+            return false;
+        }
+        if o.zindex <= 0 {
+            expect_bytes(e, c"zindex", c"positive Integer", None);
+            return false;
+        }
+        c.zindex = o.zindex as i32;
+    }
+    if o.has(OptionKey::Title) {
+        if split {
+            conflict(e, c"title", c"non-float window");
+            return false;
+        }
+        parse_bordertext(o.title, BorderTextKind::Title, c, e);
+        if e.kind != -1 {
+            return false;
+        }
+        let title_pos_bytes = api_str_bytes(&o.title_pos);
+        match resolve_bordertext_pos(wp.is_none(), title_pos_bytes) {
+            Ok(Some(align)) => c.title_pos = align,
+            Ok(None) => {}
+            Err(()) => {
+                invalid(e, c"title_pos", title_pos_bytes);
+                return false;
+            }
+        }
+    } else if o.has(OptionKey::TitlePos) {
+        required(e, c"'title' requires 'title_pos'");
+        return false;
+    }
+    if o.has(OptionKey::Footer) {
+        if split {
+            conflict(e, c"footer", c"non-float window");
+            return false;
+        }
+        parse_bordertext(o.footer, BorderTextKind::Footer, c, e);
+        if e.kind != -1 {
+            return false;
+        }
+        let footer_pos_bytes = api_str_bytes(&o.footer_pos);
+        match resolve_bordertext_pos(wp.is_none(), footer_pos_bytes) {
+            Ok(Some(align)) => c.footer_pos = align,
+            Ok(None) => {}
+            Err(()) => {
+                invalid(e, c"footer_pos", footer_pos_bytes);
+                return false;
+            }
+        }
+    } else if o.has(OptionKey::FooterPos) {
+        required(e, c"'footer' requires 'footer_pos'");
+        return false;
+    }
+    if o.has(OptionKey::Border) {
+        if split {
+            conflict(e, c"border", c"non-float window");
+            return false;
+        }
+        if o.border.kind != 0 {
+            parse_border(o.border, c, e);
+            if e.kind != -1 {
+                return false;
+            }
+        }
+    } else {
+        let border = window_border_bytes();
+        if !border.is_empty()
+            && wp.is_none_or(|wref| !wref.is_floating())
+            && !apply_winborder_bytes(c, border, e)
+        {
+            return false;
+        }
+    }
+    if o.has(OptionKey::Style) {
+        let style_bytes = api_str_bytes(&o.style);
+        if let Some(style) = WinStyle::from_bytes(style_bytes) {
+            c.style = style as i32;
+        } else {
+            invalid(e, c"style", style_bytes);
+            return false;
+        }
+    }
+    if o.has(OptionKey::Noautocmd) {
+        if wp.is_some() && o.noautocmd != c.noautocmd {
+            fail(e, 1, b"'noautocmd' cannot be changed on existing window");
+            return false;
+        }
+        c.noautocmd = o.noautocmd;
+    }
+    if o.has(OptionKey::Fixed) {
+        c.fixed = o.fixed;
+    }
+    if o.has(OptionKey::Hide) {
+        c.hide = o.hide;
+    }
+    if o.has(OptionKey::CmdlineOffset) {
+        c.cmdline_offset = o.cmdline_offset as i32;
+    }
+    true
 }
 fn split_dir(wref: LiveWindow<'_>) -> i32 {
     let Some(frame) = wref.frame() else {
@@ -1241,99 +1322,110 @@ fn get_config(id: i32, a: *mut Arena, e: &mut Error) -> Options {
     let Some(wref) = helpers::find_window_live(id, e) else {
         return out;
     };
-    // SAFETY: `wref` is a live `WindowRef` and `a` is a valid or null `Arena` on the main thread.
-    unsafe {
-        let c = wref.field_ptr(win::CONFIG).cast::<Config>();
-        let cfg = &*c;
-        out.focusable = cfg.focusable;
-        out.external = cfg.external;
-        out.hide = cfg.hide;
-        out.mouse = cfg.mouse;
-        out.style = cstr_api_string(WinStyle::from_raw(cfg.style).as_cstr());
-        out.mark_all(&[
-            OptionKey::Focusable,
-            OptionKey::External,
-            OptionKey::Hide,
-            OptionKey::Mouse,
-            OptionKey::Style,
-        ]);
-        let floating = wref.is_floating();
-        if floating {
-            out.width = cfg.width as i64;
-            out.height = cfg.height as i64;
-            out.mark_all(&[OptionKey::Width, OptionKey::Height]);
-            if !cfg.external {
-                if cfg.relative == FloatRelative::Win as i32 {
-                    out.win = cfg.window;
-                    out.mark(OptionKey::Win);
-                    if cfg.bufpos.line >= 0 {
-                        out.bufpos = helpers::arena_array_from_slice(
-                            a,
-                            &[
-                                integer(cfg.bufpos.line as i64),
-                                integer(cfg.bufpos.col as i64),
-                            ],
-                        );
-                        out.mark(OptionKey::Bufpos);
-                    }
-                }
-                out.anchor = cstr_api_string(FloatAnchor::from_raw(cfg.anchor).as_cstr());
-                out.row = cfg.row;
-                out.col = cfg.col;
-                out.zindex = cfg.zindex as i64;
-                out.mark_all(&[
-                    OptionKey::Anchor,
-                    OptionKey::Row,
-                    OptionKey::Col,
-                    OptionKey::Zindex,
-                ]);
+    let cfg = wref.read(WIN_CONFIG);
+    out.focusable = cfg.focusable;
+    out.external = cfg.external;
+    out.hide = cfg.hide;
+    out.mouse = cfg.mouse;
+    out.style = cstr_api_string(WinStyle::from_raw(cfg.style).as_cstr());
+    out.mark_all(&[
+        OptionKey::Focusable,
+        OptionKey::External,
+        OptionKey::Hide,
+        OptionKey::Mouse,
+        OptionKey::Style,
+    ]);
+    let floating = wref.is_floating();
+    if floating {
+        out.width = cfg.width as i64;
+        out.height = cfg.height as i64;
+        out.mark_all(&[OptionKey::Width, OptionKey::Height]);
+        if !cfg.external {
+            if cfg.relative == FloatRelative::Win as i32 {
+                out.win = cfg.window;
+                out.mark(OptionKey::Win);
             }
-            if cfg.border {
-                let border_items: [Object; 8] = core::array::from_fn(|i| {
-                    let s =
-                        helpers::reovim_api_cstrn_as_string((*c).border_chars[i].as_mut_ptr(), 32);
-                    let name = crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        cfg.border_hl_ids[i],
+            out.anchor = cstr_api_string(FloatAnchor::from_raw(cfg.anchor).as_cstr());
+            out.row = cfg.row;
+            out.col = cfg.col;
+            out.zindex = cfg.zindex as i64;
+            out.mark_all(&[
+                OptionKey::Anchor,
+                OptionKey::Row,
+                OptionKey::Col,
+                OptionKey::Zindex,
+            ]);
+        }
+        let needs_bufpos =
+            !cfg.external && cfg.relative == FloatRelative::Win as i32 && cfg.bufpos.line >= 0;
+        if needs_bufpos || cfg.border {
+            // SAFETY: `wref` is a live `WindowRef` whose embedded `border_chars` outlives the call,
+            // and `a` is null or a valid writable `Arena` on the main thread.
+            unsafe {
+                if needs_bufpos {
+                    out.bufpos = helpers::arena_array_from_slice(
+                        a,
+                        &[
+                            integer(cfg.bufpos.line as i64),
+                            integer(cfg.bufpos.col as i64),
+                        ],
                     );
-                    if *name != 0 {
-                        let pair = helpers::arena_array_from_slice(
-                            a,
-                            &[string_object(s), string_object(helpers::borrowed(name))],
+                    out.mark(OptionKey::Bufpos);
+                }
+                if cfg.border {
+                    let c = wref.field_ptr(win::CONFIG).cast::<Config>();
+                    let border_items: [Object; 8] = core::array::from_fn(|i| {
+                        let s = borrowed_cstrn(&(*c).border_chars[i]);
+                        let name = crate::highlight_group::boundary::reovim_group_syn_id2name(
+                            cfg.border_hl_ids[i],
                         );
-                        array_object(pair)
-                    } else {
-                        string_object(s)
-                    }
-                });
-                out.border = array_object(helpers::arena_array_from_slice(a, &border_items));
-                if cfg.title {
-                    output_bordertext(&mut out, cfg, BorderTextKind::Title, a)
+                        let name_bytes = cstr_bytes(name);
+                        if !name_bytes.is_empty() {
+                            let hl_str = String {
+                                data: name_bytes.as_ptr().cast_mut(),
+                                size: name_bytes.len(),
+                            };
+                            let pair = helpers::arena_array_from_slice(
+                                a,
+                                &[string_object(s), string_object(hl_str)],
+                            );
+                            array_object(pair)
+                        } else {
+                            string_object(s)
+                        }
+                    });
+                    out.border = array_object(helpers::arena_array_from_slice(a, &border_items));
                 }
-                if cfg.footer {
-                    output_bordertext(&mut out, cfg, BorderTextKind::Footer, a)
-                }
-            } else {
-                out.border = string_object(cstr_api_string(c"none"));
             }
-            out.mark(OptionKey::Border);
-        } else if !cfg.external {
-            out.width = wref.width() as i64;
-            out.height = wref.height() as i64;
-            out.split = cstr_api_string(SplitDir::from_raw(split_dir(wref)).as_cstr());
-            out.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Split]);
         }
-        out.relative = cstr_api_string(if floating && !cfg.external {
-            FloatRelative::from_raw(cfg.relative).as_cstr()
+        if cfg.border {
+            if cfg.title {
+                output_bordertext(&mut out, &cfg, BorderTextKind::Title, a);
+            }
+            if cfg.footer {
+                output_bordertext(&mut out, &cfg, BorderTextKind::Footer, a);
+            }
         } else {
-            c""
-        });
-        out.mark(OptionKey::Relative);
-        if cfg.cmdline_offset < i32::MAX {
-            out.cmdline_offset = cfg.cmdline_offset as i64;
-            out.mark(OptionKey::CmdlineOffset);
+            out.border = string_object(cstr_api_string(c"none"));
         }
-        out
+        out.mark(OptionKey::Border);
+    } else if !cfg.external {
+        out.width = wref.width() as i64;
+        out.height = wref.height() as i64;
+        out.split = cstr_api_string(SplitDir::from_raw(split_dir(wref)).as_cstr());
+        out.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Split]);
     }
+    out.relative = cstr_api_string(if floating && !cfg.external {
+        FloatRelative::from_raw(cfg.relative).as_cstr()
+    } else {
+        c""
+    });
+    out.mark(OptionKey::Relative);
+    if cfg.cmdline_offset < i32::MAX {
+        out.cmdline_offset = cfg.cmdline_offset as i64;
+        out.mark(OptionKey::CmdlineOffset);
+    }
+    out
 }
 fn can_move(wref: LiveWindow<'_>, tp: *mut c_void, e: &mut Error) -> bool {
     let win = wref.as_ptr();
@@ -1477,8 +1569,16 @@ fn open_window_inner(
         parent = parent_live.as_ptr();
         tp = window::reovim_win_find_tabpage(parent);
     }
+    if !split
+        && crate::value::window::host::curwin_live()
+            .and_then(LiveWindow::buffer)
+            .is_some_and(|cb| cb.read(buf::SPLIT_LOCK) != 0)
+    {
+        fail(e, 0, b"E1159: Cannot open a float when closing the buffer");
+        return 0;
+    }
     // SAFETY: `b` is a live buffer pointer and window creation runs on the main thread.
-    unsafe {
+    let (wref, tp) = unsafe {
         let win = if split {
             if !window::reovim_check_split_disallowed_err(
                 if parent.is_null() { curwin_ptr } else { parent },
@@ -1523,13 +1623,6 @@ fn open_window_inner(
             }
             created
         } else {
-            if crate::value::window::host::curwin_live()
-                .and_then(LiveWindow::buffer)
-                .is_some_and(|cb| cb.read(buf::SPLIT_LOCK) != 0)
-            {
-                fail(e, 0, b"E1159: Cannot open a float when closing the buffer");
-                return 0;
-            }
             new_float(ptr::null_mut(), c, e)
         };
         let Some(wref) = LiveWindow::from_raw(win) else {
@@ -1584,16 +1677,17 @@ fn open_window_inner(
                 tp = window::reovim_win_find_tabpage(win);
             }
         }
-        if tp.is_null() {
-            helpers::clear_error_ref(e);
-            fail(e, 0, b"Window was closed immediately");
-            return 0;
-        }
-        if c.style == WinStyle::Minimal as i32 {
-            minimal_style(wref)
-        }
-        wref.handle()
+        (wref, tp)
+    };
+    if tp.is_null() {
+        helpers::clear_error_ref(e);
+        fail(e, 0, b"Window was closed immediately");
+        return 0;
     }
+    if c.style == WinStyle::Minimal as i32 {
+        minimal_style(wref);
+    }
+    wref.handle()
 }
 fn set_config(id: i32, o: &Options, e: &mut Error) {
     let Some(wref) = helpers::find_window_live(id, e) else {
@@ -1601,26 +1695,26 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     };
     let win = wref.as_ptr();
     let was_split = !wref.is_floating();
-    // SAFETY: `wref` is a live `WindowRef` and config/cmdline_win updates run on the main thread.
+    let mut c = wref.read(WIN_CONFIG);
+    let old_style = c.style;
+    let split = o.relative.size == 0
+        && !(o.has(OptionKey::External) && o.external)
+        && (o.has(OptionKey::Split) || o.has(OptionKey::Vertical) || was_split);
+    if !parse_config(Some(wref), o, &mut c, !was_split || split, e) {
+        return;
+    }
+    if split {
+        if !config_split(wref, o, &mut c, e) {
+            return;
+        }
+    } else if !config_float(wref, o, &c, e) {
+        return;
+    }
+    if c.style == WinStyle::Minimal as i32 && old_style != c.style {
+        minimal_style(wref);
+    }
+    // SAFETY: `cmdline_win` global slot access runs on the editor main thread.
     unsafe {
-        let mut c = wref.field_ptr(win::CONFIG).cast::<Config>().read();
-        let old_style = c.style;
-        let split = o.relative.size == 0
-            && !(o.has(OptionKey::External) && o.external)
-            && (o.has(OptionKey::Split) || o.has(OptionKey::Vertical) || was_split);
-        if !parse_config(Some(wref), o, &mut c, !was_split || split, e) {
-            return;
-        }
-        if split {
-            if !config_split(wref, o, &mut c, e) {
-                return;
-            }
-        } else if !config_float(wref, o, &c, e) {
-            return;
-        }
-        if c.style == WinStyle::Minimal as i32 && old_style != c.style {
-            minimal_style(wref)
-        }
         if c.cmdline_offset < i32::MAX {
             *crate::startup::globals_retired::cmdline_win
                 .get()
@@ -1730,6 +1824,9 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) ->
 }
 fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, was_split: bool) -> bool {
     let win = wref.as_ptr();
+    if !was_split {
+        clear_float_config_fields(c);
+    }
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
     unsafe {
         if o.has(OptionKey::Width) {
@@ -1738,15 +1835,12 @@ fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, was_split: bo
         if o.has(OptionKey::Height) {
             window::reovim_win_setheight_win(c.height, win);
         }
-        if !was_split {
-            window::reovim_clear_float_config(ptr::from_mut(c).cast(), false);
-        }
         window::reovim_merge_win_config(
             wref.field_ptr(win::CONFIG).cast(),
             ptr::from_mut(c).cast(),
         );
-        true
     }
+    true
 }
 fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error) -> bool {
     let win = wref.as_ptr();
@@ -1840,12 +1934,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
                 .map_or(ptr::null_mut(), LiveTabpage::as_ptr);
             let native_tp = native_tab_arg(tp, current_tab);
             if !parent.is_null() && parent_handle == wref.handle() {
-                let mut frames = 0;
-                let mut fr = frame_parent.child();
-                while let Some(cur) = fr {
-                    frames += 1;
-                    fr = cur.next();
-                }
+                let frames = core::iter::successors(frame_parent.child(), |fr| fr.next()).count();
                 let mut neighbor = ptr::null_mut();
                 if frames > 2 {
                     if frame_parent.parent().is_some() {
@@ -1929,8 +2018,8 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
         {
             tp_mut.set_current_win(WindowRef::from_raw(alt));
         }
-        resize_split(wref, o, c, was_split)
     }
+    resize_split(wref, o, c, was_split)
 }
 
 // Retired `api/win_config.c`: the host table and the C entry points now live here.
@@ -2168,5 +2257,70 @@ mod tests {
         assert_eq!(WinStyle::from_bytes(b"minimal"), Some(WinStyle::Minimal));
         assert_eq!(WinStyle::from_bytes(b""), Some(WinStyle::Default));
         assert_eq!(WinStyle::from_bytes(b"other"), None);
+    }
+
+    #[test]
+    fn clear_float_config_fields_resets_float_state_preserving_style_and_offset() {
+        let mut cfg = Config {
+            width: 40,
+            height: 12,
+            border: true,
+            title: true,
+            footer: true,
+            zindex: 99,
+            style: WinStyle::Minimal as i32,
+            cmdline_offset: 7,
+            ..Config::default()
+        };
+        clear_float_config_fields(&mut cfg);
+        assert_eq!(cfg.width, 0);
+        assert_eq!(cfg.height, 0);
+        assert!(!cfg.border);
+        assert!(!cfg.title);
+        assert!(!cfg.footer);
+        assert_eq!(cfg.zindex, 50);
+        assert_eq!(cfg.style, WinStyle::Minimal as i32);
+        assert_eq!(cfg.cmdline_offset, 7);
+    }
+
+    #[test]
+    fn apply_border_preset_and_borrowed_cstrn_work_without_unsafe() {
+        let mut cfg = Config {
+            border: true,
+            title: true,
+            footer: true,
+            ..Config::default()
+        };
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        apply_border_preset(b"none", &mut cfg, &mut err);
+        assert!(!cfg.border);
+        assert!(!cfg.title);
+        assert!(!cfg.footer);
+        assert_eq!(err.kind, -1);
+
+        cfg.border = true;
+        apply_border_preset(b"rounded", &mut cfg, &mut err);
+        assert_eq!(borrowed_cstrn(&cfg.border_chars[0]).size, "╭".len());
+        assert_eq!(borrowed_cstrn(&cfg.border_chars[1]).size, "─".len());
+        assert_eq!(cfg.border_hl_ids, [0; 8]);
+        assert_eq!(borrowed_cstrn(&[0u8; 32]).size, 0);
+    }
+
+    #[test]
+    fn decode_object_and_parse_border_reject_invalid_shapes_without_unsafe() {
+        assert!(matches!(decode_object(empty_object()), ApiValue::Other));
+        assert!(matches!(decode_object(integer(42)), ApiValue::Integer(42)));
+
+        let mut cfg = Config::default();
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        assert!(!apply_winborder_bytes(&mut cfg, b"a,b,c", &mut err));
+        assert!(!cfg.border);
+        assert_eq!(err.kind, -1);
     }
 }
