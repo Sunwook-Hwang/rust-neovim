@@ -40,16 +40,18 @@ fn break_at(byte: i32) -> bool {
     // SAFETY: `breakat_flags()` is a 256-byte table indexed by `byte as u8`.
     unsafe { *crate::options::host::breakat_flags().add(byte as u8 as usize) != 0 }
 }
-unsafe fn list_cell(w: *mut c_void, index: usize) -> u32 {
-    unsafe { *field::<u32>(w, LIST_OFFSETS[index]) }
+fn list_cell(w: reovim_state::typed_refs::WindowRef, index: usize) -> u32 {
+    // SAFETY: `w` is a live `WindowRef` and `index` indexes `LIST_OFFSETS`.
+    unsafe { *field::<u32>(w.as_ptr(), LIST_OFFSETS[index]) }
 }
-unsafe fn multispace(w: *mut c_void, index: usize, state: *mut State) -> u32 {
+fn multispace(w: reovim_state::typed_refs::WindowRef, index: usize, state: &mut State) -> u32 {
+    // SAFETY: `w` is a live `WindowRef` and the multispace listchar array is NUL-terminated.
     unsafe {
-        let chars = *field::<*const u32>(w, LIST_OFFSETS[index]);
-        let cell = *chars.add((*state).multispace_position as usize);
-        (*state).multispace_position += 1;
-        if *chars.add((*state).multispace_position as usize) == 0 {
-            (*state).multispace_position = 0;
+        let chars = *field::<*const u32>(w.as_ptr(), LIST_OFFSETS[index]);
+        let cell = *chars.add(state.multispace_position as usize);
+        state.multispace_position += 1;
+        if *chars.add(state.multispace_position as usize) == 0 {
+            state.multispace_position = 0;
         }
         cell
     }
@@ -312,15 +314,14 @@ pub(super) unsafe fn kernel_check(
             }
         }
         let column = state.position.offset_from(state.text);
-        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::LIST)
-            != 0
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        if *win_ref.field(reovim_state::typed_refs::win::LIST) != 0
             && ((((state.code == 160 && state.length == 2)
                 || (state.code == 0x202f && state.length == 3))
-                && list_cell(w, 5) != 0)
+                && list_cell(win_ref, 5) != 0)
                 || (state.code == 32
                     && state.length == 1
-                    && (list_cell(w, 0) != 0
+                    && (list_cell(win_ref, 0) != 0
                         || (state.in_multispace
                             && !(*field::<*const u32>(w, LIST_OFFSETS[1])).is_null()))
                     && column >= leading as isize
@@ -328,12 +329,12 @@ pub(super) unsafe fn kernel_check(
         {
             state.cell =
                 if state.in_multispace && !(*field::<*const u32>(w, LIST_OFFSETS[1])).is_null() {
-                    multispace(w, 1, state)
+                    multispace(win_ref, 1, state)
                 } else {
-                    list_cell(w, if state.code == 32 { 0 } else { 5 })
+                    list_cell(win_ref, if state.code == 32 { 0 } else { 5 })
                 };
             line.attribute_count = 1;
-            line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
+            line.extra_attribute = attribute(win_ref, WHITESPACE_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         }
@@ -347,16 +348,16 @@ pub(super) unsafe fn kernel_check(
                 && column < leading as isize
                 && !(*field::<*const u32>(w, LIST_OFFSETS[2])).is_null()
             {
-                state.cell = multispace(w, 2, state);
-            } else if column > trailing as isize && list_cell(w, 3) != 0 {
-                state.cell = list_cell(w, 3);
-            } else if column < leading as isize && list_cell(w, 4) != 0 {
-                state.cell = list_cell(w, 4);
-            } else if leading != 0 && list_cell(w, 0) != 0 {
-                state.cell = list_cell(w, 0);
+                state.cell = multispace(win_ref, 2, state);
+            } else if column > trailing as isize && list_cell(win_ref, 3) != 0 {
+                state.cell = list_cell(win_ref, 3);
+            } else if column < leading as isize && list_cell(win_ref, 4) != 0 {
+                state.cell = list_cell(win_ref, 4);
+            } else if leading != 0 && list_cell(win_ref, 0) != 0 {
+                state.cell = list_cell(win_ref, 0);
             }
             line.attribute_count = 1;
-            line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
+            line.extra_attribute = attribute(win_ref, WHITESPACE_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         }

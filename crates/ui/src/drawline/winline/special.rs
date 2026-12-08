@@ -18,8 +18,9 @@ pub struct State {
     pub saved_attribute: i32,
 }
 
-unsafe fn tab_cell(w: *mut c_void, index: usize) -> u32 {
-    unsafe { *field::<u32>(w, TAB_OFFSETS[index]) }
+fn tab_cell(w: reovim_state::typed_refs::WindowRef, index: usize) -> u32 {
+    // SAFETY: `w` is a live `WindowRef` and `index` indexes `TAB_OFFSETS`.
+    unsafe { *field::<u32>(w.as_ptr(), TAB_OFFSETS[index]) }
 }
 
 /// # Safety
@@ -40,30 +41,27 @@ pub(super) unsafe fn kernel_special(
     state: &mut State,
 ) {
     unsafe {
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
         let screen = &*screen_host();
         let chartab = crate::value::expression::text::chartab();
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
         }
         if state.code == 9
-            && (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::LIST)
-                == 0
-                || tab_cell(w, 0) != 0)
+            && (*win_ref.field(reovim_state::typed_refs::win::LIST) == 0
+                || tab_cell(win_ref, 0) != 0)
         {
             let mut virtual_column = line.virtual_column;
-            let mut first = tab_cell(w, 0);
-            let mut middle = tab_cell(w, 1);
-            let mut last = tab_cell(w, 2);
-            if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::LIST)
-                != 0
+            let mut first = tab_cell(win_ref, 0);
+            let mut middle = tab_cell(win_ref, 1);
+            let mut last = tab_cell(win_ref, 2);
+            if *win_ref.field(reovim_state::typed_refs::win::LIST) != 0
                 && *field::<u32>(w, LIST_OFFSETS[6]) != 0
                 && state.position.offset_from(text) < leading as isize
             {
                 first = *field::<u32>(w, LIST_OFFSETS[6]);
-                middle = tab_cell(w, 3);
-                last = tab_cell(w, 4);
+                middle = tab_cell(win_ref, 3);
+                last = tab_cell(win_ref, 4);
             }
             let showbreak = crate::options::reovim_get_showbreak_value(w);
             if *showbreak != 0
@@ -149,7 +147,7 @@ pub(super) unsafe fn kernel_special(
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::LIST)
                     != 0
-                && tab_cell(w, 0) != 0
+                && tab_cell(win_ref, 0) != 0
             {
                 tab_length += concealed;
             }
@@ -174,7 +172,7 @@ pub(super) unsafe fn kernel_special(
                 };
                 line.final_cell = last;
                 line.attribute_count = tab_length + 1;
-                line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
+                line.extra_attribute = attribute(win_ref, WHITESPACE_ATTRIBUTE);
                 state.saved_attribute = line.character_attribute;
             } else {
                 line.final_cell = 0;
@@ -227,7 +225,7 @@ pub(super) unsafe fn kernel_special(
             };
             state.eol_pending = false;
             state.position = state.position.wrapping_sub(1);
-            line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
+            line.extra_attribute = attribute(win_ref, ATTENTION_HIGHLIGHT);
             line.attribute_count = 1;
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         } else if state.cell != 0 {
@@ -282,7 +280,7 @@ pub(super) unsafe fn kernel_special(
                 line.extra_pointer = line.extra_pointer.add(1);
             }
             line.attribute_count = line.extra_count + 1;
-            line.extra_attribute = attribute(w, NONTEXT_ATTRIBUTE);
+            line.extra_attribute = attribute(win_ref, NONTEXT_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
             state.cell = super::super::ascii_cell(state.code as u8);
         } else if *crate::startup::globals_retired::VIsual_active

@@ -87,7 +87,10 @@ pub(super) unsafe fn kernel_paint(
                     || (inline && crate::drawline::reovim_has_more_inline_virt(line, byte_column))
                 {
                     out.cell = ext;
-                    line.character_attribute = attribute(w, ATTENTION_HIGHLIGHT);
+                    line.character_attribute = attribute(
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                        ATTENTION_HIGHLIGHT,
+                    );
                     out.code = crate::grid::controller::schar_get_first_codepoint(ext);
                 }
             }
@@ -113,7 +116,13 @@ pub(super) unsafe fn kernel_paint(
             };
             if let Some(kind) = highlight {
                 out.saved_column_attribute = line.character_attribute;
-                line.character_attribute = combine(attribute(w, kind), line.character_attribute);
+                line.character_attribute = combine(
+                    attribute(
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                        kind,
+                    ),
+                    line.character_attribute,
+                );
             }
         }
         if line.filler_todo <= 0 {
@@ -292,37 +301,30 @@ pub struct Prefix {
 }
 
 /// # Safety
-/// Live window and line state obey Native cursor correction/extra-attribute and
-/// precedes-glyph contracts, including the retained pending-extra pointer.
 #[inline(always)]
-pub(super) unsafe fn kernel_prefix(
-    w: *mut c_void,
+pub(super) fn kernel_prefix(
+    w: reovim_state::typed_refs::WindowRef,
     line: &mut LineVars,
     in_current: bool,
     out: &mut Prefix,
 ) {
+    // SAFETY: `w` is a live `WindowRef` on the main editor thread; cursor/extra fields follow Neovim invariants.
     unsafe {
-        let cursor_column = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
+        let cursor_column = *w.field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         if !out.cursor_done
             && line.filler_todo <= 0
             && in_current
-            && crate::screen::reovim_conceal_cursor_line(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
-            )
+            && crate::screen::reovim_conceal_cursor_line(w)
             && (line.virtual_column + line.skip_cells >= cursor_column || out.cell == 0)
         {
             let mut column = line.column - line.bogus_columns;
             if line.virtual_column + line.skip_cells < cursor_column {
                 column += cursor_column - line.virtual_column - line.skip_cells;
             }
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::WCOL) = column;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::WROW) = line.row;
+            *w.field(reovim_state::typed_refs::win::WCOL) = column;
+            *w.field(reovim_state::typed_refs::win::WROW) = line.row;
             out.cursor_done = true;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::VALID) |= CURSOR_VALID;
+            *w.field(reovim_state::typed_refs::win::VALID) |= CURSOR_VALID;
         }
         if line.attribute_count > 0 && !out.search_from_match {
             line.character_attribute = combine(line.character_attribute, line.extra_attribute);
@@ -337,23 +339,13 @@ pub(super) unsafe fn kernel_prefix(
                 }
             }
         }
-        let scrolled = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::WRAP)
-            != 0
-        {
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::SKIPCOL)
-                > 0
-                && line.row == 0
+        let scrolled = if *w.field(reovim_state::typed_refs::win::WRAP) != 0 {
+            *w.field(reovim_state::typed_refs::win::SKIPCOL) > 0 && line.row == 0
         } else {
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::LEFTCOL)
-                > 0
+            *w.field(reovim_state::typed_refs::win::LEFTCOL) > 0
         };
         if out.precedes != 0
-            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::LIST)
-                != 0
+            && *w.field(reovim_state::typed_refs::win::LIST) != 0
             && scrolled
             && line.filler_todo <= 0
             && line.skip_cells <= 0
@@ -374,7 +366,7 @@ pub(super) unsafe fn kernel_prefix(
                 line.extra_count = 1;
                 line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
             }
-            out.cell = *field::<u32>(w, LIST_PRECEDES);
+            out.cell = *field::<u32>(w.as_ptr(), LIST_PRECEDES);
             out.code = crate::grid::controller::schar_get_first_codepoint(out.cell);
             out.saved_third = line.character_attribute;
             line.character_attribute = attribute(w, ATTENTION_HIGHLIGHT);

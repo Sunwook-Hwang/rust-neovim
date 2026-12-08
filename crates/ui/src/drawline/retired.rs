@@ -138,21 +138,25 @@ pub unsafe extern "C-unwind" fn win_line(
 ) -> i32 {
     let mut viewport_size = CharsizeScratch::new();
     let mut check_size = CharsizeScratch::new();
-    // SAFETY: Stack scratch buffers match `CharsizeArg` layout (256 bytes, align 8); caller upholds C-unwind ABI.
-    unsafe {
-        super::winline::controller::reovim_win_line(
-            wp,
-            lnum,
-            startrow,
-            endrow,
-            col_rows,
-            concealed,
-            spv,
-            foldinfo,
-            (&raw mut viewport_size).cast(),
-            (&raw mut check_size).cast(),
+    // SAFETY: Caller passes a valid non-null `wp` and `spv` on the main editor thread.
+    let (win_ref, spell_ref) = unsafe {
+        (
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),
+            &mut *spv,
         )
-    }
+    };
+    super::winline::controller::reovim_win_line(
+        win_ref,
+        lnum,
+        startrow,
+        endrow,
+        col_rows,
+        concealed,
+        spell_ref,
+        foldinfo,
+        &mut viewport_size.0,
+        &mut check_size.0,
+    )
 }
 
 /// `bool use_cursor_line_highlight(win_T *wp, linenr_T lnum)`

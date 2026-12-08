@@ -199,10 +199,10 @@ pub struct Visual {
     pub attr: i32,
 }
 pub(super) use crate::screen::field;
-pub(super) unsafe fn attribute(w: *mut c_void, index: i32) -> i32 {
-    // SAFETY: Caller passes a valid non-null `win_T` pointer and `index` within highlight bounds.
+pub(super) fn attribute(w: WindowRef, index: i32) -> i32 {
+    // SAFETY: `w` is a live `WindowRef` and `index` is within highlight table bounds on the main thread.
     unsafe {
-        let local = WindowRef::from_raw_unchecked(w).read(win_fields::NS_HL_ATTR);
+        let local = w.read(win_fields::NS_HL_ATTR);
         let attrs = if !local.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0
         {
             local
@@ -215,15 +215,18 @@ pub(super) unsafe fn attribute(w: *mut c_void, index: i32) -> i32 {
         *attrs.offset(index as isize)
     }
 }
-/// # Safety
-/// Window, line variables and output follow Native win_line visual preparation contracts.
-pub(super) unsafe fn reovim_winline_visual(
-    w: *mut c_void,
-    line: *mut LineVars,
+
+pub(super) fn reovim_winline_visual(
+    win: WindowRef,
+    line: &mut LineVars,
     in_current: bool,
     foldtext: bool,
-    out: *mut Visual,
+    out: &mut Visual,
 ) {
+    let w = win.as_ptr();
+    let line: *mut LineVars = line;
+    let out: *mut Visual = out;
+    // SAFETY: `win` is a live `WindowRef`, `line`/`out` are valid, and editor visual state is on the main thread.
     unsafe {
         let n = (*line).line;
         let current = *crate::value::window::host::current_win();
@@ -325,7 +328,7 @@ pub(super) unsafe fn reovim_winline_visual(
             }
             if (*line).from_column >= 0 {
                 (*out).area = true;
-                (*out).attr = attribute(w, VISUAL_ATTR);
+                (*out).attr = attribute(win, VISUAL_ATTR);
             }
         } else if reovim_base::editor_globals::highlight_match() != 0
             && w == *crate::value::window::host::current_win()
@@ -389,7 +392,7 @@ pub(super) unsafe fn reovim_winline_visual(
                 (*line).to_column = (*line).from_column + 1;
             }
             (*out).area = true;
-            (*out).attr = attribute(w, SEARCH_ATTR);
+            (*out).attr = attribute(win, SEARCH_ATTR);
         }
     }
 }
@@ -462,15 +465,22 @@ pub struct SpellPreparation {
     pub next_column: i32,
     pub next_index: i32,
 }
-/// # Safety
-/// Spell vars, nextline[300] and Native window follow win_line spelling preparation contracts.
-pub(super) unsafe fn reovim_winline_spell(
-    w: *mut c_void,
+pub(super) fn reovim_winline_spell(
+    win: WindowRef,
     n: i32,
-    sp: *mut crate::screen::SpellVars,
-    nextline: *mut u8,
-    out: *mut SpellPreparation,
+    sp: &mut crate::screen::SpellVars,
+    nextline: &mut [u8],
+    out: &mut SpellPreparation,
 ) {
+    assert!(
+        nextline.len() >= 300,
+        "spell nextline scratch must be >= 300 bytes"
+    );
+    let w = win.as_ptr();
+    let sp: *mut crate::screen::SpellVars = sp;
+    let nextline = nextline.as_mut_ptr();
+    let out: *mut SpellPreparation = out;
+    // SAFETY: `win` is a live `WindowRef`, `nextline` has >= 300 bytes, and spell state runs on the main thread.
     unsafe {
         if n == (*sp).checked_line {
             (*out).checked = (*sp).checked_column;
@@ -542,9 +552,9 @@ pub struct RowState {
 /// # Safety
 /// Row, status column, virtual lines and borrowed line buffers obey Native wrap-row contracts.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_winline_finish_row(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_finish_row(
+    win: WindowRef,
+    line: &mut LineVars,
     end_row: i32,
     start_row: i32,
     left_width: i32,
@@ -555,9 +565,14 @@ pub(super) unsafe fn reovim_winline_finish_row(
     win_offset: i32,
     bg: i32,
     virt: crate::decoration::NativeVec<crate::decoration::VirtLine>,
-    status: *mut crate::statusline::StatusColumn,
-    state: *mut RowState,
+    status: &mut crate::statusline::StatusColumn,
+    state: &mut RowState,
 ) -> bool {
+    let w = win.as_ptr();
+    let line: *mut LineVars = line;
+    let status: *mut crate::statusline::StatusColumn = status;
+    let state: *mut RowState = state;
+    // SAFETY: `win` is a live `WindowRef`, `line`/`status`/`state` are valid, and screen buffers fit `view_width`.
     unsafe {
         let screen = &*screen_host();
         let view = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -890,14 +905,21 @@ pub struct Highlights {
 }
 /// # Safety
 /// Window and outputs are live Native line-rendering storage. Virtual lines borrow decorations.
-pub(super) unsafe fn reovim_winline_highlights(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_highlights(
+    win: WindowRef,
+    line: &mut LineVars,
     wrapped: bool,
-    virtual_lines: *mut crate::decoration::NativeVec<crate::decoration::VirtLine>,
-    status: *mut crate::statusline::StatusColumn,
-    out: *mut Highlights,
+    virtual_lines: &mut crate::decoration::NativeVec<crate::decoration::VirtLine>,
+    status: &mut crate::statusline::StatusColumn,
+    out: &mut Highlights,
 ) {
+    let w = win.as_ptr();
+    let line: *mut LineVars = line;
+    let virtual_lines: *mut crate::decoration::NativeVec<crate::decoration::VirtLine> =
+        virtual_lines;
+    let status: *mut crate::statusline::StatusColumn = status;
+    let out: *mut Highlights = out;
+    // SAFETY: `win` is a live `WindowRef` and all output containers are valid on the main editor thread.
     unsafe {
         let n = (*line).line;
         let plan = crate::screen::RenderPlan::of(w);
@@ -994,7 +1016,7 @@ pub(super) unsafe fn reovim_winline_highlights(
             2,
         ) && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(w) == n
         {
-            (*line).line_attribute = attribute(w, QUICKFIX_ATTR);
+            (*line).line_attribute = attribute(win, QUICKFIX_ATTR);
         }
         if (*line).low_priority_attribute != 0 || (*line).line_attribute != 0 {
             (*out).area = true;
@@ -1003,25 +1025,23 @@ pub(super) unsafe fn reovim_winline_highlights(
 }
 /// # Safety
 /// The window and line variables satisfy the Native inversion preparation contract.
-pub(super) unsafe fn reovim_winline_inversion(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_inversion(
+    win: WindowRef,
+    line: &mut LineVars,
     no_invert: bool,
-    previous: *mut i32,
+    previous: &mut i32,
 ) {
-    // SAFETY: Caller passes valid `win_T`, `LineVars`, and writable `previous` pointer.
-    unsafe {
-        let win_vcol = WindowRef::from_raw_unchecked(w).read(win_fields::VIRTUAL_COLUMN);
-        let (from_col, prev) = apply_visual_inversion(
-            (*line).from_column,
-            (*line).to_column,
-            no_invert,
-            win_vcol,
-            *previous,
-        );
-        (*line).from_column = from_col;
-        *previous = prev;
-    }
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+    let win_vcol = unsafe { win.read(win_fields::VIRTUAL_COLUMN) };
+    let (from_col, prev) = apply_visual_inversion(
+        line.from_column,
+        line.to_column,
+        no_invert,
+        win_vcol,
+        *previous,
+    );
+    line.from_column = from_col;
+    *previous = prev;
 }
 
 #[repr(C)]
@@ -1038,9 +1058,9 @@ pub struct Margins {
 /// All buffers and borrowed vectors belong to Native win_line. Return 1/2/3 preserves
 /// its break/continue/end_check control flow; status-column evaluation may invalidate text.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_winline_margins(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_margins(
+    win: WindowRef,
+    line: &mut LineVars,
     start_row: i32,
     end_row: i32,
     view_width: i32,
@@ -1054,9 +1074,14 @@ pub(super) unsafe fn reovim_winline_margins(
     has_decor: bool,
     provider_end: i32,
     virtual_lines: crate::decoration::NativeVec<crate::decoration::VirtLine>,
-    status: *mut crate::statusline::StatusColumn,
-    out: *mut Margins,
+    status: &mut crate::statusline::StatusColumn,
+    out: &mut Margins,
 ) -> i32 {
+    let w = win.as_ptr();
+    let line: *mut LineVars = line;
+    let status: *mut crate::statusline::StatusColumn = status;
+    let out: *mut Margins = out;
+    // SAFETY: `win` is a live `WindowRef` and all line/status/margin buffers belong to the main editor thread.
     unsafe {
         if cursorline_screen {
             (*line).cursorline_attribute = 0;
@@ -1069,7 +1094,7 @@ pub(super) unsafe fn reovim_winline_margins(
                 &mut *line,
                 super::ascii_cell(reovim_base::editor_globals::cmdwin_type() as u8),
                 1,
-                attribute(w, ATTENTION_HIGHLIGHT),
+                attribute(win, ATTENTION_HIGHLIGHT),
             );
         }
         if let Some(vidx) = resolve_virtual_line_index(
@@ -1129,9 +1154,9 @@ pub(super) unsafe fn reovim_winline_margins(
                 start_row: (*line).start_row,
                 column_rows,
                 draw_status: (*status).draw,
-                above_hl: attribute(w, ABOVE_NUMBER_HIGHLIGHT),
-                below_hl: attribute(w, BELOW_NUMBER_HIGHLIGHT),
-                num_hl: attribute(w, NUMBER_HIGHLIGHT),
+                above_hl: attribute(win, ABOVE_NUMBER_HIGHLIGHT),
+                below_hl: attribute(win, BELOW_NUMBER_HIGHLIGHT),
+                num_hl: attribute(win, NUMBER_HIGHLIGHT),
                 filler_todo: (*line).filler_todo,
             }) {
                 (*line).row += 1;
@@ -1279,7 +1304,8 @@ pub(super) unsafe fn kernel_extra(
                 out.code = b'>' as i32;
                 out.length = 1;
                 out.cell = super::ascii_cell(b'>');
-                out.multi_attribute = attribute(w, ATTENTION_HIGHLIGHT);
+                out.multi_attribute =
+                    attribute(WindowRef::from_raw_unchecked(w), ATTENTION_HIGHLIGHT);
                 if line.cursorline_attribute != 0 {
                     out.multi_attribute = if line.low_priority_attribute != 0 {
                         combine(line.cursorline_attribute, out.multi_attribute)
@@ -1303,7 +1329,8 @@ pub(super) unsafe fn kernel_extra(
                 out.code = b' ' as i32;
                 out.length = 1;
                 line.attribute_count += 1;
-                line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
+                line.extra_attribute =
+                    attribute(WindowRef::from_raw_unchecked(w), ATTENTION_HIGHLIGHT);
             }
         }
         finish_extra_character(line, out, *text_position == 0);
@@ -1344,12 +1371,17 @@ pub struct DiffState {
 }
 /// # Safety
 /// Diff storage follows Native diffline_T, including DB_COUNT=8 and callback ownership.
-pub(super) unsafe fn reovim_winline_diff_prepare(
-    w: *mut c_void,
-    line: *mut LineVars,
-    changes: *mut DiffLine,
-    out: *mut DiffState,
+pub(super) fn reovim_winline_diff_prepare(
+    win: WindowRef,
+    line: &mut LineVars,
+    changes: &mut DiffLine,
+    out: &mut DiffState,
 ) {
+    let w = win.as_ptr();
+    let line: *mut LineVars = line;
+    let changes: *mut DiffLine = changes;
+    let out: *mut DiffState = out;
+    // SAFETY: `win` is a live `WindowRef` and diff helpers run on the main editor thread.
     unsafe {
         let mut status = 0;
         (*line).filler_lines = retired::diff_check_with_linestatus(w, (*line).line, &mut status);
@@ -1519,12 +1551,12 @@ pub struct Priority {
 /// Diff arrays and attribute IDs satisfy the pinned Native diff and highlight contracts.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn kernel_priority(
-    w: *mut c_void,
+pub(super) fn kernel_priority(
+    win: WindowRef,
     line: &mut LineVars,
     column: isize,
-    changes: *mut DiffLine,
-    diff: *mut DiffState,
+    changes: &mut DiffLine,
+    diff: &mut DiffState,
     previous: i32,
     previous_start: i32,
     area: i32,
@@ -1533,6 +1565,9 @@ pub(super) unsafe fn kernel_priority(
     decoration: i32,
     out: &mut Priority,
 ) {
+    let changes: *mut DiffLine = changes;
+    let diff: *mut DiffState = diff;
+    // SAFETY: `win` is a live `WindowRef` and diff/highlight state is valid on the main editor thread.
     unsafe {
         if line.diff_highlight != 0 {
             if (*changes).count > 0
@@ -1565,7 +1600,7 @@ pub(super) unsafe fn kernel_priority(
             {
                 line.diff_highlight = DIFF_FLAGS[3];
             }
-            diff_attribute(w, line);
+            diff_attribute(win, line);
         }
         out.primary = if area != 0 {
             let attr = combine(line.line_attribute, area);
@@ -1645,7 +1680,8 @@ pub(super) unsafe fn kernel_character(
             line.final_cell = 0;
             if area == 0 && search == 0 {
                 line.attribute_count = line.extra_count + 1;
-                line.extra_attribute = attribute(w, NONTEXT_ATTRIBUTE);
+                line.extra_attribute =
+                    attribute(WindowRef::from_raw_unchecked(w), NONTEXT_ATTRIBUTE);
                 out.saved_attribute = line.character_attribute;
             }
         } else if out.length == 0 {
@@ -1655,7 +1691,7 @@ pub(super) unsafe fn kernel_character(
             out.cell = super::ascii_cell(b'>');
             out.code = b'>' as i32;
             out.length = 1;
-            out.multi_attribute = attribute(w, ATTENTION_HIGHLIGHT);
+            out.multi_attribute = attribute(WindowRef::from_raw_unchecked(w), ATTENTION_HIGHLIGHT);
             out.position = out.position.wrapping_sub(1);
             out.decremented = true;
         } else if *out.position != 0 {
@@ -1670,7 +1706,8 @@ pub(super) unsafe fn kernel_character(
             out.length = 1;
             if area == 0 && search == 0 {
                 line.attribute_count = line.extra_count + 1;
-                line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
+                line.extra_attribute =
+                    attribute(WindowRef::from_raw_unchecked(w), ATTENTION_HIGHLIGHT);
                 out.saved_attribute = line.character_attribute;
             }
         }
@@ -1697,8 +1734,8 @@ pub struct Conceal {
 /// substitution and cursor-line mode kernels are called directly in Rust.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn kernel_conceal(
-    w: *mut c_void,
+pub(super) fn kernel_conceal(
+    win: WindowRef,
     line: &mut LineVars,
     syntax_flags: i32,
     syntax_sequence: i32,
@@ -1711,6 +1748,8 @@ pub(super) unsafe fn kernel_conceal(
     decremented: bool,
     out: &mut Conceal,
 ) {
+    let w = win.as_ptr();
+    // SAFETY: `win` is a live `WindowRef` and conceal/decoration state is valid on the main editor thread.
     unsafe {
         let level = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::CONCEAL);
@@ -1792,18 +1831,19 @@ pub mod paint;
 
 pub mod fold;
 
-pub(super) unsafe fn diff_attribute(w: *mut c_void, line: *mut LineVars) {
-    unsafe {
-        (*line).line_attribute = attribute(w, (*line).diff_highlight);
-        if (*line).cursorline_attribute != 0 {
-            (*line).line_attribute = if (*line).low_priority_attribute != 0 {
-                let mixed = combine((*line).cursorline_attribute, (*line).line_attribute);
+pub(super) fn diff_attribute(w: WindowRef, line: &mut LineVars) {
+    line.line_attribute = attribute(w, line.diff_highlight);
+    if line.cursorline_attribute != 0 {
+        // SAFETY: Highlight combine helpers run on the main editor thread.
+        line.line_attribute = unsafe {
+            if line.low_priority_attribute != 0 {
+                let mixed = combine(line.cursorline_attribute, line.line_attribute);
                 let under = crate::highlight::core::abi::reovim_hlcore_hl_get_underline();
                 combine(mixed, under)
             } else {
-                combine((*line).line_attribute, (*line).cursorline_attribute)
-            };
-        }
+                combine(line.line_attribute, line.cursorline_attribute)
+            }
+        };
     }
 }
 pub mod eol;
