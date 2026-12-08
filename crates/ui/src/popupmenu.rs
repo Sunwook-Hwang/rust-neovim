@@ -2462,8 +2462,11 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                     reovim_base::editor_globals::set_no_u_sync(
                                         reovim_base::editor_globals::no_u_sync() - 1,
                                     );
-                                    (*screen_host())
-                                        .update_topline(*crate::value::window::host::current_win());
+                                    (*screen_host()).update_topline(
+                                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                                            *crate::value::window::host::current_win(),
+                                        ),
+                                    );
                                 }
                                 s.visible.set(false);
                                 crate::screen::reovim_update_screen();

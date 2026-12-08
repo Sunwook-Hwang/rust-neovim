@@ -2090,7 +2090,11 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
                 .read(reovim_state::typed_refs::buf::LINES);
             let (begin, end) = clamp_redraw_range(begin_raw, end_raw, count);
             if begin < end {
-                screen::reovim_redraw_buf_range_later(rbuf, 1 + begin, end);
+                screen::reovim_redraw_buf_range_later(
+                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(rbuf),
+                    1 + begin,
+                    end,
+                );
             }
         }
         if has_valid || has_range {
@@ -2158,7 +2162,9 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             crate::cursor::viewport::reovim_validate_cursor(
                 *crate::value::window::host::current_win(),
             );
-            s.update_topline(*crate::value::window::host::current_win());
+            s.update_topline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::window::host::current_win(),
+            ));
             screen::reovim_update_screen();
         }
         if opts.cursor {
@@ -2533,7 +2539,10 @@ fn eval_statusline(
             column.signs = signs.as_mut_ptr();
             column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
             let mut fold = crate::screen::FoldInfo::default();
-            screen::reovim_win_update_cursorline(win, &mut fold);
+            screen::reovim_win_update_cursorline(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
+                &mut fold,
+            );
             column.sign_cursorline = if crate::drawline::reovim_use_cursor_line_highlight(
                 win,
                 line,

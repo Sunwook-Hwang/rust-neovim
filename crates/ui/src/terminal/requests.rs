@@ -444,7 +444,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
         );
         write(buf, h.locked, read::<i32>(buf, h.locked) - 1);
         clear_error_ref(&mut err);
-        status_redraw_buf(buf);
+        status_redraw_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf));
     }
 }
 pub(super) unsafe extern "C" fn reovim_term_settermprop(

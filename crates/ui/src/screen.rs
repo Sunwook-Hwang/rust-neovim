@@ -323,19 +323,17 @@ fn schedule_range(h: &Screen, window: reovim_state::typed_refs::WindowRef, start
         }
     }
 }
-/// # Safety
-/// Window and host point to native editor storage.
-pub unsafe extern "C" fn reovim_redraw_win_range_later(window: *mut c_void, start: i32, end: i32) {
-    // SAFETY: Caller guarantees `window` is a valid non-null `win_T` pointer.
-    let wref = unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(window) };
-    schedule_range(&Screen, wref, start, end);
+/// Schedules a range redraw `[start, end]` on `window`.
+pub fn reovim_redraw_win_range_later(
+    window: reovim_state::typed_refs::WindowRef,
+    start: i32,
+    end: i32,
+) {
+    schedule_range(&Screen, window, start, end);
 }
-/// # Safety
-/// Window and host point to native editor storage.
-pub unsafe extern "C" fn reovim_redraw_winline(window: *mut c_void, line: i32) {
-    // SAFETY: Caller guarantees `window` is a valid non-null `win_T` pointer.
-    let wref = unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(window) };
-    schedule_range(&Screen, wref, line, line);
+/// Schedules a single-line redraw for `line` in `window`.
+pub fn reovim_redraw_winline(window: reovim_state::typed_refs::WindowRef, line: i32) {
+    schedule_range(&Screen, window, line, line);
 }
 /// # Safety
 /// Buffer and host point to native editor storage.
@@ -371,9 +369,14 @@ pub unsafe extern "C" fn reovim_redraw_buf_line_later(buffer: *mut c_void, line:
         }
     }
 }
-/// # Safety
-/// Buffer and host point to native editor storage.
-pub unsafe extern "C" fn reovim_redraw_buf_range_later(buffer: *mut c_void, start: i32, end: i32) {
+/// Schedules a range redraw `[start, end]` on every window showing `buffer`.
+pub fn reovim_redraw_buf_range_later(
+    buffer: reovim_state::typed_refs::BufferRef,
+    start: i32,
+    end: i32,
+) {
+    let buffer = buffer.as_ptr();
+    // SAFETY: Main-thread window list holds live `win_T` pointers.
     unsafe {
         let h = &Screen;
         let mut window = first(h);
@@ -395,9 +398,10 @@ pub unsafe extern "C" fn reovim_redraw_buf_range_later(buffer: *mut c_void, star
         }
     }
 }
-/// # Safety
-/// Buffer and host point to native editor storage.
-pub unsafe extern "C" fn reovim_redraw_buf_status_later(buffer: *mut c_void) {
+/// Marks statuslines/winbars of windows showing `buffer` for redraw.
+pub fn reovim_redraw_buf_status_later(buffer: reovim_state::typed_refs::BufferRef) {
+    let buffer = buffer.as_ptr();
+    // SAFETY: Main-thread window list holds live `win_T` pointers.
     unsafe {
         let h = &Screen;
         let mut window = first(h);
@@ -451,9 +455,10 @@ pub fn reovim_status_redraw_all() {
         }
     }
 }
-/// # Safety
-/// Buffer and host point to native editor windows and redraw flags.
-pub unsafe extern "C" fn reovim_status_redraw_buf(buffer: *mut c_void) {
+/// Schedules statusline redraws for windows showing `buffer`.
+pub fn reovim_status_redraw_buf(buffer: reovim_state::typed_refs::BufferRef) {
+    let buffer = buffer.as_ptr();
+    // SAFETY: Main-thread window list holds live `win_T` pointers.
     unsafe {
         let h = &Screen;
         let global = crate::value::window::reovim_global_stl_height() != 0;
@@ -621,16 +626,9 @@ fn conceal_cursor(h: &Screen, window: reovim_state::typed_refs::WindowRef) -> bo
         )
     }
 }
-/// # Safety
-/// Window and host point to live native editor mode and conceal options.
-pub unsafe extern "C" fn reovim_conceal_cursor_line(window: *const c_void) -> bool {
-    // SAFETY: Caller guarantees `window` is a valid non-null `win_T` pointer.
-    unsafe {
-        conceal_cursor(
-            &Screen,
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut()),
-        )
-    }
+/// Reports whether the cursor line in `window` should be concealed.
+pub fn reovim_conceal_cursor_line(window: reovim_state::typed_refs::WindowRef) -> bool {
+    conceal_cursor(&Screen, window)
 }
 fn cursorline_standout(h: &Screen, window: reovim_state::typed_refs::WindowRef) -> bool {
     // SAFETY: Caller passes a valid WindowRef and live editor window/decoration state.
@@ -647,24 +645,19 @@ fn cursorline_standout(h: &Screen, window: reovim_state::typed_refs::WindowRef) 
         )
     }
 }
-/// # Safety
-/// Window and host point to native editor options and mode state.
-pub unsafe extern "C" fn reovim_win_cursorline_standout(window: *const c_void) -> bool {
-    // SAFETY: Caller guarantees `window` is a valid non-null `win_T` pointer.
-    unsafe {
-        cursorline_standout(
-            &Screen,
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut()),
-        )
-    }
+/// Reports whether the cursorline in `window` should stand out.
+pub fn reovim_win_cursorline_standout(window: reovim_state::typed_refs::WindowRef) -> bool {
+    cursorline_standout(&Screen, window)
 }
-/// # Safety
-/// Window and fold-info output reference live native editor storage.
-pub unsafe extern "C" fn reovim_win_update_cursorline(window: *mut c_void, info: *mut FoldInfo) {
-    // SAFETY: Caller guarantees `window` and `info` point to valid live editor storage.
+/// Updates the cursorline row and fold info for `window`.
+pub fn reovim_win_update_cursorline(
+    win_ref: reovim_state::typed_refs::WindowRef,
+    info: &mut FoldInfo,
+) {
+    let window = win_ref.as_ptr();
+    // SAFETY: `win_ref` is a live `WindowRef` on the main editor thread.
     unsafe {
         let h = &Screen;
-        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
         *win_ref.field(reovim_state::typed_refs::win::CURSORLINE_ROW) =
             if cursorline_standout(h, win_ref) {
                 load(window, crate::value::window::host::win_cursor())
@@ -676,8 +669,8 @@ pub unsafe extern "C" fn reovim_win_update_cursorline(window: *mut c_void, info:
                 win_ref,
                 load(window, crate::value::window::host::win_cursor()),
             );
-            if (*info).level != 0 && (*info).lines > 0 {
-                *win_ref.field(reovim_state::typed_refs::win::CURSORLINE_ROW) = (*info).line;
+            if info.level != 0 && info.lines > 0 {
+                *win_ref.field(reovim_state::typed_refs::win::CURSORLINE_ROW) = info.line;
             }
         }
     }
@@ -727,9 +720,10 @@ pub fn reovim_conceal_check_cursor_line() {
         );
     }
 }
-/// # Safety
-/// Window and host point to live native number/status column caches.
-pub unsafe extern "C" fn reovim_number_width(window: *mut c_void) -> i32 {
+/// Computes the number-column width for `window`.
+pub fn reovim_number_width(window: reovim_state::typed_refs::WindowRef) -> i32 {
+    let window = window.as_ptr();
+    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
     unsafe {
         let d = &crate::decoration::Decorations;
         let mut line = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -807,9 +801,10 @@ pub unsafe extern "C" fn reovim_number_width(window: *mut c_void) -> i32 {
         width
     }
 }
-/// # Safety
-/// Window and host reference native sign-width caches and decoration marktree.
-pub unsafe extern "C" fn reovim_win_redraw_signcols(window: *mut c_void) -> bool {
+/// Checks whether sign columns in `window` changed width and need redraw.
+pub fn reovim_win_redraw_signcols(window: reovim_state::typed_refs::WindowRef) -> bool {
+    let window = window.as_ptr();
+    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
     unsafe {
         let d = &crate::decoration::Decorations;
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -874,9 +869,10 @@ pub unsafe extern "C" fn reovim_win_redraw_signcols(window: *mut c_void) -> bool
             || rebuild
     }
 }
-/// # Safety
-/// Window and host point to native fold-column and minimum-width options.
-pub unsafe extern "C" fn reovim_compute_foldcolumn(window: *mut c_void, col: i32) -> i32 {
+/// Computes the fold-column width for `window` given extra column width `col`.
+pub fn reovim_compute_foldcolumn(window: reovim_state::typed_refs::WindowRef, col: i32) -> i32 {
+    let window = window.as_ptr();
+    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
     unsafe {
         let _h = &Screen;
         let fold = crate::value::window::reovim_win_fdccol_count(window);
@@ -1243,7 +1239,7 @@ screen_export!(reovim_draw_sep_connectors_win, (win: *mut c_void) -> (), h, {
     }
 });
 screen_export!(reovim_win_scroll_lines, (win: *mut c_void, row: i32, count: i32) -> (), h, {
-    if !reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || count == 0 { return; }
+    if !reovim_redrawing(*h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || count == 0 { return; }
     let mut col = 0; let mut row_offset = 0;
     let grid = crate::grid::controller::abi::reovim_grid_grid_adjust(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::GRIDVIEW).cast::<crate::grid::controller::View>(), &mut row_offset, &mut col);
     let width = ((*grid).cols - col).min(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::VIEW_WIDTH));
@@ -1255,7 +1251,7 @@ screen_export!(reovim_win_scroll_lines, (win: *mut c_void, row: i32, count: i32)
 screen_export!(reovim_win_draw_end, (win: *mut c_void, cell: u32, margin: bool, start: i32, end: i32, highlight: i32) -> (), h, {
     debug_assert!((0..HIGHLIGHT_COUNT).contains(&highlight));
     let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::VIEW_WIDTH);
-    let fold = reovim_compute_foldcolumn(win, 0);
+    let fold = reovim_compute_foldcolumn(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), 0);
     let signs = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::SIGN_WIDTH);
     for row in start..end {
         crate::grid::controller::abi::reovim_grid_grid_line_start(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::GRIDVIEW).cast::<crate::grid::controller::View>(), row);
@@ -1264,7 +1260,7 @@ screen_export!(reovim_win_draw_end, (win: *mut c_void, cell: u32, margin: bool, 
             if fold > 0 { n = crate::grid::controller::abi::reovim_grid_grid_line_fill(n, width.min(n + fold), SPACE, retired::reovim_screen_window_highlight(win, FOLD_HL)); }
             if signs > 0 { n = crate::grid::controller::abi::reovim_grid_grid_line_fill(n, width.min(n + signs * 2), SPACE, retired::reovim_screen_window_highlight(win, SIGN_HL)); }
             if (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NUMBER) != 0 || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0) && !core::ffi::CStr::from_ptr((*h.compatibility()).cast()).to_bytes().contains(&b'n') {
-                let number = reovim_number_width(win) + 1;
+                let number = reovim_number_width(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)) + 1;
                 n = crate::grid::controller::abi::reovim_grid_grid_line_fill(n, width.min(n + number), SPACE, retired::reovim_screen_window_highlight(win, NUMBER_HL));
             }
         }
@@ -1334,17 +1330,17 @@ pub fn reovim_clearmode() {
     clear_mode(&Screen);
 }
 screen_export!(safe reovim_skip_showmode, () -> bool, h, {
-    if reovim_base::editor_globals::global_busy() != 0 || reovim_base::editor_globals::msg_silent() != 0 || !reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || (crate::input::buffer::reovim_char_avail() && !*KEY_TYPED) {
+    if reovim_base::editor_globals::global_busy() != 0 || reovim_base::editor_globals::msg_silent() != 0 || !reovim_redrawing(*h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || (crate::input::buffer::reovim_char_avail() && !*KEY_TYPED) {
         reovim_base::editor_globals::set_redraw_mode(true); return true;
     }
     false
 });
 screen_export!(safe reovim_unshowmode, (force: bool) -> (), h, {
-    if !reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || (!force && crate::input::buffer::reovim_char_avail() && !*KEY_TYPED) { reovim_base::editor_globals::set_redraw_cmdline(true); }
+    if !reovim_redrawing(*h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || (!force && crate::input::buffer::reovim_char_avail() && !*KEY_TYPED) { reovim_base::editor_globals::set_redraw_cmdline(true); }
     else { clear_mode(h); }
 });
 screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (), h, {
-    if force || reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
+    if force || reovim_redrawing(*h.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
         crate::cursor::viewport::reovim_validate_cursor(win);
         let mut row = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::WROW);
         let mut col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::WCOL);
@@ -1521,10 +1517,10 @@ screen_export!(safe reovim_screen_resize, (width: i32, height: i32) -> (), h, {
                 SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(false)); reovim_update_screen(); crate::completion::reovim_redrawcmdline();
                 if crate::popupmenu::reovim_pum_drawn() { crate::completion::reovim_cmdline_pum_display(false); }
             } else {
-                h.update_topline(*crate::value::window::host::current_win());
+                h.update_topline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()));
                 if crate::popupmenu::reovim_pum_drawn() { SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(false)); crate::input::complete::reovim_ins_compl_show_pum(); }
                 reovim_update_screen();
-                if reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) { reovim_setcursor(); }
+                if reovim_redrawing(*h.lazyredraw(), reovim_base::editor_globals::do_redraw()) { reovim_setcursor(); }
             }
         }
         crate::ui::reovim_ui_flush();
@@ -1537,7 +1533,7 @@ screen_export!(safe reovim_update_screen, () -> i32, h, {
     let global_status = crate::value::window::reovim_global_stl_height() > 0;
     if SCREEN_FLAGS.with(|f| f.resizing_autocmd.get()) || (*h.default_grid()).chars.is_null() { return 0; }
     if *NEED_DIFF_REDRAW { reovim_display::diff::reovim_diff_redraw(true); }
-    if !reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || reovim_base::editor_globals::updating_screen() || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return 0; }
+    if !reovim_redrawing(*h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || reovim_base::editor_globals::updating_screen() || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return 0; }
     let mut kind = reovim_base::editor_globals::must_redraw();
     reovim_base::editor_globals::set_must_redraw(0); reovim_base::editor_globals::set_updating_screen(true);
     *DISPLAY_TICK = (*DISPLAY_TICK).wrapping_add(1);
@@ -1595,7 +1591,7 @@ screen_export!(safe reovim_update_screen, () -> i32, h, {
     if reovim_base::editor_globals::clear_cmdline() { crate::message::reovim_msg_check_for_delay(false); }
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::REDRAW_TYPE) < 40 {
         let win = *crate::value::window::host::current_win();
-        let width = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NUMBER) != 0 || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0 || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUSCOLUMN) != 0 { reovim_number_width(win) } else { 0 };
+        let width = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NUMBER) != 0 || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0 || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUSCOLUMN) != 0 { reovim_number_width(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)) } else { 0 };
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::NRWIDTH) != width { *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::REDRAW_TYPE) = 40; }
     }
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::REDRAW_TYPE) == 20 { crate::cursor::viewport::reovim_update_curswant(); }
@@ -1637,7 +1633,7 @@ screen_export!(safe reovim_update_screen, () -> i32, h, {
         }
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::REDRAW_TYPE) != 0 {
             if !did_one { did_one = true; reovim_start_search_hl(); }
-            reovim_win_update(win);
+            reovim_win_update(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win));
         }
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::REDR_STATUS) { crate::statusline::reovim_win_redr_winbar(win); crate::statusline::reovim_win_redr_status(win); }
         win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NEXT).cast();
@@ -1793,18 +1789,20 @@ screen_export!(safe reovim_showmode, () -> i32, h, {
 });
 
 pub use crate::value::abi_types::WindowLine;
-/// # Safety
-/// Window/buffer and output state reference live native redraw storage.
-/// This is a region of win_update, not a separately counted original function.
-pub unsafe extern "C" fn reovim_win_update_modified_range(
-    win: *mut c_void,
-    buffer: *mut c_void,
-    redraw_type: *mut i32,
-    top_end: *mut i32,
-    modified_top: *mut i32,
-    modified_bottom: *mut i32,
-    top_to_modified: *mut bool,
+/// Computes modified line ranges and invalidates cached window lines during `win_update`.
+pub fn reovim_win_update_modified_range(
+    win: reovim_state::typed_refs::WindowRef,
+    buffer: reovim_state::typed_refs::BufferRef,
+    redraw_type: &mut i32,
+    rows: &mut UpdateRows,
 ) {
+    let win = win.as_ptr();
+    let buffer = buffer.as_ptr();
+    let top_end = &mut rows.top_end;
+    let modified_top = &mut rows.modified_top;
+    let modified_bottom = &mut rows.modified_bottom;
+    let top_to_modified = &mut rows.top_to_modification;
+    // SAFETY: `win` and `buffer` are live typed refs on the main editor thread.
     unsafe {
         let number_width = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::NUMBER)
@@ -1817,7 +1815,7 @@ pub unsafe extern "C" fn reovim_win_update_modified_range(
                 .cast_const()
                 != 0
         {
-            reovim_number_width(win)
+            reovim_number_width(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win))
         } else {
             0
         };
@@ -1890,7 +1888,10 @@ pub unsafe extern "C" fn reovim_win_update_modified_range(
             let valid_len =
                 usize::try_from(win_ref.read(reovim_state::typed_refs::win::LINES_VALID))
                     .unwrap_or(0);
-            let has_foldcolumn = reovim_compute_foldcolumn(win, 0) > 0;
+            let has_foldcolumn = reovim_compute_foldcolumn(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
+                0,
+            ) > 0;
             let lines = window_lines_mut(win_ref, valid_len);
             let (top, bottom) = concealed_modified_bounds(
                 lines,
@@ -1918,14 +1919,16 @@ pub unsafe extern "C" fn reovim_win_update_modified_range(
     }
 }
 
-/// # Safety
-/// Native redraw fields, line cache and buffer/window pointers remain live.
-pub unsafe extern "C" fn reovim_win_update_top_rows(
-    win: *mut c_void,
-    buffer: *mut c_void,
-    redraw_type: *mut i32,
-    top_end: *mut i32,
+/// Computes top-row redraw bounds and concealed topline for `win_update`.
+pub fn reovim_win_update_top_rows(
+    win: reovim_state::typed_refs::WindowRef,
+    buffer: reovim_state::typed_refs::BufferRef,
+    redraw_type: &mut i32,
+    top_end: &mut i32,
 ) -> i32 {
+    let win = win.as_ptr();
+    let buffer = buffer.as_ptr();
+    // SAFETY: `win` and `buffer` are live typed refs on the main editor thread.
     unsafe {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .field(reovim_state::typed_refs::win::REDRAW_TOP) = 0;
@@ -2165,21 +2168,22 @@ fn compact_modified_window_lines(
     }
     (end_row, destination as i32)
 }
-/// # Safety
-/// Native line-cache allocation includes its sentinel entry and window redraw state stays live.
-pub unsafe extern "C" fn reovim_win_update_scroll_cache(
-    win: *mut c_void,
-    redraw_type: *mut i32,
-    modified_top: i32,
+/// Updates cached scroll regions (`top_end`, `middle_*`, `bottom_*`, `scrolled_down`) in `rows`.
+pub fn reovim_win_update_scroll_cache(
+    win: reovim_state::typed_refs::WindowRef,
+    redraw_type: &mut i32,
     concealed_top: i32,
-    top_end: *mut i32,
-    middle_start: *mut i32,
-    middle_end: *mut i32,
-    bottom_start: *mut i32,
-    bottom_scroll_start: *mut i32,
-    scrolled_down: *mut bool,
+    rows: &mut UpdateRows,
 ) {
-    // SAFETY: Caller guarantees `win` and output pointers are valid and `w_lines` includes its sentinel entry.
+    let win = win.as_ptr();
+    let modified_top = rows.modified_top;
+    let top_end = &mut rows.top_end;
+    let middle_start = &mut rows.middle_start;
+    let middle_end = &mut rows.middle_end;
+    let bottom_start = &mut rows.bottom_start;
+    let bottom_scroll_start = &mut rows.bottom_scroll_start;
+    let scrolled_down = &mut rows.scrolled_down;
+    // SAFETY: `win` is a live `WindowRef` and `w_lines` includes its sentinel entry on the main thread.
     unsafe {
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         if matches!(*redraw_type, 10 | 35 | 20 | 25)
@@ -2312,18 +2316,20 @@ pub unsafe extern "C" fn reovim_win_update_scroll_cache(
     }
 }
 
-/// # Safety
-/// Window line-cache and Visual globals remain live and callbacks follow native column contracts.
-pub unsafe extern "C" fn reovim_win_update_visual(
-    win: *mut c_void,
-    buffer: *mut c_void,
+/// Marks visual-selection changed line ranges in `rows` for `win_update`.
+pub fn reovim_win_update_visual(
+    win: reovim_state::typed_refs::WindowRef,
+    buffer: reovim_state::typed_refs::BufferRef,
     redraw_type: i32,
-    top_end: i32,
-    scrolled_down: bool,
-    middle_start: *mut i32,
-    middle_end: *mut i32,
+    rows: &mut UpdateRows,
 ) {
-    // SAFETY: Caller guarantees window, buffer, and output pointers are valid for the visual redraw pass.
+    let win = win.as_ptr();
+    let buffer = buffer.as_ptr();
+    let top_end = rows.top_end;
+    let scrolled_down = rows.scrolled_down;
+    let middle_start = &mut rows.middle_start;
+    let middle_end = &mut rows.middle_end;
+    // SAFETY: `win` and `buffer` are live typed refs on the main editor thread.
     unsafe {
         let offsets = OLD_VISUAL_FIELDS;
         let visual = crate::value::window::host::visual();
@@ -2545,9 +2551,13 @@ pub unsafe extern "C" fn reovim_win_update_visual(
 
 // Partial window-update kernels use borrowed native state until the full coordinator is moved.
 /// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_win_update_prepare(win: *mut c_void, redraw_type: i32) -> bool {
+/// Prepares `win` for `win_update`, drawing separators and returning `false` if zero-sized.
+pub fn reovim_win_update_prepare(
+    win: reovim_state::typed_refs::WindowRef,
+    redraw_type: i32,
+) -> bool {
+    let win = win.as_ptr();
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     unsafe {
         if redraw_type >= 40 {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -2577,10 +2587,10 @@ pub unsafe extern "C" fn reovim_win_update_prepare(win: *mut c_void, redraw_type
     }
 }
 
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_win_update_skip_column(win: *mut c_void) {
+/// Aligns `w_skipcol` for wrapped lines in `win`.
+pub fn reovim_win_update_skip_column(win: reovim_state::typed_refs::WindowRef) {
+    let win = win.as_ptr();
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     unsafe {
         let _h = &Screen;
         let skip = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -2600,19 +2610,20 @@ pub unsafe extern "C" fn reovim_win_update_skip_column(win: *mut c_void) {
     }
 }
 
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_win_update_modified_scroll(
-    win: *mut c_void,
-    line: i32,
-    index: i32,
-    row: i32,
-    modified_bottom: *mut i32,
-    top_end: *mut i32,
-    bottom_start: *mut i32,
-    bottom_scroll_start: *mut i32,
+/// Scrolls unchanged bottom lines when modified lines changed height during `win_update`.
+pub fn reovim_win_update_modified_scroll(
+    win: reovim_state::typed_refs::WindowRef,
+    state: &mut UpdateRows,
 ) {
+    let win = win.as_ptr();
+    let line = state.line;
+    let index = state.index;
+    let row = state.row;
+    let modified_bottom = &mut state.modified_bottom;
+    let top_end = &mut state.top_end;
+    let bottom_start = &mut state.bottom_start;
+    let bottom_scroll_start = &mut state.bottom_scroll_start;
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     unsafe {
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         let cursor_line = load::<i32>(win, crate::value::window::host::win_cursor());
@@ -3008,16 +3019,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                     && (!state.scrolled_down || state.row >= state.top_end)
                 {
                     state.scrolled_for_modification = true;
-                    reovim_win_update_modified_scroll(
-                        win,
-                        state.line,
-                        state.index,
-                        state.row,
-                        &mut state.modified_bottom,
-                        &mut state.top_end,
-                        &mut state.bottom_start,
-                        &mut state.bottom_scroll_start,
-                    );
+                    reovim_win_update_modified_scroll(win_ref, state);
                 }
                 if fold.lines == 0
                     && state.index < win_ref.read(reovim_state::typed_refs::win::LINES_VALID)
@@ -3198,18 +3200,19 @@ pub unsafe extern "C" fn reovim_win_update_rows(
     }
 }
 
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_win_update_bottom(
-    win: *mut c_void,
-    buffer: *mut c_void,
-    state: *mut UpdateRows,
-    old_bottom: *mut i32,
+/// Finalizes bottom rows and empty-line fills for `win_update`; returns `true` to restart.
+pub fn reovim_win_update_bottom(
+    win: reovim_state::typed_refs::WindowRef,
+    buffer: reovim_state::typed_refs::BufferRef,
+    state: &mut UpdateRows,
+    old_bottom: &mut i32,
 ) -> bool {
+    let win_ref = win;
+    let win = win.as_ptr();
+    let buffer = buffer.as_ptr();
+    // SAFETY: `win` and `buffer` are live typed refs on the main editor thread.
     unsafe {
         let h = &Screen;
-        let state = &mut *state;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .field(reovim_state::typed_refs::win::LAST_CURSORLINE) =
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -3289,7 +3292,7 @@ pub unsafe extern "C" fn reovim_win_update_bottom(
                     attribute,
                 );
                 crate::grid::controller::abi::reovim_grid_grid_line_flush();
-                h.set_empty_rows(win, state.start_row);
+                h.set_empty_rows(win_ref, state.start_row);
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::BOTLINE) = state.line;
             } else if *h.display_flags() & DISPLAY_LASTLINE != 0 {
@@ -3326,7 +3329,7 @@ pub unsafe extern "C" fn reovim_win_update_bottom(
                     attribute,
                 );
                 crate::grid::controller::abi::reovim_grid_grid_line_flush();
-                h.set_empty_rows(win, state.start_row);
+                h.set_empty_rows(win_ref, state.start_row);
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::BOTLINE) = state.line;
             } else {
@@ -3340,7 +3343,7 @@ pub unsafe extern "C" fn reovim_win_update_bottom(
                         .read(reovim_state::typed_refs::win::VIEW_HEIGHT),
                     AT_HIGHLIGHT,
                 );
-                h.set_empty_rows(win, state.start_row);
+                h.set_empty_rows(win_ref, state.start_row);
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::BOTLINE) = state.line;
             }
@@ -3415,7 +3418,7 @@ pub unsafe extern "C" fn reovim_win_update_bottom(
                     .read(reovim_state::typed_refs::win::VIEW_HEIGHT),
                 EOB_HIGHLIGHT,
             );
-            h.set_empty_rows(win, state.row);
+            h.set_empty_rows(win_ref, state.row);
         }
         false
     }
@@ -3439,32 +3442,29 @@ pub struct SpellVars {
     pub capital_column: i32,
     pub capital_line: i32,
 }
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
+/// Redraws a single window `win`.
+pub fn reovim_win_update(win_ref: reovim_state::typed_refs::WindowRef) {
+    let win = win_ref.as_ptr();
+    // SAFETY: `win_ref` is a live `WindowRef` on the main editor thread.
     unsafe {
         let h = &Screen;
         // GridView's first field is its ScreenGrid target.
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+        if win_ref
             .field(reovim_state::typed_refs::win::GRIDVIEW)
             .cast::<*mut crate::compositor::Grid>()
             .read()
             == h.default_grid()
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::COL)
-                >= *h.columns()
+            && win_ref.read(reovim_state::typed_refs::win::COL) >= *h.columns()
         {
             return;
         }
         let mut rows = UpdateRows::initial();
-        let mut redraw_type = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::REDRAW_TYPE);
-        if !reovim_win_update_prepare(win, redraw_type) {
+        let mut redraw_type = win_ref.read(reovim_state::typed_refs::win::REDRAW_TYPE);
+        if !reovim_win_update_prepare(win_ref, redraw_type) {
             return;
         }
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER);
+        let buffer = win_ref.read(reovim_state::typed_refs::win::BUFFER);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
         let saved_interrupt = *h.interrupted();
         *h.interrupted() = false;
         let mut timeout =
@@ -3499,7 +3499,9 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                 .read(reovim_state::typed_refs::win::BUFFER)
                 == reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BUFFER)
-                && reovim_win_redraw_signcols(window)
+                && reovim_win_redraw_signcols(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(window),
+                )
             {
                 crate::cursor::viewport::reovim_changed_line_abv_curs_win(window);
                 reovim_redraw_later(window, 40);
@@ -3511,57 +3513,25 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .field(reovim_state::typed_refs::buf::SIGNCOLS_LAST_MAX) =
             load(buffer, crate::decoration::Decorations.buf_sign_max());
-        h.validate_virtual_column(win);
-        redraw_type = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::REDRAW_TYPE);
-        crate::matches::abi::reovim_match_init_search_hl(
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
-            &mut *SEARCH_HIGHLIGHT,
-        );
-        reovim_win_update_skip_column(win);
-        let number_width_before = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::NRWIDTH);
-        reovim_win_update_modified_range(
-            win,
-            buffer,
-            &mut redraw_type,
-            &mut rows.top_end,
-            &mut rows.modified_top,
-            &mut rows.modified_bottom,
-            &mut rows.top_to_modification,
-        );
+        h.validate_virtual_column(win_ref);
+        redraw_type = win_ref.read(reovim_state::typed_refs::win::REDRAW_TYPE);
+        crate::matches::abi::reovim_match_init_search_hl(win_ref, &mut *SEARCH_HIGHLIGHT);
+        reovim_win_update_skip_column(win_ref);
+        let number_width_before = win_ref.read(reovim_state::typed_refs::win::NRWIDTH);
+        reovim_win_update_modified_range(win_ref, buf_ref, &mut redraw_type, &mut rows);
         let concealed_topline =
-            reovim_win_update_top_rows(win, buffer, &mut redraw_type, &mut rows.top_end);
-        reovim_win_update_scroll_cache(
-            win,
-            &mut redraw_type,
-            rows.modified_top,
-            concealed_topline,
-            &mut rows.top_end,
-            &mut rows.middle_start,
-            &mut rows.middle_end,
-            &mut rows.bottom_start,
-            &mut rows.bottom_scroll_start,
-            &mut rows.scrolled_down,
-        );
-        reovim_win_update_visual(
-            win,
-            buffer,
-            redraw_type,
-            rows.top_end,
-            rows.scrolled_down,
-            &mut rows.middle_start,
-            &mut rows.middle_end,
-        );
+            reovim_win_update_top_rows(win_ref, buf_ref, &mut redraw_type, &mut rows.top_end);
+        reovim_win_update_scroll_cache(win_ref, &mut redraw_type, concealed_topline, &mut rows);
+        reovim_win_update_visual(win_ref, buf_ref, redraw_type, &mut rows);
         let mut cursor_fold = FoldInfo {
             line: 0,
             level: 0,
             low_level: 0,
             lines: 0,
         };
-        reovim_win_update_cursorline(win, &mut cursor_fold);
+        reovim_win_update_cursorline(win_ref, &mut cursor_fold);
         if win == *crate::value::window::host::current_win() {
-            let used = reovim_conceal_cursor_line(*crate::value::window::host::current_win());
+            let used = reovim_conceal_cursor_line(win_ref);
             SCREEN_FLAGS.with(|f| f.conceal_cursor_used.set(used));
         }
         crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win);
@@ -3583,7 +3553,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                 &cursor_fold,
                 restart,
             );
-            if !reovim_win_update_bottom(win, buffer, &mut rows, &mut old_bottom) {
+            if !reovim_win_update_bottom(win_ref, buf_ref, &mut rows, &mut old_bottom) {
                 break;
             }
             restart = true;
@@ -3642,7 +3612,10 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                     *crate::value::window::host::current_win(),
                 )
                 .field(reovim_state::typed_refs::win::VALID) &= !128;
-                h.update_topline(*crate::value::window::host::current_win());
+                let curwin = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::value::window::host::current_win(),
+                );
+                h.update_topline(curwin);
                 if reovim_base::editor_globals::must_redraw() != 0 {
                     let modified = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::value::window::host::current_buf(),
@@ -3656,7 +3629,9 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                         *crate::value::window::host::current_win(),
                         1,
                     );
-                    reovim_win_update(*crate::value::window::host::current_win());
+                    reovim_win_update(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::value::window::host::current_win(),
+                    ));
                     reovim_base::editor_globals::set_must_redraw(0);
                     *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::value::window::host::current_buf(),
@@ -3688,19 +3663,11 @@ fn align_skip_column(skip: i32, first: i32, continuation: i32) -> i32 {
         first + (skip - first) / continuation * continuation
     }
 }
-/// # Safety
-/// Screen dimensions and callback obey Native screen-size contracts.
-pub unsafe extern "C" fn reovim_check_screensize(
-    minimum: unsafe extern "C" fn() -> i32,
-    min_columns: i32,
-) {
-    unsafe {
-        let h = &Screen;
-        check_size(minimum(), min_columns, h);
-    }
+/// Clamps global `Rows` and `Columns` against `(min_rows, min_columns)`.
+pub fn reovim_check_screensize(min_rows: i32, min_columns: i32) {
+    check_size(min_rows, min_columns, &Screen);
 }
-/// # Safety
-/// State and callback obey Native commandline prompt contracts.
+/// Reports whether the command-line number prompt is currently active.
 pub fn reovim_cmdline_number_prompt(mode: i32) -> bool {
     // SAFETY: Cmdline info and UI extension globals are live on the main editor thread.
     unsafe {
@@ -3715,18 +3682,17 @@ pub fn reovim_cmdline_number_prompt(mode: i32) -> bool {
     }
 }
 screen_export!(safe reovim_msg_pos_mode, () -> (), h, { reovim_base::editor_globals::set_msg_col(0);*h.message_row()=*h.rows()-1; });
-/// # Safety
-/// Options, state and callback follow Native redraw contracts.
-pub unsafe extern "C" fn reovim_redrawing(lazy: *const i32, redraw: bool) -> bool {
-    // SAFETY: Caller supplies a valid readable `lazy` flag pointer on the main thread.
+/// Reports whether screen redrawing is currently permitted.
+pub fn reovim_redrawing(lazy: i32, redraw: bool) -> bool {
+    // SAFETY: Main-thread redrawing globals and input buffer state are initialized.
     unsafe {
         let h = &Screen;
         *h.redrawing_disabled() == 0
-            && !(*lazy != 0 && crate::input::buffer::reovim_char_avail() && !*KEY_TYPED && !redraw)
+            && !(lazy != 0 && crate::input::buffer::reovim_char_avail() && !*KEY_TYPED && !redraw)
     }
 }
 screen_export!(safe reovim_setcursor, () -> (), h, { reovim_setcursor_mayforce(*crate::value::window::host::current_win(),false); });
-screen_export!(safe reovim_status_redraw_curbuf, () -> (), h, { reovim_status_redraw_buf(*crate::value::window::host::current_buf()); });
+screen_export!(safe reovim_status_redraw_curbuf, () -> (), h, { reovim_status_redraw_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf())); });
 
 fn check_size(minimum: i32, min_columns: i32, h: &Screen) {
     // SAFETY: Global `Rows` and `Columns` pointers are live on the main editor thread.
@@ -3738,16 +3704,19 @@ fn check_size(minimum: i32, min_columns: i32, h: &Screen) {
 
 impl Screen {
     #[inline]
-    pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_validate_virtcol(a0) }
+    pub(crate) fn validate_virtual_column(&self, win: reovim_state::typed_refs::WindowRef) {
+        // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+        unsafe { crate::cursor::viewport::reovim_validate_virtcol(win.as_ptr()) }
     }
     #[inline]
-    pub(crate) unsafe fn set_empty_rows(&self, a0: *mut c_void, a1: i32) {
-        unsafe { crate::cursor::viewport::reovim_set_empty_rows(a0, a1) }
+    pub(crate) fn set_empty_rows(&self, win: reovim_state::typed_refs::WindowRef, row: i32) {
+        // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+        unsafe { crate::cursor::viewport::reovim_set_empty_rows(win.as_ptr(), row) }
     }
     #[inline]
-    pub(crate) unsafe fn update_topline(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0) }
+    pub(crate) fn update_topline(&self, win: reovim_state::typed_refs::WindowRef) {
+        // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+        unsafe { crate::cursor::viewport::scroll::reovim_update_topline(win.as_ptr()) }
     }
 }
 

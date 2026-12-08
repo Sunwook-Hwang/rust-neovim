@@ -645,7 +645,10 @@ pub(super) unsafe fn reovim_winline_finish_row(
                     .field(reovim_state::typed_refs::win::VIEW_HEIGHT),
                 ATTENTION_HIGHLIGHT,
             );
-            screen.set_empty_rows(w, (*line).row);
+            screen.set_empty_rows(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                (*line).row,
+            );
             (*line).row = end_row;
         }
         if (*line).row == end_row {
@@ -1715,7 +1718,9 @@ pub(super) unsafe fn kernel_conceal(
             && (w != *crate::value::window::host::current_win()
                 || line.line
                     != (*field::<Position>(w, crate::value::window::host::win_cursor())).line
-                || crate::screen::reovim_conceal_cursor_line(w))
+                || crate::screen::reovim_conceal_cursor_line(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                ))
             && (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
             && !(in_visual_area
                 && !core::ffi::CStr::from_ptr(

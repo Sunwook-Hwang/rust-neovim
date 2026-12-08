@@ -588,7 +588,7 @@ pub(crate) use fill_column as reovim_draw_col_fill;
 pub(crate) fn reovim_draw_foldcolumn(win: WindowRef, line: &mut LineVars) {
     // SAFETY: `win` is a live `WindowRef` and `line.offset` points into `linebuf`.
     unsafe {
-        let width = crate::screen::reovim_compute_foldcolumn(win.as_ptr(), 0);
+        let width = crate::screen::reovim_compute_foldcolumn(win, 0);
         if width > 0 {
             let kind = if cursorline_highlight(win, line.line) {
                 CURSOR_FOLD_HIGHLIGHT
@@ -629,7 +629,7 @@ pub(crate) fn reovim_draw_sign(
         let column_attr = window_attribute(win, kind);
         if text[0] != 0 && line.row == line.start_row + line.filler_lines && line.filler_todo <= 0 {
             let width = if number_column {
-                crate::screen::reovim_number_width(win.as_ptr()) + 1
+                crate::screen::reovim_number_width(win) + 1
             } else {
                 2
             };
@@ -766,11 +766,7 @@ pub(crate) fn reovim_get_line_number_str(win: WindowRef, line: i32, buffer: &mut
                 relative
             }
         };
-        (
-            left,
-            number,
-            crate::screen::reovim_number_width(win.as_ptr()),
-        )
+        (left, number, crate::screen::reovim_number_width(win))
     };
     retired::format_line_number(buffer, left, width, number);
 }
@@ -814,7 +810,7 @@ pub(crate) fn reovim_draw_lnum_col(win: WindowRef, line: &mut LineVars) {
             {
                 reovim_draw_sign(true, win, line, 0);
             } else {
-                let width = crate::screen::reovim_number_width(win.as_ptr()) + 1;
+                let width = crate::screen::reovim_number_width(win) + 1;
                 let attr = number_attribute(win, line);
                 if line.row == line.start_row + line.filler_lines
                     && (skipcol == 0 || line.row > 0 || (has_num && has_rel))
@@ -1572,7 +1568,9 @@ pub(crate) fn reovim_draw_statuscol(
                 *number_width = i32::from(
                     win.read(reovim_state::typed_refs::win::NUMBER) != 0
                         || win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0,
-                ) * crate::screen::reovim_number_width(win_ptr);
+                ) * crate::screen::reovim_number_width(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win_ptr),
+                );
             } else {
                 *number_width += (width - column.width).min(MAXIMUM_STATUS_WIDTH - column.width);
                 *win_ptr

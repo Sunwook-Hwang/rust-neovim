@@ -43,17 +43,17 @@ upcall_export!(
 );
 upcall_export!(reovim_upcall_l6s_redraw_buf_later, (buffer: *mut c_void, kind: i32), super::reovim_redraw_buf_later(buffer, kind));
 upcall_export!(safe reovim_upcall_l6s_redraw_curbuf_later, (kind: i32), super::reovim_redraw_curbuf_later(kind));
-upcall_export!(reovim_upcall_l6s_redraw_win_range_later, (window: *mut c_void, start: i32, end: i32), super::reovim_redraw_win_range_later(window, start, end));
-upcall_export!(reovim_upcall_l6s_redraw_winline, (window: *mut c_void, line: i32), super::reovim_redraw_winline(window, line));
+upcall_export!(reovim_upcall_l6s_redraw_win_range_later, (window: *mut c_void, start: i32, end: i32), super::reovim_redraw_win_range_later(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), start, end));
+upcall_export!(reovim_upcall_l6s_redraw_winline, (window: *mut c_void, line: i32), super::reovim_redraw_winline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line));
 upcall_export!(reovim_upcall_l6s_redraw_buf_line_later, (buffer: *mut c_void, line: i32, force: bool), super::redraw_buf_line_later(buffer, line, force));
-upcall_export!(reovim_upcall_l6s_redraw_buf_range_later, (buffer: *mut c_void, start: i32, end: i32), super::reovim_redraw_buf_range_later(buffer, start, end));
-upcall_export!(reovim_upcall_l6s_redraw_buf_status_later, (buffer: *mut c_void), super::reovim_redraw_buf_status_later(buffer));
+upcall_export!(reovim_upcall_l6s_redraw_buf_range_later, (buffer: *mut c_void, start: i32, end: i32), super::reovim_redraw_buf_range_later(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer), start, end));
+upcall_export!(reovim_upcall_l6s_redraw_buf_status_later, (buffer: *mut c_void), super::reovim_redraw_buf_status_later(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)));
 upcall_export!(
     safe reovim_upcall_l6s_status_redraw_all,
     (),
     super::reovim_status_redraw_all()
 );
-upcall_export!(reovim_upcall_l6s_status_redraw_buf, (buffer: *mut c_void), super::status_redraw_buf(buffer));
+upcall_export!(reovim_upcall_l6s_status_redraw_buf, (buffer: *mut c_void), super::status_redraw_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)));
 upcall_export!(
     safe reovim_upcall_l6s_status_redraw_curbuf,
     (),
@@ -65,22 +65,22 @@ upcall_export!(
     super::redraw_statuslines()
 );
 upcall_export!(reovim_upcall_l6s_win_redraw_last_status, (frame: *const c_void), super::reovim_win_redraw_last_status(frame));
-upcall_export!(reovim_upcall_l6s_conceal_cursor_line, (window: *const c_void) -> bool, super::reovim_conceal_cursor_line(window));
-upcall_export!(reovim_upcall_l6s_win_cursorline_standout, (window: *const c_void) -> bool, super::reovim_win_cursorline_standout(window));
+upcall_export!(reovim_upcall_l6s_conceal_cursor_line, (window: *const c_void) -> bool, super::reovim_conceal_cursor_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())));
+upcall_export!(reovim_upcall_l6s_win_cursorline_standout, (window: *const c_void) -> bool, super::reovim_win_cursorline_standout(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())));
 upcall_export!(
     safe reovim_upcall_l6s_conceal_check_cursor_line,
     (),
     super::reovim_conceal_check_cursor_line()
 );
-upcall_export!(reovim_upcall_l6s_number_width, (window: *mut c_void) -> i32, super::reovim_number_width(window));
+upcall_export!(reovim_upcall_l6s_number_width, (window: *mut c_void) -> i32, super::reovim_number_width(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)));
 upcall_export!(safe reovim_upcall_l6s_redraw_custom_title_later, () -> bool, super::reovim_redraw_custom_title_later());
 upcall_export!(safe reovim_upcall_l6s_comp_col, (), super::reovim_comp_col());
 upcall_export!(
-    reovim_upcall_l6s_check_screensize,
+    safe reovim_upcall_l6s_check_screensize,
     (),
     super::retired::check_screensize()
 );
-upcall_export!(reovim_upcall_l6s_redrawing, () -> bool, super::retired::redrawing());
+upcall_export!(safe reovim_upcall_l6s_redrawing, () -> bool, super::retired::redrawing());
 upcall_export!(safe reovim_upcall_l6s_screen_resize, (width: i32, height: i32), super::reovim_screen_resize(width, height));
 upcall_export!(safe reovim_upcall_l6s_update_screen, () -> i32, super::update_screen());
 upcall_export!(safe reovim_upcall_l6s_setcursor, (), super::setcursor());

@@ -307,7 +307,9 @@ pub(super) unsafe fn kernel_prefix(
         if !out.cursor_done
             && line.filler_todo <= 0
             && in_current
-            && crate::screen::reovim_conceal_cursor_line(w)
+            && crate::screen::reovim_conceal_cursor_line(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+            )
             && (line.virtual_column + line.skip_cells >= cursor_column || out.cell == 0)
         {
             let mut column = line.column - line.bogus_columns;
