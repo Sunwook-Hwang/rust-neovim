@@ -35,13 +35,13 @@ fn compute_exit_status(status: i64, signal: i32, win_exit_signal: u8, windows: b
 
 /// # Safety
 /// Caller passes a live `LibuvProc` pointer on the event loop thread.
-pub unsafe fn close(p: *mut c_void) {
+pub unsafe fn reovim_event_libuv_proc_libuv_proc_close(p: *mut c_void) {
     // SAFETY: Caller passes a live `LibuvProc` pointer on the event loop thread.
     unsafe {
         legacy::close_handle(legacy::process_slot(p), Some(legacy::process_closed));
     }
 }
-pub use self::close as reovim_event_libuv_proc_libuv_proc_close;
+pub use self::reovim_event_libuv_proc_libuv_proc_close as close;
 
 pub(crate) unsafe fn handle_process_closed(handle: *mut c_void) {
     // SAFETY: Invoked by libuv once the process handle finishes closing.
