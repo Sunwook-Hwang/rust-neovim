@@ -501,7 +501,9 @@ fn apply_diag_known_field(
                 *seen |= SEEN_COL;
                 Ok(true)
             } else {
-                Ok(vtype == LUA_TNIL)
+                // Upstream `norm_diag`: `d.col = d.col or 0`, so both `nil` and `false` normalize
+                // to the default `0` rather than surviving as extra keys.
+                Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
             }
         }
         b"end_lnum" => {
@@ -510,7 +512,8 @@ fn apply_diag_known_field(
                 *seen |= SEEN_END_LNUM;
                 Ok(true)
             } else {
-                Ok(vtype == LUA_TNIL)
+                // Upstream `norm_diag`: `d.end_lnum = d.end_lnum or d.lnum`.
+                Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
             }
         }
         b"end_col" => {
@@ -519,7 +522,8 @@ fn apply_diag_known_field(
                 *seen |= SEEN_END_COL;
                 Ok(true)
             } else {
-                Ok(vtype == LUA_TNIL)
+                // Upstream `norm_diag`: `d.end_col = d.end_col or d.col or 0`.
+                Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
             }
         }
         b"severity" => {
@@ -2037,56 +2041,169 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
     4
 }
 
+enum RangeBound {
+    Num(f64),
+    NonNum(i32),
+}
+
 enum SeverityFilter {
     Any,
-    Exact(i32),
-    Range { min: i32, max: i32 },
-    Set(Vec<i32>),
+    ExactNum(f64),
+    /// Stack index holding a truthy non-number, non-string, non-table severity filter.
+    ExactRef(i32),
+    Range {
+        min: RangeBound,
+        max: RangeBound,
+    },
+    Set {
+        nums: Vec<f64>,
+        /// Optional stack index of a Lua table mapping non-number truthy severities -> true.
+        ref_tbl: Option<i32>,
+    },
 }
 
 impl SeverityFilter {
-    fn matches(&self, sev: i32) -> bool {
+    fn matches_entry(&self, lua: LuaStack, d: &StoredDiagnostic) -> Result<bool, String> {
         match self {
-            SeverityFilter::Any => true,
-            SeverityFilter::Exact(v) => sev == *v,
-            SeverityFilter::Range { min, max } => sev <= *min && sev >= *max,
-            SeverityFilter::Set(list) => list.contains(&sev),
+            SeverityFilter::Any => Ok(true),
+            SeverityFilter::ExactNum(want) => {
+                if d.severity_ref == LUA_NOREF {
+                    Ok((d.severity as f64) == *want)
+                } else {
+                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
+                    let matched = lua.type_at(-1) == LUA_TNUMBER && lua.to_number(-1) == *want;
+                    lua.set_top(-2);
+                    Ok(matched)
+                }
+            }
+            SeverityFilter::ExactRef(slot) => {
+                if d.severity_ref == LUA_NOREF {
+                    Ok(false)
+                } else {
+                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
+                    let matched = lua.raw_equal(-1, *slot);
+                    lua.set_top(-2);
+                    Ok(matched)
+                }
+            }
+            SeverityFilter::Range { min, max } => {
+                let d_num = if d.severity_ref == LUA_NOREF {
+                    Ok(d.severity as f64)
+                } else {
+                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
+                    let dt = lua.type_at(-1);
+                    let res = if dt == LUA_TNUMBER {
+                        Ok(lua.to_number(-1))
+                    } else {
+                        Err(dt)
+                    };
+                    lua.set_top(-2);
+                    res
+                };
+                let d_val = match d_num {
+                    Ok(v) => v,
+                    Err(dt) => {
+                        let mt = match min {
+                            RangeBound::Num(_) => LUA_TNUMBER,
+                            RangeBound::NonNum(t) => *t,
+                        };
+                        return Err(format!(
+                            "attempt to compare {} with {}",
+                            lua_type_name(dt),
+                            lua_type_name(mt)
+                        ));
+                    }
+                };
+                let min_val = match min {
+                    RangeBound::Num(v) => *v,
+                    RangeBound::NonNum(t) => {
+                        return Err(format!(
+                            "attempt to compare number with {}",
+                            lua_type_name(*t)
+                        ));
+                    }
+                };
+                if d_val.partial_cmp(&min_val).is_none_or(|ord| ord.is_gt()) {
+                    return Ok(false);
+                }
+                let max_val = match max {
+                    RangeBound::Num(v) => *v,
+                    RangeBound::NonNum(t) => {
+                        return Err(format!(
+                            "attempt to compare number with {}",
+                            lua_type_name(*t)
+                        ));
+                    }
+                };
+                Ok(d_val >= max_val)
+            }
+            SeverityFilter::Set { nums, ref_tbl } => {
+                if d.severity_ref == LUA_NOREF {
+                    let s = d.severity as f64;
+                    Ok(nums.contains(&s))
+                } else {
+                    lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
+                    let dt = lua.type_at(-1);
+                    let matched = if dt == LUA_TNUMBER {
+                        let s = lua.to_number(-1);
+                        lua.set_top(-2);
+                        nums.contains(&s)
+                    } else if let Some(tbl_slot) = ref_tbl {
+                        lua.raw_get(*tbl_slot);
+                        let found = lua.to_bool(-1);
+                        lua.set_top(-2);
+                        found
+                    } else {
+                        lua.set_top(-2);
+                        false
+                    };
+                    Ok(matched)
+                }
+            }
         }
     }
+}
 
-    fn matches_entry(&self, d: &StoredDiagnostic) -> bool {
-        if d.severity_ref != LUA_NOREF {
-            return matches!(self, SeverityFilter::Any);
-        }
-        self.matches(d.severity)
-    }
+enum LnumFilter {
+    Any,
+    Num(f64),
+    InvalidType(i32),
 }
 
 struct QueryOpts {
     namespaces: Option<Vec<i64>>,
-    lnum: Option<i32>,
+    lnum: LnumFilter,
     severity: SeverityFilter,
     enabled: Option<bool>,
 }
 
-fn parse_severity_val(lua: LuaStack, idx: i32) -> Result<Option<i32>, String> {
+fn exact_i64(num: f64) -> Option<i64> {
+    if num.is_finite() && num.fract() == 0.0 && num >= i64::MIN as f64 && num <= i64::MAX as f64 {
+        Some(num as i64)
+    } else {
+        None
+    }
+}
+
+fn parse_severity_bound(lua: LuaStack, idx: i32) -> Result<Option<RangeBound>, String> {
     match lua.type_at(idx) {
         LUA_TNIL => Ok(None),
-        LUA_TNUMBER => Ok(Some(lua.to_number(idx) as i32)),
+        LUA_TBOOLEAN if !lua.to_bool(idx) => Ok(None),
+        LUA_TNUMBER => Ok(Some(RangeBound::Num(lua.to_number(idx)))),
         LUA_TSTRING => {
             let sb = lua.bytes_at(idx);
             parse_severity_str(sb)
-                .map(Some)
+                .map(|v| Some(RangeBound::Num(v as f64)))
                 .ok_or_else(|| format!("Invalid severity: {}", String::from_utf8_lossy(sb)))
         }
-        _ => Err("Invalid severity".to_owned()),
+        other => Ok(Some(RangeBound::NonNum(other))),
     }
 }
 
 fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
     let mut q = QueryOpts {
         namespaces: None,
-        lnum: None,
+        lnum: LnumFilter::Any,
         severity: SeverityFilter::Any,
         enabled: None,
     };
@@ -2097,30 +2214,56 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
 
     lua.get_field(opts_idx, c"namespace");
     match lua.type_at(-1) {
+        LUA_TNIL => {}
+        LUA_TBOOLEAN if !lua.to_bool(-1) => {}
         LUA_TNUMBER => {
-            q.namespaces = Some(vec![lua.to_integer(-1) as i64]);
+            q.namespaces = Some(match exact_i64(lua.to_number(-1)) {
+                Some(ns) => vec![ns],
+                None => Vec::new(),
+            });
         }
         LUA_TTABLE => {
             let ns_tbl = lua.get_top();
             let plain = is_plain_table_lua(lua, ns_tbl);
-            let n = lua.obj_len(ns_tbl);
-            let mut v = Vec::with_capacity(n);
-            for i in 1..=n {
-                table_geti_lua(lua, ns_tbl, i as i32, plain);
-                if lua.type_at(-1) == LUA_TNUMBER {
-                    v.push(lua.to_integer(-1) as i64);
+            let mut v = Vec::new();
+            let mut i = 1i32;
+            loop {
+                table_geti_lua(lua, ns_tbl, i, plain);
+                let et = lua.type_at(-1);
+                if et == LUA_TNIL {
+                    lua.set_top(-2);
+                    break;
+                }
+                if et == LUA_TNUMBER
+                    && let Some(ns) = exact_i64(lua.to_number(-1))
+                {
+                    v.push(ns);
                 }
                 lua.set_top(-2);
+                i += 1;
             }
             q.namespaces = Some(v);
         }
-        _ => {}
+        other => {
+            lua.set_top(base);
+            return Err(format!(
+                "bad argument #1 to 'ipairs' (table expected, got {})",
+                lua_type_name(other)
+            ));
+        }
     }
     lua.set_top(base);
 
     lua.get_field(opts_idx, c"lnum");
-    if lua.type_at(-1) == LUA_TNUMBER {
-        q.lnum = Some(lua.to_number(-1) as i32);
+    match lua.type_at(-1) {
+        LUA_TNIL => {}
+        LUA_TBOOLEAN if !lua.to_bool(-1) => {}
+        LUA_TNUMBER => {
+            q.lnum = LnumFilter::Num(lua.to_number(-1));
+        }
+        other => {
+            q.lnum = LnumFilter::InvalidType(other);
+        }
     }
     lua.set_top(base);
 
@@ -2132,38 +2275,124 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
 
     lua.get_field(opts_idx, c"severity");
     let stype = lua.type_at(-1);
-    if stype == LUA_TNUMBER || stype == LUA_TSTRING {
-        if let Some(v) = parse_severity_val(lua, -1)? {
-            q.severity = SeverityFilter::Exact(v);
+    match stype {
+        LUA_TNIL => {
+            lua.set_top(base);
         }
-    } else if stype == LUA_TTABLE {
-        let sev_tbl = lua.get_top();
-        lua.get_field(sev_tbl, c"min");
-        let min_v = parse_severity_val(lua, -1)?;
-        lua.set_top(sev_tbl);
-        lua.get_field(sev_tbl, c"max");
-        let max_v = parse_severity_val(lua, -1)?;
-        lua.set_top(sev_tbl);
-        if min_v.is_some() || max_v.is_some() {
-            q.severity = SeverityFilter::Range {
-                min: min_v.unwrap_or(4),
-                max: max_v.unwrap_or(1),
-            };
-        } else {
-            let plain = is_plain_table_lua(lua, sev_tbl);
-            let n = lua.obj_len(sev_tbl);
-            let mut set = Vec::with_capacity(n);
-            for i in 1..=n {
-                table_geti_lua(lua, sev_tbl, i as i32, plain);
-                if let Some(v) = parse_severity_val(lua, -1)? {
-                    set.push(v);
+        LUA_TBOOLEAN if !lua.to_bool(-1) => {
+            lua.set_top(base);
+        }
+        LUA_TNUMBER => {
+            q.severity = SeverityFilter::ExactNum(lua.to_number(-1));
+            lua.set_top(base);
+        }
+        LUA_TSTRING => {
+            let sb = lua.bytes_at(-1);
+            match parse_severity_str(sb) {
+                Some(v) => {
+                    q.severity = SeverityFilter::ExactNum(v as f64);
+                    lua.set_top(base);
                 }
-                lua.set_top(-2);
+                None => {
+                    let bad = String::from_utf8_lossy(sb).into_owned();
+                    lua.set_top(base);
+                    return Err(format!("Invalid severity: {bad}"));
+                }
             }
-            q.severity = SeverityFilter::Set(set);
+        }
+        LUA_TTABLE => {
+            let sev_tbl = lua.get_top();
+            lua.get_field(sev_tbl, c"min");
+            let min_v = parse_severity_bound(lua, -1)?;
+            lua.set_top(sev_tbl);
+            lua.get_field(sev_tbl, c"max");
+            let max_v = parse_severity_bound(lua, -1)?;
+            lua.set_top(sev_tbl);
+            if min_v.is_some() || max_v.is_some() {
+                q.severity = SeverityFilter::Range {
+                    min: min_v.unwrap_or(RangeBound::Num(4.0)),
+                    max: max_v.unwrap_or(RangeBound::Num(1.0)),
+                };
+                lua.set_top(base);
+            } else {
+                let plain = is_plain_table_lua(lua, sev_tbl);
+                let mut nums = Vec::new();
+                let mut ref_tbl: Option<i32> = None;
+                let mut i = 1i32;
+                loop {
+                    table_geti_lua(lua, sev_tbl, i, plain);
+                    let et = lua.type_at(-1);
+                    if et == LUA_TNIL {
+                        lua.set_top(-2);
+                        break;
+                    }
+                    match et {
+                        LUA_TNUMBER => {
+                            let n = lua.to_number(-1);
+                            if n.is_nan() {
+                                lua.set_top(base);
+                                return Err("table index is NaN".to_owned());
+                            }
+                            nums.push(n);
+                            lua.set_top(-2);
+                        }
+                        LUA_TSTRING => {
+                            let sb = lua.bytes_at(-1);
+                            match parse_severity_str(sb) {
+                                Some(v) => {
+                                    nums.push(v as f64);
+                                    lua.set_top(-2);
+                                }
+                                None => {
+                                    let bad = String::from_utf8_lossy(sb).into_owned();
+                                    lua.set_top(base);
+                                    return Err(format!("Invalid severity: {bad}"));
+                                }
+                            }
+                        }
+                        LUA_TBOOLEAN if !lua.to_bool(-1) => {
+                            lua.set_top(base);
+                            return Err("assertion failed!".to_owned());
+                        }
+                        _ => {
+                            let tbl_slot = match ref_tbl {
+                                Some(s) => s,
+                                None => {
+                                    lua.create_table(0, 4);
+                                    lua.insert(-2);
+                                    let s = lua.get_top() - 1;
+                                    ref_tbl = Some(s);
+                                    s
+                                }
+                            };
+                            lua.push_bool(true);
+                            lua.raw_set(tbl_slot);
+                        }
+                    }
+                    i += 1;
+                }
+                if ref_tbl.is_some() {
+                    lua.replace(sev_tbl);
+                    lua.set_top(sev_tbl);
+                    q.severity = SeverityFilter::Set {
+                        nums,
+                        ref_tbl: Some(sev_tbl),
+                    };
+                } else {
+                    lua.set_top(base);
+                    q.severity = SeverityFilter::Set {
+                        nums,
+                        ref_tbl: None,
+                    };
+                }
+            }
+        }
+        _ => {
+            // Keep the truthy non-number/non-string/non-table filter value on stack at `base + 1`.
+            let slot = lua.get_top();
+            q.severity = SeverityFilter::ExactRef(slot);
         }
     }
-    lua.set_top(base);
     Ok(q)
 }
 
@@ -2782,13 +3011,22 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
                 None
             };
             for d in &ns_store.diags {
-                if !q.severity.matches_entry(d) {
+                if !q.severity.matches_entry(lua, d)? {
                     continue;
                 }
-                if let Some(want_lnum) = q.lnum
-                    && (want_lnum < d.lnum || want_lnum > d.end_lnum)
-                {
-                    continue;
+                match q.lnum {
+                    LnumFilter::Any => {}
+                    LnumFilter::Num(want_lnum) => {
+                        if !(want_lnum >= d.lnum as f64 && want_lnum <= d.end_lnum as f64) {
+                            continue;
+                        }
+                    }
+                    LnumFilter::InvalidType(t) => {
+                        return Err(format!(
+                            "attempt to compare {} with number",
+                            lua_type_name(t)
+                        ));
+                    }
                 }
                 push_stored_diagnostic(
                     lua,
@@ -2875,7 +3113,7 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
 
     let mut counts: BTreeMap<i32, i64> = BTreeMap::new();
     let mut ref_counts: Vec<i32> = Vec::new();
-    STORE.with(|cell| {
+    let res: Result<(), String> = STORE.with(|cell| {
         let store = cell.borrow();
         for (b, ns) in active_pairs {
             let Some(ns_map) = store.bufs.get(&b) else {
@@ -2885,13 +3123,22 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
                 continue;
             };
             for d in &ns_store.diags {
-                if !q.severity.matches_entry(d) {
+                if !q.severity.matches_entry(lua, d)? {
                     continue;
                 }
-                if let Some(want_lnum) = q.lnum
-                    && (want_lnum < d.lnum || want_lnum > d.end_lnum)
-                {
-                    continue;
+                match q.lnum {
+                    LnumFilter::Any => {}
+                    LnumFilter::Num(want_lnum) => {
+                        if !(want_lnum >= d.lnum as f64 && want_lnum <= d.end_lnum as f64) {
+                            continue;
+                        }
+                    }
+                    LnumFilter::InvalidType(t) => {
+                        return Err(format!(
+                            "attempt to compare {} with number",
+                            lua_type_name(t)
+                        ));
+                    }
                 }
                 if d.severity_ref != LUA_NOREF {
                     ref_counts.push(d.severity_ref);
@@ -2900,7 +3147,12 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
                 }
             }
         }
+        Ok(())
     });
+
+    if let Err(e) = res {
+        lua.raise_error(&e);
+    }
 
     // Allocate array part for standard severities 1..=4 so `pairs(counts)`
     // iterates in E->W->I->H order (matching upstream `vim.diagnostic.status()`).
@@ -3060,26 +3312,57 @@ extern "C-unwind" fn diag_namespaces(lua: LuaStack) -> i32 {
 
 /// `vim.rvim.diag_count_sources(bufnr) -> integer`
 extern "C-unwind" fn diag_count_sources(lua: LuaStack) -> i32 {
-    let count = if lua.type_at(1) == LUA_TNUMBER {
-        let b = lua.to_integer(1) as i32;
-        STORE.with(|cell| {
-            let store = cell.borrow();
-            let mut seen: HashSet<&[u8]> = HashSet::new();
-            if let Some(ns_map) = store.bufs.get(&b) {
-                for ns_store in ns_map.values() {
-                    for d in &ns_store.diags {
-                        if d.source.is_some() {
-                            seen.insert(d.source.as_slice(&ns_store.strings));
-                        }
+    if lua.type_at(1) != LUA_TNUMBER {
+        lua.push_integer(0);
+        return 1;
+    }
+    let b = lua.to_integer(1) as i32;
+    let (str_count, ref_sources): (usize, Vec<i32>) = STORE.with(|cell| {
+        let store = cell.borrow();
+        let mut seen: HashSet<&[u8]> = HashSet::new();
+        let mut refs: Vec<i32> = Vec::new();
+        if let Some(ns_map) = store.bufs.get(&b) {
+            for ns_store in ns_map.values() {
+                for d in &ns_store.diags {
+                    if d.source.is_some() {
+                        seen.insert(d.source.as_slice(&ns_store.strings));
+                    } else if d.source_ref != LUA_NOREF {
+                        refs.push(d.source_ref);
                     }
                 }
             }
-            seen.len() as isize
-        })
-    } else {
-        0
-    };
-    lua.push_integer(count);
+        }
+        (seen.len(), refs)
+    });
+
+    let mut total = str_count;
+    if !ref_sources.is_empty() {
+        let base = lua.get_top();
+        lua.create_table(0, ref_sources.len().min(i32::MAX as usize) as i32);
+        let seen_tbl = lua.get_top();
+        for sref in ref_sources {
+            lua.raw_geti(LUA_REGISTRYINDEX, sref);
+            // Upstream: `if source and not seen[source] then seen[source] = true; count = count + 1 end`
+            if lua.to_bool(-1) {
+                lua.push_value(-1);
+                lua.raw_get(seen_tbl);
+                let is_new = lua.type_at(-1) == LUA_TNIL;
+                lua.set_top(-2);
+                if is_new {
+                    lua.push_bool(true);
+                    lua.raw_set(seen_tbl);
+                    total += 1;
+                } else {
+                    lua.set_top(-2);
+                }
+            } else {
+                lua.set_top(-2);
+            }
+        }
+        lua.set_top(base);
+    }
+
+    lua.push_integer(total as isize);
     1
 }
 
