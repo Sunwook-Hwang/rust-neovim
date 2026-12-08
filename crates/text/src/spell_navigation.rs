@@ -17,7 +17,7 @@ use crate::{
         reovim_upcall_l6u_syn_present as syntax_present,
     },
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
 use reovim_base::{garray::GArray, text};
 
@@ -35,7 +35,7 @@ const OFF_B_P_SPO_FLAGS: usize = 1120;
 static spell_expand_need_cap: SyncCell<bool> = SyncCell::new(false);
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Position {
     line: i32,
     col: i32,
@@ -109,8 +109,7 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
                 if p == input || characters::reovim_spell_isword_nmw(p, w) {
                     break;
                 }
-                let mut matched: crate::regex_types::Match = core::mem::zeroed();
-                matched.prog = prog;
+                let mut matched = crate::regex_types::Match::for_prog(prog, false);
                 let hit = crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, p, 0)
                     && matched.end[0] == endpoint;
                 prog = matched.prog;
@@ -135,7 +134,7 @@ unsafe fn move_to(
         if characters::reovim_spell_no_check(w) {
             return 0;
         }
-        let mut found: Position = mem::zeroed();
+        let mut found = Position::default();
         let mut found_len = 0;
         let mut attr = HLF_COUNT;
         let has_syntax = syntax_present(w);
@@ -345,7 +344,13 @@ unsafe fn expand_cap(col: i32) {
 unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
     // SAFETY: caller supplies NUL-terminated `pattern` and writable `matches`.
     unsafe {
-        let mut array: GArray = mem::zeroed();
+        let mut array = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: 0,
+            growsize: 0,
+            data: ptr::null_mut(),
+        };
         spell_suggest_drive::reovim_spell_sugdrive_list(
             &mut array,
             pattern,

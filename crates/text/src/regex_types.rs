@@ -20,3 +20,23 @@ pub struct Match {
     pub col: i32,
     pub ic: bool,
 }
+
+impl Match {
+    #[inline]
+    pub const fn for_prog(prog: *mut Prog, ic: bool) -> Self {
+        Self {
+            prog,
+            start: [core::ptr::null_mut(); 10],
+            end: [core::ptr::null_mut(); 10],
+            col: 0,
+            ic,
+        }
+    }
+}
+
+impl Default for Match {
+    #[inline]
+    fn default() -> Self {
+        Self::for_prog(core::ptr::null_mut(), false)
+    }
+}

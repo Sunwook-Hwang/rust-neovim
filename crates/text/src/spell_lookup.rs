@@ -10,7 +10,7 @@ use crate::{
     spell_models::Language,
     upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, ptr};
 use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
     garray::GArray, grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, utf8,
@@ -47,6 +47,34 @@ pub struct MatchInfo {
     pub mi_win: *mut c_void,
     pub mi_result2: i32,
     pub mi_end2: *mut u8,
+}
+
+impl Default for MatchInfo {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            mi_lp: ptr::null_mut(),
+            mi_word: ptr::null_mut(),
+            mi_end: ptr::null_mut(),
+            mi_fend: ptr::null_mut(),
+            mi_cend: ptr::null_mut(),
+            mi_fword: [0u8; 255],
+            mi_fwordlen: 0,
+            mi_prefarridx: 0,
+            mi_prefcnt: 0,
+            mi_prefixlen: 0,
+            mi_cprefixlen: 0,
+            mi_compoff: 0,
+            mi_compflags: [0u8; 254],
+            mi_complen: 0,
+            mi_compextra: 0,
+            mi_result: 0,
+            mi_capflags: 0,
+            mi_win: ptr::null_mut(),
+            mi_result2: 0,
+            mi_end2: ptr::null_mut(),
+        }
+    }
 }
 const FOLD: i32 = 0;
 const KEEP: i32 = 1;
@@ -547,7 +575,7 @@ unsafe fn check(
         let mut count = count;
         let camel = *field::<u32>(syn, OFF_B_P_SPO_FLAGS) & OPT_SPO_FLAG_CAMEL != 0;
         let mut is_camel = false;
-        let mut state: MatchInfo = mem::zeroed();
+        let mut state = MatchInfo::default();
         let m = &mut state as *mut MatchInfo;
         if (*input).is_ascii_digit() {
             let end = if *input == b'0' && matches!(*input.add(1), b'b' | b'B') {
@@ -637,9 +665,7 @@ unsafe fn check(
             } else if !word_nmw(input, w) {
                 let prog = field::<*mut Prog>(characters::syntax(w), OFF_B_CAP_PROG);
                 if !cap.is_null() && !(*prog).is_null() {
-                    let mut matched: crate::regex_types::Match = core::mem::zeroed();
-                    matched.prog = *prog;
-                    matched.ic = false;
+                    let mut matched = crate::regex_types::Match::for_prog(*prog, false);
                     let result =
                         crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, input, 0);
                     *prog = matched.prog;

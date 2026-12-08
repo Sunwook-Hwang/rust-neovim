@@ -51,11 +51,33 @@ struct BufRefRaw {
     free_count: i32,
 }
 
+impl Default for BufRefRaw {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        }
+    }
+}
+
 #[repr(C)]
 pub struct LoadState {
     pub sl_lang: [u8; 255],
     pub sl_slang: *mut Slang,
     pub sl_nobreak: i32,
+}
+
+impl Default for LoadState {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            sl_lang: [0u8; 255],
+            sl_slang: ptr::null_mut(),
+            sl_nobreak: 0,
+        }
+    }
 }
 
 use crate::spell_characters::syntax;
@@ -143,8 +165,11 @@ unsafe fn load(lang: *mut u8) {
     unsafe {
         let mut filename = [0u8; 85];
         let file = filename.as_mut_ptr();
-        let mut state: LoadState = mem::zeroed();
-        ptr::copy_nonoverlapping(lang, state.sl_lang.as_mut_ptr(), text::length(lang) + 1);
+        let mut state = LoadState::default();
+        let lang_bytes = CStr::from_ptr(lang.cast()).to_bytes();
+        let copy_len = lang_bytes.len().min(state.sl_lang.len() - 1);
+        state.sl_lang[..copy_len].copy_from_slice(&lang_bytes[..copy_len]);
+        state.sl_lang[copy_len] = 0;
         *field::<i32>(current_buffer(), OFF_B_LOCKED) += 1;
         let mut result = 0;
         for round in 1..=2 {
@@ -261,14 +286,19 @@ unsafe fn append(array: *mut GArray, lang: *mut Slang, region: i32, explicit: bo
 pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe {
-        let mut reference: BufRefRaw = mem::zeroed();
+        let mut reference = BufRefRaw::default();
         bufref_init((&raw mut reference).cast(), *field(w, OFF_W_BUFFER));
         if *reovim_spell_language_recursive.get() {
             return ptr::null_mut();
         }
         *reovim_spell_language_recursive.get() = true;
-        let mut array: GArray = mem::zeroed();
-        garray::reovim_ga_init(&mut array, mem::size_of::<Language>() as i32, 2);
+        let mut array = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: mem::size_of::<Language>() as i32,
+            growsize: 2,
+            data: ptr::null_mut(),
+        };
         dictionary::reovim_spell_dictionary_midword_clear(w);
         let spl_bytes =
             CStr::from_ptr((*field::<*const u8>(syntax(w), OFF_B_P_SPL)).cast()).to_bytes();
