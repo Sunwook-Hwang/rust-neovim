@@ -89,6 +89,7 @@ pub static reovim_match_error_texts: Texts = Texts([
 
 /// The static C callback `reovim_match_folding`, ported.
 pub(super) unsafe extern "C" fn reovim_match_folding(win: *mut c_void, line: i32) -> bool {
+    // SAFETY: Caller passes a live `win_T` pointer and line number on the main editor thread.
     unsafe { hasFolding(win, line, core::ptr::null_mut(), core::ptr::null_mut()) }
 }
 /// The ported static callback, for `tests/misc_retired_match_verify.py`.
@@ -102,25 +103,28 @@ pub static reovim_match_native_callbacks: [Callback; 1] =
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `match.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+  // SAFETY: C caller satisfies the `match.c` entry-point contract on the main editor thread.
+  unsafe{$body}
+ }
 }}
-entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),clear_matches(wp));
+entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),clear_matches(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)));
 entry!("init_search_hl",entry_init_search_hl,(wp:*mut c_void,search_hl:*mut Search)->(),
-    init_search_hl(wp,search_hl));
+    init_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&mut *search_hl));
 entry!("prepare_search_hl",entry_prepare_search_hl,(wp:*mut c_void,search_hl:*mut Search,lnum:i32)->(),
-    prepare_search_hl(wp,search_hl,lnum));
+    prepare_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),search_hl,lnum));
 entry!("prepare_search_hl_line",entry_prepare_search_hl_line,(wp:*mut c_void,lnum:i32,mincol:i32,
     line:*mut *mut u8,search_hl:*mut Search,search_attr:*mut i32,from_match:*mut bool)->bool,
-    prepare_search_hl_line(wp,lnum,mincol,line,search_hl,search_attr,from_match));
+    prepare_search_hl_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),lnum,mincol,&mut *line,search_hl,&mut *search_attr,&mut *from_match));
 entry!("update_search_hl",entry_update_search_hl,(wp:*mut c_void,lnum:i32,col:i32,line:*mut *mut u8,
     search_hl:*mut Search,has_match_conc:*mut i32,match_conc:*mut i32,lcs_eol_todo:bool,
     on_last_col:*mut bool,from_match:*mut bool)->i32,
-    update_search_hl(wp,lnum,col,line,search_hl,has_match_conc,match_conc,lcs_eol_todo,on_last_col,
-        from_match));
+    update_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),lnum,col,&mut *line,search_hl,&mut *has_match_conc,&mut *match_conc,lcs_eol_todo,&mut *on_last_col,
+        &mut *from_match));
 entry!("get_prevcol_hl_flag",entry_get_prevcol_hl_flag,(wp:*mut c_void,search_hl:*mut Search,
-    curcol:i32)->bool,get_prevcol_hl_flag(wp,search_hl,curcol));
+    curcol:i32)->bool,get_prevcol_hl_flag(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&*search_hl,curcol));
 entry!("get_search_match_hl",entry_get_search_match_hl,(wp:*mut c_void,search_hl:*mut Search,col:i32,
-    char_attr:*mut i32)->(),get_search_match_hl(wp,search_hl,col,char_attr));
+    char_attr:*mut i32)->(),get_search_match_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),&*search_hl,col,&mut *char_attr));
 // `fptr` is the pointer-sized `EvalFuncData` union; the builtins do not read it.
 entry!("f_clearmatches",entry_f_clearmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
     builtins::f_clearmatches(argvars,rettv));

@@ -2996,7 +2996,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                         + 1;
                 } else {
                     crate::matches::abi::reovim_match_prepare_search_hl(
-                        win,
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
                         SEARCH_HIGHLIGHT,
                         state.line,
                     );
@@ -3463,7 +3463,10 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
         h.validate_virtual_column(win);
         redraw_type = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::REDRAW_TYPE);
-        crate::matches::abi::reovim_match_init_search_hl(win, SEARCH_HIGHLIGHT);
+        crate::matches::abi::reovim_match_init_search_hl(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
+            &mut *SEARCH_HIGHLIGHT,
+        );
         reovim_win_update_skip_column(win);
         let number_width_before = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::NRWIDTH);

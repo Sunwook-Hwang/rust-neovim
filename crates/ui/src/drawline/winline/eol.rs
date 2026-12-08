@@ -25,7 +25,8 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
     offset: *mut i32,
 ) {
     unsafe {
-        let previous = crate::matches::get_prevcol_hl_flag(w, screen_search(), column - 1);
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        let previous = crate::matches::get_prevcol_hl_flag(win_ref, &*screen_search(), column - 1);
         if eol_pending
             && ((area != 0
                 && (*line).virtual_column == (*line).from_column
@@ -52,10 +53,10 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
             }
             if area == 0 && !has_fold {
                 crate::matches::get_search_match_hl(
-                    w,
-                    screen_search(),
+                    win_ref,
+                    &*screen_search(),
                     column,
-                    ptr::addr_of_mut!((*line).character_attribute),
+                    &mut (*line).character_attribute,
                 );
             }
             let attr = if (*line).cursorline_attribute != 0 {

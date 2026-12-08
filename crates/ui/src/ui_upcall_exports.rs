@@ -123,7 +123,8 @@ e!(
 #[unsafe(export_name = "reovim_upcall_l3_match_clear_matches")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void) {
     // SAFETY: caller upholds valid window pointer for `clear_matches`.
-    unsafe { crate::matches::abi::reovim_match_clear_matches(wp) }
+    let win = unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp) };
+    crate::matches::abi::reovim_match_clear_matches(win);
 }
 
 macro_rules! syn_upcall {

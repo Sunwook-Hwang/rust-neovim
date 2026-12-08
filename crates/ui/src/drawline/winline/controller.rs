@@ -269,7 +269,7 @@ pub(crate) unsafe fn reovim_win_line(
         if column_rows == 0 && draw_text && !foldtext {
             let offset = position.offset_from(text) as i32;
             visual.area |= crate::matches::prepare_search_hl_line(
-                w,
+                win_ref,
                 n,
                 offset,
                 &mut text,
@@ -555,7 +555,7 @@ pub(crate) unsafe fn reovim_win_line(
                     if !foldtext && (*line).extra_count == 0 {
                         let offset = position.offset_from(text) as i32;
                         area.search = crate::matches::update_search_hl(
-                            w,
+                            win_ref,
                             n,
                             offset,
                             &mut text,
