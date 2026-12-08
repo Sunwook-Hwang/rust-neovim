@@ -1306,9 +1306,8 @@ fn win_execute_after_live(ctx: &mut ExecuteContext) {
         }
         host::autochdir();
     } else if ctx.status == 1 {
-        // SAFETY: `ctx.cwd` holds a NUL-terminated path captured by `host::dirname_buf`.
-        unsafe {
-            host::chdir(ctx.cwd.as_mut_ptr());
+        if let Ok(cwd) = core::ffi::CStr::from_bytes_until_nul(&ctx.cwd) {
+            host::chdir(cwd);
         }
         if !saved.is_null() {
             let mut cur_buf = host::curbuf_live_mut().expect("live curbuf");

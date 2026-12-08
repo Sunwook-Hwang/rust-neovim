@@ -138,7 +138,7 @@ pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) 
             if number == 1 {
                 (*info).ignorecase = 1;
             } else if (*arg).kind != NUMBER {
-                (*info).function = get_string(arg, false);
+                (*info).function = get_string(&*arg, false);
             } else if number != 0 {
                 (crate::value::typval_retired::reovim_value_message)(
                     crate::value::typval_retired::ctrl_hf::invalid_argument(),
@@ -625,21 +625,18 @@ pub unsafe extern "C" fn reovim_value_clear_empty_dict(value: *mut Value, dict: 
     }
 }
 
-unsafe fn get_string(value: *const Value, checked: bool) -> *const u8 {
-    unsafe {
-        let text = reovim_tv_get_string_buf_chk(
-            value,
-            if checked {
-                crate::value::typval_retired::ctrl_hf::checked_buffer()
-            } else {
-                crate::value::typval_retired::ctrl_hf::unchecked_buffer()
-            },
-        );
-        if !checked && text.is_null() {
-            crate::value::host::empty()
-        } else {
-            text
-        }
+fn get_string(value: &Value, checked: bool) -> *const u8 {
+    let buf = if checked {
+        crate::value::typval_retired::ctrl_hf::checked_buffer()
+    } else {
+        crate::value::typval_retired::ctrl_hf::unchecked_buffer()
+    };
+    // SAFETY: `value` is a live `Value` and `buf` is the matching thread-local scratch buffer.
+    let text = unsafe { reovim_tv_get_string_buf_chk(value, buf) };
+    if !checked && text.is_null() {
+        crate::value::host::empty()
+    } else {
+        text
     }
 }
 macro_rules! support{($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -737,10 +734,10 @@ support!(reovim_value_number,(value:*const Value)->i64,{
     reovim_tv_get_number_chk(value, &mut error)
 });
 support!(reovim_value_get_string,(value:*const Value)->*const u8,{
-    get_string(value, false)
+    value.as_ref().map_or_else(crate::value::host::empty, |v| get_string(v, false))
 });
 support!(reovim_value_string_checked,(value:*const Value)->*const u8,{
-    get_string(value, true)
+    value.as_ref().map_or(ptr::null(), |v| get_string(v, true))
 });
 support!(reovim_value_string_buffer,(value:*const Value,buffer:*mut u8)->*const u8,{
     let result = reovim_tv_get_string_buf_chk(value, buffer);

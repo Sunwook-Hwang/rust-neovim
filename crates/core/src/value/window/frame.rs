@@ -4281,8 +4281,8 @@ unsafe fn do_autocmd_winclosed(window: *mut c_void) {
         let name = WindowDecimal::new(i64::from(live_win.handle()));
         super::host::autocmd_named(
             super::EVENT_WINCLOSED,
-            name.as_ptr(),
-            live_win.read(win::BUFFER),
+            Some(name.as_c_str()),
+            reovim_base::typed_refs::LiveBuffer::from_raw(live_win.read(win::BUFFER)),
         );
         RECURSIVE.store(false, Ordering::Relaxed);
     }
@@ -4490,7 +4490,10 @@ unsafe fn win_fix_current_dir() {
                 );
                 eval_retired::reovim_window_dirchanged(new_dir, scope, true);
             }
-            if super::host::chdir(new_dir) == 0 && *super::host::acd() == 0 && differs {
+            if super::host::chdir(CStr::from_ptr(new_dir.cast())) == 0
+                && *super::host::acd() == 0
+                && differs
+            {
                 let scope = i32::from(
                     LiveWindow::from_raw(*super::host::current_win())
                         .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
@@ -4504,7 +4507,10 @@ unsafe fn win_fix_current_dir() {
             if *super::host::acd() == 0 && differs {
                 eval_retired::reovim_window_dirchanged(*super::GLOBAL_DIR, 2, true);
             }
-            if super::host::chdir(*super::GLOBAL_DIR) == 0 && *super::host::acd() == 0 && differs {
+            if super::host::chdir(CStr::from_ptr((*super::GLOBAL_DIR).cast())) == 0
+                && *super::host::acd() == 0
+                && differs
+            {
                 eval_retired::reovim_window_dirchanged(*super::GLOBAL_DIR, 2, false);
             }
             crate::allocation::xfree((*super::GLOBAL_DIR).cast());
@@ -5119,7 +5125,12 @@ unsafe fn win_new_tabpage(
             entering_window(*super::host::current_win());
             super::host::autocmd(crate::value::window::EVENT_WINNEW);
             super::host::autocmd(super::EVENT_WINENTER);
-            super::host::autocmd_named(super::EVENT_TABNEW, filename, *super::host::current_buf());
+            let filename_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
+            super::host::autocmd_named(
+                super::EVENT_TABNEW,
+                filename_cstr,
+                super::host::curbuf_live(),
+            );
             super::host::autocmd(super::EVENT_TABENTER);
         } else {
             if let Some(mut cur_tab) = super::host::curtab_live_mut() {
@@ -5136,7 +5147,12 @@ unsafe fn win_new_tabpage(
             let result = switch_win_noblock(&mut switch, live_tab.read(tb::CURRENT), tab, true);
             debug_assert_eq!(result, 1);
             super::host::autocmd(crate::value::window::EVENT_WINNEW);
-            super::host::autocmd_named(super::EVENT_TABNEW, filename, *super::host::current_buf());
+            let filename_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
+            super::host::autocmd_named(
+                super::EVENT_TABNEW,
+                filename_cstr,
+                super::host::curbuf_live(),
+            );
             restore_win_noblock_live(&mut switch, true);
         }
         tab
@@ -5601,7 +5617,11 @@ unsafe fn may_trigger_win_scrolled_resized() {
                 } else {
                     *super::host::current_buf()
                 };
-                super::host::autocmd_named(super::EVENT_WINRESIZED, resize_name.as_ptr(), buffer);
+                super::host::autocmd_named(
+                    super::EVENT_WINRESIZED,
+                    Some(resize_name.as_c_str()),
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                );
             }
             super::host::restore_event(event, save.as_mut_ptr().cast());
         }
@@ -5616,7 +5636,11 @@ unsafe fn may_trigger_win_scrolled_resized() {
             } else {
                 *super::host::current_buf()
             };
-            super::host::autocmd_named(super::EVENT_WINSCROLLED, scroll_name.as_ptr(), buffer);
+            super::host::autocmd_named(
+                super::EVENT_WINSCROLLED,
+                Some(scroll_name.as_c_str()),
+                reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+            );
             super::host::restore_event(event, save.as_mut_ptr().cast());
         }
         RECURSIVE.store(false, Ordering::Relaxed);
@@ -5855,7 +5879,11 @@ unsafe fn win_close_othertab(
                     } else {
                         *super::host::current_buf()
                     };
-                    super::host::autocmd_named(super::EVENT_TABCLOSED, name.as_ptr(), buffer);
+                    super::host::autocmd_named(
+                        super::EVENT_TABCLOSED,
+                        Some(name.as_c_str()),
+                        reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    );
                 }
             }
             true
@@ -7014,14 +7042,16 @@ unsafe fn window_goto_file(command: i32, count: i32) {
             != 0
             && *super::host::tab_modifier() == 0
         {
-            window = swbuf_goto_win_with_buf(super::host::find_filename_buffer(filename));
+            window = swbuf_goto_win_with_buf(super::host::find_filename_buffer(CStr::from_ptr(
+                filename.cast(),
+            )));
         }
         if window.is_null() && win_split(0, 0) != 0 {
             if let Some(mut cur_win) = LiveWindowMut::from_raw(*super::host::current_win()) {
                 cur_win.write(reovim_base::typed_refs::win::SCROLLBIND, 0);
                 cur_win.write(reovim_base::typed_refs::win::CURSORBIND, 0);
             }
-            if super::host::edit_filename(filename) == 0 {
+            if super::host::edit_filename(CStr::from_ptr(filename.cast())) == 0 {
                 win_close(*super::host::current_win(), false, false);
                 goto_tabpage_win(old_tab, old_window);
             } else {
@@ -7397,13 +7427,14 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 let mut copy = Vec::with_capacity(len + 1);
                 copy.extend_from_slice(core::slice::from_raw_parts(identifier, len));
                 copy.push(0);
-                super::host::find_path_pattern(
-                    copy.as_mut_ptr(),
-                    len,
-                    count == 0,
-                    command == 105,
-                    count_one,
-                );
+                if let Ok(copy_cstr) = CStr::from_bytes_with_nul(&copy) {
+                    super::host::find_path_pattern(
+                        copy_cstr,
+                        count == 0,
+                        command == 105,
+                        count_one,
+                    );
+                }
                 if let Some(mut cur_win) = LiveWindowMut::from_raw(*super::host::current_win()) {
                     cur_win.write(win::SET_CURSWANT, 1);
                 }
@@ -7536,6 +7567,10 @@ impl WindowDecimal {
     }
     fn as_ptr(&self) -> *const u8 {
         self.bytes[self.start..].as_ptr()
+    }
+    fn as_c_str(&self) -> &CStr {
+        CStr::from_bytes_with_nul(&self.bytes[self.start..])
+            .expect("WindowDecimal is NUL-terminated")
     }
     fn digits(&self) -> &[u8] {
         &self.bytes[self.start..20]
@@ -7998,5 +8033,14 @@ mod frame_geometry_tests {
             core::mem::offset_of!(crate::value::abi_types::Config, footer_chunks),
             super::super::CONFIG_FOOTER
         );
+    }
+
+    #[test]
+    fn window_decimal_as_c_str_and_digits() {
+        for (val, expected) in [(0i64, c"0"), (1000, c"1000"), (-42, c"-42")] {
+            let dec = super::WindowDecimal::new(val);
+            assert_eq!(dec.as_c_str(), expected);
+            assert_eq!(dec.digits(), expected.to_bytes());
+        }
     }
 }

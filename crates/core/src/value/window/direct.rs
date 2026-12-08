@@ -201,9 +201,9 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn find_filename_buffer(name: *const u8) -> *mut c_void {
-        // SAFETY: Caller passes a valid NUL-terminated filename string.
-        unsafe { super::frame::reovim_buflist_findname_exp(name.cast_mut()) }
+    pub(crate) fn find_filename_buffer(name: &CStr) -> *mut c_void {
+        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread.
+        unsafe { super::frame::reovim_buflist_findname_exp(name.as_ptr().cast_mut().cast()) }
     }
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;
@@ -211,16 +211,16 @@ pub mod host_fns {
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
     pub(crate) use crate::filesystem::operations::reovim_os_dirname as dirname;
     #[inline]
-    pub(crate) unsafe fn chdir(path: *const u8) -> i32 {
-        // SAFETY: Caller passes a valid NUL-terminated directory path.
-        unsafe { crate::filesystem::executable::reovim_os_chdir(path, 0) }
+    pub(crate) fn chdir(path: &CStr) -> i32 {
+        // SAFETY: `path` is a valid NUL-terminated directory path on the editor main thread.
+        unsafe { crate::filesystem::executable::reovim_os_chdir(path.as_ptr().cast(), 0) }
     }
     pub(crate) use crate::filesystem::reovim_os_fileid as file_id;
     pub(crate) use crate::paths::native::fnamecmp as compare_filename;
     #[inline]
-    pub(crate) unsafe fn full_name(name: *mut u8) -> *mut u8 {
-        // SAFETY: Caller passes a valid NUL-terminated filename string.
-        unsafe { crate::paths::full_name_save(name, cfg!(unix)) }
+    pub(crate) fn full_name(name: &CStr) -> *mut u8 {
+        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread.
+        unsafe { crate::paths::full_name_save(name.as_ptr().cast_mut().cast(), cfg!(unix)) }
     }
     #[inline]
     pub(crate) unsafe fn slash_adjust(name: *mut u8) {
@@ -237,15 +237,22 @@ pub mod host_fns {
     pub(crate) use crate::paths::after_pathsep as after_path_separator;
     pub(crate) use crate::paths::path_tail as title_path_tail;
     #[inline]
-    pub(crate) unsafe fn buffer_home_replace(
-        buffer: *mut c_void,
-        name: *mut u8,
-        output: *mut u8,
-        size: usize,
+    pub(crate) fn buffer_home_replace(
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+        name: Option<&CStr>,
+        output: &mut [u8],
     ) {
-        // SAFETY: Caller passes a valid buffer pointer (or null) and writable `output` of `size` bytes.
+        let buf_ptr = buffer.map_or(ptr::null(), |b| b.as_ptr().cast_const());
+        let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
+        // SAFETY: `buf_ptr` is null or a live `buf_T`, `name_ptr` is null or NUL-terminated, and `output` is writable for `output.len()` bytes.
         unsafe {
-            crate::environment::home::home_replace_c(buffer.cast_const(), name, output, size, true);
+            crate::environment::home::home_replace_c(
+                buf_ptr,
+                name_ptr,
+                output.as_mut_ptr(),
+                output.len(),
+                true,
+            );
         }
     }
     pub(crate) use crate::filesystem::descriptors::reovim_os_close as close_file;
@@ -261,17 +268,27 @@ pub mod host_fns {
     pub(crate) use crate::filesystem::reovim_os_isdir as is_directory;
     pub(crate) use crate::filesystem::reovim_os_path_exists as file_exists;
     #[inline]
-    pub(crate) unsafe fn copy_file(name: *mut u8, backup: *mut u8) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn copy_file(name: &CStr, backup: &CStr) -> i32 {
+        // SAFETY: `name` and `backup` are valid NUL-terminated C path strings.
         unsafe {
-            crate::filesystem::operations::reovim_os_copy(name, backup, UV_FS_COPYFILE_FICLONE)
+            crate::filesystem::operations::reovim_os_copy(
+                name.as_ptr().cast_mut().cast(),
+                backup.as_ptr().cast_mut().cast(),
+                UV_FS_COPYFILE_FICLONE,
+            )
         }
     }
     pub(crate) use crate::filesystem::operations::reovim_os_setperm as set_permissions;
     #[inline]
-    pub(crate) unsafe fn set_file_owner(name: *mut u8, owner: u64, group: u64) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::filesystem::operations::reovim_os_chown(name, owner as _, group as _) }
+    pub(crate) fn set_file_owner(name: &CStr, owner: u64, group: u64) -> i32 {
+        // SAFETY: `name` is a valid NUL-terminated C path string.
+        unsafe {
+            crate::filesystem::operations::reovim_os_chown(
+                name.as_ptr().cast_mut().cast(),
+                owner as _,
+                group as _,
+            )
+        }
     }
     #[inline]
     pub(crate) fn set_descriptor_owner(fd: i32, owner: u64, group: u64) -> i32 {
@@ -299,11 +316,11 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn mkdir_backup(path: *mut u8, failed: *mut *mut u8) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn mkdir_backup(path: &CStr, failed: &mut *mut u8) -> i32 {
+        // SAFETY: `path` is a valid NUL-terminated C path string and `failed` is a valid out-pointer.
         unsafe {
             crate::filesystem::operations::reovim_os_mkdir_recurse(
-                path,
+                path.as_ptr().cast_mut().cast(),
                 0o755,
                 failed,
                 ptr::null_mut(),
@@ -549,14 +566,14 @@ pub mod host_fns {
         emit_msg(text, 0);
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_truncate(text: *mut u8) -> *mut u8 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::message::reovim_msg_trunc(text, false, 0) }
+    pub(crate) fn fileinfo_truncate(text: &CStr) -> *mut u8 {
+        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+        unsafe { crate::message::reovim_msg_trunc(text.as_ptr().cast_mut().cast(), false, 0) }
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_keep_message(text: *mut u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::message::reovim_set_keep_msg(text, 0) }
+    pub(crate) fn fileinfo_keep_message(text: &CStr) {
+        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
+        unsafe { crate::message::reovim_set_keep_msg(text.as_ptr().cast_mut().cast(), 0) }
     }
     #[inline]
     pub(crate) fn list_message_kind() {
@@ -569,10 +586,10 @@ pub mod host_fns {
         unsafe { crate::message::msg_putchar(b'\n' as i32) }
     }
     #[inline]
-    pub(crate) unsafe fn list_message_output(text: *mut u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn list_message_output(text: &CStr) {
+        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
         unsafe {
-            crate::message::reovim_msg_outtrans(text, 0, false);
+            crate::message::reovim_msg_outtrans(text.as_ptr().cast_mut().cast(), 0, false);
         }
     }
     #[inline]
@@ -673,10 +690,16 @@ pub mod host_fns {
         apply_autocmd_buf(event, None);
     }
     #[inline]
-    pub(crate) unsafe fn autocmd_named(event: i32, name: *const u8, b: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn autocmd_named(
+        event: i32,
+        name: Option<&CStr>,
+        b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    ) {
+        let name_ptr = name.map_or(ptr::null(), |n| n.as_ptr().cast());
+        let buf_ptr = b.map_or(ptr::null_mut(), |buf| buf.as_ptr());
+        // SAFETY: `name_ptr` is null or NUL-terminated and `buf_ptr` is null or a live `buf_T` on the main thread.
         unsafe {
-            crate::autocmd::apply_autocmds(event, name, name, false, b);
+            crate::autocmd::apply_autocmds(event, name_ptr, name_ptr, false, buf_ptr);
         }
     }
     #[inline]
@@ -712,17 +735,21 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_event(
+    pub(crate) fn write_event(
         event: i32,
-        name: *mut u8,
-        io: *mut u8,
-        buffer: *mut c_void,
-        args: *mut c_void,
+        name: Option<&CStr>,
+        io: Option<&CStr>,
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+        args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     ) -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
+        let io_ptr = io.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
+        let buf_ptr = buffer.map_or(ptr::null_mut(), |b| b.as_ptr());
+        let args_ptr = args.map_or(ptr::null_mut(), |a| a.as_ptr());
+        // SAFETY: All pointer arguments are either null or validated live refs/CStr on the editor main thread.
         unsafe {
             crate::autocmd::dispatch::reovim_autocmd_apply_exarg(
-                event, name, io, false, buffer, args,
+                event, name_ptr, io_ptr, false, buf_ptr, args_ptr,
             )
         }
     }
@@ -1032,14 +1059,14 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_save_number as write_undo_save_number;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_unchanged as write_undo_unchanged;
     #[inline]
-    pub(crate) unsafe fn write_undo(buffer: *mut c_void, hash: *mut u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn write_undo(buffer: reovim_base::typed_refs::LiveBuffer<'_>, hash: &mut [u8; 32]) {
+        // SAFETY: `buffer` is a live `buf_T` and `hash` is a 32-byte SHA-256 digest buffer on the main thread.
         unsafe {
             crate::upcalls_l2_storage::reovim_upcall_l2s_undo_write_file(
                 ptr::null(),
                 false,
-                buffer,
-                hash,
+                buffer.as_ptr(),
+                hash.as_mut_ptr(),
             )
         }
     }
@@ -1073,11 +1100,11 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_nv_ident as identify;
     #[inline]
-    pub(crate) unsafe fn find_identifier(text: *mut *mut u8) -> usize {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn find_identifier(text: &mut *mut u8) -> usize {
+        // SAFETY: `text` is a valid out-pointer for the cursor identifier slice on the editor main thread.
         unsafe {
             crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor(
-                text.cast(),
+                (text as *mut *mut u8).cast(),
                 FIND_IDENT,
                 ptr::null_mut(),
             )
@@ -1119,12 +1146,12 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn regex_compile(pattern: *mut u8) -> *mut c_void {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn regex_compile(pattern: &CStr) -> *mut c_void {
+        // SAFETY: `pattern` is a valid NUL-terminated regex string on the editor main thread.
         unsafe {
             let magic = crate::options::reovim_magic_isset();
             crate::upcalls_l3::reovim_upcall_l3_vim_regcomp(
-                pattern,
+                pattern.as_ptr().cast_mut().cast(),
                 if magic { RE_MAGIC } else { 0 },
             )
             .cast()
@@ -1140,21 +1167,20 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_extmark_free_all as free_extmarks;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_clear_click_defs as clear_click;
     #[inline]
-    pub(crate) unsafe fn build_title(
-        window: *mut c_void,
-        output: *mut u8,
-        size: usize,
-        format: *mut u8,
+    pub(crate) fn build_title(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        output: &mut [u8],
+        format: &CStr,
         icon: bool,
         width: i32,
     ) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        // SAFETY: `window` is a live `win_T`, `output` is writable for `output.len()` bytes, and `format` is a valid CStr.
         unsafe {
             crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_stl_str_hl(
-                window,
-                output,
-                size,
-                format,
+                window.as_ptr(),
+                output.as_mut_ptr(),
+                output.len(),
+                format.as_ptr().cast_mut().cast(),
                 if icon {
                     K_OPT_ICONSTRING
                 } else {
@@ -1172,12 +1198,12 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     #[inline]
-    pub(crate) unsafe fn buffer_trailing_error(argument: *mut u8) -> *mut u8 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn buffer_trailing_error(argument: &CStr) -> *mut u8 {
+        // SAFETY: `argument` is a valid NUL-terminated C string on the editor main thread.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
                 c"E488: Trailing characters: %s".as_ptr().cast(),
-                argument,
+                argument.as_ptr().cast_mut().cast(),
             )
         }
     }
@@ -1207,19 +1233,13 @@ pub mod host_fns {
     }
     pub use crate::event::channel::reovim_channel_job_running_native as job_running;
     #[inline]
-    pub(crate) unsafe fn find_path_pattern(
-        text: *mut u8,
-        len: usize,
-        first: bool,
-        any: bool,
-        count: i32,
-    ) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn find_path_pattern(text: &CStr, first: bool, any: bool, count: i32) {
+        // SAFETY: `text` is a valid NUL-terminated C string with byte length `text.to_bytes().len()`.
         unsafe {
             crate::upcalls_l3::reovim_upcall_l3_find_pattern_in_path(
-                text,
+                text.as_ptr().cast_mut().cast(),
                 0,
-                len,
+                text.to_bytes().len(),
                 true,
                 first,
                 if any { FIND_ANY } else { FIND_DEFINE },
@@ -1422,12 +1442,12 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc as alloc_window_grid;
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all as status_redraw_all;
     #[inline]
-    pub(crate) unsafe fn edit_filename(name: *const u8) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn edit_filename(name: &CStr) -> i32 {
+        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 0,
-                name.cast_mut(),
+                name.as_ptr().cast_mut().cast(),
                 ptr::null_mut(),
                 ptr::null_mut(),
                 0,
@@ -1626,11 +1646,14 @@ pub mod host_fns {
         });
     }
     #[inline]
-    pub(crate) unsafe fn copy_file_xattr(name: *mut u8, backup: *mut u8) {
+    pub(crate) fn copy_file_xattr(name: &CStr, backup: &CStr) {
         #[cfg(target_os = "linux")]
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        // SAFETY: `name` and `backup` are valid NUL-terminated C path strings.
         unsafe {
-            crate::filesystem::attributes::os_copy_xattr(name, backup);
+            crate::filesystem::attributes::os_copy_xattr(
+                name.as_ptr().cast_mut().cast(),
+                backup.as_ptr().cast_mut().cast(),
+            );
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -1639,14 +1662,20 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as write_check_secure;
     #[inline]
-    pub(crate) unsafe fn write_skip_file(list: *mut u8, sfname: *mut u8, ffname: *mut u8) -> bool {
+    pub(crate) fn write_skip_file(
+        list: &CStr,
+        sfname: Option<&CStr>,
+        ffname: Option<&CStr>,
+    ) -> bool {
         let mut buf = [0u8; 4096];
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        let sfname_ptr = sfname.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+        let ffname_ptr = ffname.map_or(ptr::null_mut(), |f| f.as_ptr().cast_mut().cast());
+        // SAFETY: `list` is NUL-terminated, `sfname_ptr`/`ffname_ptr` are null or NUL-terminated, and `buf` is a 4096-byte scratch buffer.
         unsafe {
             crate::upcalls_l2::reovim_upcall_l2_match_file_pat_list(
-                list,
-                sfname,
-                ffname,
+                list.as_ptr().cast_mut().cast(),
+                sfname_ptr,
+                ffname_ptr,
                 buf.as_mut_ptr(),
                 buf.len(),
             )
@@ -1654,18 +1683,14 @@ pub mod host_fns {
     }
     pub(crate) use crate::filesystem::operations::os_fsync as write_fsync;
     #[inline]
-    pub(crate) unsafe fn write_character_convert(
-        encoding: *mut u8,
-        temp: *mut u8,
-        name: *mut u8,
-    ) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn write_character_convert(encoding: &CStr, temp: &CStr, name: &CStr) -> i32 {
+        // SAFETY: `encoding`, `temp`, and `name` are valid NUL-terminated C strings on the editor main thread.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
                 c"utf-8".as_ptr().cast(),
-                encoding,
-                temp,
-                name,
+                encoding.as_ptr().cast_mut().cast(),
+                temp.as_ptr().cast_mut().cast(),
+                name.as_ptr().cast_mut().cast(),
             )
         }
     }
@@ -1751,17 +1776,13 @@ pub mod host_fns {
         );
     }
     #[inline]
-    pub(crate) unsafe fn buffer_is_fifo(name: *mut u8) -> bool {
+    pub(crate) fn buffer_is_fifo(name: Option<&CStr>) -> bool {
         #[cfg(unix)]
-        // SAFETY: Caller provides a valid NUL-terminated path pointer (or null).
-        unsafe {
-            let perm = crate::filesystem::os_getperm(name);
-            let path_bytes = if name.is_null() {
-                None
-            } else {
-                Some(CStr::from_ptr(name.cast()).to_bytes())
-            };
-            classify_fifo_perm(perm, path_bytes)
+        {
+            let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
+            // SAFETY: `name_ptr` is null or a valid NUL-terminated C path string.
+            let perm = unsafe { crate::filesystem::os_getperm(name_ptr) };
+            classify_fifo_perm(perm, name.map(CStr::to_bytes))
         }
         #[cfg(not(unix))]
         {

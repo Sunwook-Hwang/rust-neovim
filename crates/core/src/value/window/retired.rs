@@ -8,7 +8,6 @@
     clippy::missing_safety_doc
 )]
 
-use crate::maps::Map;
 use crate::options::OptionSet;
 use core::{
     ffi::c_void,
@@ -36,26 +35,6 @@ const LOGLVL_DBG: i32 = 1;
 
 use crate::startup::globals_retired::tabpage_handles;
 use crate::startup::globals_retired::window_handles;
-unsafe fn map_put_ref_int_ptr_t(
-    map: *mut Map,
-    key: i32,
-    key_alloc: *mut *mut i32,
-    new_item: *mut bool,
-) -> *mut *mut c_void {
-    // SAFETY: Caller passes a valid `Map*` and optional out-pointers on the main thread.
-    unsafe {
-        crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
-            map.cast(),
-            key,
-            key_alloc,
-            new_item,
-        )
-    }
-}
-unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
-    // SAFETY: Caller passes a valid `Map*` and optional `key_alloc` out-pointer on the main thread.
-    unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
-}
 
 #[inline]
 fn frame_layout_label(layout: i32) -> &'static str {
@@ -155,7 +134,7 @@ pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
             return;
         };
         let handle = win_ref.read(win::HANDLE);
-        let slot = map_put_ref_int_ptr_t(
+        let slot = crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
             window_handles.get().cast(),
             handle,
             ptr::null_mut(),
@@ -171,7 +150,11 @@ pub unsafe extern "C" fn reovim_window_unregister_window(p: *mut c_void) {
             return;
         };
         let handle = win_ref.read(win::HANDLE);
-        map_del_int_ptr_t(window_handles.get().cast(), handle, ptr::null_mut());
+        crate::foundations::map_retired::int_key::v_ptr::map_del(
+            window_handles.get().cast(),
+            handle,
+            ptr::null_mut(),
+        );
     }
 }
 pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
@@ -181,7 +164,7 @@ pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
             return;
         };
         let handle = tp_ref.read(tab::HANDLE);
-        let slot = map_put_ref_int_ptr_t(
+        let slot = crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
             tabpage_handles.get().cast(),
             handle,
             ptr::null_mut(),
@@ -197,7 +180,11 @@ pub unsafe extern "C" fn reovim_window_delete_tab_handle(p: *mut c_void) {
             return;
         };
         let handle = tp_ref.read(tab::HANDLE);
-        map_del_int_ptr_t(tabpage_handles.get().cast(), handle, ptr::null_mut());
+        crate::foundations::map_retired::int_key::v_ptr::map_del(
+            tabpage_handles.get().cast(),
+            handle,
+            ptr::null_mut(),
+        );
     }
 }
 /// # Safety

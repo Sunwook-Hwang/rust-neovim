@@ -80,43 +80,46 @@ unsafe fn push_dict_frame(
 // A shared container is detached without constructing a frame that would be
 // immediately popped. Empty containers skip copy-ID checking in Native too.
 #[inline]
-unsafe fn detach_shared(value: *mut Value, copy_id: i32) -> bool {
-    // SAFETY: Caller guarantees `value` points to a valid initialized `Value`.
-    unsafe {
-        let detached = match (*value).kind {
-            LIST => {
-                let list = (*value).data.list;
+fn detach_shared(value: &mut Value, copy_id: i32) -> bool {
+    let detached = match value.kind {
+        LIST => {
+            // SAFETY: `value.kind == LIST` guarantees `value.data.list` is the active union field and points to null or a live `List`.
+            unsafe {
+                let list = value.data.list;
                 if !list.is_null()
                     && (*list).refs > 1
                     && ((*list).len == 0 || (*list).copy_id != copy_id)
                 {
                     (*list).refs -= 1;
-                    (*value).data.list = ptr::null_mut();
+                    value.data.list = ptr::null_mut();
                     true
                 } else {
                     false
                 }
             }
-            DICT => {
-                let dict = (*value).data.dict;
+        }
+        DICT => {
+            // SAFETY: `value.kind == DICT` guarantees `value.data.dict` is the active union field and points to null or a live `Dict`.
+            unsafe {
+                let dict = value.data.dict;
                 if !dict.is_null()
                     && (*dict).refs > 1
                     && ((*dict).table.used == 0 || (*dict).copy_id != copy_id)
                 {
                     (*dict).refs -= 1;
-                    (*value).data.dict = ptr::null_mut();
+                    value.data.dict = ptr::null_mut();
                     true
                 } else {
                     false
                 }
             }
-            _ => false,
-        };
-        if detached {
-            (*value).lock = 0;
         }
-        detached
+        _ => false,
+    };
+    if detached {
+        value.lock = 0;
     }
+    detached
 }
 
 unsafe fn one(stack: &mut Vec<ClearFrame>, value: *mut Value, copy_id: i32) -> bool {
@@ -127,7 +130,7 @@ unsafe fn one(stack: &mut Vec<ClearFrame>, value: *mut Value, copy_id: i32) -> b
         if (*value).kind != UNKNOWN && clear_scalar(value) {
             return true;
         }
-        if detach_shared(value, copy_id) {
+        if detach_shared(&mut *value, copy_id) {
             return true;
         }
         match (*value).kind {
@@ -221,7 +224,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
             return 1;
         }
         let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
-        if detach_shared(value, copy_id) {
+        if detach_shared(&mut *value, copy_id) {
             return 1;
         }
         if (*value).kind == PARTIAL {
