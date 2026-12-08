@@ -1,7 +1,7 @@
 //! Tag presentation shares the canonical message, stack, parser and value owners.
 use super::{Pointers, stack::Entry};
 use crate::value;
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_NUMBER: usize = 0;
 const PRIORITY_MASK: usize = 7;
 const COMMAND_SIZE: i32 = 1024;
@@ -226,8 +226,8 @@ pub(crate) unsafe fn reovim_tag_print_matches(
         let w = (*super::retired::curwin_ptr()).cast::<u8>();
         let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
         let index = *w.add(super::function::WINDOW_INDEX).cast::<i32>();
-        let mut t = MaybeUninit::<Pointers>::uninit();
-        let t = t.as_mut_ptr();
+        let mut t = Pointers::default();
+        let t = &raw mut t;
         super::parse_match(*matches, t);
         let mut taglen = ((*t).name_end.offset_from((*t).name).wrapping_add(2) as i32).max(18);
         if taglen > (*crate::message::host::columns()).wrapping_sub(25) {
@@ -447,8 +447,8 @@ pub(crate) unsafe fn reovim_tag_location_list(
         let mut name = [0u8; 129];
         let mut fname = Vec::with_capacity(super::files::MAX_PATH + 1);
         let list = value::reovim_tv_list_alloc(0);
-        let mut t = MaybeUninit::<Pointers>::uninit();
-        let t = t.as_mut_ptr();
+        let mut t = Pointers::default();
+        let t = &raw mut t;
         for i in 0..count {
             super::parse_match(*matches.add(i as usize), t);
             let len = ((*t).name_end.offset_from((*t).name) as i32).min(128) as usize;

@@ -154,8 +154,8 @@ pub(crate) unsafe fn reovim_tag_expand(
         if result == 1 && !names {
             let mut scratch = Vec::with_capacity(100);
             for i in 0..*count {
-                let mut tag = MaybeUninit::<Pointers>::uninit();
-                let t = tag.as_mut_ptr();
+                let mut tag = Pointers::default();
+                let t = &raw mut tag;
                 let record = *(*output).add(i as usize);
                 super::parse_match(record, t);
                 let name_len = (*t).name_end.offset_from((*t).name) as usize;
@@ -223,8 +223,8 @@ pub(crate) unsafe fn reovim_tag_get_results(
         if result != 1 || count <= 0 {
             return result;
         }
-        let mut tag = MaybeUninit::<Pointers>::uninit();
-        let t = tag.as_mut_ptr();
+        let mut tag = Pointers::default();
+        let t = &raw mut tag;
         for i in 0..count {
             let record = *matches.add(i as usize);
             if super::parse_match(record, t) == 0 {

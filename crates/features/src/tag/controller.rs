@@ -670,8 +670,8 @@ pub(crate) unsafe fn reovim_tag_control(
                         let e = entries.add(index as usize);
                         (*e).current = current;
                         (*e).number = number;
-                        let mut t = MaybeUninit::<Pointers>::uninit();
-                        let t = t.as_mut_ptr();
+                        let mut t = Pointers::default();
+                        let t = &raw mut t;
                         if use_function
                             && super::parse_match(*(*cache).matches.add(current as usize), t) == 1
                             && !(*t).user_data.is_null()

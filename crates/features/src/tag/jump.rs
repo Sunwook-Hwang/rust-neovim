@@ -1,7 +1,7 @@
 //! Tag jumps compose canonical window/search controllers and retain recursive state rules.
 use super::Pointers;
 use crate::value::mbyte::Position;
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 const LINE_SIZE: usize = 512;
 const MAGIC_OFF: i32 = 2;
 const KEEP_SEARCH: i32 = 1024;
@@ -68,8 +68,8 @@ pub(crate) unsafe fn reovim_tag_jump(
         let mut owned_filename = ptr::null_mut();
         let mut full = ptr::null_mut();
         let mut ret = 0;
-        let mut t = MaybeUninit::<Pointers>::uninit();
-        let t = t.as_mut_ptr();
+        let mut t = Pointers::default();
+        let t = &raw mut t;
         'work: {
             if super::parse_match(line, t) == 0 {
                 (*t).filename_end = ptr::null_mut();
