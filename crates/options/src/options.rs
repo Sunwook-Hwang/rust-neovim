@@ -725,7 +725,9 @@ pub(crate) unsafe fn reovim_optval_equal(left: OptionValue, right: OptionValue) 
     }
 }
 export!(reovim_optval_from_varp, (index:i32,variable:*mut c_void) -> OptionValue, {
-    if variable==field(*crate::value::window::host::current_buf(),BUFFER_CHANGED) {
+    if crate::value::window::host::curbuf_live()
+        .is_some_and(|b| variable == b.field_ptr(buf::CHANGED).cast())
+    {
         return OptionValue{kind:0,data:OptionData{boolean:i32::from(crate::options::host::buffer_is_changed())}};
     }
     let kind=load::<i32>(lifecycle::reovim_get_option(index),OPTION_TYPE);
@@ -792,12 +794,12 @@ option_safe!(reovim_option_has_scope, (index:i32,scope:i32) -> bool, {
 });
 
 option_cb!(reovim_did_set_binary, (args:*mut OptionSet) -> *const u8, {
-    reovim_set_options_bin((*args).old.boolean,load((*args).buffer,crate::options::BUFFER_BINARY),(*args).flags);
+    reovim_set_options_bin((*args).old.boolean,BufferRef::from_raw_unchecked((*args).buffer).read(buf::BINARY),(*args).flags);
     lifecycle::reovim_redraw_titles();
     ptr::null()
 });
 option_cb!(reovim_did_set_buflisted, (args:*mut OptionSet) -> *const u8, {
-    let listed=load::<i32>((*args).buffer,BUFFER_LISTED);
+    let listed=BufferRef::from_raw_unchecked((*args).buffer).read(buf::LISTED);
     if (*args).old.boolean!=listed {
         crate::autocmd::dispatch::reovim_autocmd_apply(if listed!=0 { 0 } else { 2 }, ptr::null_mut(), ptr::null_mut(), true, (*args).buffer);
     }
@@ -933,7 +935,7 @@ export!(reovim_did_set_buflocal_undolevels, (buffer:*mut c_void,value:i64,old:i6
 option_cb!(reovim_did_set_undolevels, (args:*mut OptionSet) -> *const u8, {
     let variable=(*args).variable;
     if variable==UNDO_LEVELS.cast() { reovim_did_set_global_undolevels((*args).new.number,(*args).old.number); }
-    else if variable==field((*args).buffer,BUFFER_UNDOLEVELS) { reovim_did_set_buflocal_undolevels((*args).buffer,(*args).new.number,(*args).old.number); }
+    else if variable==BufferRef::from_raw_unchecked((*args).buffer).field(buf::UNDOLEVELS).cast() { reovim_did_set_buflocal_undolevels((*args).buffer,(*args).new.number,(*args).old.number); }
     ptr::null()
 });
 option_cb!(reovim_did_set_updatecount, (args:*mut OptionSet) -> *const u8, {
@@ -1068,9 +1070,13 @@ option_cb!(reovim_did_set_fileformat, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_guicursor, (_args:*mut OptionSet) -> *const u8, {
     let error=crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
     if !error.is_null(){return error;}
-    if *VISUAL_ACTIVE {
-        let window = *crate::value::window::host::current_win();
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(window,load(window,crate::value::window::host::win_cursor()));
+    if *VISUAL_ACTIVE
+        && let Some(cur_win) = crate::value::window::host::curwin_live()
+    {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(
+            cur_win.as_ptr(),
+            cur_win.read(win::CURSOR).line,
+        );
     }
     ptr::null()
 });
@@ -2270,13 +2276,15 @@ export!(reovim_do_syntax_autocmd, (buffer:*mut c_void, changed:bool) -> (), {
     *SYNTAX_RECURSION += 1;
     *BufferRef::from_raw_unchecked(buffer).field(buf::FLAGS) |= SYN_SET_FLAG;
     let name = BufferRef::from_raw_unchecked(buffer).read(buf::SYNTAX_OPTION);
-    let filename = load(buffer,crate::value::window::BUF_FNAME);
+    let filename = BufferRef::from_raw_unchecked(buffer).read(buf::FNAME);
     crate::options::host::autocommands(SYNTAX_EVENT,name,filename,changed || *SYNTAX_RECURSION == 1,buffer);
     *SYNTAX_RECURSION -= 1;
 });
 export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
     let syntax = WindowRef::from_raw_unchecked(window).read(win::SYNTAX);
-    let mut name = load::<*mut u8>(syntax,crate::value::window::SYNTAX_SPELL_LANGUAGE);
+    let mut name = reovim_base::typed_refs::LiveSynBlock::from_raw(syntax)
+        .expect("live synblock")
+        .read(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
     if bytes(name).starts_with(b"cjk,") { name = name.add(4); }
     let length = bytes(name).iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-').count();
     if length != 0 {

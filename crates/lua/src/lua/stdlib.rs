@@ -12,13 +12,6 @@ pub struct Match {
     column: i32,
     ignore_case: bool,
 }
-/// `offsetof(buf_T, b_vars)`, `offsetof(win_T, w_vars)`, `offsetof(tabpage_T, tp_vars)`.
-const BUFFER_VARS: usize = 11160;
-const WINDOW_VARS: usize = 4152;
-const TAB_VARS: usize = 216;
-/// `offsetof(buf_T, b_ml.ml_mfp)`, `offsetof(buf_T, b_ml.ml_line_count)`.
-const BUFFER_FILE: usize = 16;
-const BUFFER_LINES: usize = 8;
 /// `sizeof(cmdmod)`, `offsetof(cmdmod_T, cmod_flags)`.
 const COMMAND_SIZE: usize = 248;
 const FLAGS_OFFSET: usize = 0;
@@ -43,10 +36,6 @@ fn aborting() -> unsafe extern "C-unwind" fn() -> bool {
 #[inline(always)]
 fn regcomp() -> unsafe extern "C-unwind" fn(*const u8, *mut ApiError) -> *mut c_void {
     retired::reovim_lua_std_regcomp
-}
-#[inline(always)]
-fn current_buffer() -> *mut *mut c_void {
-    retired::curbuf.get().cast()
 }
 #[inline(always)]
 fn command_modifiers() -> *mut c_void {
@@ -184,12 +173,17 @@ unsafe fn scope(lua: LuaStack) -> *mut Dict {
                 if object.is_null() {
                     ptr::null_mut()
                 } else {
-                    let offset = match index {
-                        0 => BUFFER_VARS,
-                        1 => WINDOW_VARS,
-                        _ => TAB_VARS,
+                    use reovim_base::typed_refs::{
+                        LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win,
                     };
-                    *object.byte_add(offset).cast::<*mut Dict>()
+                    match index {
+                        0 => LiveBuffer::from_raw(object)
+                            .map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast::<Dict>()),
+                        1 => LiveWindow::from_raw(object)
+                            .map_or(ptr::null_mut(), |w| w.read(win::VARS).cast::<Dict>()),
+                        _ => LiveTabpage::from_raw(object)
+                            .map_or(ptr::null_mut(), |t| t.read(tab::VARS).cast::<Dict>()),
+                    }
                 }
             }
             _ => lua.raise_error("invalid scope"),
@@ -457,17 +451,24 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     } else {
         None
     };
-    let buffer = if handle == 0 {
-        *current_buffer()
+    let live_buf = if handle == 0 {
+        crate::value::window::host::curbuf_live()
     } else {
-        retired::pmap_get_int(retired::buffer_handles.get().cast(), handle)
+        reovim_base::typed_refs::LiveBuffer::from_raw(retired::pmap_get_int(
+            retired::buffer_handles.get().cast(),
+            handle,
+        ))
     };
-    if buffer.is_null() || (*buffer.byte_add(BUFFER_FILE).cast::<*mut c_void>()).is_null() {
+    let Some(live_buf) = live_buf else {
+        lua.raise_error("invalid buffer");
+    };
+    if !live_buf.is_loaded() {
         lua.raise_error("invalid buffer");
     }
-    if row >= *buffer.byte_add(BUFFER_LINES).cast::<i32>() {
+    if row >= live_buf.line_count() {
         lua.raise_error("invalid row");
     }
+    let buffer = live_buf.as_ptr();
     let line = crate::storage::memline::native::ml_get_buf(buffer, row.wrapping_add(1));
     let len = crate::storage::memline::native::ml_get_buf_len(buffer, row.wrapping_add(1));
     let range = match validate_regex_line_range(len, start, end) {

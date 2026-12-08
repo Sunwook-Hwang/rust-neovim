@@ -14,8 +14,7 @@ use super::{
 use crate::ffi::{
     libuv,
     treesitter::{
-        BUF_ML_LINE_COUNT, BUF_NO_EOL_LNUM, BUF_P_BIN, BUF_P_EOL, BUF_P_FIXEOL, Input,
-        ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_included_ranges,
+        Input, ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_included_ranges,
         ts_parser_language, ts_parser_parse_with_options, ts_parser_set_included_ranges,
         ts_tree_copy, ts_tree_get_changed_ranges, ts_tree_included_ranges,
     },
@@ -249,21 +248,23 @@ pub fn translate_embedded_newlines_to_nul(buf: &mut [u8]) {
     }
 }
 
-/// Copies the exact Tree-sitter byte representation of `buffer` into a contiguous `Vec<u8>`,
+/// Copies the exact Tree-sitter byte representation of `live_buf` into a contiguous `Vec<u8>`,
 /// translating internal `\n` (Vim NUL) to `\0` and matching `line_has_eol`.
-unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
-    // SAFETY: `buffer` is a valid main-thread `buf_T *`.
-    unsafe {
-        let count = *buffer.byte_add(BUF_ML_LINE_COUNT).cast::<i32>();
-        if count <= 0 {
-            return Vec::new();
-        }
-        let binary = *buffer.byte_add(BUF_P_BIN).cast::<i32>();
-        let fixed = *buffer.byte_add(BUF_P_FIXEOL).cast::<i32>();
-        let eol = *buffer.byte_add(BUF_P_EOL).cast::<i32>();
-        let no_eol = *buffer.byte_add(BUF_NO_EOL_LNUM).cast::<i32>();
+fn snapshot_buffer_text(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> Vec<u8> {
+    use reovim_base::typed_refs::buf;
+    let count = live_buf.line_count();
+    if count <= 0 {
+        return Vec::new();
+    }
+    let binary = live_buf.read(buf::BINARY);
+    let fixed = live_buf.read(buf::FIXEOL);
+    let eol = live_buf.read(buf::EOL);
+    let no_eol = live_buf.read(buf::NOEOL_LINE);
+    let buffer = live_buf.as_ptr();
 
-        let mut out = Vec::with_capacity((count as usize).saturating_mul(48).min(8 * 1024 * 1024));
+    let mut out = Vec::with_capacity((count as usize).saturating_mul(48).min(8 * 1024 * 1024));
+    // SAFETY: `live_buf` is a live main-thread `buf_T`; `ml_get_buf` returns a line readable for `len` bytes.
+    unsafe {
         for lnum in 1..=count {
             let ptr = crate::storage::memline::native::ml_get_buf(buffer, lnum);
             let len = crate::storage::memline::native::ml_get_buf_len(buffer, lnum).max(0) as usize;
@@ -278,8 +279,8 @@ unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
                 out.push(b'\n');
             }
         }
-        out
     }
+    out
 }
 
 /// `vim.rvim.ts_parse_async_start(parser, old_tree, bufnr, bytes, async_handle) -> job_id | nil`
@@ -310,13 +311,15 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
                 1
             };
         }
-        let buffer = crate::api::helpers::find_buffer(bufnr);
-        if buffer.is_null() {
+        let Some(live_buf) =
+            reovim_base::typed_refs::LiveBuffer::from_raw(crate::api::helpers::find_buffer(bufnr))
+        else {
             return {
                 lua.push_nil();
                 1
             };
-        }
+        };
+        let buffer = live_buf.as_ptr();
 
         let mut rlen = 0u32;
         let rptr = ts_parser_included_ranges(p, &mut rlen);
@@ -327,11 +330,12 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
         };
 
         let text = if crate::storage::large_file::is_active(buffer) {
-            let count = *buffer.byte_add(BUF_ML_LINE_COUNT).cast::<i32>();
-            let binary = *buffer.byte_add(BUF_P_BIN).cast::<i32>();
-            let fixed = *buffer.byte_add(BUF_P_FIXEOL).cast::<i32>();
-            let eol = *buffer.byte_add(BUF_P_EOL).cast::<i32>();
-            let no_eol = *buffer.byte_add(BUF_NO_EOL_LNUM).cast::<i32>();
+            use reovim_base::typed_refs::buf;
+            let count = live_buf.line_count();
+            let binary = live_buf.read(buf::BINARY);
+            let fixed = live_buf.read(buf::FIXEOL);
+            let eol = live_buf.read(buf::EOL);
+            let no_eol = live_buf.read(buf::NOEOL_LINE);
             let omit_last_eol =
                 count > 0 && !line_has_eol(count, count, binary, fixed, eol, no_eol);
             crate::storage::memline::reovim_ml_flush(buffer, false);
@@ -343,10 +347,10 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
                     omit_last_eol,
                 }
             } else {
-                TsTextSource::Owned(snapshot_buffer_text(buffer))
+                TsTextSource::Owned(snapshot_buffer_text(live_buf))
             }
         } else {
-            TsTextSource::Owned(snapshot_buffer_text(buffer))
+            TsTextSource::Owned(snapshot_buffer_text(live_buf))
         };
         let old_copy = if old_tree.is_null() {
             OwnedTsTree::empty()

@@ -99,7 +99,7 @@ pub(crate) const FCERR_NONE: i32 = 5;
 pub(crate) const FCERR_OTHER: i32 = 6;
 /// `offsetof(Loop, uv / events / fast_events / closing)`.
 pub(super) const LOOP_UV: usize = 0;
-pub(crate) const LOOP_EVENTS: usize = 1072;
+pub(crate) const LOOP_EVENTS: usize = crate::event::runtime::LOOP_EVENTS;
 pub(crate) const LOOP_FAST_EVENTS: usize = 1088;
 pub(super) const LOOP_CLOSING: usize = 1924;
 /// `sizeof(TimeWatcher)`, `offsetof(TimeWatcher, events)`.
@@ -108,22 +108,19 @@ pub(crate) const TIME_WATCHER_EVENTS: usize = 176;
 pub(crate) const CMD_equal: i32 = 552;
 /// `offsetof(expand_T, xp_luaref / xp_pattern / xp_line / xp_col)`.
 pub(crate) use crate::script::lua_abi::XP_LUAREF;
-pub(crate) const XP_PATTERN: usize = 0;
-pub(crate) const XP_LINE: usize = 112;
-pub(crate) const XP_COL: usize = 84;
+pub(crate) const XP_PATTERN: usize = reovim_base::options_consts::EXPAND_PATTERN;
+pub(crate) const XP_LINE: usize = reovim_base::options_consts::EXPAND_LINE;
+pub(crate) const XP_COL: usize = reovim_base::options_consts::EXPAND_COLUMN;
 /// `offsetof(EvalFuncDef, fast)`.
 pub(crate) const EVAL_FUNC_FAST: usize = 11;
-/// `offsetof(win_T, w_cursor.lnum)`.
-pub(super) const WIN_CURSOR_LNUM: usize = 136;
 /// `sizeof(lua_Debug)` and `offsetof(lua_Debug, what / source / currentline / linedefined)`.
 pub(crate) const LUA_DEBUG_SIZE: usize = 120;
 pub(crate) const LUA_DEBUG_WHAT: usize = 24;
 pub(crate) const LUA_DEBUG_SOURCE: usize = 32;
 pub(crate) const LUA_DEBUG_LINE: usize = 40;
 pub(crate) const LUA_DEBUG_DEFINED: usize = 48;
-/// `offsetof(scriptitem_T, sn_lua)`, `offsetof(buf_T, b_ml.ml_line_count)`.
+/// `offsetof(scriptitem_T, sn_lua)`.
 pub(crate) const SCRIPT_LUA: usize = 16;
-pub(crate) const BUFFER_LINE_COUNT: usize = 8;
 pub(crate) const UPD_NOT_VALID: i32 = 40;
 /// `offsetof(ucmd_T, uc_name / uc_argt / uc_def / uc_preview_luaref / uc_luaref)`.
 pub(crate) const UCMD_OFFSETS: [usize; 5] = [0, 8, 24, 76, 80];

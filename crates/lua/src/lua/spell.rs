@@ -1,11 +1,9 @@
 //! Lua spelling result assembly preserves the temporary Native window option.
 use super::*;
 use crate::lua::stack::{LuaStack, SafeLuaFn};
-use crate::spell::{
-    characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
-    retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR},
-};
+use crate::spell::retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR};
 use core::ffi::CStr;
+use reovim_base::typed_refs::{LiveSynBlock, synblock, win};
 
 const HLF_COUNT: i32 = 76;
 
@@ -31,25 +29,22 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
     if lua.type_at(1) != STRING {
         lua.arg_error(1, c"expected string");
     }
-    // SAFETY: Native window option and syntax offsets are audited; Lua stack owns arg 1 string.
+    let mut cur_win = crate::value::window::host::curwin_live_mut().expect("live curwin");
+    let win_ptr = cur_win.as_ptr();
+    let saved = cur_win.read(win::SPELL);
+    // SAFETY: `cur_win` is the live current `win_T` on the main thread; Lua stack owns arg 1 string.
     unsafe {
-        let window = crate::startup::globals_retired::curwin
-            .get()
-            .cast::<*mut c_void>();
-        let spell = OFF_W_P_SPELL;
-        let syntax_off = OFF_W_S;
-        let language_off = OFF_B_P_SPL;
         let mut text = lua.bytes_at(1).as_ptr();
-        let saved = *(*window).byte_add(spell).cast::<i32>();
         if saved == 0 {
-            crate::spell::language::reovim_spell_language_parse_direct(*window);
-            *(*window).byte_add(spell).cast::<i32>() = 1;
+            crate::spell::language::reovim_spell_language_parse_direct(win_ptr);
+            cur_win.write(win::SPELL, 1);
         }
-        let syntax = *(*window).byte_add(syntax_off).cast::<*mut c_void>();
-        let language = *syntax.byte_add(language_off).cast::<*const u8>();
-        if *language == 0 {
+        let language = LiveSynBlock::from_raw(cur_win.read(win::SYNTAX)).map_or(ptr::null(), |s| {
+            s.read(synblock::SPELL_LANGUAGE).cast_const()
+        });
+        if language.is_null() || *language == 0 {
             crate::spell::characters::no_spell_error();
-            *(*window).byte_add(spell).cast::<i32>() = saved;
+            cur_win.write(win::SPELL, saved);
             return 0;
         }
         let mut position = 0usize;
@@ -59,7 +54,7 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
         while *text != 0 {
             let mut attribute = HLF_COUNT;
             let length = crate::spell::incoming::reovim_spell_lookup_check_direct(
-                *window,
+                win_ptr,
                 text.cast_mut(),
                 &mut attribute,
                 &mut capital_column,
@@ -87,7 +82,7 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
             position += length;
             capital_column = capital_column.wrapping_sub(length as i32);
         }
-        *(*window).byte_add(spell).cast::<i32>() = saved;
+        cur_win.write(win::SPELL, saved);
         1
     }
 }
