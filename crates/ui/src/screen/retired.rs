@@ -140,7 +140,7 @@ pub(super) unsafe extern "C" fn reovim_screen_draw_line(
 /// One retained C entry point of the retired `drawscreen.c`: `$c` forwards to the Rust
 /// implementation `$rust` with the screen host appended.
 macro_rules! entry {
-    (safe $(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
+    (@emit $(#[$meta:meta])* $c:ident, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?, $body:expr) => {
         #[doc = concat!("`", stringify!($c), "` of the retired `drawscreen.c`.")]
         ///
         /// # Safety
@@ -148,20 +148,17 @@ macro_rules! entry {
         #[unsafe(export_name = stringify!($c))]
         $(#[$meta])*
         pub unsafe extern "C" fn $c($($arg: $ty),*) $(-> $ret)? {
-            $rust($($arg),*)
+            $body
         }
     };
+    (safe $(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
+        entry!(@emit $(#[$meta])* $c, ($($arg: $ty),*) $(-> $ret)?, $rust($($arg),*));
+    };
     ($(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
-        #[doc = concat!("`", stringify!($c), "` of the retired `drawscreen.c`.")]
-        ///
-        /// # Safety
-        /// Retains the C entry point; Native editor state is live.
-        #[unsafe(export_name = stringify!($c))]
-        $(#[$meta])*
-        pub unsafe extern "C" fn $c($($arg: $ty),*) $(-> $ret)? {
+        entry!(@emit $(#[$meta])* $c, ($($arg: $ty),*) $(-> $ret)?, {
             // SAFETY: C entry caller upholds the `drawscreen.c` pointer contract.
             unsafe { $rust($($arg),*) }
-        }
+        });
     };
 }
 
@@ -185,19 +182,11 @@ entry!(win_scroll_lines => super::reovim_win_scroll_lines,
     (wp: *mut c_void, row: i32, line_count: i32));
 entry!(win_draw_end => super::reovim_win_draw_end,
     (wp: *mut c_void, c1: u32, draw_margin: bool, startrow: i32, endrow: i32, hl: i32));
-/// # Safety
-/// Retains `compute_foldcolumn`; caller passes a live `win_T` pointer.
-#[unsafe(export_name = "compute_foldcolumn")]
-pub unsafe extern "C" fn compute_foldcolumn(wp: *mut c_void, col: i32) -> i32 {
+entry!(@emit compute_foldcolumn, (wp: *mut c_void, col: i32) -> i32,
     reovim_state::typed_refs::WindowRef::from_raw(wp)
-        .map_or(0, |win| reovim_compute_foldcolumn(win, col))
-}
-/// # Safety
-/// Retains `number_width`; caller passes a live `win_T` pointer.
-#[unsafe(export_name = "number_width")]
-pub unsafe extern "C" fn number_width(wp: *mut c_void) -> i32 {
-    reovim_state::typed_refs::WindowRef::from_raw(wp).map_or(0, reovim_number_width)
-}
+        .map_or(0, |win| reovim_compute_foldcolumn(win, col)));
+entry!(@emit number_width, (wp: *mut c_void) -> i32,
+    reovim_state::typed_refs::WindowRef::from_raw(wp).map_or(0, reovim_number_width));
 entry!(redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
 entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
 entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
@@ -206,75 +195,48 @@ entry!(safe redraw_curbuf_later => reovim_redraw_curbuf_later, (kind: i32));
 entry!(redraw_buf_later => reovim_redraw_buf_later, (buf: *mut c_void, kind: i32));
 entry!(redraw_buf_line_later => reovim_redraw_buf_line_later,
     (buf: *mut c_void, line: i32, force: bool));
-/// # Safety
-/// Retains `redraw_win_range_later`; caller passes a live `win_T` pointer.
-#[unsafe(export_name = "redraw_win_range_later")]
-pub unsafe extern "C" fn redraw_win_range_later(wp: *mut c_void, first: i32, last: i32) {
+entry!(@emit redraw_win_range_later, (wp: *mut c_void, first: i32, last: i32), {
     if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
         reovim_redraw_win_range_later(win, first, last);
     }
-}
-/// # Safety
-/// Retains `redrawWinline`; caller passes a live `win_T` pointer.
-#[allow(non_snake_case)]
-#[unsafe(export_name = "redrawWinline")]
-pub unsafe extern "C" fn redrawWinline(wp: *mut c_void, lnum: i32) {
+});
+entry!(@emit #[allow(non_snake_case)] redrawWinline, (wp: *mut c_void, lnum: i32), {
     if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
         reovim_redraw_winline(win, lnum);
     }
-}
-/// # Safety
-/// Retains `redraw_buf_range_later`; caller passes a live `buf_T` pointer.
-#[unsafe(export_name = "redraw_buf_range_later")]
-pub unsafe extern "C" fn redraw_buf_range_later(buf: *mut c_void, first: i32, last: i32) {
+});
+entry!(@emit redraw_buf_range_later, (buf: *mut c_void, first: i32, last: i32), {
     if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buf) {
         reovim_redraw_buf_range_later(b, first, last);
     }
-}
-/// # Safety
-/// Retains `redraw_buf_status_later`; caller passes a live `buf_T` pointer.
-#[unsafe(export_name = "redraw_buf_status_later")]
-pub unsafe extern "C" fn redraw_buf_status_later(buf: *mut c_void) {
+});
+entry!(@emit redraw_buf_status_later, (buf: *mut c_void), {
     if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buf) {
         reovim_redraw_buf_status_later(b);
     }
-}
+});
 entry!(safe status_redraw_all => reovim_status_redraw_all, ());
 entry!(safe status_redraw_curbuf => super::reovim_status_redraw_curbuf, ());
-/// # Safety
-/// Retains `status_redraw_buf`; caller passes a live `buf_T` pointer.
-#[unsafe(export_name = "status_redraw_buf")]
-pub unsafe extern "C" fn status_redraw_buf(buf: *mut c_void) {
+entry!(@emit status_redraw_buf, (buf: *mut c_void), {
     if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buf) {
         reovim_status_redraw_buf(b);
     }
-}
+});
 entry!(safe redraw_statuslines => reovim_redraw_statuslines, ());
 entry!(win_redraw_last_status => reovim_win_redraw_last_status, (frp: *const c_void));
-/// # Safety
-/// Retains `conceal_cursor_line`; caller passes a live `win_T` pointer.
-#[unsafe(export_name = "conceal_cursor_line")]
-pub unsafe extern "C" fn conceal_cursor_line(wp: *const c_void) -> bool {
+entry!(@emit conceal_cursor_line, (wp: *const c_void) -> bool,
     reovim_state::typed_refs::WindowRef::from_raw(wp.cast_mut())
-        .is_some_and(reovim_conceal_cursor_line)
-}
-/// # Safety
-/// Retains `win_cursorline_standout`; caller passes a live `win_T` pointer.
-#[unsafe(export_name = "win_cursorline_standout")]
-pub unsafe extern "C" fn win_cursorline_standout(wp: *const c_void) -> bool {
+        .is_some_and(reovim_conceal_cursor_line));
+entry!(@emit win_cursorline_standout, (wp: *const c_void) -> bool,
     reovim_state::typed_refs::WindowRef::from_raw(wp.cast_mut())
-        .is_some_and(reovim_win_cursorline_standout)
-}
-/// # Safety
-/// Retains `win_update_cursorline`; caller passes live `win_T` and `FoldInfo` pointers.
-#[unsafe(export_name = "win_update_cursorline")]
-pub unsafe extern "C" fn win_update_cursorline(wp: *mut c_void, foldinfo: *mut FoldInfo) {
+        .is_some_and(reovim_win_cursorline_standout));
+entry!(@emit win_update_cursorline, (wp: *mut c_void, foldinfo: *mut FoldInfo), {
     if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
         // SAFETY: Caller passes a writable `FoldInfo` pointer.
         let info = unsafe { &mut *foldinfo };
         reovim_win_update_cursorline(win, info);
     }
-}
+});
 
 /// `void check_screensize(void)`:
 /// `reovim_check_screensize(min_rows_for_all_tabpages, MIN_COLUMNS, &reovim_screen_host)`.
