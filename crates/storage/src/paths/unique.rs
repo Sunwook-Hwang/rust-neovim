@@ -13,11 +13,19 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-use reovim_base::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 use reovim_base::garray::{
     GArray, reovim_ga_clear_strings, reovim_ga_init, reovim_ga_remove_duplicate_strings,
 };
 use reovim_base::text::length;
+
+fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pattern.len() + 2);
+    out.push(b'*');
+    out.extend_from_slice(pattern);
+    out.push(0);
+    out
+}
 
 pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
     gap: *mut GArray,
@@ -33,13 +41,10 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         let mut dirs = MaybeUninit::<GArray>::uninit();
         reovim_ga_init(dirs.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
         let mut dirs = dirs.assume_init();
-        let pattern_len = length(pattern);
-        let prefixed = reovim_xmalloc(pattern_len + 2).cast::<u8>();
-        *prefixed = b'*';
-        ptr::copy_nonoverlapping(pattern, prefixed.add(1), pattern_len + 1);
+        let pattern_bytes = core::ffi::CStr::from_ptr(pattern.cast()).to_bytes();
+        let prefixed = build_prefixed_pattern(pattern_bytes);
         let regex_pattern =
-            crate::fileio_patterns::translate(prefixed, ptr::null(), ptr::null_mut(), 0);
-        reovim_xfree(prefixed.cast());
+            crate::fileio_patterns::translate(prefixed.as_ptr(), ptr::null(), ptr::null_mut(), 0);
         if regex_pattern.is_null() {
             return;
         }
@@ -48,7 +53,8 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         if prog.is_null() {
             return;
         }
-        let cwd = reovim_xmalloc(MAXPATHL).cast::<u8>();
+        let mut cwd_buf = vec![0u8; MAXPATHL];
+        let cwd = cwd_buf.as_mut_ptr();
         os_dirname(cwd, MAXPATHL);
         reovim_path_expand_option(
             cwd,
@@ -60,9 +66,9 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             core::ptr::null(),
         );
         let count = (*gap).len as usize;
-        let current = reovim_xcalloc(count, size_of::<*mut u8>()).cast::<*mut u8>();
+        let mut current: Vec<Option<Vec<u8>>> = vec![None; count];
         let mut sort = false;
-        for i in 0..count {
+        for (i, current_slot) in current.iter_mut().enumerate() {
             if (crate::startup::globals_retired::got_int
                 .get()
                 .cast_const()
@@ -79,9 +85,12 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             let size = length(path);
             if reovim_path_fnamencmp(cwd, path, dir_len, platform) == 0
                 && dir_len < MAXPATHL
-                && *cwd.add(dir_len) == 0
+                && cwd_buf[dir_len] == 0
             {
-                *current.add(i) = reovim_xmemdupz(path.cast(), size).cast();
+                let mut saved = Vec::with_capacity(size + 1);
+                saved.extend_from_slice(core::slice::from_raw_parts(path, size));
+                saved.push(0);
+                *current_slot = Some(saved);
             }
             let cutoff = reovim_path_cutoff(
                 path,
@@ -131,7 +140,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         }
 
         // A previous shortening can change whether a later basename is unique.
-        for i in 0..count {
+        for (i, slot) in current.iter_mut().enumerate() {
             if (crate::startup::globals_retired::got_int
                 .get()
                 .cast_const()
@@ -140,10 +149,10 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             {
                 break;
             }
-            let path = *current.add(i);
-            if path.is_null() {
+            let Some(saved) = slot.as_mut() else {
                 continue;
-            }
+            };
+            let path = saved.as_mut_ptr();
             let mut short = reovim_path_shorten(path, cwd, platform, isalpha, cmp);
             if short.is_null() {
                 short = path;
@@ -162,15 +171,21 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             sort = true;
             path_breakcheck();
         }
-        reovim_xfree(cwd.cast());
-        for i in 0..count {
-            reovim_xfree((*current.add(i)).cast());
-        }
-        reovim_xfree(current.cast());
         reovim_ga_clear_strings(&mut dirs);
         crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
         if sort {
             reovim_ga_remove_duplicate_strings(gap);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_prefixed_pattern_prepends_star_and_nul() {
+        assert_eq!(build_prefixed_pattern(b"foo.rs"), b"*foo.rs\0");
+        assert_eq!(build_prefixed_pattern(b""), b"*\0");
     }
 }

@@ -1,6 +1,5 @@
 //! Undo summaries and leaf listing share Native localized output services.
 use super::{retired, *};
-use reovim_base::garray::{self, GArray};
 
 /// Formatting strategy for an undo timestamp relative to the current wall clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,9 +156,7 @@ pub unsafe fn undo_list() {
         let mut changes = 1;
         let mark = retired::next_lastmark();
         let no_mark = retired::next_lastmark();
-        let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
-        let mut storage = storage.assume_init();
+        let mut entries: Vec<Vec<u8>> = Vec::with_capacity(20);
         let mut header = current_buf().read(buf::U_OLDHEAD).cast::<Header>();
         while !header.is_null() {
             if (*header).previous.pointer.is_null()
@@ -183,10 +180,11 @@ pub unsafe fn undo_list() {
                         (*header).save_number,
                     );
                 }
-                garray::reovim_ga_grow(&raw mut storage, 1);
-                *storage.data.cast::<*mut u8>().add(storage.len as usize) =
-                    allocation::reovim_xstrdup(io_buffer);
-                storage.len += 1;
+                let final_len = string_len(io_buffer);
+                let mut line = Vec::with_capacity(final_len + 1);
+                line.extend_from_slice(core::slice::from_raw_parts(io_buffer, final_len));
+                line.push(0);
+                entries.push(line);
             }
             (*header).walk = mark;
             let unseen = |p: *mut Header| !p.is_null() && (*p).walk != no_mark && (*p).walk != mark;
@@ -211,15 +209,13 @@ pub unsafe fn undo_list() {
             }
         }
         retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        if storage.len == 0 {
+        if entries.is_empty() {
             retired::reovim_undo_native_list_message(false);
         } else {
-            reovim_base::array_host::sort(storage.data.cast(), storage.len);
+            entries.sort_unstable();
             retired::msg_start();
             retired::reovim_undo_native_list_message(true);
-            let items =
-                core::slice::from_raw_parts(storage.data.cast::<*mut u8>(), storage.len as usize);
-            for &item in items {
+            for item in &entries {
                 if *crate::memfile::interrupt() {
                     break;
                 }
@@ -227,10 +223,9 @@ pub unsafe fn undo_list() {
                 if *crate::memfile::interrupt() {
                     break;
                 }
-                retired::msg_puts(item);
+                retired::msg_puts(item.as_ptr());
             }
             retired::msg_end();
-            garray::reovim_ga_clear_strings(&raw mut storage);
         }
     }
 }
