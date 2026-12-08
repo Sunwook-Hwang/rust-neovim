@@ -1742,6 +1742,10 @@ pub mod win {
         FieldOffset::new(window::WIN_CURSORCOLUMN);
     pub const GRIDVIEW: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRIDVIEW);
     pub const GRID: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRID);
+    pub const GRID_HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::GRID_HANDLE);
+    pub const GRID_CHARS: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::GRID_CHARS);
+    pub const GRID_PENDING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::GRID_PENDING);
     pub const FOLDS: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WINDOW_FOLDS);
     pub const FOLD_MANUAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WINDOW_MANUAL);
     pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);
@@ -2575,6 +2579,12 @@ mod tests {
         assert_eq!(
             win::SIGN_OPTION.offset(),
             crate::options_consts::WINDOW_SIGN_OPTION
+        );
+        assert_eq!(win::GRID_HANDLE.offset(), crate::window_consts::GRID_HANDLE);
+        assert_eq!(win::GRID_CHARS.offset(), crate::window_consts::GRID_CHARS);
+        assert_eq!(
+            win::GRID_PENDING.offset(),
+            crate::window_consts::GRID_PENDING
         );
         assert_eq!(win::FILL_EOB.offset(), crate::window_consts::WIN_FILL_EOB);
         assert_eq!(
