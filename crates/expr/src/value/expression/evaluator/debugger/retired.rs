@@ -402,23 +402,20 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
 
 /// `reovim_debug_file_name`: `curbuf->b_ffname`.
 pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
-    // SAFETY: `curbuf` is a live `buf_T*` on the main editor thread with `b_ffname` at `BUFFER_FULLNAME`.
+    // SAFETY: `curbuf` is a live `buf_T*` on the main editor thread.
     unsafe {
-        *(&raw const (*curbuf()))
-            .read()
-            .add(BUFFER_FULLNAME)
-            .cast::<*mut u8>()
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked((*curbuf()).cast())
+            .read(reovim_state::typed_refs::buf::FULL_NAME)
     }
 }
 
 /// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
 pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
-    // SAFETY: `curwin` is a live `win_T*` on the main editor thread with `w_cursor.lnum` at `WINDOW_CURSOR`.
+    // SAFETY: `curwin` is a live `win_T*` on the main editor thread.
     unsafe {
-        *(&raw const (*curwin()))
-            .read()
-            .add(WINDOW_CURSOR)
-            .cast::<i32>()
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked((*curwin()).cast())
+            .read(reovim_state::typed_refs::win::CURSOR)
+            .line
     }
 }
 

@@ -3,6 +3,9 @@ use super::retired::hosts;
 use super::*;
 use crate::value::expression::{DictWatcher, Partial};
 use reovim_features::safe_facade::TypvalRef;
+use reovim_state::typed_refs::{
+    BufferRef, BufferTag, FieldOffset, TabpageRef, WindowRef, buf, tab, win,
+};
 
 #[repr(C)]
 pub struct HashStack {
@@ -18,15 +21,18 @@ pub struct ListStack {
 
 pub type GcHost = u8;
 
-/// `offsetof(buf_T, b_next)`, `b_bufvar + di_tv`, `b_prompt_callback`, `b_prompt_interrupt`,
-/// `b_cfu_cb`, `b_ofu_cb`, `b_tsrfu_cb`, `b_tfu_cb`, `b_ffu_cb`, `b_p_cpt_cb`, `b_p_cpt_count`
-pub(super) const BUFFER_OFFSETS: [usize; 11] = [
-    120, 11136, 11184, 11200, 10288, 10312, 10912, 10336, 10360, 10264, 10272,
-];
-/// `offsetof(tabpage_T, tp_next)`, `tp_firstwin`, `tp_winvar + di_tv`
-const TAB_OFFSETS: [usize; 3] = [8, 40, 192];
-/// `offsetof(win_T, w_next)`, `w_winvar + di_tv`
-const WINDOW_OFFSETS: [usize; 2] = [112, 4128];
+const BUF_CFU_CB: FieldOffset<BufferTag, Callback> =
+    FieldOffset::new(crate::value::window::CLEANUP_B_CFU_CB);
+const BUF_OFU_CB: FieldOffset<BufferTag, Callback> =
+    FieldOffset::new(crate::value::window::CLEANUP_B_OFU_CB);
+const BUF_TSRFU_CB: FieldOffset<BufferTag, Callback> =
+    FieldOffset::new(crate::value::window::CLEANUP_B_TSRFU_CB);
+const BUF_FFU_CB: FieldOffset<BufferTag, Callback> =
+    FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB);
+const BUF_CPT_CB: FieldOffset<BufferTag, *mut Callback> =
+    FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_CB);
+const BUF_CPT_COUNT: FieldOffset<BufferTag, i32> =
+    FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_COUNT);
 /// `offsetof(Channel, on_data)`, `on_stderr`, `on_exit`
 const CHANNEL_OFFSETS: [usize; 3] = [1856, 1920, 1984];
 /// `offsetof(timer_T, callback)`
@@ -375,66 +381,65 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
         let id = super::retired::get_copyID();
         let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
         abort = abort || reovim_gc_scripts(id);
-        let mut buffer = (*crate::startup::globals_retired::firstbuf
+        let mut buffer = *crate::startup::globals_retired::firstbuf
             .get()
             .cast_const()
-            .cast::<*mut c_void>())
-        .cast::<u8>();
-        while !buffer.is_null() {
-            abort = abort || reovim_gc_item(&*buffer.add(BUFFER_OFFSETS[1]).cast(), id, None, None);
-            for &offset in &BUFFER_OFFSETS[2..9] {
-                abort = abort
-                    || callback(
-                        &mut *buffer.add(offset).cast::<Callback>(),
-                        id,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                    );
+            .cast::<*mut c_void>();
+        while let Some(buf_ref) = BufferRef::from_raw(buffer) {
+            abort = abort
+                || reovim_gc_item(&*buf_ref.field(buf::SCOPE_VARIABLE).cast(), id, None, None);
+            for cb_ptr in [
+                buf_ref.field(buf::PROMPT_CALLBACK).cast::<Callback>(),
+                buf_ref.field(buf::PROMPT_INTERRUPT).cast::<Callback>(),
+                buf_ref.field(BUF_CFU_CB),
+                buf_ref.field(BUF_OFU_CB),
+                buf_ref.field(BUF_TSRFU_CB),
+                buf_ref.field(buf::TAGFUNC_CB).cast::<Callback>(),
+                buf_ref.field(BUF_FFU_CB),
+            ] {
+                abort = abort || callback(&mut *cb_ptr, id, ptr::null_mut(), ptr::null_mut());
             }
-            let cpt = *buffer.add(BUFFER_OFFSETS[9]).cast::<*mut Callback>();
+            let cpt = buf_ref.read(BUF_CPT_CB);
             if !abort && !cpt.is_null() {
                 abort = abort
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(
                         cpt.cast(),
-                        *buffer.add(BUFFER_OFFSETS[10]).cast::<i32>(),
+                        buf_ref.read(BUF_CPT_COUNT),
                         id,
                     );
             }
-            buffer = *buffer.add(BUFFER_OFFSETS[0]).cast::<*mut u8>();
+            buffer = buf_ref.read(buf::NEXT);
         }
         abort = abort || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id);
         abort = abort || hosts::set_ref_in_opfunc(id);
         abort = abort || crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id);
         abort = abort || hosts::set_ref_in_findfunc(id);
-        let mut tab = hosts::first_tabpage().cast::<u8>();
-        while !tab.is_null() {
-            let mut window = if tab
-                == (*crate::startup::globals_retired::curtab
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>())
-                .cast::<u8>()
-            {
-                (*crate::startup::globals_retired::firstwin
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>())
-                .cast::<u8>()
+        let curtab_ptr = *crate::startup::globals_retired::curtab
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
+        let firstwin_ptr = *crate::startup::globals_retired::firstwin
+            .get()
+            .cast_const()
+            .cast::<*mut c_void>();
+        let mut tab = hosts::first_tabpage();
+        while let Some(tab_ref) = TabpageRef::from_raw(tab) {
+            let mut window = if tab == curtab_ptr {
+                firstwin_ptr
             } else {
-                *tab.add(TAB_OFFSETS[1]).cast::<*mut u8>()
+                tab_ref.read(tab::FIRST)
             };
-            while !window.is_null() {
+            while let Some(win_ref) = WindowRef::from_raw(window) {
                 abort =
-                    abort || reovim_gc_item(&*window.add(WINDOW_OFFSETS[1]).cast(), id, None, None);
-                window = *window.add(WINDOW_OFFSETS[0]).cast::<*mut u8>();
+                    abort || reovim_gc_item(&*win_ref.field(win::WINVAR).cast(), id, None, None);
+                window = win_ref.read(win::NEXT);
             }
-            tab = *tab.add(TAB_OFFSETS[0]).cast::<*mut u8>();
+            tab = tab_ref.read(tab::NEXT);
         }
         for i in 0..hosts::reovim_gc_autocmd_count() {
-            let window = hosts::reovim_gc_autocmd_window(i);
-            if !window.is_null() {
+            if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
                 abort =
-                    abort || reovim_gc_item(&*window.add(WINDOW_OFFSETS[1]).cast(), id, None, None);
+                    abort || reovim_gc_item(&*win_ref.field(win::WINVAR).cast(), id, None, None);
             }
         }
         let mut cursor = ptr::null();
@@ -451,10 +456,10 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
                 break;
             }
         }
-        let mut tab = hosts::first_tabpage().cast::<u8>();
-        while !tab.is_null() {
-            abort = abort || reovim_gc_item(&*tab.add(TAB_OFFSETS[2]).cast(), id, None, None);
-            tab = *tab.add(TAB_OFFSETS[0]).cast::<*mut u8>();
+        let mut tab = hosts::first_tabpage();
+        while let Some(tab_ref) = TabpageRef::from_raw(tab) {
+            abort = abort || reovim_gc_item(&*tab_ref.field(tab::WINVAR).cast(), id, None, None);
+            tab = tab_ref.read(tab::NEXT);
         }
         abort = abort || reovim_gc_globals(id) != 0;
         abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);

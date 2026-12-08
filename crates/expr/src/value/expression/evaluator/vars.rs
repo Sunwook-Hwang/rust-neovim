@@ -2009,29 +2009,23 @@ variable!(reovim_vars_getbufvar,(args:*mut Value,result:*mut Value)->(),{
 
 #[inline]
 pub(crate) fn completion_table(a0: i32) -> *mut HashTable {
+    use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
     // SAFETY: Current window, buffer, and tabpage globals are initialized on the editor main thread.
     unsafe {
         let dict = if a0 == 1 || a0 == 2 {
-            let window = crate::value::window::control::reovim_prevwin_curwin();
+            let win_ref = WindowRef::from_raw_unchecked(
+                crate::value::window::control::reovim_prevwin_curwin().cast(),
+            );
             if a0 == 1 {
-                let buffer = *window
-                    .cast::<u8>()
-                    .add(crate::value::window::WIN_BUFFER)
-                    .cast::<*mut u8>();
-                *buffer
-                    .add(crate::value::buffer::BUF_VARS)
-                    .cast::<*mut Dict>()
+                let buf_ref = BufferRef::from_raw_unchecked(win_ref.read(win::BUFFER));
+                buf_ref.read(buf::VARS).cast::<Dict>()
             } else {
-                *window
-                    .cast::<u8>()
-                    .add(crate::value::window::WIN_VARS)
-                    .cast::<*mut Dict>()
+                win_ref.read(win::VARS).cast::<Dict>()
             }
         } else {
-            *(*crate::value::window::host::current_tab())
-                .cast::<u8>()
-                .add(crate::value::window::TAB_VARS)
-                .cast::<*mut Dict>()
+            let tab_ref =
+                TabpageRef::from_raw_unchecked((*crate::value::window::host::current_tab()).cast());
+            tab_ref.read(tab::VARS).cast::<Dict>()
         };
         core::ptr::addr_of_mut!((*dict).table)
     }

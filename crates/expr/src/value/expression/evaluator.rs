@@ -2091,15 +2091,21 @@ evaluation!(find_var_in_ht, reovim_find_var_in_ht, (e, table: *mut HashTable, sc
         if len == 0 {
             return if matches!(scope, 115 | 103 | 118 | 98 | 119 | 116 | 108 | 97) {
                 match scope as u8 {
-                    b'b' => (*eval_host::current_buffer())
-                        .byte_add(gc::BUFFER_OFFSETS[1])
-                        .cast::<DictItem>(),
-                    b'w' => (*eval_host::current_window())
-                        .byte_add(crate::value::window::WIN_WINVAR)
-                        .cast::<DictItem>(),
-                    b't' => (*eval_host::current_tab())
-                        .byte_add(crate::value::window::TAB_WINVAR)
-                        .cast::<DictItem>(),
+                    b'b' => reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *eval_host::current_buffer(),
+                    )
+                    .field(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
+                    .cast::<DictItem>(),
+                    b'w' => reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *eval_host::current_window(),
+                    )
+                    .field(reovim_state::typed_refs::win::WINVAR)
+                    .cast::<DictItem>(),
+                    b't' => reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
+                        *eval_host::current_tab(),
+                    )
+                    .field(reovim_state::typed_refs::tab::WINVAR)
+                    .cast::<DictItem>(),
                     b'g' => vars::retired::var_runtime_host::global_scope(),
                     b'v' => vars::retired::var_runtime_host::vim_scope(),
                     b'a' => userfunc::reovim_user_get_funccal_args_var(),
@@ -3557,9 +3563,10 @@ evaluation!(list2fpos, reovim_list2fpos, (e, arg: *mut Value, position: *mut Pos
                 return 0;
             }
             if n == 0 {
-                n = *(*eval_host::current_buffer())
-                    .byte_add(crate::value::window::BUF_NUMBER)
-                    .cast::<i32>();
+                n = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *eval_host::current_buffer(),
+                )
+                .read(reovim_state::typed_refs::buf::NUMBER);
             }
             *number = n;
         }
@@ -3578,16 +3585,15 @@ evaluation!(list2fpos, reovim_list2fpos, (e, arg: *mut Value, position: *mut Pos
             let buffer = eval_host::find_buffer(if has_buffer {
                 *number
             } else {
-                *(*eval_host::current_buffer())
-                    .byte_add(crate::value::window::BUF_NUMBER)
-                    .cast::<i32>()
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *eval_host::current_buffer(),
+                )
+                .read(reovim_state::typed_refs::buf::NUMBER)
             });
-            if buffer.is_null()
-                || (*buffer
-                    .byte_add(crate::value::window::BUFFER_MEMFILE)
-                    .cast::<*mut c_void>())
-                .is_null()
-            {
+            let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buffer) else {
+                return 0;
+            };
+            if buf_ref.read(reovim_state::typed_refs::buf::MEMFILE).is_null() {
                 return 0;
             }
             column = parser::reovim_buf_charidx_to_byteidx(
@@ -4117,27 +4123,29 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
                     };
                     if *name == 0 {
                         let item = match scope as u8 {
-                            b'b' => target.byte_add(gc::BUFFER_OFFSETS[1]).cast::<DictItem>(),
-                            b'w' => target
-                                .byte_add(crate::value::window::WIN_WINVAR)
+                            b'b' => reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
+                                .field(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
                                 .cast::<DictItem>(),
-                            _ => target
-                                .byte_add(crate::value::window::TAB_WINVAR)
+                            b'w' => reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                                .field(reovim_state::typed_refs::win::WINVAR)
+                                .cast::<DictItem>(),
+                            _ => reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
+                                .field(reovim_state::typed_refs::tab::WINVAR)
                                 .cast::<DictItem>(),
                         };
                         copy_temporary(&(*item).value, &mut *ret);
                         done = true;
                     } else {
                         let dict = match scope as u8 {
-                            b'b' => *target
-                                .byte_add(crate::value::window::BUFFER_VARS)
-                                .cast::<*mut Dict>(),
-                            b'w' => *target
-                                .byte_add(crate::value::window::WIN_VARS)
-                                .cast::<*mut Dict>(),
-                            _ => *target
-                                .byte_add(crate::value::window::TAB_VARS)
-                                .cast::<*mut Dict>(),
+                            b'b' => reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
+                                .read(reovim_state::typed_refs::buf::VARS)
+                                .cast::<Dict>(),
+                            b'w' => reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+                                .read(reovim_state::typed_refs::win::VARS)
+                                .cast::<Dict>(),
+                            _ => reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
+                                .read(reovim_state::typed_refs::tab::VARS)
+                                .cast::<Dict>(),
                         };
                         let item = find_var_in_ht(
                             e,
@@ -4192,17 +4200,15 @@ evaluation!(f_gettabvar, reovim_f_gettabvar, (e, args: *mut Value, ret: *mut Val
         let mut buf = [0u8; 65];
         let name = value_string(args.add(1), buf.as_mut_ptr());
         let tab = eval_host::find_tab(value_number(args, ptr::null_mut()) as i32);
-        let win = if tab.is_null() {
-            ptr::null_mut()
-        } else {
-            let first = *tab
-                .byte_add(crate::value::window::TAB_FIRST)
-                .cast::<*mut c_void>();
+        let win = if let Some(tab_ref) = reovim_state::typed_refs::TabpageRef::from_raw(tab) {
+            let first = tab_ref.read(reovim_state::typed_refs::tab::FIRST);
             if tab == *eval_host::current_tab() || first.is_null() {
                 *eval_host::first_window()
             } else {
                 first
             }
+        } else {
+            ptr::null_mut()
         };
         get_var_from(e, name, ret, args.add(2), 116, tab, win, ptr::null_mut());
     }
@@ -5042,10 +5048,9 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
             }
             return;
         }
-        if (*buffer
-            .byte_add(crate::value::window::BUFFER_MEMFILE)
-            .cast::<*mut c_void>())
-        .is_null()
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .read(reovim_state::typed_refs::buf::MEMFILE)
+            .is_null()
         {
             (crate::value::typval_retired::reovim_value_message)(eval_host::buffer_not_loaded());
             return;
@@ -5304,15 +5309,15 @@ pub mod eval_host {
         // SAFETY: main-thread editor globals and scope dicts are initialized during evaluation.
         unsafe {
             match a0 as u8 {
-                b'b' => *(*current_buffer())
-                    .byte_add(crate::value::window::BUFFER_VARS)
-                    .cast::<*mut Dict>(),
-                b'w' => *(*current_window())
-                    .byte_add(crate::value::window::WIN_VARS)
-                    .cast::<*mut Dict>(),
-                b't' => *(*current_tab())
-                    .byte_add(crate::value::window::TAB_VARS)
-                    .cast::<*mut Dict>(),
+                b'b' => reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current_buffer())
+                    .read(reovim_state::typed_refs::buf::VARS)
+                    .cast::<Dict>(),
+                b'w' => reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current_window())
+                    .read(reovim_state::typed_refs::win::VARS)
+                    .cast::<Dict>(),
+                b't' => reovim_state::typed_refs::TabpageRef::from_raw_unchecked(*current_tab())
+                    .read(reovim_state::typed_refs::tab::VARS)
+                    .cast::<Dict>(),
                 b'a' => userfunc::reovim_user_get_funccal_args_dict(),
                 b'l' => userfunc::reovim_user_get_funccal_local_dict(),
                 _ => std::process::abort(),
@@ -5345,12 +5350,11 @@ pub mod eval_host {
         reovim_user_call_simple_func as simple_func, reovim_user_call_simple_luafunc as simple_lua,
     };
     pub(crate) fn cursor_line() -> i32 {
-        // SAFETY: `current_window()` is non-null on the main thread and `win_cursor()` is the valid field offset.
+        // SAFETY: `current_window()` is non-null on the main thread.
         unsafe {
-            (*(*current_window())
-                .byte_add(crate::value::window::host::win_cursor())
-                .cast::<crate::value::mbyte::Position>())
-            .line
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current_window())
+                .read(reovim_state::typed_refs::win::CURSOR)
+                .line
         }
     }
     pub(crate) use crate::autocmd::context::{

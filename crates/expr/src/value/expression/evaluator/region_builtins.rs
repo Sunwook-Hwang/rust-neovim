@@ -4,12 +4,12 @@ use self::region_builtins_funcs_retired::*;
 use super::*;
 use crate::value::abi_types::{BlockDefinition, OperatorArguments};
 use crate::value::mbyte::{self};
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 type Pos = mbyte::Position;
 const BUFFER: *mut *mut u8 = curbuf.get().cast();
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const VIRTUAL_MODE: *mut i32 = virtual_op.get().cast();
 const SELECTION: *const *const u8 = p_sel.get().cast_const().cast();
-const OFFSETS: [usize; 3] = [16, 8, 8];
 const fn zero() -> Pos {
     Pos {
         line: 0,
@@ -115,12 +115,17 @@ pub(crate) fn reovim_region_positions(
         } else {
             *BUFFER
         };
-        if buffer.is_null() || (*buffer.add(OFFSETS[0]).cast::<*mut c_void>()).is_null() {
+        let Some(buf_ref) = BufferRef::from_raw(buffer.cast()) else {
+            region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, None);
+            return 0;
+        };
+        if buf_ref.read(buf::MEMFILE).is_null() {
             region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, None);
             return 0;
         }
+        let line_count = buf_ref.read(buf::LINES);
         for position in [&mut *first, &mut *last] {
-            if position.line < 1 || position.line > *buffer.add(OFFSETS[1]).cast::<i32>() {
+            if position.line < 1 || position.line > line_count {
                 region_builtins_funcs_retired::reovim_region_diagnostic(1, position.line, None);
                 return 0;
             }
@@ -137,7 +142,7 @@ pub(crate) fn reovim_region_positions(
             }
         }
         *BUFFER = buffer;
-        *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>() = *BUFFER;
+        WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::BUFFER, (*BUFFER).cast());
         *VIRTUAL_MODE = i32::from(funcs_retired::native::virtual_active((*WINDOW).cast()));
         first.col = first.col.wrapping_sub(1);
         last.col = last.col.wrapping_sub(1);
@@ -247,7 +252,7 @@ pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
             line = line.wrapping_add(1);
         }
         *BUFFER = saved;
-        *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>() = *BUFFER;
+        WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::BUFFER, (*BUFFER).cast());
         *VIRTUAL_MODE = virtual_saved;
     }
 }
@@ -405,7 +410,7 @@ pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
             line_number = line_number.wrapping_add(1);
         }
         *BUFFER = saved;
-        *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>() = *BUFFER;
+        WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::BUFFER, (*BUFFER).cast());
         *VIRTUAL_MODE = virtual_saved;
     }
 }
