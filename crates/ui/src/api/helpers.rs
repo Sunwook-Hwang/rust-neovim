@@ -11,7 +11,7 @@ use crate::{
     event::unpacker,
     maps::{self, Map},
     value::{
-        self, Dict as VimDict, DictItem, Payload, Value,
+        self, Dict as VimDict, DictItem, Value,
         expression::evaluator::{self, parser::ScriptContext},
     },
 };
@@ -74,12 +74,9 @@ pub struct Builder {
     pub array: Array,
     pub initial: [Object; 16],
 }
-// `except_T` field offsets and API constants.
+// `HLF_E` and script ID constants.
 /// `HLF_E` (highlight_defs.h).
 const HLF_E: i32 = 6;
-const EXCEPT_THROW_NAME: usize = 24;
-const EXCEPT_THROW_LNUM: usize = 32;
-const EXCEPT_VALUE: usize = 8;
 /// `SID_LUA` and `SID_API_CLIENT`.
 const SID_LUA: i32 = -8;
 const SID_API_CLIENT: i32 = -9;
@@ -235,11 +232,17 @@ pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string
     msg
 }
 
+/// Allocates a NUL-terminated heap copy of `bytes` using the editor's canonical allocator.
+fn alloc_nul_bytes(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `bytes.as_ptr()` is valid for reading `bytes.len()` bytes; `reovim_xmemdupz`
+    // allocates a fresh NUL-terminated copy.
+    unsafe { allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+}
+
 pub(crate) fn set_error(err: &mut Error, kind: i32, message: &[u8]) {
     assert_ne!(kind, -1);
     let n = message.len().min(1024 * 1024 - 1);
-    // SAFETY: `message.as_ptr()` is valid for reading `n` bytes; `reovim_xmemdupz` allocates a NUL-terminated copy.
-    err.message = unsafe { allocation::reovim_xmemdupz(message.as_ptr().cast(), n).cast() };
+    err.message = alloc_nul_bytes(&message[..n]);
     err.kind = kind;
 }
 pub(crate) fn set_exception(err: &mut Error, message: &[u8]) {
@@ -497,6 +500,61 @@ impl HandleKind {
     }
 }
 
+/// Safe Rust representation of an [`Object`] (`ApiObject`) decoded from its C tagged union.
+#[derive(Clone, Copy)]
+enum ApiValue {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Float(f64),
+    String(String),
+    Array(Array),
+    Dict(Dict),
+    LuaRef(i32),
+    ScriptRef(Option<(crate::script::ScriptEngine, i32)>),
+    Handle(ApiObjectKind, i64),
+}
+
+impl ApiValue {
+    /// Decodes a tagged C union [`Object`] into its active Rust variant.
+    ///
+    /// # Safety
+    /// `o.kind` must match the active initialized variant of `o.data`.
+    #[inline]
+    unsafe fn decode(o: Object) -> Option<Self> {
+        let kind = ApiObjectKind::from_raw(o.kind)?;
+        // SAFETY: `ApiObjectKind::from_raw` verified `o.kind` matches the active `o.data` field.
+        unsafe {
+            Some(match kind {
+                ApiObjectKind::Nil => Self::Nil,
+                ApiObjectKind::Boolean => Self::Boolean(o.data.boolean),
+                ApiObjectKind::Integer => Self::Integer(o.data.integer),
+                ApiObjectKind::Float => Self::Float(o.data.floating),
+                ApiObjectKind::String => Self::String(o.data.string),
+                ApiObjectKind::Array => Self::Array(o.data.array),
+                ApiObjectKind::Dict => Self::Dict(o.data.dict),
+                ApiObjectKind::LuaRef => Self::LuaRef(o.data.lua_ref),
+                ApiObjectKind::ScriptRef => {
+                    Self::ScriptRef(crate::script::api_object::script_ref_parts(&o))
+                }
+                ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage => {
+                    Self::Handle(kind, o.data.integer)
+                }
+            })
+        }
+    }
+}
+
+#[inline]
+fn decode_bool_value(decoded: Option<ApiValue>, nil_value: bool) -> Option<bool> {
+    match decoded {
+        Some(ApiValue::Boolean(b)) => Some(b),
+        Some(ApiValue::Integer(n)) => Some(n != 0),
+        Some(ApiValue::Nil) => Some(nil_value),
+        _ => None,
+    }
+}
+
 pub(crate) fn typename(kind: i32) -> *const u8 {
     ApiObjectKind::from_raw(kind)
         .unwrap_or_else(|| std::process::abort())
@@ -645,13 +703,15 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
         // SAFETY: `arr.items` has `arr.size` initialized `Object`s.
         unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
     };
-    for item in items {
+    for &item in items {
         if let Err(out) = check_string_item_kind(item.kind, name) {
             set_error(err, 1, &out);
             return false;
         }
         // SAFETY: `check_string_item_kind` verified `item.kind == ApiObjectKind::String`.
-        let s = unsafe { item.data.string };
+        let Some(ApiValue::String(s)) = (unsafe { ApiValue::decode(item) }) else {
+            unreachable!();
+        };
         let s_bytes = if s.size == 0 || s.data.is_null() {
             &[]
         } else {
@@ -749,10 +809,8 @@ pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
     }
 }
 fn cbuf_slice(bytes: &[u8]) -> String {
-    // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes; `reovim_xmemdupz` allocates a NUL-terminated copy.
-    let data = unsafe { allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() };
     String {
-        data,
+        data: alloc_nul_bytes(bytes),
         size: bytes.len(),
     }
 }
@@ -780,11 +838,12 @@ fn take_builder(arena: Option<&mut Arena>, b: &mut Builder) -> Array {
     let arena: *mut Arena = arena.map_or(ptr::null_mut(), core::ptr::from_mut);
     // SAFETY: `arena` is null or valid writable; `b.array.items` holds `b.array.size` initialized `Object`s.
     unsafe {
-        let mut result = arena_array(arena, b.array.size);
-        result.size = b.array.size;
-        if result.size > 0 {
-            ptr::copy_nonoverlapping(b.array.items, result.items, result.size);
-        }
+        let src = if b.array.size == 0 || b.array.items.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(b.array.items, b.array.size)
+        };
+        let result = arena_array_from_slice(arena, src);
         if b.array.items != ptr::addr_of_mut!(b.initial).cast() {
             allocation::reovim_xfree(b.array.items.cast());
         }
@@ -849,34 +908,56 @@ fn normalize_col_range(line_len: i64, mut start: i64, mut end: i64) -> Option<(u
     Some((start as usize, (end - start) as usize))
 }
 
+/// Inline-first collector for byte `(start, len)` line spans, spilling to `Vec` above 16 lines.
+struct LineSpans {
+    inline: [(usize, usize); 16],
+    len: usize,
+    heap: Option<Vec<(usize, usize)>>,
+}
+
+impl LineSpans {
+    fn collect(input: &[u8], crlf: bool) -> Self {
+        let mut spans = Self {
+            inline: [(0, 0); 16],
+            len: 0,
+            heap: None,
+        };
+        split_line_spans(input, crlf, |span| spans.push(span));
+        spans
+    }
+
+    fn push(&mut self, span: (usize, usize)) {
+        if let Some(vec) = &mut self.heap {
+            vec.push(span);
+        } else if self.len < self.inline.len() {
+            self.inline[self.len] = span;
+            self.len += 1;
+        } else {
+            let mut vec = Vec::with_capacity(self.inline.len() * 2);
+            vec.extend_from_slice(&self.inline);
+            vec.push(span);
+            self.heap = Some(vec);
+        }
+    }
+
+    fn as_slice(&self) -> &[(usize, usize)] {
+        match &self.heap {
+            Some(vec) => vec.as_slice(),
+            None => &self.inline[..self.len],
+        }
+    }
+}
+
 pub unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
     // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`, and `arena` is valid or null.
     unsafe {
-        let mut inline = [(0usize, 0usize); 16];
-        let mut overflow = Vec::new();
-        let mut count = 0;
         let input = if s.size == 0 || s.data.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(s.data, s.size)
         };
-        split_line_spans(input, crlf, |span| {
-            if count < inline.len() {
-                inline[count] = span;
-            } else {
-                if overflow.is_empty() {
-                    overflow.reserve(inline.len() * 2);
-                    overflow.extend_from_slice(&inline);
-                }
-                overflow.push(span);
-            }
-            count += 1;
-        });
-        let spans = if count <= inline.len() {
-            &inline[..count]
-        } else {
-            overflow.as_slice()
-        };
+        let collected = LineSpans::collect(input, crlf);
+        let spans = collected.as_slice();
         let mut out = arena_array(arena, spans.len());
         if !spans.is_empty() {
             let dst = core::slice::from_raw_parts_mut(out.items, spans.len());
@@ -935,24 +1016,19 @@ pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Er
 pub unsafe fn free_object(o: Object) {
     // SAFETY: Caller transfers ownership of `o` and its nested heap allocations.
     unsafe {
-        match ApiObjectKind::from_raw(o.kind) {
-            Some(ApiObjectKind::String) => allocation::reovim_xfree(o.data.string.data.cast()),
-            Some(ApiObjectKind::Array) => free_array(o.data.array),
-            Some(ApiObjectKind::Dict) => free_dict(o.data.dict),
-            Some(ApiObjectKind::LuaRef) => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref),
-            Some(ApiObjectKind::ScriptRef) => {
-                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
-                    crate::script::free_ref(engine, id);
-                }
-            }
+        match ApiValue::decode(o) {
+            Some(ApiValue::String(s)) => allocation::reovim_xfree(s.data.cast()),
+            Some(ApiValue::Array(a)) => free_array(a),
+            Some(ApiValue::Dict(d)) => free_dict(d),
+            Some(ApiValue::LuaRef(r)) => crate::upcalls::reovim_lua_free_ref(r),
+            Some(ApiValue::ScriptRef(Some((engine, id)))) => crate::script::free_ref(engine, id),
             Some(
-                ApiObjectKind::Nil
-                | ApiObjectKind::Boolean
-                | ApiObjectKind::Integer
-                | ApiObjectKind::Float
-                | ApiObjectKind::Buffer
-                | ApiObjectKind::Window
-                | ApiObjectKind::Tabpage,
+                ApiValue::Nil
+                | ApiValue::Boolean(_)
+                | ApiValue::Integer(_)
+                | ApiValue::Float(_)
+                | ApiValue::Handle(_, _)
+                | ApiValue::ScriptRef(None),
             ) => {}
             None => std::process::abort(),
         }
@@ -996,48 +1072,44 @@ pub unsafe fn clear_error(e: *mut Error) {
 pub unsafe fn copy_object(o: Object, arena: *mut Arena) -> Object {
     // SAFETY: `o` is a live `ApiObject` and `arena` is valid or null (heap allocation).
     unsafe {
-        match ApiObjectKind::from_raw(o.kind) {
-            Some(ApiObjectKind::String) => Object {
+        match ApiValue::decode(o) {
+            Some(ApiValue::String(s)) => Object {
                 kind: 4,
                 data: ApiData {
-                    string: copy_string(o.data.string, arena),
+                    string: copy_string(s, arena),
                 },
             },
-            Some(ApiObjectKind::Array) => Object {
+            Some(ApiValue::Array(a)) => Object {
                 kind: 5,
                 data: ApiData {
-                    array: copy_array(o.data.array, arena),
+                    array: copy_array(a, arena),
                 },
             },
-            Some(ApiObjectKind::Dict) => Object {
+            Some(ApiValue::Dict(d)) => Object {
                 kind: 6,
                 data: ApiData {
-                    dict: copy_dict(o.data.dict, arena),
+                    dict: copy_dict(d, arena),
                 },
             },
-            Some(ApiObjectKind::LuaRef) => Object {
+            Some(ApiValue::LuaRef(r)) => Object {
                 kind: 7,
                 data: ApiData {
-                    lua_ref: crate::upcalls::reovim_lua_copy_ref(o.data.lua_ref),
+                    lua_ref: crate::upcalls::reovim_lua_copy_ref(r),
                 },
             },
-            Some(ApiObjectKind::ScriptRef) => {
-                match crate::script::api_object::script_ref_parts(&o) {
-                    Some((engine, id)) => crate::script::api_object::script_ref_object(
-                        engine,
-                        crate::script::copy_ref(engine, id),
-                    ),
-                    None => o,
-                }
+            Some(ApiValue::ScriptRef(Some((engine, id)))) => {
+                crate::script::api_object::script_ref_object(
+                    engine,
+                    crate::script::copy_ref(engine, id),
+                )
             }
             Some(
-                ApiObjectKind::Nil
-                | ApiObjectKind::Boolean
-                | ApiObjectKind::Integer
-                | ApiObjectKind::Float
-                | ApiObjectKind::Buffer
-                | ApiObjectKind::Window
-                | ApiObjectKind::Tabpage,
+                ApiValue::Nil
+                | ApiValue::Boolean(_)
+                | ApiValue::Integer(_)
+                | ApiValue::Float(_)
+                | ApiValue::Handle(_, _)
+                | ApiValue::ScriptRef(None),
             ) => o,
             None => std::process::abort(),
         }
@@ -1080,15 +1152,11 @@ pub unsafe fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
 unsafe fn luarefs_object(o: Object) {
     // SAFETY: `o` is a live `ApiObject` whose Lua/script refs are caller-owned.
     unsafe {
-        match ApiObjectKind::from_raw(o.kind) {
-            Some(ApiObjectKind::LuaRef) => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref),
-            Some(ApiObjectKind::ScriptRef) => {
-                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
-                    crate::script::free_ref(engine, id);
-                }
-            }
-            Some(ApiObjectKind::Array) => luarefs_array(o.data.array),
-            Some(ApiObjectKind::Dict) => luarefs_dict(o.data.dict),
+        match ApiValue::decode(o) {
+            Some(ApiValue::LuaRef(r)) => crate::upcalls::reovim_lua_free_ref(r),
+            Some(ApiValue::ScriptRef(Some((engine, id)))) => crate::script::free_ref(engine, id),
+            Some(ApiValue::Array(a)) => luarefs_array(a),
+            Some(ApiValue::Dict(d)) => luarefs_dict(d),
             _ => {}
         }
     }
@@ -1114,23 +1182,19 @@ unsafe fn luarefs_dict(d: Dict) {
     }
 }
 pub(crate) fn bool_object(o: Object, what: &[u8], nil_value: bool, err: &mut Error) -> bool {
-    match ApiObjectKind::from_raw(o.kind) {
-        // SAFETY: `o.kind == ApiObjectKind::Boolean` selects `o.data.boolean`.
-        Some(ApiObjectKind::Boolean) => unsafe { o.data.boolean },
-        // SAFETY: `o.kind == ApiObjectKind::Integer` selects `o.data.integer`.
-        Some(ApiObjectKind::Integer) => unsafe { o.data.integer != 0 },
-        Some(ApiObjectKind::Nil) => nil_value,
-        _ => {
-            set_expected_bytes(err, what, b"boolean", None);
-            false
-        }
+    // SAFETY: `o` is a valid initialized `Object` whose `kind` matches its `data` union.
+    let decoded = unsafe { ApiValue::decode(o) };
+    if let Some(value) = decode_bool_value(decoded, nil_value) {
+        value
+    } else {
+        set_expected_bytes(err, what, b"boolean", None);
+        false
     }
 }
 pub(crate) fn hl_id(o: Object, what: &[u8], err: &mut Error) -> i32 {
-    match ApiObjectKind::from_raw(o.kind) {
-        Some(ApiObjectKind::String) => {
-            // SAFETY: `o.kind == ApiObjectKind::String` selects `o.data.string`.
-            let s = unsafe { o.data.string };
+    // SAFETY: `o` is a valid initialized `Object` whose `kind` matches its `data` union.
+    match unsafe { ApiValue::decode(o) } {
+        Some(ApiValue::String(s)) => {
             if s.size == 0 {
                 0
             } else {
@@ -1138,9 +1202,8 @@ pub(crate) fn hl_id(o: Object, what: &[u8], err: &mut Error) -> i32 {
                 unsafe { crate::highlight_group::reovim_syn_check_group(s.data, s.size) }
             }
         }
-        Some(ApiObjectKind::Integer) => {
-            // SAFETY: `o.kind == ApiObjectKind::Integer` selects `o.data.integer`.
-            let id = unsafe { o.data.integer as i32 };
+        Some(ApiValue::Integer(n)) => {
+            let id = n as i32;
             // SAFETY: Highlight group count query runs on the main thread.
             let max_groups =
                 unsafe { crate::highlight_group::boundary::reovim_group_highlight_num_groups() };
@@ -1156,6 +1219,133 @@ fn key_error(err: &mut Error, key: &[u8], lua_only: bool) {
     let out = format_key_error(key, lua_only);
     set_error(err, 1, &out);
 }
+
+/// Validated Rust value ready to be written into a keydict field slot.
+#[derive(Clone, Copy)]
+enum KeyFieldValue {
+    Object(Object),
+    Integer(i64),
+    Float(f64),
+    Boolean(bool),
+    String(String),
+    Array(Array),
+    Dict(Dict),
+    Handle(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyFieldError {
+    ExpectedKind(ApiObjectKind),
+    ExpectedBoolean,
+    LuaOnly,
+}
+
+/// Pure Safe Rust validation and coercion for non-highlight keydict fields.
+fn resolve_key_field_pure(
+    target_kind: ApiObjectKind,
+    raw_value: Object,
+    decoded: Option<ApiValue>,
+) -> Result<KeyFieldValue, KeyFieldError> {
+    match target_kind {
+        ApiObjectKind::Nil => Ok(KeyFieldValue::Object(raw_value)),
+        ApiObjectKind::Integer => match decoded {
+            Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Integer(n)),
+            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Integer)),
+        },
+        ApiObjectKind::Float => match decoded {
+            Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Float(n as f64)),
+            Some(ApiValue::Float(f)) => Ok(KeyFieldValue::Float(f)),
+            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Float)),
+        },
+        ApiObjectKind::Boolean => decode_bool_value(decoded, false)
+            .map(KeyFieldValue::Boolean)
+            .ok_or(KeyFieldError::ExpectedBoolean),
+        ApiObjectKind::String => match decoded {
+            Some(ApiValue::String(s)) => Ok(KeyFieldValue::String(s)),
+            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::String)),
+        },
+        ApiObjectKind::Array => match decoded {
+            Some(ApiValue::Array(a)) => Ok(KeyFieldValue::Array(a)),
+            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Array)),
+        },
+        ApiObjectKind::Dict => match decoded {
+            Some(ApiValue::Array(a)) if a.size == 0 => Ok(KeyFieldValue::Dict(empty_dict())),
+            Some(ApiValue::Dict(d)) => Ok(KeyFieldValue::Dict(d)),
+            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Dict)),
+        },
+        expected_kind @ (ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage) => {
+            match decoded {
+                Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Handle(n as i32)),
+                Some(ApiValue::Handle(hk, n)) if hk == expected_kind => {
+                    Ok(KeyFieldValue::Handle(n as i32))
+                }
+                _ => Err(KeyFieldError::ExpectedKind(expected_kind)),
+            }
+        }
+        ApiObjectKind::LuaRef => Err(KeyFieldError::LuaOnly),
+        ApiObjectKind::ScriptRef => std::process::abort(),
+    }
+}
+
+fn resolve_key_field(
+    raw_field_kind: i32,
+    highlight: bool,
+    field_name: &[u8],
+    key_bytes: &[u8],
+    raw_value: Object,
+    decoded: Option<ApiValue>,
+    err: &mut Error,
+) -> Option<KeyFieldValue> {
+    let Some(target_kind) = ApiObjectKind::from_raw(raw_field_kind) else {
+        std::process::abort();
+    };
+    if target_kind == ApiObjectKind::Integer && highlight {
+        let id = if matches!(decoded, Some(ApiValue::Nil)) {
+            0
+        } else {
+            hl_id(raw_value, key_bytes, err)
+        };
+        if err.kind != -1 {
+            return None;
+        }
+        return Some(KeyFieldValue::Integer(id as i64));
+    }
+    match resolve_key_field_pure(target_kind, raw_value, decoded) {
+        Ok(value) => Some(value),
+        Err(KeyFieldError::ExpectedKind(want)) => {
+            expect_kind(err, field_name, want, raw_value.kind);
+            None
+        }
+        Err(KeyFieldError::ExpectedBoolean) => {
+            set_expected_bytes(err, field_name, b"boolean", None);
+            None
+        }
+        Err(KeyFieldError::LuaOnly) => {
+            key_error(err, key_bytes, true);
+            None
+        }
+    }
+}
+
+/// Borrows a NUL-sentinel-terminated [`Key`] descriptor table as a slice.
+///
+/// # Safety
+/// `table` must be null or point to a valid array of [`Key`] entries terminated by an entry
+/// whose `name` pointer is null.
+unsafe fn key_table_slice<'a>(table: *const Key) -> &'a [Key] {
+    if table.is_null() {
+        return &[];
+    }
+    // SAFETY: Caller guarantees `table` is terminated by an entry with `name.is_null()`.
+    unsafe {
+        let mut len = 0;
+        while !(*table.add(len)).name.is_null() {
+            len += 1;
+        }
+        core::slice::from_raw_parts(table, len)
+    }
+}
+
 pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mut Error) -> bool {
     // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors, and `d` has `d.size` initialized pairs.
     unsafe {
@@ -1182,87 +1372,27 @@ pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mu
                 *ret.cast::<u64>() |= 1u64 << f.optional;
             }
             let mem = ret.byte_add(f.offset);
-            let v = pair.value;
-            let v_kind = ApiObjectKind::from_raw(v.kind);
-            match ApiObjectKind::from_raw(f.kind) {
-                Some(ApiObjectKind::Nil) => mem.cast::<Object>().write(v),
-                Some(ApiObjectKind::Integer) => {
-                    if f.highlight {
-                        let id = if v_kind == Some(ApiObjectKind::Nil) {
-                            0
-                        } else {
-                            hl_id(v, key_bytes, err)
-                        };
-                        if err.kind != -1 {
-                            return false;
-                        }
-                        mem.cast::<i64>().write(id as i64);
-                    } else {
-                        if v_kind != Some(ApiObjectKind::Integer) {
-                            expect_kind(err, field_name, ApiObjectKind::Integer, v.kind);
-                            return false;
-                        }
-                        mem.cast::<i64>().write(v.data.integer);
-                    }
-                }
-                Some(ApiObjectKind::Float) => {
-                    if v_kind == Some(ApiObjectKind::Integer) {
-                        mem.cast::<f64>().write(v.data.integer as f64);
-                    } else {
-                        if v_kind != Some(ApiObjectKind::Float) {
-                            expect_kind(err, field_name, ApiObjectKind::Float, v.kind);
-                            return false;
-                        }
-                        mem.cast::<f64>().write(v.data.floating);
-                    }
-                }
-                Some(ApiObjectKind::Boolean) => {
-                    let b = bool_object(v, field_name, false, err);
-                    mem.cast::<bool>().write(b);
-                    if err.kind != -1 {
-                        return false;
-                    }
-                }
-                Some(ApiObjectKind::String) => {
-                    if v_kind != Some(ApiObjectKind::String) {
-                        expect_kind(err, field_name, ApiObjectKind::String, v.kind);
-                        return false;
-                    }
-                    mem.cast::<String>().write(v.data.string);
-                }
-                Some(ApiObjectKind::Array) => {
-                    if v_kind != Some(ApiObjectKind::Array) {
-                        expect_kind(err, field_name, ApiObjectKind::Array, v.kind);
-                        return false;
-                    }
-                    mem.cast::<Array>().write(v.data.array);
-                }
-                Some(ApiObjectKind::Dict) => {
-                    if v_kind == Some(ApiObjectKind::Array) && v.data.array.size == 0 {
-                        mem.cast::<Dict>().write(empty_dict());
-                    } else if v_kind == Some(ApiObjectKind::Dict) {
-                        mem.cast::<Dict>().write(v.data.dict);
-                    } else {
-                        expect_kind(err, field_name, ApiObjectKind::Dict, v.kind);
-                        return false;
-                    }
-                }
-                Some(
-                    expected_kind @ (ApiObjectKind::Buffer
-                    | ApiObjectKind::Window
-                    | ApiObjectKind::Tabpage),
-                ) => {
-                    if v_kind != Some(ApiObjectKind::Integer) && v.kind != f.kind {
-                        expect_kind(err, field_name, expected_kind, v.kind);
-                        return false;
-                    }
-                    mem.cast::<i32>().write(v.data.integer as i32);
-                }
-                Some(ApiObjectKind::LuaRef) => {
-                    key_error(err, key_bytes, true);
-                    return false;
-                }
-                _ => std::process::abort(),
+            let decoded = ApiValue::decode(pair.value);
+            let Some(value) = resolve_key_field(
+                f.kind,
+                f.highlight,
+                field_name,
+                key_bytes,
+                pair.value,
+                decoded,
+                err,
+            ) else {
+                return false;
+            };
+            match value {
+                KeyFieldValue::Object(obj) => mem.cast::<Object>().write(obj),
+                KeyFieldValue::Integer(n) => mem.cast::<i64>().write(n),
+                KeyFieldValue::Float(fl) => mem.cast::<f64>().write(fl),
+                KeyFieldValue::Boolean(b) => mem.cast::<bool>().write(b),
+                KeyFieldValue::String(s) => mem.cast::<String>().write(s),
+                KeyFieldValue::Array(a) => mem.cast::<Array>().write(a),
+                KeyFieldValue::Dict(dict) => mem.cast::<Dict>().write(dict),
+                KeyFieldValue::Handle(h) => mem.cast::<i32>().write(h),
             }
         }
         true
@@ -1277,10 +1407,7 @@ unsafe fn key_to_dict(v: *mut c_void, table: *const Key, max: usize, arena: *mut
         } else {
             core::slice::from_raw_parts_mut(out.items, max)
         };
-        let mut i = 0;
-        while !(*table.add(i)).name.is_null() {
-            let f = &*table.add(i);
-            i += 1;
+        for f in key_table_slice(table) {
             if f.optional >= 0 && *v.cast::<u64>() & (1u64 << f.optional) == 0 {
                 continue;
             }
@@ -1346,10 +1473,7 @@ unsafe fn key_to_dict(v: *mut c_void, table: *const Key, max: usize, arena: *mut
 unsafe fn luarefs_key(v: *mut c_void, table: *const Key) {
     // SAFETY: `v` points to a keydict struct matching the null-terminated `table`.
     unsafe {
-        let mut i = 0;
-        while !(*table.add(i)).name.is_null() {
-            let f = &*table.add(i);
-            i += 1;
+        for f in key_table_slice(table) {
             let p = v.byte_add(f.offset);
             match ApiObjectKind::from_raw(f.kind) {
                 Some(ApiObjectKind::Nil) => luarefs_object(p.cast::<Object>().read()),
@@ -1410,14 +1534,18 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
                 allocation::reovim_xfree(p.cast());
             }
         } else if *helpers_hf::throwing() || reovim_base::editor_globals::need_rethrow() {
-            let exception = *helpers_hf::exception();
-            let name = exception
-                .byte_add(EXCEPT_THROW_NAME)
-                .cast::<*const u8>()
-                .read();
-            let line = exception.byte_add(EXCEPT_THROW_LNUM).cast::<i32>().read();
-            let value = exception.byte_add(EXCEPT_VALUE).cast::<*const u8>().read();
-            let out = format_exception_error(bytes(name), line, bytes(value));
+            let ex = &*(*helpers_hf::exception()).cast::<crate::ex_eval::lifecycle::Exception>();
+            let name = if ex.throw_name.is_null() {
+                b"".as_slice()
+            } else {
+                bytes(ex.throw_name)
+            };
+            let value = if ex.value.is_null() {
+                b"".as_slice()
+            } else {
+                bytes(ex.value)
+            };
+            let out = format_exception_error(name, ex.throw_line, value);
             set_error(err, 0, &out);
             crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
@@ -1568,17 +1696,9 @@ pub(crate) unsafe fn dict_set(
             }
         } else {
             let mut o = o;
-            let mut tv = Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
+            let mut tv = Value::unknown();
             super::converter::object_to_vim(&mut o, &mut tv, false);
-            let mut old = Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
+            let mut old = Value::unknown();
             if item.is_null() {
                 item = value::reovim_tv_dict_item_alloc_len(key.data, key.size);
                 value::reovim_tv_dict_add(d, item);
@@ -1699,6 +1819,14 @@ impl Drop for OwnedMessageChunks {
     }
 }
 
+const fn empty_message() -> Message {
+    Message {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
+
 pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Message {
     // SAFETY: `chunks.items` has `chunks.size` initialized `Object`s.
     unsafe {
@@ -1711,11 +1839,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
         for &item in items {
             if ApiObjectKind::from_raw(item.kind) != Some(ApiObjectKind::Array) {
                 expect_cstr_kind(err, c"chunk", ApiObjectKind::Array, item.kind);
-                return Message {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+                return empty_message();
             }
             let a = item.data.array;
             let parts = if a.size == 0 || a.items.is_null() {
@@ -1728,11 +1852,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
                 || ApiObjectKind::from_raw(parts[0].kind) != Some(ApiObjectKind::String)
             {
                 set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
-                return Message {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+                return empty_message();
             }
             let text = copy_string(parts[0].data.string, ptr::null_mut());
             let highlight = if let Some(&hl_obj) = parts.get(1) {
@@ -1746,11 +1866,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
         }
         let staged = mem::take(&mut out.0);
         if staged.is_empty() {
-            return Message {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
+            return empty_message();
         }
         let items =
             allocation::reovim_xmalloc(staged.len() * mem::size_of::<Chunk>()).cast::<Chunk>();
@@ -2327,6 +2443,99 @@ mod tests {
         assert_eq!(
             format_mark_error(false, b'Z'),
             b"Failed to set named mark: Z"
+        );
+    }
+
+    #[test]
+    fn line_spans_handles_inline_and_heap_spill() {
+        let empty = LineSpans::collect(b"", false);
+        assert!(empty.as_slice().is_empty());
+
+        let small = LineSpans::collect(b"a\r\nb\nc", true);
+        assert_eq!(small.as_slice(), &[(0, 1), (3, 1), (5, 1)]);
+
+        let input = b"0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16";
+        let spilled = LineSpans::collect(input, false);
+        assert_eq!(spilled.as_slice().len(), 17);
+        assert_eq!(spilled.as_slice()[0], (0, 1));
+        assert_eq!(spilled.as_slice()[16], (39, 2));
+    }
+
+    #[test]
+    fn decode_bool_value_and_empty_message_are_pure() {
+        assert_eq!(decode_bool_value(Some(ApiValue::Boolean(true)), false), Some(true));
+        assert_eq!(decode_bool_value(Some(ApiValue::Integer(0)), true), Some(false));
+        assert_eq!(decode_bool_value(Some(ApiValue::Integer(7)), false), Some(true));
+        assert_eq!(decode_bool_value(Some(ApiValue::Nil), true), Some(true));
+        assert_eq!(decode_bool_value(Some(ApiValue::Float(1.0)), false), None);
+
+        let msg = empty_message();
+        assert_eq!(msg.size, 0);
+        assert_eq!(msg.capacity, 0);
+        assert!(msg.items.is_null());
+    }
+
+    #[test]
+    fn resolve_key_field_pure_validates_and_coerces_types() {
+        let raw_int = Object {
+            kind: 2,
+            data: ApiData { integer: 42 },
+        };
+        assert!(matches!(
+            resolve_key_field_pure(
+                ApiObjectKind::Float,
+                raw_int,
+                Some(ApiValue::Integer(42)),
+            ),
+            Ok(KeyFieldValue::Float(f)) if (f - 42.0).abs() < f64::EPSILON
+        ));
+        assert!(matches!(
+            resolve_key_field_pure(
+                ApiObjectKind::Buffer,
+                raw_int,
+                Some(ApiValue::Integer(7)),
+            ),
+            Ok(KeyFieldValue::Handle(7))
+        ));
+        let raw_win = Object {
+            kind: 9,
+            data: ApiData { integer: 1001 },
+        };
+        assert!(matches!(
+            resolve_key_field_pure(
+                ApiObjectKind::Window,
+                raw_win,
+                Some(ApiValue::Handle(ApiObjectKind::Window, 1001)),
+            ),
+            Ok(KeyFieldValue::Handle(1001))
+        ));
+        assert_eq!(
+            resolve_key_field_pure(
+                ApiObjectKind::Window,
+                raw_int,
+                Some(ApiValue::Handle(ApiObjectKind::Buffer, 1)),
+            )
+            .err(),
+            Some(KeyFieldError::ExpectedKind(ApiObjectKind::Window))
+        );
+        let raw_empty_arr = Object {
+            kind: 5,
+            data: ApiData {
+                array: empty_array(),
+            },
+        };
+        assert!(matches!(
+            resolve_key_field_pure(
+                ApiObjectKind::Dict,
+                raw_empty_arr,
+                Some(ApiValue::Array(empty_array())),
+            ),
+            Ok(KeyFieldValue::Dict(d)) if d.size == 0 && d.items.is_null()
+        ));
+        assert_eq!(
+            resolve_key_field_pure(ApiObjectKind::LuaRef, raw_int, Some(ApiValue::Integer(1)))
+                .err(),
+            Some(KeyFieldError::LuaOnly)
         );
     }
 }
