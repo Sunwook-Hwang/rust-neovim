@@ -3,8 +3,96 @@ use crate::decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiStrin
 use crate::garray::GArray;
 use crate::script::{self, Object, ScriptEngine};
 use crate::value::{Payload, Value};
+use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+
+/// Safe Rust expansion context for `:map`/`:unmap`/`:abbrev` command-line completion,
+/// replacing `expand_mapmodes`, `expand_isabbrev`, and `expand_buffer` `SyncCell` globals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MapExpandContext {
+    modes: i32,
+    is_abbrev: bool,
+    local: bool,
+}
+
+impl MapExpandContext {
+    const fn new() -> Self {
+        Self {
+            modes: 0,
+            is_abbrev: false,
+            local: false,
+        }
+    }
+}
+
+/// Safe Rust sorted multi-byte `'langmap'` table, replacing the raw `langmap_mapga` `GArray`.
+struct LangmapTable {
+    entries: Vec<LanguageEntry>,
+}
+
+impl LangmapTable {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn set_entry(&mut self, from: i32, to: i32) {
+        match self.entries.binary_search_by_key(&from, |e| e.from) {
+            Ok(idx) => self.entries[idx].to = to,
+            Err(idx) => self.entries.insert(idx, LanguageEntry { from, to }),
+        }
+    }
+
+    fn adjust_mb(&self, character: i32) -> i32 {
+        langmap_lookup(&self.entries, character)
+    }
+}
+
+std::thread_local! {
+    static MAP_EXPAND: RefCell<MapExpandContext> = const { RefCell::new(MapExpandContext::new()) };
+    static LANGMAP_TABLE: RefCell<LangmapTable> = const { RefCell::new(LangmapTable::new()) };
+}
+
+/// Pure Safe Rust scanner for leading `<buffer>`/`<unique>`/`<nowait>`/`<silent>`/`<script>`/
+/// `<special>`/`<expr>` map command arguments. Returns `(byte_offset, saw_buffer)`.
+fn skip_map_cmd_args(arg: &[u8]) -> (usize, bool) {
+    let mut pos = 0usize;
+    let mut local = false;
+    loop {
+        let rest = &arg[pos..];
+        let len = if rest.starts_with(b"<buffer>") {
+            local = true;
+            8
+        } else if [
+            b"<unique>".as_slice(),
+            b"<nowait>",
+            b"<silent>",
+            b"<script>",
+        ]
+        .iter()
+        .any(|prefix| rest.starts_with(prefix))
+        {
+            8
+        } else if rest.starts_with(b"<special>") {
+            9
+        } else if rest.starts_with(b"<expr>") {
+            6
+        } else {
+            break;
+        };
+        pos += len;
+        while pos < arg.len() && matches!(arg[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+    }
+    (pos, local)
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MappingScriptContext {
@@ -690,22 +778,18 @@ export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,arg
         *context=EXPANSION_NOTHING;
     } else {
         let mut command=command;
-        *host::expansion_modes()=if unmap {command_mode(&mut command,i32::from(force||abbreviation))}
+        let modes=if unmap {command_mode(&mut command,i32::from(force||abbreviation))}
             else if abbreviation {24} else {24|71};
-        *host::expansion_abbreviation()=abbreviation;
         *context=EXPANSION_MAPPINGS;
-        *host::expansion_local()=false;
-        let mut argument=argument;
-        loop {
-            let rest=CStr::from_ptr(argument.cast()).to_bytes();
-            let length=if rest.starts_with(b"<buffer>") {*host::expansion_local()=true;8}
-                else if [b"<unique>".as_slice(),b"<nowait>",b"<silent>",b"<script>"].iter().any(|prefix|rest.starts_with(prefix)) {8}
-                else if rest.starts_with(b"<special>") {9}
-                else if rest.starts_with(b"<expr>") {6}
-                else {break;};
-            argument=argument.add(length);
-            while matches!(*argument,b' '|b'\t') {argument=argument.add(1);}
-        }
+        let rest=CStr::from_ptr(argument.cast()).to_bytes();
+        let (skip,local)=skip_map_cmd_args(rest);
+        MAP_EXPAND.with(|ctx|{
+            let mut ctx=ctx.borrow_mut();
+            ctx.modes=modes;
+            ctx.is_abbrev=abbreviation;
+            ctx.local=local;
+        });
+        let argument=argument.add(skip);
         *expansion.cast::<u8>().add(EXPANSION_PATTERN_OFFSET).cast::<*mut u8>()=argument;
     }
     ptr::null_mut()
@@ -1064,35 +1148,19 @@ export!(reovim_check_map,(keys:*const u8,mode:i32,exact:bool,ignore_modifier:boo
     }
     ptr::null_mut()
 });
-export!(reovim_langmap_set_entry,(from:i32,to:i32)->(),h,{
-    debug_assert!((*host::language_array()).len>=0);
-    let entries=(*host::language_array()).data.cast::<LanguageEntry>();
-    let mut low=0usize;
-    let mut high=(*host::language_array()).len as usize;
-    while low!=high {
-        let middle=(low+high)/2;
-        let difference=(*entries.add(middle)).from-from;
-        if difference==0 { (*entries.add(middle)).to=to;return; }
-        if difference<0 { low=middle+1; }else { high=middle; }
-    }
-    crate::garray::grow(host::language_array(),1);
-    let target=(*host::language_array()).data.cast::<LanguageEntry>().add(low);
-    ptr::copy(target,target.add(1),(*host::language_array()).len as usize-low);
-    (*host::language_array()).len+=1;*target=LanguageEntry {from,to};
-});
-export!(reovim_langmap_adjust_mb,(character:i32)->i32,h,{
-    let arr = &*host::language_array();
-    if arr.len <= 0 || arr.data.is_null() {
-        return character;
-    }
-    let entries = core::slice::from_raw_parts(arr.data.cast::<LanguageEntry>(), arr.len as usize);
-    langmap_lookup(entries, character)
-});
+/// # Safety
+/// Updates the main-thread multi-byte `'langmap'` table; retains the C ABI entry point.
+pub unsafe fn reovim_langmap_set_entry(from: i32, to: i32) {
+    LANGMAP_TABLE.with(|t| t.borrow_mut().set_entry(from, to));
+}
+/// # Safety
+/// Queries the main-thread multi-byte `'langmap'` table; retains the C ABI entry point.
+pub unsafe fn reovim_langmap_adjust_mb(character: i32) -> i32 {
+    LANGMAP_TABLE.with(|t| t.borrow().adjust_mb(character))
+}
 export!(reovim_langmap_init,()->(),h,{
     for index in 0..256 { *host::language_characters().add(index)=index as u8; }
-    (*host::language_array()).len=0;(*host::language_array()).maxlen=0;
-    (*host::language_array()).itemsize=size_of::<LanguageEntry>() as i32;
-    (*host::language_array()).growsize=8;(*host::language_array()).data=ptr::null_mut();
+    LANGMAP_TABLE.with(|t| t.borrow_mut().clear());
 });
 
 unsafe fn advance_cluster(text: *mut u8) -> *mut u8 {
@@ -1201,7 +1269,6 @@ fn parse_langmap_bytes<'a>(
 }
 
 export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*const u8,h,{
-    crate::garray::clear(host::language_array());
     reovim_langmap_init();
     let input = CStr::from_ptr((*host::language_option()).cast()).to_bytes();
     let arabic = *host::arabic_shape() != 0 && *host::terminal_bidi() == 0;
@@ -1443,20 +1510,21 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
         } else {*array.data.cast::<*mut u8>().add(array.len as usize)=text;}
         array.len+=1;
     };
+    let expand_ctx=MAP_EXPAND.with(|ctx|*ctx.borrow());
     for (index,text) in [c"<silent>",c"<unique>",c"<script>",c"<expr>",c"<buffer>",c"<nowait>",c"<special>"].iter().enumerate() {
-        if index==4 && *host::expansion_local() {continue;}
+        if index==4 && expand_ctx.local {continue;}
         let value=text.as_ptr().cast::<u8>().cast_mut();
         let value_score=score(value);
         if value_score!=i32::MIN {
             append(crate::input::save_string(value,text.count_bytes()),value_score);
         }
     }
-    for index in 0..if *host::expansion_abbreviation() {1} else {256} {
+    for index in 0..if expand_ctx.is_abbrev {1} else {256} {
         // The native abbreviation completion always uses the global list.
-        let mut entry=if *host::expansion_abbreviation() {*host::global_abbreviation()}
-            else {*head(*host::current_buffer(),*host::expansion_local(),false,index)};
+        let mut entry=if expand_ctx.is_abbrev {*host::global_abbreviation()}
+            else {*head(*host::current_buffer(),expand_ctx.local,false,index)};
         while !entry.is_null() {
-            if (*entry).simplified==0 && (*entry).mode & *host::expansion_modes()!=0 {
+            if (*entry).simplified==0 && (*entry).mode & expand_ctx.modes!=0 {
                 let text=reovim_translate_mapping((*entry).keys,*host::compatibility());
                 if !text.is_null() {
                     let value_score=score(text);
@@ -2108,5 +2176,35 @@ mod tests {
 
         let extra = super::parse_langmap_bytes(b"ab;XYZ", |_| 1, ascii_decode, |_| {});
         assert_eq!(extra, Err(super::LangmapError::ExtraCharacters(b"Z")));
+    }
+
+    #[test]
+    fn langmap_table_inserts_overwrites_sorts_and_clears() {
+        let mut table = super::LangmapTable::new();
+        table.set_entry(0x0432, b'd' as i32);
+        table.set_entry(0x0430, b'f' as i32);
+        table.set_entry(0x0431, b',' as i32);
+        assert_eq!(table.adjust_mb(0x0430), b'f' as i32);
+        assert_eq!(table.adjust_mb(0x0431), b',' as i32);
+        assert_eq!(table.adjust_mb(0x0432), b'd' as i32);
+        assert_eq!(table.adjust_mb(0x0440), 0x0440);
+        // Overwrite existing entry.
+        table.set_entry(0x0430, b'a' as i32);
+        assert_eq!(table.adjust_mb(0x0430), b'a' as i32);
+        table.clear();
+        assert_eq!(table.adjust_mb(0x0430), 0x0430);
+    }
+
+    #[test]
+    fn skip_map_cmd_args_parses_flags_and_buffer_local() {
+        assert_eq!(super::skip_map_cmd_args(b"lhs rhs"), (0, false));
+        assert_eq!(
+            super::skip_map_cmd_args(b"<silent> <buffer> <expr>   foo"),
+            (27, true)
+        );
+        assert_eq!(
+            super::skip_map_cmd_args(b"<nowait>\t<special> <unique> bar"),
+            (28, false)
+        );
     }
 }

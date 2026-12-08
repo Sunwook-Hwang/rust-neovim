@@ -9,7 +9,6 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired as globals;
 use crate::{
     decoration::{ApiArray, ApiError, ApiString},
-    garray::GArray,
     input::HistoryFunctionData,
     options::OptionSet,
     regex::Match,
@@ -36,18 +35,6 @@ static first_abbr: SyncCell<*mut MapBlock> = SyncCell::new(ptr::null_mut());
 /// `static mapblock_T *(maphash[MAX_MAPHASH]) = { 0 };`
 static maphash: SyncCell<[*mut MapBlock; MAX_MAPHASH]> =
     SyncCell::new([ptr::null_mut(); MAX_MAPHASH]);
-/// `static int expand_mapmodes = 0;` and the two expansion flags.
-static expand_mapmodes: SyncCell<i32> = SyncCell::new(0);
-static expand_isabbrev: SyncCell<bool> = SyncCell::new(false);
-static expand_buffer: SyncCell<bool> = SyncCell::new(false);
-/// `static garray_T langmap_mapga = GA_EMPTY_INIT_VALUE;`
-static langmap_mapga: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 1,
-    data: ptr::null_mut(),
-});
 
 // Error texts of the retired file (`N_()` is the identity).
 const fn s(text: &core::ffi::CStr) -> *const u8 {
@@ -90,18 +77,6 @@ pub(crate) mod host_retired {
         globals::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn expansion_modes() -> *mut i32 {
-        expand_mapmodes.get()
-    }
-    #[inline(always)]
-    pub(crate) fn expansion_abbreviation() -> *mut bool {
-        expand_isabbrev.get()
-    }
-    #[inline(always)]
-    pub(crate) fn expansion_local() -> *mut bool {
-        expand_buffer.get()
-    }
-    #[inline(always)]
     pub(crate) fn verbose() -> *const i64 {
         globals::p_verbose.get().cast_const().cast()
     }
@@ -116,10 +91,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn current_buffer() -> *const *mut c_void {
         globals::curbuf.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn language_array() -> *mut GArray {
-        langmap_mapga.get()
     }
     #[inline(always)]
     pub(crate) fn language_characters() -> *mut u8 {
