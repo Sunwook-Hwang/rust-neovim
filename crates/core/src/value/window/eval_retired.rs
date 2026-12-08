@@ -25,7 +25,7 @@ use core::{
     ptr,
 };
 use reovim_base::typed_refs::{
-    LiveBufferMut, LiveFMarkMut, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid,
+    LiveBufferMut, LiveFMarkMut, LiveWindow, ScreenGridTag, WindowRef, buf, fmark, screen_grid,
     win, win_config, wininfo,
 };
 
@@ -325,6 +325,9 @@ pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as r
 pub(crate) use qf_free_all as reovim_window_free_quickfix;
 pub(crate) use tagstack_clear_entry as reovim_window_clear_tag_entry;
 pub(crate) extern "C" fn reovim_window_clear_command_area() {
+    let cmd_row = super::host::cmdline_row_val();
+    let rows = super::host::rows_val();
+    let columns = super::host::columns_val();
     // SAFETY: Accesses main-thread screen grid globals and clears the command line area.
     unsafe {
         let mut grid: *mut c_void = default_gridview.get().cast();
@@ -332,14 +335,7 @@ pub(crate) extern "C" fn reovim_window_clear_command_area() {
             msg_grid_validate();
             grid = msg_grid_adj.get().cast();
         }
-        grid_clear(
-            grid.cast(),
-            *super::host::cmdline_row(),
-            *super::host::rows(),
-            0,
-            *super::host::columns(),
-            0,
-        );
+        grid_clear(grid.cast(), cmd_row, rows, 0, columns, 0);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -369,16 +365,15 @@ pub(crate) extern "C" fn reovim_window_send_viewport(
 }
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as reovim_window_help_buffer;
 pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
-    // SAFETY: `live_win` is a live `win_T` with valid geometry and handle fields.
+    let grid_handle = i64::from(live_win.read(win::GRID_HANDLE));
+    let win_handle = live_win.read(win::HANDLE);
+    let row = i64::from(live_win.read(win::ROW));
+    let col = i64::from(live_win.read(win::COL));
+    let width = i64::from(live_win.read(win::WIDTH));
+    let height = i64::from(live_win.read(win::HEIGHT));
+    // SAFETY: `ui_call_win_pos` emits the UI `win_pos` event on the editor main thread.
     unsafe {
-        ui_call_win_pos(
-            i64::from(live_win.read(win::GRID_HANDLE)),
-            live_win.read(win::HANDLE),
-            i64::from(live_win.read(win::ROW)),
-            i64::from(live_win.read(win::COL)),
-            i64::from(live_win.read(win::WIDTH)),
-            i64::from(live_win.read(win::HEIGHT)),
-        );
+        ui_call_win_pos(grid_handle, win_handle, row, col, width, height);
     }
 }
 pub(crate) fn reovim_window_send_float_position(
@@ -395,14 +390,13 @@ pub(crate) fn reovim_window_send_float_position(
     let win_row = live_win.read(win::ROW);
     let win_col = live_win.read(win::COL);
     let parent_grid_handle = grid_ref.read(screen_grid::HANDLE);
-    // SAFETY: `live_win`, `config`, and `grid_ref` are live editor objects on the main thread.
+    let win_grid = live_win.sub_ref::<ScreenGridTag, _>(win::GRID);
+    let zindex = i64::from(win_grid.read(screen_grid::ZINDEX));
+    let comp_index = i64::from(win_grid.read(screen_grid::COMP_INDEX) as i32);
+    // SAFETY: `float_anchor_str` entries are static NUL-terminated C strings and `ui_call_win_float_pos` runs on the main thread.
     unsafe {
-        let anchor_ptr = *(&raw const float_anchor_str)
-            .cast::<*const u8>()
-            .add(anchor_idx as usize);
+        let anchor_ptr = float_anchor_str[anchor_idx as usize].0;
         let anchor = cstr_as_string(core::ffi::CStr::from_ptr(anchor_ptr.cast()));
-        let win_grid = LiveScreenGrid::from_raw(live_win.field_ptr(win::GRID))
-            .expect("live win embedded grid");
         ui_call_win_float_pos(
             i64::from(grid_handle),
             win_handle,
@@ -411,8 +405,8 @@ pub(crate) fn reovim_window_send_float_position(
             row,
             col,
             mouse,
-            i64::from(win_grid.read(screen_grid::ZINDEX)),
-            i64::from(win_grid.read(screen_grid::COMP_INDEX) as i32),
+            zindex,
+            comp_index,
             i64::from(win_row),
             i64::from(win_col),
         );
@@ -437,7 +431,8 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
             && key >= 0
         {
             key = if let Some(idx) = langmap_key_in_ascii_table(key) {
-                i32::from(*langmap_mapchar.get().cast_const().cast::<u8>().add(idx))
+                let mapchar = &*langmap_mapchar.get().cast_const().cast::<[u8; 256]>();
+                i32::from(mapchar[idx])
             } else {
                 langmap_adjust_mb(key)
             };
@@ -472,11 +467,11 @@ pub(crate) fn reovim_buffer_history_view(
     info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
     live_win: LiveWindow<'_>,
 ) {
+    let pos = info.as_ref().mark().read(fmark::POSITION);
     // SAFETY: `info` and `live_win` are live editor objects on the main thread.
     unsafe {
         let mark = LiveFMarkMut::from_raw(info.field_ptr(wininfo::MARK))
             .expect("live wininfo embedded fmark");
-        let pos = mark.read(fmark::POSITION);
         let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win.as_ptr(), pos);
         *mark
             .field_ptr(fmark::VIEW)
@@ -1090,9 +1085,11 @@ pub(crate) use crate::upcalls_l6_api::{
 };
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
 pub unsafe extern "C" fn aucmd_prepbuf(a0: *mut c_void, a1: *mut c_void) {
+    // SAFETY: Caller passes a valid `aco_save_T*` (`AutoCommandSave*`) and `buf_T*`.
     unsafe { crate::autocmd::retired::aucmd_prepbuf(a0.cast(), a1) }
 }
 pub unsafe extern "C" fn aucmd_restbuf(a0: *mut c_void) {
+    // SAFETY: Caller passes an `aco_save_T*` previously initialized by `aucmd_prepbuf`.
     unsafe { crate::autocmd::retired::aucmd_restbuf(a0.cast()) }
 }
 pub unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
