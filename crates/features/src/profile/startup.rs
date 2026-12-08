@@ -41,9 +41,7 @@ fn format_startup_line(
     out
 }
 
-/// # Safety
-/// Relative/start outputs and Native global previous timer are live and writable.
-pub unsafe extern "C" fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
+pub(crate) fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
     // SAFETY: Caller passes writable `relative`/`start` pointers on the editor thread.
     unsafe {
         let now = os_hrtime();
@@ -54,16 +52,7 @@ pub unsafe extern "C" fn reovim_startup_push(relative: *mut u64, start: *mut u64
 }
 
 /// # Safety
-/// Previous timer is the Native editor-thread startup counter.
-pub unsafe extern "C" fn reovim_startup_pop(time: u64, previous: *mut u64) {
-    // SAFETY: Caller passes a writable timer pointer on the editor thread.
-    unsafe {
-        *previous = (*previous).wrapping_sub(time);
-    }
-}
-
-/// # Safety
-/// Message and optional start timer are readable Native storage.
+/// `message` is a valid NUL-terminated C string and `start` is null or readable.
 pub unsafe extern "C" fn reovim_startup_message(message: *const u8, start: *const u64) {
     // SAFETY: `message` is a valid NUL-terminated C string and `start` is null or readable.
     unsafe {
@@ -80,9 +69,7 @@ pub unsafe extern "C" fn reovim_startup_message(message: *const u8, start: *cons
     }
 }
 
-/// # Safety
-/// Native startup stream, timer pointers and message follow the report contract.
-pub unsafe extern "C" fn reovim_startup_start(message: *const u8) {
+pub(crate) fn reovim_startup_start(message: *const u8) {
     // SAFETY: `message` is a valid NUL-terminated C string and `time_fd` is editor-thread owned.
     unsafe {
         let fd = *time_fd_slot();
@@ -97,9 +84,7 @@ pub unsafe extern "C" fn reovim_startup_start(message: *const u8) {
     }
 }
 
-/// # Safety
-/// Path/process are borrowed C strings and the Native allocation services are valid.
-pub unsafe extern "C" fn reovim_startup_init(path: *const u8, process: *const u8) {
+pub(crate) fn reovim_startup_init(path: *const u8, process: *const u8) {
     // SAFETY: `path` and `process` are valid NUL-terminated C strings on the editor thread.
     unsafe {
         let slot = time_fd_slot();
@@ -155,7 +140,7 @@ pub extern "C" fn reovim_startup_finish() {
     }
 }
 
-pub use reovim_startup_push as time_push;
+pub(crate) use reovim_startup_push as time_push;
 
 #[cfg(test)]
 mod tests {

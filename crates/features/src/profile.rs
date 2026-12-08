@@ -1,31 +1,30 @@
 //! Profiling arithmetic preserves Native wraparound and signed-duration conventions.
 type Clock = unsafe extern "C" fn() -> u64;
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_start(clock: Clock) -> u64 {
-    // SAFETY: Caller provides a valid clock callback.
-    unsafe { clock() }
+type SafeClock = extern "C" fn() -> u64;
+pub extern "C" fn reovim_profile_start(clock: SafeClock) -> u64 {
+    clock()
 }
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_end(time: u64, clock: Clock) -> u64 {
-    // SAFETY: Caller provides a valid clock callback.
-    unsafe { clock().wrapping_sub(time) }
+pub extern "C" fn reovim_profile_end(time: u64, clock: SafeClock) -> u64 {
+    clock().wrapping_sub(time)
 }
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: Clock) -> u64 {
+pub unsafe extern "C" fn reovim_profile_setlimit(
+    milliseconds: i64,
+    clock: unsafe extern "C" fn() -> u64,
+) -> u64 {
     if milliseconds <= 0 {
         return 0;
     }
     debug_assert!(milliseconds < i64::MAX / 1_000_000);
-    // SAFETY: Caller provides a valid clock callback.
+    // SAFETY: Caller provides a valid monotonic clock callback.
     unsafe { clock().wrapping_add((milliseconds as u64).wrapping_mul(1_000_000)) }
 }
 /// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_passed_limit(time: u64, clock: Clock) -> bool {
-    // SAFETY: Caller provides a valid clock callback.
+/// `clock` must be a valid monotonic clock callback.
+pub unsafe extern "C" fn reovim_profile_passed_limit(
+    time: u64,
+    clock: unsafe extern "C" fn() -> u64,
+) -> bool {
+    // SAFETY: Caller provides a valid monotonic clock callback.
     time != 0 && reovim_profile_cmp(unsafe { clock() }, time) < 0
 }
 pub extern "C" fn reovim_profile_zero() -> u64 {
@@ -50,20 +49,6 @@ pub extern "C" fn reovim_profile_self(own: u64, total: u64, children: u64) -> u6
     } else {
         own.wrapping_add(total).wrapping_sub(children)
     }
-}
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
-    // SAFETY: Caller provides a valid writable `wait` pointer.
-    unsafe {
-        *wait = time;
-    }
-}
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_sub_wait(time: u64, total: u64, wait: *const u64) -> u64 {
-    // SAFETY: Caller provides a valid readable `wait` pointer.
-    unsafe { total.wrapping_sub((*wait).wrapping_sub(time)) }
 }
 pub extern "C" fn reovim_profile_equal(left: u64, right: u64) -> bool {
     left == right
@@ -469,7 +454,7 @@ fn script() -> *mut Script {
 }
 /// # Safety
 /// Script points to the Native scriptitem_T with a valid grow-array host.
-pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void) {
+pub(crate) fn reovim_profile_script_init(item: *mut c_void) {
     // SAFETY: `item` is a valid mutable `Script` pointer on the editor thread.
     unsafe {
         let si = &mut *item.cast::<Script>();
@@ -575,7 +560,7 @@ pub extern "C" fn reovim_profile_script_force() -> bool {
 }
 /// # Safety
 /// Timer points to writable storage; current-call callback returns the Native frame.
-pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64) {
+pub(crate) fn reovim_profile_child_enter(time: *mut u64) {
     // SAFETY: `time` is writable and current function call / script globals are live.
     unsafe {
         let call = get_current_funccal();
@@ -587,7 +572,7 @@ pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64) {
 }
 /// # Safety
 /// Timer is the paired child-enter timer on the Native editor thread.
-pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64) {
+pub(crate) fn reovim_profile_child_exit(time: *mut u64) {
     // SAFETY: `time` is readable and current function call / script globals are live.
     unsafe {
         let call = get_current_funccal();
@@ -605,8 +590,9 @@ pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64) {
 
 pub mod startup;
 
+pub use startup::reovim_startup_finish;
 pub use startup::reovim_startup_finish as time_finish;
-pub use startup::{reovim_startup_finish, reovim_startup_message};
+pub use startup::reovim_startup_message;
 
 /// Resets all script and function profiling counters and clears the profile output filename.
 pub extern "C" fn reovim_profile_reset() {
@@ -748,9 +734,9 @@ crate::foundations::layout!(
 
 crate::foundations::layout!(reovim_final_layout_58, ScriptLine { count, total, own });
 
-pub use reovim_profile_child_enter as prof_child_enter;
-pub use reovim_profile_child_exit as prof_child_exit;
-pub use reovim_profile_script_init as profile_init;
+pub(crate) use reovim_profile_child_enter as prof_child_enter;
+pub(crate) use reovim_profile_child_exit as prof_child_exit;
+pub(crate) use reovim_profile_script_init as profile_init;
 pub use reovim_profile_script_line_end as script_line_end;
 pub use reovim_profile_script_line_start as script_line_start;
 

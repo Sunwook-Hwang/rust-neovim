@@ -22,6 +22,7 @@ pub unsafe extern "C" fn entry_os_libcall(
     str_out: *mut *mut u8,
     int_out: *mut i32,
 ) -> bool {
+    // SAFETY: Caller obeys Neovim's `os_libcall` C ABI contract.
     unsafe {
         if libname.is_null() || funcname.is_null() {
             return false;

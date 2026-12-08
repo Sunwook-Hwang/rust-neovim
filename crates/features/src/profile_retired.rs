@@ -286,14 +286,12 @@ macro_rules! entry_safe {
         }
     };
 }
-entry_safe!("profile_start", profile_start, () -> u64, {
-    // SAFETY: `os_hrtime` is a valid monotonic clock function.
-    unsafe { owner::reovim_profile_start(os_hrtime) }
-});
-entry_safe!("profile_end", profile_end, (tm: u64) -> u64, {
-    // SAFETY: `os_hrtime` is a valid monotonic clock function.
-    unsafe { owner::reovim_profile_end(tm, os_hrtime) }
-});
+extern "C" fn hrtime() -> u64 {
+    // SAFETY: `os_hrtime` is a process-safe monotonic clock call.
+    unsafe { os_hrtime() }
+}
+entry_safe!("profile_start", profile_start, () -> u64, owner::reovim_profile_start(hrtime));
+entry_safe!("profile_end", profile_end, (tm: u64) -> u64, owner::reovim_profile_end(tm, hrtime));
 entry!("profile_msg", profile_msg, (tm: u64) -> *const u8,
     owner::reovim_profile_msg(tm, message_buffer_ptr(), 50));
 entry_safe!("profile_setlimit", profile_setlimit, (msec: i64) -> u64, {
@@ -333,9 +331,9 @@ entry!("prof_input_end", prof_input_end, () -> (),
 entry_safe!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force());
 entry!("func_do_profile", func_do_profile, (fp: *mut c_void) -> (),
     owner::reovim_profile_function_init(fp.cast()));
-entry!("prof_child_enter", prof_child_enter, (tm: *mut u64) -> (),
+entry_safe!("prof_child_enter", prof_child_enter, (tm: *mut u64) -> (),
     owner::reovim_profile_child_enter(tm));
-entry!("prof_child_exit", prof_child_exit, (tm: *mut u64) -> (),
+entry_safe!("prof_child_exit", prof_child_exit, (tm: *mut u64) -> (),
     owner::reovim_profile_child_exit(tm));
 entry!("func_line_start", func_line_start, (cookie: *mut c_void) -> (),
     owner::reovim_profile_function_line_start(cookie));
@@ -343,7 +341,7 @@ entry!("func_line_exec", func_line_exec, (cookie: *mut c_void) -> (),
     owner::reovim_profile_function_line_exec(cookie));
 entry!("func_line_end", func_line_end, (cookie: *mut c_void) -> (),
     owner::reovim_profile_function_line_end(cookie));
-entry!("profile_init", profile_init, (si: *mut c_void) -> (),
+entry_safe!("profile_init", profile_init, (si: *mut c_void) -> (),
     owner::reovim_profile_script_init(si));
 entry!("script_prof_save", script_prof_save, (tm: *mut u64) -> (),
     owner::reovim_profile_script_save(tm));
@@ -356,14 +354,14 @@ entry_safe!("script_line_exec", script_line_exec, () -> (),
     owner::reovim_profile_script_line_exec());
 entry_safe!("script_line_end", script_line_end, () -> (),
     owner::reovim_profile_script_line_end());
-entry!("time_push", time_push, (rel: *mut u64, start: *mut u64) -> (),
+entry_safe!("time_push", time_push, (rel: *mut u64, start: *mut u64) -> (),
     startup::reovim_startup_push(rel, start));
 entry_safe!("time_pop", time_pop, (tp: u64) -> (), sub_g_prev_time(tp));
-entry!("time_start", time_start, (message: *const u8) -> (),
+entry_safe!("time_start", time_start, (message: *const u8) -> (),
     startup::reovim_startup_start(message));
 entry!("time_msg", time_msg, (mesg: *const u8, start: *const u64) -> (),
     startup::reovim_startup_message(mesg, start));
-entry!("time_init", time_init, (fname: *const u8, proc_name: *const u8) -> (),
+entry_safe!("time_init", time_init, (fname: *const u8, proc_name: *const u8) -> (),
     startup::reovim_startup_init(fname, proc_name));
 entry_safe!("time_finish", time_finish, () -> (), startup::reovim_startup_finish());
 

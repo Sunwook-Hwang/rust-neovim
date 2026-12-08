@@ -674,13 +674,19 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
     a: i64,
     b: unsafe extern "C" fn() -> u64,
 ) -> u64 {
-    unsafe { crate::profile::reovim_profile_setlimit(a, b) }
+    if a <= 0 {
+        return 0;
+    }
+    debug_assert!(a < i64::MAX / 1_000_000);
+    // SAFETY: Caller provides a valid monotonic clock callback.
+    unsafe { b().wrapping_add((a as u64).wrapping_mul(1_000_000)) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_msg")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_msg(
     mesg: *const u8,
     start: *const core::ffi::c_void,
 ) {
+    // SAFETY: Caller passes a NUL-terminated message and optional start timer.
     unsafe { crate::profile_retired::time_msg(mesg, start.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_startup_message")]
@@ -688,7 +694,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
     mesg: *const u8,
     start: *const core::ffi::c_void,
 ) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Caller passes a NUL-terminated message and optional start timer.
     unsafe { crate::profile::reovim_startup_message(mesg, start.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_reset")]
@@ -705,15 +711,15 @@ pub extern "C-unwind" fn reovim_upcall_feat_prof_script_line_end() {
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_child_enter")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_child_enter(time: *mut u64) {
-    unsafe { crate::profile::prof_child_enter(time) }
+    crate::profile::prof_child_enter(time);
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_child_exit")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_child_exit(time: *mut u64) {
-    unsafe { crate::profile::prof_child_exit(time) }
+    crate::profile::prof_child_exit(time);
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_init(item: *mut core::ffi::c_void) {
-    unsafe { crate::profile::profile_init(item.cast()) }
+    crate::profile::profile_init(item.cast());
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_start")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_start() -> u64 {
@@ -745,18 +751,18 @@ pub extern "C-unwind" fn reovim_upcall_feat_prof_time_pop(relative: u64) {
 }
 #[unsafe(export_name = "reovim_upcall_l4e_time_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_init(a: *const u8, b: *const u8) {
-    unsafe { crate::profile_retired::time_init(a, b) }
+    crate::profile_retired::time_init(a, b);
 }
 #[unsafe(export_name = "reovim_upcall_l4e_time_start")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_start(a: *const u8) {
-    unsafe { crate::profile_retired::time_start(a) }
+    crate::profile_retired::time_start(a);
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_push")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_push(
     relative: *mut u64,
     start: *mut u64,
 ) {
-    unsafe { crate::profile_retired::time_push(relative, start) }
+    crate::profile_retired::time_push(relative, start);
 }
 
 #[cfg(unix)]
@@ -768,12 +774,13 @@ use crate::os_win_pty as pty_impl;
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_spawn(
     ptyproc: *mut core::ffi::c_void,
 ) -> i32 {
-    unsafe { pty_impl::pty_proc_spawn(ptyproc) }
+    pty_impl::pty_proc_spawn(ptyproc)
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_tty_name")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_tty_name(
     ptyproc: *mut core::ffi::c_void,
 ) -> *const u8 {
+    // SAFETY: Caller passes a live `PtyProc*` on the editor main thread.
     unsafe { pty_impl::pty_proc_tty_name(ptyproc) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_resize")]
@@ -782,35 +789,38 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resize(
     width: u16,
     height: u16,
 ) {
+    // SAFETY: Caller passes a live `PtyProc*` with a valid PTY master fd.
     unsafe { pty_impl::pty_proc_resize(ptyproc, width, height) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_resume")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resume(
     ptyproc: *mut core::ffi::c_void,
 ) {
+    // SAFETY: Caller passes a live `PtyProc*` with a valid process group id.
     unsafe { pty_impl::pty_proc_resume(ptyproc) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_flush_master")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_flush_master(
     ptyproc: *mut core::ffi::c_void,
 ) {
-    unsafe { pty_impl::pty_proc_flush_master(ptyproc) }
+    pty_impl::pty_proc_flush_master(ptyproc);
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_close")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close(ptyproc: *mut core::ffi::c_void) {
-    unsafe { pty_impl::pty_proc_close(ptyproc) }
+    pty_impl::pty_proc_close(ptyproc);
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_close_master")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close_master(
     ptyproc: *mut core::ffi::c_void,
 ) {
+    // SAFETY: Caller passes a live `PtyProc*` on the editor main thread.
     unsafe { pty_impl::pty_proc_close_master(ptyproc) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_teardown")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_teardown(
     loop_: *mut core::ffi::c_void,
 ) {
-    unsafe { pty_impl::pty_proc_teardown(loop_) }
+    pty_impl::pty_proc_teardown(loop_);
 }
 #[cfg(unix)]
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_init")]
@@ -819,23 +829,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_init(
     loop_: *mut core::ffi::c_void,
     data: *mut core::ffi::c_void,
 ) {
-    #[cfg(unix)]
-    // SAFETY: Same contract as `reovim_pty_proc_init`; the arguments pass through unchanged.
-    unsafe {
-        crate::os_pty::reovim_pty_proc_init(out, loop_, data);
-    }
-    #[cfg(windows)]
-    // SAFETY: Same contract as `reovim_pty_proc_init`; the arguments pass through unchanged.
-    unsafe {
-        crate::os_win_pty::process::reovim_pty_proc_init(out, loop_, data);
-    }
+    crate::os_pty::reovim_pty_proc_init(out, loop_, data);
 }
 #[unsafe(export_name = "reovim_upcall_feat_handle_pty_child_signal")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_handle_pty_child_signal(
     handle: *mut core::ffi::c_void,
     signal: i32,
 ) {
-    unsafe { crate::os_pty::handle_pty_child_signal(handle, signal) }
+    crate::os_pty::handle_pty_child_signal(handle, signal);
 }
 #[cfg(windows)]
 #[unsafe(export_name = "reovim_upcall_feat_handle_win_pty_connect_complete")]
@@ -855,6 +856,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_libcall(
     str_out: *mut *mut u8,
     int_out: *mut i32,
 ) -> bool {
+    // SAFETY: Caller obeys Neovim's `os_libcall` C ABI contract.
     unsafe { crate::os_libcall::entry_os_libcall(libname, funcname, argv, argi, str_out, int_out) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_get_total_mem_kib")]
@@ -867,6 +869,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_children(
     out: *mut *mut i32,
     count: *mut usize,
 ) -> i32 {
+    // SAFETY: Caller passes valid writable `out` and `count` pointers.
     unsafe { crate::os_proc::os_proc_children(pid, out, count) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_running")]

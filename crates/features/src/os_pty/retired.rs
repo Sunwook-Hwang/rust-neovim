@@ -2,13 +2,16 @@
 //! non-static Unix PTY C entry points. `reovim_unix_pty_spawn` is Rust-internal.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-pub use super::spawn::reovim_pty_proc_spawn as pty_proc_spawn;
+pub(crate) use super::spawn::reovim_pty_proc_spawn as pty_proc_spawn;
 use super::{Config as PtyConfig, spawn::Config as SpawnConfig};
+pub(crate) use super::{
+    reovim_pty_proc_close as pty_proc_close, reovim_pty_proc_flush_master as pty_proc_flush_master,
+    reovim_pty_proc_teardown as pty_proc_teardown,
+};
 pub use super::{
-    reovim_pty_proc_close as pty_proc_close, reovim_pty_proc_close_master as pty_proc_close_master,
-    reovim_pty_proc_flush_master as pty_proc_flush_master,
+    reovim_pty_proc_close_master as pty_proc_close_master,
     reovim_pty_proc_resize as pty_proc_resize, reovim_pty_proc_resume as pty_proc_resume,
-    reovim_pty_proc_teardown as pty_proc_teardown, reovim_pty_proc_tty_name as pty_proc_tty_name,
+    reovim_pty_proc_tty_name as pty_proc_tty_name,
 };
 use core::{
     ffi::{c_ulong, c_void},

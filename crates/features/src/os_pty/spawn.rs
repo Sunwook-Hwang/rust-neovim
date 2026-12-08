@@ -234,7 +234,7 @@ pub(super) fn default_termios() -> *mut c_void {
     slot.as_ptr().cast_mut().cast()
 }
 
-pub unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
+pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
     unsafe {
         let c = &reovim_unix_pty;
         let h = &reovim_unix_pty_spawn;
@@ -542,7 +542,7 @@ mod macos_fast_spawn {
 
 #[cfg(target_os = "macos")]
 use macos_fast_spawn::try_posix_spawn_pty;
-pub(crate) unsafe fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
+pub(crate) fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
     unsafe {
         let h = &reovim_unix_pty_spawn;
         let loop_ = legacy::handle_loop_owner(handle);
