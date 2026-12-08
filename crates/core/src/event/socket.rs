@@ -3,13 +3,9 @@ use super::{
     loop_state::{self, read, write},
     multiqueue as q, socket_host, stream, stream_host,
 };
-use crate::runtime_rs::uv::legacy;
-use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
-    filesystem::{operations::os_remove, os_path_exists},
-    paths::path_tail,
-};
+use crate::runtime_rs::uv::{error::UvError, fs, legacy};
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     marker::PhantomData,
     ptr::{self, NonNull},
@@ -55,6 +51,13 @@ impl<'a> LiveSocketWatcher<'a> {
             .as_ptr()
             .cast::<u8>()
             .wrapping_add(socket_host::ADDRESS)
+    }
+
+    #[inline(always)]
+    fn address_buf_mut(&mut self) -> &mut [u8; socket_host::ADDRESS_SIZE] {
+        // SAFETY: `LiveSocketWatcher<'a>` guarantees `self.ptr` is a live `SocketWatcher`
+        // owning a writable `ADDRESS_SIZE`-byte address buffer at `socket_host::ADDRESS`.
+        unsafe { &mut *self.addr_ptr().cast::<[u8; socket_host::ADDRESS_SIZE]>() }
     }
 
     #[inline(always)]
@@ -115,18 +118,51 @@ fn append_port_into(buf: &mut [u8], len: usize, port: u16) -> usize {
     len + used
 }
 
-unsafe fn host_end(address: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes null or a valid NUL-terminated address buffer.
-    unsafe {
-        if address.is_null() {
-            return ptr::null_mut();
-        }
-        let bytes = CStr::from_ptr(address.cast()).to_bytes();
-        match find_host_port_colon(bytes) {
-            Some(i) => address.add(i),
-            None => ptr::null_mut(),
-        }
+fn is_valid_tcp_port(port_bytes: &[u8]) -> bool {
+    let (parsed, _consumed, ok) = reovim_base::text::try_getdigits_bytes(port_bytes);
+    ok && (0..=65535).contains(&parsed)
+}
+
+fn copy_address_into(buf: &mut [u8; socket_host::ADDRESS_SIZE], src: &[u8]) -> usize {
+    let n = src.len().min(buf.len() - 1);
+    buf[..n].copy_from_slice(&src[..n]);
+    buf[n] = 0;
+    n
+}
+
+fn split_host_port(address: &CStr) -> Option<(Vec<u8>, usize)> {
+    let index = address.to_bytes().iter().rposition(|&b| b == b':')?;
+    let mut host_port = address.to_bytes_with_nul().to_vec();
+    host_port[index] = 0;
+    Some((host_port, index))
+}
+
+fn remove_stale_pipe_socket(addr: &CStr) -> bool {
+    let removed = UvError::status(fs::unlink(addr));
+    if removed != 0 {
+        super::libuv_proc::retired::log_socket_event(
+            super::libuv_proc::retired::SocketLogEvent::RemoveStaleFailed {
+                addr: addr.to_bytes(),
+                status: removed,
+            },
+        );
+        return false;
     }
+    true
+}
+
+fn parent_dir_missing(buf: &mut [u8; socket_host::ADDRESS_SIZE]) -> bool {
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let tail_len = reovim_base::paths::tail_bytes(
+        &buf[..len],
+        reovim_base::paths::HOST_PATH_FLAGS,
+        |b| b.is_ascii_alphabetic(),
+    )
+    .len();
+    let dir_end = len - tail_len;
+    buf[dir_end] = 0;
+    let dir = CStr::from_bytes_until_nul(&buf[..=dir_end]).unwrap_or(c"");
+    fs::stat(dir).is_err()
 }
 fn until(ms: i64, mut done: impl FnMut() -> bool) {
     let mut remaining = ms;
@@ -156,72 +192,91 @@ fn until(ms: i64, mut done: impl FnMut() -> bool) {
         }
     }
 }
-fn init_live(loop_: *mut c_void, sw: LiveSocketWatcher<'_>, endpoint: *const u8) -> i32 {
-    // SAFETY: Caller passes valid `Loop`, live `SocketWatcher`, and NUL-terminated `endpoint`.
-    unsafe {
-        let addr = sw.addr_ptr();
-        let endpoint_bytes = CStr::from_ptr(endpoint.cast()).to_bytes();
-        let n = endpoint_bytes.len().min(socket_host::ADDRESS_SIZE - 1);
-        ptr::copy(endpoint, addr, n);
-        *addr.add(n) = 0;
-        let colon = find_host_port_colon(CStr::from_ptr(addr.cast()).to_bytes());
-        let uv = sw.uv_ptr();
-        if let Some(colon_idx) = colon {
-            let end = addr.add(colon_idx);
-            *end = 0;
-            let mut port = end.add(1);
-            let port_bytes = CStr::from_ptr(port.cast()).to_bytes();
-            let (parsed, _consumed, ok) = reovim_base::text::try_getdigits_bytes(port_bytes);
-            if !ok || !(0..=65535).contains(&parsed) {
+fn init_live(loop_: *mut c_void, mut sw: LiveSocketWatcher<'_>, endpoint: &CStr) -> i32 {
+    let endpoint_bytes = endpoint.to_bytes();
+    let uv = sw.uv_ptr();
+    let (tcp_colon, host_ptr, port_ptr) = {
+        let buf = sw.address_buf_mut();
+        let n = copy_address_into(buf, endpoint_bytes);
+        let tcp_colon = find_host_port_colon(&buf[..n]);
+        if let Some(colon_idx) = tcp_colon {
+            let port_bytes = &buf[colon_idx + 1..n];
+            if !is_valid_tcp_port(port_bytes) {
                 super::libuv_proc::retired::log_socket_event(
                     super::libuv_proc::retired::SocketLogEvent::InvalidPort(port_bytes),
                 );
                 return socket_host::INVALID;
             }
-            if *port == 0 {
-                port = ptr::null_mut();
-            }
+            buf[colon_idx] = 0;
+            let port_ptr = if colon_idx + 1 == n {
+                ptr::null()
+            } else {
+                buf[colon_idx + 1..].as_ptr()
+            };
+            (tcp_colon, buf.as_ptr(), port_ptr)
+        } else {
+            (None, buf.as_ptr(), ptr::null())
+        }
+    };
+    // SAFETY: Caller passes valid `Loop` and live `SocketWatcher`; `buf` holds NUL-terminated host/port.
+    let status = unsafe {
+        if tcp_colon.is_some() {
             let mut ai = ptr::null_mut();
-            let status =
-                legacy::resolve_socket(legacy::raw_loop(loop_), addr, port, false, &mut ai);
+            let status = legacy::resolve_socket(
+                legacy::raw_loop(loop_),
+                host_ptr,
+                port_ptr,
+                false,
+                &mut ai,
+            );
             if status != 0 {
-                super::libuv_proc::retired::log_socket_event(
-                    super::libuv_proc::retired::SocketLogEvent::HostLookupFailed(endpoint_bytes),
-                );
-                return status;
+                status
+            } else {
+                sw.write_field(socket_host::ADDRINFO, ai);
+                legacy::init_tcp(legacy::raw_loop(loop_), uv);
+                legacy::set_tcp_nodelay(uv, 1);
+                legacy::set_handle_data(uv, sw.as_ptr());
+                0
             }
-            sw.write_field(socket_host::ADDRINFO, ai);
-            legacy::init_tcp(legacy::raw_loop(loop_), uv);
-            legacy::set_tcp_nodelay(uv, 1);
         } else {
             legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
+            legacy::set_handle_data(uv, sw.as_ptr());
+            0
         }
-        sw.write_field(socket_host::STREAM, uv);
-        legacy::set_handle_data(uv, sw.as_ptr());
-        sw.write_field(socket_host::CALLBACK, None::<Connection>);
-        sw.write_field(socket_host::CLOSE_CALLBACK, None::<Close>);
-        sw.write_field(socket_host::EVENTS, ptr::null_mut::<q::Queue>());
-        sw.write_field(socket_host::DATA, ptr::null_mut::<c_void>());
-        0
+    };
+    if status != 0 {
+        super::libuv_proc::retired::log_socket_event(
+            super::libuv_proc::retired::SocketLogEvent::HostLookupFailed(endpoint_bytes),
+        );
+        return status;
     }
+    sw.write_field(socket_host::STREAM, uv);
+    sw.write_field(socket_host::CALLBACK, None::<Connection>);
+    sw.write_field(socket_host::CLOSE_CALLBACK, None::<Close>);
+    sw.write_field(socket_host::EVENTS, ptr::null_mut::<q::Queue>());
+    sw.write_field(socket_host::DATA, ptr::null_mut::<c_void>());
+    0
 }
-fn append_port(sw: LiveSocketWatcher<'_>, port: u16) {
-    // SAFETY: `sw` holds a `socket_host::ADDRESS_SIZE`-byte address buffer at `socket_host::ADDRESS`.
-    unsafe {
-        let addr = sw.addr_ptr();
-        let len = CStr::from_ptr(addr.cast()).to_bytes().len();
-        let buf = core::slice::from_raw_parts_mut(addr, socket_host::ADDRESS_SIZE);
-        let _ = append_port_into(buf, len, port);
-    }
+fn append_port(mut sw: LiveSocketWatcher<'_>, port: u16) {
+    let buf = sw.address_buf_mut();
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let _ = append_port_into(buf, len, port);
 }
-fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
+fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
     sw.write_field(socket_host::CALLBACK, Some(cb));
+    let uv = sw.uv_ptr();
+    let handle = sw.read_field::<*mut c_void>(socket_host::STREAM);
+    let addr_owned = std::ffi::CString::new(
+        CStr::from_bytes_until_nul(sw.address_buf_mut())
+            .unwrap_or(c"")
+            .to_bytes(),
+    )
+    .unwrap_or_default();
+    let addr_cstr = addr_owned.as_c_str();
+    let addr_bytes = addr_cstr.to_bytes();
     // SAFETY: `sw` is an initialized `SocketWatcher` on the event loop thread.
-    unsafe {
+    let mut result = unsafe {
         let mut result = socket_host::INVALID;
-        let uv = sw.uv_ptr();
-        let addr = sw.addr_ptr();
-        let handle = sw.read_field::<*mut c_void>(socket_host::STREAM);
         if legacy::handle_kind(handle) == socket_host::TCP_TYPE {
             let mut ai = sw.read_field::<*mut c_void>(socket_host::ADDRINFO);
             while !ai.is_null() {
@@ -237,39 +292,33 @@ fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
             }
             legacy::free_addresses(sw.read_field(socket_host::ADDRINFO));
         } else {
-            let addr_bytes = CStr::from_ptr(addr.cast()).to_bytes();
-            result = legacy::bind_pipe(uv, addr, addr_bytes.len(), socket_host::NO_TRUNCATE as u32);
+            result = legacy::bind_pipe(
+                uv,
+                addr_cstr.as_ptr().cast(),
+                addr_bytes.len(),
+                socket_host::NO_TRUNCATE as u32,
+            );
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
                 let loop_ = legacy::handle_loop_owner(handle);
                 let mut stream_scratch = [0u64; 58];
                 let mut req_scratch = [0u64; 12];
-                if !alive(
-                    loop_,
-                    addr,
-                    stream_scratch.as_mut_ptr().cast(),
-                    req_scratch.as_mut_ptr().cast(),
-                ) {
-                    let removed = os_remove(addr);
-                    if removed != 0 {
-                        super::libuv_proc::retired::log_socket_event(
-                            super::libuv_proc::retired::SocketLogEvent::RemoveStaleFailed {
-                                addr: addr_bytes,
-                                status: removed,
-                            },
-                        );
-                    } else {
+                let is_alive = stream::LiveStream::from_raw(stream_scratch.as_mut_ptr().cast())
+                    .is_some_and(|st| {
+                        alive_live(loop_, addr_cstr, st, req_scratch.as_mut_ptr().cast())
+                    });
+                if !is_alive {
+                    if remove_stale_pipe_socket(addr_cstr) {
                         let uv_loop = legacy::handle_loop(uv);
-                        let mut closed = false;
-                        let closed_ptr = ptr::addr_of_mut!(closed);
-                        legacy::set_handle_data(uv, closed_ptr.cast());
+                        let closed = Cell::new(false);
+                        legacy::set_handle_data(uv, closed.as_ptr().cast());
                         legacy::close_handle(uv, Some(legacy::socket_retry_closed));
-                        until(-1, || closed_ptr.read());
+                        until(-1, || closed.get());
                         legacy::init_pipe(uv_loop, uv, 0);
                         sw.write_field(socket_host::STREAM, uv);
                         legacy::set_handle_data(uv, sw.as_ptr());
                         result = legacy::bind_pipe(
                             uv,
-                            addr,
+                            addr_cstr.as_ptr().cast(),
                             addr_bytes.len(),
                             socket_host::NO_TRUNCATE as u32,
                         );
@@ -288,21 +337,22 @@ fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
                 );
             }
         }
-        assert!(result <= 0);
-        if result == socket_host::ACCESS {
-            *path_tail(addr) = 0;
-            if !os_path_exists(addr) {
-                result = socket_host::NO_ENTRY;
-            }
-        }
         result
+    };
+    assert!(result <= 0);
+    if result == socket_host::ACCESS && parent_dir_missing(sw.address_buf_mut()) {
+        result = socket_host::NO_ENTRY;
     }
+    result
 }
 fn accept_live(sw: LiveSocketWatcher<'_>, s: *mut c_void) -> i32 {
+    let parent = sw.read_field::<*mut c_void>(socket_host::STREAM);
     // SAFETY: `sw` is a listening `SocketWatcher` and `s` is writable `Stream` storage.
-    unsafe {
-        let parent = sw.read_field::<*mut c_void>(socket_host::STREAM);
-        let client = s.byte_add(stream_host::UV);
+    let (st, status) = unsafe {
+        let Some(st) = stream::LiveStream::from_raw(s) else {
+            return socket_host::INVALID;
+        };
+        let client = st.uv_ptr();
         let loop_ = legacy::handle_loop(sw.uv_ptr());
         if legacy::handle_kind(parent) == socket_host::TCP_TYPE {
             legacy::init_tcp(loop_, client);
@@ -313,13 +363,14 @@ fn accept_live(sw: LiveSocketWatcher<'_>, s: *mut c_void) -> i32 {
         let status = legacy::accept_stream(parent, client);
         if status != 0 {
             legacy::close_handle(client, None);
-            return status;
         }
-        if let Some(st) = stream::LiveStream::from_raw(s) {
-            stream::init_live(ptr::null_mut(), st, -1, client);
-        }
-        0
+        (st, status)
+    };
+    if status != 0 {
+        return status;
     }
+    stream::init_live(ptr::null_mut(), st, -1, st.uv_ptr());
+    0
 }
 fn close_live(sw: LiveSocketWatcher<'_>, cb: Option<Close>) {
     sw.write_field(socket_host::CLOSE_CALLBACK, cb);
@@ -380,10 +431,10 @@ pub(crate) unsafe fn handle_socket_closed(handle: *mut c_void) {
     }
 }
 pub(crate) unsafe fn handle_socket_connect_complete(req: *mut c_void, status: i32) {
-    // SAFETY: Invoked by libuv once a connect request completes with `req->data` pointing to status.
+    // SAFETY: Invoked by libuv once a connect request completes with `req->data` pointing to `Cell<i32>`.
     unsafe {
-        let ret = legacy::request_data(req).cast::<i32>();
-        *ret = status;
+        let ret = legacy::request_data(req).cast::<Cell<i32>>();
+        (*ret).set(status);
         if status != 0 {
             let handle = legacy::connect_stream(req);
             if let Some(st) = stream::LiveStream::from_raw(legacy::handle_data(handle)) {
@@ -393,59 +444,58 @@ pub(crate) unsafe fn handle_socket_connect_complete(req: *mut c_void, status: i3
     }
 }
 unsafe extern "C" fn closed_native(_s: *mut c_void, data: *mut c_void) {
-    // SAFETY: `data` points to the stack-local `is_closed` bool drained before returning.
-    unsafe {
-        *data.cast::<bool>() = true;
+    if !data.is_null() {
+        // SAFETY: `data` points to the stack-local `Cell<bool>` drained before returning.
+        unsafe { &*data.cast::<Cell<bool>>() }.set(true);
     }
 }
 pub(crate) unsafe fn handle_socket_retry_closed(handle: *mut c_void) {
     // SAFETY: Invoked by libuv when a retry pipe handle finishes closing.
     unsafe {
-        *legacy::handle_data(handle).cast::<bool>() = true;
+        (*legacy::handle_data(handle).cast::<Cell<bool>>()).set(true);
     }
 }
-unsafe fn connect(
+fn connect_live(
     loop_: *mut c_void,
-    s: *mut c_void,
+    st: stream::LiveStream<'_>,
     tcp: bool,
-    address: *const u8,
+    address: &CStr,
     timeout: i32,
-    error: *mut *const u8,
     req: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes valid `Loop`, `Stream`, NUL-terminated `address`, `error`, and `req`.
-    unsafe {
-        let mut status = 1i32;
-        let status_ptr = ptr::addr_of_mut!(status);
-        legacy::set_request_data(req, status_ptr.cast());
-        let mut info = ptr::null_mut();
-        let mut addr = ptr::null_mut();
-        let mut success = false;
-        if tcp {
-            addr = reovim_xstrdup(address);
-            let bytes = CStr::from_ptr(addr.cast()).to_bytes();
-            let end = bytes.iter().rposition(|&b| b == b':');
-            if let Some(index) = end {
-                let end = addr.add(index);
-                *end = 0;
-                if legacy::resolve_socket(
-                    legacy::raw_loop(loop_),
-                    addr,
-                    end.add(1),
-                    true,
-                    &mut info,
-                ) != 0
-                {
-                    *error = c"failed to lookup host or port".as_ptr().cast();
-                }
-            } else {
-                *error = c"tcp address must be host:port".as_ptr().cast();
+) -> Result<(), &'static CStr> {
+    let status = Cell::new(1i32);
+    let mut info = ptr::null_mut();
+    let mut error: Option<&'static CStr> = None;
+    let host_port = if tcp {
+        match split_host_port(address) {
+            Some(pair) => Some(pair),
+            None => {
+                error = Some(c"tcp address must be host:port");
+                None
             }
+        }
+    } else {
+        None
+    };
+    let mut success = false;
+    // SAFETY: Caller passes valid `Loop`, live `Stream`, NUL-terminated `address`, and `req`.
+    unsafe {
+        legacy::set_request_data(req, status.as_ptr().cast());
+        if let Some((ref buf, index)) = host_port
+            && legacy::resolve_socket(
+                legacy::raw_loop(loop_),
+                buf.as_ptr(),
+                buf[index + 1..].as_ptr(),
+                true,
+                &mut info,
+            ) != 0
+        {
+            error = Some(c"failed to lookup host or port");
         }
         if !tcp || !info.is_null() {
             let mut ai = info;
             loop {
-                let uv = s.byte_add(stream_host::UV);
+                let uv = st.uv_ptr();
                 if tcp {
                     legacy::init_tcp(legacy::raw_loop(loop_), uv);
                     legacy::set_tcp_nodelay(uv, 1);
@@ -457,68 +507,60 @@ unsafe fn connect(
                     );
                 } else {
                     legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
-                    legacy::connect_pipe(req, uv, address, legacy::socket_connect_complete);
+                    legacy::connect_pipe(
+                        req,
+                        uv,
+                        address.as_ptr().cast(),
+                        legacy::socket_connect_complete,
+                    );
                 }
-                if let Some(st) = stream::LiveStream::from_raw(s) {
-                    stream::init_live(ptr::null_mut(), st, -1, uv);
-                }
-                let mut is_closed = false;
-                let closed_ptr = ptr::addr_of_mut!(is_closed);
-                write(
-                    s,
-                    stream_host::INTERNAL_CLOSE_CB,
-                    Some(closed_native as Close),
-                );
-                write(s, stream_host::INTERNAL_DATA, closed_ptr);
-                *status_ptr = 1;
-                until(timeout as i64, || status_ptr.read() != 1);
-                if status_ptr.read() == 0 {
+                stream::init_live(ptr::null_mut(), st, -1, uv);
+                let is_closed = Cell::new(false);
+                st.write_field(stream_host::INTERNAL_CLOSE_CB, Some(closed_native as Close));
+                st.write_field(stream_host::INTERNAL_DATA, is_closed.as_ptr().cast::<c_void>());
+                status.set(1);
+                until(timeout as i64, || status.get() != 1);
+                if status.get() == 0 {
                     success = true;
                     break;
                 }
-                if let Some(st) = stream::LiveStream::from_raw(s) {
-                    stream::may_close_live(st);
-                }
-                until(-1, || closed_ptr.read());
+                stream::may_close_live(st);
+                until(-1, || is_closed.get());
                 if tcp {
                     ai = legacy::next_socket_address(ai);
                     if !ai.is_null() {
                         continue;
                     }
                 }
-                *error = c"connection refused".as_ptr().cast();
+                error = Some(c"connection refused");
                 break;
             }
         }
-        write(s, stream_host::INTERNAL_CLOSE_CB, None::<Close>);
-        write(s, stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
-        reovim_xfree(addr.cast());
         legacy::free_addresses(info);
-        success
+    }
+    st.write_field(stream_host::INTERNAL_CLOSE_CB, None::<Close>);
+    st.write_field(stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
+    if success {
+        Ok(())
+    } else {
+        Err(error.unwrap_or(c"connection refused"))
     }
 }
-unsafe fn alive(loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c_void) -> bool {
-    // SAFETY: Caller passes valid `Loop`, NUL-terminated `addr`, `READ_SIZE` scratch `s`, and `req`.
-    unsafe {
-        ptr::write_bytes(s.cast::<u8>(), 0, socket_host::READ_SIZE);
-        let mut error = ptr::null();
-        if !connect(loop_, s, false, addr, 500, &mut error, req) {
-            return false;
-        }
-        let mut is_closed = false;
-        let closed_ptr = ptr::addr_of_mut!(is_closed);
-        write(
-            s,
-            stream_host::INTERNAL_CLOSE_CB,
-            Some(closed_native as Close),
-        );
-        write(s, stream_host::INTERNAL_DATA, closed_ptr);
-        if let Some(st) = stream::LiveStream::from_raw(s) {
-            stream::may_close_live(st);
-        }
-        until(-1, || closed_ptr.read());
-        true
+fn alive_live(
+    loop_: *mut c_void,
+    addr: &CStr,
+    st: stream::LiveStream<'_>,
+    req: *mut c_void,
+) -> bool {
+    if connect_live(loop_, st, false, addr, 500, req).is_err() {
+        return false;
     }
+    let is_closed = Cell::new(false);
+    st.write_field(stream_host::INTERNAL_CLOSE_CB, Some(closed_native as Close));
+    st.write_field(stream_host::INTERNAL_DATA, is_closed.as_ptr().cast::<c_void>());
+    stream::may_close_live(st);
+    until(-1, || is_closed.get());
+    true
 }
 
 macro_rules! export {
@@ -530,22 +572,6 @@ macro_rules! export {
             // SAFETY: Caller upholds the `# Safety` contract for this socket shim.
             unsafe { $kernel($($arg),*) }
         }
-    };
-    (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the socket helper contract.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-    (init $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
-        export!(@emit $c_name, $entry, (loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32, {
-            // SAFETY: Caller passes valid `Loop`, writable `SocketWatcher`, and NUL-terminated `endpoint`.
-            match unsafe { LiveSocketWatcher::from_raw(w) } {
-                Some(sw) => $kernel(loop_, sw, endpoint),
-                None => socket_host::INVALID,
-            }
-        });
-        pub use $entry as $helper;
     };
     (op_ret $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
         export!(@emit $c_name, $entry, (w: *mut c_void $(, $arg: $ty)*) -> $ret, {
@@ -566,13 +592,6 @@ macro_rules! export {
         });
         pub use $entry as $helper;
     };
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller upholds the `# Safety` contract for this socket entry point.
-            unsafe { $kernel($($arg),*) }
-        });
-        pub use $entry as $helper;
-    };
     (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C socket entry point contract.
@@ -580,14 +599,109 @@ macro_rules! export {
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
-export!(entry "socket_address_tcp_host_end", entry_socket_address_tcp_host_end, reovim_event_socket_socket_address_tcp_host_end, host_end, (address: *mut u8) -> *mut u8);
-export!(init "socket_watcher_init", entry_socket_watcher_init, reovim_event_socket_socket_watcher_init, init_live);
+
+/// # Safety
+/// Retains Neovim's C `socket_address_tcp_host_end` entry point contract.
+#[unsafe(export_name = "socket_address_tcp_host_end")]
+pub unsafe extern "C" fn entry_socket_address_tcp_host_end(address: *mut u8) -> *mut u8 {
+    if address.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller passes null or a valid NUL-terminated address buffer.
+    let bytes = unsafe { CStr::from_ptr(address.cast()) }.to_bytes();
+    match find_host_port_colon(bytes) {
+        Some(i) => address.wrapping_add(i),
+        None => ptr::null_mut(),
+    }
+}
+pub use entry_socket_address_tcp_host_end as reovim_event_socket_socket_address_tcp_host_end;
+
+/// # Safety
+/// Retains Neovim's C `socket_watcher_init` entry point contract.
+#[unsafe(export_name = "socket_watcher_init")]
+pub unsafe extern "C" fn entry_socket_watcher_init(
+    loop_: *mut c_void,
+    w: *mut c_void,
+    endpoint: *const u8,
+) -> i32 {
+    if endpoint.is_null() {
+        return socket_host::INVALID;
+    }
+    // SAFETY: Caller passes valid `Loop`, writable `SocketWatcher`, and NUL-terminated `endpoint`.
+    let (Some(sw), endpoint) = (unsafe {
+        (
+            LiveSocketWatcher::from_raw(w),
+            CStr::from_ptr(endpoint.cast()),
+        )
+    }) else {
+        return socket_host::INVALID;
+    };
+    init_live(loop_, sw, endpoint)
+}
+pub use entry_socket_watcher_init as reovim_event_socket_socket_watcher_init;
+
 export!(op_ret "socket_watcher_start", entry_socket_watcher_start, reovim_event_socket_socket_watcher_start, start_live, (backlog: i32, cb: Connection) -> i32, socket_host::INVALID);
 export!(op_ret "socket_watcher_accept", entry_socket_watcher_accept, reovim_event_socket_socket_watcher_accept, accept_live, (s: *mut c_void) -> i32, socket_host::INVALID);
 export!(op_void "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close_live, (cb: Option<Close>));
-export!(shim reovim_event_socket_alive, alive, (loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c_void) -> bool);
+
+/// # Safety
+/// Native layout/scratch and callback payloads remain live until completion and close.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_event_socket_alive(
+    loop_: *mut c_void,
+    addr: *const u8,
+    s: *mut c_void,
+    req: *mut c_void,
+) -> bool {
+    if addr.is_null() || s.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes valid `Loop`, NUL-terminated `addr`, `READ_SIZE` scratch `s`, and `req`.
+    let (addr, Some(st)) = (unsafe {
+        ptr::write_bytes(s.cast::<u8>(), 0, socket_host::READ_SIZE);
+        (CStr::from_ptr(addr.cast()), stream::LiveStream::from_raw(s))
+    }) else {
+        return false;
+    };
+    alive_live(loop_, addr, st, req)
+}
+
 export!(shim reovim_event_socket_connection_cb, handle_socket_connection, (handle: *mut c_void, status: i32) -> ());
-export!(helper reovim_event_socket_connect, connect, (loop_: *mut c_void, s: *mut c_void, tcp: bool, address: *const u8, timeout: i32, error: *mut *const u8, req: *mut c_void) -> bool);
+
+/// # Safety
+/// Caller passes valid `Loop`, `Stream`, NUL-terminated `address`, `error`, and `req`.
+pub unsafe fn reovim_event_socket_connect(
+    loop_: *mut c_void,
+    s: *mut c_void,
+    tcp: bool,
+    address: *const u8,
+    timeout: i32,
+    error: *mut *const u8,
+    req: *mut c_void,
+) -> bool {
+    if address.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes valid `Stream`, NUL-terminated `address`, and optional writable `error`.
+    let (Some(st), address, error_slot) = (unsafe {
+        (
+            stream::LiveStream::from_raw(s),
+            CStr::from_ptr(address.cast()),
+            error.as_mut(),
+        )
+    }) else {
+        return false;
+    };
+    match connect_live(loop_, st, tcp, address, timeout, req) {
+        Ok(()) => true,
+        Err(msg) => {
+            if let Some(slot) = error_slot {
+                *slot = msg.as_ptr().cast();
+            }
+            false
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -620,5 +734,24 @@ mod tests {
         let n = append_port_into(&mut small, 2, 65535);
         assert_eq!(&small[..n], b":::65");
         assert_eq!(small[n], 0);
+    }
+
+    #[test]
+    fn port_and_address_helpers_validate_and_split_safely() {
+        assert!(is_valid_tcp_port(b""));
+        assert!(is_valid_tcp_port(b"0"));
+        assert!(is_valid_tcp_port(b"65535"));
+        assert!(!is_valid_tcp_port(b"65536"));
+        assert!(!is_valid_tcp_port(b"-1"));
+
+        let mut buf = [0u8; socket_host::ADDRESS_SIZE];
+        let n = copy_address_into(&mut buf, b"127.0.0.1:6666");
+        assert_eq!(&buf[..n], b"127.0.0.1:6666");
+        assert_eq!(buf[n], 0);
+
+        let (split, idx) = split_host_port(c"127.0.0.1:6666").expect("host:port");
+        assert_eq!(&split[..idx], b"127.0.0.1");
+        assert_eq!(&split[idx + 1..], b"6666\0");
+        assert!(split_host_port(c"/tmp/nvim.sock").is_none());
     }
 }

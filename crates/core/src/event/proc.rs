@@ -4,9 +4,7 @@ use super::{
     multiqueue as q, proc_host, rstream_host, runtime as event_runtime, stream, stream_host,
 };
 use crate::runtime_rs::uv::legacy;
-use crate::{
-    allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv, os_time::reovim_os_hrtime,
-};
+use crate::{allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv};
 use core::{
     ffi::c_void,
     marker::PhantomData,
@@ -29,6 +27,24 @@ pub struct LoopTag;
 
 /// Zero-overhead typed non-null handle to a live `Loop`.
 pub type LoopRef = TypedRef<LoopTag>;
+
+/// Native process backend variant (`proc_host::KIND`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProcKind {
+    Uv,
+    Pty,
+}
+
+impl ProcKind {
+    #[inline]
+    const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            proc_host::UV_KIND => Some(Self::Uv),
+            proc_host::PTY_KIND => Some(Self::Pty),
+            _ => None,
+        }
+    }
+}
 
 /// Borrowed typed handle over a live native `Proc`.
 #[derive(Clone, Copy)]
@@ -68,6 +84,30 @@ impl<'a> LiveProc<'a> {
     pub(crate) fn write_field<T>(self, offset: usize, value: T) {
         // SAFETY: `LiveProc<'a>` guarantees `self.ptr` is a live writable `Proc`.
         unsafe { write(self.ptr.as_ptr(), offset, value) }
+    }
+
+    #[inline(always)]
+    fn kind(self) -> Option<ProcKind> {
+        ProcKind::from_raw(self.read_field(proc_host::KIND))
+    }
+
+    #[inline(always)]
+    fn inc_ref(self) {
+        let next = self.read_field::<i32>(proc_host::REFCOUNT).wrapping_add(1);
+        self.write_field(proc_host::REFCOUNT, next);
+    }
+
+    #[inline(always)]
+    fn dec_ref(self) -> i32 {
+        let next = self.read_field::<i32>(proc_host::REFCOUNT).wrapping_sub(1);
+        self.write_field(proc_host::REFCOUNT, next);
+        next
+    }
+
+    #[inline(always)]
+    fn stream(self, offset: usize) -> Option<stream::LiveStream<'a>> {
+        // SAFETY: `LiveProc<'a>` guarantees embedded stdio `Stream` storage at `offset`.
+        unsafe { stream::LiveStream::from_raw(self.field_ptr(offset)) }
     }
 
     #[inline(always)]
@@ -157,8 +197,7 @@ fn until(loop_: LiveEventLoop<'_>, queue: *mut q::Queue, ms: i64, mut done: impl
 use super::watchers::dispatch;
 fn close_streams_live(lp: LiveProc<'_>) {
     for offset in [proc_host::INPUT, proc_host::OUT, proc_host::ERR] {
-        // SAFETY: `lp` is a live `Proc` with embedded stdio `Stream` fields.
-        if let Some(st) = unsafe { stream::LiveStream::from_raw(lp.field_ptr(offset)) } {
+        if let Some(st) = lp.stream(offset) {
             stream::may_close_live(st);
         }
     }
@@ -172,6 +211,9 @@ fn free_live(lp: LiveProc<'_>) {
     }
 }
 unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
+    if argv.is_null() {
+        return;
+    }
     // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `Proc`.
     let Some(lp) = (unsafe { LiveProc::from_raw(*argv) }) else {
         return;
@@ -189,14 +231,16 @@ unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
         free_live(lp);
     }
 }
-unsafe extern "C" fn decref_native(p: *mut c_void) {
+/// # Safety
+/// Caller passes a live `Proc` registered in its `Loop::children` on the event loop thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_event_proc_decref(p: *mut c_void) {
     // SAFETY: Caller guarantees `p` is a live `Proc` registered in its `Loop::children`.
     unsafe {
         let Some(lp) = LiveProc::from_raw(p) else {
             return;
         };
-        let count = lp.read_field::<i32>(proc_host::REFCOUNT).wrapping_sub(1);
-        lp.write_field(proc_host::REFCOUNT, count);
+        let count = lp.dec_ref();
         if count != 0 {
             return;
         }
@@ -205,10 +249,12 @@ unsafe extern "C" fn decref_native(p: *mut c_void) {
         };
         let size = ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE);
         let items = ev_loop.read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS);
-        let children = slice::from_raw_parts_mut(items, size);
-        let new_size =
-            remove_child_slot(children, lp.as_ptr()).expect("proc missing from loop children");
-        ev_loop.write_field(event_runtime::CHILDREN_SIZE, new_size);
+        if !items.is_null() && size > 0 {
+            let children = slice::from_raw_parts_mut(items, size);
+            let new_size =
+                remove_child_slot(children, lp.as_ptr()).expect("proc missing from loop children");
+            ev_loop.write_field(event_runtime::CHILDREN_SIZE, new_size);
+        }
         dispatch(
             lp.read_field(proc_host::EVENTS),
             close_event_native,
@@ -217,14 +263,14 @@ unsafe extern "C" fn decref_native(p: *mut c_void) {
     }
 }
 fn close_live(lp: LiveProc<'_>) {
-    let kind = lp.read_field::<i32>(proc_host::KIND);
+    let kind = lp.kind();
     let closed = lp.read_field::<bool>(proc_host::CLOSED);
     let detach = lp.read_field::<bool>(proc_host::DETACH);
     if should_ignore_closed_during_teardown(
         proc_host::proc_hf::tearing_down().load(core::sync::atomic::Ordering::Relaxed),
         closed,
         detach,
-        kind == proc_host::PTY_KIND,
+        kind == Some(ProcKind::Pty),
     ) {
         return;
     }
@@ -232,13 +278,13 @@ fn close_live(lp: LiveProc<'_>) {
     lp.write_field(proc_host::CLOSED, true);
     // SAFETY: `lp` is a live `Proc` on the event loop thread.
     unsafe {
-        if detach && kind == proc_host::UV_KIND {
+        if detach && kind == Some(ProcKind::Uv) {
             legacy::unref_handle(legacy::process_slot(lp.as_ptr()));
         }
-        if kind == proc_host::UV_KIND {
-            super::libuv_proc::close(lp.as_ptr());
-        } else if kind == proc_host::PTY_KIND {
-            super::libuv_proc::retired::pty_proc_close(lp.as_ptr());
+        match kind {
+            Some(ProcKind::Uv) => super::libuv_proc::close(lp.as_ptr()),
+            Some(ProcKind::Pty) => super::libuv_proc::retired::pty_proc_close(lp.as_ptr()),
+            None => {}
         }
     }
 }
@@ -249,22 +295,35 @@ fn stop_live(lp: LiveProc<'_>) {
     ) {
         return;
     }
-    let kind = lp.read_field::<i32>(proc_host::KIND);
-    // SAFETY: `lp` is a live `Proc` on the event loop thread.
-    unsafe {
-        lp.write_field(proc_host::STOPPED_TIME, reovim_os_hrtime());
-        if kind == proc_host::UV_KIND {
+    let kind = lp.kind();
+    lp.write_field(
+        proc_host::STOPPED_TIME,
+        reovim_base::uv_native::os::uv_hrtime(),
+    );
+    match kind {
+        Some(ProcKind::Uv) => {
             lp.write_field(proc_host::EXIT_SIGNAL, proc_host::TERM_SIGNAL as u8);
-            let _ = crate::os_proc::os_proc_tree_kill(
-                lp.read_field(proc_host::PID),
-                proc_host::TERM_SIGNAL,
-            );
-        } else if kind == proc_host::PTY_KIND {
+            // SAFETY: Sends TERM signal to the live child process tree on the event loop thread.
+            let _ = unsafe {
+                crate::os_proc::os_proc_tree_kill(
+                    lp.read_field(proc_host::PID),
+                    proc_host::TERM_SIGNAL,
+                )
+            };
+        }
+        Some(ProcKind::Pty) => {
             lp.write_field(proc_host::EXIT_SIGNAL, proc_host::HUP_SIGNAL as u8);
             close_streams_live(lp);
-            super::libuv_proc::retired::pty_proc_close_master(lp.as_ptr());
+            // SAFETY: `lp` is a live PTY `Proc` on the event loop thread.
+            unsafe {
+                super::libuv_proc::retired::pty_proc_close_master(lp.as_ptr());
+            }
         }
-        if let Some(ev_loop) = lp.loop_handle() {
+        None => {}
+    }
+    if let Some(ev_loop) = lp.loop_handle() {
+        // SAFETY: `ev_loop` owns an initialized `CHILDREN_KILL_TIMER` on the event loop thread.
+        unsafe {
             legacy::start_timer(
                 ev_loop.field_ptr(event_runtime::CHILDREN_KILL_TIMER),
                 legacy::process_kill_timer,
@@ -274,18 +333,23 @@ fn stop_live(lp: LiveProc<'_>) {
         }
     }
 }
-pub(crate) unsafe fn handle_process_kill_timer(handle: *mut c_void) {
+/// # Safety
+/// Invoked by libuv kill timer on the event loop thread with a live `Loop` owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_event_proc_children_kill_cb(handle: *mut c_void) {
     // SAFETY: Invoked by libuv kill timer on the event loop thread with live `Loop` owner.
     unsafe {
         let Some(ev_loop) = LiveEventLoop::from_raw(legacy::handle_loop_owner(handle)) else {
             return;
         };
-        let mut i = 0;
-        while i < ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE) {
-            let p_raw = *ev_loop
-                .read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS)
-                .add(i);
-            i += 1;
+        let size = ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE);
+        let items = ev_loop.read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS);
+        let children = if items.is_null() || size == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(items, size)
+        };
+        for &p_raw in children {
             let Some(lp) = LiveProc::from_raw(p_raw) else {
                 continue;
             };
@@ -293,7 +357,7 @@ pub(crate) unsafe fn handle_process_kill_timer(handle: *mut c_void) {
             if lp.read_field::<i32>(proc_host::STATUS) >= 0 || time == 0 {
                 continue;
             }
-            if lp.read_field::<i32>(proc_host::KIND) != proc_host::PTY_KIND || time == u64::MAX {
+            if lp.kind() != Some(ProcKind::Pty) || time == u64::MAX {
                 lp.write_field(proc_host::EXIT_SIGNAL, proc_host::KILL_SIGNAL as u8);
                 let _ = crate::os_proc::os_proc_tree_kill(
                     lp.read_field(proc_host::PID),
@@ -316,127 +380,113 @@ pub(crate) unsafe fn handle_process_kill_timer(handle: *mut c_void) {
         }
     }
 }
+pub(crate) use self::reovim_event_proc_children_kill_cb as handle_process_kill_timer;
 fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
     assert!(!(err && lp.read_field::<bool>(proc_host::FWD_ERR)));
     let Some(ev_loop) = lp.loop_handle() else {
         return -1;
     };
+    let kind = lp.kind().expect("unknown proc kind");
+    let streams = [
+        (proc_host::INPUT, input),
+        (proc_host::OUT, out),
+        (proc_host::ERR, err),
+    ];
     // SAFETY: `lp` is a live initialized `Proc` on the event loop thread.
-    unsafe {
-        for (offset, enabled) in [
-            (proc_host::INPUT, input),
-            (proc_host::OUT, out),
-            (proc_host::ERR, err),
-        ] {
-            let s = lp.field_ptr(offset);
-            if enabled {
-                legacy::init_pipe(
-                    legacy::raw_loop(ev_loop.as_ptr()),
-                    s.byte_add(stream_host::UV),
-                    0,
-                );
-            } else {
-                write(s, stream_host::CLOSED, true);
-            }
-        }
-        let kind = lp.read_field::<i32>(proc_host::KIND);
-        let status = if kind == proc_host::UV_KIND {
-            super::libuv_proc::spawn(lp.as_ptr())
-        } else {
-            assert!(kind == proc_host::PTY_KIND);
-            super::libuv_proc::retired::pty_proc_spawn(lp.as_ptr())
-        };
-        if status != 0 {
-            for (offset, enabled) in [
-                (proc_host::INPUT, input),
-                (proc_host::OUT, out),
-                (proc_host::ERR, err),
-            ] {
+    let status = unsafe {
+        for (offset, enabled) in streams {
+            if let Some(st) = lp.stream(offset) {
                 if enabled {
-                    legacy::close_handle(lp.field_ptr(offset).byte_add(stream_host::UV), None);
+                    legacy::init_pipe(legacy::raw_loop(ev_loop.as_ptr()), st.uv_ptr(), 0);
+                } else {
+                    st.write_field(stream_host::CLOSED, true);
                 }
             }
-            if kind == proc_host::UV_KIND {
+        }
+        let status = match kind {
+            ProcKind::Uv => super::libuv_proc::spawn(lp.as_ptr()),
+            ProcKind::Pty => super::libuv_proc::retired::pty_proc_spawn(lp.as_ptr()),
+        };
+        if status != 0 {
+            for (offset, enabled) in streams {
+                if enabled && let Some(st) = lp.stream(offset) {
+                    legacy::close_handle(st.uv_ptr(), None);
+                }
+            }
+            if kind == ProcKind::Uv {
                 legacy::close_handle(legacy::process_slot(lp.as_ptr()), None);
             } else {
                 close_live(lp);
             }
-            free_live(lp);
-            lp.write_field(proc_host::STATUS, -1i32);
-            return status;
         }
-        for (offset, enabled) in [
-            (proc_host::INPUT, input),
-            (proc_host::OUT, out),
-            (proc_host::ERR, err),
-        ] {
-            if enabled {
-                let s = lp.field_ptr(offset);
-                if let Some(st) = stream::LiveStream::from_raw(s) {
-                    stream::init_live(ptr::null_mut(), st, -1, s.byte_add(stream_host::UV));
-                }
-                write(s, stream_host::INTERNAL_DATA, lp.as_ptr());
-                write(
-                    s,
-                    stream_host::INTERNAL_CLOSE_CB,
-                    Some(stream_close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
-                );
-                lp.write_field(
-                    proc_host::REFCOUNT,
-                    lp.read_field::<i32>(proc_host::REFCOUNT).wrapping_add(1),
-                );
-            }
+        status
+    };
+    if status != 0 {
+        free_live(lp);
+        lp.write_field(proc_host::STATUS, -1i32);
+        return status;
+    }
+    for (offset, enabled) in streams {
+        if enabled && let Some(st) = lp.stream(offset) {
+            stream::init_live(ptr::null_mut(), st, -1, st.uv_ptr());
+            st.write_field(stream_host::INTERNAL_DATA, lp.as_ptr());
+            st.write_field(
+                stream_host::INTERNAL_CLOSE_CB,
+                Some(stream_close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
+            );
+            lp.inc_ref();
         }
-        lp.write_field(
-            proc_host::INTERNAL_EXIT_CB,
-            Some(on_exit_native as Internal),
-        );
-        lp.write_field(
-            proc_host::INTERNAL_CLOSE_CB,
-            Some(decref_native as Internal),
-        );
-        lp.write_field(
-            proc_host::REFCOUNT,
-            lp.read_field::<i32>(proc_host::REFCOUNT).wrapping_add(1),
-        );
-        let size = ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE);
-        let capacity = ev_loop.read_field::<usize>(event_runtime::CHILDREN_CAPACITY);
+    }
+    lp.write_field(
+        proc_host::INTERNAL_EXIT_CB,
+        Some(on_exit_native as Internal),
+    );
+    lp.write_field(
+        proc_host::INTERNAL_CLOSE_CB,
+        Some(reovim_event_proc_decref as Internal),
+    );
+    lp.inc_ref();
+    let size = ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE);
+    let mut capacity = ev_loop.read_field::<usize>(event_runtime::CHILDREN_CAPACITY);
+    let mut items = ev_loop.read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS);
+    // SAFETY: `ev_loop` owns `CHILDREN_ITEMS`; growing it ensures `capacity > size` valid slots.
+    unsafe {
         if size == capacity {
-            let next = if capacity == 0 {
+            capacity = if capacity == 0 {
                 2
             } else {
                 capacity.wrapping_mul(2)
             };
-            let items = reovim_xrealloc(
-                ev_loop.read_field(event_runtime::CHILDREN_ITEMS),
-                next.wrapping_mul(mem::size_of::<*mut c_void>()),
-            );
+            items = reovim_xrealloc(
+                items.cast(),
+                capacity.wrapping_mul(mem::size_of::<*mut c_void>()),
+            )
+            .cast();
             ev_loop.write_field(event_runtime::CHILDREN_ITEMS, items);
-            ev_loop.write_field(event_runtime::CHILDREN_CAPACITY, next);
+            ev_loop.write_field(event_runtime::CHILDREN_CAPACITY, capacity);
         }
-        *ev_loop
-            .read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS)
-            .add(size) = lp.as_ptr();
-        ev_loop.write_field(event_runtime::CHILDREN_SIZE, size + 1);
-        0
+        let children = slice::from_raw_parts_mut(items, capacity);
+        children[size] = lp.as_ptr();
     }
+    ev_loop.write_field(event_runtime::CHILDREN_SIZE, size + 1);
+    0
 }
 fn teardown_live(ev_loop: LiveEventLoop<'_>) {
     proc_host::proc_hf::tearing_down().store(true, core::sync::atomic::Ordering::Relaxed);
     // SAFETY: Called once during main-thread shutdown with live `ev_loop`.
     unsafe {
-        let mut i = 0;
-        while i < ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE) {
-            let p_raw = *ev_loop
-                .read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS)
-                .add(i);
-            i += 1;
+        let size = ev_loop.read_field::<usize>(event_runtime::CHILDREN_SIZE);
+        let items = ev_loop.read_field::<*mut *mut c_void>(event_runtime::CHILDREN_ITEMS);
+        let children = if items.is_null() || size == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(items, size)
+        };
+        for &p_raw in children {
             let Some(lp) = LiveProc::from_raw(p_raw) else {
                 continue;
             };
-            if lp.read_field::<bool>(proc_host::DETACH)
-                || lp.read_field::<i32>(proc_host::KIND) == proc_host::PTY_KIND
-            {
+            if lp.read_field::<bool>(proc_host::DETACH) || lp.kind() == Some(ProcKind::Pty) {
                 dispatch(
                     ev_loop.queue(event_runtime::LOOP_EVENTS),
                     close_handles_native,
@@ -466,10 +516,7 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
     if events.is_null() {
         events = lp.read_field(proc_host::EVENTS);
     }
-    lp.write_field(
-        proc_host::REFCOUNT,
-        lp.read_field::<i32>(proc_host::REFCOUNT).wrapping_add(1),
-    );
+    lp.inc_ref();
     // SAFETY: `lp` is a live `Proc` on the event loop thread; `got_int` is main-thread state.
     unsafe {
         until(ev_loop, events, ms as i64, || {
@@ -488,63 +535,62 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
             lp.write_field(proc_host::STATUS, -2i32);
         }
         if lp.read_field::<i32>(proc_host::REFCOUNT) == 1 {
-            decref_native(lp.as_ptr());
+            reovim_event_proc_decref(lp.as_ptr());
             let events = lp.read_field::<*mut q::Queue>(proc_host::EVENTS);
             if !events.is_null() {
                 q::reovim_multiqueue_process_events(events);
             }
         } else {
-            lp.write_field(
-                proc_host::REFCOUNT,
-                lp.read_field::<i32>(proc_host::REFCOUNT).wrapping_sub(1),
-            );
+            lp.dec_ref();
         }
     }
     lp.read_field(proc_host::STATUS)
 }
-fn flush_live(lp: LiveProc<'_>, s: *mut c_void) {
-    // SAFETY: `lp` is a live `Proc` and `s` is its stdout/stderr `Stream`.
+fn flush_live(lp: LiveProc<'_>, st: stream::LiveStream<'_>) {
+    if st.read_field::<bool>(stream_host::CLOSED) {
+        return;
+    }
+    let is_pty = lp.kind() == Some(ProcKind::Pty);
+    let mut maximum = usize::MAX;
+    // SAFETY: `lp` is a live `Proc` and `st` is its open stdout/stderr `Stream`.
     unsafe {
-        if s.is_null() || read::<bool>(s, stream_host::CLOSED) {
-            return;
-        }
-        let kind = lp.read_field::<i32>(proc_host::KIND);
-        let mut maximum = usize::MAX;
         if proc_host::WINDOWS
-            || kind != proc_host::PTY_KIND
+            || !is_pty
             || proc_host::proc_hf::tearing_down().load(core::sync::atomic::Ordering::Relaxed)
         {
             let mut size = 0i32;
-            if legacy::receive_buffer_size(s.byte_add(stream_host::UV), &mut size) != 0 {
+            if legacy::receive_buffer_size(st.uv_ptr(), &mut size) != 0 {
                 size = rstream_host::BLOCK_SIZE as i32;
             }
-            maximum = read::<usize>(s, rstream_host::NUM_BYTES).wrapping_add(size as usize);
+            maximum = st
+                .read_field::<usize>(rstream_host::NUM_BYTES)
+                .wrapping_add(size as usize);
         }
-        while !read::<bool>(s, stream_host::CLOSED)
-            && read::<usize>(s, rstream_host::NUM_BYTES) < maximum
+        while !st.read_field::<bool>(stream_host::CLOSED)
+            && st.read_field::<usize>(rstream_host::NUM_BYTES) < maximum
         {
-            let before = read::<usize>(s, rstream_host::NUM_BYTES);
-            if kind == proc_host::PTY_KIND && !read::<bool>(s, rstream_host::DID_EOF) {
+            let before = st.read_field::<usize>(rstream_host::NUM_BYTES);
+            if is_pty && !st.read_field::<bool>(rstream_host::DID_EOF) {
                 super::libuv_proc::retired::pty_proc_flush_master(lp.as_ptr());
             }
             if let Some(ev_loop) = lp.loop_handle() {
                 loop_state::poll_live(ev_loop, 0);
             }
-            let events = read::<*mut q::Queue>(s, stream_host::EVENTS);
+            let events = st.read_field::<*mut q::Queue>(stream_host::EVENTS);
             if !events.is_null() {
                 q::reovim_multiqueue_process_events(events);
             }
-            if before == read::<usize>(s, rstream_host::NUM_BYTES) {
+            if before == st.read_field::<usize>(rstream_host::NUM_BYTES) {
                 type Read =
                     unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
-                if let Some(cb) = read::<Option<Read>>(s, rstream_host::READ_CB)
-                    && !read::<bool>(s, rstream_host::DID_EOF)
+                if let Some(cb) = st.read_field::<Option<Read>>(rstream_host::READ_CB)
+                    && !st.read_field::<bool>(rstream_host::DID_EOF)
                 {
                     cb(
-                        s,
-                        read(s, rstream_host::BUFFER),
+                        st.as_ptr(),
+                        st.read_field(rstream_host::BUFFER),
                         0,
-                        read(s, stream_host::CB_DATA),
+                        st.read_field(stream_host::CB_DATA),
                         true,
                     );
                 }
@@ -554,18 +600,28 @@ fn flush_live(lp: LiveProc<'_>, s: *mut c_void) {
     }
 }
 unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
+    if argv.is_null() {
+        return;
+    }
     // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `Proc`.
     let Some(lp) = (unsafe { LiveProc::from_raw(*argv) }) else {
         return;
     };
     proc_host::proc_hf::exit_delay().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    flush_live(lp, lp.field_ptr(proc_host::OUT));
-    flush_live(lp, lp.field_ptr(proc_host::ERR));
+    if let Some(out) = lp.stream(proc_host::OUT) {
+        flush_live(lp, out);
+    }
+    if let Some(err) = lp.stream(proc_host::ERR) {
+        flush_live(lp, err);
+    }
     close_streams_live(lp);
     close_live(lp);
     proc_host::proc_hf::exit_delay().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
 }
 unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
+    if argv.is_null() {
+        return;
+    }
     // SAFETY: Dispatched from `MultiQueue` with `argv[0]` encoding the exit status.
     unsafe {
         let status = *argv as isize as i32;
@@ -604,7 +660,7 @@ pub(crate) unsafe fn handle_process_exit_delay(_handle: *mut c_void) {
         );
     }
 }
-pub unsafe fn exit_on_closed_native(status: i32) {
+fn exit_on_closed_live(status: i32) {
     // SAFETY: Called on the main event loop when a channel closes and requests editor exit.
     unsafe {
         let Some(main_loop) = LiveEventLoop::from_raw(proc_host::proc_hf::main_loop()) else {
@@ -616,6 +672,9 @@ pub unsafe fn exit_on_closed_native(status: i32) {
             status as isize as *mut c_void,
         );
     }
+}
+pub unsafe fn exit_on_closed_native(status: i32) {
+    exit_on_closed_live(status);
 }
 unsafe extern "C" fn on_exit_native(p: *mut c_void) {
     // SAFETY: Invoked on process exit with live `Proc` `p`.
@@ -636,27 +695,12 @@ unsafe extern "C" fn on_exit_native(p: *mut c_void) {
 unsafe extern "C" fn stream_close_native(_s: *mut c_void, data: *mut c_void) {
     // SAFETY: Invoked when a process stdio stream finishes closing with `data = Proc*`.
     unsafe {
-        decref_native(data);
+        reovim_event_proc_decref(data);
     }
 }
 macro_rules! export {
-    (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Native process/loop layout and callback lifetimes obey the static host contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
     (proc_ret $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
-        export!(@emit $c_name, $entry, (p: *mut c_void $(, $arg: $ty)*) -> $ret, {
-            // SAFETY: Caller passes a live `Proc` on the event loop thread.
-            match unsafe { LiveProc::from_raw(p) } {
-                Some(lp) => $kernel(lp $(, $arg)*),
-                None => $default,
-            }
-        });
+        export!(@proc $c_name, $entry, ($($arg: $ty),*) -> $ret, $kernel, $default);
         pub use $entry as $helper;
     };
     (proc_void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
@@ -664,10 +708,14 @@ macro_rules! export {
         pub use $entry as $helper;
     };
     (proc_void $c_name:literal, $entry:ident, $kernel:ident) => {
-        export!(@emit $c_name, $entry, (p: *mut c_void) -> (), {
+        export!(@proc $c_name, $entry, () -> (), $kernel, ());
+    };
+    (@proc $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $kernel:ident, $default:expr) => {
+        export!(@emit $c_name, $entry, (p: *mut c_void $(, $arg: $ty)*) -> $ret, {
             // SAFETY: Caller passes a live `Proc` on the event loop thread.
-            if let Some(lp) = unsafe { LiveProc::from_raw(p) } {
-                $kernel(lp);
+            match unsafe { LiveProc::from_raw(p) } {
+                Some(lp) => $kernel(lp $(, $arg)*),
+                None => $default,
             }
         });
     };
@@ -682,8 +730,7 @@ macro_rules! export {
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
+            $kernel($($arg),*)
         });
     };
     (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
@@ -699,16 +746,22 @@ export!(proc_void "proc_close_streams", entry_proc_close_streams, close_streams_
 export!(proc_ret "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait_live, (ms: i32, events: *mut q::Queue) -> i32, -1);
 export!(proc_void "proc_stop", entry_proc_stop, reovim_event_proc_proc_stop, stop_live);
 export!(proc_void "proc_free", entry_proc_free, reovim_event_proc_proc_free, free_live);
-export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed_native, (status: i32) -> ());
-export!(shim reovim_event_proc_children_kill_cb, handle_process_kill_timer, (handle: *mut c_void) -> ());
-export!(shim reovim_event_proc_decref, decref_native, (p: *mut c_void) -> ());
+export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed_live, (status: i32) -> ());
 
 #[cfg(test)]
 mod tests {
     use super::{
-        advance_wait_remaining, remove_child_slot, should_ignore_closed_during_teardown,
-        should_skip_stop,
+        ProcKind, advance_wait_remaining, proc_host, remove_child_slot,
+        should_ignore_closed_during_teardown, should_skip_stop,
     };
+
+    #[test]
+    fn proc_kind_decodes_known_and_unknown_variants() {
+        assert_eq!(ProcKind::from_raw(proc_host::UV_KIND), Some(ProcKind::Uv));
+        assert_eq!(ProcKind::from_raw(proc_host::PTY_KIND), Some(ProcKind::Pty));
+        assert_eq!(ProcKind::from_raw(-1), None);
+        assert_eq!(ProcKind::from_raw(2), None);
+    }
 
     #[test]
     fn wait_countdown_and_stop_teardown_predicates_match_contract() {

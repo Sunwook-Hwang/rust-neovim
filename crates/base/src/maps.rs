@@ -54,11 +54,6 @@ impl MapHash {
     fn next_key_capacity(&self) -> u32 {
         self.capacity.wrapping_mul(2).max(8)
     }
-
-    #[inline]
-    fn next_glyph_capacity(&self) -> u32 {
-        self.capacity.wrapping_mul(2).max(64).max(self.keys)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +92,12 @@ impl KeyKind {
 fn slot_slice(buffer: &[u8], index: u32, size: usize) -> &[u8] {
     let start = index as usize * size;
     &buffer[start..start + size]
+}
+
+#[inline]
+fn slot_slice_mut(buffer: &mut [u8], index: u32, size: usize) -> &mut [u8] {
+    let start = index as usize * size;
+    &mut buffer[start..start + size]
 }
 
 /// Copies one key or value slot between non-overlapping slices.
@@ -380,6 +381,19 @@ fn equal_inline_key(a: &[u8], b: &[u8], kind: InlineKind) -> bool {
         InlineKind::U32 => a[..4] == b[..4],
         InlineKind::U64 => a[..8] == b[..8],
         InlineKind::Bytes => a == b,
+    }
+}
+
+#[inline]
+fn slot_keys_match<'a>(
+    stored: &'a [u8],
+    key: &'a [u8],
+    kind: KeyKind,
+    mut indirect: impl FnMut(&'a [u8], IndirectKind) -> &'a [u8],
+) -> bool {
+    match kind {
+        KeyKind::Inline(inline) => equal_inline_key(stored, key, inline),
+        KeyKind::Indirect(ind) => stored == key || indirect(stored, ind) == indirect(key, ind),
     }
 }
 
@@ -683,7 +697,8 @@ pub unsafe fn reovim_mh_put(
             }
             reovim_mh_rehash(set, size, kind);
         }
-        let buckets = core::slice::from_raw_parts(set_ref.hash.hash, set_ref.hash.buckets as usize);
+        let buckets_mut =
+            core::slice::from_raw_parts_mut(set_ref.hash.hash, set_ref.hash.buckets as usize);
         let keys = if set_ref.hash.keys == 0 || size == 0 {
             &[]
         } else {
@@ -695,14 +710,14 @@ pub unsafe fn reovim_mh_put(
             core::slice::from_raw_parts(key, size)
         };
         let index =
-            match find_bucket_with(buckets, keys, key_bytes, size, key_kind, true, |s, i| {
+            match find_bucket_with(buckets_mut, keys, key_bytes, size, key_kind, true, |s, i| {
                 indirect_key_bytes(s, i)
             }) {
                 Ok(Some(idx)) => idx,
                 Ok(None) | Err(TableFull) => abort(),
             };
-        let slot = buckets[index as usize];
-        if slot.wrapping_add(1) <= 1 {
+        let slot = buckets_mut[index as usize];
+        if slot == 0 || slot == TOMBSTONE {
             set_ref.hash.size += 1;
             if slot == 0 {
                 set_ref.hash.occupied += 1;
@@ -721,28 +736,19 @@ pub unsafe fn reovim_mh_put(
                 *status = 1;
             }
             if size > 0 {
-                let target = core::slice::from_raw_parts_mut(
-                    set_ref.keys.add(position as usize * size),
-                    size,
-                );
-                copy_slot_bytes(key_bytes, target);
+                let keys_mut =
+                    core::slice::from_raw_parts_mut(set_ref.keys, set_ref.hash.keys as usize * size);
+                copy_slot_bytes(key_bytes, slot_slice_mut(keys_mut, position, size));
             }
-            let buckets_mut =
-                core::slice::from_raw_parts_mut(set_ref.hash.hash, set_ref.hash.buckets as usize);
             buckets_mut[index as usize] = position + 1;
             position
         } else {
             *status = 0;
             let position = slot - 1;
             let stored = slot_slice(keys, position, size);
-            let matches = match key_kind {
-                KeyKind::Inline(inline) => equal_inline_key(stored, key_bytes, inline),
-                KeyKind::Indirect(ind) => {
-                    stored == key_bytes
-                        || indirect_key_bytes(stored, ind) == indirect_key_bytes(key_bytes, ind)
-                }
-            };
-            if !matches {
+            if !slot_keys_match(stored, key_bytes, key_kind, |s, ind| {
+                indirect_key_bytes(s, ind)
+            }) {
                 abort();
             }
             position
@@ -885,6 +891,20 @@ pub unsafe fn reovim_map_put_ref(
         map_ref.values.add(position as usize * value_size)
     }
 }
+#[inline]
+fn pop_value_slot(
+    values: &mut [u8],
+    position: u32,
+    last: u32,
+    value_size: usize,
+    result: &mut [u8],
+) {
+    copy_slot_bytes(slot_slice(values, position, value_size), result);
+    if position != last {
+        move_slot_within(values, last, position, value_size);
+    }
+}
+
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[allow(clippy::too_many_arguments)]
@@ -915,85 +935,11 @@ pub unsafe fn reovim_map_del(
             let values =
                 core::slice::from_raw_parts_mut(map_ref.values, (last as usize + 1) * value_size);
             let result_slice = core::slice::from_raw_parts_mut(result, value_size);
-            copy_slot_bytes(slot_slice(values, position, value_size), result_slice);
-            if position != last {
-                move_slot_within(values, last, position, value_size);
-            }
+            pop_value_slot(values, position, last, value_size, result_slice);
         }
     }
 }
 pub use reovim_map_del as map_delete;
-
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_mh_put_glyph(set: *mut Set, key: ApiString, status: *mut i32) -> u32 {
-    // SAFETY: Caller grants exclusive access to `set`, readable `key`, and writable `status`.
-    unsafe {
-        let set_ref = &mut *set;
-        if set_ref.hash.needs_rehash() {
-            reovim_mh_realloc(&raw mut set_ref.hash, set_ref.hash.buckets.wrapping_add(1));
-            let buckets =
-                core::slice::from_raw_parts_mut(set_ref.hash.hash, set_ref.hash.buckets as usize);
-            let keys = if set_ref.hash.keys == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(set_ref.keys, set_ref.hash.keys as usize)
-            };
-            if rehash_glyph(buckets, keys).is_err() {
-                abort();
-            }
-            set_ref.hash.finish_rehash(set_ref.hash.keys);
-        }
-        let buckets = core::slice::from_raw_parts(set_ref.hash.hash, set_ref.hash.buckets as usize);
-        let keys = if set_ref.hash.keys == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(set_ref.keys, set_ref.hash.keys as usize)
-        };
-        let query = if key.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(key.data, key.size)
-        };
-        let index = match probe_glyph_bucket(buckets, keys, query, true) {
-            Ok(Some(idx)) => idx,
-            Ok(None) | Err(TableFull) => abort(),
-        };
-        let slot = buckets[index as usize];
-        if slot.wrapping_add(1) <= 1 {
-            set_ref.hash.size += 1;
-            set_ref.hash.occupied += 1;
-            let position = set_ref.hash.keys;
-            set_ref.hash.keys = set_ref
-                .hash
-                .keys
-                .wrapping_add(key.size as u32)
-                .wrapping_add(1);
-            if set_ref.hash.keys > set_ref.hash.capacity {
-                // Native grows once and can underallocate an unusually long key.
-                set_ref.hash.capacity = set_ref.hash.next_glyph_capacity();
-                set_ref.keys =
-                    crate::array_host::realloc(set_ref.keys.cast(), set_ref.hash.capacity as usize)
-                        .cast();
-                *status = 2;
-            } else {
-                *status = 1;
-            }
-            let keys_mut =
-                core::slice::from_raw_parts_mut(set_ref.keys, set_ref.hash.keys as usize);
-            let pos = position as usize;
-            keys_mut[pos..pos + query.len()].copy_from_slice(query);
-            keys_mut[pos + query.len()] = 0;
-            let buckets_mut =
-                core::slice::from_raw_parts_mut(set_ref.hash.hash, set_ref.hash.buckets as usize);
-            buckets_mut[index as usize] = position + 1;
-            position
-        } else {
-            *status = 0;
-            slot - 1
-        }
-    }
-}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_set_put(
@@ -1291,8 +1237,29 @@ mod tests {
         };
         assert!(hash.needs_rehash());
         assert_eq!(hash.next_key_capacity(), 8);
-        hash.keys = 100;
-        assert_eq!(hash.next_glyph_capacity(), 100);
+
+        let mut dst_buf = [0u8; 8];
+        copy_slot_bytes(&[9, 8, 7, 6], slot_slice_mut(&mut dst_buf, 1, 4));
+        assert_eq!(dst_buf, [0, 0, 0, 0, 9, 8, 7, 6]);
+
+        let mut values = [10u8, 11, 20, 21, 30, 31];
+        let mut popped = [0u8; 2];
+        pop_value_slot(&mut values, 0, 2, 2, &mut popped);
+        assert_eq!(popped, [10, 11]);
+        assert_eq!(&values[..4], &[30, 31, 20, 21]);
+
+        assert!(slot_keys_match(
+            &[1, 2, 3, 4],
+            &[1, 2, 3, 4],
+            KeyKind::from_raw(0, 4),
+            |_, _| &[],
+        ));
+        assert!(!slot_keys_match(
+            &[1, 2, 3, 4],
+            &[1, 2, 3, 5],
+            KeyKind::from_raw(0, 4),
+            |_, _| &[],
+        ));
 
         let mut buckets = [1u32, 2, 3, 4];
         hash.reset_buckets_in_place(&mut buckets);
