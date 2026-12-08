@@ -65,7 +65,7 @@ pub(crate) const STATUSCOLUMN_OPTION: i32 = crate::options::ids::K_OPT_STATUSCOL
 /// `OPT_LOCAL`
 pub(crate) const LOCAL_OPTION: i32 = 2;
 /// `offsetof(buf_T, b_ffname)`
-pub(crate) const BUFFER_FULLNAME: usize = 160;
+pub(crate) const BUFFER_FULLNAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
 /// `kOptInvalid`
 pub(crate) const INVALID_OPTION: i32 = -1;
 /// `MAX_STCWIDTH`

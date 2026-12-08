@@ -21,9 +21,9 @@ pub(super) const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.
 pub(super) const W_MATCH_HEAD: usize = 9000;
 pub(super) const W_NEXT_MATCH_ID: usize = 9008;
-pub(super) const W_BUFFER: usize = 8;
-pub(super) const W_CURSOR: usize = 136;
-pub(super) const W_TOPLINE: usize = 364;
+pub(super) const W_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
+pub(super) const W_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
+pub(super) const W_TOPLINE: usize = reovim_base::typed_refs::win::TOPLINE.offset();
 pub(super) const W_NS_HL_ATTR: usize = 40;
 pub(super) const W_P_LIST: usize = 948;
 pub(super) const W_P_WRAP: usize = 1108;

@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 use core::cell::Cell;
 pub(crate) const SWAP_FILE: usize = 10672;
-pub(crate) const MODELINE: usize = 10576;
+pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 use super::{converter, helpers};
 use crate::{
     allocation::{self, Arena},
@@ -135,8 +135,8 @@ const PUT_END: i32 = 2;
 const UPD_VALID: i32 = 10;
 const COMPLETE_POPUP_FLAG: u32 = 16;
 const COPY_BUFFER_FLAGS: i32 = 5;
-const BUF_SWAP_FILE: usize = 10672;
-const BUF_MODELINE: usize = 10576;
+const BUF_SWAP_FILE: usize = reovim_base::typed_refs::buf::SWAPFILE.offset();
+const BUF_MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 pub(crate) const MEMFILE_FD: usize = 16;
 const LOCAL_OPTION: i32 = 2;
 const BUFFER_OPTION_SCOPE: i32 = 2;

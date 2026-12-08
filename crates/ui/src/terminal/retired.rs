@@ -68,8 +68,8 @@ const K_LUA: i32 = -26621;
 const K_IGNORE: i32 = -13821;
 const K_NOP: i32 = -25085;
 
-const WI_WIN_OFF: usize = 0;
-const WI_MARK_LNUM_OFF: usize = 8;
+const WI_WIN_OFF: usize = reovim_base::typed_refs::wininfo::WINDOW.offset();
+const WI_MARK_LNUM_OFF: usize = reovim_base::typed_refs::wininfo::MARK.offset();
 const WI_OPTSET_OFF: usize = 48;
 const WI_OPT_OFF: usize = 56;
 const WO_CUC_OFF: usize = 232;

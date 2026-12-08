@@ -190,11 +190,11 @@ const BUFFER_TREE: usize = 12504;
 /// `UPD_NOT_VALID`
 const REDRAW_INVALID: i32 = 40;
 /// `offsetof(buf_T, b_next)`, `offsetof(buf_T, b_ml.ml_line_count)`, `offsetof(buf_T, b_fnum)`
-pub(super) const BUFFER_NEXT: usize = 120;
-const BUFFER_LINES: usize = 8;
-const BUFFER_NUMBER: usize = 0;
+pub(super) const BUFFER_NEXT: usize = reovim_base::typed_refs::buf::NEXT.offset();
+const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
+const BUFFER_NUMBER: usize = reovim_base::typed_refs::buf::NUMBER.offset();
 /// `offsetof(buf_T, b_fname)`
-pub(super) const BUFFER_NAME: usize = 176;
+pub(super) const BUFFER_NAME: usize = reovim_base::typed_refs::buf::FNAME.offset();
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
 #[inline(always)]

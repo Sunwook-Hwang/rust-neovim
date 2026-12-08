@@ -1,6 +1,6 @@
 //! API ownership, keysets, error state and borrowed editor handles.
-pub const BUFFER_LINES: usize = 8;
-pub(crate) const BUFFER_HANDLE: usize = 0;
+pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
+pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::{
     allocation::{self, Arena},
@@ -73,7 +73,7 @@ pub struct Builder {
     pub initial: [Object; 16],
 }
 // `buf_T` / `except_T` field offsets and API constants.
-const B_ML_LINE_COUNT: usize = 8;
+const B_ML_LINE_COUNT: usize = reovim_base::typed_refs::buf::LINES.offset();
 const B_HANDLE: usize = 0;
 /// `HLF_E` (highlight_defs.h).
 const HLF_E: i32 = 6;

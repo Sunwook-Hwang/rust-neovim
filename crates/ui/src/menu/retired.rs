@@ -72,7 +72,7 @@ const EA_CMD: usize = 40;
 const EA_ARG: usize = 0;
 const EA_FORCEIT: usize = 76;
 const EA_ADDR_COUNT: usize = 80;
-const EA_LINE2: usize = 88;
+const EA_LINE2: usize = reovim_base::typed_refs::exarg::LAST_LINE.offset();
 /// `expand_T` offsets: `xp_pattern`, `xp_context`.
 const XP_PATTERN: usize = 0;
 const XP_CONTEXT: usize = 8;

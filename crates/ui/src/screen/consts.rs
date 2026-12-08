@@ -213,6 +213,7 @@ pub(crate) const SEARCH_HIGHLIGHT: *mut crate::matches::Search =
         .get()
         .cast();
 /// `offsetof(win_T, w_nrwidth_width)`
-pub(crate) const WIN_NRWIDTH_WIDTH: usize = 10920;
+pub(crate) const WIN_NRWIDTH_WIDTH: usize = reovim_base::typed_refs::win::NRWIDTH_WIDTH.offset();
 /// `offsetof(win_T, w_statuscol_line_count)`
-pub(crate) const WIN_STATUSCOL_LINE_COUNT: usize = 10916;
+pub(crate) const WIN_STATUSCOL_LINE_COUNT: usize =
+    reovim_base::typed_refs::win::STATUSCOL_LINE_COUNT.offset();
