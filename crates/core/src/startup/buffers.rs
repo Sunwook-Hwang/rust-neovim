@@ -12,7 +12,7 @@ use crate::{
         buflist_new, handle_swap_exists, open_buffer, set_buflisted, set_curbuf,
     },
 };
-use core::ffi::{c_char, c_int};
+use core::ffi::{CStr, c_char, c_int};
 use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
@@ -27,15 +27,15 @@ fn check_swap_exists_action() {
     }
 }
 
-pub(super) unsafe fn handle_quickfix(edit_type: c_int, file: *mut c_char) {
+pub(super) fn handle_quickfix(edit_type: c_int, file: Option<&CStr>) {
     if edit_type != 4 {
         return;
     }
+    if let Some(file) = file {
+        host::startup_set_errorfile(file);
+    }
     // SAFETY: Main-thread startup quickfix initialization with valid option pointers.
     unsafe {
-        if !file.is_null() {
-            host::startup_set_errorfile(file);
-        }
         let p_ef = *globals_retired::p_ef
             .get()
             .cast_const()
@@ -74,19 +74,19 @@ pub(super) unsafe fn handle_quickfix(edit_type: c_int, file: *mut c_char) {
     }
 }
 
-pub(super) unsafe fn handle_tag(tag: *const c_char) {
-    if tag.is_null() {
+pub(super) fn handle_tag(tag: Option<&CStr>) {
+    let Some(tag) = tag else {
         return;
-    }
-    // SAFETY: Caller passes a valid NUL-terminated `-t` tag argument on the main thread.
+    };
+    reovim_base::editor_globals::set_swap_exists_did_quit(false);
+    let tag_bytes = tag.to_bytes();
+    let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
+    cmd.extend_from_slice(b"ta ");
+    cmd.extend_from_slice(tag_bytes);
+    let mut cmd_buf = [0u8; host::IOSIZE];
+    crate::message::copy_fixed_message(&mut cmd_buf, &cmd);
+    // SAFETY: `cmd_buf` is NUL-terminated and runs on the editor main thread during startup.
     unsafe {
-        reovim_base::editor_globals::set_swap_exists_did_quit(false);
-        let tag_bytes = core::ffi::CStr::from_ptr(tag).to_bytes();
-        let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
-        cmd.extend_from_slice(b"ta ");
-        cmd.extend_from_slice(tag_bytes);
-        let mut cmd_buf = [0u8; host::IOSIZE];
-        crate::message::copy_fixed_message(&mut cmd_buf, &cmd);
         do_cmdline_cmd(cmd_buf.as_ptr());
         host::startup_time_msg(c"jumping to tag");
         if reovim_base::editor_globals::swap_exists_did_quit() {

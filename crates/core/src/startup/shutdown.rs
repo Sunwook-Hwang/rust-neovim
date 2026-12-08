@@ -112,7 +112,7 @@ use crate::{
 
 #[cfg(feature = "exitfree")]
 #[inline]
-unsafe fn free_old_sub() {
+fn free_old_sub() {
     // SAFETY: Clears the global substitute replacement on the main thread during shutdown.
     unsafe {
         retired_sub_set_replacement(Replacement {
@@ -125,7 +125,7 @@ unsafe fn free_old_sub() {
 
 #[cfg(feature = "exitfree")]
 #[inline]
-unsafe fn free_highlight() {
+fn free_highlight() {
     // SAFETY: Tears down highlight groups on the main thread during shutdown.
     unsafe { reovim_group_free_highlight(&raw const reovim_highlight_group_boundary_host) }
 }

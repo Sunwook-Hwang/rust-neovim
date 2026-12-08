@@ -267,8 +267,10 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                         owned.extend_from_slice(shm_bytes);
                         owned.push(0);
                         saved_shortmess = Some(owned);
-                        let mut shortmess = format_shortmess_with_f(shm_bytes);
-                        host::startup_set_shortmess(shortmess.as_mut_ptr().cast());
+                        let shortmess = format_shortmess_with_f(shm_bytes);
+                        host::startup_set_shortmess(core::ffi::CStr::from_ptr(
+                            shortmess.as_ptr().cast(),
+                        ));
                     }
                 } else {
                     let next =
@@ -335,8 +337,8 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                 break;
             }
         }
-        if let Some(mut saved) = saved_shortmess {
-            host::startup_set_shortmess(saved.as_mut_ptr().cast());
+        if let Some(saved) = saved_shortmess {
+            host::startup_set_shortmess(core::ffi::CStr::from_ptr(saved.as_ptr().cast()));
         }
         if tabs {
             goto_tabpage(1);

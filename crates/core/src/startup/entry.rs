@@ -395,7 +395,10 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         if host::entry_oldfiles_missing() {
             host::entry_init_oldfiles();
         }
-        buffers::handle_quickfix(params.edit_type, params.use_ef);
+        buffers::handle_quickfix(
+            params.edit_type,
+            (!params.use_ef.is_null()).then(|| CStr::from_ptr(params.use_ef)),
+        );
     }
 }
 
@@ -445,7 +448,7 @@ unsafe fn open_buffers(params: &mut Params) {
             }
         }
         shorten_fnames(0);
-        buffers::handle_tag(params.tagname);
+        buffers::handle_tag((!params.tagname.is_null()).then(|| CStr::from_ptr(params.tagname)));
         if params.n_commands > 0 {
             commands::exe_commands(params);
         }

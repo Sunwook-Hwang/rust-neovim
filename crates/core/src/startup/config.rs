@@ -32,13 +32,6 @@ impl ConfigPath {
             Self::Bytes(buf) => buf.as_ptr().cast(),
         }
     }
-
-    fn as_mut_ptr(&mut self) -> *mut c_char {
-        match self {
-            Self::CAlloc(owned) => owned.0,
-            Self::Bytes(buf) => buf.as_mut_ptr().cast(),
-        }
-    }
 }
 
 unsafe fn source(path: *const c_char, vimrc: bool) -> bool {
@@ -133,7 +126,7 @@ struct InitCandidate {
     path: ConfigPath,
 }
 
-fn load_user_config(mut candidates: [InitCandidate; 2]) -> Option<bool> {
+fn load_user_config(candidates: [InitCandidate; 2]) -> Option<bool> {
     // SAFETY: Each candidate path is an owned NUL-terminated C string; reads `p_exrc` on main thread.
     unsafe {
         for idx in 0..candidates.len() {
@@ -148,16 +141,15 @@ fn load_user_config(mut candidates: [InitCandidate; 2]) -> Option<bool> {
                 continue;
             }
             if source(path_ptr, true) {
+                let path_cstr = CStr::from_ptr(path_ptr);
                 for other in &candidates[idx + 1..] {
                     if os_path_exists(other.path.as_ptr().cast()) {
-                        host::startup_conflict(path_ptr, other.path.as_ptr());
+                        host::startup_conflict(path_cstr, CStr::from_ptr(other.path.as_ptr()));
                     }
                 }
                 let exrc = *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
                 return Some(match kind {
-                    InitKind::Vim => {
-                        exrc && !host::startup_same_vimrc(candidates[idx].path.as_mut_ptr())
-                    }
+                    InitKind::Vim => exrc && !host::startup_same_vimrc(path_cstr),
                     InitKind::Lua => exrc,
                 });
             }
@@ -250,9 +242,10 @@ pub(super) unsafe fn source_startup_scripts(params: &StartupParams) {
     unsafe {
         let vimrc = params.use_vimrc;
         if !vimrc.is_null() {
-            let vimrc_bytes = CStr::from_ptr(vimrc).to_bytes();
+            let vimrc_cstr = CStr::from_ptr(vimrc);
+            let vimrc_bytes = vimrc_cstr.to_bytes();
             if !matches!(vimrc_bytes, b"NONE" | b"NORC") && !source(vimrc, false) {
-                host::startup_unreadable(vimrc);
+                host::startup_unreadable(vimrc_cstr);
             }
         } else if !reovim_base::editor_globals::silent_mode() {
             do_system_initialization();

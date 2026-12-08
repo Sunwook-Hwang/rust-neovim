@@ -8,36 +8,32 @@ use crate::{
     upcalls::{nlua_init, nlua_pcall},
     upcalls_l4_eval::reovim_upcall_l4e_list_version as list_version,
 };
-use core::ffi::c_char;
+use core::ffi::CStr;
 use core::ptr;
 
 use crate::ffi::libc_ext::fprintf;
 
 use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
-pub(super) unsafe fn print_mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) {
-    // SAFETY: Caller passes valid NUL-terminated C strings (`arg`/`detail` may be NULL).
+pub(super) fn print_mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) {
+    // SAFETY: `msg`, `arg`, and `detail` are valid NUL-terminated CStr references.
     unsafe {
         let stderr = host::c_stderr();
         let name = path_tail(host::argv0().cast());
         signal_stop();
-        fprintf(stderr, c"%s: %s".as_ptr().cast(), name, msg);
-        for part in [arg, detail] {
-            if !part.is_null() {
-                fprintf(stderr, c": \"%s\"".as_ptr().cast(), part);
-            }
+        fprintf(stderr, c"%s: %s".as_ptr().cast(), name, msg.as_ptr());
+        for part in [arg, detail].into_iter().flatten() {
+            fprintf(stderr, c": \"%s\"".as_ptr().cast(), part.as_ptr());
         }
         fprintf(stderr, c"\nMore info with \"".as_ptr().cast());
         fprintf(stderr, c"%s -h\"\n".as_ptr().cast(), name);
     }
 }
 
-pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) -> ! {
-    // SAFETY: Caller passes valid NUL-terminated C strings (`arg`/`detail` may be NULL).
-    unsafe {
-        print_mainerr(msg, arg, detail);
-        host::os_exit(1)
-    }
+pub(super) fn mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) -> ! {
+    print_mainerr(msg, arg, detail);
+    // SAFETY: Terminates the process with exit code 1 after reporting a fatal startup error.
+    unsafe { host::os_exit(1) }
 }
 
 pub(super) fn version() {

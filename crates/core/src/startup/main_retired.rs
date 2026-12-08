@@ -218,16 +218,15 @@ impl OptionScalar {
 }
 
 #[inline]
-unsafe fn optval_cstr(value: *const c_char) -> OptVal {
-    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL, handled by `cstr_as_string`).
-    let s = unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_entry_cstr_as_string(value.cast()) };
+fn optval_cstr(value: Option<&CStr>) -> OptVal {
+    let (data, size) = match value {
+        Some(cstr) => (cstr.as_ptr().cast_mut().cast(), cstr.to_bytes().len()),
+        None => (ptr::null_mut(), 0),
+    };
     OptVal {
         kind: OPT_VAL_STRING,
         data: OptValData {
-            string: NvimString {
-                data: s.data.cast(),
-                size: s.size,
-            },
+            string: NvimString { data, size },
         },
     }
 }
@@ -315,37 +314,37 @@ pub(super) fn startup_config_dirs() -> *mut c_char {
     unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_CONFIG_DIRS).cast() }
 }
 
-pub(super) unsafe fn startup_conflict(lua: *const c_char, vim: *const c_char) {
-    // SAFETY: Format string has two `%s` specifiers matching the two valid C string arguments.
+pub(super) fn startup_conflict(lua: &CStr, vim: &CStr) {
+    // SAFETY: Format string has two `%s` specifiers matching the two valid CStr references.
     unsafe {
         crate::message::semsg_fmt(
             ERR_CONFLICTING_CONFIGS.as_ptr().cast(),
             &[
-                crate::message::FormatArg::Str(lua.cast()),
-                crate::message::FormatArg::Str(vim.cast()),
+                crate::message::FormatArg::Str(lua.as_ptr().cast()),
+                crate::message::FormatArg::Str(vim.as_ptr().cast()),
             ],
         );
     }
 }
 
-pub(super) unsafe fn startup_same_vimrc(path: *mut c_char) -> bool {
-    // SAFETY: Both paths are valid NUL-terminated C strings.
+pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
+    // SAFETY: Both paths are valid NUL-terminated CStr references.
     unsafe {
         crate::paths::retired::entry_path_full_compare(
             c".nvimrc".as_ptr().cast_mut().cast(),
-            path.cast(),
+            path.as_ptr().cast_mut().cast(),
             false,
             true,
         ) == K_EQUAL_FILES
     }
 }
 
-pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
-    // SAFETY: Format string has one `%s` specifier matching the valid C string argument.
+pub(super) fn startup_unreadable(vimrc: &CStr) {
+    // SAFETY: Format string has one `%s` specifier matching the valid CStr reference.
     unsafe {
         crate::message::semsg_fmt(
             ERR_CANNOT_READ.as_ptr().cast(),
-            &[crate::message::FormatArg::Str(vimrc.cast())],
+            &[crate::message::FormatArg::Str(vimrc.as_ptr().cast())],
         );
     }
 }
@@ -362,37 +361,38 @@ pub(super) fn set_startup_cursor_lnum(lnum: c_int) {
     }
 }
 
-pub(super) unsafe fn startup_set_errorfile(name: *mut c_char) {
-    // SAFETY: `name` is a valid NUL-terminated C string and `K_OPT_ERRORFILE` is a string option.
+pub(super) fn startup_set_errorfile(name: &CStr) {
+    // SAFETY: `name` is a valid NUL-terminated CStr and `K_OPT_ERRORFILE` is a string option.
     unsafe {
-        set_option_direct(K_OPT_ERRORFILE, optval_cstr(name), 0, SID_CARG);
+        set_option_direct(K_OPT_ERRORFILE, optval_cstr(Some(name)), 0, SID_CARG);
     }
 }
 
-pub(super) unsafe fn startup_connect(
+pub(super) fn startup_connect(
     tcp: bool,
-    address: *mut c_char,
+    address: &CStr,
     rpc: bool,
     timeout: c_int,
-    error: *mut *const c_char,
-) -> u64 {
-    // SAFETY: Caller supplies valid `address` C string and writable `error` out-pointer.
-    unsafe {
+) -> Result<u64, *const c_char> {
+    let mut error: *const c_char = ptr::null();
+    // SAFETY: `address` is a valid NUL-terminated CStr and `error` is a local writable out-pointer.
+    let id = unsafe {
         crate::event::channel::retired::channel_connect(
             tcp,
-            address.cast(),
+            address.as_ptr().cast_mut().cast(),
             rpc,
             callback_reader_init(),
             timeout,
-            error.cast(),
+            core::ptr::from_mut(&mut error).cast(),
         )
-    }
+    };
+    if error.is_null() { Ok(id) } else { Err(error) }
 }
 
-pub(super) unsafe fn startup_set_shortmess(value: *mut c_char) {
-    // SAFETY: `value` is a valid NUL-terminated C string and `K_OPT_SHORTMESS` is a string option.
+pub(super) fn startup_set_shortmess(value: &CStr) {
+    // SAFETY: `value` is a valid NUL-terminated CStr and `K_OPT_SHORTMESS` is a string option.
     unsafe {
-        set_option_value_give_err(K_OPT_SHORTMESS, optval_cstr(value), 0);
+        set_option_value_give_err(K_OPT_SHORTMESS, optval_cstr(Some(value)), 0);
     }
 }
 
@@ -435,7 +435,8 @@ pub(super) fn scan_set_bool(option: c_int, value: bool) {
 pub(super) unsafe fn scan_set_string(option: c_int, value: *const c_char) {
     // SAFETY: Caller passes a valid string option ID and NUL-terminated C string.
     unsafe {
-        set_option_value_give_err(option, optval_cstr(value), 0);
+        let cstr = (!value.is_null()).then(|| CStr::from_ptr(value));
+        set_option_value_give_err(option, optval_cstr(cstr), 0);
     }
 }
 
@@ -507,7 +508,8 @@ pub(super) unsafe fn scan_error(kind: ScanError, opt: *const c_char, arg: *const
             os_exit(2);
         }
         let msg = scan_error_message(kind).unwrap_or(ERR_OPT_UNKNOWN);
-        diagnostics::mainerr(msg.as_ptr(), opt, ptr::null())
+        let opt_cstr = (!opt.is_null()).then(|| CStr::from_ptr(opt));
+        diagnostics::mainerr(msg, opt_cstr, None)
     }
 }
 
@@ -553,9 +555,8 @@ pub(super) unsafe fn scan_swapcommand(command: *const c_char, len: isize) {
 
 pub(super) unsafe fn entry_missing_lua_arg(arg: *mut c_char) {
     // SAFETY: `arg` is a valid NUL-terminated C string.
-    unsafe {
-        diagnostics::print_mainerr(ERR_ARG_MISSING.as_ptr(), arg, ptr::null());
-    }
+    let arg_cstr = unsafe { (!arg.is_null()).then(|| CStr::from_ptr(arg)) };
+    diagnostics::print_mainerr(ERR_ARG_MISSING, arg_cstr, None);
 }
 
 pub(super) fn entry_stderr_text(message: &CStr) {
@@ -604,13 +605,8 @@ pub(super) fn entry_program_path() -> *const c_char {
 
 pub(super) fn entry_server_error() {
     // SAFETY: `IObuff` contains a NUL-terminated error message prepared by the caller.
-    unsafe {
-        diagnostics::mainerr(
-            globals_retired::IObuff.get().cast_const().cast(),
-            ptr::null(),
-            ptr::null(),
-        );
-    }
+    let msg = unsafe { CStr::from_ptr(globals_retired::IObuff.get().cast_const().cast()) };
+    diagnostics::mainerr(msg, None, None);
 }
 
 pub(super) fn entry_unbuffer_stdout() {

@@ -48,63 +48,62 @@ impl RemoteReplyKey {
     }
 }
 
-unsafe fn server_connect(address: *mut c_char) -> Result<u64, *const c_char> {
-    // SAFETY: `address` is NULL or a valid NUL-terminated C string.
-    unsafe {
-        if address.is_null() {
-            return Err(c"no address specified".as_ptr());
-        }
-        let tcp = !socket_address_tcp_host_end(address.cast()).is_null();
-        let mut error = ptr::null();
-        let id = host::startup_connect(tcp, address, true, 500, &mut error);
-        if error.is_null() { Ok(id) } else { Err(error) }
-    }
+fn server_connect(address: Option<&CStr>) -> Result<u64, *const c_char> {
+    let Some(address) = address else {
+        return Err(c"no address specified".as_ptr());
+    };
+    // SAFETY: `address` is a valid NUL-terminated CStr.
+    let tcp = unsafe { !socket_address_tcp_host_end(address.as_ptr().cast_mut().cast()).is_null() };
+    host::startup_connect(tcp, address, true, 500)
 }
 
-unsafe fn string_object(text: *const c_char) -> ApiObject {
-    // SAFETY: Caller passes NULL or a valid NUL-terminated C string that outlives the call.
-    let string = unsafe { borrowed(text.cast()) };
+fn string_object(text: Option<&CStr>) -> ApiObject {
+    let (data, size) = match text {
+        Some(cstr) => (cstr.as_ptr().cast_mut().cast(), cstr.to_bytes().len()),
+        None => (ptr::null_mut(), 0),
+    };
     ApiObject {
         kind: OBJ_STRING,
-        data: ApiData { string },
+        data: ApiData {
+            string: reovim_base::api_string::ApiString { data, size },
+        },
     }
 }
 
-unsafe fn remote_lua(
+fn remote_lua(
     id: u64,
-    address: *const c_char,
-    error: *const c_char,
-    args: &[*mut c_char],
-    err: *mut ApiError,
+    address: Option<&CStr>,
+    error: Option<&CStr>,
+    args: &[Option<&CStr>],
+    err: &mut ApiError,
 ) -> ApiObject {
-    // SAFETY: `address`, `error`, and each element of `args` are valid C strings (or NULL)
-    // that outlive `nlua_exec`; `items` stays alive on the Rust heap until `nlua_exec` returns.
+    let mut items: Vec<ApiObject> = args.iter().map(|&arg| string_object(arg)).collect();
+    let list = ApiArray {
+        size: items.len(),
+        capacity: items.capacity(),
+        items: items.as_mut_ptr(),
+    };
+    let mut arguments = [
+        ApiObject {
+            kind: OBJ_INTEGER,
+            data: ApiData {
+                integer: i64::from(id as i32),
+            },
+        },
+        string_object(address),
+        string_object(error),
+        ApiObject {
+            kind: OBJ_ARRAY,
+            data: ApiData { array: list },
+        },
+    ];
+    let call = ApiArray {
+        size: arguments.len(),
+        capacity: arguments.len(),
+        items: arguments.as_mut_ptr(),
+    };
+    // SAFETY: All borrowed CStr payloads and `items`/`arguments` stay alive until `nlua_exec` returns.
     unsafe {
-        let mut items: Vec<ApiObject> = args.iter().map(|&arg| string_object(arg)).collect();
-        let list = ApiArray {
-            size: items.len(),
-            capacity: items.capacity(),
-            items: items.as_mut_ptr(),
-        };
-        let mut arguments = [
-            ApiObject {
-                kind: OBJ_INTEGER,
-                data: ApiData {
-                    integer: i64::from(id as i32),
-                },
-            },
-            string_object(address),
-            string_object(error),
-            ApiObject {
-                kind: OBJ_ARRAY,
-                data: ApiData { array: list },
-            },
-        ];
-        let call = ApiArray {
-            size: arguments.len(),
-            capacity: arguments.len(),
-            items: arguments.as_mut_ptr(),
-        };
         let script = borrowed(c"return vim._cs_remote(...)".as_ptr().cast());
         nlua_exec(script, ptr::null(), call, 0, ptr::null_mut(), err)
     }
@@ -122,12 +121,13 @@ pub(super) unsafe fn remote_request(
     unsafe {
         let stdout = host::c_stdout();
         let stderr = host::c_stderr();
-        let args = slice::from_raw_parts(argv.add(index as usize), (argc - index) as usize);
-        let ui = CStr::from_ptr(args[0]) == c"--remote-ui";
+        let raw_args = slice::from_raw_parts(argv.add(index as usize), (argc - index) as usize);
+        let ui = CStr::from_ptr(raw_args[0]) == c"--remote-ui";
         if ui_only && !ui {
             return;
         }
-        let (id, error) = match server_connect(address) {
+        let addr_cstr = (!address.is_null()).then(|| CStr::from_ptr(address));
+        let (id, error) = match server_connect(addr_cstr) {
             Ok(id) => (id, ptr::null()),
             Err(err) => (0, err),
         };
@@ -141,7 +141,7 @@ pub(super) unsafe fn remote_request(
                 host::os_exit(1);
             }
             let parent = os_getenv_noalloc(c"NVIM".as_ptr().cast());
-            if !parent.is_null() && CStr::from_ptr(address) == CStr::from_ptr(parent.cast()) {
+            if !parent.is_null() && addr_cstr == Some(CStr::from_ptr(parent.cast())) {
                 fprintf(stderr,c"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n".as_ptr().cast());
                 host::os_exit(1);
             }
@@ -152,7 +152,12 @@ pub(super) unsafe fn remote_request(
             kind: ERR_NONE,
             message: ptr::null_mut(),
         };
-        let result = remote_lua(id, address, error, args, &mut err);
+        let args: Vec<Option<&CStr>> = raw_args
+            .iter()
+            .map(|&p| (!p.is_null()).then(|| CStr::from_ptr(p)))
+            .collect();
+        let err_cstr = (!error.is_null()).then(|| CStr::from_ptr(error));
+        let result = remote_lua(id, addr_cstr, err_cstr, &args, &mut err);
         if err.kind != ERR_NONE {
             fprintf(stderr, c"%s\n".as_ptr().cast(), err.message);
             host::os_exit(2);

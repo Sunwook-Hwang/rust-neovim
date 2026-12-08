@@ -33,8 +33,8 @@ pub(super) fn execute_env(env: &CStr) -> c_int {
     }
 }
 
-pub(super) unsafe fn exe_pre_commands(params: &StartupParams) {
-    // SAFETY: Caller passes a valid `StartupParams` with `n_pre_commands` NUL-terminated commands.
+pub(super) fn exe_pre_commands(params: &StartupParams) {
+    // SAFETY: `params` holds `n_pre_commands` valid NUL-terminated startup commands on the main thread.
     unsafe {
         let count = params.n_pre_commands;
         if count <= 0 {
@@ -54,8 +54,8 @@ pub(super) unsafe fn exe_pre_commands(params: &StartupParams) {
     }
 }
 
-pub(super) unsafe fn exe_commands(params: &StartupParams) {
-    // SAFETY: Caller passes a valid `StartupParams` with `n_commands` NUL-terminated commands.
+pub(super) fn exe_commands(params: &StartupParams) {
+    // SAFETY: `params` holds `n_commands` valid NUL-terminated startup commands on the main thread.
     unsafe {
         let cmds = params.commands.as_ptr();
         let to_free = params.cmds_tofree.as_ptr();
