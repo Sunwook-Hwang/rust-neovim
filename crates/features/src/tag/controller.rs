@@ -43,7 +43,6 @@ const ERRORS: [&CStr; 8] = [
     c"E427: There is only one matching tag",
     c"E428: Cannot go beyond last matching tag",
 ];
-use crate::ffi::libc_ext::strcmp;
 unsafe fn error(id: usize) {
     unsafe {
         crate::message::reovim_emsg(super::display::translate(ERRORS[id].as_ptr().cast()));
@@ -284,7 +283,10 @@ pub(crate) unsafe fn reovim_tag_control(
                 use_stack = reovim_base::editor_globals::g_do_tagpreview() == 0;
                 if *tag != 0 && matches!(kind, 1 | 7 | 9 | 11) {
                     if reovim_base::editor_globals::g_do_tagpreview() != 0 {
-                        if !(*preview).name.is_null() && strcmp((*preview).name, tag) == 0 {
+                        if !(*preview).name.is_null()
+                            && core::ffi::CStr::from_ptr((*preview).name.cast()).to_bytes()
+                                == core::ffi::CStr::from_ptr(tag.cast()).to_bytes()
+                        {
                             current = (*preview).current;
                             number = (*preview).number;
                         } else {
@@ -525,7 +527,9 @@ pub(crate) unsafe fn reovim_tag_control(
                     name = tag;
                 }
                 let other = (*super::retired::tagmatchname.get()).is_null()
-                    || strcmp(*super::retired::tagmatchname.get(), name) != 0;
+                    || core::ffi::CStr::from_ptr((*super::retired::tagmatchname.get()).cast())
+                        .to_bytes()
+                        != core::ffi::CStr::from_ptr(name.cast()).to_bytes();
                 if new_tag || (current >= (*cache).count && (*cache).maximum != i32::MAX) || other {
                     if other {
                         crate::allocation::xfree((*super::retired::tagmatchname.get()).cast());
@@ -584,7 +588,9 @@ pub(crate) unsafe fn reovim_tag_control(
                             for b in idx..new_count {
                                 let new = *new_matches.add(b as usize);
                                 let new = new.add(crate::text::length(new.add(1)) + 2);
-                                if strcmp(old, new) == 0 {
+                                if core::ffi::CStr::from_ptr(old.cast()).to_bytes()
+                                    == core::ffi::CStr::from_ptr(new.cast()).to_bytes()
+                                {
                                     let p = *new_matches.add(b as usize);
                                     ptr::copy(
                                         new_matches.add(idx as usize),

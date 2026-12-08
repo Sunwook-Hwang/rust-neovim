@@ -4,7 +4,6 @@ use core::{ffi::c_void, mem, ptr};
 const BUFFER_TAGS: usize = 10856;
 pub(super) const BUFFER_FILENAME: usize = 160;
 const RUNTIME_FLAGS: i32 = 1;
-use crate::ffi::libc_ext::strcmp;
 unsafe extern "C" fn found_cb(
     count: i32,
     names: *mut *mut u8,
@@ -98,13 +97,11 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     super::files::adjust_slashes(buf);
                 }
                 super::retired::simplify_filename(buf);
+                let buf_bytes = core::ffi::CStr::from_ptr(buf.cast()).to_bytes();
                 let mut i = 0;
                 while i < (*names).len {
-                    if strcmp(
-                        buf.cast(),
-                        (*(*names).data.cast::<*mut u8>().add(i as usize)).cast(),
-                    ) == 0
-                    {
+                    let existing = *(*names).data.cast::<*mut u8>().add(i as usize);
+                    if core::ffi::CStr::from_ptr(existing.cast()).to_bytes() == buf_bytes {
                         return 0;
                     }
                     i += 1;

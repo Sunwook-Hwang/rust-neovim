@@ -17,7 +17,7 @@ use crate::command::ex_docmd_retired::dispatch_native;
 use crate::command::ex_docmd_retired::normal_native;
 use crate::regex::reovim_vim_regsub_multi;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmallocz, reovim_xstrdup, reovim_xstrnsave},
+    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup, reovim_xstrnsave},
     decoration::{ApiString, MarkPos},
     ex_eval::reovim_aborting,
     garray::string_len,
@@ -851,16 +851,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             sc += width;
                                             ec += width;
                                         }
-                                        let prompt = reovim_xmallocz(ec as usize + 1).cast::<u8>();
-                                        ptr::write_bytes(prompt, b' ', sc as usize);
-                                        ptr::write_bytes(
-                                            prompt.add(sc as usize),
-                                            b'^',
-                                            (ec - sc + 1) as usize,
-                                        );
+                                        let mut prompt = build_confirm_caret_prompt(sc, ec);
                                         let response = getcmdline_prompt(
                                             -1,
-                                            prompt,
+                                            prompt.as_mut_ptr(),
                                             0,
                                             EXPAND_NOTHING,
                                             ptr::null_mut(),
@@ -871,7 +865,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
                                             crate::message::msg_putchar(10);
                                         }
-                                        reovim_xfree(prompt.cast());
                                         typed = if response.is_null() {
                                             0
                                         } else {
@@ -965,25 +958,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         ) = fold;
                                         let sub_bytes =
                                             core::slice::from_raw_parts(sub, string_len(sub));
-                                        let mut prompt_buf =
-                                            Vec::with_capacity(sub_bytes.len() + 72);
-                                        prompt_buf.extend_from_slice(b"replace with ");
-                                        prompt_buf.extend_from_slice(sub_bytes);
-                                        prompt_buf.extend_from_slice(
-                                        b"? (y)es/(n)o/(a)ll/(q)uit/(l)ast/scroll up(^E)/down(^Y)",
-                                    );
-                                        let io_dst = core::slice::from_raw_parts_mut(
-                                            crate::command::ex_docmd_retired::filename_native::io(),
-                                            1025,
+                                        let mut prompt = build_replace_confirm_prompt(sub_bytes);
+                                        typed = prompt_for_input(
+                                            prompt.as_mut_ptr(),
+                                            HLF_R,
+                                            true,
+                                            ptr::null_mut(),
                                         );
-                                        crate::message::copy_fixed_message(io_dst, &prompt_buf);
-                                        let prompt = reovim_xstrdup(
-                                            crate::command::ex_docmd_retired::filename_native::io(),
-                                        );
-                                        typed =
-                                            prompt_for_input(prompt, HLF_R, true, ptr::null_mut());
                                         reovim_base::editor_globals::set_highlight_match(0);
-                                        reovim_xfree(prompt.cast());
                                         reovim_base::editor_globals::set_msg_didout(false);
                                         gotocmdline(true);
                                         (*crate::startup::globals_retired::p_lz
@@ -1530,5 +1512,60 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             }
         }
         result
+    }
+}
+
+/// Pure Safe Rust builder for the `:substitute` confirm caret prompt (`"   ^^^\\0"`).
+fn build_confirm_caret_prompt(start_col: i32, end_col: i32) -> Vec<u8> {
+    let sc = start_col.max(0) as usize;
+    let ec = end_col.max(start_col.max(0)) as usize;
+    let carets = ec - sc + 1;
+    let mut out = Vec::with_capacity(sc + carets + 1);
+    out.resize(sc, b' ');
+    out.resize(sc + carets, b'^');
+    out.push(0);
+    out
+}
+
+/// Pure Safe Rust builder for the `:substitute` interactive confirm prompt, capped at 1024 bytes + NUL.
+fn build_replace_confirm_prompt(sub: &[u8]) -> Vec<u8> {
+    const MAX_LEN: usize = 1024;
+    const PREFIX: &[u8] = b"replace with ";
+    const SUFFIX: &[u8] = b"? (y)es/(n)o/(a)ll/(q)uit/(l)ast/scroll up(^E)/down(^Y)";
+    let mut out = Vec::with_capacity((PREFIX.len() + sub.len() + SUFFIX.len()).min(MAX_LEN) + 1);
+    for part in [PREFIX, sub, SUFFIX] {
+        let remaining = MAX_LEN.saturating_sub(out.len());
+        if remaining == 0 {
+            break;
+        }
+        out.extend_from_slice(&part[..part.len().min(remaining)]);
+    }
+    out.push(0);
+    out
+}
+
+#[cfg(test)]
+mod confirm_prompt_tests {
+    use super::{build_confirm_caret_prompt, build_replace_confirm_prompt};
+
+    #[test]
+    fn confirm_caret_prompt_handles_normal_and_clamped_columns() {
+        assert_eq!(build_confirm_caret_prompt(2, 4), b"  ^^^\0");
+        assert_eq!(build_confirm_caret_prompt(0, 0), b"^\0");
+        assert_eq!(build_confirm_caret_prompt(5, 2), b"     ^\0");
+        assert_eq!(build_confirm_caret_prompt(-2, 1), b"^^\0");
+    }
+
+    #[test]
+    fn replace_confirm_prompt_formats_and_caps_at_iosize() {
+        assert_eq!(
+            build_replace_confirm_prompt(b"foo"),
+            b"replace with foo? (y)es/(n)o/(a)ll/(q)uit/(l)ast/scroll up(^E)/down(^Y)\0"
+        );
+        let huge = vec![b'x'; 2000];
+        let capped = build_replace_confirm_prompt(&huge);
+        assert_eq!(capped.len(), 1025);
+        assert_eq!(capped[1024], 0);
+        assert!(capped.starts_with(b"replace with xxx"));
     }
 }
