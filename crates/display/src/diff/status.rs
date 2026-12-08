@@ -42,10 +42,7 @@ pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
         if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
             return;
         }
-        if let Some(slot) = tabs.slot(
-            *crate::value::window::host::current_tab(),
-            *crate::value::window::host::current_buf(),
-        ) {
+        if let Some(slot) = tabs.current_slot(*crate::value::window::host::current_buf()) {
             let block = find_block(tabs.current_head().cast_mut(), slot, line);
             if !block.is_null() {
                 (*block).has_changes = false;
@@ -139,7 +136,7 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
         {
             return 0;
         }
-        let Some(slot) = tabs.slot(*crate::value::window::host::current_tab(), buf) else {
+        let Some(slot) = tabs.current_slot(buf) else {
             return 0;
         };
         if fold::reovim_fold_has(win, line, ptr::null_mut(), ptr::null_mut())

@@ -150,7 +150,7 @@ pub(super) fn metadata(buffer: LiveBuffer<'_>, kind: i32) -> u32 {
     }
 }
 
-pub(super) unsafe fn open_cinkeys(dir: i32, white: bool) -> bool {
+pub(super) fn open_cinkeys(dir: i32, white: bool) -> bool {
     let key = if dir == FORWARD {
         KEY_OPEN_FORW
     } else {

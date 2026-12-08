@@ -877,6 +877,8 @@ mod tests {
         assert_eq!(compute_trim_sub_tail(10, 22, 10, 15), None);
 
         assert_eq!(compute_undo_bottom(2, 3, 10, 12), Ok(8));
-        assert_eq!(compute_undo_bottom(2, 3, 10, 5), Err(3));
+        assert_eq!(compute_undo_bottom(2, 3, 10, 5), Ok(1));
+        assert_eq!(compute_undo_bottom(2, 3, 10, 4), Err(3));
+        assert_eq!(compute_undo_bottom(2, 3, 5, 5), Err(3));
     }
 }

@@ -33,16 +33,11 @@ fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i
     }
 }
 
-/// # Safety
-/// Buffer and all tab windows remain live across Native folding/diff callbacks.
-pub unsafe fn change_common(
-    buf_ref: LiveBuffer<'_>,
-    mut line: i32,
-    column: i32,
-    end: i32,
-    extra: i32,
-) {
-    // SAFETY: Caller guarantees `buf_ref` and all tab/window chains remain live on the main thread.
+/// Records a change of `line..end` (shifting later lines by `extra`) in `buf_ref`'s changelist
+/// and invalidates every window that shows it.
+pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i32, extra: i32) {
+    // SAFETY: `buf_ref` is a live buffer; the Native tab/window chains and option globals are
+    // live on the main thread across the folding/diff callbacks.
     unsafe {
         let buffer = buf_ref.as_ptr();
         let buf_ref = buf_ref.raw();
@@ -188,7 +183,7 @@ pub unsafe fn change_common(
                     if win.read(win::CURSOR).line == last {
                         win.write(win::CLINE_FOLDED, folded);
                     }
-                    views::reovim_change_invalidate_window(win_ptr, line, column, end, extra);
+                    views::invalidate_window(win.as_live(), line, column, end, extra);
                     if retired::has_folding(win_ptr) != 0 {
                         retired::set_topline(win_ptr, win.read(win::TOPLINE));
                     }

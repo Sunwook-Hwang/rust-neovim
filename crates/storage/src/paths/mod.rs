@@ -97,7 +97,7 @@ pub(crate) mod retired {
         }
     }
 
-    pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
+    pub(super) extern "C" fn path_buffer_file() -> *const u8 {
         // SAFETY: `curbuf` is live and `buf::FULL_NAME` is the verified offset of `b_ffname`.
         unsafe {
             BufferRef::from_raw_unchecked(

@@ -3454,26 +3454,21 @@ safe_kernel!(#[inline(always)] copy_sub,(to:&mut Sub,from:&Sub)->(), {
         to.original_col = from.original_col;
     }
 });
-safe_kernel!(copy_sub_off,(to:&mut Sub,from:&Sub)->(), {
+fn copy_sub_off(to: &mut Sub, from: &Sub) {
     to.used = to.used.max(from.used);
     if from.used <= 1 {
         return;
     }
     let n = (from.used - 1) as usize;
-    if size_of::<LinePos>() == size_of::<MultiPos>() || (*rex()).single.is_null() {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions.multi).cast::<MultiPos>().add(1),
-            (&raw mut to.positions.multi).cast::<MultiPos>().add(1),
-            n,
-        );
-    } else {
-        ptr::copy_nonoverlapping(
-            (&raw const from.positions.single).cast::<LinePos>().add(1),
-            (&raw mut to.positions.single).cast::<LinePos>().add(1),
-            n,
-        );
+    // SAFETY: `REX` is the editor-thread regex state and `1..=n` is bounds-checked against the 10 capture slots.
+    unsafe {
+        if size_of::<LinePos>() == size_of::<MultiPos>() || (*rex()).single.is_null() {
+            to.positions.multi[1..=n].copy_from_slice(&from.positions.multi[1..=n]);
+        } else {
+            to.positions.single[1..=n].copy_from_slice(&from.positions.single[1..=n]);
+        }
     }
-});
+}
 safe_kernel!(copy_ze_off,(to:&mut Sub,from:&Sub)->(), {
     if (*rex()).zend == 0 {
         return;
@@ -6127,11 +6122,12 @@ unsafe extern "C" fn reovim_regex_rem_backslash(p: *const u8) -> bool {
     // SAFETY: caller supplies NUL-terminated string pointer `p`.
     unsafe { *p == b'\\' && *p.add(1) != 0 }
 }
-pub(crate) unsafe fn reovim_regex_escape_backslash(s: *mut u8) -> *mut u8 {
-    // SAFETY: caller supplies NUL-terminated string `s`.
+pub(crate) fn reovim_regex_escape_backslash(s: &core::ffi::CStr) -> *mut u8 {
+    // SAFETY: `s` and the backslash literal are NUL-terminated; `reovim_regex_alloc_u8` returns
+    // writable memory of the requested size; option slots 25/26 are live `i32` globals.
     unsafe {
         text_unicode::reovim_text_escape(
-            s,
+            s.as_ptr().cast(),
             c"\\".as_ptr().cast(),
             b'\\' as core::ffi::c_char,
             false,

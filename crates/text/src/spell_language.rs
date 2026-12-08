@@ -341,8 +341,8 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         same_file(Some(CStr::from_ptr(name.cast())), (*language).fname_cstr())
                     } else {
                         crate::spell_output::case_equal(
-                            name,
-                            (*language).name_ptr(),
+                            CStr::from_ptr(name.cast()).to_bytes(),
+                            (*language).name_bytes(),
                             i32::MAX as usize,
                         )
                     };
@@ -379,8 +379,8 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         same_file(Some(CStr::from_ptr(name.cast())), (*language).fname_cstr())
                     } else {
                         crate::spell_output::case_equal(
-                            name,
-                            (*language).name_ptr(),
+                            CStr::from_ptr(name.cast()).to_bytes(),
+                            (*language).name_bytes(),
                             i32::MAX as usize,
                         )
                     };

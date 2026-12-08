@@ -9,7 +9,7 @@ use crate::{
     paths::{add_pathsep, path_tail, reovim_path_wild},
     text::halve_with,
 };
-use core::{ffi::CStr, mem::size_of, ptr, slice};
+use core::{ffi::CStr, mem::size_of_val, ptr, slice};
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,29 +33,45 @@ unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-unsafe fn patterns<'a>(count: i32, list: *mut *mut u8) -> &'a [*mut u8] {
+unsafe fn patterns<'a>(count: i32, list: *mut *mut u8) -> Vec<&'a CStr> {
     if count <= 0 {
-        &[]
+        Vec::new()
     } else {
+        // SAFETY: Caller guarantees `list` holds `count` NUL-terminated C strings live for `'a`.
         unsafe { slice::from_raw_parts(list, count as usize) }
+            .iter()
+            // SAFETY: Each entry of `list` is a NUL-terminated C string (caller contract above).
+            .map(|&p| unsafe { CStr::from_ptr(p.cast()) })
+            .collect()
     }
 }
-unsafe fn allocate_list(len: usize) -> *mut *mut u8 {
-    unsafe { xmalloc(len * size_of::<*mut u8>()).cast() }
-}
-unsafe fn reovim_save_patterns(pats: &[*mut u8], num: &mut i32, out: &mut *mut *mut u8) {
-    // SAFETY: Caller guarantees `pats` contains valid NUL-terminated C strings.
+/// Copy `items` into a fresh `xmalloc`-owned C pointer array the caller frees.
+fn export_list(items: &[*mut u8]) -> *mut *mut u8 {
+    // SAFETY: `xmalloc` never returns null (it exits on OOM) and the fresh block holds
+    // `items.len()` pointers, so it cannot overlap `items`.
     unsafe {
-        *out = allocate_list(pats.len());
-        for (i, &pat) in pats.iter().enumerate() {
-            let item = xstrdup(pat);
-            halve_with(item, |p| {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
-            });
-            *(*out).add(i) = item;
-        }
-        *num = pats.len() as i32;
+        let list = xmalloc(size_of_val(items)).cast::<*mut u8>();
+        ptr::copy_nonoverlapping(items.as_ptr(), list, items.len());
+        list
     }
+}
+fn reovim_save_patterns(pats: &[&CStr], num: &mut i32, out: &mut *mut *mut u8) {
+    let copies: Vec<*mut u8> = pats
+        .iter()
+        .map(|pat| {
+            // SAFETY: `pat` is a NUL-terminated C string; `xstrdup` returns a fresh owned copy,
+            // which `halve_with` edits in place within its terminator.
+            unsafe {
+                let item = xstrdup(pat.as_ptr().cast());
+                halve_with(item, |p| {
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
+                });
+                item
+            }
+        })
+        .collect();
+    *out = export_list(&copies);
+    *num = pats.len() as i32;
 }
 fn has_dollar_in_patterns(pats: &[&[u8]]) -> bool {
     pats.iter().any(|p| p.contains(&b'$'))
@@ -379,10 +395,12 @@ fn select_files(
     out: &mut *mut *mut u8,
 ) -> bool {
     let mut matches = Vec::new();
-    // SAFETY: `names()` splits `buffer` into NUL-terminated entries within `buffer`; `allocate_list` allocates `matches.len()` pointers.
+    // SAFETY: `name` is a NUL-terminated entry inside `buffer`; `copy` is a fresh `len + dir` byte block.
     unsafe {
         for start in names(&mut buffer, style) {
-            let p = buffer.as_ptr().add(start);
+            let name = CStr::from_bytes_until_nul(&buffer[start..])
+                .expect("names() NUL-terminates every entry inside the buffer");
+            let p = name.as_ptr().cast::<u8>();
             if should_check_path_exists(flags) && !reovim_os_path_exists(p) {
                 continue;
             }
@@ -395,7 +413,7 @@ fn select_files(
             {
                 continue;
             }
-            let len = bytes(p).len() + 1;
+            let len = name.count_bytes() + 1;
             let copy = xmalloc(len + usize::from(dir)).cast::<u8>();
             ptr::copy_nonoverlapping(p, copy, len);
             if dir {
@@ -406,10 +424,9 @@ fn select_files(
         if matches.is_empty() {
             return false;
         }
-        *num = matches.len() as i32;
-        *out = allocate_list(matches.len());
-        ptr::copy_nonoverlapping(matches.as_ptr(), *out, matches.len());
     }
+    *num = matches.len() as i32;
+    *out = export_list(&matches);
     true
 }
 /// # Safety
@@ -428,12 +445,12 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
         let pats = patterns(count, list);
         if !pats
             .iter()
-            .any(|&p| reovim_path_wild(p, crate::paths::HOST_PATH_FLAGS, 0))
+            .any(|p| reovim_path_wild(p.as_ptr().cast(), crate::paths::HOST_PATH_FLAGS, 0))
         {
-            reovim_save_patterns(pats, &mut *num, &mut *out);
+            reovim_save_patterns(&pats, &mut *num, &mut *out);
             return 1;
         }
-        let pat_slices: Vec<&[u8]> = pats.iter().map(|&p| bytes(p)).collect();
+        let pat_slices: Vec<&[u8]> = pats.iter().map(|p| p.to_bytes()).collect();
         let sandbox_val = *crate::startup::globals_retired::sandbox
             .get()
             .cast_const()
@@ -486,7 +503,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             }
         }
         if flags & NOTFOUND != 0 {
-            reovim_save_patterns(pats, &mut *num, &mut *out);
+            reovim_save_patterns(&pats, &mut *num, &mut *out);
             1
         } else {
             0

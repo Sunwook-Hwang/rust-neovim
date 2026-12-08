@@ -1,7 +1,7 @@
 //! Iterate the editor's path option across successive file or directory lookups.
 use super::{
     Context, StateCfg,
-    state::{reovim_file_search_cleanup, reovim_file_search_split_stopdir},
+    state::{reovim_file_search_cleanup, split_stopdir_in_place},
 };
 use crate::paths::{
     Alpha, WINDOWS, reovim_path_abs_name, reovim_path_tail, reovim_path_with_url, separator,
@@ -232,8 +232,9 @@ pub unsafe fn reovim_file_search_option(
                         *ctx = ptr::null_mut();
                         break;
                     };
+                    let next = split_stopdir_in_place(&mut entry);
                     let path = entry.as_mut_ptr();
-                    let stop = reovim_file_search_split_stopdir(path);
+                    let stop = next.map_or(ptr::null_mut(), |next| path.add(next));
                     let n = FILE_LEN.load(Relaxed).min(length(*file));
                     *ctx = (h.init)(path, *file, n, stop, 100, 0, what, *ctx, 0, related);
                     if !(*ctx).is_null() {

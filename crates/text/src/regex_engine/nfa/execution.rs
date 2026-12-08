@@ -14,11 +14,9 @@ fn negative(state: &State) -> bool {
 }
 fn copy_offsets(to: &mut Subs, from: &Subs) {
     copy_sub_off(&mut to.normal, &from.normal);
-    // SAFETY: `rex()` provides the editor-thread regex execution state.
-    unsafe {
-        if (*rex()).zgroups != 0 {
-            copy_sub_off(&mut to.syntax, &from.syntax);
-        }
+    // SAFETY: `REX` is the editor-thread regex state; this only reads its `zgroups` flag.
+    if unsafe { (*rex()).zgroups } != 0 {
+        copy_sub_off(&mut to.syntax, &from.syntax);
     }
 }
 fn composing(mut state: Option<&State>, current: i32, cluster_len: i32) -> bool {

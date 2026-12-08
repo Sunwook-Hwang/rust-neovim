@@ -7,7 +7,7 @@ use super::retired::{
 };
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
-use super::wildcard::{reovim_path_add_file, reovim_path_backtick, reovim_path_expand_backtick};
+use super::wildcard::{is_backtick_quoted, reovim_path_add_file, reovim_path_expand_backtick};
 use super::{UNIX, absolute, reovim_path_special_wild, reovim_path_wild, separator};
 use core::{
     mem::size_of,
@@ -81,8 +81,9 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
         if !special.is_null() {
             for i in 0..count {
                 let pat = *patterns.add(i as usize);
+                let bytes = slice::from_raw_parts(pat, length(pat));
                 if reovim_path_special_wild(pat, special, flags & NOTFOUND != 0)
-                    && !(reovim_path_backtick(pat) && *pat.add(1) == b'=')
+                    && !(is_backtick_quoted(bytes) && bytes[1] == b'=')
                 {
                     return shell(flags);
                 }
@@ -124,7 +125,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             let slot = patterns.add(i as usize);
             let mut pat = *slot;
             let mut added = -1;
-            if reovim_path_backtick(pat) {
+            if is_backtick_quoted(slice::from_raw_parts(pat, length(pat))) {
                 added = reovim_path_expand_backtick(&mut ga, pat, flags, platform);
                 if added == -1 {
                     RECURSIVE.store(false, Relaxed);

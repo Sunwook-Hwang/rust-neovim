@@ -8,16 +8,32 @@ use super::{
 };
 use crate::{
     allocation::xfree,
-    options::{field, load},
+    options::field,
     storage::memline::reovim_ml_get_buf,
-    text::{length, reovim_text_skipwhite},
     value::mbyte::reovim_utf_head_off,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
-unsafe fn head(text: *const u8, offset: i32) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { offset - reovim_utf_head_off(text, text.add(offset as usize)) }
+/// Byte at `index` of the NUL-less line `text`, reading the implicit terminator as 0.
+fn at(text: &[u8], index: i32) -> u8 {
+    text.get(index as usize).copied().unwrap_or(0)
+}
+fn tail(text: &[u8], index: i32) -> &[u8] {
+    text.get(index as usize..).unwrap_or(&[])
+}
+fn head(text: &[u8], offset: i32) -> i32 {
+    let idx = offset as usize;
+    if offset <= 0 || idx >= text.len() || text[idx] < 128 {
+        return offset;
+    }
+    // SAFETY: `0 < idx < text.len()` and `text` holds valid UTF-8 / C line bytes within bounds.
+    offset - unsafe { reovim_utf_head_off(text.as_ptr(), text.as_ptr().add(idx)) }
+}
+fn skip_white(text: &[u8], index: i32) -> i32 {
+    index + tail(text, index).iter().take_while(|&&c| space(c)).count() as i32
 }
 fn space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
@@ -26,54 +42,45 @@ fn skip_spaces(a: u8, b: u8, flags: i32) -> bool {
     (flags & 8 != 0 && space(a) && space(b)) || (flags & 16 != 0 && (space(a) || space(b)))
 }
 
-unsafe fn compare_ends(a: *const u8, b: *const u8, flags: i32, first: &mut i32, last: &mut i32) {
-    unsafe {
-        let (mut i, mut j) = (0, 0);
-        let mut n = 0;
-        while *a.add(i as usize) != 0 {
-            let p = a.add(i as usize);
-            let q = b.add(j as usize);
-            if skip_spaces(*p, *q, flags) {
-                i = reovim_text_skipwhite(p).offset_from(a) as i32;
-                j = reovim_text_skipwhite(q).offset_from(b) as i32;
-            } else if reovim_diff_equal_char(p, q, &mut n, flags) {
-                i += n;
-                j += n;
-            } else {
-                break;
-            }
+/// Narrow `first..=last` to the bytes of line `a` that differ from line `b` (both without NUL).
+fn compare_ends(a: &[u8], b: &[u8], flags: i32, first: &mut i32, last: &mut i32) {
+    let (mut i, mut j) = (0, 0);
+    while at(a, i) != 0 {
+        if skip_spaces(at(a, i), at(b, j), flags) {
+            i = skip_white(a, i);
+            j = skip_white(b, j);
+        } else if let Some(n) = reovim_diff_equal_char(tail(a, i), tail(b, j), flags) {
+            i += n;
+            j += n;
+        } else {
+            break;
         }
-        i = head(a, i);
-        j = head(b, j);
-        *first = (*first).min(i);
-        if *a.add(i as usize) == 0 && *b.add(j as usize) == 0 {
-            return;
-        }
-        let (mut end_a, mut end_b) = (length(a) as i32, length(b) as i32);
-        while end_a >= *first && end_b >= j {
-            let p = a.add(end_a as usize);
-            let q = b.add(end_b as usize);
-            if skip_spaces(*p, *q, flags) {
-                while end_a >= *first && space(*a.add(end_a as usize)) {
-                    end_a -= 1;
-                }
-                while end_b >= j && space(*b.add(end_b as usize)) {
-                    end_b -= 1;
-                }
-            } else if reovim_diff_equal_char(
-                a.add(head(a, end_a) as usize),
-                b.add(head(b, end_b) as usize),
-                &mut n,
-                flags,
-            ) {
-                end_a -= n;
-                end_b -= n;
-            } else {
-                break;
-            }
-        }
-        *last = (*last).max(end_a);
     }
+    i = head(a, i);
+    j = head(b, j);
+    *first = (*first).min(i);
+    if at(a, i) == 0 && at(b, j) == 0 {
+        return;
+    }
+    let (mut end_a, mut end_b) = (a.len() as i32, b.len() as i32);
+    while end_a >= *first && end_b >= j {
+        if skip_spaces(at(a, end_a), at(b, end_b), flags) {
+            while end_a >= *first && space(at(a, end_a)) {
+                end_a -= 1;
+            }
+            while end_b >= j && space(at(b, end_b)) {
+                end_b -= 1;
+            }
+        } else if let Some(n) =
+            reovim_diff_equal_char(tail(a, head(a, end_a)), tail(b, head(b, end_b)), flags)
+        {
+            end_a -= n;
+            end_b -= n;
+        } else {
+            break;
+        }
+    }
+    *last = (*last).max(end_a);
 }
 
 unsafe fn diff_find_change_simple(
@@ -106,7 +113,13 @@ unsafe fn diff_find_change_simple(
                 break;
             }
             let peer = reovim_ml_get_buf(buffers[i], block.line[i] + offset);
-            compare_ends(text, peer, flags, first, last);
+            compare_ends(
+                CStr::from_ptr(text.cast()).to_bytes(),
+                CStr::from_ptr(peer.cast()).to_bytes(),
+                flags,
+                first,
+                last,
+            );
         }
         xfree(text.cast());
         added
@@ -230,5 +243,34 @@ mod inline_safe_tests {
         ];
         assert_eq!(select_inline_changes(&changes, 0, 2), (1, 2, 3));
         assert_eq!(select_inline_changes(&changes, 0, 5), (0, 0, 4));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ends(a: &[u8], b: &[u8], flags: i32) -> (i32, i32) {
+        let (mut first, mut last) = (i32::MAX, -1);
+        compare_ends(a, b, flags, &mut first, &mut last);
+        (first, last)
+    }
+
+    #[test]
+    fn compare_ends_narrows_to_changed_bytes() {
+        assert_eq!(ends(b"abcdef", b"abXdef", 0), (2, 2));
+        assert_eq!(ends(b"abc", b"abc", 0), (3, -1));
+        assert_eq!(ends(b"abc", b"abcd", 0), (3, 2));
+    }
+
+    #[test]
+    fn compare_ends_skips_whitespace_when_flagged() {
+        assert_eq!(ends(b"a b", b"ab", 16), (3, -1));
+        assert_eq!(ends(b"a b", b"ab", 0), (1, 1));
+    }
+
+    #[test]
+    fn compare_ends_keeps_multibyte_heads() {
+        assert_eq!(ends("x한y".as_bytes(), "x흔y".as_bytes(), 0), (1, 3));
     }
 }

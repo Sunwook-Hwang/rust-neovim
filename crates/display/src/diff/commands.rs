@@ -83,7 +83,7 @@ unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
         if buf == *crate::value::window::host::current_buf() {
             return None;
         }
-        let other = tabs.slot(*crate::value::window::host::current_tab(), buf);
+        let other = tabs.current_slot(buf);
         if other.is_none() {
             (commands.error)(103, e.arg);
         }
@@ -166,10 +166,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
     unsafe {
         let tabs = diff_tabs();
         let commands = diff_command_host();
-        let Some(current) = tabs.slot(
-            *crate::value::window::host::current_tab(),
-            *crate::value::window::host::current_buf(),
-        ) else {
+        let Some(current) = tabs.current_slot(*crate::value::window::host::current_buf()) else {
             (commands.error)(99, ptr::null());
             return;
         };
@@ -198,11 +195,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
             == 0
         {
             notify::reovim_change_warning(*crate::value::window::host::current_buf(), 0);
-            if tabs.slot(
-                *crate::value::window::host::current_tab(),
-                *crate::value::window::host::current_buf(),
-            ) != Some(to)
-            {
+            if tabs.current_slot(*crate::value::window::host::current_buf()) != Some(to) {
                 (commands.error)(787, ptr::null());
                 finish(tabs);
                 return;

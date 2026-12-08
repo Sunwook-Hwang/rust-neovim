@@ -188,7 +188,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                                 (*e).next = (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry;
                                 (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
                             }
-                            set_bottom(b, e, bottom, new_bottom);
+                            if set_bottom(&mut *e, (*state(b)).count, bottom, new_bottom) {
+                                (*buf.read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry = e;
+                            }
                             return 1;
                         }
                         CoalesceAction::Continue => {}
@@ -214,7 +216,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 *slot = reovim_undo_copy_line(b, top + 1 + i as i32);
             }
         }
-        set_bottom(b, e, bottom, new_bottom);
+        if set_bottom(&mut *e, (*state(b)).count, bottom, new_bottom) {
+            (*buf.read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry = e;
+        }
         let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
         (*e).next = (*newest).entry;
         (*newest).entry = e;
@@ -227,22 +231,19 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
     }
 }
 
-unsafe fn set_bottom(b: *mut c_void, e: *mut Entry, bottom: i32, new_bottom: i32) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` with a non-null `U_NEWHEAD` and `e` is a
-    // valid `Entry`.
-    unsafe {
-        if new_bottom != 0 {
-            (*e).bottom = new_bottom;
-        } else if bottom > (*state(b)).count {
-            (*e).bottom = 0;
-        } else {
-            (*e).line_count = (*state(b)).count;
-            (*BufferRef::from_raw_unchecked(b)
-                .read(buf::U_NEWHEAD)
-                .cast::<Header>())
-            .bottom_entry = e;
-        }
+/// Fills in `e`'s bottom line for a save that ended at `bottom` (or `new_bottom`, if known).
+/// Returns `true` when the bottom is still unknown: `e` then has to become the newest header's
+/// `bottom_entry`, so `u_getbot` can compute it from the line count recorded here.
+fn set_bottom(e: &mut Entry, line_count: i32, bottom: i32, new_bottom: i32) -> bool {
+    if new_bottom != 0 {
+        e.bottom = new_bottom;
+    } else if bottom > line_count {
+        e.bottom = 0;
+    } else {
+        e.line_count = line_count;
+        return true;
     }
+    false
 }
 
 #[cfg(test)]
@@ -271,5 +272,26 @@ mod tests {
             classify_coalesce_entry(true, 5, 0, 1, 10, 11, 5),
             CoalesceAction::Break
         );
+    }
+
+    #[test]
+    fn set_bottom_known_past_end_and_pending() {
+        let entry = || Entry {
+            next: core::ptr::null_mut(),
+            top: 2,
+            bottom: -1,
+            line_count: -1,
+            lines: core::ptr::null_mut(),
+            size: 0,
+        };
+        let mut e = entry();
+        assert!(!set_bottom(&mut e, 10, 4, 7));
+        assert_eq!((e.bottom, e.line_count), (7, -1));
+        let mut e = entry();
+        assert!(!set_bottom(&mut e, 10, 11, 0));
+        assert_eq!((e.bottom, e.line_count), (0, -1));
+        let mut e = entry();
+        assert!(set_bottom(&mut e, 10, 4, 0));
+        assert_eq!((e.bottom, e.line_count), (-1, 10));
     }
 }

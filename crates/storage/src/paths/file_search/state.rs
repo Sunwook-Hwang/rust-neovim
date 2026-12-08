@@ -1,8 +1,7 @@
 use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
 use crate::paths::{reovim_path_separator, reovim_path_with_url};
-use core::{ffi::CStr, ptr, slice};
+use core::{ffi::CStr, ptr};
 use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::length;
 use reovim_base::utf8::reovim_utf_ptr2char;
 
 pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, _h: &StateCfg) {
@@ -164,7 +163,7 @@ pub fn in_stoplist(
 ///
 /// Writes a NUL terminator at the end of the first segment (and at the `;` separator if present),
 /// returning the byte index of the start of the next segment, or `None` if there is no `;`.
-fn split_stopdir_in_place(bytes: &mut [u8]) -> Option<usize> {
+pub(super) fn split_stopdir_in_place(bytes: &mut [u8]) -> Option<usize> {
     let mut src = 0usize;
     let mut dst = 0usize;
     while src < bytes.len() && bytes[src] != 0 && bytes[src] != b';' {
@@ -182,18 +181,6 @@ fn split_stopdir_in_place(bytes: &mut [u8]) -> Option<usize> {
         Some(src + 1)
     } else {
         None
-    }
-}
-
-pub unsafe extern "C" fn reovim_file_search_split_stopdir(src: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid mutable NUL-terminated stopdir string.
-    unsafe {
-        let len = length(src);
-        let bytes = slice::from_raw_parts_mut(src, len + 1);
-        match split_stopdir_in_place(bytes) {
-            Some(next) => src.add(next),
-            None => ptr::null_mut(),
-        }
     }
 }
 

@@ -370,7 +370,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                     reovim_undo_corruption(c"num_head too small".as_ptr().cast(), filename);
                     break 'read;
                 }
-                let header = codec::unserialize_header(&mut info, filename);
+                let header = codec::unserialize_header(&mut info, CStr::from_ptr(filename.cast()));
                 if header.is_null() {
                     break 'read;
                 }

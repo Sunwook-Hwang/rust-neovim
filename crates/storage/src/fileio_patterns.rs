@@ -360,8 +360,12 @@ mod tests {
     #[test]
     fn translate_pattern_bytes_handles_globs_braces_and_errors() {
         let (pat, dirs) = translate_pattern_bytes(b"*.rs", 4, false, false, |_| false).unwrap();
-        assert_eq!(pat, b".*\\.rs$");
+        assert_eq!(pat, b"\\.rs$");
         assert!(!dirs);
+        let (pat, _) = translate_pattern_bytes(b"a*", 2, false, false, |_| false).unwrap();
+        assert_eq!(pat, b"^a");
+        let (pat, _) = translate_pattern_bytes(b"*", 1, false, false, |_| false).unwrap();
+        assert_eq!(pat, b".*");
 
         let (pat, dirs) =
             translate_pattern_bytes(b"src/{a,b}.txt", 13, false, false, |_| false).unwrap();

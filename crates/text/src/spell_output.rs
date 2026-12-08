@@ -1,8 +1,7 @@
 //! Spell dump traversal, information and replacement share canonical editor owners.
 use crate::{
     regex_types::Position,
-    spell_characters::{self as characters, OFF_B_LANGP},
-    spell_dictionary as dictionary, spell_language as language,
+    spell_characters as characters, spell_dictionary as dictionary, spell_language as language,
     spell_models::{Language, Slang},
     upcalls::{
         reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
@@ -31,7 +30,6 @@ use core::{ffi::c_void, ptr};
 use reovim_base::allocation;
 use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
-    garray::GArray,
     render, text,
     text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
 };
@@ -68,22 +66,23 @@ fn line_count() -> i32 {
     // SAFETY: `buffer()` is a live buffer pointer on the main editor thread.
     unsafe { *field(buffer(), BUF_ML_LINE_COUNT) }
 }
-fn languages() -> *mut GArray {
-    // SAFETY: `window()` has a valid syntax/buffer language table on the main editor thread.
-    unsafe { field(characters::syntax(window()), OFF_B_LANGP) }
-}
+use crate::spell_suggest_list::win_langs as languages;
 fn entry(index: i32) -> *mut Language {
     // SAFETY: Caller passes an in-bounds index `0..(*languages()).len`.
     unsafe { (*languages()).data.cast::<Language>().add(index as usize) }
 }
-pub(crate) unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
-    // SAFETY: Caller supplies valid NUL-terminated UTF-8 strings `a` and `b`.
+/// Case-folded equality of the first `n` bytes of `a` and `b`; a NUL also ends either side.
+pub(crate) fn case_equal(a: &[u8], b: &[u8], n: usize) -> bool {
+    let a = &a[..a.len().min(n)];
+    let b = &b[..b.len().min(n)];
+    // SAFETY: `reovim_text_utf_compare` reads at most `a.len()` / `b.len()` bytes from each
+    // pointer, and both slices own that many bytes.
     unsafe {
         text_unicode::reovim_text_utf_compare(
-            a,
-            b,
-            n,
-            n,
+            a.as_ptr(),
+            b.as_ptr(),
+            a.len(),
+            b.len(),
             UTF8PROC_CASEFOLD,
             utf8proc_decompose_char,
         ) == 0
@@ -182,7 +181,11 @@ unsafe fn word(
         } else {
             let size = text::length(pattern);
             let equal = if dumpflags & ICASE != 0 {
-                case_equal(p, pattern, size)
+                case_equal(
+                    core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                    core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
+                    size,
+                )
             } else {
                 crate::spell_lookup::cstr_prefix_eq(
                     core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
@@ -465,7 +468,11 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
                             indices[depth as usize] = *next.add(node as usize);
                             current[depth as usize] = 1;
                             if depth <= patlen
-                                && !case_equal(input.as_ptr(), pattern, depth as usize)
+                                && !case_equal(
+                                    &input,
+                                    core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
+                                    depth as usize,
+                                )
                             {
                                 depth -= 1;
                             }

@@ -1,6 +1,7 @@
 //! Changed-range invalidation and diff/spell notifications use Native window caches.
 use super::retired::{self, glob};
 use super::*;
+use reovim_base::typed_refs::LiveWindow;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,21 +109,22 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
     }
 }
 
-/// # Safety
-/// Window cache owns valid CachedLine entries; cursor/cache callbacks leave the window live.
-pub unsafe extern "C" fn reovim_change_invalidate_window(
-    win: *mut c_void,
+/// Invalidates `window`'s cursor, botline and cached-line state for a change of
+/// `line..end` that shifts later lines by `extra`.
+pub(crate) fn invalidate_window(
+    window: LiveWindow<'_>,
     line: i32,
     col: i32,
     mut end: i32,
     extra: i32,
 ) {
-    // SAFETY: Caller guarantees `win` is a live `win_T` whose `w_lines` holds `w_lines_valid` entries.
+    let win = window.as_ptr();
+    let cursor = window.read(win::CURSOR);
+    let valid_count = window.read(win::LINES_VALID).max(0) as usize;
+    let lines_ptr = window.read(win::LINES).cast::<CachedLine>();
+    // SAFETY: `window` is a live `win_T`, so `w_lines` holds `w_lines_valid` entries,
+    // `w_buffer` is a live buffer, and the Native cursor/botline callbacks accept it.
     unsafe {
-        let win_ref = WindowRef::from_raw_unchecked(win);
-        let cursor = win_ref.read(win::CURSOR);
-        let valid_count = win_ref.read(win::LINES_VALID).max(0) as usize;
-        let lines_ptr = win_ref.read(win::LINES).cast::<CachedLine>();
         if cursor.line <= line {
             let index = retired::find_wl_entry(win, line);
             if index >= 0
@@ -137,7 +139,7 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
         } else if cursor.line == line && cursor.col >= col {
             retired::changed_cline_bef_curs(win);
         }
-        if win_ref.read(win::BOTLINE) >= line {
+        if window.read(win::BOTLINE) >= line {
             if extra < 0 {
                 retired::invalidate_botline_win(win);
             } else {
@@ -145,14 +147,14 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
             }
         }
         if (extra < 0
-            && win_ref.read(win::WRAP) != 0
+            && window.read(win::WRAP) != 0
             && retired::metadata(
-                BufferRef::from_raw_unchecked(win_ref.read(win::BUFFER)).as_live(),
+                BufferRef::from_raw_unchecked(window.read(win::BUFFER)).as_live(),
                 1,
             ) != 0)
             || (extra != 0
                 && retired::metadata(
-                    BufferRef::from_raw_unchecked(win_ref.read(win::BUFFER)).as_live(),
+                    BufferRef::from_raw_unchecked(window.read(win::BUFFER)).as_live(),
                     0,
                 ) != 0)
         {
@@ -179,7 +181,7 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
         for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
             for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
                 if win.read(win::BUFFER) == b {
-                    reovim_change_invalidate_window(win.as_ptr(), line, col, end, extra);
+                    invalidate_window(win.as_live(), line, col, end, extra);
                 }
             }
         }

@@ -182,11 +182,11 @@ unsafe fn serialize_entry(b: &mut BufferInfo, e: *const Entry) -> bool {
     }
 }
 
-/// # Safety
-/// Readable stream; error output is writable and filename is NUL-terminated.
-unsafe fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: *const u8) -> *mut Entry {
-    // SAFETY: `reovim_xcalloc` allocates zeroed Native storage for `Entry` and its line array;
-    // `name` is NUL-terminated for corruption reporting.
+/// Reads one entry record from `b` into a fresh Native allocation; `name` labels corruption
+/// reports. Sets `*error` (and returns the partial entry) when a saved line cannot be read.
+fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: &CStr) -> *mut Entry {
+    // SAFETY: `reovim_xcalloc` allocates zeroed Native storage for `Entry` and its `size` line
+    // slots, and only that fresh storage is written; `name` is a NUL-terminated `CStr`.
     unsafe {
         let e = allocation::reovim_xcalloc(1, size_of::<Entry>()).cast::<Entry>();
         (*e).top = b.read_i32(NumberWidth::U32);
@@ -205,7 +205,10 @@ unsafe fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: *const u
                 let line = if len >= 0 {
                     b.read_string(len as usize)
                 } else {
-                    retired::reovim_undo_native_corruption(c"line length".as_ptr().cast(), name);
+                    retired::reovim_undo_native_corruption(
+                        c"line length".as_ptr().cast(),
+                        name.as_ptr().cast(),
+                    );
                     ptr::null_mut()
                 };
                 if line.is_null() {
@@ -279,11 +282,12 @@ pub unsafe fn serialize_header(b: &mut BufferInfo, e: *const Header) -> bool {
     }
 }
 
-/// # Safety
-/// Native stream contains undo header records; returned tree remains Native-owned.
-pub unsafe fn unserialize_header(b: &mut BufferInfo, name: *const u8) -> *mut Header {
-    // SAFETY: Allocates a zeroed Native `Header`, populates its fields/entries/extmarks from the
-    // stream, and frees partial allocations on any corruption/EOF error.
+/// Reads one header record (with its entries and extmarks) from `b` into a fresh Native
+/// allocation owned by the caller; `name` labels corruption reports. Returns null on error.
+pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
+    // SAFETY: Allocates a zeroed Native `Header`, writes only that fresh storage and the entries
+    // and extmark vector it owns, and frees partial allocations on any corruption/EOF error;
+    // `name` is a NUL-terminated `CStr`.
     unsafe {
         let e = allocation::reovim_xcalloc(1, size_of::<Header>()).cast::<Header>();
         (*e).next.sequence = b.read_i32(NumberWidth::U32);
@@ -292,7 +296,7 @@ pub unsafe fn unserialize_header(b: &mut BufferInfo, name: *const u8) -> *mut He
         (*e).alternate_previous.sequence = b.read_i32(NumberWidth::U32);
         (*e).sequence = b.read_i32(NumberWidth::U32);
         if (*e).sequence <= 0 {
-            retired::reovim_undo_native_corruption(c"uh_seq".as_ptr().cast(), name);
+            retired::reovim_undo_native_corruption(c"uh_seq".as_ptr().cast(), name.as_ptr().cast());
             allocation::reovim_xfree(e.cast());
             return ptr::null_mut();
         }
@@ -310,7 +314,10 @@ pub unsafe fn unserialize_header(b: &mut BufferInfo, name: *const u8) -> *mut He
         match read_header_extra_fields(b) {
             Some(save_number) => (*e).save_number = save_number,
             None => {
-                retired::reovim_undo_native_corruption(c"truncated".as_ptr().cast(), name);
+                retired::reovim_undo_native_corruption(
+                    c"truncated".as_ptr().cast(),
+                    name.as_ptr().cast(),
+                );
                 reovim_undo_free_header_data(e);
                 return ptr::null_mut();
             }
@@ -333,7 +340,10 @@ pub unsafe fn unserialize_header(b: &mut BufferInfo, name: *const u8) -> *mut He
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
-            retired::reovim_undo_native_corruption(c"entry end".as_ptr().cast(), name);
+            retired::reovim_undo_native_corruption(
+                c"entry end".as_ptr().cast(),
+                name.as_ptr().cast(),
+            );
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }
@@ -356,7 +366,10 @@ pub unsafe fn unserialize_header(b: &mut BufferInfo, name: *const u8) -> *mut He
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
-            retired::reovim_undo_native_corruption(c"entry end".as_ptr().cast(), name);
+            retired::reovim_undo_native_corruption(
+                c"entry end".as_ptr().cast(),
+                name.as_ptr().cast(),
+            );
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }

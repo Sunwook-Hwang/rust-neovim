@@ -255,10 +255,11 @@ pub unsafe fn release_or_free(prog: *mut Prog) {
 }
 
 /// Frees all unreferenced cached programs (invoked on shutdown scratch cleanup).
-pub unsafe fn drain_unreferenced() {
+pub fn drain_unreferenced() {
     let progs = PROG_CACHE.with_borrow_mut(ProgCache::drain_unreferenced);
     for prog in progs {
-        // SAFETY: each drained program had `refs == 0`.
+        // SAFETY: only `insert` (an `unsafe fn` taking ownership) adds programs, and each
+        // drained one had `refs == 0`, so no holder remains and the cache owns it.
         unsafe { free_prog_raw(prog) };
     }
 }

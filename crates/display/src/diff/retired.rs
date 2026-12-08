@@ -319,8 +319,8 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
     })
 }
 
-pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
-    WINDOW.get_or_init(|| unsafe {
+pub(super) fn diff_window_host() -> &'static SavedOptions {
+    WINDOW.get_or_init(|| {
         let ptr_sz = size_of::<*mut c_void>();
         let int_sz = size_of::<i32>();
         let opt_int_sz = size_of::<i64>();
@@ -344,10 +344,13 @@ pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
             lock: crate::options::BUFFER_READ_LOCK,
             diff_option: K_OPT_DIFF,
             split_command: CMD_SPLIT,
-            tab_modifier: crate::startup::globals_retired::cmdmod
-                .get()
-                .cast::<i32>()
-                .add(2),
+            // SAFETY: `cmdmod` is a 248-byte static, so offsetting its address by two `i32`s stays in bounds.
+            tab_modifier: unsafe {
+                crate::startup::globals_retired::cmdmod
+                    .get()
+                    .cast::<i32>()
+                    .add(2)
+            },
         }
     })
 }
@@ -365,10 +368,8 @@ pub unsafe extern "C" fn diff_buf_adjust(win: *mut c_void) {
 }
 
 pub unsafe extern "C" fn diff_buf_add(buf: *mut c_void) {
-    unsafe {
-        if !super::reovim_diff_buf_add(buf, diff_tabs()) {
-            diff_file_error(4);
-        }
+    if !super::reovim_diff_buf_add(buf, diff_tabs()) {
+        diff_file_error(4);
     }
 }
 

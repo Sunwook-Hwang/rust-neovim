@@ -25,6 +25,7 @@ use crate::allocation::{xcalloc, xfree};
 use crate::linematch::{File, linematch_nbuffers};
 use crate::options::{field, load};
 use core::{ffi::c_void, ops::Range, ptr};
+use reovim_base::typed_refs::{FieldOffset, LiveTabpage, LiveTabpageMut, TabpageTag};
 
 const SLOTS: usize = 8;
 type Buffers = [*mut c_void; SLOTS];
@@ -161,14 +162,10 @@ extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i3
     BlockSpan::from_block(block).max_diff_length(active_mask(buffers))
 }
 
-unsafe fn link(first: *mut *mut Block, prev: *mut Block, next: *mut Block) {
-    // SAFETY: Caller passes valid list head pointer `first` and optional predecessor `prev`.
-    unsafe {
-        if prev.is_null() {
-            *first = next;
-        } else {
-            (*prev).next = next;
-        }
+fn link(first: &mut *mut Block, prev: Option<&mut Block>, next: *mut Block) {
+    match prev {
+        Some(prev) => prev.next = next,
+        None => *first = next,
     }
 }
 
@@ -180,7 +177,7 @@ unsafe extern "C" fn reovim_diff_alloc_new(
     let block = Box::into_raw(Box::new(Block::new(next)));
     // SAFETY: `first` and `prev` are valid list links.
     unsafe {
-        link(first, prev, block);
+        link(&mut *first, prev.as_mut(), block);
     }
     block
 }
@@ -201,7 +198,7 @@ unsafe extern "C" fn reovim_diff_free(
     unsafe {
         let next = (*block).next;
         reovim_clear_diffblock(block);
-        link(first, prev, next);
+        link(&mut *first, prev.as_mut(), next);
         next
     }
 }
@@ -590,23 +587,33 @@ pub(crate) struct DiffTabs {
 use status::reovim_diff_redraw as diff_redraw;
 
 impl DiffTabs {
-    unsafe fn slot(&self, tab: *mut c_void, buffer: *mut c_void) -> Option<usize> {
-        // SAFETY: `tab` is a live `tabpage_T` with verified `self.buffers` offset.
-        let slots = unsafe { &*field::<Buffers>(tab, self.buffers) };
-        buffer_slot(slots, buffer)
+    fn buffers_field(&self) -> FieldOffset<TabpageTag, Buffers> {
+        FieldOffset::new(self.buffers)
     }
 
-    unsafe fn set_slot(&self, tab: *mut c_void, slot: usize, buffer: *mut c_void) {
-        // SAFETY: `tab` is a live `tabpage_T` with verified `self.buffers` and `self.invalid` offsets.
-        unsafe {
-            (*field::<Buffers>(tab, self.buffers))[slot] = buffer;
-            *field::<i32>(tab, self.invalid) = 1;
-        }
+    fn invalid_field(&self) -> FieldOffset<TabpageTag, i32> {
+        FieldOffset::new(self.invalid)
     }
 
-    unsafe fn current_head(&self) -> *const Block {
-        // SAFETY: Current tabpage is live with verified `self.first` offset.
-        unsafe { load(*crate::value::window::host::current_tab(), self.first) }
+    fn slot(&self, tab: LiveTabpage<'_>, buffer: *mut c_void) -> Option<usize> {
+        buffer_slot(&tab.read(self.buffers_field()), buffer)
+    }
+
+    fn current_slot(&self, buffer: *mut c_void) -> Option<usize> {
+        crate::value::window::host::curtab_live().and_then(|tab| self.slot(tab, buffer))
+    }
+
+    fn set_slot(&self, tab: &mut LiveTabpageMut<'_>, slot: usize, buffer: *mut c_void) {
+        let mut buffers = tab.as_ref().read(self.buffers_field());
+        buffers[slot] = buffer;
+        tab.write(self.buffers_field(), buffers);
+        tab.write(self.invalid_field(), 1);
+    }
+
+    fn current_head(&self) -> *const Block {
+        crate::value::window::host::curtab_live().map_or(ptr::null(), |tab| {
+            tab.read(FieldOffset::<TabpageTag, *const Block>::new(self.first))
+        })
     }
 
     unsafe fn updated_head(&self) -> *const Block {
@@ -620,20 +627,20 @@ impl DiffTabs {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
-    // SAFETY: Caller passes a live `buffer` pointer and valid `tabs` descriptor.
-    unsafe {
-        let tab = *crate::value::window::host::current_tab();
-        if tabs.slot(tab, buffer).is_some() {
-            return true;
-        }
-        let Some(slot) = tabs.slot(tab, ptr::null_mut()) else {
-            return false;
-        };
-        tabs.set_slot(tab, slot, buffer);
-        diff_redraw(true);
-        true
+pub(crate) fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
+    let Some(mut tab) = crate::value::window::host::curtab_live_mut() else {
+        return false;
+    };
+    if tabs.slot(tab.as_ref(), buffer).is_some() {
+        return true;
     }
+    let Some(slot) = tabs.slot(tab.as_ref(), ptr::null_mut()) else {
+        return false;
+    };
+    tabs.set_slot(&mut tab, slot, buffer);
+    // SAFETY: Redraw runs on the main thread after updating the live current tabpage.
+    unsafe { diff_redraw(true) };
+    true
 }
 
 unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
@@ -663,24 +670,25 @@ unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -
                 .read(reovim_state::typed_refs::win::NEXT)
                 .cast();
         }
-        let tab = *crate::value::window::host::current_tab();
-        if let Some(slot) = tabs.slot(tab, buf) {
-            tabs.set_slot(tab, slot, ptr::null_mut());
+        if let Some(mut tab) = crate::value::window::host::curtab_live_mut()
+            && let Some(slot) = tabs.slot(tab.as_ref(), buf)
+        {
+            tabs.set_slot(&mut tab, slot, ptr::null_mut());
             diff_redraw(true);
         }
         true
     }
 }
 
-unsafe extern "C" fn reovim_diff_buf_clear(tabs: &DiffTabs) {
-    // SAFETY: Current tabpage is live and `tabs` offsets are verified.
-    unsafe {
-        for slot in 0..SLOTS {
-            let tab = *crate::value::window::host::current_tab();
-            if !(*field::<Buffers>(tab, tabs.buffers))[slot].is_null() {
-                tabs.set_slot(tab, slot, ptr::null_mut());
-                diff_redraw(true);
-            }
+fn reovim_diff_buf_clear(tabs: &DiffTabs) {
+    for slot in 0..SLOTS {
+        let Some(mut tab) = crate::value::window::host::curtab_live_mut() else {
+            return;
+        };
+        if !tab.as_ref().read(tabs.buffers_field())[slot].is_null() {
+            tabs.set_slot(&mut tab, slot, ptr::null_mut());
+            // SAFETY: Redraw runs on the main thread after updating the live current tabpage.
+            unsafe { diff_redraw(true) };
         }
     }
 }
@@ -693,11 +701,11 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
 ) {
     // SAFETY: Caller passes a live `buf` pointer, writable `redraw`, and valid `tabs`.
     unsafe {
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            if let Some(slot) = tabs.slot(tab, buf) {
-                tabs.set_slot(tab, slot, ptr::null_mut());
-                if tab == *crate::value::window::host::current_tab() {
+        let mut tab = crate::value::window::host::firsttab_live_mut();
+        while let Some(mut t) = tab {
+            if let Some(slot) = tabs.slot(t.as_ref(), buf) {
+                tabs.set_slot(&mut t, slot, ptr::null_mut());
+                if t.as_ptr() == *crate::value::window::host::current_tab() {
                     *redraw = true;
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                         *crate::value::window::host::current_win(),
@@ -705,9 +713,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
                     );
                 }
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+            tab = t.into_next();
         }
     }
 }
@@ -715,35 +721,28 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
 pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
     // SAFETY: Caller passes a live `buf` pointer and valid `tabs`.
     unsafe {
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            if tabs.slot(tab, buf).is_some() {
-                *field::<i32>(tab, tabs.invalid) = 1;
-                if tab == *crate::value::window::host::current_tab() {
+        let mut tab = crate::value::window::host::firsttab_live_mut();
+        while let Some(mut t) = tab {
+            if tabs.slot(t.as_ref(), buf).is_some() {
+                t.write(tabs.invalid_field(), 1);
+                if t.as_ptr() == *crate::value::window::host::current_tab() {
                     diff_redraw(true);
                 }
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+            tab = t.into_next();
         }
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
-    // SAFETY: Caller passes a live `buffer` pointer and valid `tabs`.
-    unsafe {
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            if tabs.slot(tab, buffer).is_some() {
-                return true;
-            }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+pub(crate) extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
+    let mut tab = crate::value::window::host::firsttab_live();
+    while let Some(t) = tab {
+        if tabs.slot(t, buffer).is_some() {
+            return true;
         }
-        false
+        tab = t.next();
     }
+    false
 }
 
 unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
@@ -755,10 +754,7 @@ unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) 
             crate::value::window::host::win_cursor(),
         )
         .line;
-        let Some(slot) = tabs.slot(
-            *crate::value::window::host::current_tab(),
-            *crate::value::window::host::current_buf(),
-        ) else {
+        let Some(slot) = tabs.current_slot(*crate::value::window::host::current_buf()) else {
             return false;
         };
         if tabs.current_head().is_null() {
@@ -794,11 +790,10 @@ unsafe extern "C" fn reovim_diff_get_corresponding_line(
 ) -> i32 {
     // SAFETY: Caller passes a live `source` buffer and valid `tabs`; editor globals are live.
     unsafe {
-        let tab = *crate::value::window::host::current_tab();
         let cur_buf = *crate::value::window::host::current_buf();
         let max_line = reovim_state::typed_refs::BufferRef::from_raw_unchecked(cur_buf)
             .read(reovim_state::typed_refs::buf::LINES);
-        let mapped = match (tabs.slot(tab, source), tabs.slot(tab, cur_buf)) {
+        let mapped = match (tabs.current_slot(source), tabs.current_slot(cur_buf)) {
             (Some(src), Some(dst)) if !tabs.current_head().is_null() => {
                 let spans = collect_spans(tabs.updated_head());
                 let cursor = load::<crate::value::mbyte::Position>(
@@ -817,16 +812,15 @@ unsafe extern "C" fn reovim_diff_get_corresponding_line(
 unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 {
     // SAFETY: Caller passes a live `target` window and valid `tabs`; editor globals are live.
     unsafe {
-        let tab = *crate::value::window::host::current_tab();
         let cur_buf = *crate::value::window::host::current_buf();
-        let Some(src) = tabs.slot(tab, cur_buf) else {
+        let Some(src) = tabs.current_slot(cur_buf) else {
             return 0;
         };
         let spans = collect_spans(tabs.updated_head());
         let dest = reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
             .read(reovim_state::typed_refs::win::BUFFER)
             .cast();
-        let Some(dst) = tabs.slot(tab, dest) else {
+        let Some(dst) = tabs.current_slot(dest) else {
             // Preserve original fallback order: if no block matches, compute from buffer lengths
             // before checking whether `dest` is in `tabs`.
             if spans.iter().any(|b| line <= b.line[src] + b.count[src]) {

@@ -172,9 +172,8 @@ fn key_term_to_mask(t: &KeyTerm) -> i32 {
     termmask
 }
 
-unsafe fn has(d: *const KeyHighlight, index: usize) -> bool {
-    // SAFETY: Caller passes a valid `KeyHighlight` pointer and `index < MASKS.len()`.
-    unsafe { (*d).present & super::retired::MASKS[index] != 0 }
+fn has(d: &KeyHighlight, index: usize) -> bool {
+    d.present & super::retired::MASKS[index] != 0
 }
 /// # Safety
 /// Object strings are NUL-terminated; error and group services follow Native contracts.
@@ -235,7 +234,9 @@ pub unsafe extern "C" fn dict2hlattrs(
     base: *const HlAttrs,
     error: *mut ApiError,
 ) -> HlAttrs {
+    // SAFETY: Caller passes a valid `KeyHighlight` borrowed for this call, plus valid `link`/`base`/`error`.
     unsafe {
+        let d: &KeyHighlight = &*d;
         let empty = empty_attrs();
         let b = if base.is_null() { empty } else { *base };
         let (mut fg, mut bg, mut sp, mut blend) =
@@ -251,28 +252,28 @@ pub unsafe extern "C" fn dict2hlattrs(
             b.cterm_bg_color as i32 - 1
         };
         let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
-        mask = apply_highlight_flags(mask, &*d, rgb);
+        mask = apply_highlight_flags(mask, d, rgb);
         for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
             let (value, key) = match short {
                 19 => {
                     if has(d, short) {
-                        ((*d).fg, c"fg")
+                        (d.fg, c"fg")
                     } else {
-                        ((*d).foreground, c"foreground")
+                        (d.foreground, c"foreground")
                     }
                 }
                 21 => {
                     if has(d, short) {
-                        ((*d).bg, c"bg")
+                        (d.bg, c"bg")
                     } else {
-                        ((*d).background, c"background")
+                        (d.background, c"background")
                     }
                 }
                 _ => {
                     if has(d, short) {
-                        ((*d).sp, c"sp")
+                        (d.sp, c"sp")
                     } else {
-                        ((*d).special, c"special")
+                        (d.special, c"special")
                     }
                 }
             };
@@ -284,7 +285,7 @@ pub unsafe extern "C" fn dict2hlattrs(
             }
         }
         if has(d, 25) {
-            if !(0..=100).contains(&(*d).blend) {
+            if !(0..=100).contains(&d.blend) {
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                     error,
                     2,
@@ -293,7 +294,7 @@ pub unsafe extern "C" fn dict2hlattrs(
                 );
                 return empty;
             }
-            blend = (*d).blend as i32;
+            blend = d.blend as i32;
         }
         if has(d, 26) || has(d, 27) {
             if link.is_null() {
@@ -307,10 +308,10 @@ pub unsafe extern "C" fn dict2hlattrs(
                 return empty;
             }
             if has(d, 27) {
-                *link = (*d).link_global as i32;
+                *link = d.link_global as i32;
                 mask |= 0x4000;
             } else {
-                *link = (*d).link as i32;
+                *link = d.link as i32;
             }
             if (*error).kind != -1 {
                 return empty;
@@ -319,19 +320,19 @@ pub unsafe extern "C" fn dict2hlattrs(
         let provided = has(d, 28);
         if provided {
             let mut t = KeyTerm::default();
-            if !super::retired::reovim_hl_cterm_definition(&mut t, (*d).cterm, error) {
+            if !super::retired::reovim_hl_cterm_definition(&mut t, d.cterm, error) {
                 return empty;
             }
             termmask = key_term_to_mask(&t);
         }
         if has(d, 29) {
-            termfg = object_to_color((*d).ctermfg, c"ctermfg".as_ptr().cast(), false, error);
+            termfg = object_to_color(d.ctermfg, c"ctermfg".as_ptr().cast(), false, error);
             if (*error).kind != -1 {
                 return empty;
             }
         }
         if has(d, 30) {
-            termbg = object_to_color((*d).ctermbg, c"ctermbg".as_ptr().cast(), false, error);
+            termbg = object_to_color(d.ctermbg, c"ctermbg".as_ptr().cast(), false, error);
             if (*error).kind != -1 {
                 return empty;
             }
@@ -408,11 +409,11 @@ unsafe fn write_hlattrs_dict(
                 mask & flag != 0
             };
             if selected {
-                put(attrs, FLAG_NAMES[i].as_ptr().cast(), boolean(true));
+                put(attrs, FLAG_NAMES[i], boolean(true));
             }
         }
         if mask & 0x400 != 0 {
-            put(attrs, c"nocombine".as_ptr().cast(), boolean(true));
+            put(attrs, c"nocombine", boolean(true));
         }
         if rgb {
             for (color, small, long) in [
@@ -423,43 +424,35 @@ unsafe fn write_hlattrs_dict(
                 if color != -1 {
                     put(
                         dict,
-                        if short { small } else { long }.as_ptr().cast(),
+                        if short { small } else { long },
                         integer(color as i64),
                     );
                 }
             }
             if mask & 0x1000 != 0 {
-                put(dict, c"fg_indexed".as_ptr().cast(), boolean(true));
+                put(dict, c"fg_indexed", boolean(true));
             }
             if mask & 0x800 != 0 {
-                put(dict, c"bg_indexed".as_ptr().cast(), boolean(true));
+                put(dict, c"bg_indexed", boolean(true));
             }
         } else {
             if value.cterm_fg_color != 0 {
                 put(
                     dict,
-                    if short { c"ctermfg" } else { c"foreground" }
-                        .as_ptr()
-                        .cast(),
+                    if short { c"ctermfg" } else { c"foreground" },
                     integer(value.cterm_fg_color as i64 - 1),
                 );
             }
             if value.cterm_bg_color != 0 {
                 put(
                     dict,
-                    if short { c"ctermbg" } else { c"background" }
-                        .as_ptr()
-                        .cast(),
+                    if short { c"ctermbg" } else { c"background" },
                     integer(value.cterm_bg_color as i64 - 1),
                 );
             }
         }
         if value.hl_blend > -1 && (rgb || !short) {
-            put(
-                dict,
-                c"blend".as_ptr().cast(),
-                integer(value.hl_blend as i64),
-            );
+            put(dict, c"blend", integer(value.hl_blend as i64));
         }
     }
 }

@@ -142,7 +142,9 @@ pub enum SugTarget {
 }
 
 #[inline]
-pub unsafe fn win_langs() -> *mut GArray {
+pub fn win_langs() -> *mut GArray {
+    // SAFETY: global slot 19 is `curwin`, a live window on the main editor thread whose
+    // `w_s` synblock embeds the `b_langp` array at `OFF_B_LANGP`; only an address is computed.
     unsafe {
         characters::syntax(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),

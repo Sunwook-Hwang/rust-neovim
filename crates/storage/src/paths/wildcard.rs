@@ -23,7 +23,7 @@ const EW_ALLLINKS: i32 = 0x1000;
 const EW_SHELLCMD: i32 = 0x2000;
 
 /// Returns `true` if `bytes` is a backtick-quoted command (`len >= 2`, starts and ends with `` ` ``).
-fn is_backtick_quoted(bytes: &[u8]) -> bool {
+pub(super) fn is_backtick_quoted(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0] == b'`' && bytes[bytes.len() - 1] == b'`'
 }
 
@@ -38,12 +38,6 @@ pub fn adjust_slashes_bytes(bytes: &mut [u8], normal: u8, opposite: u8, has_url:
             *b = normal;
         }
     }
-}
-
-pub unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    let bytes = unsafe { slice::from_raw_parts(p, length(p)) };
-    is_backtick_quoted(bytes)
 }
 
 pub unsafe extern "C" fn reovim_path_adjust_slashes(

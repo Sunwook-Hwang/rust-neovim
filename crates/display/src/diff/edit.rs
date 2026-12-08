@@ -200,14 +200,17 @@ pub unsafe extern "C" fn reovim_diff_mark_adjust(
 ) {
     unsafe {
         let tabs = diff_tabs();
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            if let Some(slot) = tabs.slot(tab, buf) {
-                diff_mark_adjust_tp(tab, slot, Edit::new(first, last, amount, after), tabs);
+        let mut tab = crate::value::window::host::firsttab_live();
+        while let Some(t) = tab {
+            if let Some(slot) = tabs.slot(t, buf) {
+                diff_mark_adjust_tp(
+                    t.as_ptr(),
+                    slot,
+                    Edit::new(first, last, amount, after),
+                    tabs,
+                );
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+            tab = t.next();
         }
     }
 }

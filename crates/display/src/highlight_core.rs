@@ -549,13 +549,15 @@ unsafe fn string(text: *const u8) -> ApiObject {
         }
     }
 }
-unsafe fn put(dict: *mut ApiDict, name: *const u8, value: ApiObject) {
+/// Appends `name = value`; the key borrows `name`, which is static, so it outlives the dict.
+unsafe fn put(dict: *mut ApiDict, name: &'static ::core::ffi::CStr, value: ApiObject) {
+    // SAFETY: Caller passes a live `dict` with spare capacity; `name` is a static C string.
     unsafe {
         debug_assert!((*dict).size < (*dict).capacity);
         (*dict).items.add((*dict).size).write(ApiPair {
             key: ApiString {
-                data: name.cast_mut(),
-                size: garray::string_len(name),
+                data: name.as_ptr().cast_mut().cast(),
+                size: name.count_bytes(),
             },
             value,
         });
@@ -996,14 +998,10 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
         let mut dict = match value.kind {
             2 => {
                 let mut d = alloc_dict(arena.as_mut(), 3);
+                put(&mut d, c"kind", string(c"syntax".as_ptr().cast()));
                 put(
                     &mut d,
-                    c"kind".as_ptr().cast(),
-                    string(c"syntax".as_ptr().cast()),
-                );
-                put(
-                    &mut d,
-                    c"hi_name".as_ptr().cast(),
+                    c"hi_name",
                     string(crate::highlight_group::boundary::reovim_group_syn_id2name(
                         value.id1,
                     )),
@@ -1012,20 +1010,16 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
             }
             1 => {
                 let mut d = alloc_dict(arena.as_mut(), 4);
-                put(
-                    &mut d,
-                    c"kind".as_ptr().cast(),
-                    string(c"ui".as_ptr().cast()),
-                );
+                put(&mut d, c"kind", string(c"ui".as_ptr().cast()));
                 let name = if value.id1 == -1 {
                     c"Normal".as_ptr().cast()
                 } else {
                     *self::names().add(value.id1 as usize)
                 };
-                put(&mut d, c"ui_name".as_ptr().cast(), string(name));
+                put(&mut d, c"ui_name", string(name));
                 put(
                     &mut d,
-                    c"hi_name".as_ptr().cast(),
+                    c"hi_name",
                     string(crate::highlight_group::boundary::reovim_group_syn_id2name(
                         value.id2,
                     )),
@@ -1034,11 +1028,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
             }
             3 => {
                 let mut d = alloc_dict(arena.as_mut(), 2);
-                put(
-                    &mut d,
-                    c"kind".as_ptr().cast(),
-                    string(c"term".as_ptr().cast()),
-                );
+                put(&mut d, c"kind", string(c"term".as_ptr().cast()));
                 d
             }
             4..=6 => {
@@ -1048,7 +1038,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
             }
             _ => return,
         };
-        put(&mut dict, c"id".as_ptr().cast(), integer(id as i64));
+        put(&mut dict, c"id", integer(id as i64));
         debug_assert!((*array).size < (*array).capacity);
         (*array).items.add((*array).size).write(ApiObject {
             kind: 6,

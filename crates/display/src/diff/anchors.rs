@@ -119,18 +119,16 @@ pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32
             h,
         );
         if result != 0 && super::retired::diff_flags() & ANCHOR != 0 {
-            let mut tab = *crate::value::window::host::first_tab();
-            while !tab.is_null() {
+            let mut tab = crate::value::window::host::firsttab_live_mut();
+            while let Some(mut t) = tab {
                 if !local
                     || tabs
-                        .slot(tab, *crate::value::window::host::current_buf())
+                        .slot(t.as_ref(), *crate::value::window::host::current_buf())
                         .is_some()
                 {
-                    *field::<i32>(tab, tabs.invalid) = 1;
+                    t.write(tabs.invalid_field(), 1);
                 }
-                tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .read(reovim_state::typed_refs::tab::NEXT)
-                    .cast();
+                tab = t.into_next();
             }
         }
         result

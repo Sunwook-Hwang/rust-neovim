@@ -131,7 +131,9 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     let slice = core::slice::from_raw_parts_mut(raw, len);
                     let slash = normalize_eval_sub_bytes(slice, (*super::rsm()).linebreak != 0);
                     if slash && flags & 4 != 0 {
-                        let text = super::reovim_regex_escape_backslash(raw);
+                        let text = super::reovim_regex_escape_backslash(core::ffi::CStr::from_ptr(
+                            raw.cast(),
+                        ));
                         super::free(raw.cast());
                         raw = text;
                     }

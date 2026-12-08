@@ -276,7 +276,7 @@ fn invoke(
     default_true: bool,
     result: Option<&mut ApiArray>,
 ) -> bool {
-    // SAFETY: h is the live provider host, error is a local, and result is an optional writable ApiArray per the caller contract.
+    // SAFETY: h is the live provider host, error is a local, and result (when present) is a writable ApiArray.
     unsafe {
         let mut error = ApiError {
             kind: -1,
