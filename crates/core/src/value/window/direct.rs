@@ -102,18 +102,12 @@ fn copy_cstr_into(dst: &mut [u8], src: &[u8]) -> usize {
 
 #[inline]
 fn emit_emsg(msg: &CStr) {
-    // SAFETY: `CStr` is guaranteed NUL-terminated; called on the editor main thread.
-    unsafe {
-        crate::message::emsg(msg.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(msg);
 }
 
 #[inline]
 fn emit_msg(msg: &CStr, attr: i32) {
-    // SAFETY: `CStr` is guaranteed NUL-terminated; called on the editor main thread.
-    unsafe {
-        crate::message::reovim_msg(msg.as_ptr().cast(), attr);
-    }
+    crate::message::msg_cstr(msg, attr);
 }
 
 #[inline]
@@ -423,8 +417,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn clear_keep_msg() {
-        // SAFETY: Passing null clears `keep_msg` on the editor main thread.
-        unsafe { crate::message::reovim_set_keep_msg(ptr::null(), 0) }
+        crate::message::clear_keep_msg();
     }
     #[inline]
     pub(crate) fn cmdwin_error() {
@@ -437,14 +430,7 @@ pub mod host_fns {
             0 => emit_emsg(c"E5602: Cannot exchange or rotate float"),
             1 => emit_emsg(c"E443: Cannot rotate when another window is split"),
             2 => {
-                // SAFETY: Static NUL-terminated CStr on the editor main thread.
-                unsafe {
-                    crate::message::reovim_iemsg(
-                        c"INTERNAL: trying to move a window into another frame"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
+                crate::message::iemsg_cstr(c"INTERNAL: trying to move a window into another frame");
             }
             _ => emit_emsg(c"E442: Can't split topleft and botright at the same time"),
         }
@@ -559,8 +545,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn fileinfo_keep_message(text: &CStr) {
-        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-        unsafe { crate::message::reovim_set_keep_msg(text.as_ptr().cast_mut().cast(), 0) }
+        crate::message::set_keep_msg_cstr(text, 0);
     }
     #[inline]
     pub(crate) fn list_message_kind() {
@@ -609,9 +594,9 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn write_interrupt_message() {
-        // SAFETY: Static NUL-terminated literal passed to editor message subsystem on the main thread.
+        crate::message::msg_cstr(c"Interrupted", 0);
+        // SAFETY: Flushes UI output on the editor main thread.
         unsafe {
-            crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0);
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
     }
