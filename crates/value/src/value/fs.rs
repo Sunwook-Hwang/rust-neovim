@@ -280,12 +280,65 @@ filesystem!(reovim_fs_isdirectory,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = i64::from(crate::filesystem::reovim_os_isdir(control::reovim_value_get_string(args)));
 });
 
+/// Parsed scope arguments for `getcwd([winnr [, tabnr]])` and `haslocaldir([winnr [, tabnr]])`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirScopeRequest {
+    scope: i32,
+    win_nr: i32,
+    tab_nr: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirScopeError {
+    InvalidArgument,
+    HigherScopeInvalid,
+}
+
+/// Pure Safe Rust parser for up to two optional numeric scope arguments (`[winnr, tabnr]`).
+fn parse_dir_scope_args(args: &[Option<i32>; 2]) -> Result<DirScopeRequest, DirScopeError> {
+    let mut scope = -1;
+    let mut numbers = [0i32; 2];
+    for (i, slot) in numbers.iter_mut().enumerate() {
+        let Some(number) = args[i] else {
+            break;
+        };
+        if number < -1 {
+            return Err(DirScopeError::InvalidArgument);
+        }
+        *slot = number;
+        if number >= 0 && scope == -1 {
+            scope = i as i32;
+        } else if number < 0 {
+            scope = i as i32 + 1;
+        }
+    }
+    if numbers[0] >= 0 && numbers[1] < 0 {
+        return Err(DirScopeError::HigherScopeInvalid);
+    }
+    Ok(DirScopeRequest {
+        scope,
+        win_nr: numbers[0],
+        tab_nr: numbers[1],
+    })
+}
+
+/// Pure Safe Rust scope-to-local-dir predicate for `haslocaldir()`.
+#[inline]
+fn select_haslocaldir_scope(scope: i32, has_win_dir: bool, has_tab_dir: bool) -> bool {
+    match scope {
+        -1 | 0 => has_win_dir,
+        1 => has_tab_dir,
+        2 => false,
+        _ => std::process::abort(),
+    }
+}
+
 // Scope parsing retains Native argument narrowing, lookup order and diagnostics.
 unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, *mut c_void)> {
+    // SAFETY: Caller passes valid `Value` args array on the editor main thread.
     unsafe {
-        let mut scope = -1;
-        let mut numbers = [0i32; 2];
-        for (i, number) in numbers.iter_mut().enumerate() {
+        let mut parsed_args = [None; 2];
+        for (i, slot) in parsed_args.iter_mut().enumerate() {
             let arg = args.add(i);
             if (*arg).kind == UNKNOWN {
                 break;
@@ -294,30 +347,15 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
                 (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
                 return None;
             }
-            *number = (*arg).data.number as i32;
-            if *number < -1 {
+            *slot = Some((*arg).data.number as i32);
+        }
+        let req = match parse_dir_scope_args(&parsed_args) {
+            Ok(req) => req,
+            Err(DirScopeError::InvalidArgument) => {
                 (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
                 return None;
             }
-            if *number >= 0 && scope == -1 {
-                scope = i as i32;
-            } else if *number < 0 {
-                scope = i as i32 + 1;
-            }
-        }
-        let mut tab = h.current_tab();
-        let mut window = h.current_window();
-        if numbers[1] > 0 {
-            tab = crate::value::window::reovim_find_tabpage(numbers[1]);
-            if tab.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E5000: Cannot find tab number.".as_ptr().cast(),
-                );
-                return None;
-            }
-        }
-        if numbers[0] >= 0 {
-            if numbers[1] < 0 {
+            Err(DirScopeError::HigherScopeInvalid) => {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E5001: Higher scope cannot be -1 if lower scope is >= 0."
                         .as_ptr()
@@ -325,17 +363,28 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
                 );
                 return None;
             }
-            if numbers[0] > 0 {
-                window = crate::value::window::reovim_find_win_by_nr(args, tab);
-                if window.is_null() {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E5002: Cannot find window number.".as_ptr().cast(),
-                    );
-                    return None;
-                }
+        };
+        let mut tab = h.current_tab();
+        let mut window = h.current_window();
+        if req.tab_nr > 0 {
+            tab = crate::value::window::reovim_find_tabpage(req.tab_nr);
+            if tab.is_null() {
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E5000: Cannot find tab number.".as_ptr().cast(),
+                );
+                return None;
             }
         }
-        Some((scope, tab, window))
+        if req.win_nr > 0 {
+            window = crate::value::window::reovim_find_win_by_nr(args, tab);
+            if window.is_null() {
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E5002: Cannot find window number.".as_ptr().cast(),
+                );
+                return None;
+            }
+        }
+        Some((req.scope, tab, window))
     }
 }
 /// # Safety
@@ -391,12 +440,11 @@ filesystem!(reovim_fs_haslocaldir,(h,args:*mut Value,result:*mut Value)->(),{
     let Some((scope, tab, window)) = directory_scope(h, args) else {
         return;
     };
-    (*result).data.number = match scope {
-        -1 | 0 => i64::from(!h.window_local(window).is_null()),
-        1 => i64::from(!h.tab_local(tab).is_null()),
-        2 => 0,
-        _ => std::process::abort(),
-    };
+    (*result).data.number = i64::from(select_haslocaldir_scope(
+        scope,
+        !h.window_local(window).is_null(),
+        !h.tab_local(tab).is_null(),
+    ));
 });
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
     let mut found: *mut u8 = ptr::null_mut();
@@ -1460,59 +1508,34 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             }
             *used += 2;
         }
-        if *source.add(*used) == b':'
-            && (*source.add(*used + 1) == b's'
-                || (*source.add(*used + 1) == b'g' && *source.add(*used + 2) == b's'))
-        {
-            let mut replaced = false;
-            let global = *source.add(*used + 1) == b'g';
-            let mut cursor = source.add(*used + 2 + usize::from(global));
-            let delimiter = *cursor;
-            cursor = cursor.add(1);
-            if delimiter != 0 {
-                let mut end = cursor;
-                while *end != 0 && *end != delimiter {
-                    end = end.add(1);
-                }
-                if *end != 0 {
-                    let pattern = duplicate_length(h, cursor, end.offset_from(cursor) as usize);
-                    cursor = end.add(1);
-                    end = cursor;
-                    while *end != 0 && *end != delimiter {
-                        end = end.add(1);
-                    }
-                    if *end != 0 {
-                        let replacement =
-                            duplicate_length(h, cursor, end.offset_from(cursor) as usize);
-                        let input = duplicate_length(h, *filename, *length);
-                        *used = end.add(1).offset_from(source) as usize;
-                        let mut output_length = 0;
-                        let output = crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_string_sub(input,
-                            *length,
-                            pattern,
-                            replacement,
-                            ptr::null_mut(),
-                            if global {
-                                c"g".as_ptr().cast()
-                            } else {
-                                c"".as_ptr().cast()
-                            },
-                            &mut output_length,
-                        );
-                        *filename = output;
-                        *length = output_length;
-                        crate::allocation::xfree((*buffer).cast());
-                        *buffer = output;
-                        replaced = true;
-                        crate::allocation::xfree(replacement.cast());
-                        crate::allocation::xfree(input.cast());
-                    }
-                    crate::allocation::xfree(pattern.cast());
-                }
-                if replaced {
-                    continue;
-                }
-            }
+        let mod_tail = core::ffi::CStr::from_ptr(source.add(*used).cast()).to_bytes();
+        if let Some(sub) = parse_fnamemodify_sub(mod_tail) {
+            let pattern = duplicate_length(h, sub.pattern.as_ptr(), sub.pattern.len());
+            let replacement = duplicate_length(h, sub.replacement.as_ptr(), sub.replacement.len());
+            let input = duplicate_length(h, *filename, *length);
+            *used += sub.consumed;
+            let mut output_length = 0;
+            let output = crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_string_sub(
+                input,
+                *length,
+                pattern,
+                replacement,
+                ptr::null_mut(),
+                if sub.global {
+                    c"g".as_ptr().cast()
+                } else {
+                    c"".as_ptr().cast()
+                },
+                &mut output_length,
+            );
+            *filename = output;
+            *length = output_length;
+            crate::allocation::xfree((*buffer).cast());
+            *buffer = output;
+            crate::allocation::xfree(replacement.cast());
+            crate::allocation::xfree(input.cast());
+            crate::allocation::xfree(pattern.cast());
+            continue;
         }
         if *source.add(*used) == b':' && *source.add(*used + 1) == b'S' {
             let byte = *(*filename).add(*length);
@@ -1596,9 +1619,8 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
         };
     } else {
         let mut path = duplicate(h, name);
-        let relative = *path == b'.'
-            && (crate::paths::is_pathsep(i32::from(*path.add(1)))
-                || (*path.add(1) == b'.' && crate::paths::is_pathsep(i32::from(*path.add(2)))));
+        let path_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
+        let relative = has_relative_dot_prefix(path_bytes, |b| crate::paths::is_pathsep(i32::from(b)));
         let length = garray::string_len(path);
         let trailing = length > 1 && crate::paths::after_pathsep(path, path.add(length));
         if trailing {
@@ -1687,13 +1709,9 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             }
         }
         if !crate::paths::is_pathsep(i32::from(*path)) {
+            let final_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
             if relative
-                && *path != 0
-                && !(*path == b'.'
-                    && (*path.add(1) == 0
-                        || crate::paths::is_pathsep(i32::from(*path.add(1)))
-                        || (*path.add(1) == b'.'
-                            && (*path.add(2) == 0 || crate::paths::is_pathsep(i32::from(*path.add(2)))))))
+                && needs_leading_dot_slash(final_bytes, |b| crate::paths::is_pathsep(i32::from(b)))
             {
                 let copy = concatenate(h, c"./".as_ptr().cast(), path);
                 crate::allocation::xfree(path.cast());
@@ -1842,6 +1860,62 @@ impl Fs {
     }
 }
 
+/// Parsed `:s<delim><pat><delim><rep><delim>` or `:gs...` modifier from `fnamemodify()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SubModifier<'a> {
+    global: bool,
+    pattern: &'a [u8],
+    replacement: &'a [u8],
+    consumed: usize,
+}
+
+/// Pure Safe Rust parser for `fnamemodify()` `:s` / `:gs` substitution modifiers.
+fn parse_fnamemodify_sub(tail: &[u8]) -> Option<SubModifier<'_>> {
+    let (global, prefix_len) = if tail.starts_with(b":gs") {
+        (true, 3)
+    } else if tail.starts_with(b":s") {
+        (false, 2)
+    } else {
+        return None;
+    };
+    let &delim = tail.get(prefix_len)?;
+    if delim == 0 {
+        return None;
+    }
+    let after_delim = &tail[prefix_len + 1..];
+    let pat_end = after_delim.iter().position(|&b| b == delim)?;
+    let pattern = &after_delim[..pat_end];
+    let after_pat = &after_delim[pat_end + 1..];
+    let rep_end = after_pat.iter().position(|&b| b == delim)?;
+    let replacement = &after_pat[..rep_end];
+    let consumed = prefix_len + 1 + pat_end + 1 + rep_end + 1;
+    Some(SubModifier {
+        global,
+        pattern,
+        replacement,
+        consumed,
+    })
+}
+
+/// Pure Safe Rust check whether `path` begins with `./` or `../`.
+fn has_relative_dot_prefix(path: &[u8], is_sep: impl Fn(u8) -> bool) -> bool {
+    match path {
+        [b'.', sep, ..] if is_sep(*sep) => true,
+        [b'.', b'.', sep, ..] if is_sep(*sep) => true,
+        _ => false,
+    }
+}
+
+/// Pure Safe Rust check whether a resolved relative path should be re-prefixed with `./`.
+fn needs_leading_dot_slash(path: &[u8], is_sep: impl Fn(u8) -> bool) -> bool {
+    match path {
+        [] | [b'.'] | [b'.', b'.'] => false,
+        [b'.', sep, ..] if is_sep(*sep) => false,
+        [b'.', b'.', sep, ..] if is_sep(*sep) => false,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1911,5 +1985,93 @@ mod tests {
         out.clear();
         append_line_encoded(&mut out, b"no_newline_here");
         assert_eq!(out, b"no_newline_here");
+    }
+
+    #[test]
+    fn dir_scope_args_and_haslocaldir_cover_all_combinations() {
+        assert_eq!(
+            parse_dir_scope_args(&[None, None]),
+            Ok(DirScopeRequest {
+                scope: -1,
+                win_nr: 0,
+                tab_nr: 0,
+            })
+        );
+        assert_eq!(
+            parse_dir_scope_args(&[Some(0), None]),
+            Ok(DirScopeRequest {
+                scope: 0,
+                win_nr: 0,
+                tab_nr: 0,
+            })
+        );
+        assert_eq!(
+            parse_dir_scope_args(&[Some(-1), Some(0)]),
+            Ok(DirScopeRequest {
+                scope: 1,
+                win_nr: -1,
+                tab_nr: 0,
+            })
+        );
+        assert_eq!(
+            parse_dir_scope_args(&[Some(-1), Some(-1)]),
+            Ok(DirScopeRequest {
+                scope: 2,
+                win_nr: -1,
+                tab_nr: -1,
+            })
+        );
+        assert_eq!(
+            parse_dir_scope_args(&[Some(1), Some(-1)]),
+            Err(DirScopeError::HigherScopeInvalid)
+        );
+        assert_eq!(
+            parse_dir_scope_args(&[Some(-2), None]),
+            Err(DirScopeError::InvalidArgument)
+        );
+
+        assert!(select_haslocaldir_scope(-1, true, false));
+        assert!(select_haslocaldir_scope(0, true, false));
+        assert!(!select_haslocaldir_scope(0, false, true));
+        assert!(select_haslocaldir_scope(1, false, true));
+        assert!(!select_haslocaldir_scope(2, true, true));
+    }
+
+    #[test]
+    fn fnamemodify_sub_and_resolve_relative_helpers_work() {
+        assert_eq!(
+            parse_fnamemodify_sub(b":s/foo/bar/:t"),
+            Some(SubModifier {
+                global: false,
+                pattern: b"foo",
+                replacement: b"bar",
+                consumed: 11,
+            })
+        );
+        assert_eq!(
+            parse_fnamemodify_sub(b":gs|a|bb|"),
+            Some(SubModifier {
+                global: true,
+                pattern: b"a",
+                replacement: b"bb",
+                consumed: 9,
+            })
+        );
+        assert_eq!(parse_fnamemodify_sub(b":s/unterminated"), None);
+        assert_eq!(parse_fnamemodify_sub(b":t"), None);
+
+        let is_sep = |b: u8| b == b'/';
+        assert!(has_relative_dot_prefix(b"./foo", is_sep));
+        assert!(has_relative_dot_prefix(b"../foo", is_sep));
+        assert!(!has_relative_dot_prefix(b".hidden", is_sep));
+        assert!(!has_relative_dot_prefix(b"foo", is_sep));
+
+        assert!(needs_leading_dot_slash(b"foo/bar", is_sep));
+        assert!(needs_leading_dot_slash(b".hidden", is_sep));
+        assert!(!needs_leading_dot_slash(b"", is_sep));
+        assert!(!needs_leading_dot_slash(b".", is_sep));
+        assert!(!needs_leading_dot_slash(b"..", is_sep));
+        assert!(!needs_leading_dot_slash(b"./foo", is_sep));
+        assert!(!needs_leading_dot_slash(b"../foo", is_sep));
     }
 }
