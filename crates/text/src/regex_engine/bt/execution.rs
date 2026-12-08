@@ -488,9 +488,7 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     super::super::brace_simple_max_set(limit(scan, 7));
                 } else if (140..150).contains(&n) {
                     let i = (n - 140) as usize;
-                    *super::super::brace_min().add(i) = limit(scan, 3);
-                    *super::super::brace_max().add(i) = limit(scan, 7);
-                    *super::super::brace_count().add(i) = 0;
+                    super::super::COMPLEX_BRACES.init(i, limit(scan, 3), limit(scan, 7));
                 } else {
                     super::super::internal_message(c"BRACE_LIMITS".as_ptr().cast());
                     status = FAIL;
@@ -498,10 +496,7 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
             }
             140..=149 => {
                 let i = (op - 140) as usize;
-                *super::super::brace_count().add(i) += 1;
-                let count = i64::from(*super::super::brace_count().add(i));
-                let min = *super::super::brace_min().add(i);
-                let max = *super::super::brace_max().add(i);
+                let (count, min, max) = super::super::COMPLEX_BRACES.inc_and_bounds(i);
                 let state = if count <= min.min(max) {
                     6
                 } else if min <= max && count <= max {
@@ -748,7 +743,7 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                         let state = (*item).state;
                         if status == NO {
                             reg_restore(saved, backs);
-                            *super::super::brace_count().add((*item).no as usize) -= 1;
+                            super::super::COMPLEX_BRACES.dec((*item).no as usize);
                             if state == 7 {
                                 status = CONT;
                             }

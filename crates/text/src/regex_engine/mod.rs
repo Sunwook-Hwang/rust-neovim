@@ -22,7 +22,7 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
-    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation,
@@ -627,34 +627,151 @@ pub const WINDOW_BUFFER: usize = 8;
 pub fn grapheme_break() -> grapheme::Break {
     utf8proc_grapheme_break_stateful
 }
-#[inline(always)]
-pub(crate) fn prevchr_len() -> *mut i32 {
-    PREVCHR_LEN.get()
+/// Atomic regex pattern parser cursor state (replaces 7 scattered `SyncCell<i32>` globals).
+pub(crate) struct ParserCursor {
+    prev_len: AtomicI32,
+    current: AtomicI32,
+    prev: AtomicI32,
+    prevprev: AtomicI32,
+    next: AtomicI32,
+    at_start: AtomicI32,
+    prev_at_start: AtomicI32,
 }
-#[inline(always)]
-pub(crate) fn curchr() -> *mut i32 {
-    CURCHR.get()
+
+impl ParserCursor {
+    const fn new() -> Self {
+        Self {
+            prev_len: AtomicI32::new(0),
+            current: AtomicI32::new(0),
+            prev: AtomicI32::new(0),
+            prevprev: AtomicI32::new(0),
+            next: AtomicI32::new(0),
+            at_start: AtomicI32::new(0),
+            prev_at_start: AtomicI32::new(0),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn reset(&self) {
+        self.prev_len.store(0, Ordering::Relaxed);
+        self.current.store(-1, Ordering::Relaxed);
+        self.prevprev.store(-1, Ordering::Relaxed);
+        self.prev.store(-1, Ordering::Relaxed);
+        self.next.store(-1, Ordering::Relaxed);
+        self.at_start.store(1, Ordering::Relaxed);
+        self.prev_at_start.store(0, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn snapshot(&self, parse: *mut u8, groups: i32) -> ParseState {
+        ParseState {
+            parse,
+            prev_len: self.prev_len.load(Ordering::Relaxed),
+            current: self.current.load(Ordering::Relaxed),
+            prev: self.prev.load(Ordering::Relaxed),
+            prevprev: self.prevprev.load(Ordering::Relaxed),
+            next: self.next.load(Ordering::Relaxed),
+            start: self.at_start.load(Ordering::Relaxed),
+            prev_start: self.prev_at_start.load(Ordering::Relaxed),
+            groups,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn restore(&self, state: &ParseState) {
+        self.prev_len.store(state.prev_len, Ordering::Relaxed);
+        self.current.store(state.current, Ordering::Relaxed);
+        self.prev.store(state.prev, Ordering::Relaxed);
+        self.prevprev.store(state.prevprev, Ordering::Relaxed);
+        self.next.store(state.next, Ordering::Relaxed);
+        self.at_start.store(state.start, Ordering::Relaxed);
+        self.prev_at_start
+            .store(state.prev_start, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn advance(&self, step_len: i32) {
+        self.prev_len.store(step_len, Ordering::Relaxed);
+        let old_start = self.at_start.swap(0, Ordering::Relaxed);
+        self.prev_at_start.store(old_start, Ordering::Relaxed);
+        let old_prev = self.prev.load(Ordering::Relaxed);
+        self.prevprev.store(old_prev, Ordering::Relaxed);
+        let old_cur = self.current.load(Ordering::Relaxed);
+        self.prev.store(old_cur, Ordering::Relaxed);
+        let old_next = self.next.swap(-1, Ordering::Relaxed);
+        self.current.store(old_next, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn unget(&self) -> usize {
+        let old_cur = self.current.load(Ordering::Relaxed);
+        self.next.store(old_cur, Ordering::Relaxed);
+        let old_prev = self.prev.load(Ordering::Relaxed);
+        self.current.store(old_prev, Ordering::Relaxed);
+        let old_prevprev = self.prevprev.load(Ordering::Relaxed);
+        self.prev.store(old_prevprev, Ordering::Relaxed);
+        let old_prev_start = self.prev_at_start.swap(0, Ordering::Relaxed);
+        self.at_start.store(old_prev_start, Ordering::Relaxed);
+        self.prev_len.load(Ordering::Relaxed) as usize
+    }
+
+    #[inline]
+    pub(crate) fn curchr(&self) -> i32 {
+        self.current.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_curchr(&self, v: i32) {
+        self.current.store(v, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn set_prevchr_len(&self, v: i32) {
+        self.prev_len.store(v, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn prevchr(&self) -> i32 {
+        self.prev.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_prevchr(&self, v: i32) {
+        self.prev.store(v, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn prevprevchr(&self) -> i32 {
+        self.prevprev.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_prevprevchr(&self, v: i32) {
+        self.prevprev.store(v, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn at_start(&self) -> i32 {
+        self.at_start.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_at_start(&self, v: i32) {
+        self.at_start.store(v, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn prev_at_start(&self) -> i32 {
+        self.prev_at_start.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_prev_at_start(&self, v: i32) {
+        self.prev_at_start.store(v, Ordering::Relaxed);
+    }
 }
-#[inline(always)]
-pub(crate) fn prevchr() -> *mut i32 {
-    PREVCHR.get()
-}
-#[inline(always)]
-pub(crate) fn prevprevchr() -> *mut i32 {
-    PREVPREVCHR.get()
-}
-#[inline(always)]
-pub(crate) fn nextchr() -> *mut i32 {
-    NEXTCHR.get()
-}
-#[inline(always)]
-pub(crate) fn at_start() -> *mut i32 {
-    AT_START.get()
-}
-#[inline(always)]
-pub(crate) fn prev_at_start() -> *mut i32 {
-    PREV_AT_START.get()
-}
+
+pub(crate) static PARSER_CURSOR: ParserCursor = ParserCursor::new();
 #[inline(always)]
 pub(crate) fn regnpar_get() -> i32 {
     REGNPAR.load(Ordering::Relaxed)
@@ -861,8 +978,19 @@ pub(crate) fn regstack() -> *mut GArray {
     REGSTACK.get()
 }
 #[inline(always)]
-pub(crate) fn had_endbrace() -> *mut u8 {
-    HAD_ENDBRACE.get().cast()
+pub(crate) fn had_endbrace_clear() {
+    HAD_ENDBRACE.store(0, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn had_endbrace_set(idx: usize) {
+    debug_assert!(idx < 10);
+    if idx < 10 {
+        HAD_ENDBRACE.fetch_or(1u16 << idx, Ordering::Relaxed);
+    }
+}
+#[inline(always)]
+pub(crate) fn had_endbrace_has(idx: usize) -> bool {
+    idx < 10 && (HAD_ENDBRACE.load(Ordering::Relaxed) & (1u16 << idx)) != 0
 }
 #[inline(always)]
 pub(crate) fn class_tab_at(b: u8) -> i16 {
@@ -1135,18 +1263,44 @@ pub(crate) fn one_exactly_get() -> i32 {
 pub(crate) fn one_exactly_set(v: i32) {
     ONE_EXACTLY.store(v, Ordering::Relaxed);
 }
-#[inline(always)]
-pub(crate) fn brace_min() -> *mut i64 {
-    BRACE_MIN.get().cast()
+/// Bounds-checked atomic storage for the 10 complex brace quantifier slots (`\{n,m\}`).
+pub(crate) struct ComplexBraceSlots {
+    min: [AtomicI64; 10],
+    max: [AtomicI64; 10],
+    count: [AtomicI32; 10],
 }
-#[inline(always)]
-pub(crate) fn brace_max() -> *mut i64 {
-    BRACE_MAX.get().cast()
+
+impl ComplexBraceSlots {
+    const fn new() -> Self {
+        Self {
+            min: [const { AtomicI64::new(0) }; 10],
+            max: [const { AtomicI64::new(0) }; 10],
+            count: [const { AtomicI32::new(0) }; 10],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn init(&self, slot: usize, min: i64, max: i64) {
+        self.min[slot].store(min, Ordering::Relaxed);
+        self.max[slot].store(max, Ordering::Relaxed);
+        self.count[slot].store(0, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn inc_and_bounds(&self, slot: usize) -> (i64, i64, i64) {
+        let count = i64::from(self.count[slot].fetch_add(1, Ordering::Relaxed) + 1);
+        let min = self.min[slot].load(Ordering::Relaxed);
+        let max = self.max[slot].load(Ordering::Relaxed);
+        (count, min, max)
+    }
+
+    #[inline]
+    pub(crate) fn dec(&self, slot: usize) {
+        self.count[slot].fetch_sub(1, Ordering::Relaxed);
+    }
 }
-#[inline(always)]
-pub(crate) fn brace_count() -> *mut i32 {
-    BRACE_COUNT.get().cast()
-}
+
+pub(crate) static COMPLEX_BRACES: ComplexBraceSlots = ComplexBraceSlots::new();
 #[inline(always)]
 pub(crate) fn brace_simple_min_get() -> i64 {
     BL_MINVAL.load(Ordering::Relaxed)
@@ -1536,36 +1690,14 @@ kernel!(skip_regexp_ex,(start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u8,
 });
 kernel!(initchr,(s:*mut u8)->(), {
     *regparse() = s;
-    *prevchr_len() = 0;
-    *curchr() = -1;
-    *prevprevchr() = -1;
-    *prevchr() = -1;
-    *nextchr() = -1;
-    *at_start() = 1;
-    *prev_at_start() = 0;
+    PARSER_CURSOR.reset();
 });
 kernel!(save_parse_state,(p:*mut ParseState)->(), {
-    *p = ParseState {
-        parse: *regparse(),
-        prev_len: *prevchr_len(),
-        current: *curchr(),
-        prev: *prevchr(),
-        prevprev: *prevprevchr(),
-        next: *nextchr(),
-        start: *at_start(),
-        prev_start: *prev_at_start(),
-        groups: regnpar_get(),
-    };
+    *p = PARSER_CURSOR.snapshot(*regparse(), regnpar_get());
 });
 kernel!(restore_parse_state,(p:*mut ParseState)->(), {
     *regparse() = (*p).parse;
-    *prevchr_len() = (*p).prev_len;
-    *curchr() = (*p).current;
-    *prevchr() = (*p).prev;
-    *prevprevchr() = (*p).prevprev;
-    *nextchr() = (*p).next;
-    *at_start() = (*p).start;
-    *prev_at_start() = (*p).prev_start;
+    PARSER_CURSOR.restore(&*p);
     regnpar_set((*p).groups);
 });
 kernel!(skipchr,()->(), {
@@ -1574,21 +1706,19 @@ kernel!(skipchr,()->(), {
     if *p.add(n) != 0 {
         n += utf8::byte_length(p.add(n), usize::MAX)
     }
-    *prevchr_len() = n as i32;
     *regparse() = p.add(n);
-    *prev_at_start() = *at_start();
-    *at_start() = 0;
-    *prevprevchr() = *prevchr();
-    *prevchr() = *curchr();
-    *curchr() = *nextchr();
-    *nextchr() = -1;
+    PARSER_CURSOR.advance(n as i32);
 });
 kernel!(skipchr_keepstart,()->(), {
-    let (a, b, c) = (*prev_at_start(), *prevchr(), *prevprevchr());
+    let (a, b, c) = (
+        PARSER_CURSOR.prev_at_start(),
+        PARSER_CURSOR.prevchr(),
+        PARSER_CURSOR.prevprevchr(),
+    );
     skipchr();
-    *at_start() = a;
-    *prevchr() = b;
-    *prevprevchr() = c;
+    PARSER_CURSOR.set_at_start(a);
+    PARSER_CURSOR.set_prevchr(b);
+    PARSER_CURSOR.set_prevprevchr(c);
 });
 kernel!(getchr,()->i32, {
     let c = peekchr();
@@ -1596,12 +1726,8 @@ kernel!(getchr,()->i32, {
     c
 });
 kernel!(ungetchr,()->(), {
-    *nextchr() = *curchr();
-    *curchr() = *prevchr();
-    *prevchr() = *prevprevchr();
-    *at_start() = *prev_at_start();
-    *prev_at_start() = 0;
-    *regparse() = (*regparse()).sub(*prevchr_len() as usize);
+    let back = PARSER_CURSOR.unget();
+    *regparse() = (*regparse()).sub(back);
 });
 #[inline]
 fn hex(c: u8) -> i64 {
@@ -1634,7 +1760,7 @@ kernel!(getdecchrs,()->i64, {
             .wrapping_mul(10)
             .wrapping_add(i64::from(**regparse() - b'0'));
         *regparse() = (*regparse()).add(1);
-        *curchr() = -1;
+        PARSER_CURSOR.set_curchr(-1);
         used = true;
     }
     if used { n } else { -1 }
@@ -2180,7 +2306,7 @@ kernel!(regcomp_start,(s:*mut u8,flags:i32)->(), {
     cpo();
     num_complex_braces_set(0);
     regnpar_set(1);
-    ptr::write_bytes(had_endbrace(), 0, 10);
+    had_endbrace_clear();
     regnzpar_set(1);
     re_has_z_set(0);
     uses_prev_sub_set(false);
@@ -2310,7 +2436,7 @@ pub(crate) fn has_lookbehind_atom(bytes: &[u8]) -> bool {
 }
 
 kernel!(seen_endbrace,(n:i32)->i32, {
-    if *had_endbrace().offset(n as isize) == 0 {
+    if !had_endbrace_has(n as usize) {
         let rest = core::ffi::CStr::from_ptr((*regparse()).cast()).to_bytes();
         if !has_lookbehind_atom(rest) {
             message(c"E65: Illegal back reference".as_ptr().cast());
@@ -4187,12 +4313,12 @@ unsafe fn peekchr() -> i32 {
 unsafe fn peekchr_inner(after_slash: bool) -> i32 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
-        if *curchr() != -1 {
-            return *curchr();
+        if PARSER_CURSOR.curchr() != -1 {
+            return PARSER_CURSOR.curchr();
         }
         let p = *regparse();
         let mut c = i32::from(*p);
-        *curchr() = c;
+        PARSER_CURSOR.set_curchr(c);
         let magic = reg_magic_get();
         match *p {
             b'.' | b'[' | b'~' => {
@@ -4208,23 +4334,25 @@ unsafe fn peekchr_inner(after_slash: bool) -> i32 {
             }
             b'*' => {
                 if magic >= 3
-                    && *at_start() == 0
-                    && !(*prev_at_start() != 0 && *prevchr() == i32::from(b'^') - 256)
-                    && (after_slash || !matches!(*prevchr(), -216 | -218 | -132))
+                    && PARSER_CURSOR.at_start() == 0
+                    && !(PARSER_CURSOR.prev_at_start() != 0
+                        && PARSER_CURSOR.prevchr() == i32::from(b'^') - 256)
+                    && (after_slash || !matches!(PARSER_CURSOR.prevchr(), -216 | -218 | -132))
                 {
                     c -= 256;
                 }
             }
             b'^' => {
                 if magic >= 2
-                    && (*at_start() != 0
+                    && (PARSER_CURSOR.at_start() != 0
                         || magic == 4
-                        || matches!(*prevchr(), -216 | -132 | -218 | -146)
-                        || no_Magic(*prevchr()) == 40 && *prevprevchr() == 37 - 256)
+                        || matches!(PARSER_CURSOR.prevchr(), -216 | -132 | -218 | -146)
+                        || no_Magic(PARSER_CURSOR.prevchr()) == 40
+                            && PARSER_CURSOR.prevprevchr() == 37 - 256)
                 {
                     c -= 256;
-                    *at_start() = 1;
-                    *prev_at_start() = 0;
+                    PARSER_CURSOR.set_at_start(1);
+                    PARSER_CURSOR.set_prev_at_start(0);
                 }
             }
             b'$' => {
@@ -4255,9 +4383,9 @@ unsafe fn peekchr_inner(after_slash: bool) -> i32 {
                 if following == 0 {
                     c = 92;
                 } else if following <= b'~' && *meta_flags().add(following as usize) != 0 {
-                    *curchr() = -1;
-                    *prev_at_start() = *at_start();
-                    *at_start() = 0;
+                    PARSER_CURSOR.set_curchr(-1);
+                    PARSER_CURSOR.set_prev_at_start(PARSER_CURSOR.at_start());
+                    PARSER_CURSOR.set_at_start(0);
                     *regparse() = p.add(1);
                     c = toggle_Magic(peekchr_inner(true));
                     *regparse() = p;
@@ -4279,7 +4407,7 @@ unsafe fn peekchr_inner(after_slash: bool) -> i32 {
                 }
             }
         }
-        *curchr() = c;
+        PARSER_CURSOR.set_curchr(c);
         c
     }
 }
@@ -5191,13 +5319,6 @@ static NFA_REGENGINE: RegEngine = RegEngine {
 };
 
 // File-scope state of the retired regexp.c.
-static PREVCHR_LEN: SyncCell<i32> = SyncCell::new(0);
-static CURCHR: SyncCell<i32> = SyncCell::new(0);
-static PREVCHR: SyncCell<i32> = SyncCell::new(0);
-static PREVPREVCHR: SyncCell<i32> = SyncCell::new(0);
-static NEXTCHR: SyncCell<i32> = SyncCell::new(0);
-static AT_START: SyncCell<i32> = SyncCell::new(0);
-static PREV_AT_START: SyncCell<i32> = SyncCell::new(0);
 static REGNPAR: AtomicI32 = AtomicI32::new(0);
 static REGNZPAR: AtomicI32 = AtomicI32::new(0);
 static RE_HAS_Z: AtomicI32 = AtomicI32::new(0);
@@ -5231,7 +5352,7 @@ static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
     growsize: 0,
     data: ptr::null_mut(),
 });
-static HAD_ENDBRACE: SyncCell<[u8; 10]> = SyncCell::new([0; 10]);
+static HAD_ENDBRACE: AtomicU16 = AtomicU16::new(0);
 static CLASS_TAB: [i16; 256] = build_class_tab();
 static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
@@ -5263,9 +5384,6 @@ static BACKPOS: SyncCell<GArray> = SyncCell::new(GArray {
     data: ptr::null_mut(),
 });
 static ONE_EXACTLY: AtomicI32 = AtomicI32::new(0);
-static BRACE_MIN: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
-static BRACE_MAX: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
-static BRACE_COUNT: SyncCell<[i32; 10]> = SyncCell::new([0; 10]);
 static BL_MINVAL: AtomicI64 = AtomicI64::new(0);
 static BL_MAXVAL: AtomicI64 = AtomicI64::new(0);
 static BEHIND_POS: SyncCell<Saved> = SyncCell::new(Saved::zeroed());
@@ -6096,5 +6214,39 @@ mod posix_char_class_tests {
         assert!(lcb.buf.is_empty());
         lcb.clear();
         assert!(lcb.buf.is_empty());
+    }
+
+    #[test]
+    fn parser_cursor_had_endbrace_and_complex_brace_slots() {
+        let cursor = super::ParserCursor::new();
+        cursor.reset();
+        assert_eq!(cursor.curchr(), -1);
+        assert_eq!(cursor.at_start(), 1);
+        cursor.set_curchr(b'a' as i32);
+        cursor.advance(2);
+        assert_eq!(cursor.prevchr(), b'a' as i32);
+        assert_eq!(cursor.at_start(), 0);
+        assert_eq!(cursor.prev_at_start(), 1);
+        let snap = cursor.snapshot(core::ptr::null_mut(), 3);
+        assert_eq!(snap.groups, 3);
+        assert_eq!(cursor.unget(), 2);
+        assert_eq!(cursor.curchr(), b'a' as i32);
+        assert_eq!(cursor.at_start(), 1);
+        cursor.restore(&snap);
+        assert_eq!(cursor.prevchr(), b'a' as i32);
+
+        super::had_endbrace_clear();
+        assert!(!super::had_endbrace_has(3));
+        super::had_endbrace_set(3);
+        assert!(super::had_endbrace_has(3));
+        assert!(!super::had_endbrace_has(10));
+        super::had_endbrace_clear();
+
+        let braces = super::ComplexBraceSlots::new();
+        braces.init(2, 1, 4);
+        assert_eq!(braces.inc_and_bounds(2), (1, 1, 4));
+        assert_eq!(braces.inc_and_bounds(2), (2, 1, 4));
+        braces.dec(2);
+        assert_eq!(braces.inc_and_bounds(2), (2, 1, 4));
     }
 }

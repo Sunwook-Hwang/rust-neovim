@@ -1000,7 +1000,7 @@ unsafe fn nfa_regconcat() -> i32 {
                         _ => 1,
                     });
                     skipchr_keepstart();
-                    *curchr() = -1;
+                    PARSER_CURSOR.set_curchr(-1);
                 }
                 _ => {
                     if nfa_regpiece() == 0 {
@@ -1110,7 +1110,7 @@ unsafe fn nfa_reg(paren: i32) -> i32 {
             );
         }
         if paren == 1 {
-            *had_endbrace().add(number as usize) = 1;
+            had_endbrace_set(number as usize);
             emit(NFA_MOPEN + number);
         } else if paren == 2 {
             emit(NFA_ZOPEN + number);
@@ -1285,7 +1285,7 @@ unsafe fn nfa_regpiece() -> i32 {
             42 => emit(NFA_STAR),
             43 => {
                 restore_parse_state(&old as *const ParseState as *mut ParseState);
-                *curchr() = -1;
+                PARSER_CURSOR.set_curchr(-1);
                 if nfa_regatom() == 0 {
                     return 0;
                 }
@@ -1383,7 +1383,7 @@ unsafe fn nfa_regpiece() -> i32 {
                         }
                     }
                     restore_parse_state(&new as *const ParseState as *mut ParseState);
-                    *curchr() = -1;
+                    PARSER_CURSOR.set_curchr(-1);
                 }
             }
             _ => {}
@@ -1863,7 +1863,7 @@ unsafe fn literal_atom(mut c: i32, start: *mut u8) -> i32 {
 unsafe fn nfa_regatom() -> i32 {
     unsafe {
         let mut old = *regparse();
-        let saved_start = *prev_at_start();
+        let saved_start = PARSER_CURSOR.prev_at_start();
         let mut c = getchr();
         let underscore = c == 95 - 256;
         if underscore {
@@ -2115,7 +2115,7 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
                                 number = i64::from((*cursor).line);
                             }
                             if saved_start != 0 {
-                                *at_start() = 1;
+                                PARSER_CURSOR.set_at_start(1);
                             }
                             (NFA_LNUM, NFA_LNUM_LT, NFA_LNUM_GT)
                         }

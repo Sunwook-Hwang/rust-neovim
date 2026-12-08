@@ -184,14 +184,14 @@ unsafe fn regconcat(flagp: *mut i32) -> *mut u8 {
                     skipchr_keepstart();
                 }
                 -138 | -147 | -179 | -170 => {
-                    super::reg_magic_set(match *super::curchr() {
+                    super::reg_magic_set(match super::PARSER_CURSOR.curchr() {
                         -138 => 4,
                         -147 => 3,
                         -179 => 2,
                         _ => 1,
                     });
                     skipchr_keepstart();
-                    *super::curchr() = -1;
+                    super::PARSER_CURSOR.set_curchr(-1);
                 }
                 _ => {
                     let mut flags = 0;
@@ -315,14 +315,14 @@ unsafe fn reg(paren: i32, flagp: *mut i32) -> *mut u8 {
                 _ => error(6, super::reg_magic_get() == 4, 0),
             };
         } else if paren == 0 && peekchr() != 0 {
-            return if *super::curchr() == 41 - 256 {
+            return if super::PARSER_CURSOR.curchr() == 41 - 256 {
                 error(7, super::reg_magic_get() == 4, 0)
             } else {
                 message(c"E488: Trailing characters".as_ptr().cast())
             };
         }
         if paren == 1 {
-            *super::had_endbrace().add(number as usize) = 1;
+            super::had_endbrace_set(number as usize);
         }
         ret
     }
@@ -1165,7 +1165,7 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
             }
         }
         regc(0);
-        *super::prevchr_len() = 1;
+        super::PARSER_CURSOR.set_prevchr_len(1);
         if **super::regparse() != 93 {
             return message(c"E76: Too many [".as_ptr().cast());
         }
@@ -1177,7 +1177,7 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
 unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
     unsafe {
         *flagp = 0;
-        let saved_start = *super::prev_at_start();
+        let saved_start = super::PARSER_CURSOR.prev_at_start();
         let mut c = getchr();
         let mut extra = 0;
         let underscore = c == 95 - 256;
@@ -1501,7 +1501,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                                     number = (*cursor).line as u32;
                                 }
                                 if saved_start != 0 {
-                                    *super::at_start() = 1;
+                                    super::PARSER_CURSOR.set_at_start(1);
                                 }
                                 204
                             }
