@@ -259,6 +259,8 @@ pub mod exarg {
 pub struct AlistTag;
 /// Borrowed live read-only view of an `alist_T`.
 pub type LiveAlist<'a> = LiveRef<'a, AlistTag>;
+/// Borrowed live mutable view of an `alist_T`.
+pub type LiveAlistMut<'a> = LiveRefMut<'a, AlistTag>;
 
 /// Typed `alist_T` field offsets.
 pub mod alist {
@@ -266,6 +268,7 @@ pub mod alist {
     use crate::window_consts as window;
 
     pub const COUNT: FieldOffset<AlistTag, i32> = FieldOffset::new(window::ARGUMENT_COUNT);
+    pub const REFS: FieldOffset<AlistTag, i32> = FieldOffset::new(window::ALIST_REFS);
 }
 
 /// Marker tag for Neovim `synblock_T` pointers.
@@ -347,8 +350,46 @@ pub mod win_config {
     pub const ZINDEX: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_ZINDEX);
     pub const EXTERNAL: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_EXTERNAL);
     pub const FIXED: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_FIXED);
+    pub const FOCUSABLE: FieldOffset<WinConfigTag, bool> =
+        FieldOffset::new(window::CONFIG_FOCUSABLE);
     pub const HIDE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_HIDE);
     pub const MOUSE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_MOUSE);
+}
+
+/// Marker tag for Neovim `taggy_T` (tagstack entry) pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TagEntryTag;
+/// Borrowed live read-only view of a `taggy_T`.
+pub type LiveTagEntry<'a> = LiveRef<'a, TagEntryTag>;
+/// Borrowed live mutable view of a `taggy_T`.
+pub type LiveTagEntryMut<'a> = LiveRefMut<'a, TagEntryTag>;
+
+/// Typed `taggy_T` field offsets.
+pub mod tag_entry {
+    use super::{FieldOffset, TagEntryTag};
+    use crate::window_consts as window;
+
+    pub const NAME: FieldOffset<TagEntryTag, *mut u8> = FieldOffset::new(window::TAG_NAME);
+    pub const USER_DATA: FieldOffset<TagEntryTag, *mut u8> =
+        FieldOffset::new(window::TAG_USER_DATA);
+}
+
+/// Marker tag for Neovim `aucmd_win_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AucmdWinTag;
+/// Borrowed live read-only view of an `aucmd_win_T`.
+pub type LiveAucmdWin<'a> = LiveRef<'a, AucmdWinTag>;
+/// Borrowed live mutable view of an `aucmd_win_T`.
+pub type LiveAucmdWinMut<'a> = LiveRefMut<'a, AucmdWinTag>;
+
+/// Typed `aucmd_win_T` field offsets.
+pub mod aucmd_win {
+    use super::{AucmdWinTag, FieldOffset};
+    use crate::window_consts as window;
+    use core::ffi::c_void;
+
+    pub const WINDOW: FieldOffset<AucmdWinTag, *mut c_void> =
+        FieldOffset::new(window::AUCMD_WINDOW);
 }
 
 /// Typed `wininfo_T` field offsets.
@@ -3421,6 +3462,10 @@ mod tests {
     fn win_config_window_offset_and_alignment() {
         assert_aligned(win::CONFIG_WINDOW);
         assert_aligned(win_config::WIDTH);
+        assert_aligned(win_config::FOCUSABLE);
+        assert_aligned(tag_entry::NAME);
+        assert_aligned(tag_entry::USER_DATA);
+        assert_aligned(aucmd_win::WINDOW);
         assert_eq!(
             win::CONFIG_WINDOW.offset(),
             crate::window_consts::WIN_CONFIG
@@ -3428,6 +3473,10 @@ mod tests {
         assert_eq!(
             win_config::WIDTH.offset(),
             crate::window_consts::CONFIG_WIDTH
+        );
+        assert_eq!(
+            win_config::FOCUSABLE.offset(),
+            crate::window_consts::CONFIG_FOCUSABLE
         );
     }
 }
