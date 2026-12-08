@@ -23,7 +23,6 @@ macro_rules! export {
         export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
     };
 }
-use crate::cursor::field;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ops::ControlFlow;
@@ -39,8 +38,9 @@ const BUF_P_CINSD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B
 const BUF_P_INDK: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_INDK);
 
 pub(crate) fn cursor() -> *mut Position {
-    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
-    unsafe { field(*retired::curwin(), retired::W_CURSOR) }
+    crate::value::window::host::curwin_live()
+        .expect("live curwin")
+        .field_ptr(win::CURSOR)
 }
 
 /// Unwind-safe RAII guard that saves `curwin->w_cursor` and restores it on drop.
@@ -185,6 +185,36 @@ fn ascii_tolower_byte(c: i32) -> i32 {
     }
 }
 
+/// Advances `bytes` by one UTF-8 character as `reovim_text_utf_compare` expects:
+/// returns `0` at end of slice (or NUL), `code >= 0` on valid decode, or `-1` on invalid bytes.
+#[inline]
+fn read_utf8_adv(bytes: &mut &[u8]) -> i32 {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first < 128 {
+        *bytes = &bytes[1..];
+        return i32::from(first);
+    }
+    let k = crate::utf8::lead_length(first);
+    if k == 1 || k > bytes.len() {
+        return -1;
+    }
+    let Some((decoded_len, c)) = crate::utf8::decode_bounded_slice(bytes) else {
+        return -1;
+    };
+    if decoded_len != k || c < 0 {
+        return -1;
+    }
+    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
+        *bytes = &bytes[k..];
+        c
+    } else {
+        -1
+    }
+}
+
+/// Safe case-folded prefix equality over UTF-8 byte slices matching `mb_strnicmp(..., right.len()) == 0`.
 #[inline]
 fn mb_case_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() < right.len() {
@@ -193,8 +223,38 @@ fn mb_case_eq(left: &[u8], right: &[u8]) -> bool {
     if right.is_empty() {
         return true;
     }
-    // SAFETY: Both slices have at least `right.len()` readable bytes.
-    unsafe { retired::mb_strnicmp(left.as_ptr(), right.as_ptr(), right.len()) == 0 }
+    let mut a_slice = &left[..right.len()];
+    let mut b_slice = right;
+    let (ca, cb) = loop {
+        let ca = read_utf8_adv(&mut a_slice);
+        let cb = read_utf8_adv(&mut b_slice);
+        if ca <= 0 || cb <= 0 {
+            break (ca, cb);
+        }
+        if ca != cb && crate::utf8proc::fold_single(ca) != crate::utf8proc::fold_single(cb) {
+            return false;
+        }
+    };
+    if ca == 0 || cb == 0 {
+        return ca == cb;
+    }
+    let mut a_buf = [0u8; 6];
+    let mut b_buf = [0u8; 6];
+    let a_rem: &[u8] = if ca != -1 && cb == -1 {
+        let n = crate::unicode::char2bytes_slice(crate::utf8proc::fold_single(ca), &mut a_buf);
+        &a_buf[..n]
+    } else {
+        a_slice
+    };
+    let b_rem: &[u8] = if cb != -1 && ca == -1 {
+        let n = crate::unicode::char2bytes_slice(crate::utf8proc::fold_single(cb), &mut b_buf);
+        &b_buf[..n]
+    } else {
+        b_slice
+    };
+    let a_nul = a_rem.iter().position(|&b| b == 0).unwrap_or(a_rem.len());
+    let b_nul = b_rem.iter().position(|&b| b == 0).unwrap_or(b_rem.len());
+    a_rem[..a_nul] == b_rem[..b_nul]
 }
 
 #[inline]
@@ -281,10 +341,6 @@ fn cin_isscopedecl_match(bytes: &[u8], decl: &[u8], hash_comment: bool) -> bool 
 }
 fn curbuf_hash_comment() -> bool {
     curbuf_live().read(buf::IND_HASH_COMMENT) != 0
-}
-unsafe fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
-    // SAFETY: Caller guarantees `p` points to a valid NUL-terminated byte string.
-    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() }
 }
 fn ind_find_start_comment() -> Option<Position> {
     find_start_comment_pos(curbuf_live().read(buf::IND_MAXCOMMENT))
@@ -430,20 +486,6 @@ fn skip_string_offset(bytes: &[u8]) -> isize {
     }
 }
 
-/// Skip to the end of a "string" and a 'c' character.
-/// If there is no string or character, return argument unmodified.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn skip_string(p: *const u8) -> *const u8 {
-    // SAFETY: `p` is a valid NUL-terminated string; `skip_string_offset` stays within
-    // `[-1, len)` matching the original C backup-from-NUL contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.offset(skip_string_offset(bytes))
-    }
-}
-pub use self::skip_string as reovim_skip_string;
-
 fn is_pos_in_string_bytes(bytes: &[u8], col: i32) -> bool {
     let mut pos = 0usize;
     while pos < bytes.len() && (pos as i32) < col {
@@ -505,7 +547,7 @@ fn cin_is_cinword(line: &[u8]) -> bool {
     let cinw = curbuf_live().read_cstr_bytes(BUF_P_CINW);
     cin_is_cinword_bytes(line, cinw, is_word_byte)
 }
-export!(reovim_cin_is_cinword,(line:*const u8) -> bool => cin_is_cinword(cstr_bytes(line)));
+export!(reovim_cin_is_cinword,(line:*const u8) -> bool => cin_is_cinword(CStr::from_ptr(line.cast()).to_bytes()));
 
 /// Whether C indenting (or an indent expression) is in effect.
 fn cindent_on() -> bool {
@@ -567,33 +609,9 @@ fn is_c_comment_start(bytes: &[u8]) -> bool {
     matches!(bytes, [b'/', b'*' | b'/', ..])
 }
 
-/// Recognize the start of a C or C++ comment.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn cin_iscomment(p: *const u8) -> i32 {
-    // SAFETY: `p` is a valid NUL-terminated string.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        i32::from(is_c_comment_start(bytes))
-    }
-}
-pub use self::cin_iscomment as reovim_cin_iscomment;
-
 fn is_line_comment_start(bytes: &[u8]) -> bool {
     bytes.starts_with(b"//")
 }
-
-/// Recognize the start of a "//" comment.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn cin_islinecomment(p: *const u8) -> i32 {
-    // SAFETY: `p` is a valid NUL-terminated string.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        i32::from(is_line_comment_start(bytes))
-    }
-}
-pub use self::cin_islinecomment as reovim_cin_islinecomment;
 
 /// Check previous lines for a "//" line comment, skipping over blank lines.
 fn find_line_comment() -> Option<Position> {
@@ -1186,15 +1204,6 @@ fn cin_get_equal_amount(lnum: i32) -> i32 {
         extra: 0,
     })
 }
-
-/// Recognize a preprocessor statement: Any line that starts with '#'.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn cin_ispreproc(s: *const u8) -> i32 {
-    // SAFETY: `s` is a valid NUL-terminated line.
-    unsafe { i32::from(cin_ispreproc_bytes(cstr_bytes(s))) }
-}
-pub use self::cin_ispreproc as reovim_cin_ispreproc;
 
 /// Return `true` if `line` at `*lnump` is a preprocessor statement or a
 /// continuation line of a preprocessor statement. Decrease `*lnump` to the
@@ -5280,5 +5289,26 @@ mod tests {
         assert_eq!(ascii_tolower_byte(i32::from(b'9')), i32::from(b'9'));
         assert_eq!(ascii_tolower_byte(0xc9), 0xc9);
         assert_eq!(ascii_tolower_byte(300), 300);
+    }
+
+    #[test]
+    fn mb_case_eq_handles_ascii_unicode_nul_and_invalid_utf8() {
+        use super::mb_case_eq;
+
+        assert!(mb_case_eq(b"CaseExtra", b"case"));
+        assert!(!mb_case_eq(b"ca", b"case"));
+        assert!(mb_case_eq(b"", b""));
+
+        // UTF-8 case folding (U+00C9 'É' <-> U+00E9 'é')
+        assert!(mb_case_eq("Étag".as_bytes(), "éTAG".as_bytes()));
+        // Neovim utf_fold exceptions: U+00DF and U+0130 do not fold to ASCII
+        assert!(!mb_case_eq("\u{00DF}".as_bytes(), "s".as_bytes()));
+        assert!(!mb_case_eq("\u{0130}".as_bytes(), "i".as_bytes()));
+
+        // NUL stops comparison, matching mb_strnicmp
+        assert!(mb_case_eq(b"ab\0x", b"AB\0y"));
+        // Invalid UTF-8 falls back to byte comparison
+        assert!(mb_case_eq(&[b'A', 0xff, b'b'], &[b'a', 0xff, b'b']));
+        assert!(!mb_case_eq(&[b'A', 0xff, b'b'], &[b'a', 0xfe, b'b']));
     }
 }
