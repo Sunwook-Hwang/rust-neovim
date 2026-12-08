@@ -537,12 +537,53 @@ variable!(reovim_vars_clear_all,()->(),{
     }
 });
 
-unsafe fn append_bytes(output: *mut u8, length: &mut usize, bytes: &[u8]) {
-    unsafe {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), output.add(*length), bytes.len());
-        *length += bytes.len();
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CmdArgOpts<'a> {
+    force_binary: i32,
+    read_edit: bool,
+    file_format: i32,
+    encoding: Option<&'a [u8]>,
+    bad_char: i32,
+    mkdir: bool,
 }
+
+/// Pure Safe Rust formatter for `v:cmdarg` (`reovim_vars_cmdarg`).
+fn format_cmdarg_bytes(opts: CmdArgOpts<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    match opts.force_binary {
+        1 => out.extend_from_slice(b" ++bin"),
+        2 => out.extend_from_slice(b" ++nobin"),
+        _ => {}
+    }
+    if opts.read_edit {
+        out.extend_from_slice(b" ++edit");
+    }
+    if opts.file_format != 0 {
+        out.extend_from_slice(b" ++ff=");
+        out.extend_from_slice(match opts.file_format {
+            117 => b"unix",
+            100 => b"dos",
+            _ => b"mac",
+        });
+    }
+    if let Some(enc) = opts.encoding {
+        out.extend_from_slice(b" ++enc=");
+        out.extend_from_slice(enc);
+    }
+    if opts.bad_char != 0 {
+        out.extend_from_slice(b" ++bad=");
+        match opts.bad_char {
+            -1 => out.extend_from_slice(b"keep"),
+            -2 => out.extend_from_slice(b"drop"),
+            _ => out.push(opts.bad_char as u8),
+        }
+    }
+    if opts.mkdir {
+        out.extend_from_slice(b" ++p");
+    }
+    out
+}
+
 variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->*mut u8,{
     let value = slot(22_i32);
     let old = (*value).data.string;
@@ -551,97 +592,27 @@ variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->
         (*value).data.string = oldarg;
         return ptr::null_mut();
     }
-    let binary = (*command).force_binary;
-    let edit = (*command).read_edit != 0;
-    let ff = (*command).file_format;
-    let encoding = (*command).encoding;
-    let bad = (*command).bad_char;
-    let mkdir = (*command).mkdir != 0;
-    let encoding_text = if encoding != 0 {
-        (*command).command.offset(encoding as isize)
+    let encoding = if (*command).encoding != 0 {
+        let p = (*command).command.offset((*command).encoding as isize);
+        Some(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
     } else {
-        ptr::null_mut()
+        None
     };
-    let encoding_length = if encoding_text.is_null() {
-        0
-    } else {
-        garray::string_len(encoding_text)
-    };
-    let capacity =
-        1 + match binary {
-            1 => 6,
-            2 => 8,
-            _ => 0,
-        } + if edit { 7 } else { 0 }
-            + if ff != 0 { 10 } else { 0 }
-            + if encoding != 0 {
-                encoding_length + 7
-            } else {
-                0
-            }
-            + if bad != 0 { 11 } else { 0 }
-            + if mkdir { 4 } else { 0 };
-    let output = crate::allocation::xmalloc(capacity).cast::<u8>();
-    let mut length = 0;
-    match binary {
-        1 => append_bytes(output, &mut length, b" ++bin"),
-        2 => append_bytes(output, &mut length, b" ++nobin"),
-        _ => {}
-    }
-    if edit {
-        append_bytes(output, &mut length, b" ++edit");
-    }
-    if ff != 0 {
-        append_bytes(output, &mut length, b" ++ff=");
-        append_bytes(
-            output,
-            &mut length,
-            match ff {
-                117 => b"unix",
-                100 => b"dos",
-                _ => b"mac",
-            },
-        );
-    }
-    if encoding != 0 {
-        append_bytes(output, &mut length, b" ++enc=");
-        append_bytes(
-            output,
-            &mut length,
-            core::slice::from_raw_parts(encoding_text, encoding_length),
-        );
-    }
-    if bad != 0 {
-        append_bytes(output, &mut length, b" ++bad=");
-        match bad {
-            -1 => append_bytes(output, &mut length, b"keep"),
-            -2 => append_bytes(output, &mut length, b"drop"),
-            _ => append_bytes(output, &mut length, &[bad as u8]),
-        }
-    }
-    if mkdir {
-        append_bytes(output, &mut length, b" ++p");
-    }
-    debug_assert!(length < capacity);
-    *output.add(length) = 0;
+    let formatted = format_cmdarg_bytes(CmdArgOpts {
+        force_binary: (*command).force_binary,
+        read_edit: (*command).read_edit != 0,
+        file_format: (*command).file_format,
+        encoding,
+        bad_char: (*command).bad_char,
+        mkdir: (*command).mkdir != 0,
+    });
+    let output = crate::allocation::xmalloc(formatted.len() + 1).cast::<u8>();
+    ptr::copy_nonoverlapping(formatted.as_ptr(), output, formatted.len());
+    *output.add(formatted.len()) = 0;
     (*value).data.string = output;
     old
 });
 
-unsafe fn contains_char(text: *const u8, byte: u8) -> bool {
-    unsafe {
-        let mut p = text;
-        loop {
-            if *p == byte {
-                return true;
-            }
-            if *p == 0 {
-                return false;
-            }
-            p = p.add(1);
-        }
-    }
-}
 unsafe fn let_one(
     arg: *mut u8,
     input: *mut Value,
@@ -682,7 +653,11 @@ unsafe fn let_one(
         );
         let mut result = ptr::null_mut();
         if !end.is_null() && !(*lp).name.is_null() {
-            if !endchars.is_null() && !contains_char(endchars, *whitespace(end)) {
+            if !endchars.is_null()
+                && !core::ffi::CStr::from_ptr(endchars.cast())
+                    .to_bytes_with_nul()
+                    .contains(&*whitespace(end))
+            {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E18: Unexpected characters in :let".as_ptr().cast(),
                 );
@@ -1084,95 +1059,123 @@ variable!(reovim_vars_list_table,(table:*mut HashTable,prefix:*const u8,empty:i3
     }
 });
 
-unsafe fn find_byte(mut text: *mut u8, byte: u8) -> *mut u8 {
-    unsafe {
-        while *text != 0 {
-            if *text == byte {
-                return text;
-            }
-            text = text.add(1);
-        }
-        ptr::null_mut()
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeredocHeader<'a> {
+    trim: bool,
+    evaluate: bool,
+    marker: &'a [u8],
 }
-unsafe fn starts_with(text: *const u8, word: &[u8]) -> bool {
-    unsafe {
-        for (i, &byte) in word.iter().enumerate() {
-            if *text.add(i) != byte {
-                return false;
-            }
-        }
-        true
-    }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeredocHeaderError {
+    TrailingArg(usize),
+    LowercaseMarker,
+    MissingMarker,
 }
-unsafe fn equal_string(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-    }
+
+#[inline]
+fn skip_ws_offset(bytes: &[u8], start: usize) -> usize {
+    start
+        + bytes[start..]
+            .iter()
+            .position(|b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(bytes.len() - start)
 }
-unsafe fn heredoc(command: *mut userfunc::ExCommand, mut cmd: *mut u8, script: bool) -> *mut List {
+
+#[inline]
+fn leading_ws_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count()
+}
+
+#[inline]
+fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
+}
+
+/// Pure Safe Rust parser for `:let var =<< [trim] [eval] {marker}` heredoc headers.
+fn parse_heredoc_header_bytes(
+    header: &[u8],
+    script: bool,
+) -> Result<HeredocHeader<'_>, HeredocHeaderError> {
+    let mut pos = skip_ws_offset(header, 0);
+    let mut trim = false;
+    let mut evaluate = false;
+    loop {
+        if header[pos..].starts_with(b"trim")
+            && matches!(header.get(pos + 4), None | Some(b' ' | b'\t'))
+        {
+            pos = skip_ws_offset(header, pos + 4);
+            trim = true;
+            continue;
+        }
+        if header[pos..].starts_with(b"eval")
+            && matches!(header.get(pos + 4), None | Some(b' ' | b'\t'))
+        {
+            pos = skip_ws_offset(header, pos + 4);
+            evaluate = true;
+            continue;
+        }
+        break;
+    }
+    let marker = if !matches!(header.get(pos), None | Some(b'"')) {
+        let marker_start = skip_ws_offset(header, pos);
+        let marker_end = marker_start
+            + header[marker_start..]
+                .iter()
+                .position(|b| matches!(b, b' ' | b'\t'))
+                .unwrap_or(header.len() - marker_start);
+        let after_ws = skip_ws_offset(header, marker_end);
+        if !matches!(header.get(after_ws), None | Some(b'"')) {
+            return Err(HeredocHeaderError::TrailingArg(marker_end));
+        }
+        let m = &header[marker_start..marker_end];
+        if !script && m.first().is_some_and(u8::is_ascii_lowercase) {
+            return Err(HeredocHeaderError::LowercaseMarker);
+        }
+        m
+    } else if script {
+        b"."
+    } else {
+        return Err(HeredocHeaderError::MissingMarker);
+    };
+    Ok(HeredocHeader {
+        trim,
+        evaluate,
+        marker,
+    })
+}
+
+unsafe fn heredoc(command: *mut userfunc::ExCommand, cmd: *mut u8, script: bool) -> *mut List {
+    // SAFETY: `command` and `cmd` obey the Native Ex heredoc ABI contract.
     unsafe {
-        let mut marker_indent = 0usize;
-        let mut text_indent_len = 0isize;
-        let mut text_indent = ptr::null_mut::<u8>();
         let mut line_arg = ptr::null_mut();
-        let newline = find_byte(cmd, 10);
-        let inline = !newline.is_null();
-        if inline {
-            line_arg = newline.add(1);
-            *newline = 0;
+        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
+        let inline = if let Some(nl_off) = cmd_bytes.iter().position(|&b| b == b'\n') {
+            line_arg = cmd.add(nl_off + 1);
+            *cmd.add(nl_off) = 0;
+            true
         } else if (*command).getline.is_none() {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E991: Cannot use =<< here".as_ptr().cast(),
             );
             return ptr::null_mut();
-        }
-        cmd = whitespace(cmd);
-        let mut evaluate = false;
-        let mut failed = false;
-        loop {
-            if starts_with(cmd, b"trim") && matches!(*cmd.add(4), 0 | b' ' | b'\t') {
-                cmd = whitespace(cmd.add(4));
-                let mut p = *(*command).command_line;
-                while matches!(*p, b' ' | b'\t') {
-                    p = p.add(1);
-                    marker_indent += 1;
-                }
-                text_indent_len = -1;
-                continue;
-            }
-            if starts_with(cmd, b"eval") && matches!(*cmd.add(4), 0 | b' ' | b'\t') {
-                cmd = whitespace(cmd.add(4));
-                evaluate = true;
-                continue;
-            }
-            break;
-        }
-        let marker;
-        if !matches!(*cmd, 0 | b'"') {
-            marker = whitespace(cmd);
-            let mut end = marker;
-            while *end != 0 && !matches!(*end, b' ' | b'\t') {
-                end = end.add(1);
-            }
-            if !matches!(*whitespace(end), 0 | b'"') {
+        } else {
+            false
+        };
+        let header_slice = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
+        let header = match parse_heredoc_header_bytes(header_slice, script) {
+            Ok(h) => h,
+            Err(HeredocHeaderError::TrailingArg(off)) => {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     super::eval_host::trailing_arg(),
-                    end,
+                    cmd.add(off),
                 );
                 return ptr::null_mut();
             }
-            *end = 0;
-            if !script && (*marker).is_ascii_lowercase() {
+            Err(HeredocHeaderError::LowercaseMarker) => {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E221: Marker cannot start with lower case letter"
                         .as_ptr()
@@ -1180,14 +1183,29 @@ unsafe fn heredoc(command: *mut userfunc::ExCommand, mut cmd: *mut u8, script: b
                 );
                 return ptr::null_mut();
             }
-        } else if script {
-            marker = c".".as_ptr().cast_mut().cast();
+            Err(HeredocHeaderError::MissingMarker) => {
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E172: Missing marker".as_ptr().cast(),
+                );
+                return ptr::null_mut();
+            }
+        };
+        let mut marker_cstr = Vec::with_capacity(header.marker.len() + 1);
+        marker_cstr.extend_from_slice(header.marker);
+        marker_cstr.push(0);
+        let cmdline_bytes = if header.trim {
+            core::ffi::CStr::from_ptr((*(*command).command_line).cast()).to_bytes()
         } else {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E172: Missing marker".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
+            &[]
+        };
+        let marker_indent = if header.trim {
+            leading_ws_len(cmdline_bytes)
+        } else {
+            0
+        };
+        let mut text_indent: Option<Vec<u8>> = None;
+        let mut need_text_indent = header.trim;
+        let mut failed = false;
         let mut line = ptr::null_mut::<u8>();
         let list = reovim_tv_list_alloc(0);
         loop {
@@ -1196,18 +1214,18 @@ unsafe fn heredoc(command: *mut userfunc::ExCommand, mut cmd: *mut u8, script: b
                     if !script {
                         (crate::value::typval_retired::reovim_value_string_error)(
                             c"E990: Missing end marker '%s'".as_ptr().cast(),
-                            marker,
+                            marker_cstr.as_ptr(),
                         );
                     }
                     break;
                 }
                 line = line_arg;
-                let next = find_byte(line, 10);
-                if next.is_null() {
-                    line_arg = line_arg.add(garray::string_len(line_arg));
+                let line_tail = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+                if let Some(nl_off) = line_tail.iter().position(|&b| b == b'\n') {
+                    *line.add(nl_off) = 0;
+                    line_arg = line.add(nl_off + 1);
                 } else {
-                    *next = 0;
-                    line_arg = next.add(1);
+                    line_arg = line.add(line_tail.len());
                 }
             } else {
                 crate::allocation::xfree(line.cast());
@@ -1216,47 +1234,35 @@ unsafe fn heredoc(command: *mut userfunc::ExCommand, mut cmd: *mut u8, script: b
                     if !script {
                         (crate::value::typval_retired::reovim_value_string_error)(
                             c"E990: Missing end marker '%s'".as_ptr().cast(),
-                            marker,
+                            marker_cstr.as_ptr(),
                         );
                     }
                     break;
                 }
             }
-            let marker_offset = if marker_indent > 0
-                && core::slice::from_raw_parts(line, garray::string_len(line).min(marker_indent))
-                    .len()
-                    == marker_indent
-                && core::slice::from_raw_parts(line, marker_indent)
-                    == core::slice::from_raw_parts(*(*command).command_line, marker_indent)
-            {
-                marker_indent
-            } else {
-                0
-            };
-            if equal_string(marker, line.add(marker_offset)) {
+            let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+            let marker_offset =
+                if marker_indent > 0 && line_bytes.starts_with(&cmdline_bytes[..marker_indent]) {
+                    marker_indent
+                } else {
+                    0
+                };
+            if &line_bytes[marker_offset..] == header.marker {
                 break;
             }
             if failed {
                 continue;
             }
-            if text_indent_len == -1 && *line != 0 {
-                let mut p = line;
-                while matches!(*p, b' ' | b'\t') {
-                    p = p.add(1);
-                }
-                text_indent_len = p.offset_from(line);
-                text_indent = crate::allocation::xmalloc(text_indent_len as usize + 1).cast();
-                ptr::copy_nonoverlapping(line, text_indent, text_indent_len as usize);
-                *text_indent.add(text_indent_len as usize) = 0;
+            if need_text_indent && !line_bytes.is_empty() {
+                let indent_len = leading_ws_len(line_bytes);
+                text_indent = Some(line_bytes[..indent_len].to_vec());
+                need_text_indent = false;
             }
-            let mut trim = 0usize;
-            if !text_indent.is_null() {
-                while trim < text_indent_len as usize && *line.add(trim) == *text_indent.add(trim) {
-                    trim += 1;
-                }
-            }
+            let trim = text_indent
+                .as_deref()
+                .map_or(0, |indent| common_prefix_len(line_bytes, indent));
             let text = line.add(trim);
-            if evaluate && (*command).skip == 0 {
+            if header.evaluate && (*command).skip == 0 {
                 let expanded = parser::reovim_eval_all_expr_in_str(text);
                 if expanded.is_null() {
                     failed = true;
@@ -1272,7 +1278,6 @@ unsafe fn heredoc(command: *mut userfunc::ExCommand, mut cmd: *mut u8, script: b
         } else {
             crate::allocation::xfree(line.cast());
         }
-        crate::allocation::xfree(text_indent.cast());
         if failed {
             reovim_tv_list_free(list);
             ptr::null_mut()
@@ -1413,7 +1418,12 @@ unsafe fn let_option(
             &mut flags,
         )
         .cast_mut();
-        if end.is_null() || (!endchars.is_null() && !contains_char(endchars, *whitespace(end))) {
+        if end.is_null()
+            || (!endchars.is_null()
+                && !core::ffi::CStr::from_ptr(endchars.cast())
+                    .to_bytes_with_nul()
+                    .contains(&*whitespace(end)))
+        {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E18: Unexpected characters in :let".as_ptr().cast(),
             );
@@ -1689,7 +1699,13 @@ variable!(reovim_vars_complete,(expand:*const c_void,index:i32)->*mut u8,{
                 2 => b'w',
                 _ => b't',
             };
-            if scope == 0 && !starts_with(retired::reovim_vars_completion_pattern(expand), b"g:") {
+            if scope == 0
+                && !core::ffi::CStr::from_ptr(
+                    retired::reovim_vars_completion_pattern(expand).cast(),
+                )
+                .to_bytes()
+                .starts_with(b"g:")
+            {
                 return key.cast_mut();
             }
             return parser::reovim_cat_prefix_varname(i32::from(prefix), key);
@@ -1717,7 +1733,10 @@ variable!(reovim_vars_delete_menutrans,()->(),{
         let key = (*item).key;
         if !key.is_null() && key != crate::hashtab::removed() {
             remaining -= 1;
-            if starts_with(key, b"menutrans_") {
+            if core::ffi::CStr::from_ptr(key.cast())
+                .to_bytes()
+                .starts_with(b"menutrans_")
+            {
                 reovim_vars_delete(table, item);
             }
         }
@@ -1886,3 +1905,88 @@ pub use self::{
     reovim_vars_get_global_table as get_globvar_ht, reovim_vars_get_list as get_vim_var_list,
     reovim_vars_set_number as set_vim_var_nr,
 };
+
+#[cfg(test)]
+mod vars_safe_tests {
+    use super::{
+        CmdArgOpts, HeredocHeader, HeredocHeaderError, common_prefix_len, format_cmdarg_bytes,
+        leading_ws_len, parse_heredoc_header_bytes,
+    };
+
+    #[test]
+    fn format_cmdarg_bytes_encodes_all_flags_in_vim_order() {
+        assert_eq!(
+            format_cmdarg_bytes(CmdArgOpts {
+                force_binary: 1,
+                read_edit: true,
+                file_format: 117,
+                encoding: Some(b"utf-8"),
+                bad_char: -1,
+                mkdir: true,
+            }),
+            b" ++bin ++edit ++ff=unix ++enc=utf-8 ++bad=keep ++p"
+        );
+        assert_eq!(
+            format_cmdarg_bytes(CmdArgOpts {
+                force_binary: 2,
+                read_edit: false,
+                file_format: 100,
+                encoding: None,
+                bad_char: -2,
+                mkdir: false,
+            }),
+            b" ++nobin ++ff=dos ++bad=drop"
+        );
+        assert_eq!(
+            format_cmdarg_bytes(CmdArgOpts {
+                force_binary: 0,
+                read_edit: false,
+                file_format: 109,
+                encoding: None,
+                bad_char: i32::from(b'?'),
+                mkdir: false,
+            }),
+            b" ++ff=mac ++bad=?"
+        );
+    }
+
+    #[test]
+    fn parse_heredoc_header_handles_flags_comments_and_errors() {
+        assert_eq!(
+            parse_heredoc_header_bytes(b"  trim eval END \" comment", false),
+            Ok(HeredocHeader {
+                trim: true,
+                evaluate: true,
+                marker: b"END",
+            })
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"   ", true),
+            Ok(HeredocHeader {
+                trim: false,
+                evaluate: false,
+                marker: b".",
+            })
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"   ", false),
+            Err(HeredocHeaderError::MissingMarker)
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"end", false),
+            Err(HeredocHeaderError::LowercaseMarker)
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"END extra", false),
+            Err(HeredocHeaderError::TrailingArg(3))
+        );
+    }
+
+    #[test]
+    fn indent_helpers_measure_whitespace_and_common_prefix() {
+        assert_eq!(leading_ws_len(b" \t  hello"), 4);
+        assert_eq!(leading_ws_len(b"hello"), 0);
+        assert_eq!(common_prefix_len(b"  \tfoo", b"  \t "), 3);
+        assert_eq!(common_prefix_len(b"foo", b"  "), 0);
+    }
+}
