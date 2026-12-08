@@ -197,12 +197,7 @@ fn format_reg_type_into(motion: i32, width: i32, out: &mut [u8]) -> usize {
 
 /// # Safety
 /// Output is writable for length bytes; Native's contract requires length > 1.
-pub unsafe extern "C" fn reovim_format_reg_type(
-    motion: i32,
-    width: i32,
-    out: *mut u8,
-    length: usize,
-) {
+pub unsafe fn reovim_format_reg_type(motion: i32, width: i32, out: *mut u8, length: usize) {
     // SAFETY: Caller guarantees `out` is writable for `length` bytes (`length > 1`).
     unsafe {
         debug_assert!(length > 1);
@@ -249,7 +244,7 @@ const EMPTY_BLOCK_DEF: BlockDefinition = BlockDefinition {
 
 /// # Safety
 /// Operator/register state and current buffer/window obey Native yank ownership.
-pub unsafe extern "C" fn reovim_op_yank_reg(
+pub unsafe fn reovim_op_yank_reg(
     o: *mut OperatorArguments,
     message: bool,
     target: *mut YankRegister,
@@ -419,10 +414,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
 
 /// # Safety
 /// Register strings and event state remain owned through Native autocommand reentry.
-pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
-    o: *mut OperatorArguments,
-    reg: *mut YankRegister,
-) {
+pub unsafe fn reovim_do_autocmd_textyankpost(o: *mut OperatorArguments, reg: *mut YankRegister) {
     unsafe {
         if !has_event() {
             return;
@@ -469,7 +461,7 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
 
 /// # Safety
 /// Ex argument and message/register state obey Native listing and filtering contracts.
-pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
+pub unsafe fn reovim_ex_display(ex: *mut c_void) {
     unsafe {
         let mut argument = *(ex
             .cast::<u8>()

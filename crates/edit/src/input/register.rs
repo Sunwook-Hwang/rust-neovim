@@ -282,7 +282,8 @@ pub(crate) mod host {
     use super::*;
 
     #[inline]
-    pub(crate) unsafe fn recording_event(entering: bool) {
+    pub(crate) fn recording_event(entering: bool) {
+        // SAFETY: Single-threaded editor runtime; `curbuf` and autocommand dispatch are live.
         unsafe {
             crate::autocmd::dispatch::reovim_autocmd_apply(
                 reg_hf::recording_events()[usize::from(!entering)],
@@ -295,12 +296,8 @@ pub(crate) mod host {
     }
     pub(crate) use crate::value::normal_mode::ident::reovim_find_ident_under_cursor as cursor_identifier;
     #[inline]
-    pub(crate) unsafe fn command_line(
-        first: i32,
-        count: i32,
-        indent: i32,
-        _do_concat: bool,
-    ) -> *mut u8 {
+    pub(crate) fn command_line(first: i32, count: i32, indent: i32, _do_concat: bool) -> *mut u8 {
+        // SAFETY: Single-threaded editor runtime; cmdline completion state is live.
         unsafe { crate::completion::boundary::reovim_getcmdline(first, count, indent) }
     }
     pub(crate) use crate::input::digraph::evaluate_string as evaluate;
@@ -340,7 +337,8 @@ pub(crate) mod host {
     pub(crate) use crate::value::window::reovim_buflist_findnr as buffer_number;
     pub(crate) use crate::value::window::reovim_buflist_findpat as buffer_pattern;
     #[inline]
-    pub(crate) unsafe fn missing_buffer(number: i32) {
+    pub(crate) fn missing_buffer(number: i32) {
+        // SAFETY: Single-threaded editor runtime; error format string and message output are live.
         unsafe {
             crate::message::typed_error_value(
                 reg_hf::missing_buffer_format(),
@@ -350,7 +348,8 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn execution_error(kind: i32) {
+    pub(crate) fn execution_error(kind: i32) {
+        // SAFETY: Single-threaded editor runtime; static error texts and message output are live.
         unsafe {
             let index = if kind == 0 {
                 0
@@ -371,7 +370,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
     pub(crate) use crate::value::window::reovim_getaltfname as alternate_filename;
     #[inline]
-    pub(crate) unsafe fn cursor_line() -> *mut u8 {
+    pub(crate) fn cursor_line() -> *mut u8 {
+        // SAFETY: Single-threaded editor runtime; `curwin`, `w_buffer`, and `w_cursor` are live.
         unsafe {
             let win = (*reg_hf::current_window()).cast::<u8>();
             let buffer = *win
@@ -525,11 +525,17 @@ fn copy_yank_block_line(
     total
 }
 macro_rules! export {
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    (@emit [$($uns:tt)*] $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Storage and arguments satisfy the corresponding native register contract.
-        #[allow(unused_unsafe)]
-        pub unsafe fn $name($($arg:$typ),*)->$ret {
+        pub $($uns)* fn $name($($arg:$typ),*)->$ret {
+            // SAFETY: Caller / single-threaded editor runtime upholds the native register contract.
             unsafe {$body}
         }
     };
@@ -555,11 +561,12 @@ pub(super) fn name(index: i32) -> u8 {
         _ => (index + 97 - 10) as u8,
     }
 }
-unsafe fn empty(register: *const YankRegister) -> bool {
+fn empty(register: &YankRegister) -> bool {
+    // SAFETY: When `register.lines` is non-null and `count == 1`, `lines[0]` is a valid `ApiString`.
     unsafe {
-        (*register).lines.is_null()
-            || (*register).count == 0
-            || ((*register).count == 1 && (*register).motion == 0 && (*(*register).lines).size == 0)
+        register.lines.is_null()
+            || register.count == 0
+            || (register.count == 1 && register.motion == 0 && (*register.lines).size == 0)
     }
 }
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
@@ -571,8 +578,8 @@ unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
     };
     XmallocLineBuf::from_slice(slice).into_xmalloc_cstr()
 }
-export!(reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
-export!(reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
+export!(safe reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
+export!(safe reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
 pub fn reovim_get_y_previous() -> *mut YankRegister {
     previous_reg_get()
 }
@@ -581,13 +588,13 @@ export!(reovim_set_expr_line,(line:*mut u8)->(),h,{
     REG_STATE.with(|s| s.expr_line.borrow_mut().set(content));
     crate::input::free(line.cast());
 });
-export!(reovim_get_expr_register,()->i32,h,{
+export!(safe reovim_get_expr_register,()->i32,h,{
     let line=host::command_line(61,0,0,true);
     if line.is_null() {return 0;}
     if *line==0 {crate::input::free(line.cast());} else {reovim_set_expr_line(line);}
     61
 });
-export!(reovim_get_expr_line,()->*mut u8,h,{
+export!(safe reovim_get_expr_line,()->*mut u8,h,{
     let copy=REG_STATE.with(|s| {
         let guard=s.expr_line.borrow();
         guard.as_bytes().map(|b| duplicate(b.as_ptr(),b.len()))
@@ -597,7 +604,7 @@ export!(reovim_get_expr_line,()->*mut u8,h,{
     let result=host::evaluate(copy,true,false);
     crate::input::free(copy.cast());result
 });
-export!(reovim_get_expr_line_src,()->*mut u8,h,{
+export!(safe reovim_get_expr_line_src,()->*mut u8,h,{
     REG_STATE.with(|s| {
         let guard=s.expr_line.borrow();
         guard.as_bytes().map_or(ptr::null_mut(),|b| duplicate(b.as_ptr(),b.len()))
@@ -675,30 +682,34 @@ fn reedit_typebuf_bytes(restart: i32) -> [u8; 3] {
 pub fn reovim_valid_yank_reg(register: i32, writing: bool) -> bool {
     is_valid_yank_register(register, writing)
 }
-export!(reovim_get_default_register_name,()->i32,_h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false);name});
+pub fn reovim_get_default_register_name() -> i32 {
+    let mut name = 0;
+    super::clipboard::reovim_clipboard_adjust(&mut name, true, false);
+    name
+}
 export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
     *output_name=0;
     let mut current=if iterator.is_null() {registers} else {iterator.cast::<YankRegister>()};
-    while current.offset_from(registers)<37 && empty(current) {current=current.add(1);}
-    if current.offset_from(registers)==37 || empty(current) {return ptr::null();}
+    while current.offset_from(registers)<37 && empty(&*current) {current=current.add(1);}
+    if current.offset_from(registers)==37 || empty(&*current) {return ptr::null();}
     *output_name=name(current.offset_from(registers) as i32);*output= *current;*unnamed=current==previous_reg_get();
     current=current.add(1);
-    while current.offset_from(registers)<37 {if !empty(current) {return current.cast();}current=current.add(1);}
+    while current.offset_from(registers)<37 {if !empty(&*current) {return current.cast();}current=current.add(1);}
     ptr::null()
 });
 export!(reovim_op_global_reg_iter,(iterator:*const c_void,name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
     reovim_op_reg_iter(iterator,reg_hf::registers(),name,output,unnamed)
 });
-export!(reovim_op_reg_amount,()->usize,h,{(0..37).filter(|&index|!empty(reg_hf::registers().add(index))).count()});
+export!(safe reovim_op_reg_amount,()->usize,h,{(0..37).filter(|&index|!empty(&*reg_hf::registers().add(index))).count()});
 export!(reovim_op_reg_set,(name:i8,value:YankRegister,unnamed:bool)->bool,h,{
     let index=index(name as i32);if index== -1 {return false;}
     let target=reg_hf::registers().add(index as usize);reovim_free_register(target);*target=value;
     if unnamed {previous_reg_set(target);}true
 });
-export!(reovim_op_reg_get,(name:i8)->*const YankRegister,h,{
+export!(safe reovim_op_reg_get,(name:i8)->*const YankRegister,h,{
     let index=index(name as i32);if index== -1 {ptr::null()} else {reg_hf::registers().add(index as usize)}
 });
-export!(reovim_op_reg_set_previous,(name:i8)->bool,h,{
+export!(safe reovim_op_reg_set_previous,(name:i8)->bool,h,{
     let index=index(name as i32);if index== -1 {return false;}previous_reg_set(reg_hf::registers().add(index as usize));true
 });
 export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
@@ -708,7 +719,7 @@ export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
         debug_assert!(width<=i32::MAX as usize);(*register).width=(*register).width.max(width as i32-1);
     }
 });
-export!(reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
+export!(safe reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
     let mut result=ptr::null_mut();
     if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false) {return result;}
     if mode==2 && matches!(name,42|43) {return reg_hf::empty();}
@@ -721,7 +732,7 @@ export!(reovim_yank_register_mline,(name:i32,register:*mut *mut YankRegister)->b
     *register=ptr::null_mut();if (name!=0 && !reovim_valid_yank_reg(name,false)) || name==95 {return false;}
     *register=reovim_get_yank_register(name,0);(**register).motion==1
 });
-export!(reovim_copy_register,(name:i32)->*mut YankRegister,h,{
+export!(safe reovim_copy_register,(name:i32)->*mut YankRegister,h,{
     let source=reovim_get_yank_register(name,0);
     let result=crate::input::allocate(core::mem::size_of::<YankRegister>()).cast::<YankRegister>();*result= *source;
     if (*result).count==0 {(*result).lines=ptr::null_mut();}
@@ -734,13 +745,13 @@ export!(reovim_copy_register,(name:i32)->*mut YankRegister,h,{
     }
     result
 });
-export!(reovim_shift_delete_registers,(append:bool)->(),h,{
+export!(safe reovim_shift_delete_registers,(append:bool)->(),h,{
     reovim_free_register(reg_hf::registers().add(9));
     let regs = core::slice::from_raw_parts_mut(reg_hf::registers(), 10);
     shift_delete_register_slots(regs);
     if !append {previous_reg_set(reg_hf::registers().add(1));}(*reg_hf::registers().add(1)).lines=ptr::null_mut();
 });
-export!(reovim_clear_registers,()->(),h,{for index in 0..39 {reovim_free_register(reg_hf::registers().add(index));}});
+export!(safe reovim_clear_registers,()->(),h,{for index in 0..39 {reovim_free_register(reg_hf::registers().add(index));}});
 export!(reovim_free_register,(register:*mut YankRegister)->(),h,{
     crate::input::free((*register).additional);(*register).additional=ptr::null_mut();
     if (*register).lines.is_null() {return;}
@@ -925,7 +936,7 @@ export!(reovim_get_reg_wrap_one_line,(text:*mut u8,flags:i32)->*mut c_void,h,{
     let list=crate::value::reovim_tv_list_alloc(1);
     crate::value::reovim_tv_list_append_allocated_string(list,text);list.cast()
 });
-export!(reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
+export!(safe reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
     if name==61 {
         if flags & 1!=0 {return ptr::null_mut();}
         let expression=if flags & 2!=0 {reovim_get_expr_line_src()} else {reovim_get_expr_line()};
@@ -958,7 +969,7 @@ export!(reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
         .into_xmalloc_cstr()
         .cast()
 });
-export!(reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
+export!(safe reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
     let restart = reovim_base::editor_globals::restart_edit();
     if restart == 0 {
         return;
@@ -1022,7 +1033,7 @@ export!(reovim_execreg_line_continuation,(lines:*mut ApiString,index:*mut usize)
     result
 });
 
-export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h,{
+export!(safe reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h,{
     let name=if name==64 {
         let last = REG_STATE.with(|s| s.last_executed.get());
         if last==0 {host::execution_error(0);return 0;}
@@ -1070,7 +1081,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
     reovim_base::editor_globals::set_reg_executing(if name==0 {34} else {name});reovim_base::editor_globals::set_pending_end_reg_executing(0);1
 });
 
-export!(reovim_do_record,(character:i32)->i32,h,{
+export!(safe reovim_do_record,(character:i32)->i32,h,{
     if reovim_base::editor_globals::reg_recording()==0 {
         if !matches!(character,48..=57|65..=90|97..=122|34) {return 0;}
         reovim_base::editor_globals::set_reg_recording(character);host::show_mode();REG_STATE.with(|s| s.recording_name.set(character));
@@ -1122,7 +1133,7 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
     true
 });
 
-export!(reovim_cmdline_paste_reg,(name:i32,literal:bool,remove_newline:bool)->bool,h,{
+export!(safe reovim_cmdline_paste_reg,(name:i32,literal:bool,remove_newline:bool)->bool,h,{
     let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
     let register=reovim_get_yank_register(name,0);if (*register).lines.is_null() {return false;}
     let mut index=0;

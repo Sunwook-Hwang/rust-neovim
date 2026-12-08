@@ -580,8 +580,7 @@ pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
     }
 }
 pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { do_execreg(regname, 0, 0, 0) != 0 }
+    do_execreg(regname, 0, 0, 0) != 0
 }
 pub(in crate::value::normal_mode) fn emsg_cmdwin_open() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -590,8 +589,7 @@ pub(in crate::value::normal_mode) fn emsg_cmdwin_open() {
     }
 }
 pub(in crate::value::normal_mode) fn record(c: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { do_record(c) != 0 }
+    do_record(c) != 0
 }
 pub(in crate::value::normal_mode) fn handle_k_event() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.

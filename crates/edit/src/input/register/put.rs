@@ -22,7 +22,8 @@ pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice as splice;
 pub(crate) use crate::value::indent::retired::entry_preprocs_left as preprocessor_left;
 pub(crate) use crate::value::operators::reovim_adjust_cursor_eol as adjust_eol;
 #[inline]
-pub(crate) unsafe fn get_indent() -> i32 {
+pub(crate) fn get_indent() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and current line are live.
     unsafe {
         let b = buffer().cast::<u8>();
         crate::value::indent::reovim_indent_size_ts(
@@ -34,7 +35,8 @@ pub(crate) unsafe fn get_indent() -> i32 {
     }
 }
 #[inline]
-pub(crate) unsafe fn empty_register(name: i32) {
+pub(crate) fn empty_register(name: i32) {
+    // SAFETY: Single-threaded editor runtime; error reporting globals are live.
     unsafe {
         let text = if name == 0 {
             c"\"".as_ptr().cast()
@@ -45,7 +47,8 @@ pub(crate) unsafe fn empty_register(name: i32) {
     }
 }
 #[inline]
-pub(crate) unsafe fn too_long() {
+pub(crate) fn too_long() {
+    // SAFETY: Single-threaded editor runtime; static error message global is live.
     unsafe {
         crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
             (&raw const crate::startup::globals_retired::e_resulting_text_too_long).cast::<u8>(),
@@ -53,13 +56,16 @@ pub(crate) unsafe fn too_long() {
     }
 }
 pub(crate) use crate::message::reovim_msgmore as more_lines;
-unsafe fn buffer() -> *mut c_void {
+fn buffer() -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global pointer.
     unsafe { *super::reg_hf::current_buffer() }
 }
-unsafe fn window() -> *mut c_void {
+fn window() -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; `curwin` is a live global pointer.
     unsafe { *super::reg_hf::current_window() }
 }
-unsafe fn cursor() -> *mut Position {
+fn cursor() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curwin` is live and `WINDOW_CURSOR` is `w_cursor`.
     unsafe {
         window()
             .cast::<u8>()
@@ -67,7 +73,8 @@ unsafe fn cursor() -> *mut Position {
             .cast()
     }
 }
-unsafe fn start() -> *mut Position {
+fn start() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_OP_START` is `b_op_start`.
     unsafe {
         buffer()
             .cast::<u8>()
@@ -75,17 +82,21 @@ unsafe fn start() -> *mut Position {
             .cast()
     }
 }
-unsafe fn end() -> *mut Position {
+fn end() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_OP_END` is `b_op_end`.
     unsafe { buffer().cast::<u8>().add(super::retired::BUF_OP_END).cast() }
 }
 use memline::{reovim_ml_get as line, reovim_ml_length as length};
-unsafe fn current_text() -> *mut u8 {
+fn current_text() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.lnum` is a valid line.
     unsafe { line((*cursor()).line) }
 }
-unsafe fn cursor_text() -> *mut u8 {
+fn cursor_text() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.col` is within the current line.
     unsafe { current_text().add((*cursor()).col as usize) }
 }
-unsafe fn lines() -> i32 {
+fn lines() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `B_ML_LINE_COUNT` is `b_ml.ml_line_count`.
     unsafe {
         *buffer()
             .cast::<u8>()
@@ -93,7 +104,8 @@ unsafe fn lines() -> i32 {
             .cast::<i32>()
     }
 }
-unsafe fn is_terminal() -> bool {
+fn is_terminal() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `BUF_TERMINAL` is `terminal`.
     unsafe {
         !(*buffer()
             .cast::<u8>()
@@ -104,9 +116,11 @@ unsafe fn is_terminal() -> bool {
 }
 use crate::value::operators::XmallocLineBuf;
 unsafe fn free(p: *mut u8) {
+    // SAFETY: Caller passes an xmalloc-allocated pointer or null.
     unsafe { crate::input::free(p.cast()) }
 }
 unsafe fn cluster(p: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid pointer into a NUL-terminated UTF-8 string.
     unsafe {
         crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
     }
@@ -118,23 +132,34 @@ unsafe fn append(n: i32, p: *mut u8, len: i32) -> i32 {
     unsafe { memline::reovim_ml_append_current(n, p, len, 0) }
 }
 unsafe fn replace(n: i32, p: *mut u8) {
+    // SAFETY: Caller passes a valid line number and xmalloc-owned line string.
     unsafe {
         memline::reovim_ml_replace_current(n, p, false);
     }
 }
-unsafe fn save(a: i32, b: i32) -> bool {
+fn save(a: i32, b: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` undo state is live.
     unsafe { undo::reovim_undo_save_current(a, b) != 0 }
 }
-unsafe fn save_cursor() -> bool {
+fn save_cursor() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` undo state is live.
     unsafe { undo::reovim_undo_save_cursor() != 0 }
 }
-unsafe fn visual_position(first: *mut i32, middle: *mut i32, last: *mut i32) {
+fn visual_position(first: Option<&mut i32>, middle: Option<&mut i32>, last: Option<&mut i32>) {
+    // SAFETY: Single-threaded editor runtime; `curwin` and `curwin->w_cursor` are live.
     unsafe {
-        crate::cursor::plines::retired::entry_getvcol(window(), cursor(), first, middle, last)
+        crate::cursor::plines::vcol(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window()),
+            &mut *cursor(),
+            first,
+            middle,
+            last,
+        )
     }
 }
 use crate::cursor::plines::next;
-unsafe fn splice_columns(line: i32, col: i32, old: i32, new: i32) {
+fn splice_columns(line: i32, col: i32, old: i32, new: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` extmark state is live.
     unsafe {
         crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
             buffer(),
@@ -146,11 +171,12 @@ unsafe fn splice_columns(line: i32, col: i32, old: i32, new: i32) {
         )
     }
 }
-unsafe fn changed_lines(first: i32, col: i32, last: i32, extra: i32) {
+fn changed_lines(first: i32, col: i32, last: i32, extra: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` change tracking is live.
     unsafe { change::views::reovim_change_lines(buffer(), first, col, last, extra, true) }
 }
-unsafe fn visual_boundary(offset: usize) -> Position {
-    // SAFETY: Caller upholds the enclosing unsafe fn and valid buffer offset.
+fn visual_boundary(offset: usize) -> Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `offset` is a `b_visual` field.
     unsafe { *buffer().cast::<u8>().add(offset).cast() }
 }
 
@@ -382,7 +408,7 @@ fn clamp_put_cursor_col(col: i32, line_len: i32, ve: u32) -> (i32, i32) {
 /// # Safety
 /// Native put arguments, register ownership and current state follow the original
 /// register contract. Undo may reenter before source register storage is borrowed.
-pub unsafe extern "C" fn reovim_do_put(
+pub unsafe fn reovim_do_put(
     name: i32,
     mut reg: *mut YankRegister,
     mut direction: i32,
@@ -604,14 +630,14 @@ pub unsafe extern "C" fn reovim_do_put(
                 let mut end_col = 0;
                 if direction == 1 && ch != 0 {
                     if ve == 4 {
-                        visual_position(&mut col, ptr::null_mut(), &mut end_col);
+                        visual_position(Some(&mut col), None, Some(&mut end_col));
                     } else {
-                        visual_position(ptr::null_mut(), ptr::null_mut(), &mut col);
+                        visual_position(None, None, Some(&mut col));
                     }
                     (*cursor()).col += cluster(cursor_text());
                     col += 1;
                 } else {
-                    visual_position(&mut col, ptr::null_mut(), &mut end_col);
+                    visual_position(Some(&mut col), None, Some(&mut end_col));
                 }
                 col += (*cursor()).extra;
                 if ve == 4 && ((*cursor()).extra > 0 || end_col == (*cursor()).col) {

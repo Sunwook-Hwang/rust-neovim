@@ -103,8 +103,7 @@ pub fn reovim_clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> *m
     }
     if explicit {
         let star = *name == 42;
-        // SAFETY: Register indices 37 (`*`) and 38 (`+`) are valid static yank register slots.
-        let target = unsafe { register::reovim_get_y_register(if star { 37 } else { 38 }) };
+        let target = register::reovim_get_y_register(if star { 37 } else { 38 });
         if writing && flags & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
             CLIPBOARD_NEEDS_UPDATE.store(false, Ordering::Relaxed);
         }
@@ -123,12 +122,10 @@ pub fn reovim_clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> *m
         } else {
             43
         };
-        // SAFETY: Register index 38 (`+`) is a valid static yank register slot.
-        unsafe { register::reovim_get_y_register(38) }
+        register::reovim_get_y_register(38)
     } else {
         *name = 42;
-        // SAFETY: Register index 37 (`*`) is a valid static yank register slot.
-        unsafe { register::reovim_get_y_register(37) }
+        register::reovim_get_y_register(37)
     }
 }
 
