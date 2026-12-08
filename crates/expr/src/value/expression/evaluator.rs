@@ -2181,7 +2181,7 @@ evaluation!(eval_variable, reovim_eval_variable, (e, name: *const u8, len: i32, 
             *item_out = item;
         }
         if !ret.is_null() {
-            copy_temporary(ptr::addr_of!((*item).value), ret);
+            copy_temporary(&(*item).value, &mut *ret);
         }
         1
     }
@@ -2443,7 +2443,7 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: 
                 data: Payload { number: 0 },
             };
             if watched {
-                copy_temporary(target, &mut old);
+                copy_temporary(&*target, &mut old);
             }
             if (*target).kind == STRING {
                 crate::allocation::xfree((*target).data.string.cast());
@@ -3118,10 +3118,10 @@ evaluation!(get_list_line, reovim_get_list_line, (e, _character: i32, cookie: *m
     }
 });
 #[inline]
-unsafe fn unchecked_string(_e: &EvaluatorFrame, tv: *const Value, buf: *mut u8) -> *const u8 {
-    // SAFETY: C's unchecked getter turns conversion failure into the immutable empty string.
+fn unchecked_string(_e: &EvaluatorFrame, tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
+    // SAFETY: `tv` and `buf` are valid references; C's unchecked getter turns conversion failure into the empty string.
     unsafe {
-        let s = value_string(tv, buf);
+        let s = value_string(tv, buf.as_mut_ptr());
         if s.is_null() {
             crate::value::host::empty()
         } else {
@@ -3136,7 +3136,7 @@ evaluation!(f_char2nr, reovim_f_char2nr, (e, args: *mut Value, ret: *mut Value) 
             return;
         }
         let mut buf = [0u8; 65];
-        let s = unchecked_string(e, args, buf.as_mut_ptr());
+        let s = unchecked_string(e, &*args, &mut buf);
         (*ret).data.number = i64::from(crate::utf8::reovim_utf_ptr2char(s));
     }
 });
@@ -3146,8 +3146,8 @@ evaluation!(f_escape, reovim_f_escape, (e, args: *mut Value, ret: *mut Value) ->
     unsafe {
         let mut first = [0u8; 65];
         let mut second = [0u8; 65];
-        let s = unchecked_string(e, args, first.as_mut_ptr());
-        let escapes = unchecked_string(e, args.add(1), second.as_mut_ptr());
+        let s = unchecked_string(e, &*args, &mut first);
+        let escapes = unchecked_string(e, &*args.add(1), &mut second);
         (*ret).data.string = crate::text_unicode::reovim_text_escape(
             s,
             escapes,
@@ -3192,7 +3192,7 @@ evaluation!(f_printf, reovim_f_printf, (e, args: *mut Value, ret: *mut Value) ->
         let saved = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
         *crate::startup::globals_retired::did_emsg.get().cast::<i32>() = 0;
         let mut buf = [0u8; 65];
-        let fmt = unchecked_string(e, args, buf.as_mut_ptr());
+        let fmt = unchecked_string(e, &*args, &mut buf);
         let len = crate::format::output::reovim_vsnprintf_typval(ptr::null_mut(), 0, fmt, ptr::null_mut(), args.add(1));
         if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == 0 {
             let out = crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
@@ -3206,7 +3206,7 @@ evaluation!(f_str2float, reovim_f_str2float, (e, args: *mut Value, ret: *mut Val
     // SAFETY: sign is handled outside string2float exactly as in the builtin.
     unsafe {
         let mut buf = [0u8; 65];
-        let mut p = whitespace(unchecked_string(e, args, buf.as_mut_ptr()).cast_mut());
+        let mut p = whitespace(unchecked_string(e, &*args, &mut buf).cast_mut());
         let negative = *p == b'-';
         if matches!(*p, b'+' | b'-') {
             p = whitespace(p.add(1));
@@ -3295,7 +3295,7 @@ evaluation!(f_exists, reovim_f_exists, (e, args: *mut Value, ret: *mut Value) ->
     // SAFETY: each namespace preserves original expansion/lookup and trailing-input handling.
     unsafe {
         let mut buf = [0u8; 65];
-        let mut p = unchecked_string(e, args, buf.as_mut_ptr());
+        let mut p = unchecked_string(e, &*args, &mut buf);
         let n = match *p {
             b'$' => {
                 if eval_host::environment_exists(p.add(1), false) {
@@ -3432,7 +3432,7 @@ evaluation!(f_call, reovim_f_call, (e, args: *mut Value, ret: *mut Value) -> (),
                     owned = true;
                     crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_register_table(args)
                 } else {
-                    unchecked_string(e, args, buf.as_mut_ptr()).cast_mut()
+                    unchecked_string(e, &*args, &mut buf).cast_mut()
                 }
             }
         };
@@ -3674,14 +3674,14 @@ evaluation!(f_rand, reovim_f_rand, (e, args: *mut Value, ret: *mut Value) -> (),
                 }
             } else {
                 let mut buf = [0u8; 65];
-                (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), unchecked_string(e, args, buf.as_mut_ptr()));
+                (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), unchecked_string(e, &*args, &mut buf));
                 (*ret).kind = NUMBER;
                 (*ret).data.number = -1;
                 return;
             }
         } else {
             let mut buf = [0u8; 65];
-            (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), unchecked_string(e, args, buf.as_mut_ptr()));
+            (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), unchecked_string(e, &*args, &mut buf));
             (*ret).kind = NUMBER;
             (*ret).data.number = -1;
             return;
@@ -3973,9 +3973,7 @@ impl Default for WindowSwitch {
     }
 }
 #[inline]
-unsafe fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name: *const u8, tv: *mut Value) {
-    // SAFETY: `name` is a valid NUL-terminated C string; `set_var` only borrows the prefix buffer.
-    let name_bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name_bytes: &[u8], tv: &mut Value) {
     let full_len = name_bytes.len() + 2;
     let mut stack = [0u8; 128];
     let mut heap = Vec::new();
@@ -4015,7 +4013,7 @@ evaluation!(f_setbufvar, reovim_f_setbufvar, (e, args: *mut Value, _ret: *mut Va
         } else {
             let original = *eval_host::current_buffer();
             *eval_host::current_buffer() = buffer;
-            set_scoped_variable(e, b'b', name, args.add(2));
+            set_scoped_variable(e, b'b', core::ffi::CStr::from_ptr(name.cast()).to_bytes(), &mut *args.add(2));
             *eval_host::current_buffer() = original;
         }
     }
@@ -4035,7 +4033,7 @@ evaluation!(f_settabvar, reovim_f_settabvar, (e, args: *mut Value, _ret: *mut Va
         let original = *eval_host::current_tab();
         let last = *eval_host::last_tab();
         eval_host::goto_tab(tab, false, false);
-        set_scoped_variable(e, b't', name, args.add(2));
+        set_scoped_variable(e, b't', core::ffi::CStr::from_ptr(name.cast()).to_bytes(), &mut *args.add(2));
         if eval_host::valid_tab(original) {
             eval_host::goto_tab(original, false, false);
             if eval_host::valid_tab(last) {
@@ -4068,7 +4066,7 @@ evaluation!(setwinvar, reovim_setwinvar, (e, args: *mut Value, offset: i32) -> (
             if *name == b'&' {
                 set_option_from_tv(e, name.add(1), tv);
             } else {
-                set_scoped_variable(e, b'w', name, tv);
+                set_scoped_variable(e, b'w', core::ffi::CStr::from_ptr(name.cast()).to_bytes(), &mut *tv);
             }
         }
         if switch {
@@ -4127,7 +4125,7 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
                                 .byte_add(crate::value::window::TAB_WINVAR)
                                 .cast::<DictItem>(),
                         };
-                        copy_temporary(ptr::addr_of!((*item).value), ret);
+                        copy_temporary(&(*item).value, &mut *ret);
                         done = true;
                     } else {
                         let dict = match scope as u8 {
@@ -4150,7 +4148,7 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
                             0,
                         );
                         if !item.is_null() {
-                            copy_temporary(ptr::addr_of!((*item).value), ret);
+                            copy_temporary(&(*item).value, &mut *ret);
                             done = true;
                         }
                     }
@@ -4161,7 +4159,7 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
             }
         }
         if !done && (*default).kind != UNKNOWN {
-            copy_temporary(default, ret);
+            copy_temporary(&*default, &mut *ret);
         }
     }
 });
@@ -4292,7 +4290,7 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e, args: *mut Value, ret: *mut
         let mut namebuf = [0u8; 65];
         let blob = (*args.add(1)).kind != UNKNOWN
             && std::ffi::CStr::from_ptr(
-                unchecked_string(e, args.add(1), namebuf.as_mut_ptr()).cast(),
+                unchecked_string(e, &*args.add(1), &mut namebuf).cast(),
             )
             .to_bytes()
                 == b"B";
@@ -4547,7 +4545,7 @@ evaluation!(f_get, reovim_f_get, (e, args: *mut Value, ret: *mut Value) -> (), {
                 let d = (*args).data.dict;
                 if !d.is_null() {
                     let mut buf = [0u8; 65];
-                    let name = unchecked_string(e, args.add(1), buf.as_mut_ptr());
+                    let name = unchecked_string(e, &*args.add(1), &mut buf);
                     let item = dict_find(d, name, -1);
                     if !item.is_null() {
                         source = ptr::addr_of_mut!((*item).value);
@@ -4564,7 +4562,7 @@ evaluation!(f_get, reovim_f_get, (e, args: *mut Value, ret: *mut Value) -> (), {
                 };
                 if !partial.is_null() {
                     let mut buf = [0u8; 65];
-                    let what = unchecked_string(e, args.add(1), buf.as_mut_ptr());
+                    let what = unchecked_string(e, &*args.add(1), &mut buf);
                     let bytes = std::ffi::CStr::from_ptr(what.cast()).to_bytes();
                     let mut is_dict = false;
                     match bytes {
@@ -4655,10 +4653,10 @@ evaluation!(f_get, reovim_f_get, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
         if source.is_null() {
             if (*args.add(2)).kind != UNKNOWN {
-                copy_temporary(args.add(2), ret);
+                copy_temporary(&*args.add(2), &mut *ret);
             }
         } else {
-            copy_temporary(source, ret);
+            copy_temporary(&*source, &mut *ret);
         }
     }
 });
@@ -4676,7 +4674,7 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
             }
             _ => {
                 string = true;
-                unchecked_string(e, args, buf.as_mut_ptr()).cast_mut()
+                unchecked_string(e, &*args, &mut buf).cast_mut()
             }
         };
         let mut translated = ptr::null_mut();
@@ -4699,7 +4697,7 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
             || (funcref && translated.is_null())
         {
             let detail = if string {
-                unchecked_string(e, args, buf.as_mut_ptr())
+                unchecked_string(e, &*args, &mut buf)
             } else {
                 name
             };
@@ -4776,8 +4774,8 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                     let mut index = 0;
                     while index < old {
                         copy_temporary(
-                            (*arg_partial).argv.add(index as usize),
-                            (*partial).argv.add(index as usize),
+                            &*(*arg_partial).argv.add(index as usize),
+                            &mut *(*partial).argv.add(index as usize),
                         );
                         index += 1;
                     }
@@ -4785,8 +4783,8 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                         let mut item = first(list);
                         while !item.is_null() {
                             copy_temporary(
-                                ptr::addr_of!((*item).value),
-                                (*partial).argv.add(index as usize),
+                                &(*item).value,
+                                &mut *(*partial).argv.add(index as usize),
                             );
                             index += 1;
                             item = (*item).next;
@@ -4833,7 +4831,7 @@ evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (
         let _cpo = CpoptionsGuard::enter_empty();
         let mut buf = [0u8; 65];
         let mut patbuf = [0u8; 65];
-        let mut text = unchecked_string(e, args, buf.as_mut_ptr());
+        let mut text = unchecked_string(e, &*args, &mut buf);
         let mut pattern = ptr::null();
         let mut error = false;
         let mut keep = false;
@@ -4887,23 +4885,24 @@ evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (
     }
 });
 #[inline]
-unsafe fn submatches(_e: &EvaluatorFrame, args: *const Value, index: usize) -> Result<bool, ()> {
-    // SAFETY: optional dict key accepts BOOL exclusively, unlike general numeric truth conversion.
+fn submatches(_e: &EvaluatorFrame, opt: &Value) -> Result<bool, ()> {
+    if opt.kind == UNKNOWN {
+        return Ok(false);
+    }
+    // SAFETY: `opt` is a valid non-UNKNOWN Value; optional dict key accepts BOOL exclusively.
     unsafe {
-        if (*args.add(index)).kind != UNKNOWN {
-            let dict = (*args.add(index)).data.dict;
-            if !dict.is_null() {
-                let item = dict_find(dict, c"submatches".as_ptr().cast(), 10);
-                if !item.is_null() {
-                    if (*item).value.kind != BOOL {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            eval_host::invalid_argument_value(),
-                            c"submatches".as_ptr().cast(),
-                        );
-                        return Err(());
-                    }
-                    return Ok((*item).value.data.small == 1);
+        let dict = opt.data.dict;
+        if !dict.is_null() {
+            let item = dict_find(dict, c"submatches".as_ptr().cast(), 10);
+            if !item.is_null() {
+                if (*item).value.kind != BOOL {
+                    (crate::value::typval_retired::reovim_value_string_error)(
+                        eval_host::invalid_argument_value(),
+                        c"submatches".as_ptr().cast(),
+                    );
+                    return Err(());
                 }
+                return Ok((*item).value.data.small == 1);
             }
         }
         Ok(false)
@@ -4987,7 +4986,7 @@ evaluation!(f_matchstrlist, reovim_f_matchstrlist, (e, args: *mut Value, ret: *m
         let program = crate::regex::reovim_vim_regcomp(pattern, 3).cast::<c_void>();
         if !program.is_null() {
             let mut reg = RegMatch::new(program, *eval_host::ignorecase() != 0);
-            if let Ok(sub) = submatches(e, args, 2) {
+            if let Ok(sub) = submatches(e, &*args.add(2)) {
                 let mut index = 0i32;
                 let mut item = first(list);
                 while !item.is_null() {
@@ -5032,7 +5031,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
                 let mut buf = [0u8; 65];
                 (crate::value::typval_retired::reovim_value_string_error)(
                     eval_host::invalid_buffer_name(),
-                    unchecked_string(e, args, buf.as_mut_ptr()),
+                    unchecked_string(e, &*args, &mut buf),
                 );
             }
             return;
@@ -5046,7 +5045,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
             return;
         }
         let mut buf = [0u8; 65];
-        let pattern = unchecked_string(e, args.add(1), buf.as_mut_ptr());
+        let pattern = unchecked_string(e, &*args.add(1), &mut buf);
         let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
         let mut start = tv_get_lnum_buf(&e.expression, args.add(2), buffer);
         if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() > before {
@@ -5065,7 +5064,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
             return;
         }
         end = end.min(crate::value::expression::evaluator::retired::hosts::reovim_expression_line_count(buffer) as i32);
-        let Ok(sub) = submatches(e, args, 4) else {
+        let Ok(sub) = submatches(e, &*args.add(4)) else {
             return;
         };
         let _cpo = CpoptionsGuard::enter_empty();
@@ -5123,7 +5122,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                 text = ptr::null();
                 expr = ptr::null();
             } else {
-                text = unchecked_string(e, args, textbuf.as_mut_ptr());
+                text = unchecked_string(e, &*args, &mut textbuf);
                 expr = text;
                 len = garray::string_len(text) as i64;
             }
@@ -5257,7 +5256,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                     }
                     MatchKind::MatchStr => {
                         if !list.is_null() {
-                            copy_temporary(ptr::addr_of!((*item).value), ret);
+                            copy_temporary(&(*item).value, &mut *ret);
                         } else {
                             let start = reg.start[0];
                             (*ret).data.string = duplicate(

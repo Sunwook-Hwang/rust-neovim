@@ -57,54 +57,52 @@ builtin!(reovim_builtin_serverstop, (args, ret), {
         (*ret).data.number = i64::from(crate::event::server::reovim_server_stop(address, false));
     }
 });
-pub(crate) unsafe fn state_char(array: *mut GArray, include: *const u8, character: u8) {
-    // SAFETY: `array` is a live `garray_T*` and `include` is null or a NUL-terminated string.
-    unsafe {
-        if include.is_null()
-            || !crate::text_unicode::reovim_text_strchr(include, i32::from(character)).is_null()
-        {
+pub(crate) fn state_char(array: &mut GArray, include: Option<&[u8]>, character: u8) {
+    if include.is_none_or(|s| s.contains(&character)) {
+        // SAFETY: `array` is a live `garray_T` on the editor main thread.
+        unsafe {
             garray::reovim_ga_append(array, character);
         }
     }
 }
 builtin!(reovim_builtin_state, (args, ret), {
-    let mut array_storage = crate::value::expression::empty_byte_garray(20);
-    let array: *mut GArray = &mut array_storage;
+    let mut array = crate::value::expression::empty_byte_garray(20);
     let include = if (*args).kind != UNKNOWN {
-        string(args)
+        let s = string(args);
+        (!s.is_null()).then(|| core::ffi::CStr::from_ptr(s.cast()).to_bytes())
     } else {
-        ptr::null()
+        None
     };
     use crate::value::expression::evaluator::lifecycle;
     if !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
         && *bfr::typebuf_length() == 0
         && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0)
     {
-        state_char(array, include, b'm');
+        state_char(&mut array, include, b'm');
     }
     if crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending() {
-        state_char(array, include, b'o');
+        state_char(&mut array, include, b'o');
     }
     if reovim_base::editor_globals::autocmd_busy() != 0 {
-        state_char(array, include, b'x');
+        state_char(&mut array, include, b'x');
     }
     if crate::value::expression::evaluator::funcs_retired::native::ins_compl_active() {
-        state_char(array, include, b'a');
+        state_char(&mut array, include, b'a');
     }
     if !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state() {
-        state_char(array, include, b'S');
+        state_char(&mut array, include, b'S');
     }
     let mut index = 0;
     let depth = *crate::value::expression::evaluator::eval_host::callback_depth();
     while index < depth && index < 3 {
-        state_char(array, include, b'c');
+        state_char(&mut array, include, b'c');
         index += 1;
     }
     if *bfr::message_scrolled() > 0 {
-        state_char(array, include, b's');
+        state_char(&mut array, include, b's');
     }
     (*ret).kind = STRING;
-    (*ret).data.string = (*array).data.cast();
+    (*ret).data.string = array.data.cast();
 });
 builtin!(reovim_builtin_getcharsearch, (_args, ret), {
     reovim_tv_dict_alloc_ret(ret);

@@ -1495,7 +1495,7 @@ expression!(extend_list, reovim_extend_list, (e, args: *mut Value, message: *con
         if error { if is_new { list_unref(one); } return; }
         list_extend(one,two,item);
         if is_new { ptr::write(ret,Value{kind:LIST,lock:0,data:Payload{list:one}}); }
-        else { copy_temporary(args,ret); }
+        else { copy_temporary(&*args,&mut *ret); }
     }
 });
 expression!(extend_dict, reovim_extend_dict, (e, args: *mut Value, message: *const u8, is_new: bool, ret: *mut Value) -> (), {
@@ -1503,7 +1503,7 @@ expression!(extend_dict, reovim_extend_dict, (e, args: *mut Value, message: *con
     unsafe {
         let mut one=(*args).data.dict; let two=(*args.add(1)).data.dict;
         if one.is_null() { assert!(value_check_lock(e,2,message,crate::value::TV_TRANSLATE)); return; }
-        if two.is_null() { copy_temporary(args,ret); return; }
+        if two.is_null() { copy_temporary(&*args,&mut *ret); return; }
         if !is_new && value_check_lock(e,(*one).lock,message,crate::value::TV_TRANSLATE) { return; }
         if is_new { one=dict_copy(ptr::null(),one,false,crate::value::expression::evaluator::retired::get_copyID()); if one.is_null() { return; } }
         let mut buf=[0u8;65]; let mut action=c"force".as_ptr().cast::<u8>();
@@ -1522,7 +1522,7 @@ expression!(extend_dict, reovim_extend_dict, (e, args: *mut Value, message: *con
             }
         }
         dict_extend(one,two,action);
-        if is_new { ptr::write(ret,Value{kind:DICT,lock:0,data:Payload{dict:one}}); } else { copy_temporary(args,ret); }
+        if is_new { ptr::write(ret,Value{kind:DICT,lock:0,data:Payload{dict:one}}); } else { copy_temporary(&*args,&mut *ret); }
     }
 });
 expression!(extend, reovim_extend, (e, args: *mut Value, ret: *mut Value, message: *mut u8, is_new: bool) -> (), {
@@ -1538,8 +1538,8 @@ expression!(f_add, reovim_f_add, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         (*ret).data.number=1; let message=c"add() argument".as_ptr().cast();
         match (*args).kind {
-            LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null() {2}else{(*l).lock},message,crate::value::TV_TRANSLATE) { list_append_tv(l,args.add(1)); copy_temporary(args,ret); } },
-            BLOB=>{ let b=(*args).data.blob; if !b.is_null() && !value_check_lock(e,(*b).lock,message,crate::value::TV_TRANSLATE) { let mut error=false; let n=value_number(args.add(1),&mut error); if !error { garray::reovim_ga_append(ptr::addr_of_mut!((*b).array),n as u8); copy_temporary(args,ret); } } },
+            LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null() {2}else{(*l).lock},message,crate::value::TV_TRANSLATE) { list_append_tv(l,args.add(1)); copy_temporary(&*args,&mut *ret); } },
+            BLOB=>{ let b=(*args).data.blob; if !b.is_null() && !value_check_lock(e,(*b).lock,message,crate::value::TV_TRANSLATE) { let mut error=false; let n=value_number(args.add(1),&mut error); if !error { garray::reovim_ga_append(ptr::addr_of_mut!((*b).array),n as u8); copy_temporary(&*args,&mut *ret); } } },
             _=>(crate::value::typval_retired::reovim_value_message)(c"E897: List or Blob required".as_ptr().cast()),
         }
     }
@@ -1562,13 +1562,13 @@ expression!(f_insert, reovim_f_insert, (e, args: *mut Value, ret: *mut Value) ->
             slice.copy_within(before as usize..len as usize, before as usize + 1);
             slice[before as usize] = n as u8;
             (*b).array.len += 1;
-            copy_temporary(args, ret);
+            copy_temporary(&*args, &mut *ret);
         } else if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_string_error)(c"E899: Argument of %s must be a List or Blob".as_ptr().cast(),c"insert()".as_ptr().cast()); }
         else {
             let l=(*args).data.list; if value_check_lock(e,if l.is_null(){2}else{(*l).lock},message,crate::value::TV_TRANSLATE) { return; }
             let before=if (*args.add(2)).kind==UNKNOWN {0}else{value_number(args.add(2),&mut error)}; if error { return; }
             let item=if before==i64::from(list_len(l)) { ptr::null_mut() } else { let p=list_find(l,before as i32); if p.is_null() { (crate::value::typval_retired::reovim_value_number_error)(crate::value::host::list_index_error(),before); return; } p };
-            list_insert_tv(l,args.add(1),item); copy_temporary(args,ret);
+            list_insert_tv(l,args.add(1),item); copy_temporary(&*args,&mut *ret);
         }
     }
 });
@@ -1770,9 +1770,10 @@ expression!(tv_dict_watcher_matches, reovim_tv_dict_watcher_matches, (_e, w: *mu
     }
 });
 #[inline]
-unsafe fn watcher(node: *mut Queue) -> *mut DictWatcher {
-    // SAFETY: node belongs to a live DictWatcher whose actual C offset is checked by the ABI driver.
-    unsafe { node.cast::<u8>().sub(offset_of!(DictWatcher, node)).cast() }
+fn watcher(node: *mut Queue) -> *mut DictWatcher {
+    node.cast::<u8>()
+        .wrapping_sub(offset_of!(DictWatcher, node))
+        .cast()
 }
 #[inline]
 unsafe fn unlink(node: *mut Queue) {
@@ -1942,18 +1943,13 @@ expression!(f_join, reovim_f_join, (e, args: *mut Value, ret: *mut Value) -> (),
     }
 });
 #[inline(always)]
-unsafe fn copy_temporary(from: *const Value, to: *mut Value) {
-    // SAFETY: match tv_copy's self-alias contract and copy inactive bytes without
-    // reading them as an integer. Owning values retain the general kernel.
+fn copy_temporary(from: &Value, to: &mut Value) {
+    // SAFETY: `from` and `to` are disjoint valid Values; copy payload bytes for scalars or delegate owning values.
     unsafe {
-        if matches!((*from).kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-            (*to).kind = (*from).kind;
-            (*to).lock = 0;
-            ptr::copy(
-                ptr::addr_of!((*from).data),
-                ptr::addr_of_mut!((*to).data),
-                1,
-            );
+        if matches!(from.kind, NUMBER | FLOAT | BOOL | SPECIAL) {
+            to.kind = from.kind;
+            to.lock = 0;
+            ptr::copy_nonoverlapping(ptr::addr_of!(from.data), ptr::addr_of_mut!(to.data), 1);
         } else {
             value_copy(from, to);
         }
@@ -1992,7 +1988,7 @@ unsafe fn filter_map_one_inner<const MODE: i32, const KNOWN_STRING: bool>(
                 (*val).data.string = duplicate(string, string_length);
             }
         } else {
-            copy_temporary(tv, val);
+            copy_temporary(&*tv, &mut *val);
         }
         (*newtv).kind = UNKNOWN;
         let result;
@@ -2402,7 +2398,7 @@ expression!(filter_map, reovim_filter_map, (e, args: *mut Value, ret: *mut Value
         let name = name_cstr.as_ptr().cast();
         let message = msg_cstr.as_ptr().cast();
         if mode != 2 && (*args).kind != STRING {
-            copy_temporary(args, ret);
+            copy_temporary(&*args, &mut *ret);
         }
         if !matches!((*args).kind, BLOB | LIST | DICT | STRING) {
             (crate::value::typval_retired::reovim_value_string_error)(
@@ -2536,7 +2532,7 @@ expression!(indexof_list, reovim_indexof_list, (e, l: *mut List, start: i64, exp
         while !item.is_null() {
             (*key).data.number = idx;
             let val = e.variable(1);
-            copy_temporary(ptr::addr_of!((*item).value), val);
+            copy_temporary(&(*item).value, &mut *val);
             let found = indexof_eval_expr(e, expr) != 0;
             clear_value(val);
             if found {
@@ -2620,13 +2616,13 @@ expression!(reduce_blob, reovim_reduce_blob, (e, args: *mut Value, expr: *mut Va
                     number: i64::from(*(*b).array.data),
                 },
             };
-            copy_temporary(&initial, ret);
+            copy_temporary(&initial, &mut *ret);
             index = 1;
         } else {
             if tv_check_for_number_arg(e, args, 2) == 0 {
                 return;
             }
-            copy_temporary(args.add(2), ret);
+            copy_temporary(&*args.add(2), &mut *ret);
         }
         while index < blob_len(b) {
             let mut argv = [empty_value(); 3];
@@ -2669,10 +2665,10 @@ expression!(reduce_list, reovim_reduce_list, (e, args: *mut Value, expr: *mut Va
                 );
                 return;
             }
-            copy_temporary(ptr::addr_of!((*item).value), ret);
+            copy_temporary(&(*item).value, &mut *ret);
             item = (*item).next;
         } else {
-            copy_temporary(args.add(2), ret);
+            copy_temporary(&*args.add(2), &mut *ret);
         }
         if l.is_null() {
             return;
@@ -2737,7 +2733,7 @@ expression!(reduce_string, reovim_reduce_string, (e, args: *mut Value, expr: *mu
             if tv_check_for_string_arg(e, args, 2) == 0 {
                 return;
             }
-            copy_temporary(args.add(2), ret);
+            copy_temporary(&*args.add(2), &mut *ret);
         }
         while *p != 0 {
             let mut argv = [empty_value(); 3];
