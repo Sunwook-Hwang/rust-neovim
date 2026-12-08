@@ -69,19 +69,13 @@ pub(super) fn is_buffer_size_query(value: i32) -> bool {
 
 #[inline(never)]
 pub(super) unsafe fn alloc(s: LuvStack, kind: HandleKind) -> RawHandle {
-    let slot = s
-        .inner()
-        .new_userdata(size_of::<RawHandle>())
-        .cast::<RawHandle>();
-    // SAFETY: `uv::handle_size` returns the exact libuv struct size for `kind`; `slot` holds `RawHandle`.
-    unsafe {
-        let h = mem::malloc(uv::handle_size(kind as i32));
-        if h.is_null() {
-            s.raise_error("out of memory");
-        }
-        slot.write(h);
-        h
+    // SAFETY: `uv::handle_size` returns the exact libuv struct size for `kind`.
+    let h = unsafe { mem::malloc(uv::handle_size(kind as i32)) };
+    if h.is_null() {
+        s.raise_error("out of memory");
     }
+    s.inner().push_copy_userdata(h);
+    h
 }
 
 pub(super) unsafe fn discard_uninitialized(s: LuvStack, h: RawHandle) {
@@ -133,17 +127,10 @@ pub(super) fn check_member(s: LuvStack, index: i32, registry: &CStr, message: &C
             s.raw_get(-2);
             if s.to_bool(-1) {
                 s.set_top(top);
-                let slot = s.inner().to_userdata(absolute).cast::<RawHandle>();
-                // SAFETY: Membership in `registry` confirms `slot` is a `RawHandle` userdata.
-                let h = unsafe {
-                    let h = slot.read();
-                    if !h.is_null() && !data(h).is_null() {
-                        Some(h)
-                    } else {
-                        None
-                    }
-                };
-                if let Some(h) = h {
+                if let Some(h) = s.inner().read_copy_userdata::<RawHandle>(absolute)
+                    // SAFETY: Membership in `registry` confirms `h` is a `RawHandle` userdata.
+                    && !h.is_null() && unsafe { !data(h).is_null() }
+                {
                     return h;
                 }
             }
@@ -160,20 +147,12 @@ pub(super) fn check(s: LuvStack, index: i32) -> RawHandle {
 #[inline(never)]
 pub(super) fn check_kind(s: LuvStack, index: i32, kind: HandleKind) -> RawHandle {
     let name = kind.metatable();
-    let slot = s.inner().check_udata(index, name).cast::<RawHandle>();
-    if s.obj_len(index) == size_of::<RawHandle>() {
-        // SAFETY: `check_udata` validates the concrete metatable before reading `RawHandle`.
-        let h = unsafe {
-            let h = slot.read();
-            if !h.is_null() && uv::kind(h) == kind as i32 && !data(h).is_null() {
-                Some(h)
-            } else {
-                None
-            }
-        };
-        if let Some(h) = h {
-            return h;
-        }
+    let _ = s.inner().check_udata(index, name);
+    if let Some(h) = s.inner().read_copy_userdata::<RawHandle>(index)
+        // SAFETY: `check_udata` validated the concrete metatable before inspecting `h`.
+        && !h.is_null() && unsafe { uv::kind(h) == kind as i32 && !data(h).is_null() }
+    {
+        return h;
     }
     let msg = std::ffi::CString::new(format!("Expected {}_t", name.to_string_lossy()))
         .unwrap_or_else(|_| std::ffi::CString::new("Expected uv handle").unwrap());

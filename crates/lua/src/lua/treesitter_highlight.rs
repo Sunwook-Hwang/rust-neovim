@@ -7,27 +7,20 @@
 
 use super::{TsMeta, check_udata, reovim_ts_query_check};
 use crate::allocation::xfree;
-use crate::ffi::{
-    luajit::{
-        lua_checkstack, lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean,
-        lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawseti,
-        lua_setmetatable, lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata,
-    },
-    treesitter::{
-        Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant,
-        ts_node_end_byte, ts_node_end_point, ts_node_is_null, ts_node_named_child,
-        ts_node_named_child_count, ts_node_parent, ts_node_start_byte, ts_node_start_point,
-        ts_node_type, ts_query_capture_count, ts_query_capture_name_for_id, ts_query_cursor_delete,
-        ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_capture,
-        ts_query_cursor_next_match, ts_query_cursor_remove_match, ts_query_cursor_set_match_limit,
-        ts_query_cursor_set_point_range, ts_query_pattern_count, ts_query_predicates_for_pattern,
-        ts_query_string_value_for_id, ts_tree_included_ranges, ts_tree_root_node,
-    },
+use crate::ffi::treesitter::{
+    Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant, ts_node_end_byte,
+    ts_node_end_point, ts_node_is_null, ts_node_named_child, ts_node_named_child_count,
+    ts_node_parent, ts_node_start_byte, ts_node_start_point, ts_node_type, ts_query_capture_count,
+    ts_query_capture_name_for_id, ts_query_cursor_delete, ts_query_cursor_exec,
+    ts_query_cursor_new, ts_query_cursor_next_capture, ts_query_cursor_next_match,
+    ts_query_cursor_remove_match, ts_query_cursor_set_match_limit, ts_query_cursor_set_point_range,
+    ts_query_pattern_count, ts_query_predicates_for_pattern, ts_query_string_value_for_id,
+    ts_tree_included_ranges, ts_tree_root_node,
 };
 use crate::lua::stack::LuaStack;
 use core::{
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, size_of},
+    mem::MaybeUninit,
     ptr,
 };
 use std::collections::HashMap;
@@ -1197,62 +1190,60 @@ extern "C-unwind" fn ts_cursor_close(lua: LuaStack) -> i32 {
 ///     subtree_counter, on_spell, base_priority)`
 /// Returns `(ok, next_row, next_col, cursor_or_nil, root_skipped)`.
 extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
-    let s = lua.as_ptr();
-    // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; all tree-sitter and
+    let buf = lua.to_integer(1) as i32;
+    let ns = lua.to_integer(2) as i64;
+    let next_row_f = lua.to_number(7);
+    let next_col_f = lua.to_number(8);
+    let range_start = Point {
+        row: lua.to_integer(9).max(0) as u32,
+        column: lua.to_integer(10).max(0) as u32,
+    };
+    let range_end = Point {
+        row: lua.to_integer(11).max(0) as u32,
+        column: lua.to_integer(12).max(0) as u32,
+    };
+    let subtree_counter = lua.to_integer(13).clamp(0, u16::MAX as isize) as u16;
+    let on_spell = lua.to_bool(14);
+    let base_priority = lua.to_integer(15).clamp(0, u16::MAX as isize) as u16;
+
+    // SAFETY: Arguments are validated via `check_udata`; all tree-sitter and
     // decoration calls execute on the main editor thread within a live decoration provider frame.
     unsafe {
-        let buf = lua_tointeger(s, 1) as i32;
-        let ns = lua_tointeger(s, 2) as i64;
         let Some((buf_ptr, line_count)) = reovim_ui::api::extmark::ephemeral_decor_context(buf, ns)
         else {
-            lua_pushboolean(s, 0);
+            lua.push_bool(false);
             return 1;
         };
 
-        let tstree = *check_udata(LuaStack::from_raw(s), 3, TsMeta::Tree).cast::<*const c_void>();
+        let tstree = *check_udata(lua, 3, TsMeta::Tree).cast::<*const c_void>();
         let tsquery = reovim_ts_query_check(lua, 4);
-        let plan_ptr =
-            *luaL_checkudata(s, 5, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
+        let plan_ptr = *lua.check_udata(5, PLAN_META).cast::<*mut TsHighlightPlan>();
         if tstree.is_null() || plan_ptr.is_null() {
-            lua_pushboolean(s, 0);
+            lua.push_bool(false);
             return 1;
         }
         let plan = &*plan_ptr;
-
-        let next_row_f = lua_tonumber(s, 7);
-        let next_col_f = lua_tonumber(s, 8);
-        let range_start = Point {
-            row: lua_tointeger(s, 9).max(0) as u32,
-            column: lua_tointeger(s, 10).max(0) as u32,
-        };
-        let range_end = Point {
-            row: lua_tointeger(s, 11).max(0) as u32,
-            column: lua_tointeger(s, 12).max(0) as u32,
-        };
-        let subtree_counter = lua_tointeger(s, 13).clamp(0, u16::MAX as isize) as u16;
-        let on_spell = lua_toboolean(s, 14) != 0;
-        let base_priority = lua_tointeger(s, 15).clamp(0, u16::MAX as isize) as u16;
 
         let root_node = ts_tree_root_node(tstree);
         let root_start = ts_node_start_point(root_node);
         let root_end = ts_node_end_point(root_node);
 
         if !range_intercepts(root_start, root_end, range_start, range_end) {
-            lua_pushboolean(s, 1);
-            lua_pushnumber(s, f64::from(root_start.row));
-            lua_pushnumber(s, f64::from(root_start.column));
-            lua_pushvalue(s, 6);
-            lua_pushboolean(s, 1);
+            lua.push_bool(true);
+            lua.push_number(f64::from(root_start.row));
+            lua.push_number(f64::from(root_start.column));
+            lua.push_value(6);
+            lua.push_bool(true);
             return 5;
         }
 
         // Already exhausted on a prior call: do not re-create a cursor.
         if next_row_f >= f64::from(u32::MAX) || next_row_f.is_infinite() {
-            lua_pushboolean(s, 1);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnil(s);
-            lua_pushboolean(s, 0);
+            lua.push_bool(true);
+            lua.push_number(f64::INFINITY);
+            lua.push_number(f64::INFINITY);
+            lua.push_nil();
+            lua.push_bool(false);
             return 5;
         }
 
@@ -1339,18 +1330,18 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                 Some(())
             });
             if hit.is_some() {
-                if lua_type(s, 6) != LUA_TNIL {
-                    let ud = luaL_checkudata(s, 6, CURSOR_META.as_ptr().cast())
-                        .cast::<*mut TsHighlightCursor>();
-                    if !(*ud).is_null() {
-                        (**ud).close();
-                    }
+                if lua.type_at(6) != LUA_TNIL {
+                    let _ = lua.with_boxed_mut::<TsHighlightCursor, _>(
+                        6,
+                        CURSOR_META,
+                        TsHighlightCursor::close,
+                    );
                 }
-                lua_pushboolean(s, 1);
-                lua_pushnumber(s, f64::from(range_end.row));
-                lua_pushnumber(s, 0.0);
-                lua_pushnil(s);
-                lua_pushboolean(s, 0);
+                lua.push_bool(true);
+                lua.push_number(f64::from(range_end.row));
+                lua.push_number(0.0);
+                lua.push_nil();
+                lua.push_bool(false);
                 return 5;
             }
         }
@@ -1360,26 +1351,22 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             column: next_col_f.max(0.0) as u32,
         };
 
-        if lua_checkstack(s, 8) == 0 {
-            lua_pushboolean(s, 0);
+        if !lua.check_stack(8) {
+            lua.push_bool(false);
             return 1;
         }
-        let cursor_is_nil = lua_type(s, 6) == LUA_TNIL;
+        let cursor_is_nil = lua.type_at(6) == LUA_TNIL;
         let need_exec = cursor_is_nil || pos_lt(next_pos, range_start);
 
         let cursor_ud_idx = if cursor_is_nil {
-            let ud = lua_newuserdata(s, size_of::<*mut TsHighlightCursor>())
-                .cast::<*mut TsHighlightCursor>();
-            *ud = ptr::null_mut();
-            lua_getfield(s, -10000, CURSOR_META.as_ptr().cast());
-            lua_setmetatable(s, -2);
-            *ud = Box::into_raw(Box::new(TsHighlightCursor::new()));
-            crate::ffi::luajit::lua_gettop(s)
+            lua.push_boxed(TsHighlightCursor::new(), CURSOR_META);
+            lua.get_top()
         } else {
             6
         };
 
-        let state = &mut **luaL_checkudata(s, cursor_ud_idx, CURSOR_META.as_ptr().cast())
+        let state = &mut **lua
+            .check_udata(cursor_ud_idx, CURSOR_META)
             .cast::<*mut TsHighlightCursor>();
 
         let mut did_exec = false;
@@ -1468,7 +1455,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                             &mut state.rhs_scratch,
                         ) else {
                             state.close();
-                            lua_pushboolean(s, 0);
+                            lua.push_bool(false);
                             return 1;
                         };
                         if !ok {
@@ -1589,19 +1576,19 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
 
         if exhausted {
             state.close();
-            lua_pushboolean(s, 1);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnil(s);
-            lua_pushboolean(s, 0);
+            lua.push_bool(true);
+            lua.push_number(f64::INFINITY);
+            lua.push_number(f64::INFINITY);
+            lua.push_nil();
+            lua.push_bool(false);
             return 5;
         }
 
-        lua_pushboolean(s, 1);
-        lua_pushnumber(s, f64::from(next_pos.row));
-        lua_pushnumber(s, f64::from(next_pos.column));
-        lua_pushvalue(s, cursor_ud_idx);
-        lua_pushboolean(s, 0);
+        lua.push_bool(true);
+        lua.push_number(f64::from(next_pos.row));
+        lua.push_number(f64::from(next_pos.column));
+        lua.push_value(cursor_ud_idx);
+        lua.push_bool(false);
         5
     }
 }
@@ -1870,23 +1857,41 @@ fn push_range6(lua: LuaStack, r: [u32; 6]) {
 /// `{ pattern_1based, lang_kind, lang_str_or_nil, combined, ranges }`
 /// with `lang_kind`: `0 = literal/capture lang`, `1 = self`, `2 = parent`, `3 = filename`, `4 = none`.
 extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
-    let s = lua.as_ptr();
-    // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; the temporary
-    // `TSQueryCursor` is deterministically deleted before returning.
-    unsafe {
-        if lua_type(s, 1) != LUA_TNUMBER
-            || lua_type(s, 5) != LUA_TNUMBER
-            || lua_type(s, 6) != LUA_TNUMBER
-            || lua_checkstack(s, 12) == 0
-        {
-            lua_pushboolean(s, 0);
-            return 1;
+    if lua.type_at(1) != LUA_TNUMBER
+        || lua.type_at(5) != LUA_TNUMBER
+        || lua.type_at(6) != LUA_TNUMBER
+        || !lua.check_stack(12)
+    {
+        lua.push_bool(false);
+        return 1;
+    }
+    let buf = lua.to_integer(1) as i32;
+    let start_line = lua.to_number(5).clamp(0.0, f64::from(u32::MAX)) as u32;
+    let end_line = lua.to_number(6).clamp(0.0, f64::from(u32::MAX)) as u32;
+
+    struct InjResult {
+        pattern: u32,
+        lang_kind: u8,
+        lang_str: Option<Box<[u8]>>,
+        combined: bool,
+        ranges: Vec<[u32; 6]>,
+    }
+    struct PooledCursor(*mut c_void);
+    impl Drop for PooledCursor {
+        fn drop(&mut self) {
+            release_ts_cursor(self.0);
         }
-        let buf = lua_tointeger(s, 1) as i32;
+    }
+
+    // SAFETY: Arguments are validated via `check_udata`; `PooledCursor` deterministically
+    // returns the temporary `TSQueryCursor` to the pool on every exit path.
+    let results: Option<Option<Vec<InjResult>>> = unsafe {
         let buf_ptr = crate::api::helpers::find_buffer(buf);
         if buf_ptr.is_null() {
-            lua_pushboolean(s, 0);
-            return 1;
+            return {
+                lua.push_bool(false);
+                1
+            };
         }
         let mut err = reovim_state::script::api_object::ApiError {
             kind: -1,
@@ -1895,26 +1900,28 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
         let line_count = reovim_ui::api::buffer::entry_nvim_buf_line_count(buf, &mut err) as i32;
         if err.kind != -1 {
             reovim_ui::api::helpers::api_clear_error(&mut err);
-            lua_pushboolean(s, 0);
-            return 1;
+            return {
+                lua.push_bool(false);
+                1
+            };
         }
 
-        let tstree = *check_udata(LuaStack::from_raw(s), 2, TsMeta::Tree).cast::<*const c_void>();
+        let tstree = *check_udata(lua, 2, TsMeta::Tree).cast::<*const c_void>();
         let tsquery = reovim_ts_query_check(lua, 3);
-        let plan_ptr =
-            *luaL_checkudata(s, 4, INJ_PLAN_META.as_ptr().cast()).cast::<*mut TsInjectionPlan>();
+        let plan_ptr = *lua
+            .check_udata(4, INJ_PLAN_META)
+            .cast::<*mut TsInjectionPlan>();
         if tstree.is_null() || plan_ptr.is_null() {
-            lua_pushboolean(s, 0);
-            return 1;
+            return {
+                lua.push_bool(false);
+                1
+            };
         }
         let plan = &*plan_ptr;
 
-        let start_line = lua_tonumber(s, 5).clamp(0.0, f64::from(u32::MAX)) as u32;
-        let end_line = lua_tonumber(s, 6).clamp(0.0, f64::from(u32::MAX)) as u32;
-
-        let cursor = ts_query_cursor_new();
+        let cursor = PooledCursor(acquire_ts_cursor());
         ts_query_cursor_set_point_range(
-            cursor,
+            cursor.0,
             Point {
                 row: start_line,
                 column: 0,
@@ -1924,23 +1931,15 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                 column: 0,
             },
         );
-        ts_query_cursor_set_match_limit(cursor, MATCH_LIMIT);
-        ts_query_cursor_exec(cursor, tsquery, ts_tree_root_node(tstree));
+        ts_query_cursor_set_match_limit(cursor.0, MATCH_LIMIT);
+        ts_query_cursor_exec(cursor.0, tsquery, ts_tree_root_node(tstree));
 
         let mut scratch = Vec::new();
         let mut rhs_scratch = Vec::new();
-
-        struct InjResult {
-            pattern: u32,
-            lang_kind: u8,
-            lang_str: Option<Box<[u8]>>,
-            combined: bool,
-            ranges: Vec<[u32; 6]>,
-        }
         let mut results: Vec<InjResult> = Vec::new();
 
         let mut matched = MaybeUninit::<QueryMatch>::uninit();
-        while ts_query_cursor_next_match(cursor, matched.as_mut_ptr()) {
+        while ts_query_cursor_next_match(cursor.0, matched.as_mut_ptr()) {
             let matched = matched.assume_init();
             let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
                 continue;
@@ -1954,9 +1953,10 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                     &mut scratch,
                     &mut rhs_scratch,
                 ) else {
-                    ts_query_cursor_delete(cursor);
-                    lua_pushnil(s);
-                    return 1;
+                    return {
+                        lua.push_nil();
+                        1
+                    };
                 };
                 if !ok {
                     continue;
@@ -1999,9 +1999,10 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                             .find(|(c, _)| *c == cap.index)
                             .map(|(_, o)| *o);
                         let Some(base) = compute_range6_with_offset(buf, cap.node, offset) else {
-                            ts_query_cursor_delete(cursor);
-                            lua_pushnil(s);
-                            return 1;
+                            return {
+                                lua.push_nil();
+                                1
+                            };
                         };
                         let child_count = ts_node_named_child_count(cap.node);
                         if pat_plan.injection_include_children || child_count == 0 {
@@ -2040,41 +2041,43 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                 ranges,
             });
         }
+        Some(if results.is_empty() {
+            None
+        } else {
+            Some(results)
+        })
+    };
 
-        // Always delete the temporary C cursor immediately before pushing Lua tables.
-        ts_query_cursor_delete(cursor);
+    lua.push_bool(true);
+    let Some(Some(results)) = results else {
+        lua.push_nil();
+        return 2;
+    };
 
-        lua_pushboolean(s, 1);
-        if results.is_empty() {
-            lua_pushnil(s);
-            return 2;
+    lua.create_table(results.len() as i32, 0);
+    for (idx, item) in results.into_iter().enumerate() {
+        lua.create_table(5, 0);
+        lua.push_integer(item.pattern as isize);
+        lua.raw_seti(-2, 1);
+        lua.push_integer(item.lang_kind as isize);
+        lua.raw_seti(-2, 2);
+        if let Some(ls) = item.lang_str {
+            lua.push_bytes(&ls);
+        } else {
+            lua.push_nil();
         }
-
-        lua_createtable(s, results.len() as i32, 0);
-        for (idx, item) in results.into_iter().enumerate() {
-            lua_createtable(s, 5, 0);
-            lua_pushinteger(s, item.pattern as isize);
-            lua_rawseti(s, -2, 1);
-            lua_pushinteger(s, item.lang_kind as isize);
-            lua_rawseti(s, -2, 2);
-            if let Some(ls) = item.lang_str {
-                lua_pushlstring(s, ls.as_ptr(), ls.len());
-            } else {
-                lua_pushnil(s);
-            }
-            lua_rawseti(s, -2, 3);
-            lua_pushboolean(s, i32::from(item.combined));
-            lua_rawseti(s, -2, 4);
-            lua_createtable(s, item.ranges.len() as i32, 0);
-            for (ri, r) in item.ranges.into_iter().enumerate() {
-                push_range6(LuaStack::from_raw(s), r);
-                lua_rawseti(s, -2, (ri + 1) as i32);
-            }
-            lua_rawseti(s, -2, 5);
-            lua_rawseti(s, -2, (idx + 1) as i32);
+        lua.raw_seti(-2, 3);
+        lua.push_bool(item.combined);
+        lua.raw_seti(-2, 4);
+        lua.create_table(item.ranges.len() as i32, 0);
+        for (ri, r) in item.ranges.into_iter().enumerate() {
+            push_range6(lua, r);
+            lua.raw_seti(-2, (ri + 1) as i32);
         }
-        2
+        lua.raw_seti(-2, 5);
+        lua.raw_seti(-2, (idx + 1) as i32);
     }
+    2
 }
 
 /// Registers `vim.rvim.ts_*` functions on the `vim` table at the top of the Lua stack.

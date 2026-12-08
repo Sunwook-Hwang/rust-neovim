@@ -4,7 +4,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr;
 
-use crate::ffi::{libuv, luajit};
+use crate::ffi::libuv;
 use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 
 use super::posix as libc;
@@ -256,10 +256,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
         };
         let ret = libuv::uv_getaddrinfo((*ctx).loop_, raw_req, cb, node, service, hints_ptr);
         if ret < 0 {
-            let data = req::detach(raw_req);
-            req::cleanup(s, data);
-            s.set_top(-2);
-            return s.push_error(ret);
+            return req::finish_submit(s, raw_req, ret);
         }
         if cb_ref == NOREF {
             let ai = (*raw_req.cast::<UvGetAddrInfo>()).addrinfo;
@@ -334,11 +331,10 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
     unsafe {
         let ctx = context(s);
         let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed().assume_init();
-        let mut len = 0usize;
 
         s.get_field(1, c"ip");
         let ip: *const c_char = match s.type_at(-1) {
-            LUA_TSTRING => luajit::lua_tolstring(s.raw(), -1, &mut len).cast(),
+            LUA_TSTRING => s.check_cstr_ptr(-1).cast(),
             t if t <= 0 => ptr::null(),
             _ => s.arg_error(1, c"ip property must be string if set"),
         };
