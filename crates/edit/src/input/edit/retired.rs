@@ -29,7 +29,10 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
     unsafe {
         let window = *crate::value::marks::host::current_win();
         let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
-        let view = crate::value::marks::reovim_mark_view_make(window, cursor);
+        let view = crate::value::marks::reovim_mark_view_make(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window),
+            cursor,
+        );
         let buffer = (*crate::value::marks::host::current_buf()).cast::<u8>();
         let mark = buffer
             .add(B_LAST_INSERT)

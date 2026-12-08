@@ -2,9 +2,11 @@
 use super::*;
 use crate::value::mbyte::Position;
 use core::ffi::c_char;
+use reovim_state::typed_refs::{BufferRef, WindowRef};
 #[inline]
-unsafe fn is_prompt_buf(b: *mut c_void) -> bool {
-    unsafe { crate::storage::buffer::reovim_buffer_type(b, 4) }
+fn is_prompt_buf(b: BufferRef) -> bool {
+    // SAFETY: `BufferRef` carries a live buffer pointer.
+    unsafe { crate::storage::buffer::reovim_buffer_type(b.as_ptr(), 4) }
 }
 #[inline]
 fn is_pathsep_nocolon(c: i32) -> bool {
@@ -77,16 +79,6 @@ pub mod retired;
 #[path = "edit_upcall_exports.rs"]
 pub mod upcall_exports;
 
-macro_rules! export {
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
-        #[allow(unused_unsafe)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
 use crate::cursor::field;
 use crate::cursor::load;
 fn less(a: Position, b: Position) -> bool {
@@ -111,38 +103,43 @@ fn empty_mark(timestamp: u64) -> Mark {
         additional: ptr::null_mut(),
     }
 }
-unsafe fn free_mark(m: Mark) {
+pub fn reovim_free_fmark(m: Mark) {
+    // SAFETY: `m.additional` is null or owned heap memory allocated by Neovim.
     unsafe {
         crate::allocation::xfree(m.additional);
     }
 }
-unsafe fn free_extended(m: ExtendedMark) {
+use reovim_free_fmark as free_mark;
+
+pub fn reovim_free_xfmark(m: ExtendedMark) {
+    // SAFETY: `m.name` is null or owned heap memory allocated by Neovim.
     unsafe {
         crate::allocation::xfree(m.name.cast());
-        free_mark(m.mark);
     }
+    free_mark(m.mark);
 }
-unsafe fn clear_mark(m: *mut Mark, time: u64) {
-    unsafe {
-        free_mark(ptr::read(m));
-        ptr::write(m, empty_mark(time));
-    }
+use reovim_free_xfmark as free_extended;
+
+pub fn reovim_clear_fmark(m: &mut Mark, time: u64) {
+    let old = core::mem::replace(m, empty_mark(time));
+    free_mark(old);
 }
-unsafe fn set_mark(m: *mut Mark, p: Position, num: i32, view: View) {
-    unsafe {
-        ptr::write(
-            m,
-            Mark {
-                position: p,
-                number: num,
-                timestamp: crate::os_time::reovim_os_time(),
-                view,
-                additional: ptr::null_mut(),
-            },
-        );
-    }
+use reovim_clear_fmark as clear_mark;
+
+fn set_mark(m: &mut Mark, p: Position, num: i32, view: View) {
+    // SAFETY: Single-threaded editor runtime; `reovim_os_time` is always valid.
+    let timestamp = unsafe { crate::os_time::reovim_os_time() };
+    *m = Mark {
+        position: p,
+        number: num,
+        timestamp,
+        view,
+        additional: ptr::null_mut(),
+    };
 }
-unsafe fn pos_to_mark(b: *mut c_void, m: *mut Mark, p: Position) -> *mut Mark {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_pos_to_mark(b: *mut c_void, m: *mut Mark, p: Position) -> *mut Mark {
     unsafe {
         let target = if m.is_null() { host::scratch_mark() } else { m };
         (*target).number = load(b, 0_usize);
@@ -150,7 +147,7 @@ unsafe fn pos_to_mark(b: *mut c_void, m: *mut Mark, p: Position) -> *mut Mark {
         target
     }
 }
-export!(reovim_pos_to_mark,pos_to_mark,(b:*mut c_void,m:*mut Mark,p:Position) -> *mut Mark);
+use reovim_pos_to_mark as pos_to_mark;
 fn api_string(s: &[u8]) -> ApiString {
     ApiString {
         data: s.as_ptr().cast_mut().cast(),
@@ -217,8 +214,9 @@ unsafe fn do_markset_autocmd(c: i8, pos: *mut Position, b: *mut c_void) {
         );
     }
 }
-export!(reovim_do_markset_autocmd,do_markset_autocmd,(c:i8,pos:*mut Position,b:*mut c_void) -> ());
-unsafe fn setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i32 {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i32 {
     unsafe {
         let view = if view.is_null() {
             View {
@@ -249,7 +247,7 @@ unsafe fn setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i3
             34 => {
                 let m = field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR);
                 free_mark(*m);
-                set_mark(m, *p, load(b, 0_usize), view);
+                set_mark(&mut *m, *p, load(b, 0_usize), view);
             }
             91 => *field::<Position>(b, MARKHOST_BUF_OP_START) = *p,
             93 => *field::<Position>(b, 7728_usize) = *p,
@@ -266,23 +264,23 @@ unsafe fn setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i3
                     *field::<i32>(b, MARKHOST_BUF_VISUAL_MODE) = i32::from(b'v');
                 }
             }
-            58 if is_prompt_buf(b) => {
+            58 if is_prompt_buf(BufferRef::from_raw_unchecked(b)) => {
                 let m = field::<Mark>(b, MARKHOST_BUF_PROMPT);
                 free_mark(*m);
-                set_mark(m, *p, load(b, 0_usize), view);
+                set_mark(&mut *m, *p, load(b, 0_usize), view);
                 return 1;
             }
             97..=122 => {
                 let m = field::<Mark>(b, MARKHOST_BUF_NAMED).add((c - 97) as usize);
                 free_mark(*m);
-                set_mark(m, *p, num, view);
+                set_mark(&mut *m, *p, num, view);
             }
             65..=90 | 48..=57 => {
                 let index = if c <= 57 { c - 48 + 26 } else { c - 65 };
                 let m = host::global_marks().add(index as usize);
                 free_extended(*m);
                 (*m).name = ptr::null_mut();
-                set_mark(&raw mut (*m).mark, *p, num, view);
+                set_mark(&mut (*m).mark, *p, num, view);
             }
             _ => return 0,
         }
@@ -290,7 +288,7 @@ unsafe fn setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i3
         1
     }
 }
-export!(reovim_setmark_pos,setmark_pos,(c:i32,p:*mut Position,num:i32,view:*mut View) -> i32);
+use reovim_setmark_pos as setmark_pos;
 /// Removes all jumplist entries for buffer `num` in place, adjusting `len` and `idx`
 /// and invoking `on_drop` on each removed entry.
 fn jumplist_forget_file_slice(
@@ -435,7 +433,9 @@ fn should_drop_trailing_jumplist_entry(
     last.mark.number == cur_buf_num && last.mark.position.line == cur_line
 }
 
-unsafe fn mark_jumplist_forget_file(w: *mut c_void, num: i32) {
+pub fn reovim_mark_jumplist_forget_file(w: WindowRef, num: i32) {
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let items_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST)
@@ -447,14 +447,16 @@ unsafe fn mark_jumplist_forget_file(w: *mut c_void, num: i32) {
         let cur_len = (*len).max(0) as usize;
         if cur_len > 0 {
             let items = core::slice::from_raw_parts_mut(items_ptr, cur_len);
-            jumplist_forget_file_slice(items, &mut *len, &mut *idx, num, |m| free_extended(m));
+            jumplist_forget_file_slice(items, &mut *len, &mut *idx, num, free_extended);
         }
     }
 }
-export!(reovim_mark_jumplist_forget_file,mark_jumplist_forget_file,(w:*mut c_void,num:i32) -> ());
-unsafe fn mark_forget_file(w: *mut c_void, num: i32) {
+use reovim_mark_jumplist_forget_file as mark_jumplist_forget_file;
+pub fn reovim_mark_forget_file(w: WindowRef, num: i32) {
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
-        mark_jumplist_forget_file(w, num);
+        mark_jumplist_forget_file(WindowRef::from_raw_unchecked(w), num);
         let items_ptr = field::<u8>(w, MARKHOST_WIN_TAG);
         let len = field::<i32>(w, MARKHOST_WIN_TAG_LEN);
         let idx = field::<i32>(w, MARKHOST_WIN_TAG_IDX);
@@ -481,8 +483,9 @@ unsafe fn mark_forget_file(w: *mut c_void, num: i32) {
         }
     }
 }
-export!(reovim_mark_forget_file,mark_forget_file,(w:*mut c_void,num:i32) -> ());
-unsafe fn setpcmark() {
+use reovim_mark_forget_file as mark_forget_file;
+pub fn reovim_setpcmark() {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         if reovim_base::editor_globals::global_busy() != 0
             || reovim_base::editor_globals::listcmd_busy()
@@ -509,7 +512,7 @@ unsafe fn setpcmark() {
             &mut *len,
             &mut *idx,
             *host::jump_flags() & 1 != 0,
-            |evicted| free_extended(evicted),
+            free_extended,
         );
         let view = View {
             top_offset: (*p).line - load::<i32>(w, 364_usize),
@@ -517,15 +520,16 @@ unsafe fn setpcmark() {
         };
         items[slot].name = ptr::null_mut();
         set_mark(
-            &raw mut items[slot].mark,
+            &mut items[slot].mark,
             *p,
             load(*host::current_buf(), 0_usize),
             view,
         );
     }
 }
-export!(reovim_setpcmark,setpcmark,() -> ());
-unsafe fn checkpcmark() {
+use reovim_setpcmark as setpcmark;
+pub fn reovim_checkpcmark() {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         let w = *host::current_win();
         let prev = field::<Position>(w, MARKHOST_WIN_PREVMARK);
@@ -536,8 +540,11 @@ unsafe fn checkpcmark() {
         (*prev).line = 0;
     }
 }
-export!(reovim_checkpcmark,checkpcmark,() -> ());
-unsafe fn get_changelist(b: *mut c_void, w: *mut c_void, count: i32) -> *mut Mark {
+use reovim_checkpcmark as checkpcmark;
+pub fn reovim_get_changelist(b: BufferRef, w: WindowRef, count: i32) -> *mut Mark {
+    let b = b.as_ptr();
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let len = load::<i32>(b, 5584_usize);
         let idx = field::<i32>(w, 8992_usize);
@@ -550,8 +557,10 @@ unsafe fn get_changelist(b: *mut c_void, w: *mut c_void, count: i32) -> *mut Mar
         m
     }
 }
-export!(reovim_get_changelist,get_changelist,(b:*mut c_void,w:*mut c_void,count:i32) -> *mut Mark);
-unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
+use reovim_get_changelist as get_changelist;
+pub fn reovim_cleanup_jumplist(w: WindowRef, loadfiles: bool) {
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let items_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST)
@@ -568,7 +577,7 @@ unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
             for i in 0..cur_len {
                 let m = items_ptr.add(i);
                 if (*m).mark.number == 0 && (*m).mark.position.line != 0 {
-                    fname2fnum(m);
+                    fname2fnum(&mut *m);
                 }
             }
         }
@@ -595,10 +604,12 @@ unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
         }
     }
 }
-export!(reovim_cleanup_jumplist,cleanup_jumplist,(w:*mut c_void,loadfiles:bool) -> ());
-unsafe fn get_jumplist(w: *mut c_void, mut count: i32) -> *mut Mark {
+use reovim_cleanup_jumplist as cleanup_jumplist;
+pub fn reovim_get_jumplist(w: WindowRef, mut count: i32) -> *mut Mark {
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
-        cleanup_jumplist(w, true);
+        cleanup_jumplist(WindowRef::from_raw_unchecked(w), true);
         let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
         let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -623,7 +634,7 @@ unsafe fn get_jumplist(w: *mut c_void, mut count: i32) -> *mut Mark {
                 .cast::<ExtendedMark>()
                 .add(*idx as usize);
             if (*m).mark.number == 0 {
-                fname2fnum(m);
+                fname2fnum(&mut *m);
             }
             if (*m).mark.number != load::<i32>(*host::current_buf(), 0_usize)
                 && crate::value::window::reovim_buflist_findnr((*m).mark.number).is_null()
@@ -635,7 +646,7 @@ unsafe fn get_jumplist(w: *mut c_void, mut count: i32) -> *mut Mark {
         }
     }
 }
-export!(reovim_get_jumplist,get_jumplist,(w:*mut c_void,count:i32) -> *mut Mark);
+use reovim_get_jumplist as get_jumplist;
 /// Pure Safe Rust selection of the `<` or `>` visual mark position, including linewise `'V'` col clamping.
 fn select_visual_mark_position(
     start: Position,
@@ -655,7 +666,9 @@ fn select_visual_mark_position(
     p
 }
 
-unsafe fn mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
     // SAFETY: Caller passes an ASCII uppercase or digit mark name and global marks table is initialized.
     unsafe {
         let index = u8::try_from(name)
@@ -664,13 +677,14 @@ unsafe fn mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
             .unwrap_or(0);
         let m = host::global_marks().add(index);
         if resolve && (*m).mark.number == 0 {
-            fname2fnum(m);
+            fname2fnum(&mut *m);
         }
         m
     }
 }
-export!(reovim_mark_get_global,mark_get_global,(resolve:bool,name:i32) -> *mut ExtendedMark);
-unsafe fn mark_get_visual(b: *mut c_void, name: i32) -> *mut Mark {
+use reovim_mark_get_global as mark_get_global;
+pub fn reovim_mark_get_visual(b: BufferRef, name: i32) -> *mut Mark {
+    let b = b.as_ptr();
     // SAFETY: Caller passes a valid buffer pointer.
     unsafe {
         if name != i32::from(b'<') && name != i32::from(b'>') {
@@ -683,8 +697,11 @@ unsafe fn mark_get_visual(b: *mut c_void, name: i32) -> *mut Mark {
         pos_to_mark(b, ptr::null_mut(), p)
     }
 }
-export!(reovim_mark_get_visual,mark_get_visual,(b:*mut c_void,name:i32) -> *mut Mark);
-unsafe fn mark_get_motion(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark {
+use reovim_mark_get_visual as mark_get_visual;
+pub fn reovim_mark_get_motion(b: BufferRef, w: WindowRef, name: i32) -> *mut Mark {
+    let b = b.as_ptr();
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let current = *host::current_win();
         let saved = load::<Position>(current, 136_usize);
@@ -716,8 +733,11 @@ unsafe fn mark_get_motion(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mar
         m
     }
 }
-export!(reovim_mark_get_motion,mark_get_motion,(b:*mut c_void,w:*mut c_void,name:i32) -> *mut Mark);
-unsafe fn mark_get_local(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark {
+use reovim_mark_get_motion as mark_get_motion;
+pub fn reovim_mark_get_local(b: BufferRef, w: WindowRef, name: i32) -> *mut Mark {
+    let b = b.as_ptr();
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let m = match name {
             97..=122 => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name - 97) as usize),
@@ -733,7 +753,7 @@ unsafe fn mark_get_local(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark
                     },
                 ),
             ),
-            60 | 62 => mark_get_visual(b, name),
+            60 | 62 => mark_get_visual(BufferRef::from_raw_unchecked(b), name),
             39 | 96 => pos_to_mark(
                 *host::current_buf(),
                 ptr::null_mut(),
@@ -742,8 +762,12 @@ unsafe fn mark_get_local(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark
             34 => field(b, MARKHOST_BUF_LAST_CURSOR),
             94 => field(b, MARKHOST_BUF_LAST_INSERT),
             46 => field(b, 1544_usize),
-            58 if is_prompt_buf(b) => field(b, MARKHOST_BUF_PROMPT),
-            _ => mark_get_motion(b, w, name),
+            58 if is_prompt_buf(BufferRef::from_raw_unchecked(b)) => field(b, MARKHOST_BUF_PROMPT),
+            _ => mark_get_motion(
+                BufferRef::from_raw_unchecked(b),
+                WindowRef::from_raw_unchecked(w),
+                name,
+            ),
         };
         if !m.is_null() {
             (*m).number = load(b, 0_usize);
@@ -751,8 +775,10 @@ unsafe fn mark_get_local(b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark
         m
     }
 }
-export!(reovim_mark_get_local,mark_get_local,(b:*mut c_void,w:*mut c_void,name:i32) -> *mut Mark);
-unsafe fn mark_get(
+use reovim_mark_get_local as mark_get_local;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_get(
     b: *mut c_void,
     w: *mut c_void,
     out: *mut Mark,
@@ -775,7 +801,11 @@ unsafe fn mark_get(
             }
             &raw mut (*x).mark
         } else if name > 0 && name < 126 {
-            mark_get_local(b, w, name)
+            mark_get_local(
+                BufferRef::from_raw_unchecked(b),
+                WindowRef::from_raw_unchecked(w),
+                name,
+            )
         } else {
             ptr::null_mut()
         };
@@ -787,7 +817,7 @@ unsafe fn mark_get(
         }
     }
 }
-export!(reovim_mark_get,mark_get,(b:*mut c_void,w:*mut c_void,out:*mut Mark,flags:i32,name:i32) -> *mut Mark);
+use reovim_mark_get as mark_get;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MarkCheckError {
     Invalid,
@@ -826,7 +856,13 @@ fn validate_mark_position(
     Ok(())
 }
 
-unsafe fn check_bounds(b: *mut c_void, m: *mut Mark, error: *mut *const u8) -> bool {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_check_line_bounds(
+    b: *mut c_void,
+    m: *mut Mark,
+    error: *mut *const u8,
+) -> bool {
     // SAFETY: Caller upholds the `reovim_mark_check_line_bounds` C-ABI contract.
     unsafe {
         if !b.is_null() && (*m).position.line > load::<i32>(b, 8_usize) {
@@ -836,7 +872,10 @@ unsafe fn check_bounds(b: *mut c_void, m: *mut Mark, error: *mut *const u8) -> b
         true
     }
 }
-unsafe fn mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
+use reovim_mark_check_line_bounds as check_bounds;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
     // SAFETY: Caller upholds the `reovim_mark_check` C-ABI contract and `curbuf` is initialized.
     unsafe {
         let curbuf = *host::current_buf();
@@ -853,7 +892,7 @@ unsafe fn mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
         }
     }
 }
-export!(reovim_mark_check,mark_check,(m:*mut Mark,error:*mut *const u8) -> bool);
+use reovim_mark_check as mark_check;
 unsafe fn switch_to_mark_buf(m: *mut Mark, pcmark: bool) -> i32 {
     unsafe {
         if (*m).number != load::<i32>(*host::current_buf(), 0_usize) {
@@ -873,8 +912,9 @@ unsafe fn switch_to_mark_buf(m: *mut Mark, pcmark: bool) -> i32 {
         }
     }
 }
-export!(reovim_switch_to_mark_buf,switch_to_mark_buf,(m:*mut Mark,pcmark:bool) -> i32);
-unsafe fn mark_view_restore(m: *mut Mark) {
+pub fn reovim_mark_view_restore(m: Option<&Mark>) {
+    let m: *const Mark = m.map_or(ptr::null(), core::ptr::from_ref);
+    // SAFETY: `m` is null or a valid `&Mark`; current window globals are live.
     unsafe {
         if !m.is_null() && (*m).view.top_offset >= 0 {
             let top = (*m).position.line - (*m).view.top_offset;
@@ -898,8 +938,10 @@ unsafe fn mark_view_restore(m: *mut Mark) {
         }
     }
 }
-export!(reovim_mark_view_restore,mark_view_restore,(m:*mut Mark) -> ());
-unsafe fn mark_move_to(mut m: *mut Mark, flags: i32) -> i32 {
+use reovim_mark_view_restore as mark_view_restore;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_move_to(mut m: *mut Mark, flags: i32) -> i32 {
     unsafe {
         let mut error = ptr::null();
         if !mark_check(m, &mut error) {
@@ -939,7 +981,7 @@ unsafe fn mark_move_to(mut m: *mut Mark, flags: i32) -> i32 {
             result |= 8 | 32;
         }
         if flags & 8 != 0 {
-            mark_view_restore(m);
+            mark_view_restore(m.as_ref());
         }
         if result & (4 | 32) != 0 {
             crate::cursor::reovim_check_cursor_lnum(*host::current_win());
@@ -948,7 +990,7 @@ unsafe fn mark_move_to(mut m: *mut Mark, flags: i32) -> i32 {
         result
     }
 }
-export!(reovim_mark_move_to,mark_move_to,(m:*mut Mark,flags:i32) -> i32);
+use reovim_mark_move_to as mark_move_to;
 /// Pure Safe Rust search over named buffer marks (`a..=z`) for the closest mark after (`dir == 1`)
 /// or before (`dir != 1`) `start`.
 fn find_next_mark(marks: &[Mark], start: Position, dir: i32, begin: bool) -> Option<usize> {
@@ -977,7 +1019,9 @@ fn find_next_mark(marks: &[Mark], start: Position, dir: i32, begin: bool) -> Opt
     best.map(|(idx, _)| idx)
 }
 
-unsafe fn getnextmark(start: *mut Position, dir: i32, begin: i32) -> *mut Mark {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_getnextmark(start: *mut Position, dir: i32, begin: i32) -> *mut Mark {
     // SAFETY: Caller passes a valid `start` pointer and `curbuf` has 26 named marks.
     unsafe {
         let marks_ptr = field::<Mark>(*host::current_buf(), MARKHOST_BUF_NAMED);
@@ -988,7 +1032,7 @@ unsafe fn getnextmark(start: *mut Position, dir: i32, begin: i32) -> *mut Mark {
         }
     }
 }
-export!(reovim_getnextmark,getnextmark,(start:*mut Position,dir:i32,begin:i32) -> *mut Mark);
+use reovim_getnextmark as getnextmark;
 unsafe fn fmarks_check_one(m: *mut ExtendedMark, name: *mut u8, b: *mut c_void) {
     unsafe {
         if (*m).mark.number == 0
@@ -1001,8 +1045,9 @@ unsafe fn fmarks_check_one(m: *mut ExtendedMark, name: *mut u8, b: *mut c_void) 
         }
     }
 }
-export!(reovim_fmarks_check_one,fmarks_check_one,(m:*mut ExtendedMark,name:*mut u8,b:*mut c_void) -> ());
-unsafe fn fmarks_check_names(b: *mut c_void) {
+pub fn reovim_fmarks_check_names(b: BufferRef) {
+    let b = b.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let name = load::<*mut u8>(b, 160_usize);
         if name.is_null() {
@@ -1025,26 +1070,31 @@ unsafe fn fmarks_check_names(b: *mut c_void) {
         }
     }
 }
-export!(reovim_fmarks_check_names,fmarks_check_names,(b:*mut c_void) -> ());
-unsafe fn clrallmarks(b: *mut c_void, time: u64) {
+use reovim_fmarks_check_names as fmarks_check_names;
+pub fn reovim_clrallmarks(b: BufferRef, time: u64) {
+    let b = b.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         for i in 0..26 {
-            clear_mark(field::<Mark>(b, MARKHOST_BUF_NAMED).add(i), time);
+            clear_mark(&mut *field::<Mark>(b, MARKHOST_BUF_NAMED).add(i), time);
         }
-        clear_mark(field(b, MARKHOST_BUF_LAST_CURSOR), time);
+        clear_mark(&mut *field(b, MARKHOST_BUF_LAST_CURSOR), time);
         (*field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)).position.line = 1;
-        clear_mark(field(b, MARKHOST_BUF_LAST_INSERT), time);
-        clear_mark(field(b, 1544_usize), time);
+        clear_mark(&mut *field(b, MARKHOST_BUF_LAST_INSERT), time);
+        clear_mark(&mut *field(b, 1544_usize), time);
         (*field::<Position>(b, MARKHOST_BUF_OP_START)).line = 0;
         (*field::<Position>(b, 7728_usize)).line = 0;
         for i in 0..load::<i32>(b, 5584_usize) {
-            clear_mark(field::<Mark>(b, 1584_usize).add(i as usize), time);
+            clear_mark(&mut *field::<Mark>(b, 1584_usize).add(i as usize), time);
         }
         *field::<i32>(b, 5584_usize) = 0;
     }
 }
-export!(reovim_clrallmarks,clrallmarks,(b:*mut c_void,time:u64) -> ());
-unsafe fn copy_jumplist(from: *mut c_void, to: *mut c_void) {
+use reovim_clrallmarks as clrallmarks;
+pub fn reovim_copy_jumplist(from: WindowRef, to: WindowRef) {
+    let from = from.as_ptr();
+    let to = to.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let source = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
             .field(reovim_state::typed_refs::win::JUMPLIST)
@@ -1072,8 +1122,10 @@ unsafe fn copy_jumplist(from: *mut c_void, to: *mut c_void) {
                 .read(reovim_state::typed_refs::win::JUMPLIST_IDX);
     }
 }
-export!(reovim_copy_jumplist,copy_jumplist,(from:*mut c_void,to:*mut c_void) -> ());
-unsafe fn mark_jumplist_iter(
+use reovim_copy_jumplist as copy_jumplist;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_jumplist_iter(
     iter: *const c_void,
     w: *mut c_void,
     out: *mut ExtendedMark,
@@ -1104,8 +1156,10 @@ unsafe fn mark_jumplist_iter(
         }
     }
 }
-export!(reovim_mark_jumplist_iter,mark_jumplist_iter,(iter:*const c_void,w:*mut c_void,out:*mut ExtendedMark) -> *const c_void);
-unsafe fn mark_global_iter(
+use reovim_mark_jumplist_iter as mark_jumplist_iter;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_global_iter(
     iter: *const c_void,
     name: *mut c_char,
     out: *mut ExtendedMark,
@@ -1140,7 +1194,7 @@ unsafe fn mark_global_iter(
         ptr::null()
     }
 }
-export!(reovim_mark_global_iter,mark_global_iter,(iter:*const c_void,name:*mut c_char,out:*mut ExtendedMark) -> *const c_void);
+use reovim_mark_global_iter as mark_global_iter;
 unsafe fn next_buffer_mark(b: *mut c_void, name: *mut c_char) -> *const Mark {
     unsafe {
         let offset = match *name as u8 {
@@ -1169,8 +1223,9 @@ unsafe fn next_buffer_mark(b: *mut c_void, name: *mut c_char) -> *const Mark {
         field(b, offset)
     }
 }
-export!(reovim_next_buffer_mark,next_buffer_mark,(b:*mut c_void,name:*mut c_char) -> *const Mark);
-unsafe fn mark_buffer_iter(
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_buffer_iter(
     iter: *const c_void,
     b: *mut c_void,
     name: *mut c_char,
@@ -1212,8 +1267,9 @@ unsafe fn mark_buffer_iter(
         m.cast()
     }
 }
-export!(reovim_mark_buffer_iter,mark_buffer_iter,(iter:*const c_void,b:*mut c_void,name:*mut c_char,out:*mut Mark) -> *const c_void);
-unsafe fn mark_set_global(name: c_char, m: ExtendedMark, update: bool) -> bool {
+use reovim_mark_buffer_iter as mark_buffer_iter;
+pub fn reovim_mark_set_global(name: c_char, m: ExtendedMark, update: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         let index = match name as u8 {
             b'A'..=b'Z' => name as u8 - b'A',
@@ -1231,8 +1287,10 @@ unsafe fn mark_set_global(name: c_char, m: ExtendedMark, update: bool) -> bool {
         true
     }
 }
-export!(reovim_mark_set_global,mark_set_global,(name:c_char,m:ExtendedMark,update:bool) -> bool);
-unsafe fn mark_set_local(name: c_char, b: *mut c_void, m: Mark, update: bool) -> bool {
+use reovim_mark_set_global as mark_set_global;
+pub fn reovim_mark_set_local(name: c_char, b: BufferRef, m: Mark, update: bool) -> bool {
+    let b = b.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let target = match name as u8 {
             b'a'..=b'z' => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name as u8 - b'a') as usize),
@@ -1252,8 +1310,9 @@ unsafe fn mark_set_local(name: c_char, b: *mut c_void, m: Mark, update: bool) ->
         true
     }
 }
-export!(reovim_mark_set_local,mark_set_local,(name:c_char,b:*mut c_void,m:Mark,update:bool) -> bool);
-unsafe fn free_all_marks() {
+use reovim_mark_set_local as mark_set_local;
+pub fn reovim_free_all_marks() {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         for i in 0..36 {
             let m = host::global_marks().add(i);
@@ -1264,7 +1323,7 @@ unsafe fn free_all_marks() {
         ptr::write_bytes(host::global_marks(), 0, 36);
     }
 }
-export!(reovim_free_all_marks,free_all_marks,() -> ());
+use reovim_free_all_marks as free_all_marks;
 pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
     unsafe {
         if (*p).col > 0 || (*p).extra > 1 {
@@ -1323,8 +1382,9 @@ unsafe fn add_mark(
         1
     }
 }
-export!(reovim_add_mark,add_mark,(l:*mut List,name:*const u8,p:*const Position,num:i32,fname:*const u8) -> i32);
-unsafe fn get_buf_local_marks(b: *mut c_void, l: *mut List) {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
     unsafe {
         let num = load::<i32>(b, 0_usize);
         let mut name = [b'\'', b' ', 0];
@@ -1359,8 +1419,10 @@ unsafe fn get_buf_local_marks(b: *mut c_void, l: *mut List) {
         }
     }
 }
-export!(reovim_get_buf_local_marks,get_buf_local_marks,(b:*mut c_void,l:*mut List) -> ());
-unsafe fn get_global_marks(l: *mut List) {
+use reovim_get_buf_local_marks as get_buf_local_marks;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_get_global_marks(l: *mut List) {
     // SAFETY: Caller passes a valid list pointer and global marks table is initialized.
     unsafe {
         let mut name = [b'\'', b' ', 0];
@@ -1388,7 +1450,7 @@ unsafe fn get_global_marks(l: *mut List) {
         }
     }
 }
-export!(reovim_get_global_marks,get_global_marks,(l:*mut List) -> ());
+use reovim_get_global_marks as get_global_marks;
 fn bounded_copy_slice(dest: &mut [u8], source: &[u8]) {
     if dest.is_empty() {
         return;
@@ -1417,7 +1479,9 @@ fn build_mark_path_into(
     }
 }
 
-unsafe fn fname2fnum(m: *mut ExtendedMark) {
+fn fname2fnum(m: &mut ExtendedMark) {
+    let m: *mut ExtendedMark = core::ptr::from_mut(m);
+    // SAFETY: `m` is a valid `&mut ExtendedMark` and buffer list globals are live.
     // SAFETY: Caller upholds the `reovim_fname2fnum` C-ABI contract.
     unsafe {
         let name = (*m).name;
@@ -1443,7 +1507,6 @@ unsafe fn fname2fnum(m: *mut ExtendedMark) {
         let _ = crate::value::window::reovim_buflist_new(path_buf.as_mut_ptr(), short, 1, 0);
     }
 }
-export!(reovim_fname2fnum,fname2fnum,(m:*mut ExtendedMark) -> ());
 /// Pure Safe Rust core of `mark_line`: trims leading spaces/tabs, caps to `columns * 5` bytes,
 /// and returns the longest prefix whose display width stays strictly below `columns - lead`.
 fn mark_line_preview_slice(
@@ -1474,7 +1537,9 @@ fn mark_line_preview_slice(
     &capped[..i]
 }
 
-unsafe fn mark_line(p: *mut Position, lead: i32) -> *mut u8 {
+fn mark_line(p: &Position, lead: i32) -> *mut u8 {
+    let p: *const Position = core::ptr::from_ref(p);
+    // SAFETY: `p` is a valid `&Position` and current buffer globals are live.
     // SAFETY: `p` is a valid Position pointer and `current_buf`/`columns` are initialized.
     unsafe {
         if (*p).line == 0 || (*p).line > load::<i32>(*host::current_buf(), 8_usize) {
@@ -1497,7 +1562,6 @@ unsafe fn mark_line(p: *mut Position, lead: i32) -> *mut u8 {
         duplicate(preview.as_ptr(), preview.len())
     }
 }
-export!(reovim_mark_line,mark_line,(p:*mut Position,lead:i32) -> *mut u8);
 std::thread_local! {
     /// Tracks whether `:marks` has already printed its header row during the current listing.
     static MARK_DID_TITLE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
@@ -1537,7 +1601,7 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
             return;
         }
         let name = if name_arg.is_null() && current != 0 {
-            OwnedMarkName::owned(mark_line(p, 15))
+            OwnedMarkName::owned(mark_line(&*p, 15))
         } else {
             OwnedMarkName::borrowed(name_arg)
         };
@@ -1561,7 +1625,6 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
         }
     }
 }
-export!(reovim_show_one_mark,show_one_mark,(c:i32,arg:*mut u8,p:*mut Position,name_arg:*mut u8,current:i32) -> ());
 /// Map an uppercase letter `'A'..='Z'` (`0..26`) or digit `'0'..='9'` (`26..36`)
 /// to its global mark table slot index.
 fn global_mark_index(key: u8) -> Option<usize> {
@@ -1648,7 +1711,9 @@ fn parse_delmark_token(input: &[u8]) -> Result<(DelmarkAction, usize), ()> {
     ))
 }
 
-unsafe fn ex_marks(eap: *mut c_void) {
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_ex_marks(eap: *mut c_void) {
     unsafe {
         let mut arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
         if !arg.is_null() && *arg == 0 {
@@ -1674,7 +1739,7 @@ unsafe fn ex_marks(eap: *mut c_void) {
         for i in 0..36 {
             let m = host::global_marks().add(i);
             let name = if (*m).mark.number != 0 {
-                OwnedMarkName::owned(fm_getname(&raw mut (*m).mark, 15))
+                OwnedMarkName::owned(fm_getname(&(*m).mark, 15))
             } else {
                 OwnedMarkName::borrowed((*m).name)
             };
@@ -1703,7 +1768,7 @@ unsafe fn ex_marks(eap: *mut c_void) {
                 1,
             );
         }
-        if is_prompt_buf(*host::current_buf()) {
+        if is_prompt_buf(BufferRef::from_raw_unchecked(*host::current_buf())) {
             show_one_mark(
                 58,
                 arg,
@@ -1730,8 +1795,10 @@ unsafe fn ex_marks(eap: *mut c_void) {
         show_one_mark(-1, arg, ptr::null_mut(), ptr::null_mut(), 0);
     }
 }
-export!(reovim_ex_marks,ex_marks,(eap:*mut c_void) -> ());
-unsafe fn ex_delmarks(eap: *mut c_void) {
+use reovim_ex_marks as ex_marks;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
     unsafe {
         let arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
         let force = load::<i32>(eap, MARKHOST_EX_FORCE) != 0;
@@ -1761,7 +1828,10 @@ unsafe fn ex_delmarks(eap: *mut c_void) {
                     do_markset_autocmd(key as i8, &mut pos, *host::current_buf());
                 }
             }
-            clrallmarks(*host::current_buf(), crate::os_time::reovim_os_time());
+            clrallmarks(
+                BufferRef::from_raw_unchecked(*host::current_buf()),
+                crate::os_time::reovim_os_time(),
+            );
             return;
         }
         if force {
@@ -1825,7 +1895,7 @@ unsafe fn ex_delmarks(eap: *mut c_void) {
                         do_markset_autocmd(key as i8, &mut pos, *host::current_buf());
                     }
                     if full {
-                        clear_mark(target.cast(), time);
+                        clear_mark(&mut *target.cast(), time);
                     } else {
                         (*target).line = 0;
                     }
@@ -1836,10 +1906,11 @@ unsafe fn ex_delmarks(eap: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_delmarks,ex_delmarks,(eap:*mut c_void) -> ());
-unsafe fn ex_jumps(_eap: *mut c_void) {
+use reovim_ex_delmarks as ex_delmarks;
+pub fn reovim_ex_jumps() {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
-        cleanup_jumplist(*host::current_win(), true);
+        cleanup_jumplist(WindowRef::from_raw_unchecked(*host::current_win()), true);
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         crate::message::reovim_msg_puts_title(c"\n jump line  col file/text".as_ptr().cast());
         let mut i = 0;
@@ -1852,7 +1923,7 @@ unsafe fn ex_jumps(_eap: *mut c_void) {
                 .cast::<ExtendedMark>()
                 .add(i as usize);
             if (*m).mark.position.line != 0 {
-                let mut raw_name = fm_getname(&raw mut (*m).mark, 16);
+                let mut raw_name = fm_getname(&(*m).mark, 16);
                 if raw_name.is_null()
                     && i == reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *host::current_win(),
@@ -1902,8 +1973,9 @@ unsafe fn ex_jumps(_eap: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_jumps,ex_jumps,(eap:*mut c_void) -> ());
-unsafe fn ex_changes(_eap: *mut c_void) {
+use reovim_ex_jumps as ex_jumps;
+pub fn reovim_ex_changes() {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         crate::message::reovim_msg_puts_title(c"\nchange line  col text".as_ptr().cast());
@@ -1923,7 +1995,7 @@ unsafe fn ex_changes(_eap: *mut c_void) {
                     (i - idx).abs(),
                     *p,
                 );
-                let name = OwnedMarkName::owned(mark_line(p, 17));
+                let name = OwnedMarkName::owned(mark_line(&*p, 17));
                 crate::message::reovim_msg_outtrans(name.as_ptr(), 4, false);
                 crate::input::os::reovim_os_breakcheck();
             }
@@ -1936,7 +2008,7 @@ unsafe fn ex_changes(_eap: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_changes,ex_changes,(eap:*mut c_void) -> ());
+use reovim_ex_changes as ex_changes;
 #[derive(Clone, Copy)]
 struct LineShift {
     first: i32,
@@ -1987,7 +2059,9 @@ unsafe fn all_windows(mut visit: impl FnMut(*mut c_void)) {
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn mark_adjust_buf(
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_adjust_buf(
     b: *mut c_void,
     first: i32,
     last: i32,
@@ -2040,7 +2114,7 @@ unsafe fn mark_adjust_buf(
             {
                 shift.line::<false>(&mut (*p).line);
             }
-            if is_prompt_buf(b) {
+            if is_prompt_buf(BufferRef::from_raw_unchecked(b)) {
                 shift.line::<true>(&mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position.line);
             }
             for i in 0..load::<i32>(b, 5584_usize) {
@@ -2152,7 +2226,7 @@ unsafe fn mark_adjust_buf(
         }
     }
 }
-export!(reovim_mark_adjust_buf,mark_adjust_buf,(b:*mut c_void,first:i32,last:i32,amount:i32,after:i32,adjust_folds:bool,mode:i32,op:i32) -> ());
+use reovim_mark_adjust_buf as mark_adjust_buf;
 #[derive(Clone, Copy)]
 struct ColumnShift {
     line: i32,
@@ -2175,7 +2249,13 @@ impl ColumnShift {
         }
     }
 }
-unsafe fn mark_col_adjust(line: i32, mincol: i32, line_amount: i32, col_amount: i32, spaces: i32) {
+pub fn reovim_mark_col_adjust(
+    line: i32,
+    mincol: i32,
+    line_amount: i32,
+    col_amount: i32,
+    spaces: i32,
+) {
     // SAFETY: Caller upholds the `reovim_mark_col_adjust` C-ABI contract.
     unsafe {
         if col_amount == 0 && line_amount == 0 || *host::command_flags() & 0x800 != 0 {
@@ -2191,7 +2271,7 @@ unsafe fn mark_col_adjust(line: i32, mincol: i32, line_amount: i32, col_amount: 
         for_each_col_mark(|p| shift.adjust(&mut *p));
     }
 }
-export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:i32,col_amount:i32,spaces:i32) -> ());
+use reovim_mark_col_adjust as mark_col_adjust;
 /// One join of `shifts.len()` lines starting at `first`: moves the marks of line `first + k`
 /// to `first` with `shifts[k] = (col_amount, spaces_removed)`, in one walk of the mark tables.
 /// Same result as `mark_col_adjust(first + k, 0, -k, ..)` for every k, because each mark is
@@ -2199,7 +2279,7 @@ export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:
 ///
 /// # Safety
 /// The current buffer and window list are live, as for `mark_col_adjust`.
-pub(crate) unsafe fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
+pub(crate) fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
     // SAFETY: the caller guarantees live editor state; `p` comes from `for_each_col_mark`.
     unsafe {
         if *host::command_flags() & 0x800 != 0 {
@@ -2250,7 +2330,7 @@ unsafe fn for_each_col_mark(mut f: impl FnMut(*mut Position)) {
         for off in [MARKHOST_BUF_LAST_INSERT, 1544_usize] {
             f(&raw mut (*field::<Mark>(b, off)).position);
         }
-        if is_prompt_buf(b) {
+        if is_prompt_buf(BufferRef::from_raw_unchecked(b)) {
             f(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position);
         }
         for i in 0..load::<i32>(b, 5584_usize) {
@@ -2292,7 +2372,9 @@ unsafe fn for_each_col_mark(mut f: impl FnMut(*mut Position)) {
         }
     }
 }
-unsafe fn mark_view_make(w: *const c_void, p: Position) -> View {
+pub fn reovim_mark_view_make(w: WindowRef, p: Position) -> View {
+    let w = w.as_ptr().cast_const();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let w = w.cast_mut();
         View {
@@ -2301,12 +2383,14 @@ unsafe fn mark_view_make(w: *const c_void, p: Position) -> View {
         }
     }
 }
-export!(reovim_mark_view_make,mark_view_make,(w:*const c_void,p:Position) -> View);
-unsafe fn setmark(c: i32) -> i32 {
+use reovim_mark_view_make as mark_view_make;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_setmark(c: i32) -> i32 {
     unsafe {
         let w = *host::current_win();
         let cursor = field::<Position>(w, 136_usize);
-        let mut view = mark_view_make(w, *cursor);
+        let mut view = mark_view_make(WindowRef::from_raw_unchecked(w), *cursor);
         setmark_pos(
             c,
             cursor,
@@ -2315,23 +2399,23 @@ unsafe fn setmark(c: i32) -> i32 {
         )
     }
 }
-export!(reovim_setmark,setmark,(c:i32) -> i32);
-export!(reovim_free_fmark,free_mark,(m:Mark) -> ());
-export!(reovim_free_xfmark,free_extended,(m:ExtendedMark) -> ());
-export!(reovim_clear_fmark,clear_mark,(m:*mut Mark,time:u64) -> ());
-export!(reovim_mark_check_line_bounds,check_bounds,(b:*mut c_void,m:*mut Mark,error:*mut *const u8) -> bool);
+use reovim_setmark as setmark;
 /// Name of the file a mark is in: the line text for the current buffer,
 /// otherwise the host's buffer-list name.
-unsafe fn fm_getname(m: *mut Mark, lead: i32) -> *mut u8 {
+pub fn reovim_fm_getname(m: &Mark, lead: i32) -> *mut u8 {
+    let m: *const Mark = core::ptr::from_ref(m);
+    // SAFETY: `m` is a valid `&Mark` and buffer list globals are live.
     unsafe {
         if (*m).number == load::<i32>(*host::current_buf(), 0_usize) {
-            return mark_line(&raw mut (*m).position, lead);
+            return mark_line(&(*m).position, lead);
         }
         crate::value::window::reovim_buflist_nr2name((*m).number, 0, 1)
     }
 }
-export!(reovim_fm_getname,fm_getname,(m:*mut Mark,lead:i32) -> *mut u8);
-unsafe fn free_jumplist(w: *mut c_void) {
+use reovim_fm_getname as fm_getname;
+pub fn reovim_free_jumplist(w: WindowRef) {
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
@@ -2347,19 +2431,22 @@ unsafe fn free_jumplist(w: *mut c_void) {
             .field(reovim_state::typed_refs::win::JUMPLIST_LEN) = 0;
     }
 }
-export!(reovim_free_jumplist,free_jumplist,(w:*mut c_void) -> ());
-unsafe fn ex_clearjumps(_eap: *mut c_void) {
+use reovim_free_jumplist as free_jumplist;
+pub fn reovim_ex_clearjumps() {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         let w = *host::current_win();
-        free_jumplist(w);
+        free_jumplist(WindowRef::from_raw_unchecked(w));
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_LEN) = 0;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_IDX) = 0;
     }
 }
-export!(reovim_ex_clearjumps,ex_clearjumps,(eap:*mut c_void) -> ());
-unsafe fn mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i32) {
+use reovim_ex_clearjumps as ex_clearjumps;
+/// # Safety
+/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+pub unsafe fn reovim_mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i32) {
     unsafe {
         mark_adjust_buf(
             *host::current_buf(),
@@ -2373,8 +2460,9 @@ unsafe fn mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i32) {
         )
     }
 }
-export!(reovim_mark_adjust,mark_adjust,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
-unsafe fn mark_adjust_nofold(first: i32, last: i32, amount: i32, after: i32, op: i32) {
+use reovim_mark_adjust as mark_adjust;
+pub fn reovim_mark_adjust_nofold(first: i32, last: i32, amount: i32, after: i32, op: i32) {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe {
         mark_adjust_buf(
             *host::current_buf(),
@@ -2388,15 +2476,17 @@ unsafe fn mark_adjust_nofold(first: i32, last: i32, amount: i32, after: i32, op:
         )
     }
 }
-export!(reovim_mark_adjust_nofold,mark_adjust_nofold,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
-unsafe fn set_last_cursor(w: *mut c_void) {
+use reovim_mark_adjust_nofold as mark_adjust_nofold;
+pub fn reovim_set_last_cursor(w: WindowRef) {
+    let w = w.as_ptr();
+    // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
         let b = load::<*mut c_void>(w, 8_usize);
         if !b.is_null() {
             let m = field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR);
             free_mark(ptr::read(m));
             set_mark(
-                m,
+                &mut *m,
                 load(w, 136_usize),
                 0,
                 View {
@@ -2407,11 +2497,12 @@ unsafe fn set_last_cursor(w: *mut c_void) {
         }
     }
 }
-export!(reovim_set_last_cursor,set_last_cursor,(w:*mut c_void) -> ());
-unsafe fn get_raw_global_mark(name: c_char) -> ExtendedMark {
+use reovim_set_last_cursor as set_last_cursor;
+pub fn reovim_get_raw_global_mark(name: c_char) -> ExtendedMark {
+    // SAFETY: Single-threaded editor runtime; mark/buffer/window globals are live.
     unsafe { ptr::read(mark_get_global(false, i32::from(name))) }
 }
-export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:c_char) -> ExtendedMark);
+use reovim_get_raw_global_mark as get_raw_global_mark;
 
 pub mod direct {
     use super::*;
@@ -2429,12 +2520,14 @@ pub mod direct {
 
     pub unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
         // SAFETY: Caller obeys the `reovim_mark_set_global` C-ABI contract.
-        unsafe { reovim_mark_set_global(name as c_char, m, update) }
+        reovim_mark_set_global(name as c_char, m, update)
     }
 
     pub unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
         // SAFETY: Caller obeys the `reovim_mark_set_local` C-ABI contract.
-        unsafe { reovim_mark_set_local(name as c_char, b, m, update) }
+        unsafe {
+            reovim_mark_set_local(name as c_char, BufferRef::from_raw_unchecked(b), m, update)
+        }
     }
 }
 
