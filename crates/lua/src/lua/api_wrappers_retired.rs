@@ -18,8 +18,10 @@ use super::{
         entry_nlua_pop_handle as nlua_pop_handle, entry_nlua_pop_integer as nlua_pop_Integer,
         entry_nlua_pop_luaref as nlua_pop_LuaRef, entry_nlua_pop_object as nlua_pop_Object,
         entry_nlua_pop_string as nlua_pop_String, entry_nlua_push_array as nlua_push_Array,
-        entry_nlua_push_dict as nlua_push_Dict, entry_nlua_push_float as nlua_push_Float,
-        entry_nlua_push_object as nlua_push_Object,
+        entry_nlua_push_boolean as nlua_push_Boolean, entry_nlua_push_dict as nlua_push_Dict,
+        entry_nlua_push_float as nlua_push_Float, entry_nlua_push_handle as nlua_push_handle,
+        entry_nlua_push_integer as nlua_push_Integer, entry_nlua_push_object as nlua_push_Object,
+        entry_nlua_push_string as nlua_push_String,
     },
 };
 use crate::ffi::luajit::{
@@ -96,122 +98,43 @@ unsafe fn nlua_push_keydict(state: *mut State, value: *mut c_void, table: *mut K
     unsafe { super::converter_retired::entry_nlua_push_keydict(state, value, table.cast()) }
 }
 
-// Direct inline scalar pushers (avoid 2 extra cross-module calls per return value).
-#[inline(always)]
-unsafe fn nlua_push_Integer(state: *mut State, number: i64, _flags: i32) {
-    // SAFETY: `state` is a valid LuaJIT state.
-    unsafe { lua_pushnumber(state, number as f64) };
-}
-
-#[inline(always)]
-unsafe fn nlua_push_Boolean(state: *mut State, value: bool, _flags: i32) {
-    // SAFETY: `state` is a valid LuaJIT state.
-    unsafe { lua_pushboolean(state, i32::from(value)) };
-}
-
-#[inline(always)]
-unsafe fn nlua_push_handle(state: *mut State, item: i32, _flags: i32) {
-    // SAFETY: `state` is a valid LuaJIT state.
-    unsafe { lua_pushnumber(state, f64::from(item)) };
-}
-
-#[inline(always)]
-unsafe fn nlua_push_String(state: *mut State, text: ApiString, _flags: i32) {
-    // SAFETY: `state` is a valid LuaJIT state and `text.data` is valid for `text.size` bytes when non-empty.
-    unsafe {
-        lua_pushlstring(
-            state,
-            if text.size == 0 {
-                c"".as_ptr().cast()
-            } else {
-                text.data
-            },
-            text.size,
-        );
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn nlua_conv_err_cold(err: *mut ApiError, kind: i32, msg: *const u8) {
-    // SAFETY: `err` is a valid ApiError pointer and `msg` is a static NUL-terminated C string.
-    unsafe {
-        crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(err, kind, msg);
-    }
-}
-
 // Direct stack-index readers: zero `lua_pop` calls and zero `arena_memdupz` copies.
 // Stack slots `1..=nargs` remain GC-rooted on the active C call frame until return.
-#[inline(always)]
-unsafe fn nlua_read_handle(state: *mut State, idx: i32, err: *mut ApiError) -> i32 {
-    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
-    unsafe {
-        if lua_type(state, idx) != LUA_TNUMBER {
-            nlua_conv_err_cold(err, 1, c"Expected Lua number".as_ptr().cast());
-            return -1;
+macro_rules! api_read_scalar {
+    ($name:ident, $ret:ty, $fallback:expr, $reader:path) => {
+        #[inline(always)]
+        unsafe fn $name(state: *mut State, idx: i32, err: *mut ApiError) -> $ret {
+            // SAFETY: `state` is a live `lua_State*` and `idx` is a valid argument slot `1..=nargs`.
+            let lua = unsafe { LuaStack::from_raw(state) };
+            match $reader(lua, idx) {
+                Ok(val) => val,
+                Err(conv_err) => {
+                    // SAFETY: `err` is a valid `ApiError*` for conversion error reporting.
+                    unsafe { super::write_conv_error(err, conv_err) };
+                    $fallback
+                }
+            }
         }
-        lua_tonumber(state, idx) as i32
-    }
+    };
 }
 
-#[inline(always)]
-unsafe fn nlua_read_Integer(state: *mut State, idx: i32, err: *mut ApiError) -> i64 {
-    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
-    unsafe {
-        if lua_type(state, idx) != LUA_TNUMBER {
-            nlua_conv_err_cold(err, 1, c"Expected Lua number".as_ptr().cast());
-            return 0;
-        }
-        let number = lua_tonumber(state, idx);
-        if number > i64::MAX as f64
-            || number < (i64::MIN as f64)
-            || (number as i64) as f64 != number
-        {
-            nlua_conv_err_cold(err, 0, c"Number is not integral".as_ptr().cast());
-            0
-        } else {
-            number as i64
-        }
-    }
-}
+api_read_scalar!(nlua_read_handle, i32, -1, super::read_handle_at);
+api_read_scalar!(nlua_read_Integer, i64, 0, super::read_integer_at);
+api_read_scalar!(nlua_read_Float, f64, 0.0, super::read_float_at);
+api_read_scalar!(
+    nlua_read_String,
+    ApiString,
+    ApiString {
+        data: core::ptr::null_mut(),
+        size: 0,
+    },
+    super::read_string_at
+);
 
 #[inline(always)]
 unsafe fn nlua_read_Boolean(state: *mut State, idx: i32) -> bool {
     // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
     unsafe { lua_toboolean(state, idx) != 0 }
-}
-
-#[inline(always)]
-unsafe fn nlua_read_Float(state: *mut State, idx: i32, err: *mut ApiError) -> f64 {
-    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
-    unsafe {
-        if lua_type(state, idx) != LUA_TNUMBER {
-            nlua_conv_err_cold(err, 1, c"Expected Lua number".as_ptr().cast());
-            return 0.0;
-        }
-        lua_tonumber(state, idx)
-    }
-}
-
-#[inline(always)]
-unsafe fn nlua_read_String(state: *mut State, idx: i32, err: *mut ApiError) -> ApiString {
-    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
-    // Lua strings are NUL-terminated and GC-rooted in slot `idx` for the entire C call.
-    unsafe {
-        if lua_type(state, idx) != LUA_TSTRING {
-            nlua_conv_err_cold(err, 1, c"Expected Lua string".as_ptr().cast());
-            return ApiString {
-                data: core::ptr::null_mut(),
-                size: 0,
-            };
-        }
-        let mut size = 0;
-        let text = lua_tolstring(state, idx, &mut size);
-        ApiString {
-            data: text.cast_mut(),
-            size,
-        }
-    }
 }
 
 #[cold]

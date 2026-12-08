@@ -409,13 +409,50 @@ convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError)->i32,{
 });
 
 pub(super) fn pop_handle_val(lua: LuaStack) -> Result<i32, ConvError> {
-    let res = if lua.type_at(-1) != NUMBER {
-        Err(ConvError::ExpectedNumber)
-    } else {
-        Ok(lua.to_number(-1) as i32)
-    };
+    let res = read_handle_at(lua, -1);
     lua.pop(1);
     res
+}
+
+/// Pure Safe Rust stack-index scalar readers for `nlua_api_*` wrappers (zero pop, zero arena copy).
+#[inline(always)]
+pub(super) fn read_handle_at(lua: LuaStack, idx: i32) -> Result<i32, ConvError> {
+    if lua.type_at(idx) != NUMBER {
+        return Err(ConvError::ExpectedNumber);
+    }
+    Ok(lua.to_number(idx) as i32)
+}
+
+#[inline(always)]
+pub(super) fn read_integer_at(lua: LuaStack, idx: i32) -> Result<i64, ConvError> {
+    if lua.type_at(idx) != NUMBER {
+        return Err(ConvError::ExpectedNumber);
+    }
+    lua_number_to_i64(lua.to_number(idx)).ok_or(ConvError::NotIntegral)
+}
+
+#[inline(always)]
+pub(super) fn read_float_at(lua: LuaStack, idx: i32) -> Result<f64, ConvError> {
+    if lua.type_at(idx) != NUMBER {
+        return Err(ConvError::ExpectedNumber);
+    }
+    Ok(lua.to_number(idx))
+}
+
+#[inline(always)]
+pub(super) fn read_string_at(lua: LuaStack, idx: i32) -> Result<ApiString, ConvError> {
+    if lua.type_at(idx) != STRING {
+        return Err(ConvError::ExpectedString);
+    }
+    let bytes = lua.bytes_at(idx);
+    Ok(ApiString {
+        data: if bytes.is_empty() {
+            c"".as_ptr().cast::<u8>().cast_mut()
+        } else {
+            bytes.as_ptr().cast_mut()
+        },
+        size: bytes.len(),
+    })
 }
 crate::foundations::layout!(
     reovim_lua_converter_layout,
@@ -1437,6 +1474,37 @@ mod tests {
             }
             .as_validation_cstr(),
             None
+        );
+    }
+
+    #[test]
+    fn read_scalar_at_validates_and_extracts_types() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+        lua.push_number(42.0);
+        lua.push_number(3.5);
+        lua.push_bytes(b"hello");
+        lua.push_bytes(b"");
+
+        assert_eq!(read_handle_at(lua, 1), Ok(42));
+        assert_eq!(read_handle_at(lua, 3), Err(ConvError::ExpectedNumber));
+
+        assert_eq!(read_integer_at(lua, 1), Ok(42));
+        assert_eq!(read_integer_at(lua, 2), Err(ConvError::NotIntegral));
+        assert_eq!(read_integer_at(lua, 3), Err(ConvError::ExpectedNumber));
+
+        assert_eq!(read_float_at(lua, 2), Ok(3.5));
+        assert_eq!(read_float_at(lua, 3), Err(ConvError::ExpectedNumber));
+
+        let s = read_string_at(lua, 3).expect("valid string");
+        assert_eq!(s.size, 5);
+        assert!(!s.data.is_null());
+        let empty = read_string_at(lua, 4).expect("valid empty string");
+        assert_eq!(empty.size, 0);
+        assert!(!empty.data.is_null());
+        assert_eq!(
+            read_string_at(lua, 1).err(),
+            Some(ConvError::ExpectedString)
         );
     }
 }

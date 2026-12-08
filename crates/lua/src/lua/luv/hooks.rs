@@ -33,7 +33,7 @@ pub(super) fn thread_hooks() -> (Option<AcquireVm>, Option<ReleaseVm>) {
 }
 
 pub(super) struct WorkerVm {
-    state: *mut State,
+    stack: LuaStack,
     release: ReleaseVm,
 }
 
@@ -47,12 +47,15 @@ impl WorkerVm {
         let (acquire, release) = thread_hooks();
         // SAFETY: The hook returns an independent VM for this thread; the
         // default creates the same private Lua state and loads luv into it.
-        let state = unsafe { acquire.unwrap_or(acquire_default_vm)() };
-        if state.is_null() {
-            return None;
-        }
+        let stack = unsafe {
+            let state = acquire.unwrap_or(acquire_default_vm)();
+            if state.is_null() {
+                return None;
+            }
+            LuaStack::from_raw(state)
+        };
         let vm = Self {
-            state,
+            stack,
             release: release.unwrap_or(lua::lua_close),
         };
         let lua = vm.stack();
@@ -62,19 +65,18 @@ impl WorkerVm {
     }
 
     pub(super) fn stack(&self) -> LuaStack {
-        // SAFETY: `WorkerVm` exclusively owns a live non-null `lua_State*` until `Drop`.
-        unsafe { LuaStack::from_raw(self.state) }
+        self.stack
     }
 
     pub(super) fn state(&self) -> *mut State {
-        self.state
+        self.stack.as_ptr()
     }
 }
 
 impl Drop for WorkerVm {
     fn drop(&mut self) {
         // SAFETY: The worker has finished using the VM and calls its release hook once.
-        unsafe { (self.release)(self.state) };
+        unsafe { (self.release)(self.stack.as_ptr()) };
     }
 }
 

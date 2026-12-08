@@ -729,16 +729,19 @@ impl LuaStack {
 }
 
 /// RAII owner of an isolated LuaJIT state (`lua_State*`), closing it automatically on drop.
-pub(crate) struct OwnedLuaState(*mut State);
+pub(crate) struct OwnedLuaState(LuaStack);
 
 impl OwnedLuaState {
     pub(crate) fn try_new() -> Option<Self> {
-        // SAFETY: `luaL_newstate` allocates a fresh independent LuaJIT VM or returns null on OOM.
-        let state = unsafe { luaL_newstate() };
-        if state.is_null() {
-            None
-        } else {
-            Some(Self(state))
+        // SAFETY: `luaL_newstate` allocates a fresh independent LuaJIT VM or returns null on OOM;
+        // wrapping it in `LuaStack` establishes the non-null live-state invariant at construction.
+        unsafe {
+            let state = luaL_newstate();
+            if state.is_null() {
+                None
+            } else {
+                Some(Self(LuaStack::from_raw(state)))
+            }
         }
     }
 
@@ -749,18 +752,17 @@ impl OwnedLuaState {
 
     pub(crate) fn open_libs(&self) {
         // SAFETY: `self.0` is a live owned `lua_State*`.
-        unsafe { luaL_openlibs(self.0) };
+        unsafe { luaL_openlibs(self.0.as_ptr()) };
     }
 
     pub(crate) fn stack(&self) -> LuaStack {
-        // SAFETY: `self.0` is live for the borrow of `self`.
-        unsafe { LuaStack::from_raw(self.0) }
+        self.0
     }
 
     /// Transfers ownership of the raw `lua_State*` to a C/FFI caller without closing it.
     pub(crate) fn into_raw(self) -> *mut State {
         let this = core::mem::ManuallyDrop::new(self);
-        this.0
+        this.0.as_ptr()
     }
 
     /// Loads and runs a Lua chunk in protected mode, returning any load or runtime error message.
@@ -784,7 +786,7 @@ impl OwnedLuaState {
 impl Drop for OwnedLuaState {
     fn drop(&mut self) {
         // SAFETY: `self.0` is uniquely owned by this `OwnedLuaState` and non-null.
-        unsafe { lua_close(self.0) };
+        unsafe { lua_close(self.0.as_ptr()) };
     }
 }
 
