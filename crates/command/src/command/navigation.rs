@@ -13,16 +13,24 @@ use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
 use reovim_state::typed_refs::{
-    LiveFrame, LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, tab, win,
+    FrameRef, LiveFrame, LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, tab, win,
 };
 
-fn bufdel_action_for_cmdidx(cmdidx: i32, bdelete_id: i32, bwipeout_id: i32) -> i32 {
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BufDelAction {
+    Unload = 2,
+    Delete = 3,
+    Wipe = 4,
+}
+
+fn bufdel_action_for_cmdidx(cmdidx: i32, bdelete_id: i32, bwipeout_id: i32) -> BufDelAction {
     if cmdidx == bdelete_id {
-        3
+        BufDelAction::Delete
     } else if cmdidx == bwipeout_id {
-        4
+        BufDelAction::Wipe
     } else {
-        2
+        BufDelAction::Unload
     }
 }
 
@@ -45,16 +53,11 @@ fn resolve_tab_target_relative(relative: i32, delta: i32, current: i32, zero_bas
 }
 
 fn has_preceding_minus_before_cmd(cmdline_prefix: &[u8]) -> bool {
-    if cmdline_prefix.is_empty() {
-        return false;
-    }
-    let mut idx = cmdline_prefix.len() - 1;
-    while idx > 0
-        && (matches!(cmdline_prefix[idx], b' ' | b'\t') || cmdline_prefix[idx].is_ascii_digit())
-    {
-        idx -= 1;
-    }
-    cmdline_prefix[idx] == b'-'
+    cmdline_prefix
+        .iter()
+        .rev()
+        .find(|&&b| !matches!(b, b' ' | b'\t') && !b.is_ascii_digit())
+        .is_some_and(|&b| b == b'-')
 }
 
 fn parse_decimal_i64_with_c_ws(bytes: &[u8], default: i64) -> (i64, usize) {
@@ -234,8 +237,53 @@ fn parse_tab_prev_arg(arg: &[u8]) -> Option<i32> {
     }
 }
 
-fn find_live_tab<'a>(tab: *mut c_void) -> Option<LiveTabpage<'a>> {
-    crate::value::window::host::tabpages_live_iter().find(|t| t.as_ptr() == tab)
+#[derive(Clone, Copy)]
+struct TabNextCmdIds {
+    tabfirst: i32,
+    tabrewind: i32,
+    tablast: i32,
+    tabprevious: i32,
+    tabnext_prev: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabNextAction {
+    Goto(i32),
+    ResolveTabArg,
+    Err(NavErrMsg),
+}
+
+fn plan_tabnext_action(
+    cmdidx: i32,
+    ids: TabNextCmdIds,
+    arg: Option<&[u8]>,
+    addr_count: i32,
+    line2: i32,
+) -> TabNextAction {
+    if cmdidx == ids.tabfirst || cmdidx == ids.tabrewind {
+        TabNextAction::Goto(1)
+    } else if cmdidx == ids.tablast {
+        TabNextAction::Goto(9999)
+    } else if cmdidx == ids.tabprevious || cmdidx == ids.tabnext_prev {
+        if let Some(arg_bytes) = arg.filter(|b| !b.is_empty()) {
+            match parse_tab_prev_arg(arg_bytes) {
+                Some(n) => TabNextAction::Goto(n.wrapping_neg()),
+                None => TabNextAction::Err(NavErrMsg::InvalidArg),
+            }
+        } else if addr_count == 0 {
+            TabNextAction::Goto(-1)
+        } else if line2 < 1 {
+            TabNextAction::Err(NavErrMsg::InvalidRange)
+        } else {
+            TabNextAction::Goto(line2.wrapping_neg())
+        }
+    } else {
+        TabNextAction::ResolveTabArg
+    }
+}
+
+fn find_live_tab<'a>(tab: TabpageRef) -> Option<LiveTabpage<'a>> {
+    crate::value::window::host::tabpages_live_iter().find(|t| t.raw() == tab)
 }
 
 fn format_invalid_arg_msg(arg: &[u8]) -> Option<std::ffi::CString> {
@@ -347,7 +395,7 @@ fn current_tab() -> i32 {
 pub(crate) extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if *(*e).arg != 0 {
+        if !(*e).arg.is_null() && *(*e).arg != 0 {
             (*e).errmsg = nav_errmsg(NavErrMsg::TrailingChars, (*e).arg);
         } else if (*e).addr_count == 0 {
             buffer(e, 0, 1, false);
@@ -385,7 +433,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
     // SAFETY: `e` is a valid Exarg; `do_bufdel` handles live buffer deletion and returns a static or null errmsg.
     unsafe {
         (*e).errmsg = super::ex_docmd_retired::do_bufdel(
-            bufdel_action_for_cmdidx((*e).cmdidx, id(0), id(1)),
+            bufdel_action_for_cmdidx((*e).cmdidx, id(0), id(1)) as i32,
             (*e).arg,
             (*e).addr_count,
             (*e).line1,
@@ -395,15 +443,16 @@ pub(crate) extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
-    if let Some(cur) = crate::value::window::host::curwin_live()
-        && cur.as_ptr() != saved
-        && super::ex_docmd_retired::win_valid(saved)
+    if let Some(saved_ref) = WindowRef::from_raw(saved)
+        && let Some(cur) = crate::value::window::host::curwin_live()
+        && cur.raw() != saved_ref
+        && super::ex_docmd_retired::win_valid(saved_ref.as_ptr())
     {
-        // SAFETY: `cur` is live `curwin` and `saved` passed `win_valid` on the editor main thread.
+        // SAFETY: `cur` is live `curwin` and `saved_ref` passed `win_valid` on the editor main thread.
         unsafe {
             super::ex_docmd_retired::validate_cursor(cur.as_ptr());
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur.as_ptr(), id(17));
-            super::ex_docmd_retired::win_enter(saved, true);
+            super::ex_docmd_retired::win_enter(saved_ref.as_ptr(), true);
         }
     }
     reovim_base::editor_globals::set_g_do_tagpreview(0);
@@ -491,18 +540,13 @@ pub(crate) extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` and NUL-terminated `(*e).arg`.
     unsafe {
         let arg = (*e).arg;
-        let arg_bytes = if arg.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(arg.cast()).to_bytes()
-        };
-        match parse_winsize_args(arg_bytes) {
+        let arg_bytes = (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()).to_bytes());
+        match parse_winsize_args(arg_bytes.unwrap_or(&[][..])) {
             WinsizeOutcome::Resize(w, height) => {
                 super::ex_docmd_retired::screen_resize(w, height);
             }
             WinsizeOutcome::InvalidArg => {
-                let raw_arg = if arg.is_null() { b"(null)" } else { arg_bytes };
-                if let Some(msg) = format_invalid_arg_msg(raw_arg) {
+                if let Some(msg) = format_invalid_arg_msg(arg_bytes.unwrap_or(b"(null)")) {
                     emsg_cstr(&msg);
                 }
             }
@@ -539,9 +583,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
         } else {
             CStr::from_ptr((*e).arg.cast()).to_bytes()
         };
-        let cmdline_prefix = if zero && !(*e).cmdlinep.is_null() && (*e).cmd > *(*e).cmdlinep {
-            let prefix_len = (*e).cmd.offset_from(*(*e).cmdlinep) as usize;
-            Some(core::slice::from_raw_parts(*(*e).cmdlinep, prefix_len))
+        let cmdline_prefix = if zero && !(*e).cmdlinep.is_null() {
+            let cmdline = *(*e).cmdlinep;
+            if !cmdline.is_null() && !(*e).cmd.is_null() && (*e).cmd > cmdline {
+                let prefix_len = usize::try_from((*e).cmd.offset_from(cmdline)).unwrap_or(0);
+                Some(core::slice::from_raw_parts(cmdline, prefix_len))
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -558,7 +607,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
             },
             || {
                 crate::value::window::host::lastused_tab_live()
-                    .and_then(|t| find_live_tab(t.as_ptr()))
+                    .and_then(|t| find_live_tab(t.raw()))
                     .map(|t| reovim_cmd_current_tab(t.as_ptr().cast_const()))
             },
         ) {
@@ -582,33 +631,28 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if (*e).cmdidx == id(7) || (*e).cmdidx == id(8) {
-            crate::value::window::frame::direct::goto_tabpage(1);
-        } else if (*e).cmdidx == id(9) {
-            crate::value::window::frame::direct::goto_tabpage(9999);
-        } else if (*e).cmdidx == id(10) || (*e).cmdidx == id(11) {
-            let number = if !(*e).arg.is_null() && *(*e).arg != 0 {
-                let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
-                let Some(n) = parse_tab_prev_arg(arg_bytes) else {
-                    (*e).errmsg = nav_errmsg(NavErrMsg::InvalidArg, (*e).arg);
-                    return;
-                };
-                n
-            } else if (*e).addr_count == 0 {
-                1
-            } else {
-                let n = (*e).line2;
-                if n < 1 {
-                    (*e).errmsg = nav_errmsg(NavErrMsg::InvalidRange, ptr::null());
-                    return;
+        let arg = (!(*e).arg.is_null()).then(|| CStr::from_ptr((*e).arg.cast()).to_bytes());
+        let ids = TabNextCmdIds {
+            tabfirst: id(7),
+            tabrewind: id(8),
+            tablast: id(9),
+            tabprevious: id(10),
+            tabnext_prev: id(11),
+        };
+        match plan_tabnext_action((*e).cmdidx, ids, arg, (*e).addr_count, (*e).line2) {
+            TabNextAction::Goto(n) => crate::value::window::frame::direct::goto_tabpage(n),
+            TabNextAction::ResolveTabArg => {
+                let n = reovim_ex_tab_argument(e);
+                if (*e).errmsg.is_null() {
+                    crate::value::window::frame::direct::goto_tabpage(n);
                 }
-                n
-            };
-            crate::value::window::frame::direct::goto_tabpage(number.wrapping_neg());
-        } else {
-            let n = reovim_ex_tab_argument(e);
-            if (*e).errmsg.is_null() {
-                crate::value::window::frame::direct::goto_tabpage(n);
+            }
+            TabNextAction::Err(kind) => {
+                let err_arg = match kind {
+                    NavErrMsg::InvalidRange => ptr::null(),
+                    _ => (*e).arg,
+                };
+                (*e).errmsg = nav_errmsg(kind, err_arg);
             }
         }
     }
@@ -619,29 +663,36 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, forc
     if super::ex_docmd_retired::window_layout_locked(super::lookup::count()) {
         return;
     }
-    // SAFETY: `tab` is a live `tabpage_T*` on the editor main thread and revalidated after each close.
+    let Some(tab_ref) = TabpageRef::from_raw(tab) else {
+        return;
+    };
+    // SAFETY: `tab_ref` is a live `tabpage_T*` on the editor main thread and revalidated after each close.
     unsafe {
-        super::ex_docmd_retired::trigger_tabclosedpre(tab);
-        if let Some(mut tp_mut) = LiveTabpageMut::from_raw(tab) {
+        super::ex_docmd_retired::trigger_tabclosedpre(tab_ref.as_ptr());
+        if let Some(mut tp_mut) = LiveTabpageMut::from_raw(tab_ref.as_ptr()) {
             tp_mut.write(tab::CLOSED_PRE, true);
         }
         let mut exhausted = true;
         for _ in 0..999 {
-            let Some(tp_ref) = find_live_tab(tab) else {
+            let Some(tp_ref) = find_live_tab(tab_ref) else {
                 exhausted = false;
                 break;
             };
-            let p = tp_ref.read(tab::LAST);
-            super::ex_docmd_retired::ex_win_close(force, p, tab);
-            let Some(tp_after) = find_live_tab(tab) else {
+            let last_win = tp_ref.last_win().map(LiveWindow::raw);
+            super::ex_docmd_retired::ex_win_close(
+                force,
+                last_win.map_or(ptr::null_mut(), WindowRef::as_ptr),
+                tab_ref.as_ptr(),
+            );
+            let Some(tp_after) = find_live_tab(tab_ref) else {
                 exhausted = false;
                 break;
             };
-            if tp_after.read(tab::LAST) == p {
+            if tp_after.last_win().map(LiveWindow::raw) == last_win {
                 break;
             }
         }
-        if exhausted && let Some(mut tp_mut) = LiveTabpageMut::from_raw(tab) {
+        if exhausted && let Some(mut tp_mut) = LiveTabpageMut::from_raw(tab_ref.as_ptr()) {
             tp_mut.write(tab::CLOSED_PRE, false);
         }
     }
@@ -731,14 +782,15 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
             return;
         }
         crate::value::window::frame::direct::goto_tabpage(n);
-        let top_frame = host::topframe_live().map_or(ptr::null_mut(), LiveFrame::as_ptr);
+        let top_frame: Option<FrameRef> = host::topframe_live().map(LiveFrame::raw);
         for _ in 0..1000 {
             let mut stop = false;
-            if let Some(tab) = host::tabpages_live_iter().find(|t| t.read(tab::FRAME) != top_frame)
+            if let Some(tab) =
+                host::tabpages_live_iter().find(|t| t.frame().map(LiveFrame::raw) != top_frame)
             {
-                let tab_ptr = tab.as_ptr();
-                reovim_ex_close_other_tab(tab_ptr, (*e).forceit);
-                if super::ex_docmd_retired::valid_tabpage(tab_ptr) {
+                let tab_ref = tab.raw();
+                reovim_ex_close_other_tab(tab_ref.as_ptr(), (*e).forceit);
+                if find_live_tab(tab_ref).is_some() {
                     stop = true;
                 }
             }
@@ -763,9 +815,12 @@ mod tests {
 
     #[test]
     fn bufdel_action_for_cmdidx_selects_delete_wipeout_or_unload() {
-        assert_eq!(bufdel_action_for_cmdidx(10, 10, 20), 3);
-        assert_eq!(bufdel_action_for_cmdidx(20, 10, 20), 4);
-        assert_eq!(bufdel_action_for_cmdidx(30, 10, 20), 2);
+        assert_eq!(bufdel_action_for_cmdidx(10, 10, 20), BufDelAction::Delete);
+        assert_eq!(bufdel_action_for_cmdidx(20, 10, 20), BufDelAction::Wipe);
+        assert_eq!(bufdel_action_for_cmdidx(30, 10, 20), BufDelAction::Unload);
+        assert_eq!(BufDelAction::Unload as i32, 2);
+        assert_eq!(BufDelAction::Delete as i32, 3);
+        assert_eq!(BufDelAction::Wipe as i32, 4);
     }
 
     #[test]
@@ -924,5 +979,52 @@ mod tests {
         assert_eq!(parse_tab_prev_arg(b"-2"), None);
         assert_eq!(parse_tab_prev_arg(b"2x"), None);
         assert_eq!(parse_tab_prev_arg(b""), None);
+    }
+
+    #[test]
+    fn plan_tabnext_action_dispatches_first_last_prev_and_generic() {
+        let ids = TabNextCmdIds {
+            tabfirst: 7,
+            tabrewind: 8,
+            tablast: 9,
+            tabprevious: 10,
+            tabnext_prev: 11,
+        };
+        assert_eq!(
+            plan_tabnext_action(7, ids, None, 0, 0),
+            TabNextAction::Goto(1)
+        );
+        assert_eq!(
+            plan_tabnext_action(8, ids, Some(b"ignored"), 0, 0),
+            TabNextAction::Goto(1)
+        );
+        assert_eq!(
+            plan_tabnext_action(9, ids, None, 0, 0),
+            TabNextAction::Goto(9999)
+        );
+        assert_eq!(
+            plan_tabnext_action(10, ids, Some(b"3"), 0, 0),
+            TabNextAction::Goto(-3)
+        );
+        assert_eq!(
+            plan_tabnext_action(10, ids, Some(b"bad"), 0, 0),
+            TabNextAction::Err(NavErrMsg::InvalidArg)
+        );
+        assert_eq!(
+            plan_tabnext_action(11, ids, Some(b""), 0, 0),
+            TabNextAction::Goto(-1)
+        );
+        assert_eq!(
+            plan_tabnext_action(11, ids, None, 1, 0),
+            TabNextAction::Err(NavErrMsg::InvalidRange)
+        );
+        assert_eq!(
+            plan_tabnext_action(11, ids, None, 1, 4),
+            TabNextAction::Goto(-4)
+        );
+        assert_eq!(
+            plan_tabnext_action(99, ids, Some(b"2"), 0, 0),
+            TabNextAction::ResolveTabArg
+        );
     }
 }
