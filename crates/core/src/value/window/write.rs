@@ -2060,7 +2060,9 @@ unsafe fn buf_write(
                                 if !backup_copy {
                                     super::host::set_file_acl(filename, acl);
                                 }
-                                buf_set_file_id(buffer);
+                                buf_set_file_id(reovim_base::typed_refs::LiveBufferMut::from_raw(
+                                    buffer,
+                                ));
                             } else {
                                 end = 0;
                             }
