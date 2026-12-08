@@ -1216,14 +1216,9 @@ pub(crate) mod host {
         unsafe { crate::allocation::xmalloc(size) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-        // SAFETY: caller upholds Neovim `xrealloc` contract.
-        unsafe { crate::allocation::xrealloc(ptr, size) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn variable(name: *const u8) -> *mut u8 {
-        // SAFETY: `name` is a NUL-terminated variable name string.
-        unsafe { get_var_value(name) }
+    pub(crate) fn variable(name: &core::ffi::CStr) -> *mut u8 {
+        // SAFETY: `name` is a valid NUL-terminated variable name string.
+        unsafe { get_var_value(name.as_ptr().cast()) }
     }
     #[inline(always)]
     pub(crate) fn sid() -> *const i32 {
@@ -1233,10 +1228,10 @@ pub(crate) mod host {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) unsafe fn message(msg: *const u8) {
-        // SAFETY: `msg` is a NUL-terminated static error string; `emsg` is an exported C symbol.
+    pub(crate) fn message(msg: &core::ffi::CStr) {
+        // SAFETY: `msg` is a valid NUL-terminated error string; `emsg` is an exported C symbol.
         unsafe {
-            crate::upcalls::emsg(msg);
+            crate::upcalls::emsg(msg.as_ptr().cast());
         }
     }
 }
@@ -1270,7 +1265,7 @@ entry!("simplify_key", entry_simplify_key, (key: i32, modifiers: *mut i32) -> i3
     reovim_simplify_key(key, modifiers));
 entry_safe!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
     handle_x_keys(key));
-entry_safe!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
+entry!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
     reovim_get_special_key_name(c, modifiers));
 entry!("trans_special", entry_trans_special,
     (srcp: *mut *const u8, src_len: usize, dst: *mut u8, flags: i32, escape_ks: bool, did_simplify: *mut bool) -> u32,
@@ -1294,7 +1289,7 @@ entry!("replace_termcodes", entry_replace_termcodes,
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
 extern "C" fn alloc_u8(size: usize) -> *mut u8 {
-    // SAFETY: caller upholds Neovim `xmalloc` contract.
+    // SAFETY: Allocates `size` bytes from the live global editor allocator.
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 

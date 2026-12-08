@@ -82,34 +82,33 @@ pub unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i
 }
 
 #[inline]
-unsafe fn screen_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
-    p: *const u8,
-    max: usize,
+fn screen_cluster<C: FnMut(i32, i32, &mut i32) -> bool>(
+    bytes: &[u8],
     decoded: (usize, i32),
     mut compose: C,
 ) -> usize {
-    // SAFETY: max is at least 30; the first character fits, and later reads are bounded.
-    unsafe {
-        if *p == 0 {
-            return 0;
-        }
-        let (mut len, mut previous) = decoded;
-        if len == 1 && *p >= 0x80 {
-            return 1;
-        }
-        let mut state = 0;
-        while len < max && *p.add(len) >= 0x80 {
-            let Some((next_len, next)) = decode_bounded(p.add(len), max - len) else {
-                break;
-            };
-            if !compose(previous, next, &mut state) {
-                break;
-            }
-            previous = next;
-            len += next_len;
-        }
-        len
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first == 0 {
+        return 0;
     }
+    let (mut len, mut previous) = decoded;
+    if len == 1 && first >= 0x80 {
+        return 1;
+    }
+    let mut state = 0;
+    while len < bytes.len() && bytes[len] >= 0x80 {
+        let Some((next_len, next)) = decode_bounded_slice(&bytes[len..]) else {
+            break;
+        };
+        if !compose(previous, next, &mut state) {
+            break;
+        }
+        previous = next;
+        len += next_len;
+    }
+    len
 }
 
 /// Encode a bounded cluster byte slice into a screen-cell `schar_T`, prepending a space when
@@ -170,7 +169,14 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
         let code = decoded.1;
         *firstc = code;
         let first = code >= 0x80 && first_compose(code);
-        let len = screen_cluster(p, 31 - usize::from(first), decoded, compose);
+        let mut compose = compose;
+        let max_len = 31 - usize::from(first);
+        let cstr_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let len = screen_cluster(
+            &cstr_bytes[..cstr_bytes.len().min(max_len)],
+            decoded,
+            |a, b, s| compose(a, b, s),
+        );
         if len == 1 && *p >= 0x80 {
             return 0;
         }
@@ -285,9 +291,11 @@ pub unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
         let code = decoded.1;
         *firstc = code;
         let first = code >= 0x80 && first_compose(code);
+        let mut compose = compose;
         let max = 31 - i32::from(first);
         let len = if len > max {
-            screen_cluster(p, max as usize, decoded, compose) as i32
+            let slice = core::slice::from_raw_parts(p, max as usize);
+            screen_cluster(slice, decoded, |a, b, s| compose(a, b, s)) as i32
         } else {
             len
         };

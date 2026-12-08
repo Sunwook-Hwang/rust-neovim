@@ -1177,51 +1177,52 @@ pub unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
     }
 }
 
-unsafe fn parse_tok(parser: *mut Parser, tok: Token, enter: Walk, exit: Walk) -> i32 {
-    // SAFETY: Caller guarantees `parser` has `capacity + 1` initialized nodes and valid callbacks.
+fn parse_tok(parser: &mut Parser, tok: Token, enter: Walk, exit: Walk) -> i32 {
+    if parser.status == MPACK_EXCEPTION {
+        return MPACK_EXCEPTION;
+    }
+    let slots_len = parser.capacity as usize + 1;
+    let parser_ptr: *mut Parser = parser;
+    // SAFETY: `parser` has `capacity + 1` initialized nodes and valid `enter`/`exit` callbacks.
     // Slices over `items` are dropped before invoking `enter` or `exit` to avoid aliasing with `parser`.
     unsafe {
-        if (*parser).status == MPACK_EXCEPTION {
-            return MPACK_EXCEPTION;
-        }
-        let slots_len = (*parser).capacity as usize + 1;
-        let items_ptr = (*parser).items.as_mut_ptr();
-        if (*parser).exiting == 0 {
-            if (*parser).size == (*parser).capacity {
+        let items_ptr = (*parser_ptr).items.as_mut_ptr();
+        if (*parser_ptr).exiting == 0 {
+            if (*parser_ptr).size == (*parser_ptr).capacity {
                 return MPACK_NOMEM;
             }
             let idx = {
                 let items = core::slice::from_raw_parts_mut(items_ptr, slots_len);
-                let mut size = (*parser).size;
+                let mut size = (*parser_ptr).size;
                 let idx = parser_push_in_slice(items, &mut size);
                 items[idx].token = tok;
-                (*parser).size = size;
+                (*parser_ptr).size = size;
                 idx
             };
-            enter(parser, items_ptr.add(idx));
-            if (*parser).status == MPACK_EXCEPTION {
+            enter(parser_ptr, items_ptr.add(idx));
+            if (*parser_ptr).status == MPACK_EXCEPTION {
                 return MPACK_EXCEPTION;
             }
-            (*parser).exiting = 1;
+            (*parser_ptr).exiting = 1;
             return MPACK_EOF;
         }
-        (*parser).exiting = 0;
+        (*parser_ptr).exiting = 0;
         loop {
             let popped_idx = {
                 let items = core::slice::from_raw_parts_mut(items_ptr, slots_len);
-                let mut size = (*parser).size;
+                let mut size = (*parser_ptr).size;
                 let idx = parser_pop_in_slice(items, &mut size);
-                (*parser).size = size;
+                (*parser_ptr).size = size;
                 idx
             };
             let Some(idx) = popped_idx else {
                 break;
             };
-            exit(parser, items_ptr.add(idx));
-            if (*parser).status == MPACK_EXCEPTION {
+            exit(parser_ptr, items_ptr.add(idx));
+            if (*parser_ptr).status == MPACK_EXCEPTION {
                 return MPACK_EXCEPTION;
             }
-            if (*parser).size == 0 {
+            if (*parser_ptr).size == 0 {
                 return MPACK_OK;
             }
         }
@@ -1259,7 +1260,7 @@ pub unsafe fn parse(
                 break;
             }
             loop {
-                status = parse_tok(parser, tok, enter, exit);
+                status = parse_tok(&mut *parser, tok, enter, exit);
                 if (*parser).status == MPACK_EXCEPTION {
                     return MPACK_EXCEPTION;
                 }

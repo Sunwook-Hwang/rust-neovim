@@ -10,9 +10,9 @@ mod ops {
     pub(super) use crate::array_host::{alloc as ga_alloc, realloc as ga_realloc, sort as ga_sort};
 
     #[inline(always)]
-    pub(super) unsafe fn ga_compare(a: *const u8, b: *const u8) -> i32 {
-        // SAFETY: caller upholds `path_fnamecmp` C contract.
-        unsafe { crate::upcalls::path_fnamecmp(a, b) }
+    pub(super) fn ga_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
+        // SAFETY: `a` and `b` are valid NUL-terminated path C strings.
+        unsafe { crate::upcalls::path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) }
     }
 
     #[inline(always)]
@@ -50,7 +50,7 @@ mod ops {
     }
 
     #[inline(always)]
-    pub(super) fn ga_compare(_a: *const u8, _b: *const u8) -> i32 {
+    pub(super) fn ga_compare(_a: &core::ffi::CStr, _b: &core::ffi::CStr) -> i32 {
         0
     }
 
@@ -262,7 +262,12 @@ pub unsafe fn reovim_ga_remove_duplicate_strings(gap: *mut GArray) {
         let names = core::slice::from_raw_parts_mut((*gap).data.cast::<*mut u8>(), len as usize);
         let new_len = dedup_sorted_with(
             names,
-            |prev, curr| ops::ga_compare(prev, curr) == 0,
+            |prev, curr| {
+                ops::ga_compare(
+                    core::ffi::CStr::from_ptr(prev.cast()),
+                    core::ffi::CStr::from_ptr(curr.cast()),
+                ) == 0
+            },
             |dup| ops::ga_free(dup.cast()),
         );
         (*gap).len = new_len as i32;

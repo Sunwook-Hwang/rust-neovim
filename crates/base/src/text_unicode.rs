@@ -70,34 +70,29 @@ pub unsafe fn reovim_text_valid(p: *const u8, end: *const u8) -> bool {
 }
 
 #[inline]
-unsafe fn read_adv(p: &mut *const u8, n: &mut usize) -> i32 {
-    // SAFETY: n bytes are readable or an earlier NUL terminates decoding.
-    unsafe {
-        if *n == 0 {
-            return 0;
-        }
-        let first = **p;
-        if first < 128 {
-            *p = p.add(1);
-            *n -= 1;
-            return first.into();
-        }
-        let k = lead_length(first);
-        if k == 1 || k > *n {
-            return -1;
-        }
-        let c = crate::utf8::decode(*p, k);
-        if c < 0 {
-            return -1;
-        }
-        // Neovim's successful-decoding check has the U+00C3 exception.
-        if c != i32::from(first) || (c == 0xc3 && *p.add(1) == 0x83) {
-            *p = p.add(k);
-            *n -= k;
-            c
-        } else {
-            -1
-        }
+fn read_adv(bytes: &mut &[u8]) -> i32 {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first < 128 {
+        *bytes = &bytes[1..];
+        return first.into();
+    }
+    let k = lead_length(first);
+    if k == 1 || k > bytes.len() {
+        return -1;
+    }
+    // SAFETY: `k <= bytes.len()` and `k > 1`, so `bytes[..k]` is readable for UTF-8 decoding.
+    let c = unsafe { crate::utf8::decode(bytes.as_ptr(), k) };
+    if c < 0 {
+        return -1;
+    }
+    // Neovim's successful-decoding check has the U+00C3 exception.
+    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
+        *bytes = &bytes[k..];
+        c
+    } else {
+        -1
     }
 }
 
@@ -531,10 +526,19 @@ pub unsafe fn reovim_text_utf_compare(
 ) -> i32 {
     // SAFETY: byte traversal uses original bounds and stops at the first invalid byte/NUL.
     unsafe {
-        let (mut a, mut b, mut na, mut nb) = (a, b, na, nb);
+        let mut a_slice = if na == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(a, na)
+        };
+        let mut b_slice = if nb == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(b, nb)
+        };
         let (ca, cb) = loop {
-            let ca = read_adv(&mut a, &mut na);
-            let cb = read_adv(&mut b, &mut nb);
+            let ca = read_adv(&mut a_slice);
+            let cb = read_adv(&mut b_slice);
             if ca <= 0 || cb <= 0 {
                 break (ca, cb);
             }
@@ -546,6 +550,12 @@ pub unsafe fn reovim_text_utf_compare(
                 }
             }
         };
+        let (mut a, mut b, mut na, mut nb) = (
+            a_slice.as_ptr(),
+            b_slice.as_ptr(),
+            a_slice.len(),
+            b_slice.len(),
+        );
         if ca == 0 || cb == 0 {
             return if ca == cb {
                 0

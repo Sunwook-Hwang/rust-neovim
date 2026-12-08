@@ -23,11 +23,6 @@ pub fn reovim_path_separator(c: i32, flags: u32, no_colon: bool) -> bool {
 pub fn reovim_path_list_separator(c: i32, flags: u32) -> bool {
     c == if flags & UNIX != 0 { 58 } else { 59 }
 }
-#[inline]
-unsafe fn c_bytes<'a>(p: *const u8) -> &'a [u8] {
-    // SAFETY: caller guarantees `p` is a readable NUL-terminated byte string.
-    unsafe { core::slice::from_raw_parts(p, length(p)) }
-}
 
 #[inline]
 pub fn has_head(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> bool {
@@ -344,7 +339,7 @@ pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
     }
     // SAFETY: `p` is non-null and NUL-terminated; `alpha` obeys the host predicate contract.
     unsafe {
-        let bytes = c_bytes(p);
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let head_end = past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0);
         p.add(tail_offset(bytes, head_end, flags))
     }
@@ -366,7 +361,7 @@ pub unsafe fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
 pub unsafe fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: `p` is NUL-terminated; returned pointer aliases `p`.
     unsafe {
-        let bytes = c_bytes(p);
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         p.add(past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0))
             .cast_mut()
     }
@@ -414,7 +409,7 @@ pub unsafe fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha) -> *mut u
 pub unsafe fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: `p` is non-null and NUL-terminated; `tail_sep_offset` stays within `0..=bytes.len()`.
     unsafe {
-        let bytes = c_bytes(p);
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         p.add(tail_sep_offset(bytes, flags, |b| alpha(i32::from(b)) != 0))
     }
 }
@@ -430,7 +425,7 @@ pub unsafe fn reovim_path_invocation(
 ) -> *const u8 {
     // SAFETY: `p` is NUL-terminated; `len` is null or writable; `decoded_cluster` runs on in-bounds suffix.
     unsafe {
-        let bytes = c_bytes(p);
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let (last, tail_len) = invocation_tail_bounds(
             bytes,
             flags,
@@ -457,7 +452,7 @@ pub unsafe fn reovim_path_invocation(
 pub unsafe fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
     // SAFETY: `p` is NUL-terminated; ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
-        let bytes = c_bytes(p);
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         p.add(next_offset(bytes, flags))
     }
 }
@@ -491,7 +486,7 @@ pub unsafe fn reovim_path_url(p: *const u8) -> i32 {
 #[inline]
 pub unsafe fn with_url(p: *const u8) -> i32 {
     // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
-    with_url_bytes(unsafe { c_bytes(p) })
+    with_url_bytes(unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() })
 }
 pub use with_url as reovim_path_with_url;
 
@@ -528,19 +523,31 @@ pub use absolute as reovim_path_absolute;
 /// p is a terminated pathname.
 pub unsafe fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {
     // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
-    is_abs_name_bytes(unsafe { c_bytes(p) }, flags)
+    is_abs_name_bytes(
+        unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() },
+        flags,
+    )
 }
 /// # Safety
 /// p is a terminated pathname. mode selects full wildcard, expansion or environment scan.
 pub unsafe fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
     // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
-    wild_bytes(unsafe { c_bytes(p) }, flags, mode)
+    wild_bytes(
+        unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() },
+        flags,
+        mode,
+    )
 }
 /// # Safety
 /// p and special are terminated byte strings; notfound is the original EW_NOTFOUND flag.
 pub unsafe fn reovim_path_special_wild(p: *const u8, special: *const u8, notfound: bool) -> bool {
     // SAFETY: caller guarantees `p` and `special` are NUL-terminated byte strings.
-    let (bytes, chars) = unsafe { (c_bytes(p), c_bytes(special)) };
+    let (bytes, chars) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+            core::ffi::CStr::from_ptr(special.cast()).to_bytes(),
+        )
+    };
     special_wild_bytes(bytes, chars, notfound)
 }
 /// # Safety
@@ -587,7 +594,7 @@ pub unsafe fn reovim_path_append(
 ) -> i32 {
     // SAFETY: `path` has `max` writable bytes with a NUL; `extra` and `pathsep` are disjoint NUL-terminated strings.
     let (buf, used, extra_bytes, sep_bytes) = unsafe {
-        let extra_bytes = c_bytes(extra);
+        let extra_bytes = core::ffi::CStr::from_ptr(extra.cast()).to_bytes();
         if extra_bytes.is_empty() || extra_bytes == b"." {
             return 1;
         }
@@ -596,7 +603,7 @@ pub unsafe fn reovim_path_append(
             core::slice::from_raw_parts_mut(path, max),
             used,
             extra_bytes,
-            c_bytes(pathsep),
+            core::ffi::CStr::from_ptr(pathsep.cast()).to_bytes(),
         )
     };
     append_bytes(buf, used, extra_bytes, flags, sep_bytes)
@@ -627,11 +634,11 @@ pub unsafe fn shorten(
     }
     // SAFETY: comparison validates the prefix before reading its following separator.
     unsafe {
-        let dir_bytes = c_bytes(dir);
+        let dir_bytes = core::ffi::CStr::from_ptr(dir.cast()).to_bytes();
         if compare(dir, full, dir_bytes.len()) != 0 {
             return ptr::null_mut();
         }
-        let full_bytes = c_bytes(full);
+        let full_bytes = core::ffi::CStr::from_ptr(full.cast()).to_bytes();
         match shorten_offset(full_bytes, dir_bytes, flags, |b| alpha(i32::from(b)) != 0) {
             Some(idx) => full.add(idx),
             None => ptr::null_mut(),

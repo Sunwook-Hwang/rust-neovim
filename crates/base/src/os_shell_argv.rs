@@ -10,7 +10,7 @@ use core::{
 };
 
 extern "C" fn alloc(size: usize) -> *mut u8 {
-    // SAFETY: forwards to editor allocator.
+    // SAFETY: forwards to the live global editor allocator.
     unsafe { xmalloc(size).cast() }
 }
 
@@ -103,8 +103,9 @@ fn format_argv_preview<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> [u8; 256
     out
 }
 
-unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
-    // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd` is NUL-terminated.
+fn shell_xescape_xquote(cmd_cstr: &CStr) -> *mut u8 {
+    let cmd: *const u8 = cmd_cstr.as_ptr().cast();
+    // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd_cstr` is NUL-terminated.
     unsafe {
         let p_sxq = *crate::startup::globals_retired::p_sxq
             .get()
@@ -171,7 +172,7 @@ pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut 
                 *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
                 i += 1;
             }
-            *out.add(i) = shell_xescape_xquote(cmd);
+            *out.add(i) = shell_xescape_xquote(CStr::from_ptr(cmd.cast()));
             i += 1;
         }
         *out.add(i) = ptr::null_mut();

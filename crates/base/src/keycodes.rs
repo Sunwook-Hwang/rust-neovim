@@ -280,18 +280,18 @@ fn parse_mod_prefix(prefix: &[u8]) -> Option<i32> {
     Some(mods)
 }
 
-unsafe fn number(p: *const u8, out: *mut u64) -> i32 {
+fn number(bytes: &[u8], out: &mut u64) -> i32 {
     let mut len = 0;
-    // SAFETY: `p` is readable through the digits/terminator; `out` is null or writable.
+    // SAFETY: `bytes` is readable for `bytes.len()` bytes (passed as `maxlen`) and `out` is writable.
     unsafe {
         text::reovim_text_str2nr(
-            p,
+            bytes.as_ptr(),
             ptr::null_mut(),
             &mut len,
             15,
             ptr::null_mut(),
             out,
-            0,
+            bytes.len().min(i32::MAX as usize) as i32,
             true,
             ptr::null_mut(),
         );
@@ -505,14 +505,14 @@ pub unsafe fn reovim_find_special_key(
             },
             |tail| {
                 let mut val = 0u64;
-                let n = number(tail.as_ptr(), &mut val);
+                let n = number(tail, &mut val);
                 if n == 0 {
                     None
                 } else {
                     Some((n as usize, val))
                 }
             },
-            || retired::host::message(c"E474: Invalid argument".as_ptr().cast()),
+            || retired::host::message(c"E474: Invalid argument"),
         ) else {
             return 0;
         };
@@ -548,19 +548,20 @@ pub unsafe fn reovim_trans_special(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn replace_termcodes_inner<const BULK: bool>(
-    from: *const u8,
-    len: usize,
-    bufp: *mut *mut u8,
+fn replace_termcodes_inner<const BULK: bool>(
+    src_bytes: &[u8],
+    bufp: &mut *mut u8,
     sid_arg: i32,
     flags: i32,
-    did: *mut bool,
-    cpo: *const u8,
+    did: Option<&mut bool>,
+    cpo_bytes: &[u8],
 ) -> *mut u8 {
-    // SAFETY: `from` is readable for `len` bytes, `cpo` is NUL-terminated, and `bufp` is writable.
+    let len = src_bytes.len();
+    let from = src_bytes.as_ptr();
+    let did_ptr = did.map_or(ptr::null_mut(), |d| d as *mut bool);
+    // SAFETY: `src_bytes` and `cpo_bytes` are valid slices; `bufp` is null or a 128-byte output buffer on the main thread.
     unsafe {
-        let cpo_len = garray::string_len(cpo);
-        let backslash = !core::slice::from_raw_parts(cpo, cpo_len).contains(&b'B');
+        let backslash = !cpo_bytes.contains(&b'B');
         let special = flags & 4 == 0;
         let allocated = (*bufp).is_null();
         let capacity = if allocated { len * 6 + 1 } else { 128 };
@@ -568,11 +569,6 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             retired::host::malloc(capacity).cast::<u8>()
         } else {
             *bufp
-        };
-        let src_bytes = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(from, len)
         };
         let out = core::slice::from_raw_parts_mut(out_ptr, capacity);
         let mut n = 0usize;
@@ -608,9 +604,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             if special && (flags & 2 != 0 || (left >= 4 && !rest.starts_with(b"<lt>"))) {
                 if ascii_prefix_slice(rest, b"<SID>") {
                     if sid_arg < 0 || (sid_arg == 0 && *retired::host::sid() <= 0) {
-                        retired::host::message(
-                            c"E81: Using <SID> not in a script context".as_ptr().cast(),
-                        );
+                        retired::host::message(c"E81: Using <SID> not in a script context");
                     } else {
                         let sid = if sid_arg == 0 {
                             *retired::host::sid()
@@ -635,7 +629,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                     out_ptr.add(n),
                     1 | if flags & 8 != 0 { 0 } else { 8 },
                     true,
-                    did,
+                    did_ptr,
                 );
                 if added != 0 {
                     n += added as usize;
@@ -645,12 +639,9 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             }
             if special {
                 let (size, value) = if ascii_prefix_slice(rest, b"<Leader>") {
-                    (8, retired::host::variable(c"g:mapleader".as_ptr().cast()))
+                    (8, retired::host::variable(c"g:mapleader"))
                 } else if ascii_prefix_slice(rest, b"<LocalLeader>") {
-                    (
-                        13,
-                        retired::host::variable(c"g:maplocalleader".as_ptr().cast()),
-                    )
+                    (13, retired::host::variable(c"g:maplocalleader"))
                 } else {
                     (0, ptr::null_mut())
                 };
@@ -707,7 +698,7 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
         }
         out[n] = 0;
         if allocated {
-            *bufp = retired::host::realloc(out_ptr.cast(), n + 1).cast();
+            *bufp = crate::allocation::xrealloc(out_ptr.cast(), n + 1).cast();
         }
         *bufp
     }
@@ -725,14 +716,22 @@ pub unsafe fn reovim_replace_termcodes(
     did: *mut bool,
     cpo: *const u8,
 ) -> *mut u8 {
-    // SAFETY: `bufp` is writable and `from` has `len` readable bytes.
-    unsafe {
-        // Select once; the Unicode/fixed-buffer loop has no bulk-path checks.
-        if (*bufp).is_null() && len > 1 && *from < 128 && *from.add(1) < 128 {
-            replace_termcodes_inner::<true>(from, len, bufp, sid, flags, did, cpo)
+    // SAFETY: `bufp` is writable, `from` has `len` readable bytes, and `cpo` is NUL-terminated.
+    let (src_bytes, cpo_bytes, bufp_ref, did_ref) = unsafe {
+        let src = if len == 0 {
+            &[]
         } else {
-            replace_termcodes_inner::<false>(from, len, bufp, sid, flags, did, cpo)
-        }
+            core::slice::from_raw_parts(from, len)
+        };
+        let cpo_len = garray::string_len(cpo);
+        let cpo_slice = core::slice::from_raw_parts(cpo, cpo_len);
+        (src, cpo_slice, &mut *bufp, did.as_mut())
+    };
+    // Select once; the Unicode/fixed-buffer loop has no bulk-path checks.
+    if bufp_ref.is_null() && src_bytes.len() > 1 && src_bytes[0] < 128 && src_bytes[1] < 128 {
+        replace_termcodes_inner::<true>(src_bytes, bufp_ref, sid, flags, did_ref, cpo_bytes)
+    } else {
+        replace_termcodes_inner::<false>(src_bytes, bufp_ref, sid, flags, did_ref, cpo_bytes)
     }
 }
 
