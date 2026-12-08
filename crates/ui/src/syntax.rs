@@ -552,8 +552,18 @@ pub struct SpSyn {
     id: i16,
     cont_in_list: *mut i16,
 }
+impl Default for SpSyn {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            inc_tag: 0,
+            id: 0,
+            cont_in_list: ptr::null_mut(),
+        }
+    }
+}
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SynTime {
     total: u64,
     slowest: u64,
@@ -562,11 +572,41 @@ pub struct SynTime {
 }
 impl SynTime {
     fn clear(&mut self) {
-        self.total = 0;
-        self.slowest = 0;
-        self.count = 0;
-        self.matched = 0;
+        *self = Self::default();
     }
+}
+
+#[inline]
+fn empty_regex_match() -> crate::regex::Match {
+    crate::regex::Match {
+        prog: ptr::null_mut(),
+        start: [ptr::null_mut(); 10],
+        end: [ptr::null_mut(); 10],
+        col: 0,
+        ic: false,
+    }
+}
+
+#[inline]
+fn empty_multi_match() -> crate::regex::MultiMatch {
+    const ZERO_POS: Pos = Pos { line: 0, col: 0 };
+    crate::regex::MultiMatch {
+        prog: ptr::null_mut(),
+        start: [ZERO_POS; 10],
+        end: [ZERO_POS; 10],
+        col: 0,
+        ic: 0,
+        maxcol: 0,
+    }
+}
+
+#[inline]
+fn ascii_alpha_prefix(bytes: &[u8]) -> &[u8] {
+    let end = bytes
+        .iter()
+        .position(|b| !b.is_ascii_alphabetic())
+        .unwrap_or(bytes.len());
+    &bytes[..end]
 }
 /// View a `GArray`'s initialized prefix as a shared Rust slice.
 /// # Safety
@@ -631,6 +671,30 @@ pub struct SynPattern {
     pattern: *mut u8,
     prog: *mut c_void,
     time: SynTime,
+}
+impl Default for SynPattern {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            syncing: false,
+            match_id: 0,
+            off_flags: 0,
+            offsets: [0; 7],
+            flags: 0,
+            cchar: 0,
+            ic: 0,
+            sync_idx: 0,
+            line_id: 0,
+            start_col: 0,
+            cont_list: ptr::null_mut(),
+            next_list: ptr::null_mut(),
+            syn: SpSyn::default(),
+            pattern: ptr::null_mut(),
+            prog: ptr::null_mut(),
+            time: SynTime::default(),
+        }
+    }
 }
 #[repr(C)]
 pub struct SynBlock {
@@ -2185,18 +2249,17 @@ unsafe fn syn_match_linecont(line: i32) -> i32 {
         {
             return 0;
         }
-        let mut m = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
+        let mut m = empty_multi_match();
         let chartab_guard = ChartabGuard::install();
-        let match_ptr = m.as_mut_ptr();
-        (*match_ptr).ic = (*(*syn_hf::runtime_state()).syn_block).linecont_ic;
-        (*match_ptr).prog = (*(*syn_hf::runtime_state()).syn_block).linecont_prog.cast();
+        m.ic = (*(*syn_hf::runtime_state()).syn_block).linecont_ic;
+        m.prog = (*(*syn_hf::runtime_state()).syn_block).linecont_prog.cast();
         let result = syn_regexec(
-            match_ptr,
+            &mut m,
             line,
             0,
             ptr::addr_of_mut!((*(*syn_hf::runtime_state()).syn_block).linecont_time),
         );
-        (*(*syn_hf::runtime_state()).syn_block).linecont_prog = (*match_ptr).prog.cast();
+        (*(*syn_hf::runtime_state()).syn_block).linecont_prog = m.prog.cast();
         drop(chartab_guard);
         i32::from(result)
     }
@@ -2694,42 +2757,45 @@ unsafe fn syn_clear_keyword(id: i32, table: *mut HashTable) {
     // SAFETY: `syn_clear_keyword` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         crate::hashtab::reovim_hash_lock(table);
-        let mut remaining = (*table).used as i32;
-        let mut slot = (*table).array;
-        while remaining > 0 {
-            if is_empty_hash_item(&*slot) {
-                slot = slot.add(1);
-                continue;
-            }
-            remaining -= 1;
-            let mut previous: *mut Keyword = ptr::null_mut();
-            let mut entry = (*slot)
-                .key
-                .sub(mem::offset_of!(Keyword, name))
-                .cast_mut()
-                .cast::<Keyword>();
-            while !entry.is_null() {
-                if i32::from((*entry).syn.id) == id {
-                    let next = (*entry).next;
-                    if previous.is_null() {
-                        if next.is_null() {
-                            syn_hf::hash_remove(table, slot);
+        let mut remaining = (*table).used;
+        if remaining > 0 {
+            let slots = core::slice::from_raw_parts_mut((*table).array, (*table).mask + 1);
+            for slot in slots {
+                if remaining == 0 {
+                    break;
+                }
+                if is_empty_hash_item(slot) {
+                    continue;
+                }
+                remaining -= 1;
+                let mut previous: *mut Keyword = ptr::null_mut();
+                let mut entry = slot
+                    .key
+                    .sub(mem::offset_of!(Keyword, name))
+                    .cast_mut()
+                    .cast::<Keyword>();
+                while !entry.is_null() {
+                    if i32::from((*entry).syn.id) == id {
+                        let next = (*entry).next;
+                        if previous.is_null() {
+                            if next.is_null() {
+                                syn_hf::hash_remove(table, slot as *mut _);
+                            } else {
+                                slot.key = ptr::addr_of!((*next).name).cast();
+                            }
                         } else {
-                            (*slot).key = ptr::addr_of!((*next).name).cast();
+                            (*previous).next = next;
                         }
+                        crate::allocation::xfree((*entry).next_list.cast());
+                        crate::allocation::xfree((*entry).syn.cont_in_list.cast());
+                        crate::allocation::xfree(entry.cast());
+                        entry = next;
                     } else {
-                        (*previous).next = next;
+                        previous = entry;
+                        entry = (*entry).next;
                     }
-                    crate::allocation::xfree((*entry).next_list.cast());
-                    crate::allocation::xfree((*entry).syn.cont_in_list.cast());
-                    crate::allocation::xfree(entry.cast());
-                    entry = next;
-                } else {
-                    previous = entry;
-                    entry = (*entry).next;
                 }
             }
-            slot = slot.add(1);
         }
         syn_hf::hash_unlock(table);
     }
@@ -2737,12 +2803,18 @@ unsafe fn syn_clear_keyword(id: i32, table: *mut HashTable) {
 unsafe fn clear_keywtab(table: *mut HashTable) {
     // SAFETY: `clear_keywtab` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        let mut remaining = (*table).used as i32;
-        let mut slot = (*table).array;
-        while remaining > 0 {
-            if !is_empty_hash_item(&*slot) {
+        let mut remaining = (*table).used;
+        if remaining > 0 {
+            let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
+            for slot in slots {
+                if remaining == 0 {
+                    break;
+                }
+                if is_empty_hash_item(slot) {
+                    continue;
+                }
                 remaining -= 1;
-                let mut entry = (*slot)
+                let mut entry = slot
                     .key
                     .sub(mem::offset_of!(Keyword, name))
                     .cast_mut()
@@ -2755,7 +2827,6 @@ unsafe fn clear_keywtab(table: *mut HashTable) {
                     entry = next;
                 }
             }
-            slot = slot.add(1);
         }
         syn_hf::hash_clear(table);
         crate::hashtab::reovim_hash_init(table);
@@ -3524,19 +3595,19 @@ unsafe fn find_cluster_id_slice(block: *mut SynBlock, name: &[u8]) -> i32 {
     }
 }
 
-unsafe fn syn_combine_list_slice(first: *mut *mut i16, second: &[i16], operation: i32) {
+unsafe fn syn_combine_list_slice(first: *mut *mut i16, second: &[i16], operation: ClusterOp) {
     // SAFETY: `first` points to a nullable `0`-terminated native `i16` list owned by syntax state.
     unsafe {
-        if (*first).is_null() || operation == 1 {
-            if operation == 1 {
+        if (*first).is_null() || operation == ClusterOp::Contains {
+            if operation == ClusterOp::Contains {
                 crate::allocation::xfree((*first).cast());
             }
-            if operation == 1 || operation == 2 {
+            if matches!(operation, ClusterOp::Contains | ClusterOp::Add) {
                 *first = alloc_id_list(second, false);
             }
             return;
         }
-        let merged = merge_id_lists(id_list_slice(*first), second, operation == 2);
+        let merged = merge_id_lists(id_list_slice(*first), second, operation == ClusterOp::Add);
         let output = alloc_id_list(&merged, false);
         crate::allocation::xfree((*first).cast());
         *first = output;
@@ -3555,7 +3626,7 @@ unsafe fn syn_incl_toplevel(id: i32, flags: *mut i32) {
             let list_ptr = ptr::addr_of_mut!(
                 ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)[index as usize].list
             );
-            syn_combine_list_slice(list_ptr, &[id as i16], 2);
+            syn_combine_list_slice(list_ptr, &[id as i16], ClusterOp::Add);
         }
     }
 }
@@ -4237,11 +4308,10 @@ unsafe fn find_endpos(
         *crate::regex::ext_in() = crate::regex::reovim_ref_extmatch(start_ext);
         let mut column = (*start).col;
         let first_end = index;
-        let mut best_storage = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
-        let best = best_storage.as_mut_ptr();
-        (*best).start[0].col = 0;
-        let mut m_storage = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
-        let m = m_storage.as_mut_ptr();
+        let mut best_storage = empty_multi_match();
+        let best = &mut best_storage as *mut crate::regex::MultiMatch;
+        let mut m_storage = empty_multi_match();
+        let m = &mut m_storage as *mut crate::regex::MultiMatch;
         let chartab_guard = ChartabGuard::install();
         let mut had_match = false;
         loop {
@@ -4704,7 +4774,7 @@ unsafe fn syn_maybe_enable() {
     // SAFETY: `syn_maybe_enable` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         if !syn_hf::did_syntax_onoff() {
-            let mut storage = mem::MaybeUninit::<[usize; 128]>::uninit();
+            let mut storage = [0usize; 128];
             let args = storage.as_mut_ptr().cast::<c_void>();
             *field::<*mut u8>(args, syn_hf::ex_arg()) = c"".as_ptr().cast_mut().cast();
             *field::<i32>(args, syn_hf::ex_skip()) = 0;
@@ -4718,18 +4788,15 @@ unsafe fn ex_syntax(args: *mut c_void) {
     unsafe {
         let arg = command_argument(args);
         syn_hf::set_syn_cmdlinep(load(args, syn_hf::ex_cmdlinep()));
-        let mut end = arg;
-        while (*end).is_ascii_alphabetic() {
-            end = end.add(1);
-        }
-        let name = syn_hf::strndup(arg, end.offset_from(arg) as usize);
+        let arg_bytes = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let name = ascii_alpha_prefix(arg_bytes);
+        let end = arg.add(name.len());
         if command_skipped(args) {
             reovim_base::editor_globals::add_emsg_skip(1);
         }
         let mut i = 0;
         while i < reovim_syntax_subcommand_count() {
-            if std::ffi::CStr::from_ptr(name.cast()).to_bytes()
-                == std::ffi::CStr::from_ptr(reovim_syntax_subcommand_name(i).cast()).to_bytes()
+            if name == std::ffi::CStr::from_ptr(reovim_syntax_subcommand_name(i).cast()).to_bytes()
             {
                 *field::<*mut u8>(args, syn_hf::ex_arg()) = skipwhite(end);
                 reovim_syntax_subcommand_call(i, args, 0);
@@ -4738,9 +4805,11 @@ unsafe fn ex_syntax(args: *mut c_void) {
             i += 1;
         }
         if i == reovim_syntax_subcommand_count() {
-            syn_hf::error(4, name);
+            let mut err_name = Vec::with_capacity(name.len() + 1);
+            err_name.extend_from_slice(name);
+            err_name.push(0);
+            syn_hf::error(4, err_name.as_ptr());
         }
-        crate::allocation::xfree(name.cast());
         if command_skipped(args) {
             reovim_base::editor_globals::add_emsg_skip(-1);
         }
@@ -5219,16 +5288,6 @@ enum ClusterOp {
     Remove,
 }
 
-impl ClusterOp {
-    const fn as_combine_code(self) -> i32 {
-        match self {
-            Self::Contains => 1,
-            Self::Add => 2,
-            Self::Remove => 3,
-        }
-    }
-}
-
 /// Parses a `:syntax cluster` sub-operation prefix (`add`, `remove`, or `contains`)
 /// followed by ASCII whitespace or `'='`.
 fn parse_cluster_op(bytes: &[u8]) -> Option<(usize, ClusterOp)> {
@@ -5285,7 +5344,7 @@ unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
                                 .list
                         ),
                         id_list_slice(list),
-                        op.as_combine_code(),
+                        op,
                     );
                 }
                 crate::allocation::xfree(list.cast());
@@ -5502,18 +5561,17 @@ unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip:
                         pattern_buf.extend_from_slice(pattern);
                         pattern_buf.push(b'$');
                         pattern_buf.push(0);
-                        let mut m = mem::MaybeUninit::<crate::regex::Match>::uninit();
-                        let mp = m.as_mut_ptr();
-                        (*mp).prog = crate::regex::reovim_vim_regcomp(pattern_buf.as_mut_ptr(), 1);
-                        if (*mp).prog.is_null() {
+                        let mut m = empty_regex_match();
+                        m.prog = crate::regex::reovim_vim_regcomp(pattern_buf.as_mut_ptr(), 1);
+                        if m.prog.is_null() {
                             failed = true;
                             break;
                         }
-                        (*mp).ic = true;
+                        m.ic = true;
                         id = 0;
                         for i in (0..reovim_syntax_group_count()).rev() {
                             if crate::regex::reovim_vim_regexec_string(
-                                mp,
+                                &mut m,
                                 reovim_syntax_group_name(i),
                                 0,
                                 false,
@@ -5525,7 +5583,7 @@ unsafe fn get_id_list(arg: *mut *mut u8, keylen: i32, list: *mut *mut i16, skip:
                                 id = -1;
                             }
                         }
-                        syn_hf::regfree((*mp).prog.cast());
+                        syn_hf::regfree(m.prog.cast());
                     }
                 }
                 if id == 0 {
@@ -5946,7 +6004,7 @@ unsafe fn syn_cmd_match(args: *mut c_void, syncing: i32) {
         };
         rest = get_syn_options(rest, &mut opt, &mut conceal, load(args, syn_hf::ex_skip()));
         init_syn_patterns();
-        let mut value: SynPattern = mem::zeroed();
+        let mut value = SynPattern::default();
         rest = get_syn_pattern(rest, &mut value);
         if *crate::regex::had_eol() != 0 && opt.flags & 0x800 == 0 {
             opt.flags |= 8;
@@ -6092,8 +6150,7 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
                 break;
             }
             if let Some(list_idx) = region_key.list_index() {
-                // SAFETY: `SynPattern` is a `#[repr(C)]` POD struct valid when all-zero.
-                let mut pattern = Box::new(mem::zeroed::<SynPattern>());
+                let mut pattern = Box::new(SynPattern::default());
                 *crate::regex::extmatch_flags() = if region_key == SynRegionKey::Start {
                     1
                 } else {
@@ -6390,8 +6447,8 @@ unsafe fn syn_current_attr(
         let mut zero_next = false;
         let mut external = ptr::null_mut();
         let mut first_iteration = true;
-        let mut m = mem::MaybeUninit::<crate::regex::MultiMatch>::uninit();
-        let mp = m.as_mut_ptr();
+        let mut m = empty_multi_match();
+        let mp = &mut m as *mut crate::regex::MultiMatch;
         loop {
             let use_initial_line = first_iteration;
             first_iteration = false;
@@ -7889,5 +7946,32 @@ mod tests {
         assert_eq!(advance_skip_column(5, 12, 8, 20), 12);
         assert_eq!(advance_skip_column(5, 25, 8, 20), 20);
         assert_eq!(advance_skip_column(5, 25, 22, 20), 22);
+    }
+
+    #[test]
+    fn syn_defaults_and_ascii_alpha_prefix() {
+        let pat = SynPattern::default();
+        assert_eq!(pat.kind, 0);
+        assert!(!pat.syncing);
+        assert!(pat.cont_list.is_null());
+        assert!(pat.next_list.is_null());
+        assert!(pat.pattern.is_null());
+        assert!(pat.prog.is_null());
+        assert!(pat.syn.cont_in_list.is_null());
+
+        let m = empty_regex_match();
+        assert!(m.prog.is_null());
+        assert!(!m.ic);
+        assert_eq!(m.col, 0);
+
+        let mm = empty_multi_match();
+        assert!(mm.prog.is_null());
+        assert_eq!(mm.ic, 0);
+        assert_eq!(mm.maxcol, 0);
+
+        assert_eq!(ascii_alpha_prefix(b"keyword foo bar"), b"keyword");
+        assert_eq!(ascii_alpha_prefix(b"clear"), b"clear");
+        assert_eq!(ascii_alpha_prefix(b"123abc"), b"");
+        assert_eq!(ascii_alpha_prefix(b""), b"");
     }
 }
