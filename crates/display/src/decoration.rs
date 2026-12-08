@@ -759,16 +759,28 @@ impl Decorations {
         crate::startup::globals_retired::decor_items.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn freelist(&self) -> *mut u32 {
-        crate::decoration_retired::decor_freelist.get()
+    pub(crate) fn freelist(&self) -> u32 {
+        crate::decoration_retired::freelist_head()
     }
     #[inline(always)]
-    pub(crate) fn pending_virtual(&self) -> *mut *mut VirtText {
-        crate::decoration_retired::to_free_virt.get()
+    pub(crate) fn set_freelist(&self, index: u32) {
+        crate::decoration_retired::set_freelist_head(index);
     }
     #[inline(always)]
-    pub(crate) fn pending_sign(&self) -> *mut u32 {
-        crate::decoration_retired::to_free_sh.get()
+    pub(crate) fn pending_virtual(&self) -> *mut VirtText {
+        crate::decoration_retired::pending_virt_head()
+    }
+    #[inline(always)]
+    pub(crate) fn set_pending_virtual(&self, ptr: *mut VirtText) {
+        crate::decoration_retired::set_pending_virt_head(ptr);
+    }
+    #[inline(always)]
+    pub(crate) fn pending_sign(&self) -> u32 {
+        crate::decoration_retired::pending_sign_head()
+    }
+    #[inline(always)]
+    pub(crate) fn set_pending_sign(&self, index: u32) {
+        crate::decoration_retired::set_pending_sign_head(index);
     }
     #[inline(always)]
     pub(crate) fn running(&self) -> *const bool {
@@ -835,10 +847,10 @@ unsafe fn sign(h: &Decorations, index: u32) -> *mut SignHighlight {
 pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
     unsafe {
         let h = &Decorations;
-        if *h.freelist() != INVALID_DECOR {
-            let index = *h.freelist();
+        let index = h.freelist();
+        if index != INVALID_DECOR {
             let slot = sign(h, index);
-            *h.freelist() = (*slot).next;
+            h.set_freelist((*slot).next);
             slot.write(item);
             index
         } else {
@@ -909,8 +921,8 @@ unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
                 (*sh).url = ptr::null();
             }
             if (*sh).next == INVALID_DECOR {
-                (*sh).next = *h.freelist();
-                *h.freelist() = first;
+                (*sh).next = h.freelist();
+                h.set_freelist(first);
                 break;
             }
             index = (*sh).next;
@@ -930,8 +942,8 @@ pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration) {
             let mut vt = ext.virtual_text;
             while !vt.is_null() {
                 if (*vt).next.is_null() {
-                    (*vt).next = *h.pending_virtual();
-                    *h.pending_virtual() = ext.virtual_text;
+                    (*vt).next = h.pending_virtual();
+                    h.set_pending_virtual(ext.virtual_text);
                     break;
                 }
                 vt = (*vt).next;
@@ -940,8 +952,8 @@ pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration) {
             while index != INVALID_DECOR {
                 let sh = sign(h, index);
                 if (*sh).next == INVALID_DECOR {
-                    (*sh).next = *h.pending_sign();
-                    *h.pending_sign() = ext.sign_index;
+                    (*sh).next = h.pending_sign();
+                    h.set_pending_sign(ext.sign_index);
                     break;
                 }
                 index = (*sh).next;
@@ -957,9 +969,9 @@ pub unsafe extern "C" fn reovim_decor_check_to_be_deleted() {
     unsafe {
         let h = &Decorations;
         debug_assert!(!*h.running());
-        free_inner(h, *h.pending_virtual(), *h.pending_sign());
-        *h.pending_virtual() = ptr::null_mut();
-        *h.pending_sign() = INVALID_DECOR;
+        let pending_virt = crate::decoration_retired::take_pending_virt();
+        let pending_sign = crate::decoration_retired::take_pending_sign();
+        free_inner(h, pending_virt, pending_sign);
         *h.state_window() = ptr::null_mut();
     }
 }

@@ -348,7 +348,7 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         if expr.is_null() {
             return error(8, false, 0).cast();
         }
-        init_class_tab();
+        // CLASS_TAB is initialized at compile time via `const fn build_class_tab()`.
         regcomp_start(expr, flags);
         *super::regcode() = ptr::without_provenance_mut(usize::MAX);
         regc(0o234);
@@ -413,7 +413,7 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
                 (*prog).length = len as i32;
             }
         }
-        (*prog).engine = super::bt_engine();
+        (*prog).engine = super::bt_engine().cast_mut();
         prog.cast()
     }
 }
@@ -852,8 +852,7 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                                 break;
                             }
                             scan = scan.add(len);
-                        } else if i32::from(*super::class_tab().add(*scan as usize)) & mask
-                            == expected
+                        } else if i32::from(super::class_tab_at(*scan)) & mask == expected
                             || ((*r).linebreak && *scan == 10 && with_newline)
                         {
                             scan = scan.add(1);
@@ -962,7 +961,8 @@ unsafe fn literal_atom(flags: *mut i32, mut c: i32, force_multibyte: bool) -> *m
         let ret = regnode(5);
         let mut len = 0;
         while c != 0
-            && (len == 0 || (re_multi_type(peekchr()) == 0 && *super::one_exactly() == 0 && c >= 0))
+            && (len == 0
+                || (re_multi_type(peekchr()) == 0 && super::one_exactly_get() == 0 && c >= 0))
         {
             c = no_Magic(c);
             regmbc(c);
@@ -1239,7 +1239,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                 }
             }
             -216 => {
-                if *super::one_exactly() != 0 {
+                if super::one_exactly_get() != 0 {
                     return one_error();
                 }
                 let mut flags = 0;
@@ -1250,7 +1250,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                 ret
             }
             0 | -132 | -218 | -215 => {
-                if *super::one_exactly() != 0 {
+                if super::one_exactly_get() != 0 {
                     return one_error();
                 }
                 super::internal_message(c"E473: Internal error in regexp".as_ptr().cast());
@@ -1270,7 +1270,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                 )
             }
             -130 => {
-                *super::uses_prev_sub() = true;
+                super::uses_prev_sub_set(true);
                 let mut p = *super::previous_sub();
                 if p.is_null() {
                     return message(
@@ -1309,7 +1309,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                         if *super::extmatch_flags() & 1 == 0 {
                             return message(c"E66: \\z( not allowed here".as_ptr().cast());
                         }
-                        if *super::one_exactly() != 0 {
+                        if super::one_exactly_get() != 0 {
                             return one_error();
                         }
                         let mut flags = 0;
@@ -1350,7 +1350,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
         let mut c = no_Magic(getchr());
         match c {
             40 => {
-                if *super::one_exactly() != 0 {
+                if super::one_exactly_get() != 0 {
                     return one_error();
                 }
                 let mut flags = 0;
@@ -1377,7 +1377,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
             86 => regnode(208),
             67 => regnode(209),
             91 => {
-                if *super::one_exactly() != 0 {
+                if super::one_exactly_get() != 0 {
                     return one_error();
                 }
                 let mut ret = ptr::null_mut::<u8>();
@@ -1403,9 +1403,9 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                         }
                     }
                     ungetchr();
-                    *super::one_exactly() = 1;
+                    super::one_exactly_set(1);
                     last = regatom(flagp);
-                    *super::one_exactly() = 0;
+                    super::one_exactly_set(0);
                     if last.is_null() {
                         return last;
                     }

@@ -610,7 +610,7 @@ pub(super) unsafe fn nfa_regtry(
         (*rex()).input = (*rex()).line.offset(col as isize);
         *time_limit() = time;
         *super::timed_out() = timed_out;
-        *time_count() = 0;
+        time_count_reset();
         let mut subs: Subs = core::mem::zeroed();
         let mut m: Subs = core::mem::zeroed();
         // Single-line positions and used counts are already zeroed above.
@@ -709,7 +709,7 @@ unsafe fn recursive_regmatch(
     unsafe {
         let col = (*rex()).input.offset_from((*rex()).line) as i32;
         let line = (*rex()).line_number;
-        let matched = *matched();
+        let matched = matched_get();
         let listid = (*rex()).listid;
         let saved_end = *end_position();
         if !pim.is_null() {
@@ -828,7 +828,7 @@ unsafe fn recursive_regmatch(
         }
         (*rex()).input = (*rex()).line.offset(col as isize);
         if result != -1 {
-            *super::matched() = matched;
+            super::matched_set(matched);
             (*rex()).listid = listid;
         }
         *end_position() = saved_end;
@@ -1349,11 +1349,11 @@ unsafe fn nfa_regpiece() -> i32 {
                     emit(NFA_EMPTY);
                     return 1;
                 } else {
-                    if *nfa_flags() & 8 != 0
+                    if nfa_flags_get() & 8 != 0
                         && (max > 500 || max > min + 200)
                         && max != 32767 << 16
                         && min < 200
-                        && !*wants_nfa()
+                        && !wants_nfa_get()
                     {
                         return 0;
                     }
@@ -1430,8 +1430,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         if expr.is_null() {
             return ptr::null_mut();
         }
-        *nfa_flags().cast_mut() = flags;
-        init_class_tab();
+        nfa_flags_set(flags);
         nfa_regcomp_start(expr, flags);
         let mut prog = ptr::null_mut::<NfaProg>();
         'compile: {
@@ -1946,7 +1945,7 @@ unsafe fn nfa_regatom() -> i32 {
                 return atom_diagnostic(14, no_Magic(c), false);
             }
             -130 => {
-                *uses_prev_sub() = true;
+                uses_prev_sub_set(true);
                 let mut p = *previous_sub();
                 if p.is_null() {
                     message(
@@ -2247,7 +2246,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                         NFA_CLASS_FNAME,
                     ];
                     if class == 6 || class == 10 {
-                        *wants_nfa() = true;
+                        wants_nfa_set(true);
                     }
                     emit(codes[class as usize]);
                     emit(NFA_CONCAT);

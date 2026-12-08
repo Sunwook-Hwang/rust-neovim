@@ -22,7 +22,7 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
-    sync::atomic::{AtomicI32, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation,
@@ -669,8 +669,12 @@ pub(crate) fn re_has_z() -> *mut i32 {
 }
 /// Set when the pattern being compiled embeds the previous substitute string (`~`).
 #[inline(always)]
-pub(crate) fn uses_prev_sub() -> *mut bool {
-    USES_PREV_SUB.get()
+pub(crate) fn uses_prev_sub_get() -> bool {
+    USES_PREV_SUB.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn uses_prev_sub_set(v: bool) {
+    USES_PREV_SUB.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub fn had_eol() -> *mut i32 {
@@ -709,8 +713,12 @@ pub(crate) fn nfa_ll_index() -> *mut i32 {
     NFA_LL_INDEX.get()
 }
 #[inline(always)]
-pub(crate) fn wants_nfa() -> *mut bool {
-    WANTS_NFA.get()
+pub(crate) fn wants_nfa_get() -> bool {
+    WANTS_NFA.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn wants_nfa_set(v: bool) {
+    WANTS_NFA.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn reg_cpo_lit() -> *mut i32 {
@@ -769,12 +777,12 @@ pub(crate) fn had_endbrace() -> *mut u8 {
     HAD_ENDBRACE.get().cast()
 }
 #[inline(always)]
-pub(crate) fn class_tab() -> *mut i16 {
-    CLASS_TAB.get().cast()
+pub(crate) fn class_tab_at(b: u8) -> i16 {
+    CLASS_TAB[b as usize]
 }
 #[inline(always)]
-pub(crate) fn class_done() -> *mut bool {
-    REOVIM_CLASS_DONE.get()
+pub(crate) fn class_tab_has(c: i32, flag: i16) -> bool {
+    (0..256).contains(&c) && CLASS_TAB[c as usize] & flag != 0
 }
 #[inline(always)]
 pub(crate) fn reg_startzp() -> *mut *mut u8 {
@@ -830,8 +838,14 @@ pub fn meta_flags() -> *const u8 {
     META_FLAGS.as_ptr()
 }
 #[inline(always)]
-pub fn breakcheck_count() -> *mut i32 {
-    REOVIM_BREAKCHECK_COUNT.get()
+fn advance_breakcheck_atomic() -> bool {
+    let next = REOVIM_BREAKCHECK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    if next >= 10_000 {
+        REOVIM_BREAKCHECK_COUNT.store(0, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
 }
 #[inline(always)]
 pub(crate) fn end_position() -> *mut *mut SaveExpr {
@@ -862,12 +876,26 @@ pub fn ext_out() -> *mut *mut ExtMatch {
     RE_EXTMATCH_OUT.get()
 }
 #[inline(always)]
-pub(crate) fn time_count() -> *mut i32 {
-    NFA_TIME_COUNT.get()
+pub(crate) fn time_count_reset() {
+    NFA_TIME_COUNT.store(0, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn matched() -> *mut i32 {
-    REOVIM_NFA_MATCH.get()
+pub(crate) fn time_count_tick() -> bool {
+    let next = NFA_TIME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    if next == 20 {
+        NFA_TIME_COUNT.store(0, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}
+#[inline(always)]
+pub(crate) fn matched_get() -> i32 {
+    REOVIM_NFA_MATCH.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn matched_set(v: i32) {
+    REOVIM_NFA_MATCH.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub fn visual_pos() -> *const Position {
@@ -879,20 +907,32 @@ pub fn option_engine() -> *mut i64 {
     ptr::null_mut()
 }
 #[inline(always)]
-pub fn compiler_engine() -> *mut i32 {
-    REGEXP_ENGINE.get()
+pub(crate) fn compiler_engine_get() -> i32 {
+    REGEXP_ENGINE.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub fn rex_in_use() -> *mut bool {
-    REX_IN_USE.get()
+pub(crate) fn compiler_engine_set(v: i32) {
+    REGEXP_ENGINE.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn rex_in_use_get() -> bool {
+    REX_IN_USE.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn rex_in_use_set(v: bool) {
+    REX_IN_USE.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub fn extmatch_flags() -> *mut i32 {
     REG_DO_EXTMATCH.get()
 }
 #[inline(always)]
-pub(crate) fn can_submatch() -> *mut bool {
-    CAN_F_SUBMATCH.get()
+pub(crate) fn can_submatch_get() -> bool {
+    CAN_F_SUBMATCH.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn can_submatch_set(v: bool) {
+    CAN_F_SUBMATCH.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn previous_sub() -> *mut *mut u8 {
@@ -903,24 +943,47 @@ pub(crate) fn previous_sub_len() -> *mut usize {
     REG_PREV_SUBLEN.get()
 }
 #[inline(always)]
-pub(crate) fn bt_engine() -> *mut c_void {
-    BT_REGENGINE.get().cast()
+pub(crate) fn bt_engine() -> *const c_void {
+    (&raw const BT_REGENGINE).cast()
 }
 #[inline(always)]
-pub(crate) fn nfa_flags() -> *const i32 {
-    NFA_RE_FLAGS.get().cast_const()
+pub(crate) fn nfa_flags_get() -> i32 {
+    NFA_RE_FLAGS.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn sub_nesting() -> *mut i32 {
-    REOVIM_SUB_NESTING.get()
+pub(crate) fn nfa_flags_set(v: i32) {
+    NFA_RE_FLAGS.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn sub_nesting_get() -> i32 {
+    REOVIM_SUB_NESTING.load(Ordering::Relaxed)
+}
+/// RAII guard incrementing `REOVIM_SUB_NESTING` on entry and decrementing on drop.
+pub(crate) struct SubNestingGuard;
+impl SubNestingGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        REOVIM_SUB_NESTING.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+impl Drop for SubNestingGuard {
+    #[inline]
+    fn drop(&mut self) {
+        REOVIM_SUB_NESTING.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 #[inline(always)]
 pub(crate) fn backpos() -> *mut GArray {
     BACKPOS.get()
 }
 #[inline(always)]
-pub(crate) fn one_exactly() -> *mut i32 {
-    ONE_EXACTLY.get()
+pub(crate) fn one_exactly_get() -> i32 {
+    ONE_EXACTLY.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn one_exactly_set(v: i32) {
+    ONE_EXACTLY.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn brace_min() -> *mut i64 {
@@ -935,12 +998,20 @@ pub(crate) fn brace_count() -> *mut i32 {
     BRACE_COUNT.get().cast()
 }
 #[inline(always)]
-pub(crate) fn brace_simple_min() -> *mut i64 {
-    BL_MINVAL.get()
+pub(crate) fn brace_simple_min_get() -> i64 {
+    BL_MINVAL.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn brace_simple_max() -> *mut i64 {
-    BL_MAXVAL.get()
+pub(crate) fn brace_simple_min_set(v: i64) {
+    BL_MINVAL.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn brace_simple_max_get() -> i64 {
+    BL_MAXVAL.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn brace_simple_max_set(v: i64) {
+    BL_MAXVAL.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) const fn window_cursor() -> usize {
@@ -963,6 +1034,7 @@ macro_rules! kernel { ($(#[$attr:meta])* $name:ident, ($($a:ident:$t:ty),*) -> $
   unsafe {$body}
  }
 }; }
+#[cfg(test)]
 #[inline]
 fn advance_breakcheck(count: &mut i32) -> bool {
     *count += 1;
@@ -976,9 +1048,9 @@ fn advance_breakcheck(count: &mut i32) -> bool {
 
 #[inline]
 fn reg_breakcheck() {
-    // SAFETY: `h` provides valid editor-thread `rex` and `breakcheck_count` pointers.
+    // SAFETY: `rex()` provides the editor-thread regex execution state.
     unsafe {
-        if !(*rex()).nobreak && advance_breakcheck(&mut *breakcheck_count()) {
+        if !(*rex()).nobreak && advance_breakcheck_atomic() {
             poll_breakcheck();
         }
     }
@@ -1171,12 +1243,11 @@ kernel!(get_char_class,(pp:*mut *mut u8)->i32, {
     }
     99
 });
-kernel!(init_class_tab,()->(), {
-    if *class_done() {
-        return;
-    }
-    for i in 0..256 {
-        *class_tab().add(i) = match i {
+const fn build_class_tab() -> [i16; 256] {
+    let mut tab = [0i16; 256];
+    let mut i = 0;
+    while i < 256 {
+        tab[i] = match i {
             48..=55 => 15,
             56..=57 => 11,
             97..=102 => 122,
@@ -1186,11 +1257,12 @@ kernel!(init_class_tab,()->(), {
             95 => 24,
             _ => 0,
         };
+        i += 1;
     }
-    *class_tab().add(32) |= 256;
-    *class_tab().add(9) |= 256;
-    *class_done() = true;
-});
+    tab[32] |= 256;
+    tab[9] |= 256;
+    tab
+}
 kernel!(get_equi_class,(pp:*mut *mut u8)->i32, {
     let p = *pp;
     if *p.add(1) == b'=' && *p.add(2) != 0 {
@@ -1964,7 +2036,7 @@ kernel!(regcomp_start,(s:*mut u8,flags:i32)->(), {
     ptr::write_bytes(had_endbrace(), 0, 10);
     *regnzpar() = 1;
     *re_has_z() = 0;
-    *uses_prev_sub() = false;
+    uses_prev_sub_set(false);
     *regsize() = 0;
     *reg_toolong() = 0;
     *regflags() = 0;
@@ -2308,7 +2380,7 @@ kernel!(nfa_regcomp_start,(s:*mut u8,flags:i32)->(), {
     *post_start() = buf;
     *post_ptr() = buf;
     *post_end() = buf.add(cap);
-    *wants_nfa() = false;
+    wants_nfa_set(false);
     (*rex()).zend = 0;
     (*rex()).backref = 0;
     regcomp_start(s, flags);
@@ -4251,14 +4323,14 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         let sync_warm_hit = |prog: *mut Prog, flags: i32, cpo_lit: bool, had_eol_val: i32| {
             (*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
                 .cast::<*mut core::ffi::c_void>();
-            *compiler_engine() = (*prog).engine_number as i32;
+            compiler_engine_set((*prog).engine_number as i32);
             *self::had_eol() = had_eol_val;
             *reg_magic() = if flags & 1 != 0 { 3 } else { 2 };
             *reg_string() = flags & 2;
             *reg_strict() = flags & 4;
             *reg_cpo_lit() = i32::from(cpo_lit);
             *re_has_z() = 0;
-            *uses_prev_sub() = false;
+            uses_prev_sub_set(false);
             *regflags() = (*prog).flags;
             if (*prog).engine.cast_const() == nfa_engine() {
                 let nfa = prog.cast::<NfaProg>();
@@ -4285,7 +4357,7 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
                 return cached_prog;
             }
         }
-        *compiler_engine() = opt_engine;
+        compiler_engine_set(opt_engine);
         let expr_bytes = if can_cache {
             pat_bytes
         } else if expr.is_null() {
@@ -4296,38 +4368,38 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         match parse_regex_engine_directive(expr_bytes) {
             RegexEngineDirective::None => {}
             RegexEngineDirective::Select { engine, advance } => {
-                *compiler_engine() = engine;
+                compiler_engine_set(engine);
                 expr = expr.add(advance);
             }
             RegexEngineDirective::Invalid => {
                 message(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ".as_ptr().cast());
-                *compiler_engine() = 0;
+                compiler_engine_set(0);
             }
         }
         (*rex()).buf =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
         let errors = reovim_base::editor_globals::called_emsg();
         REGCOMP_COUNT.fetch_add(1, Ordering::Relaxed);
-        let mut prog = if *compiler_engine() != 1 {
+        let mut prog = if compiler_engine_get() != 1 {
             nfa::nfa_regcomp(
                 expr.cast_mut(),
-                flags + if *compiler_engine() == 0 { 8 } else { 0 },
+                flags + if compiler_engine_get() == 0 { 8 } else { 0 },
             )
         } else {
             bt::bt_regcomp(expr.cast_mut(), flags)
         };
         if prog.is_null()
-            && *compiler_engine() == 0
+            && compiler_engine_get() == 0
             && reovim_base::editor_globals::called_emsg() == errors
         {
-            *compiler_engine() = 1;
+            compiler_engine_set(1);
             report_re_switch(expr);
             prog = bt::bt_regcomp(expr.cast_mut(), flags);
         }
         if !prog.is_null() {
-            (*prog).engine_number = *compiler_engine() as u32;
+            (*prog).engine_number = compiler_engine_get() as u32;
             (*prog).re_flags = flags as u32;
-            if can_cache && *re_has_z() == 0 && !*uses_prev_sub() {
+            if can_cache && *re_has_z() == 0 && !uses_prev_sub_get() {
                 cache::insert(pat_bytes, flags, opt_engine, cpo_lit, prog, *had_eol());
             }
         }
@@ -4342,12 +4414,12 @@ unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool)
             return false;
         }
         (*(*m).prog).in_use = true;
-        let busy = *rex_in_use();
+        let busy = rex_in_use_get();
         let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
         if busy {
             ptr::copy_nonoverlapping(rex(), saved.as_mut_ptr(), 1);
         }
-        *rex_in_use() = true;
+        rex_in_use_set(true);
         (*rex()).startp = ptr::null_mut();
         (*rex()).endp = ptr::null_mut();
         (*rex()).startpos = ptr::null_mut();
@@ -4372,7 +4444,7 @@ unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool)
             free(pattern.cast());
             *opt_engine = i64::from(option);
         }
-        *rex_in_use() = busy;
+        rex_in_use_set(busy);
         if busy {
             ptr::copy_nonoverlapping(saved.as_ptr(), rex(), 1);
         }
@@ -4396,7 +4468,7 @@ unsafe fn execute_multi(
         if engine.cast_const() == nfa_engine() {
             init_regexec_multi(m, win, buf, line_number);
             nfa_regexec_both(ptr::null_mut(), col, time, timeout)
-        } else if engine == bt_engine() {
+        } else if engine.cast_const() == bt_engine() {
             init_regexec_multi(m, win, buf, line_number);
             bt::bt_regexec_both(ptr::null_mut(), col, time, timeout)
         } else {
@@ -4421,12 +4493,12 @@ unsafe fn vim_regexec_multi(
             return 0;
         }
         (*(*m).prog).in_use = true;
-        let busy = *rex_in_use();
+        let busy = rex_in_use_get();
         let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
         if busy {
             ptr::copy_nonoverlapping(rex(), saved.as_mut_ptr(), 1);
         }
-        *rex_in_use() = true;
+        rex_in_use_set(true);
         let mut result = execute_multi(m, win, buf, line, col, time, timeout);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
@@ -4452,7 +4524,7 @@ unsafe fn vim_regexec_multi(
             free(pattern.cast());
             *opt_engine = i64::from(option);
         }
-        *rex_in_use() = busy;
+        rex_in_use_set(busy);
         if busy {
             ptr::copy_nonoverlapping(saved.as_ptr(), rex(), 1);
         }
@@ -4510,7 +4582,7 @@ unsafe fn submatch_length(n: i32) -> i32 {
 unsafe fn reg_submatch(no: i32) -> *mut u8 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
-        if !*can_submatch() || no < 0 {
+        if !can_submatch_get() || no < 0 {
             return ptr::null_mut();
         }
         let n = no as usize;
@@ -4588,7 +4660,7 @@ unsafe fn reg_submatch(no: i32) -> *mut u8 {
 unsafe fn reg_submatch_list(no: i32) -> *mut c_void {
     // SAFETY: caller upholds active submatch state contract.
     unsafe {
-        if !*can_submatch() || no < 0 {
+        if !can_submatch_get() || no < 0 {
             return ptr::null_mut();
         }
         let n = no as usize;
@@ -4963,12 +5035,12 @@ unsafe extern "C" fn nfa_regexec_multi_entry(
     }
 }
 
-static BT_REGENGINE: SyncCell<RegEngine> = SyncCell::new(RegEngine {
+static BT_REGENGINE: RegEngine = RegEngine {
     regcomp: bt_regcomp_entry,
     regfree: bt_regfree_entry,
     regexec_nl: bt_regexec_nl_entry,
     regexec_multi: bt_regexec_multi_entry,
-});
+};
 static NFA_REGENGINE: RegEngine = RegEngine {
     regcomp: nfa_regcomp_entry,
     regfree: nfa_regfree_entry,
@@ -4987,7 +5059,7 @@ static PREV_AT_START: SyncCell<i32> = SyncCell::new(0);
 static REGNPAR: SyncCell<i32> = SyncCell::new(0);
 static REGNZPAR: SyncCell<i32> = SyncCell::new(0);
 static RE_HAS_Z: SyncCell<i32> = SyncCell::new(0);
-static USES_PREV_SUB: SyncCell<bool> = SyncCell::new(false);
+static USES_PREV_SUB: AtomicBool = AtomicBool::new(false);
 static HAD_EOL: SyncCell<i32> = SyncCell::new(0);
 static REG_MAGIC: SyncCell<i32> = SyncCell::new(0);
 static REG_STRING: SyncCell<i32> = SyncCell::new(0);
@@ -4997,7 +5069,7 @@ static REG_TOOLONG: SyncCell<i32> = SyncCell::new(0);
 static NSTATE: SyncCell<i32> = SyncCell::new(0);
 static ISTATE: SyncCell<i32> = SyncCell::new(0);
 static NFA_LL_INDEX: SyncCell<i32> = SyncCell::new(0);
-static WANTS_NFA: SyncCell<bool> = SyncCell::new(false);
+static WANTS_NFA: AtomicBool = AtomicBool::new(false);
 static REG_CPO_LIT: SyncCell<i32> = SyncCell::new(0);
 static RC_DID_EMSG: SyncCell<bool> = SyncCell::new(false);
 static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
@@ -5018,8 +5090,7 @@ static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
     data: ptr::null_mut(),
 });
 static HAD_ENDBRACE: SyncCell<[u8; 10]> = SyncCell::new([0; 10]);
-static CLASS_TAB: SyncCell<[i16; 256]> = SyncCell::new([0; 256]);
-static REOVIM_CLASS_DONE: SyncCell<bool> = SyncCell::new(false);
+static CLASS_TAB: [i16; 256] = build_class_tab();
 static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static REG_STARTZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
@@ -5029,23 +5100,23 @@ static REG_TOFREELEN: SyncCell<u32> = SyncCell::new(0);
 static EVAL_RESULT: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
 static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
-static REOVIM_BREAKCHECK_COUNT: SyncCell<i32> = SyncCell::new(0);
+static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
 static NFA_ENDP: SyncCell<*mut SaveExpr> = SyncCell::new(ptr::null_mut());
 static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(Subs::zeroed());
 static REOVIM_ADDSTATE_DEPTH: AtomicI32 = AtomicI32::new(0);
 static RE_EXTMATCH_IN: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
 static RE_EXTMATCH_OUT: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
-static NFA_TIME_COUNT: SyncCell<i32> = SyncCell::new(0);
-static REOVIM_NFA_MATCH: SyncCell<i32> = SyncCell::new(0);
-static REGEXP_ENGINE: SyncCell<i32> = SyncCell::new(0);
-static REX_IN_USE: SyncCell<bool> = SyncCell::new(false);
+static NFA_TIME_COUNT: AtomicI32 = AtomicI32::new(0);
+static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
+static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
+static REX_IN_USE: AtomicBool = AtomicBool::new(false);
 static REG_DO_EXTMATCH: SyncCell<i32> = SyncCell::new(0);
-static CAN_F_SUBMATCH: SyncCell<bool> = SyncCell::new(false);
+static CAN_F_SUBMATCH: AtomicBool = AtomicBool::new(false);
 static REG_PREV_SUB: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static REG_PREV_SUBLEN: SyncCell<usize> = SyncCell::new(0);
 static PREVIOUS_SUBSTITUTION_REVISION: AtomicU64 = AtomicU64::new(0);
-static NFA_RE_FLAGS: SyncCell<i32> = SyncCell::new(0);
-static REOVIM_SUB_NESTING: SyncCell<i32> = SyncCell::new(0);
+static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
+static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
 static BACKPOS: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
@@ -5053,12 +5124,12 @@ static BACKPOS: SyncCell<GArray> = SyncCell::new(GArray {
     growsize: 0,
     data: ptr::null_mut(),
 });
-static ONE_EXACTLY: SyncCell<i32> = SyncCell::new(0);
+static ONE_EXACTLY: AtomicI32 = AtomicI32::new(0);
 static BRACE_MIN: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
 static BRACE_MAX: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
 static BRACE_COUNT: SyncCell<[i32; 10]> = SyncCell::new([0; 10]);
-static BL_MINVAL: SyncCell<i64> = SyncCell::new(0);
-static BL_MAXVAL: SyncCell<i64> = SyncCell::new(0);
+static BL_MINVAL: AtomicI64 = AtomicI64::new(0);
+static BL_MAXVAL: AtomicI64 = AtomicI64::new(0);
 static BEHIND_POS: SyncCell<Saved> = SyncCell::new(Saved::zeroed());
 
 static META_FLAGS: [u8; 128] = [
@@ -5825,5 +5896,39 @@ mod posix_char_class_tests {
         words[(0xe9u8 >> 6) as usize] |= 1u64 << (0xe9u8 & 63);
         assert!(super::is_byte_in_chartab(0xe9, &words));
         assert!(!super::is_byte_in_chartab(0xe8, &words));
+    }
+
+    #[test]
+    fn class_tab_compile_time_flags_and_sub_nesting_guard() {
+        // Octal digits 0..=7 have octal+digit+hex+ident bits (15); 8..=9 drop octal (11).
+        assert_eq!(super::class_tab_at(b'0'), 15);
+        assert_eq!(super::class_tab_at(b'7'), 15);
+        assert_eq!(super::class_tab_at(b'8'), 11);
+        assert_eq!(super::class_tab_at(b'9'), 11);
+        // Hex lowercase/uppercase vs non-hex letters and underscore.
+        assert_eq!(super::class_tab_at(b'a'), 122);
+        assert_eq!(super::class_tab_at(b'g'), 120);
+        assert_eq!(super::class_tab_at(b'A'), 186);
+        assert_eq!(super::class_tab_at(b'G'), 184);
+        assert_eq!(super::class_tab_at(b'_'), 24);
+        // Space and tab carry the blank bit (256).
+        assert!(super::class_tab_has(i32::from(b' '), 256));
+        assert!(super::class_tab_has(i32::from(b'\t'), 256));
+        assert!(!super::class_tab_has(i32::from(b'x'), 256));
+        assert!(!super::class_tab_has(-1, 256));
+        assert!(!super::class_tab_has(256, 256));
+
+        // RAII SubNestingGuard increments on enter and restores on drop.
+        let base = super::sub_nesting_get();
+        {
+            let _g1 = super::SubNestingGuard::enter();
+            assert_eq!(super::sub_nesting_get(), base + 1);
+            {
+                let _g2 = super::SubNestingGuard::enter();
+                assert_eq!(super::sub_nesting_get(), base + 2);
+            }
+            assert_eq!(super::sub_nesting_get(), base + 1);
+        }
+        assert_eq!(super::sub_nesting_get(), base);
     }
 }

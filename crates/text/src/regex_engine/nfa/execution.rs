@@ -59,8 +59,8 @@ unsafe fn composing(mut state: *mut State, current: i32, cluster_len: i32) -> bo
         true
     }
 }
-unsafe fn ri(c: i32, flag: i16) -> bool {
-    unsafe { (0..256).contains(&c) && *class_tab().add(c as usize) & flag != 0 }
+fn ri(c: i32, flag: i16) -> bool {
+    class_tab_has(c, flag)
 }
 unsafe fn character_class(state: i32, c: i32) -> bool {
     unsafe {
@@ -106,12 +106,8 @@ unsafe fn interrupted() -> bool {
         if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             return true;
         }
-        if !(*time_limit()).is_null() {
-            *time_count() += 1;
-            if *time_count() == 20 {
-                *time_count() = 0;
-                return nfa_did_time_out() != 0;
-            }
+        if !(*time_limit()).is_null() && time_count_tick() {
+            return nfa_did_time_out() != 0;
         }
         false
     }
@@ -228,7 +224,7 @@ pub(super) unsafe fn nfa_regmatch(
         {
             return 0;
         }
-        *matched() = 0;
+        matched_set(0);
         let len = (*prog).states + 1;
         let mut lists: [StateList; 2] = core::mem::zeroed();
         let mut caps = [0i32; 2];
@@ -274,7 +270,7 @@ pub(super) unsafe fn nfa_regmatch(
                 addstate(&mut lists[0], start, m, ptr::null_mut(), 0)
             };
             if r.is_null() {
-                *matched() = -1;
+                matched_set(-1);
                 break 'execute;
             }
             loop {
@@ -285,7 +281,7 @@ pub(super) unsafe fn nfa_regmatch(
                 (*next).has_pim = 0;
                 (*rex()).listid += 1;
                 if (*prog).engine_number == 0 && (*rex()).listid >= 100000 {
-                    *matched() = -1;
+                    matched_set(-1);
                     break 'execute;
                 }
                 (*this).id = (*rex()).listid;
@@ -334,7 +330,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 idx += 1;
                                 continue;
                             }
-                            *matched() = 1;
+                            matched_set(1);
                             copy_sub(&raw mut (*submatch).normal, &raw mut (*thread).subs.normal);
                             if (*rex()).zgroups != 0 {
                                 copy_sub(
@@ -368,7 +364,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     copy_sub(&raw mut (*m).syntax, &raw mut (*thread).subs.syntax);
                                 }
                             }
-                            *matched() = 1;
+                            matched_set(1);
                             if (*next).n == 0 {
                                 clen = 0;
                             }
@@ -397,7 +393,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     &mut ids_len,
                                 );
                                 if result == -1 {
-                                    *matched() = -1;
+                                    matched_set(-1);
                                     break 'execute;
                                 }
                                 if result != i32::from(negative(state)) {
@@ -435,7 +431,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 )
                                 .is_null()
                                 {
-                                    *matched() = -1;
+                                    matched_set(-1);
                                     break 'execute;
                                 }
                             }
@@ -460,7 +456,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 &mut ids_len,
                             );
                             if result == -1 {
-                                *matched() = -1;
+                                matched_set(-1);
                                 break 'execute;
                             }
                             if result != 0 {
@@ -859,7 +855,7 @@ pub(super) unsafe fn nfa_regmatch(
                             r
                         };
                         if r.is_null() {
-                            *matched() = -1;
+                            matched_set(-1);
                             break 'execute;
                         }
                     }
@@ -876,7 +872,7 @@ pub(super) unsafe fn nfa_regmatch(
                         } else {
                             (*rex()).input < (*end).location.ptr
                         };
-                    if *matched() == 0
+                    if matched_get() == 0
                         && ((top
                             && (*rex()).line_number == 0
                             && clen != 0
@@ -916,12 +912,12 @@ pub(super) unsafe fn nfa_regmatch(
                                 }
                                 if addstate(next, (*start).out, m, ptr::null_mut(), clen).is_null()
                                 {
-                                    *matched() = -1;
+                                    matched_set(-1);
                                     break 'execute;
                                 }
                             }
                         } else if addstate(next, start, m, ptr::null_mut(), clen).is_null() {
-                            *matched() = -1;
+                            matched_set(-1);
                             break 'execute;
                         }
                     }
@@ -957,7 +953,7 @@ pub(super) unsafe fn nfa_regmatch(
                 free(ids_to_free.cast());
             }
         });
-        *matched()
+        matched_get()
     }
 }
 

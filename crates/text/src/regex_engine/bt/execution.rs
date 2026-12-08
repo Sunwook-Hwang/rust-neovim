@@ -268,8 +268,7 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                         if c == 0 || !(0..256).contains(&c) {
                             op % 2 == 0 && c != 0
                         } else {
-                            let yes =
-                                i32::from(*super::super::class_tab().add(c as usize)) & mask != 0;
+                            let yes = i32::from(super::super::class_tab_at(c as u8)) & mask != 0;
                             if op % 2 == 1 { yes } else { !yes }
                         }
                     }
@@ -485,8 +484,8 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
             BRACE_LIMITS => {
                 let n = i32::from(**next);
                 if n == BRACE_SIMPLE {
-                    *super::super::brace_simple_min() = limit(scan, 3);
-                    *super::super::brace_simple_max() = limit(scan, 7);
+                    super::super::brace_simple_min_set(limit(scan, 3));
+                    super::super::brace_simple_max_set(limit(scan, 7));
                 } else if (140..150).contains(&n) {
                     let i = (n - 140) as usize;
                     *super::super::brace_min().add(i) = limit(scan, 3);
@@ -537,14 +536,14 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     i32::from(first)
                 };
                 let min = if op == BRACE_SIMPLE {
-                    *super::super::brace_simple_min()
+                    super::super::brace_simple_min_get()
                 } else if op == STAR {
                     0
                 } else {
                     1
                 };
                 let max = if op == BRACE_SIMPLE {
-                    *super::super::brace_simple_max()
+                    super::super::brace_simple_max_get()
                 } else {
                     32767i64 << 16
                 };

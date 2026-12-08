@@ -12,26 +12,66 @@ use crate::decoration::{
 use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
 use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
-use core::{ffi::c_void, mem, ptr};
-use reovim_base::SyncCell;
+use core::{
+    ffi::c_void,
+    mem, ptr,
+    sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering},
+};
 
 // Globals of the retired file.
+const INVALID_DECOR: u32 = u32::MAX;
 /// `uint32_t decor_freelist = UINT32_MAX;`
-#[allow(non_upper_case_globals)]
-pub static decor_freelist: SyncCell<u32> = SyncCell::new(u32::MAX);
+static DECOR_FREELIST: AtomicU32 = AtomicU32::new(INVALID_DECOR);
 /// `DecorVirtText *to_free_virt = NULL;`
-#[allow(non_upper_case_globals)]
-pub static to_free_virt: SyncCell<*mut VirtText> = SyncCell::new(ptr::null_mut());
+static TO_FREE_VIRT: AtomicPtr<VirtText> = AtomicPtr::new(ptr::null_mut());
 /// `uint32_t to_free_sh = UINT32_MAX;`
-#[allow(non_upper_case_globals)]
-pub static to_free_sh: SyncCell<u32> = SyncCell::new(u32::MAX);
+static TO_FREE_SH: AtomicU32 = AtomicU32::new(INVALID_DECOR);
 /// `static int sign_add_id = 0;`
-pub(crate) static SIGN_ADD_ID: core::sync::atomic::AtomicI32 =
-    core::sync::atomic::AtomicI32::new(0);
+pub(crate) static SIGN_ADD_ID: AtomicI32 = AtomicI32::new(0);
+
+#[inline]
+pub(crate) fn freelist_head() -> u32 {
+    DECOR_FREELIST.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn set_freelist_head(index: u32) {
+    DECOR_FREELIST.store(index, Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn pending_virt_head() -> *mut VirtText {
+    TO_FREE_VIRT.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn set_pending_virt_head(ptr: *mut VirtText) {
+    TO_FREE_VIRT.store(ptr, Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn take_pending_virt() -> *mut VirtText {
+    TO_FREE_VIRT.swap(ptr::null_mut(), Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn pending_sign_head() -> u32 {
+    TO_FREE_SH.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn set_pending_sign_head(index: u32) {
+    TO_FREE_SH.store(index, Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn take_pending_sign() -> u32 {
+    TO_FREE_SH.swap(INVALID_DECOR, Ordering::Relaxed)
+}
 
 #[inline]
 pub(crate) fn next_sign_add_id() -> i32 {
-    SIGN_ADD_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+    SIGN_ADD_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 // Values of the C enums the ported callbacks used.
@@ -112,14 +152,7 @@ pub(crate) unsafe extern "C" fn splice_lines(
         let len = lines.size;
         if len > 0 {
             if v.capacity < v.size + len {
-                // kv_roundup32
-                let mut capacity = v.size + len;
-                capacity -= 1;
-                for shift in [1, 2, 4, 8, 16] {
-                    capacity |= capacity >> shift;
-                }
-                capacity += 1;
-                v.capacity = capacity;
+                v.capacity = (v.size + len).next_power_of_two();
                 v.items = xrealloc(v.items.cast(), mem::size_of::<VirtLine>() * v.capacity).cast();
             }
             ptr::copy_nonoverlapping(lines.items, v.items.add(v.size), len);
@@ -226,3 +259,22 @@ entry!("decor_virt_lines",decor_virt_lines,(wp:*mut c_void,start_row:i32,end_row
 entry!("decor_to_dict_legacy",decor_to_dict_legacy,(dict:*mut ApiDict,decor:InlineDecoration,hl_name:bool,arena:*mut c_void),decoration::reovim_decor_to_dict_legacy(dict,decor,hl_name,arena));
 entry!("decor_type_flags",decor_type_flags,(decor:InlineDecoration)->u16,decoration::reovim_decor_type_flags(decor));
 entry!("hl_group_name",hl_group_name,(hl_id:i32,hl_name:bool)->ApiObject,lifecycle::reovim_hl_group_name(hl_id,hl_name));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_freelist_and_pending_sign_take_reset() {
+        let orig_fl = freelist_head();
+        let orig_sh = pending_sign_head();
+        set_freelist_head(42);
+        assert_eq!(freelist_head(), 42);
+        set_freelist_head(orig_fl);
+
+        set_pending_sign_head(7);
+        assert_eq!(take_pending_sign(), 7);
+        assert_eq!(pending_sign_head(), INVALID_DECOR);
+        set_pending_sign_head(orig_sh);
+    }
+}
