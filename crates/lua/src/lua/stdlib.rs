@@ -592,7 +592,7 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             data: Payload { number: 0 },
         };
         lua.push_value(4);
-        if !reovim_lua_pop_value(state, &mut input) {
+        if !reovim_lua_pop_value(lua, &mut input) {
             lua.raise_error("Couldn't convert lua value");
         }
         let mut old = Value {

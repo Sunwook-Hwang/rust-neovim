@@ -28,14 +28,14 @@ pub(super) fn reovim_lua_stack_error(size: i32) {
 }
 
 // Exported C entry points of the retired file.
-macro_rules! entry {
+macro_rules! entry_lua {
     ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $target:path) => {
         /// # Safety
         /// Retains the original `lua/converter.c` entry point contract.
         #[unsafe(export_name = $name)]
         pub unsafe extern "C-unwind" fn $port(state: *mut State, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller provides a live `lua_State*` matching the C entry contract.
-            unsafe { $target(state, $($arg),*) }
+            // SAFETY: Caller provides a live `lua_State*` and valid C entry arguments.
+            unsafe { $target(LuaStack::from_raw(state), $($arg),*) }
         }
     };
 }
@@ -63,28 +63,28 @@ macro_rules! entry_conv {
         }
     };
 }
-entry!("nlua_pop_typval", entry_nlua_pop_typval, (output: *mut Value) -> bool, reovim_lua_pop_value);
+entry_lua!("nlua_pop_typval", entry_nlua_pop_typval, (output: *mut Value) -> bool, pop_value);
 entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: *mut Value, flags: i32) -> bool, push_value);
-entry!("nlua_push_String", entry_nlua_push_string, (text: ApiString, flags: i32) -> (), reovim_lua_push_string);
+entry_lua!("nlua_push_String", entry_nlua_push_string, (text: ApiString, flags: i32) -> (), push_string);
 entry_safe!("nlua_push_Integer", entry_nlua_push_integer, (number: i64, flags: i32) -> (), push_integer);
 entry_safe!("nlua_push_Float", entry_nlua_push_float, (number: f64, flags: i32) -> (), push_float);
 entry_safe!("nlua_push_Boolean", entry_nlua_push_boolean, (value: bool, flags: i32) -> (), push_boolean);
-entry!("nlua_push_Dict", entry_nlua_push_dict, (dict: ApiDict, flags: i32) -> (), reovim_lua_push_dict);
-entry!("nlua_push_Array", entry_nlua_push_array, (array: ApiArray, flags: i32) -> (), reovim_lua_push_array);
+entry_lua!("nlua_push_Dict", entry_nlua_push_dict, (dict: ApiDict, flags: i32) -> (), push_dict);
+entry_lua!("nlua_push_Array", entry_nlua_push_array, (array: ApiArray, flags: i32) -> (), push_array);
 entry_safe!("nlua_push_handle", entry_nlua_push_handle, (item: i32, flags: i32) -> (), push_handle);
-entry!("nlua_push_Object", entry_nlua_push_object, (object: *mut ApiObject, flags: i32) -> (), reovim_lua_push_object);
-entry!("nlua_pop_String", entry_nlua_pop_string, (arena: *mut Arena, error: *mut ApiError) -> ApiString, reovim_lua_pop_string);
+entry_lua!("nlua_push_Object", entry_nlua_push_object, (object: *mut ApiObject, flags: i32) -> (), push_object);
+entry_lua!("nlua_pop_String", entry_nlua_pop_string, (arena: *mut Arena, error: *mut ApiError) -> ApiString, pop_string);
 entry_conv!("nlua_pop_Integer", entry_nlua_pop_integer, (arena: *mut Arena); error: *mut ApiError -> i64, pop_integer_val, 0);
 entry_safe!("nlua_pop_Boolean", entry_nlua_pop_boolean, (arena: *mut Arena, error: *mut ApiError) -> bool, pop_boolean);
 entry_conv!("nlua_pop_Boolean_strict", entry_nlua_pop_boolean_strict, (); error: *mut ApiError -> bool, pop_boolean_strict_val, false);
 entry_conv!("nlua_pop_Float", entry_nlua_pop_float, (arena: *mut Arena); error: *mut ApiError -> f64, pop_float_val, 0.0);
-entry!("nlua_pop_Array", entry_nlua_pop_array, (arena: *mut Arena, error: *mut ApiError) -> ApiArray, reovim_lua_pop_array);
-entry!("nlua_pop_Dict", entry_nlua_pop_dict, (reference: bool, arena: *mut Arena, error: *mut ApiError) -> ApiDict, reovim_lua_pop_dict);
-entry!("nlua_pop_Object", entry_nlua_pop_object, (reference: bool, arena: *mut Arena, error: *mut ApiError) -> ApiObject, reovim_lua_pop_object);
-entry!("nlua_pop_LuaRef", entry_nlua_pop_luaref, (arena: *mut Arena, error: *mut ApiError) -> i32, reovim_lua_pop_ref);
+entry_lua!("nlua_pop_Array", entry_nlua_pop_array, (arena: *mut Arena, error: *mut ApiError) -> ApiArray, pop_array);
+entry_lua!("nlua_pop_Dict", entry_nlua_pop_dict, (reference: bool, arena: *mut Arena, error: *mut ApiError) -> ApiDict, pop_dict);
+entry_lua!("nlua_pop_Object", entry_nlua_pop_object, (reference: bool, arena: *mut Arena, error: *mut ApiError) -> ApiObject, pop_object);
+entry_lua!("nlua_pop_LuaRef", entry_nlua_pop_luaref, (arena: *mut Arena, error: *mut ApiError) -> i32, pop_ref);
 entry_conv!("nlua_pop_handle", entry_nlua_pop_handle, (arena: *mut Arena); error: *mut ApiError -> i32, pop_handle_val, -1);
 entry_safe!("nlua_init_types", entry_nlua_init_types, () -> (), init_types);
-entry!("nlua_pop_keydict", entry_nlua_pop_keydict,
+entry_lua!("nlua_pop_keydict", entry_nlua_pop_keydict,
     (output: *mut c_void, lookup: FieldLookup, error_option: *mut *mut u8, arena: *mut Arena, error: *mut ApiError) -> (),
-    reovim_lua_pop_keydict);
-entry!("nlua_push_keydict", entry_nlua_push_keydict, (value: *mut c_void, fields: *mut KeyField) -> (), reovim_lua_push_keydict);
+    pop_keydict);
+entry_lua!("nlua_push_keydict", entry_nlua_push_keydict, (value: *mut c_void, fields: *mut KeyField) -> (), push_keydict);

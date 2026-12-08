@@ -279,15 +279,6 @@ fn traverse(lua: LuaStack) -> TableProps {
     }
     result
 }
-macro_rules! convert {
-    ($symbol:ident,($state:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Lua stack, Native allocator and error/reference services are live.
-        pub unsafe fn $symbol($state:*mut State $(,$arg:$ty)*)->$ret {
-            $body
-        }
-    };
-}
 pub(super) fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind: i32) {
     lua.create_table(array as i32, record.wrapping_add(1) as i32);
     lua.push_bool(true);
@@ -295,18 +286,19 @@ pub(super) fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind:
     lua.raw_set(-3);
 }
 
-convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32)->(),{
-    // SAFETY: Caller provides a live `lua_State*` and valid `ApiString` (`data` readable for `size` bytes when non-empty).
-    unsafe {
-        let _ = flags;
-        let bytes = if text.size == 0 {
+/// # Safety
+/// `text.data` must be readable for `text.size` bytes when `text.size > 0`.
+pub(crate) unsafe fn push_string(lua: LuaStack, text: ApiString, _flags: i32) {
+    // SAFETY: Caller provides a valid `ApiString` (`data` readable for `size` bytes when non-empty).
+    let bytes = unsafe {
+        if text.size == 0 || text.data.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(text.data, text.size)
-        };
-        LuaStack::from_raw(state).push_bytes(bytes);
-    }
-});
+        }
+    };
+    lua.push_bytes(bytes);
+}
 
 pub(super) fn push_integer(lua: LuaStack, number: i64, _flags: i32) {
     lua.push_number(number as f64);
@@ -352,25 +344,36 @@ pub(super) fn check_table_type(lua: LuaStack, kind: i32) -> Result<TableProps, C
     Ok(props)
 }
 
-convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError)->ApiString,{
-    // SAFETY: Caller provides a live `lua_State*`, optional `Arena*`, and valid `ApiError*`.
+/// # Safety
+/// `arena` (when non-null) and `error` must be valid pointers.
+pub(crate) unsafe fn pop_string(
+    lua: LuaStack,
+    arena: *mut Arena,
+    error: *mut ApiError,
+) -> ApiString {
+    // SAFETY: Caller provides an optional valid `Arena*` and valid `ApiError*`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
-        if lua.type_at(-1) != STRING {
-            lua.pop(1);
-            write_conv_error(error, ConvError::ExpectedString);
-            return ApiString {
+        run_conv(
+            lua,
+            error,
+            ApiString {
                 data: ptr::null_mut(),
                 size: 0,
-            };
-        }
-        let bytes = lua.bytes_at(-1);
-        let data = allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len());
-        let size = bytes.len();
-        lua.pop(1);
-        ApiString { data, size }
+            },
+            |lua| {
+                if lua.type_at(-1) != STRING {
+                    lua.pop(1);
+                    return Err(ConvError::ExpectedString);
+                }
+                let bytes = lua.bytes_at(-1);
+                let data = allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len());
+                let size = bytes.len();
+                lua.pop(1);
+                Ok(ApiString { data, size })
+            },
+        )
     }
-});
+}
 
 pub(super) fn pop_integer_with_type_val(lua: LuaStack, kind: i32) -> Result<i64, ConvError> {
     if kind != NUMBER {
@@ -414,14 +417,14 @@ pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
     res
 }
 
-convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError)->i32,{
-    unsafe {
-        let _ = (arena, error);
-        let reference = executor::retired::nlua_ref_global(state, -1);
-        LuaStack::from_raw(state).pop(1);
-        reference
-    }
-});
+/// # Safety
+/// `lua` must be a live main-thread Lua state with initialized global refs.
+pub(crate) unsafe fn pop_ref(lua: LuaStack, _arena: *mut Arena, _error: *mut ApiError) -> i32 {
+    // SAFETY: `lua.as_ptr()` is a live `lua_State*` with initialized global refs.
+    let reference = unsafe { executor::retired::nlua_ref_global(lua.as_ptr(), -1) };
+    lua.pop(1);
+    reference
+}
 
 pub(super) fn pop_handle_val(lua: LuaStack) -> Result<i32, ConvError> {
     let res = read_handle_at(lua, -1);
@@ -481,38 +484,49 @@ crate::foundations::layout!(
     }
 );
 
-pub unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32) {
-    // SAFETY: Caller provides a live `lua_State*` and valid `ApiArray` with `array.size` items.
+/// # Safety
+/// `array.items` must be valid for `array.size` elements when `array.size > 0`.
+pub(crate) unsafe fn push_array(lua: LuaStack, array: ApiArray, flags: i32) {
+    lua.create_table(array.size as i32, 0);
+    if array.size == 0 || array.items.is_null() {
+        return;
+    }
+    // SAFETY: Caller provides a valid `ApiArray` with `array.size` initialized items.
     unsafe {
-        let lua = LuaStack::from_raw(state);
-        lua.create_table(array.size as i32, 0);
-        for index in 0..array.size {
-            push_object(state, array.items.add(index), flags);
+        for (index, item) in core::slice::from_raw_parts_mut(array.items, array.size)
+            .iter_mut()
+            .enumerate()
+        {
+            push_object(lua, item, flags);
             lua.raw_seti(-2, (index as i32).wrapping_add(1));
         }
     }
 }
-pub unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32) {
-    // SAFETY: Caller provides a live `lua_State*` and valid `ApiDict` with `dict.size` pairs.
+
+/// # Safety
+/// `dict.items` must be valid for `dict.size` pairs when `dict.size > 0`.
+pub(crate) unsafe fn push_dict(lua: LuaStack, dict: ApiDict, flags: i32) {
+    lua.create_table(0, dict.size as i32);
+    if dict.size == 0 || dict.items.is_null() {
+        lua.push_empty_dict_ref();
+        lua.set_metatable(-2);
+        return;
+    }
+    // SAFETY: Caller provides a valid `ApiDict` with `dict.size` initialized pairs.
     unsafe {
-        let lua = LuaStack::from_raw(state);
-        lua.create_table(0, dict.size as i32);
-        if dict.size == 0 {
-            lua.push_empty_dict_ref();
-            lua.set_metatable(-2);
-        }
-        for index in 0..dict.size {
-            let pair = dict.items.add(index);
-            reovim_lua_push_string(state, (*pair).key, flags);
-            push_object(state, ptr::addr_of_mut!((*pair).value), flags);
+        for pair in core::slice::from_raw_parts_mut(dict.items, dict.size) {
+            push_string(lua, pair.key, flags);
+            push_object(lua, &mut pair.value, flags);
             lua.raw_set(-3);
         }
     }
 }
-pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32) {
-    // SAFETY: Caller provides a live `lua_State*` and valid `*mut ApiObject`.
+
+/// # Safety
+/// `object` must point to a valid `ApiObject`.
+pub(crate) unsafe fn push_object(lua: LuaStack, object: *mut ApiObject, flags: i32) {
+    // SAFETY: Caller provides a valid `*mut ApiObject`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         match (*object).kind {
             0 => {
                 if flags & 1 != 0 {
@@ -524,11 +538,11 @@ pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32)
             1 => lua.push_bool((*object).data.boolean),
             2 => lua.push_number((*object).data.integer as f64),
             3 => push_float(lua, (*object).data.floating, flags),
-            4 => reovim_lua_push_string(state, (*object).data.string, flags),
-            5 => push_array(state, (*object).data.array, flags),
-            6 => push_dict(state, (*object).data.dict, flags),
+            4 => push_string(lua, (*object).data.string, flags),
+            5 => push_array(lua, (*object).data.array, flags),
+            6 => push_dict(lua, (*object).data.dict, flags),
             7 => {
-                executor::retired::nlua_pushref(state, (*object).data.lua_ref);
+                executor::retired::nlua_pushref(lua.as_ptr(), (*object).data.lua_ref);
                 if flags & 2 != 0 {
                     executor::retired::api_free_luaref((*object).data.lua_ref);
                     (*object).data.lua_ref = -2;
@@ -617,9 +631,8 @@ fn push_script_ref_closure(lua: LuaStack, engine: crate::script::ScriptEngine, i
     lua.push_cclosure(lua_call_script_ref, 1);
 }
 
-pub use push_array as reovim_lua_push_array;
-pub use push_dict as reovim_lua_push_dict;
-pub use push_object as reovim_lua_push_object;
+pub(crate) use push_array as reovim_lua_push_array;
+pub(crate) use push_object as reovim_lua_push_object;
 fn nil_object() -> ApiObject {
     ApiObject {
         kind: 0,
@@ -643,15 +656,14 @@ struct ObjectItem {
     object: *mut ApiObject,
     container: bool,
 }
-pub unsafe fn pop_object(
-    state: *mut State,
+pub(crate) unsafe fn pop_object(
+    lua: LuaStack,
     reference: bool,
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
-    // SAFETY: Caller provides a live `lua_State*`, optional `Arena*`, and valid `ApiError*`.
+    // SAFETY: Caller provides an optional `Arena*` and valid `ApiError*`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         let mut result = nil_object();
         let initial = lua.get_top();
         let mut stack = Stack::new();
@@ -803,7 +815,7 @@ pub unsafe fn pop_object(
                     if reference {
                         (*current.object).kind = 7;
                         (*current.object).data.lua_ref =
-                            executor::retired::nlua_ref_global(state, -1);
+                            executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                     } else {
                         crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
                             error,
@@ -846,11 +858,12 @@ pub unsafe fn pop_object(
         result
     }
 }
-pub use pop_object as reovim_lua_pop_object;
-convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
-    // SAFETY: Caller provides a live `lua_State*`, optional `Arena*`, and valid `ApiError*`.
+pub(crate) use pop_object as reovim_lua_pop_object;
+/// # Safety
+/// `arena` (when non-null) and `error` must be valid pointers.
+pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut ApiError) -> ApiArray {
+    // SAFETY: Caller provides an optional `Arena*` and valid `ApiError*`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         let props = match check_table_type(lua, ARRAY_OBJECT) {
             Ok(props) => props,
             Err(err) => {
@@ -873,7 +886,7 @@ convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiA
         }
         for index in 1..=props.max_index {
             lua.raw_geti(-1, index as i32);
-            let value = pop_object(state, false, arena, error);
+            let value = pop_object(lua, false, arena, error);
             if (*error).kind != ERROR_NONE {
                 lua.pop(1);
                 if arena.is_null() {
@@ -891,11 +904,19 @@ convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiA
         lua.pop(1);
         result
     }
-});
-convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
-    // SAFETY: Caller provides a live `lua_State*`, optional `Arena*`, and valid `ApiError*`.
+}
+pub(crate) use pop_array as reovim_lua_pop_array;
+
+/// # Safety
+/// `arena` (when non-null) and `error` must be valid pointers.
+pub(crate) unsafe fn pop_dict(
+    lua: LuaStack,
+    reference: bool,
+    arena: *mut Arena,
+    error: *mut ApiError,
+) -> ApiDict {
+    // SAFETY: Caller provides an optional `Arena*` and valid `ApiError*`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         let props = match check_table_type(lua, DICT_OBJECT) {
             Ok(props) => props,
             Err(err) => {
@@ -922,9 +943,9 @@ convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut A
         while lua.next(-2) && index < props.string_keys {
             if lua.type_at(-2) == STRING {
                 lua.push_value(-2);
-                let key = reovim_lua_pop_string(state, arena, error);
+                let key = pop_string(lua, arena, error);
                 if (*error).kind == ERROR_NONE {
-                    let value = pop_object(state, reference, arena, error);
+                    let value = pop_object(lua, reference, arena, error);
                     ptr::write(result.items.add(result.size), ApiPair { key, value });
                     result.size += 1;
                 } else {
@@ -949,7 +970,7 @@ convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut A
         lua.pop(1);
         result
     }
-});
+}
 
 pub(super) fn init_types(lua: LuaStack) {
     lua.push_bytes(b"type_idx");
@@ -994,9 +1015,11 @@ impl ValueItem {
         }
     }
 }
-pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
+/// # Safety
+/// `output` must point to a writable `Value`.
+pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
+    // SAFETY: Caller provides a valid writable `*mut Value` on the main editor thread.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         let mut success = true;
         let initial = lua.get_top();
         let mut stack = Stack::new();
@@ -1099,7 +1122,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                     let mut reference = crate::value::typval_retired::LUA_NOREF;
                     if lua.get_metatable(-1) {
                         lua.pop(1);
-                        reference = executor::retired::nlua_ref_global(state, -1);
+                        reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                     }
                     let props = traverse(lua);
                     let mut recursive = false;
@@ -1184,7 +1207,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                     }
                 }
                 6 => {
-                    let reference = executor::retired::nlua_ref_global(state, -1);
+                    let reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                     let name = userfunc::reovim_user_register_luafunc(reference);
                     let size = crate::garray::string_len(name) + 1;
                     let copy = crate::allocation::xmalloc(size).cast::<u8>();
@@ -1235,7 +1258,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
         success
     }
 }
-pub use pop_value as reovim_lua_pop_value;
+pub(crate) use pop_value as reovim_lua_pop_value;
 
 #[repr(C)]
 pub struct KeyField {
@@ -1246,11 +1269,24 @@ pub struct KeyField {
     highlight: bool,
 }
 pub type FieldLookup = unsafe extern "C-unwind" fn(*const u8, usize) -> *mut KeyField;
-convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,error_option:*mut *mut u8,arena:*mut Arena,error:*mut ApiError)->(),{
+/// # Safety
+/// `output`, `error_option`, optional `arena`, and `error` must be valid pointers matching `lookup`.
+pub(crate) unsafe fn pop_keydict(
+    lua: LuaStack,
+    output: *mut c_void,
+    lookup: FieldLookup,
+    error_option: *mut *mut u8,
+    arena: *mut Arena,
+    error: *mut ApiError,
+) {
+    // SAFETY: Caller provides valid KeyDict output buffer, lookup fn, optional `Arena*`, and `ApiError*`.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         if lua.type_at(-1) != TABLE {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua table".as_ptr().cast());
+            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
+                error,
+                ERROR_VALIDATION,
+                c"Expected Lua table".as_ptr().cast(),
+            );
             lua.pop(-1);
             return;
         }
@@ -1276,7 +1312,7 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
             match (*field).kind {
                 0 => ptr::write(
                     destination.cast::<ApiObject>(),
-                    pop_object(state, true, arena, error),
+                    pop_object(lua, true, arena, error),
                 ),
                 1 => ptr::write(
                     destination.cast::<bool>(),
@@ -1320,20 +1356,14 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
                 ),
                 4 => ptr::write(
                     destination.cast::<ApiString>(),
-                    reovim_lua_pop_string(state, arena, error),
+                    pop_string(lua, arena, error),
                 ),
-                5 => ptr::write(
-                    destination.cast::<ApiArray>(),
-                    reovim_lua_pop_array(state, arena, error),
-                ),
+                5 => ptr::write(destination.cast::<ApiArray>(), pop_array(lua, arena, error)),
                 6 => ptr::write(
                     destination.cast::<ApiDict>(),
-                    reovim_lua_pop_dict(state, false, arena, error),
+                    pop_dict(lua, false, arena, error),
                 ),
-                7 => ptr::write(
-                    destination.cast::<i32>(),
-                    reovim_lua_pop_ref(state, arena, error),
-                ),
+                7 => ptr::write(destination.cast::<i32>(), pop_ref(lua, arena, error)),
                 8..=10 => ptr::write(
                     destination.cast::<i32>(),
                     pop_handle_val(lua).unwrap_or_else(|e| {
@@ -1350,11 +1380,13 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
         }
         lua.pop(1);
     }
-});
-convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField)->(),{
-    // SAFETY: Caller provides a live `lua_State*`, initialized KeyDict `output`, and static `fields` table.
+}
+
+/// # Safety
+/// `output` must be an initialized KeyDict matching the static `fields` table.
+pub(crate) unsafe fn push_keydict(lua: LuaStack, output: *mut c_void, fields: *mut KeyField) {
+    // SAFETY: Caller provides an initialized KeyDict `output` and static `fields` table.
     unsafe {
-        let lua = LuaStack::from_raw(state);
         lua.create_table(0, 0);
         let mut index = 0;
         loop {
@@ -1370,21 +1402,21 @@ convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField)
             let field_name = core::ffi::CStr::from_ptr((*field).name.cast());
             lua.push_cstr(field_name);
             match (*field).kind {
-                0 => push_object(state, source.cast(), 0),
+                0 => push_object(lua, source.cast(), 0),
                 1 => lua.push_bool(*source.cast::<bool>()),
                 2 => lua.push_integer(*source.cast::<i64>() as isize),
                 3 => lua.push_number(*source.cast::<f64>()),
-                4 => reovim_lua_push_string(state, *source.cast::<ApiString>(), 0),
-                5 => push_array(state, *source.cast::<ApiArray>(), 0),
-                6 => push_dict(state, *source.cast::<ApiDict>(), 0),
-                7 => executor::retired::nlua_pushref(state, *source.cast::<i32>()),
+                4 => push_string(lua, *source.cast::<ApiString>(), 0),
+                5 => push_array(lua, *source.cast::<ApiArray>(), 0),
+                6 => push_dict(lua, *source.cast::<ApiDict>(), 0),
+                7 => executor::retired::nlua_pushref(lua.as_ptr(), *source.cast::<i32>()),
                 8..=10 => lua.push_integer(*source.cast::<i32>() as isize),
                 _ => std::process::abort(),
             }
             lua.raw_set(-3);
         }
     }
-});
+}
 crate::foundations::layout!(
     reovim_lua_keyfield_layout,
     KeyField {

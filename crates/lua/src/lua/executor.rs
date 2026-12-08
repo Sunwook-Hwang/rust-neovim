@@ -330,7 +330,7 @@ unsafe fn exec_values(
             return;
         }
         if !result.is_null() {
-            reovim_lua_pop_value(state, result);
+            reovim_lua_pop_value(lua, result);
         }
     }
 }
@@ -351,7 +351,6 @@ unsafe fn pop_result(
 ) -> ApiObject {
     // SAFETY: Caller supplies a live `lua` stack, optional `arena`, and optional `error`.
     unsafe {
-        let state = lua.as_ptr();
         if mode != 3 && lua.type_at(-1) == NIL {
             lua.pop(1);
             return nil_object();
@@ -362,7 +361,7 @@ unsafe fn pop_result(
         };
         let error = if error.is_null() { &mut dummy } else { error };
         match mode {
-            0 => pop_object(state, false, arena, error),
+            0 => pop_object(lua, false, arena, error),
             1 => {
                 let truth = lua.to_bool(-1);
                 lua.pop(1);
@@ -394,7 +393,7 @@ unsafe fn pop_result(
                 )
                 .cast::<ApiObject>();
                 for index in (0..count).rev() {
-                    ptr::write(items.add(index), pop_object(state, false, arena, error));
+                    ptr::write(items.add(index), pop_object(lua, false, arena, error));
                     if (*error).kind != super::ERROR_NONE {
                         return nil_object();
                     }
@@ -681,7 +680,7 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
         );
         return crate::lua::converter::executor::retired::FCERR_OTHER;
     }
-    reovim_lua_pop_value(state, result);
+    reovim_lua_pop_value(lua, result);
     crate::lua::converter::executor::retired::FCERR_NONE
 });
 runtime!(reovim_lua_pop_retval,(_h,state:*mut State,mode:i32,arena:*mut Arena,before:i32,error:*mut ApiError)->ApiObject,{
@@ -708,7 +707,7 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
         return nil_object();
     }
     for index in 0..args.size {
-        push_object(state, args.items.add(index), 0);
+        push_object(lua, args.items.add(index), 0);
     }
     if pcall_lua(lua, args.size as i32, 1) != 0 {
         let err = lua.bytes_at(-1);
@@ -729,7 +728,7 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
         nargs += 1;
     }
     for index in 0..args.size {
-        push_object(state, args.items.add(index), 0);
+        push_object(lua, args.items.add(index), 0);
     }
     let _diag_hook_guard = if args.size == 1
         && name.is_null()
@@ -1365,7 +1364,7 @@ runtime!(reovim_lua_user_expand,(h,expansion:*mut c_void,result:*mut Value)->(),
             retired::reovim_lua_translate(c"E5108: Lua function: %.*s".as_ptr().cast()));
         return;
     }
-    reovim_lua_pop_value(state, result);
+    reovim_lua_pop_value(lua, result);
 });
 runtime!(reovim_lua_expand_pat,(h,expansion:*mut c_void)->(),{
     entry_trace::record("nlua_expand_pat", None);
@@ -1397,7 +1396,7 @@ runtime!(reovim_lua_expand_pat,(h,expansion:*mut c_void)->(),{
     let prefix = converter_retired::entry_nlua_pop_integer(state, &mut arena, &mut error) as isize;
     let mut success = false;
     if error.kind == super::ERROR_NONE && prefix <= length {
-        let completions = reovim_lua_pop_array(state, &mut arena, &mut error);
+        let completions = reovim_lua_pop_array(lua, &mut arena, &mut error);
         if error.kind == super::ERROR_NONE {
             crate::garray::reovim_ga_clear(crate::lua::converter::executor::retired::expand_result_array.get().cast::<crate::garray::GArray>());
             crate::garray::reovim_ga_init(
@@ -1478,7 +1477,7 @@ runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
     };
     for index in 0..count {
         lua.push_value(index + 3);
-        let value = reovim_lua_pop_object(state, false, &mut arena, &mut error);
+        let value = reovim_lua_pop_object(lua, false, &mut arena, &mut error);
         ptr::write(args.items.add(args.size), value);
         args.size += 1;
         if error.kind != super::ERROR_NONE {
@@ -1490,7 +1489,7 @@ runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
             let mut memory = ptr::null_mut();
             let mut result = retired::rpc_send_call(channel, name, args, &mut memory, &mut error);
             if error.kind == super::ERROR_NONE {
-                reovim_lua_push_object(state, &mut result, 0);
+                reovim_lua_push_object(lua, &mut result, 0);
                 allocation::reovim_arena_mem_free(memory);
             }
         } else if !retired::rpc_send_event(channel, name, args) {
@@ -1719,7 +1718,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                     borrowed_mask |= 1u32 << converted;
                 } else {
                     lua.push_value(slot);
-                    if !reovim_lua_pop_value(state, dst) {
+                    if !reovim_lua_pop_value(lua, dst) {
                         reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
                         break;
                     }
@@ -1727,7 +1726,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
             }
             _ => {
                 lua.push_value(slot);
-                if !reovim_lua_pop_value(state, dst) {
+                if !reovim_lua_pop_value(lua, dst) {
                     reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
                     break;
                 }
@@ -2159,7 +2158,7 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let pattern = reovim_lua_pop_array(state, ptr::null_mut(), &mut error);
+    let pattern = reovim_lua_pop_array(lua, ptr::null_mut(), &mut error);
     if error.kind != super::ERROR_NONE {
         lua.push_where(1);
         lua.push_cstr(core::ffi::CStr::from_ptr(error.message.cast()));
@@ -2168,7 +2167,7 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
         lua.rethrow_error();
     }
     let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, pattern, all);
-    reovim_lua_push_array(state, result, 1);
+    reovim_lua_push_array(lua, result, 1);
     crate::api::incoming::reovim_api_direct_api_free_array(result);
     crate::api::incoming::reovim_api_direct_api_free_array(pattern);
     1
