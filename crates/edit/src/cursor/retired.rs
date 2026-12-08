@@ -19,8 +19,7 @@ const _: () =
 // Static C callbacks of the retired file whose C signature differs from the host field.
 /// `static bool reovim_cursor_anyfold(void *w) { return hasAnyFolding(w); }`
 pub(crate) fn any_fold(window: WindowRef) -> bool {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { hasAnyFolding(window.as_ptr()) != 0 }
+    hasAnyFolding(window.as_ptr()) != 0
 }
 /// `static void reovim_cursor_redraw(void *w) { redraw_later(w, UPD_NOT_VALID); }`
 pub(crate) fn redraw(window: WindowRef) {

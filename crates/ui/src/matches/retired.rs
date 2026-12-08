@@ -89,8 +89,7 @@ pub static reovim_match_error_texts: Texts = Texts([
 
 /// The static C callback `reovim_match_folding`, ported.
 pub(super) unsafe extern "C" fn reovim_match_folding(win: *mut c_void, line: i32) -> bool {
-    // SAFETY: Caller passes a live `win_T` pointer and line number on the main editor thread.
-    unsafe { hasFolding(win, line, core::ptr::null_mut(), core::ptr::null_mut()) }
+    hasFolding(win, line, core::ptr::null_mut(), core::ptr::null_mut())
 }
 /// The ported static callback, for `tests/misc_retired_match_verify.py`.
 #[repr(transparent)]

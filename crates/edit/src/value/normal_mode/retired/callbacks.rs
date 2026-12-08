@@ -225,10 +225,7 @@ pub(in crate::value::normal_mode) fn show_message(msg: &CStr, hl_id: i32) -> boo
 
 pub(in crate::value::normal_mode) fn fold_range(lnum: i32) -> (i32, i32) {
     let (mut first, mut last) = (lnum, lnum);
-    // SAFETY: Single-threaded editor runtime; `curwin` and local out-params are valid.
-    unsafe {
-        hasFolding(curwin(), lnum, &mut first, &mut last);
-    }
+    hasFolding(curwin(), lnum, &mut first, &mut last);
     (first, last)
 }
 
@@ -970,12 +967,9 @@ pub(in crate::value::normal_mode) fn update_diffs() {
 pub(in crate::value::normal_mode) fn finish_startup_timing() {
     let has_timer = !read_global::<*mut c_void, _>(&globals::time_fd).is_null();
     if has_timer {
-        // SAFETY: `time_fd` is non-null; `"first screen update"` is a static NUL-terminated CStr.
-        unsafe {
-            // TIME_MSG("first screen update"); its own NULL check is already satisfied.
-            time_msg(c"first screen update".as_ptr().cast(), ptr::null());
-            time_finish();
-        }
+        // TIME_MSG("first screen update"); its own NULL check is already satisfied.
+        time_msg(c"first screen update".as_ptr().cast(), ptr::null());
+        time_finish();
     }
 }
 pub(in crate::value::normal_mode) fn ascii_info() {

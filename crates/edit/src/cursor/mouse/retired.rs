@@ -35,13 +35,10 @@ pub(super) extern "C" fn reovim_mouse_invalid_direction(dir: i32) {
     unsafe { crate::message::siemsg_bytes(msg.as_bytes()) }
 }
 pub(super) extern "C" fn reovim_mouse_fold(pos: Position, open: bool) {
-    // SAFETY: Single-threaded editor runtime; fold entry points are live.
-    unsafe {
-        if open {
-            crate::fold::retired::entry_openFold(pos, 1);
-        } else {
-            crate::fold::retired::entry_closeFold(pos, 1);
-        }
+    if open {
+        crate::fold::retired::entry_openFold(pos, 1);
+    } else {
+        crate::fold::retired::entry_closeFold(pos, 1);
     }
 }
 
