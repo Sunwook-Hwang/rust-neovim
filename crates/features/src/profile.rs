@@ -3,11 +3,13 @@ type Clock = unsafe extern "C" fn() -> u64;
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_start(clock: Clock) -> u64 {
+    // SAFETY: Caller provides a valid clock callback.
     unsafe { clock() }
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_end(time: u64, clock: Clock) -> u64 {
+    // SAFETY: Caller provides a valid clock callback.
     unsafe { clock().wrapping_sub(time) }
 }
 /// # Safety
@@ -17,12 +19,14 @@ pub unsafe extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: Clock
         return 0;
     }
     debug_assert!(milliseconds < i64::MAX / 1_000_000);
+    // SAFETY: Caller provides a valid clock callback.
     unsafe { clock().wrapping_add((milliseconds as u64).wrapping_mul(1_000_000)) }
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_passed_limit(time: u64, clock: Clock) -> bool {
-    time != 0 && unsafe { reovim_profile_cmp(clock(), time) < 0 }
+    // SAFETY: Caller provides a valid clock callback.
+    time != 0 && reovim_profile_cmp(unsafe { clock() }, time) < 0
 }
 pub extern "C" fn reovim_profile_zero() -> u64 {
     0
@@ -50,6 +54,7 @@ pub extern "C" fn reovim_profile_self(own: u64, total: u64, children: u64) -> u6
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
+    // SAFETY: Caller provides a valid writable `wait` pointer.
     unsafe {
         *wait = time;
     }
@@ -57,6 +62,7 @@ pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_sub_wait(time: u64, total: u64, wait: *const u64) -> u64 {
+    // SAFETY: Caller provides a valid readable `wait` pointer.
     unsafe { total.wrapping_sub((*wait).wrapping_sub(time)) }
 }
 pub extern "C" fn reovim_profile_equal(left: u64, right: u64) -> bool {
@@ -124,17 +130,105 @@ use crate::profile_retired::{
 };
 use crate::value::expr_types::{Call, Function};
 use core::{ffi::c_void, mem::size_of};
+/// Pure Safe Rust helper: maps a 1-based source line to a 0-based function line index,
+/// backing up across null continuation slots.
+#[inline]
+pub(crate) fn resolve_func_line_index(line_ptrs: &[*mut u8], line: i32) -> Option<i32> {
+    if line < 1 || (line as usize) > line_ptrs.len() {
+        return None;
+    }
+    let mut idx = (line - 1) as usize;
+    while idx > 0 && line_ptrs[idx].is_null() {
+        idx -= 1;
+    }
+    Some(idx as i32)
+}
+
+/// Safe Rust profiling facade over a live Neovim `Function` record (0 `unsafe` in all methods).
+struct FunctionProfile<'a>(&'a mut Function);
+
+impl<'a> FunctionProfile<'a> {
+    /// Starts profiling `line` (1-based) using the function's line pointer slice.
+    fn start_line(&mut self, line_ptrs: &[*mut u8], line: i32, now: u64, wait: u64) {
+        if self.0.profiling == 0 {
+            return;
+        }
+        if let Some(idx) = resolve_func_line_index(line_ptrs, line) {
+            self.0.line_index = idx;
+            self.0.line_executed = 0;
+            self.0.line_start = now;
+            self.0.line_children = 0;
+            self.0.line_wait = wait;
+        }
+    }
+
+    #[inline]
+    fn mark_line_exec(&mut self) {
+        if self.0.profiling != 0 && self.0.line_index >= 0 {
+            self.0.line_executed = 1;
+        }
+    }
+
+    fn end_line(
+        &mut self,
+        counts: &mut [i32],
+        totals: &mut [u64],
+        selves: &mut [u64],
+        now: u64,
+        wait: u64,
+    ) {
+        if self.0.profiling == 0 || self.0.line_index < 0 {
+            return;
+        }
+        let index = self.0.line_index as usize;
+        if self.0.line_executed != 0 {
+            let elapsed = now
+                .wrapping_sub(self.0.line_start)
+                .wrapping_sub(wait.wrapping_sub(self.0.line_wait));
+            self.0.line_start = elapsed;
+            if index < counts.len() && index < totals.len() && index < selves.len() {
+                counts[index] = counts[index].wrapping_add(1);
+                totals[index] = totals[index].wrapping_add(elapsed);
+                selves[index] = reovim_profile_self(selves[index], elapsed, self.0.line_children);
+            }
+        }
+        self.0.line_index = -1;
+    }
+
+    #[inline]
+    fn record_child_elapsed(&mut self, elapsed: u64) {
+        self.0.time_children = self.0.time_children.wrapping_add(elapsed);
+        self.0.line_children = self.0.line_children.wrapping_add(elapsed);
+    }
+
+    fn reset(&mut self, counts: &mut [i32], totals: &mut [u64], selves: &mut [u64]) {
+        if self.0.profile_initialized == 0 {
+            return;
+        }
+        self.0.profiling = 0;
+        self.0.time_count = 0;
+        self.0.time_total = 0;
+        self.0.time_self = 0;
+        self.0.time_children = 0;
+        counts.fill(0);
+        totals.fill(0);
+        selves.fill(0);
+        self.0.line_start = 0;
+        self.0.line_children = 0;
+        self.0.line_wait = 0;
+        self.0.line_index = -1;
+        self.0.line_executed = 0;
+    }
+}
+
 /// # Safety
 /// Function and Native allocator share the audited user-function layout.
 pub unsafe extern "C" fn reovim_profile_function_init(function: *mut Function) {
+    // SAFETY: `function` is a valid live `Function` on the editor main thread.
     unsafe {
         let fp = &mut *function;
         if fp.profile_initialized == 0 {
-            let length = if fp.lines.len == 0 {
-                1
-            } else {
-                fp.lines.len as usize
-            };
+            let length = fp.lines.len.max(1) as usize;
             fp.time_count = 0;
             fp.time_self = 0;
             fp.time_total = 0;
@@ -156,69 +250,68 @@ pub unsafe extern "C" fn reovim_profile_function_init(function: *mut Function) {
 /// # Safety
 /// Callback state borrows a valid Native function frame on the editor thread.
 pub unsafe extern "C" fn reovim_profile_function_line_start(cookie: *mut c_void) {
+    // SAFETY: `cookie` points to a live `Call` with a valid `Function` on the editor thread.
     unsafe {
         let fp = &mut *(*cookie.cast::<Call>()).function;
         // Native reads SOURCING_LNUM only after its profiling guard.
         if fp.profiling != 0 {
             let line = reovim_profile_source_line();
-            if line >= 1 && line <= fp.lines.len {
-                fp.line_index = line - 1;
-                while fp.line_index > 0
-                    && (*fp.lines.data.cast::<*mut u8>().add(fp.line_index as usize)).is_null()
-                {
-                    fp.line_index -= 1;
-                }
-                fp.line_executed = 0;
-                fp.line_start = os_hrtime();
-                fp.line_children = 0;
-                fp.line_wait = *reovim_profile_wait_time.get();
-            }
+            let len = fp.lines.len.max(0) as usize;
+            let ptrs = if len == 0 || fp.lines.data.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(fp.lines.data.cast::<*mut u8>(), len)
+            };
+            let now = os_hrtime();
+            let wait = *reovim_profile_wait_time.get();
+            FunctionProfile(fp).start_line(ptrs, line, now, wait);
         }
     }
 }
 /// # Safety
 /// Cookie points to the Native function frame whose line is executing.
 pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) {
+    // SAFETY: `cookie` points to a live `Call` with a valid `Function`.
     unsafe {
-        let fp = &mut *(*cookie.cast::<Call>()).function;
-        if fp.profiling != 0 && fp.line_index >= 0 {
-            fp.line_executed = 1;
-        }
+        FunctionProfile(&mut *(*cookie.cast::<Call>()).function).mark_line_exec();
     }
 }
 /// # Safety
 /// Profiling arrays cover the current nonnegative line index.
 pub unsafe extern "C" fn reovim_profile_function_line_end(cookie: *mut c_void) {
+    // SAFETY: `cookie` points to a live `Call` with a valid `Function`.
     unsafe {
         let fp = &mut *(*cookie.cast::<Call>()).function;
         if fp.profiling != 0 && fp.line_index >= 0 {
-            if fp.line_executed != 0 {
-                let index = fp.line_index as usize;
-                *fp.line_count.add(index) = (*fp.line_count.add(index)).wrapping_add(1);
-                fp.line_start = os_hrtime().wrapping_sub(fp.line_start);
-                fp.line_start = fp
-                    .line_start
-                    .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(fp.line_wait));
-                *fp.line_total.add(index) = (*fp.line_total.add(index)).wrapping_add(fp.line_start);
-                *fp.line_self.add(index) =
-                    reovim_profile_self(*fp.line_self.add(index), fp.line_start, fp.line_children);
-            }
-            fp.line_index = -1;
+            let cap = fp.lines.len.max(1) as usize;
+            let (counts, totals, selves) =
+                if fp.line_count.is_null() || fp.line_total.is_null() || fp.line_self.is_null() {
+                    (&mut [][..], &mut [][..], &mut [][..])
+                } else {
+                    (
+                        core::slice::from_raw_parts_mut(fp.line_count, cap),
+                        core::slice::from_raw_parts_mut(fp.line_total, cap),
+                        core::slice::from_raw_parts_mut(fp.line_self, cap),
+                    )
+                };
+            let now = os_hrtime();
+            let wait = *reovim_profile_wait_time.get();
+            FunctionProfile(fp).end_line(counts, totals, selves, now, wait);
         }
     }
 }
 /// # Safety
 /// The borrowed editor wait counter and clock remain valid for the call.
 pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: Clock) {
+    // SAFETY: Caller passes a writable `wait` pointer and valid clock callback.
     unsafe {
         *wait = clock();
     }
 }
 /// # Safety
 /// Wait counters represent the paired input-start call on the editor thread.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_input_end(input: *mut u64, total: *mut u64, clock: Clock) {
+    // SAFETY: Caller passes writable `input`/`total` pointers and valid clock callback.
     unsafe {
         *input = clock().wrapping_sub(*input);
         *total = (*total).wrapping_add(*input);
@@ -265,6 +358,78 @@ impl ScriptLine {
 }
 
 impl Script {
+    /// Initializes scalar profiling fields (caller initializes `self.lines`).
+    #[inline]
+    fn init_scalar_profiling(&mut self) {
+        self.count = 0;
+        self.total = 0;
+        self.own = 0;
+        self.line_index = -1;
+        self.profiling = true;
+        self.nesting = 0;
+    }
+
+    /// Records entry into a nested call from this script.
+    #[inline]
+    fn save_nesting(&mut self, now: u64) {
+        if self.profiling {
+            let before = self.nesting;
+            self.nesting = before.wrapping_add(1);
+            if before == 0 {
+                self.child = now;
+            }
+        }
+    }
+
+    /// Records return from a nested call back into this script.
+    #[inline]
+    fn restore_nesting(&mut self, now: u64, wait_delta: u64) {
+        if self.profiling {
+            self.nesting = self.nesting.wrapping_sub(1);
+            if self.nesting == 0 {
+                let elapsed = now.wrapping_sub(self.child).wrapping_sub(wait_delta);
+                self.child = elapsed;
+                self.children = self.children.wrapping_add(elapsed);
+                self.line_children = self.line_children.wrapping_add(elapsed);
+            }
+        }
+    }
+
+    /// Starts timing for 1-based `line` (after `self.lines` has been grown by the boundary).
+    #[inline]
+    fn begin_line_timing(&mut self, line: i32, now: u64, wait: u64) {
+        self.line_index = line - 1;
+        self.line_executed = 0;
+        self.line_start = now;
+        self.line_children = 0;
+        self.line_wait = wait;
+    }
+
+    #[inline]
+    fn mark_line_exec(&mut self) {
+        if self.profiling && self.line_index >= 0 {
+            self.line_executed = 1;
+        }
+    }
+
+    /// Ends profiling the active line and accumulates its execution metrics into `lines`.
+    fn end_line(&mut self, lines: &mut [ScriptLine], now: u64, wait: u64) {
+        if !self.profiling || self.line_index < 0 {
+            return;
+        }
+        let idx = self.line_index as usize;
+        if let Some(pp) = lines.get_mut(idx) {
+            if self.line_executed != 0 {
+                let elapsed = now
+                    .wrapping_sub(self.line_start)
+                    .wrapping_sub(wait.wrapping_sub(self.line_wait));
+                self.line_start = elapsed;
+                pp.record_exec(elapsed, self.line_children);
+            }
+            self.line_index = -1;
+        }
+    }
+
     /// Resets all scalar profiling counters on this script entry (caller clears `self.lines`).
     #[inline]
     fn reset_counters(&mut self) {
@@ -285,47 +450,46 @@ impl Script {
     }
 }
 unsafe fn script() -> *mut Script {
+    // SAFETY: `current_sctx` and `script_items` are live editor-thread globals.
     unsafe {
         let id = (*crate::startup::globals_retired::current_sctx
             .get()
             .cast_const()
             .cast::<crate::value::abi_types::ScriptContext>())
         .id;
-        if id <= 0 || id > (*script_items.get()).len {
+        let items = &*script_items.get();
+        if id <= 0 || id > items.len || items.data.is_null() {
             core::ptr::null_mut()
         } else {
-            *(*script_items.get())
-                .data
-                .cast::<*mut Script>()
-                .add(id as usize - 1)
+            let slice =
+                core::slice::from_raw_parts(items.data.cast::<*mut Script>(), items.len as usize);
+            slice[id as usize - 1]
         }
     }
 }
 /// # Safety
 /// Script points to the Native scriptitem_T with a valid grow-array host.
 pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void) {
+    // SAFETY: `item` is a valid mutable `Script` pointer on the editor thread.
     unsafe {
         let si = &mut *item.cast::<Script>();
-        si.count = 0;
-        si.total = 0;
-        si.own = 0;
+        si.init_scalar_profiling();
         garray::reovim_ga_init(&mut si.lines, size_of::<ScriptLine>() as i32, 100);
-        si.line_index = -1;
-        si.profiling = true;
-        si.nesting = 0;
     }
 }
 /// # Safety
 /// Current script storage and output timer are valid on the editor thread.
 pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64) {
+    // SAFETY: `time` is writable and current script / wait globals are live on the editor thread.
     unsafe {
         let si = script();
-        if !si.is_null() && (*si).profiling {
-            let before = (*si).nesting;
-            (*si).nesting = before.wrapping_add(1);
-            if before == 0 {
-                (*si).child = os_hrtime();
-            }
+        if !si.is_null() {
+            let now = if (*si).profiling && (*si).nesting == 0 {
+                os_hrtime()
+            } else {
+                0
+            };
+            (*si).save_nesting(now);
         }
         *time = *reovim_profile_wait_time.get();
     }
@@ -333,54 +497,42 @@ pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64) {
 /// # Safety
 /// Timer corresponds to script_save; script scope may have changed as in Native.
 pub unsafe extern "C" fn reovim_profile_script_restore(time: *const u64) {
+    // SAFETY: `time` is readable and current script / wait globals are live on the editor thread.
     unsafe {
         let si = script();
-        if si.is_null() {
-            return;
-        }
-        let si = &mut *si;
-        if si.profiling {
-            si.nesting = si.nesting.wrapping_sub(1);
-            if si.nesting == 0 {
-                si.child = os_hrtime().wrapping_sub(si.child);
-                si.child = si
-                    .child
-                    .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(*time));
-                si.children = si.children.wrapping_add(si.child);
-                si.line_children = si.line_children.wrapping_add(si.child);
-            }
+        if !si.is_null() && (*si).profiling {
+            let now = if (*si).nesting == 1 { os_hrtime() } else { 0 };
+            let wait_delta = (*reovim_profile_wait_time.get()).wrapping_sub(*time);
+            (*si).restore_nesting(now, wait_delta);
         }
     }
 }
 /// # Safety
 /// Native script arrays, source-line service and allocator follow the host layout.
 pub unsafe extern "C" fn reovim_profile_script_line_start() {
+    // SAFETY: Current script, source-line service, and wait counter are live on the editor thread.
     unsafe {
         let item = script();
-        if item.is_null() {
-            return;
-        }
-        let si = &mut *item;
-        if si.profiling {
+        if !item.is_null() && (*item).profiling {
+            let si = &mut *item;
             let line = reovim_profile_source_line();
             if line >= 1 {
-                garray::reovim_ga_grow(&mut si.lines, line - si.lines.len);
-                si.line_index = line - 1;
-                while si.lines.len <= si.line_index && si.lines.len < si.lines.maxlen {
-                    let pp = &mut *si
-                        .lines
-                        .data
-                        .cast::<ScriptLine>()
-                        .add(si.lines.len as usize);
-                    pp.count = 0;
-                    pp.total = 0;
-                    pp.own = 0;
-                    si.lines.len += 1;
+                if line > si.lines.len {
+                    garray::reovim_ga_grow(&mut si.lines, line - si.lines.len);
+                    let target = line.min(si.lines.maxlen);
+                    if target > si.lines.len && !si.lines.data.is_null() {
+                        let base = si.lines.data.cast::<ScriptLine>();
+                        for idx in (si.lines.len as usize)..(target as usize) {
+                            base.add(idx).write(ScriptLine {
+                                count: 0,
+                                total: 0,
+                                own: 0,
+                            });
+                        }
+                        si.lines.len = target;
+                    }
                 }
-                si.line_executed = 0;
-                si.line_start = os_hrtime();
-                si.line_children = 0;
-                si.line_wait = *reovim_profile_wait_time.get();
+                si.begin_line_timing(line, os_hrtime(), *reovim_profile_wait_time.get());
             }
         }
     }
@@ -388,62 +540,47 @@ pub unsafe extern "C" fn reovim_profile_script_line_start() {
 /// # Safety
 /// Current script is borrowed from the Native script table.
 pub unsafe extern "C" fn reovim_profile_script_line_exec() {
+    // SAFETY: Current script is borrowed from the live script table on the editor thread.
     unsafe {
         let item = script();
-        if !item.is_null() && (*item).profiling && (*item).line_index >= 0 {
-            (*item).line_executed = 1;
+        if !item.is_null() {
+            (*item).mark_line_exec();
         }
     }
 }
 /// # Safety
 /// The current line index and ScriptLine allocation follow the Native guards.
 pub unsafe extern "C" fn reovim_profile_script_line_end() {
+    // SAFETY: Current script and wait counter are live on the editor thread.
     unsafe {
         let item = script();
-        if item.is_null() {
-            return;
-        }
-        let si = &mut *item;
-        if si.profiling && si.line_index >= 0 && si.line_index < si.lines.len {
-            if si.line_executed != 0 {
-                let pp = &mut *si
-                    .lines
-                    .data
-                    .cast::<ScriptLine>()
-                    .add(si.line_index as usize);
-                si.line_start = os_hrtime().wrapping_sub(si.line_start);
-                si.line_start = si
-                    .line_start
-                    .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(si.line_wait));
-                pp.record_exec(si.line_start, si.line_children);
-            }
-            si.line_index = -1;
+        if !item.is_null() && (*item).profiling && (*item).line_index >= 0 {
+            let si = &mut *item;
+            let lines = if si.lines.len <= 0 || si.lines.data.is_null() {
+                &mut [][..]
+            } else {
+                core::slice::from_raw_parts_mut(
+                    si.lines.data.cast::<ScriptLine>(),
+                    si.lines.len as usize,
+                )
+            };
+            si.end_line(lines, os_hrtime(), *reovim_profile_wait_time.get());
         }
     }
 }
 /// # Safety
 /// Native current script ID, if positive, indexes initialized script storage.
 pub unsafe extern "C" fn reovim_profile_script_force() -> bool {
+    // SAFETY: `script()` returns null or a valid live `Script` pointer.
     unsafe {
-        let id = (*crate::startup::globals_retired::current_sctx
-            .get()
-            .cast_const()
-            .cast::<crate::value::abi_types::ScriptContext>())
-        .id;
-        if id > 0 {
-            (**(*script_items.get())
-                .data
-                .cast::<*mut Script>()
-                .add(id as usize - 1))
-            .force
-        } else {
-            false
-        }
+        let item = script();
+        !item.is_null() && (*item).force
     }
 }
 /// # Safety
 /// Timer points to writable storage; current-call callback returns the Native frame.
 pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64) {
+    // SAFETY: `time` is writable and current function call / script globals are live.
     unsafe {
         let call = get_current_funccal();
         if !call.is_null() && (*(*call).function).profiling != 0 {
@@ -455,17 +592,16 @@ pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64) {
 /// # Safety
 /// Timer is the paired child-enter timer on the Native editor thread.
 pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64) {
+    // SAFETY: `time` is readable and current function call / script globals are live.
     unsafe {
         let call = get_current_funccal();
         if !call.is_null() && (*(*call).function).profiling != 0 {
             let fc = &mut *call;
-            fc.profile_child = os_hrtime().wrapping_sub(fc.profile_child);
-            fc.profile_child = fc
-                .profile_child
+            let elapsed = os_hrtime()
+                .wrapping_sub(fc.profile_child)
                 .wrapping_sub((*reovim_profile_wait_time.get()).wrapping_sub(*time));
-            let fp = &mut *fc.function;
-            fp.time_children = fp.time_children.wrapping_add(fc.profile_child);
-            fp.line_children = fp.line_children.wrapping_add(fc.profile_child);
+            fc.profile_child = elapsed;
+            FunctionProfile(&mut *fc.function).record_child_elapsed(elapsed);
         }
         reovim_profile_script_restore(time);
     }
@@ -479,18 +615,19 @@ pub use startup::{reovim_startup_finish, reovim_startup_message};
 /// # Safety
 /// Native script/function tables and profile filename ownership match the host ABI.
 pub unsafe extern "C" fn reovim_profile_reset() {
+    // SAFETY: Script and function tables are live editor-thread globals.
     unsafe {
-        let mut id = 1i32;
-        while id <= (*script_items.get()).len {
-            let si = &mut **(*script_items.get())
-                .data
-                .cast::<*mut Script>()
-                .add(id as usize - 1);
-            if si.profiling {
-                si.reset_counters();
-                garray::reovim_ga_clear(&mut si.lines);
+        let items = &*script_items.get();
+        if items.len > 0 && !items.data.is_null() {
+            let scripts =
+                core::slice::from_raw_parts(items.data.cast::<*mut Script>(), items.len as usize);
+            for &si_ptr in scripts {
+                let si = &mut *si_ptr;
+                if si.profiling {
+                    si.reset_counters();
+                    garray::reovim_ga_clear(&mut si.lines);
+                }
             }
-            id += 1;
         }
         let table = func_tbl_get();
         let mut todo = (*table).used;
@@ -503,25 +640,21 @@ pub unsafe extern "C" fn reovim_profile_reset() {
                     .sub(core::mem::offset_of!(Function, name))
                     .cast_mut()
                     .cast::<Function>();
-                if fp.profile_initialized != 0 {
-                    fp.profiling = 0;
-                    fp.time_count = 0;
-                    fp.time_total = 0;
-                    fp.time_self = 0;
-                    fp.time_children = 0;
-                    let mut i = 0;
-                    while i < fp.lines.len {
-                        *fp.line_count.add(i as usize) = 0;
-                        *fp.line_total.add(i as usize) = 0;
-                        *fp.line_self.add(i as usize) = 0;
-                        i += 1;
-                    }
-                    fp.line_start = 0;
-                    fp.line_children = 0;
-                    fp.line_wait = 0;
-                    fp.line_index = -1;
-                    fp.line_executed = 0;
-                }
+                let len = fp.lines.len.max(0) as usize;
+                let (counts, totals, selves) = if len == 0
+                    || fp.line_count.is_null()
+                    || fp.line_total.is_null()
+                    || fp.line_self.is_null()
+                {
+                    (&mut [][..], &mut [][..], &mut [][..])
+                } else {
+                    (
+                        core::slice::from_raw_parts_mut(fp.line_count, len),
+                        core::slice::from_raw_parts_mut(fp.line_total, len),
+                        core::slice::from_raw_parts_mut(fp.line_self, len),
+                    )
+                };
+                FunctionProfile(fp).reset(counts, totals, selves);
             }
             item = item.add(1);
         }
@@ -536,6 +669,7 @@ pub unsafe extern "C" fn reovim_profile_completion_name(
     mode: i32,
     names: *const *mut u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a valid `names` table indexed by `index` when `mode == 0`.
     unsafe {
         if mode == 0 {
             *names.add(index as usize)
@@ -684,5 +818,85 @@ mod tests {
         assert_eq!((line.count, line.total, line.own), (1, 100, 70));
         line.record_exec(50, 80);
         assert_eq!((line.count, line.total, line.own), (2, 150, 70));
+    }
+
+    #[test]
+    fn script_nesting_and_reset_track_outermost_child_window() {
+        let mut si = Script {
+            variables: core::ptr::null_mut(),
+            name: core::ptr::null_mut(),
+            lua: false,
+            profiling: true,
+            force: false,
+            child: 0,
+            nesting: 0,
+            count: 2,
+            total: 500,
+            own: 200,
+            start: 10,
+            children: 0,
+            lines: GArray {
+                len: 0,
+                maxlen: 0,
+                itemsize: 0,
+                growsize: 0,
+                data: core::ptr::null_mut(),
+            },
+            line_start: 0,
+            line_children: 0,
+            line_wait: 0,
+            line_index: -1,
+            line_executed: 0,
+        };
+        // Outer enter at t=100, inner enter at t=150 (ignored), inner exit, outer exit at t=300 with wait=40.
+        si.save_nesting(100);
+        assert_eq!((si.nesting, si.child), (1, 100));
+        si.save_nesting(150);
+        assert_eq!((si.nesting, si.child), (2, 100));
+        si.restore_nesting(250, 10);
+        assert_eq!((si.nesting, si.children), (1, 0));
+        si.restore_nesting(300, 40);
+        assert_eq!((si.nesting, si.children, si.line_children), (0, 160, 160));
+
+        si.reset_counters();
+        assert!(!si.profiling);
+        assert_eq!(
+            (si.count, si.total, si.own, si.children, si.line_index),
+            (0, 0, 0, 0, -1)
+        );
+
+        let mut dummy_line = 0u8;
+        let ptrs = [
+            core::ptr::addr_of_mut!(dummy_line),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        ];
+        assert_eq!(resolve_func_line_index(&ptrs, 0), None);
+        assert_eq!(resolve_func_line_index(&ptrs, 4), None);
+        assert_eq!(resolve_func_line_index(&ptrs, 3), Some(0));
+        assert_eq!(resolve_func_line_index(&ptrs, 1), Some(0));
+
+        si.init_scalar_profiling();
+        let mut lines = [
+            ScriptLine {
+                count: 0,
+                total: 0,
+                own: 0,
+            },
+            ScriptLine {
+                count: 0,
+                total: 0,
+                own: 0,
+            },
+        ];
+        si.begin_line_timing(2, 1000, 50);
+        si.mark_line_exec();
+        si.line_children = 100;
+        si.end_line(&mut lines, 1500, 150);
+        assert_eq!(si.line_index, -1);
+        assert_eq!(
+            (lines[1].count, lines[1].total, lines[1].own),
+            (1, 400, 300)
+        );
     }
 }
