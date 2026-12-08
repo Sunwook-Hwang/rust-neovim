@@ -2,8 +2,7 @@
 use super::{Stack, jump, retired};
 use crate::{
     autocmd::{context, dispatch},
-    garray::{self, string_len},
-    options,
+    garray, options,
     storage::memfile::MemFile,
     value::abi_types::Exarg,
     value::{
@@ -11,16 +10,27 @@ use crate::{
         window,
     },
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 pub(super) const FLAGS: [i32; 6] = [128, 16, 5, 17, 4, 2];
 pub(super) const IDS: [i32; 2] = [61, 225];
 use crate::options::field;
+
+/// Pure Safe Rust check: swap files not ending in `wp` (e.g. `.swo`, `.swn`) indicate
+/// an existing swap file collision and require unloading the dummy buffer.
+#[inline]
+fn swap_name_needs_unload(name: &[u8]) -> bool {
+    !name.ends_with(b"wp")
+}
+
 unsafe fn restore(start: *mut u8) {
+    // SAFETY: `start` is a valid NUL-terminated path and `curwin` is live on the editor thread.
     unsafe {
-        let now = crate::allocation::xmalloc(4096usize).cast();
-        crate::filesystem::operations::reovim_os_dirname(now, 4096usize);
-        if core::ffi::CStr::from_ptr(start.cast()).to_bytes()
-            != core::ffi::CStr::from_ptr(now.cast()).to_bytes()
+        let mut now = vec![0u8; 4096];
+        crate::filesystem::operations::reovim_os_dirname(now.as_mut_ptr(), now.len());
+        if CStr::from_ptr(start.cast()).to_bytes() != CStr::from_ptr(now.as_ptr().cast()).to_bytes()
         {
             let mut e: Exarg = mem::zeroed();
             e.arg = start;
@@ -33,7 +43,6 @@ unsafe fn restore(start: *mut u8) {
             )];
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
         }
-        crate::allocation::xfree(now.cast());
     }
 }
 pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
@@ -173,14 +182,14 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
     }
 }
 pub(super) unsafe fn swap(b: *const c_void) -> bool {
+    // SAFETY: `b` is a valid `buf_T*` on the editor main thread.
     unsafe {
         let m = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.cast_mut())
             .field(reovim_state::typed_refs::buf::MEMFILE)
             .cast::<*mut MemFile>();
         if !m.is_null() && !(*m).name.is_null() {
-            let name = (*m).name;
-            let n = string_len(name);
-            return *name.add(n - 1) != b'p' || *name.add(n - 2) != b'w';
+            let name = CStr::from_ptr((*m).name.cast()).to_bytes();
+            return swap_name_needs_unload(name);
         }
         false
     }
@@ -219,7 +228,10 @@ pub unsafe fn wipe_stack(s: *mut Stack) {
         }
     }
 }
-unsafe fn free_all() {
+/// # Safety
+/// Editor shutdown runs on the main thread with live tabpage/window/quickfix globals.
+pub unsafe extern "C-unwind" fn reovim_qf_dummy_free_all() {
+    // SAFETY: Main-thread teardown iterates valid tabpage/window lists and clears `qfga`.
     unsafe {
         super::reovim_qf_free_all(ptr::null_mut());
         let mut tab = *crate::value::window::host::first_tab();
@@ -244,18 +256,21 @@ unsafe fn free_all() {
         garray::reovim_ga_clear(retired::qfga.get().cast());
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Borrowed buffers follow Native locking, reference and autocommand contracts.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_dummy_restore,restore,(start:*mut u8)->());
-export!(reovim_qf_dummy_load,load,(name:*mut u8,start:*mut u8,result:*mut u8)->*mut c_void);
-export!(reovim_qf_dummy_wipe,wipe,(b:*mut c_void,start:*mut u8)->());
-export!(reovim_qf_dummy_unload,unload,(b:*mut c_void,start:*mut u8)->());
-export!(reovim_qf_dummy_swap,swap,(b:*const c_void)->bool);
-export!(reovim_qf_dummy_wipe_stack,wipe_stack,(s:*mut Stack)->());
-export!(reovim_qf_dummy_free_all,free_all,()->());
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.
 pub use wipe_stack as reovim_qf_dummy_wipe_stack_native;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swap_name_needs_unload_handles_short_and_standard_swap_names() {
+        assert!(!swap_name_needs_unload(b".foo.swp"));
+        assert!(!swap_name_needs_unload(b"wp"));
+        assert!(swap_name_needs_unload(b".foo.swo"));
+        assert!(swap_name_needs_unload(b".foo.swn"));
+        assert!(swap_name_needs_unload(b""));
+        assert!(swap_name_needs_unload(b"p"));
+    }
+}

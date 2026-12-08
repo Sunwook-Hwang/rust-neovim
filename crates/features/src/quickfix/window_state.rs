@@ -1,8 +1,24 @@
 //! Window/history lookup and entry line adjustment reuse canonical Quickfix owners.
-use super::{Stack, lifecycle, properties, retired};
+use super::{Entry, Stack, lifecycle, properties, retired};
 use crate::options::field;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
+
+/// Pure Safe Rust line-number adjustment for a single quickfix entry when lines
+/// `first..=last` change by `amount` (or are deleted when `amount == i32::MAX`)
+/// and subsequent lines shift by `after`.
+#[inline]
+fn adjust_entry_line(entry: &mut Entry, first: i32, last: i32, amount: i32, after: i32) {
+    if entry.line >= first && entry.line <= last {
+        if amount == i32::MAX {
+            entry.cleared = 1;
+        } else {
+            entry.line = entry.line.wrapping_add(amount);
+        }
+    } else if after != 0 && entry.line > last {
+        entry.line = entry.line.wrapping_add(after);
+    }
+}
 unsafe fn sync_parent(w: *mut c_void) {
     unsafe {
         let p = properties::reovim_qf_find_file_window(*field(w, crate::quickfix::OFF_WIN_LL_REF));
@@ -42,7 +58,10 @@ unsafe fn sync_reference(p: *mut c_void) {
         }
     }
 }
-unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
+/// # Safety
+/// `s` is a live quickfix/loclist `Stack` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_find_buffer(s: *mut Stack) -> *mut c_void {
+    // SAFETY: `s` is a valid `Stack` and tabpage/window lists are live on the editor main thread.
     unsafe {
         if (*s).buffer != 0 {
             let b = window::reovim_buflist_findnr((*s).buffer);
@@ -77,17 +96,26 @@ unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
         ptr::null_mut()
     }
 }
-unsafe fn current(w: *mut c_void) -> i32 {
+/// # Safety
+/// `w` is a live `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_current(w: *mut c_void) -> i32 {
+    // SAFETY: `w` and the global quickfix stack are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
         if properties::ll_window(w) {
-            s = *field(w, crate::quickfix::OFF_WIN_LL_REF)
+            s = *field(w, crate::quickfix::OFF_WIN_LL_REF);
         }
-        (*(*s).lists.add((*s).current as usize)).index
+        if s.is_null() {
+            return 0;
+        }
+        (*s).current_slot().map_or(0, |l| l.index)
     }
 }
-unsafe fn valid(w: *mut c_void, id: u32) -> bool {
+/// # Safety
+/// `w` is null or a live `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_valid_id(w: *mut c_void, id: u32) -> bool {
+    // SAFETY: Global quickfix stack and current tabpage are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
         if !w.is_null() {
@@ -109,7 +137,9 @@ unsafe fn valid(w: *mut c_void, id: u32) -> bool {
         (*s).id_index(id).is_some()
     }
 }
-unsafe fn adjust(
+/// # Safety
+/// `b` is a live `buf_T*` and `w` is null or a live `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_adjust(
     b: *mut c_void,
     w: *mut c_void,
     first: i32,
@@ -117,15 +147,13 @@ unsafe fn adjust(
     amount: i32,
     after: i32,
 ) -> bool {
+    // SAFETY: `b`, optional `w`, and the quickfix/loclist stack are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
         let flag = if w.is_null() { 1 } else { 2 };
-        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::HAS_QF_ENTRY)
-            & flag
-            == 0
-        {
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
+        if *buf_ref.field(reovim_state::typed_refs::buf::HAS_QF_ENTRY) & flag == 0 {
             return false;
         }
         if !w.is_null() {
@@ -134,52 +162,29 @@ unsafe fn adjust(
                 return false;
             }
         }
+        let target_buf = *buf_ref.field(reovim_state::typed_refs::buf::NUMBER);
         let mut found = false;
-        let mut index = 0;
-        while index < (*s).count {
-            let l = &*(*s).lists.add(index as usize);
+        for l in (*s).lists() {
             if l.count > 0 {
                 let mut e = l.first;
                 let mut n = 1;
                 while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
-                    if (*e).buffer
-                        == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                            .field(reovim_state::typed_refs::buf::NUMBER)
-                    {
+                    if (*e).buffer == target_buf {
                         found = true;
-                        if (*e).line >= first && (*e).line <= last {
-                            if amount == i32::MAX {
-                                (*e).cleared = 1
-                            } else {
-                                (*e).line = (*e).line.wrapping_add(amount)
-                            }
-                        } else if after != 0 && (*e).line > last {
-                            (*e).line = (*e).line.wrapping_add(after)
-                        }
+                        adjust_entry_line(&mut *e, first, last, amount, after);
                     }
                     n += 1;
                     e = (*e).next;
                 }
             }
-            index += 1;
         }
         found
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Live Native window/buffer fields and Quickfix chains satisfy the original contracts.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_sync_parent,sync_parent,(w:*mut c_void)->());
-export!(reovim_qf_sync_reference,sync_reference,(w:*mut c_void)->());
-export!(reovim_qf_find_buffer,find_buffer,(s:*mut Stack)->*mut c_void);
-export!(reovim_qf_current,current,(w:*mut c_void)->i32);
-export!(reovim_qf_valid_id,valid,(w:*mut c_void,id:u32)->bool);
-export!(reovim_qf_adjust,adjust,(b:*mut c_void,w:*mut c_void,first:i32,last:i32,amount:i32,after:i32)->bool);
 /// # Safety
 /// Window and history stack are live and retain the original allocation/update services.
 pub unsafe extern "C" fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
+    // SAFETY: `w` is a live `win_T*` on the editor main thread.
     unsafe {
         if properties::ll_window(w) {
             sync_parent(w)
@@ -188,5 +193,58 @@ pub unsafe extern "C" fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
         }
         let s = lifecycle::reovim_qf_location(w);
         super::reovim_qf_resize(s, n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::{Payload, Value};
+
+    fn entry_at(line: i32) -> Entry {
+        Entry {
+            next: ptr::null_mut(),
+            previous: ptr::null_mut(),
+            line,
+            end_line: 0,
+            buffer: 1,
+            column: 1,
+            end_column: 0,
+            number: 0,
+            module: ptr::null_mut(),
+            filename: ptr::null_mut(),
+            pattern: ptr::null_mut(),
+            text: ptr::null_mut(),
+            visual: 0,
+            cleared: 0,
+            kind: 0,
+            user: Value {
+                kind: 0,
+                lock: 0,
+                data: Payload { number: 0 },
+            },
+            valid: 1,
+        }
+    }
+
+    #[test]
+    fn adjust_entry_line_handles_shift_delete_and_after_range() {
+        let mut inside = entry_at(10);
+        adjust_entry_line(&mut inside, 5, 15, 3, 7);
+        assert_eq!(inside.line, 13);
+        assert_eq!(inside.cleared, 0);
+
+        let mut deleted = entry_at(10);
+        adjust_entry_line(&mut deleted, 5, 15, i32::MAX, -10);
+        assert_eq!(deleted.line, 10);
+        assert_eq!(deleted.cleared, 1);
+
+        let mut below = entry_at(20);
+        adjust_entry_line(&mut below, 5, 15, 3, -4);
+        assert_eq!(below.line, 16);
+
+        let mut above = entry_at(2);
+        adjust_entry_line(&mut above, 5, 15, 3, -4);
+        assert_eq!(above.line, 2);
     }
 }
