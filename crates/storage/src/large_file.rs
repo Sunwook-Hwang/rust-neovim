@@ -48,8 +48,6 @@ const SPAN_CHUNK_MIN: usize = 16;
 const SPAN_GROUP_MAX: usize = 64;
 /// Minimum chunks per `SpanGroup` before merging with an adjacent group during `delete_range`.
 const SPAN_GROUP_MIN: usize = 16;
-/// Offset of `handle_T handle` (`b_fnum`) in `buf_T`.
-const OFF_B_FNUM: usize = 0;
 
 #[cfg(target_os = "macos")]
 const O_NOFOLLOW_FLAG: i32 = 0x0100;
@@ -164,20 +162,17 @@ fn is_interrupted() -> bool {
     }
 }
 
-#[inline]
-unsafe fn buf_fnum(buf: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a live `buf_T*`; `handle` (`b_fnum`) is at offset 0.
-    unsafe { *buf.byte_add(OFF_B_FNUM).cast::<i32>() }
-}
-
 /// Returns whether `buf` is currently backed by a `LargeFileStore`.
 #[inline]
 pub unsafe fn is_active(buf: *mut c_void) -> bool {
-    if !has_active() || buf.is_null() {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
+    let Some(buffer) = (unsafe { LiveBuffer::from_raw(buf) }) else {
+        return false;
+    };
+    let fnum = buffer.number();
     STORES.with_borrow(|reg| reg.get(buf as usize, fnum).is_some())
 }
 
@@ -201,11 +196,12 @@ pub unsafe fn materialize_and_detach<F>(buf: *mut c_void, mut cb: F) -> Option<i
 where
     F: FnMut(i32, *mut u8, usize) -> bool,
 {
-    if !has_active() || buf.is_null() {
+    if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
+    let buffer = (unsafe { LiveBuffer::from_raw(buf) })?;
+    let fnum = buffer.number();
     let mut store = STORES.with_borrow_mut(|reg| {
         reg.get(buf as usize, fnum)?;
         reg.remove(buf as usize)
@@ -2561,11 +2557,12 @@ pub unsafe fn search_snapshot(
     start_lnum: i32,
     end_lnum: i32,
 ) -> Option<LargeFileSearchSnapshot> {
-    if !has_active() || buf.is_null() {
+    if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
+    let buffer = (unsafe { LiveBuffer::from_raw(buf) })?;
+    let fnum = buffer.number();
     STORES.with_borrow(|reg| {
         let s = reg.get(buf as usize, fnum)?;
         s.build_search_snapshot(start_lnum, end_lnum)
@@ -2612,11 +2609,14 @@ pub unsafe fn for_each_line_range<F>(
 where
     F: FnMut(usize, *const u8, usize),
 {
-    if !has_active() || buf.is_null() {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
+    let Some(buffer) = (unsafe { LiveBuffer::from_raw(buf) }) else {
+        return false;
+    };
+    let fnum = buffer.number();
     STORES.with_borrow_mut(|reg| {
         let Some(s) = reg.get_mut(buf as usize, fnum) else {
             return false;
@@ -2895,11 +2895,12 @@ pub unsafe fn stream_write_fd(
     want_dos: bool,
     omit_last_eol: bool,
 ) -> Option<Result<u64, ()>> {
-    if !has_active() || buf.is_null() || fd < 0 {
+    if !has_active() || fd < 0 {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
+    let buffer = (unsafe { LiveBuffer::from_raw(buf) })?;
+    let fnum = buffer.number();
     STORES.with_borrow(|reg| {
         let s = reg.get(buf as usize, fnum)?;
         s.stream_write_range(fd, start, end, want_dos, omit_last_eol)
@@ -2950,11 +2951,14 @@ fn create_private_unlinked_temp(preferred_dir: Option<&Path>) -> Option<File> {
 /// # Safety
 /// `buf` must be a live `buf_T*` on the main editor thread.
 pub unsafe fn isolate_backing_file(buf: *mut c_void, anchor_path: &Path) -> bool {
-    if !has_active() || buf.is_null() {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
+    let Some(buffer) = (unsafe { LiveBuffer::from_raw(buf) }) else {
+        return false;
+    };
+    let fnum = buffer.number();
     STORES.with_borrow_mut(|reg| {
         let Some(s) = reg.get_mut(buf as usize, fnum) else {
             return false;
@@ -2993,15 +2997,20 @@ pub unsafe fn isolate_backing_file(buf: *mut c_void, anchor_path: &Path) -> bool
 /// Returns `true` if `dest_path` refers to the same `(dev, ino)` as `buf`'s backing file.
 /// Used by `buf_write` to avoid `O_TRUNC`ing the backing file in-place during `:w`.
 pub unsafe fn is_same_backing_file(buf: *mut c_void, dest_cstr: *const u8) -> bool {
-    if !has_active() || buf.is_null() || dest_cstr.is_null() {
+    if !has_active() || dest_cstr.is_null() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*` and NUL-terminated path string (possibly non-UTF-8).
-    let (fnum, path_bytes) = unsafe {
-        let fnum = buf_fnum(buf);
-        let cstr = core::ffi::CStr::from_ptr(dest_cstr.cast());
-        (fnum, cstr.to_bytes())
+    // SAFETY: Caller passes a live-or-null `buf_T*` and a NUL-terminated path string (possibly non-UTF-8).
+    let (buffer, path) = unsafe {
+        (
+            LiveBuffer::from_raw(buf),
+            core::ffi::CStr::from_ptr(dest_cstr.cast()),
+        )
     };
+    let Some(buffer) = buffer else {
+        return false;
+    };
+    let (fnum, path_bytes) = (buffer.number(), path.to_bytes());
     let path = Path::new(OsStr::from_bytes(path_bytes));
     STORES.with_borrow(|reg| {
         reg.get(buf as usize, fnum)

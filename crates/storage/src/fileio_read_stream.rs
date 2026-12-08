@@ -29,8 +29,8 @@ const EINTR: i32 = 4;
 const BAD_CHAR: FieldOffset<BufferTag, i32> =
     FieldOffset::new(buf::START_ENCODING.offset() + core::mem::size_of::<*mut c_void>());
 
-unsafe extern "C" fn read_rewind(fd: i32) -> bool {
-    // SAFETY: Caller passes valid open file descriptor.
+fn read_rewind(fd: i32) -> bool {
+    // SAFETY: `lseek` takes no pointers; an invalid `fd` only yields `-1` (`EBADF`).
     unsafe { reovim_base::libc_ext::lseek(fd, 0, 0) == 0 }
 }
 

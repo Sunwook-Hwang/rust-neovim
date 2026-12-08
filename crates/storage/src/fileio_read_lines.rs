@@ -143,7 +143,7 @@ pub struct LineInput {
     pub set_options: bool,
     pub fd: i32,
     pub hash: *mut Context,
-    pub rewind: unsafe extern "C" fn(i32) -> bool,
+    pub rewind: fn(i32) -> bool,
 }
 #[repr(i32)]
 pub enum ScanResult {

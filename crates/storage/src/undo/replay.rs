@@ -36,7 +36,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                 let current_header = buf.read(buf::U_CURHEAD).cast::<Header>();
                 if current_header.is_null() {
                     buf.write(buf::U_CURHEAD, buf.read(buf::U_NEWHEAD));
-                } else if reovim_undo_level(b) > 0 {
+                } else if undo_level(buf.as_live()) > 0 {
                     buf.write(buf::U_CURHEAD, (*current_header).next.pointer.cast());
                 }
                 if buf.read(buf::U_NUMHEAD) == 0 || buf.read(buf::U_CURHEAD).is_null() {
@@ -51,7 +51,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(true, event);
             } else {
-                if buf.read(buf::U_CURHEAD).is_null() || reovim_undo_level(b) <= 0 {
+                if buf.read(buf::U_CURHEAD).is_null() || undo_level(buf.as_live()) <= 0 {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         let msg = b"Already at newest change";
@@ -158,7 +158,7 @@ pub unsafe fn undo_join() {
             reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
             return;
         }
-        if !buf.read(buf::UNDO_SYNCED) || reovim_undo_level(b) < 0 {
+        if !buf.read(buf::UNDO_SYNCED) || undo_level(buf.as_live()) < 0 {
             return;
         }
         buf.write(buf::UNDO_SYNCED, false);

@@ -66,7 +66,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         let size = bottom - top - 1;
         if buf.read(buf::UNDO_SYNCED) {
             buf.write(buf::NEW_CHANGE, true);
-            let header = if reovim_undo_level(b) >= 0 {
+            let header = if undo_level(buf.as_live()) >= 0 {
                 let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
                 ptr::write(
                     &raw mut (*p).extmarks,
@@ -85,7 +85,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 buf.write(buf::U_NEWHEAD, (*old).next.pointer.cast());
                 buf.write(buf::U_CURHEAD, ptr::null_mut());
             }
-            while i64::from(buf.read(buf::U_NUMHEAD)) > reovim_undo_level(b)
+            while i64::from(buf.read(buf::U_NUMHEAD)) > undo_level(buf.as_live())
                 && !buf.read(buf::U_OLDHEAD).is_null()
             {
                 let mut remove = buf.read(buf::U_OLDHEAD).cast::<Header>();
@@ -149,7 +149,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).flags = i32::from(buf.read(buf::CHANGED) != 0)
                 + if (*state(b)).flags & 1 != 0 { 2 } else { 0 };
             let marks = buf.field(buf::NAMED_MARKS).cast::<Mark>();
-            reovim_undo_clear_mark_data(marks);
+            clear_mark_data(&mut *marks.cast::<[Mark; 26]>());
             ptr::copy(marks, ptr::addr_of_mut!((*header).marks).cast(), 26);
             (*header).visual = *buf.field(buf::VISUAL).cast::<Visual>();
             buf.write(buf::U_NEWHEAD, header.cast());
@@ -158,7 +158,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             }
             *buf.field(buf::U_NUMHEAD) += 1;
         } else {
-            if reovim_undo_level(b) < 0 {
+            if undo_level(buf.as_live()) < 0 {
                 return 1;
             }
             if size == 1 {

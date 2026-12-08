@@ -42,9 +42,9 @@ pub fn undo_apply(undo: bool, event: bool) {
             old_flags,
         );
         crate::upcalls::reovim_upcall_l5e_m_setpcmark();
-        let marks = current_buf().field(buf::NAMED_MARKS).cast::<Mark>();
-        reovim_undo_clear_mark_data(marks);
-        let saved_marks = *marks.cast::<[Mark; 26]>();
+        let marks = current_buf().field(buf::NAMED_MARKS).cast::<[Mark; 26]>();
+        clear_mark_data(&mut *marks);
+        let saved_marks = *marks;
         let visual = *current_buf().field(buf::VISUAL).cast::<Visual>();
         (*operator(current_buf(), buf::OPERATION_START)).line = (*state(current())).count;
         (*operator(current_buf(), buf::OPERATION_START)).col = 0;

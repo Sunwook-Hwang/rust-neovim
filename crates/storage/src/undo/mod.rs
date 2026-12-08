@@ -8,7 +8,7 @@ use reovim_base::{
     Mark, Position, Vector,
     allocation::{self},
     garray::string_len,
-    typed_refs::{BufferRef, WindowIter, WindowRef, buf, win},
+    typed_refs::{BufferRef, LiveBuffer, WindowIter, WindowRef, buf, win},
 };
 
 pub(super) const UPDATE_INVALID: i32 = 40;
@@ -203,17 +203,11 @@ fn cursor() -> *mut Position {
     }
 }
 
-/// # Safety
-/// Buffer option fields and the Native global undolevel are initialized.
-pub unsafe extern "C" fn reovim_undo_level(b: *mut c_void) -> i64 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and global `'undolevels'` is initialized.
-    let (local, global) = unsafe {
-        (
-            BufferRef::from_raw_unchecked(b).read(buf::UNDOLEVELS),
-            *global_level(),
-        )
-    };
-    resolve_undo_level(local, global)
+/// Effective `'undolevels'` for `b`: the buffer-local value, else the global one.
+pub(crate) fn undo_level(b: LiveBuffer<'_>) -> i64 {
+    // SAFETY: `p_ul` is the always-initialized global `'undolevels'` option.
+    let global = unsafe { *global_level() };
+    resolve_undo_level(b.read(buf::UNDOLEVELS), global)
 }
 
 /// # Safety
@@ -611,7 +605,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool) {
         {
             return;
         }
-        if reovim_undo_level(current()) < 0 {
+        if undo_level(current_buf().as_live()) < 0 {
             current_buf().write(buf::UNDO_SYNCED, true);
         } else {
             reovim_undo_bottom(current());
@@ -667,16 +661,12 @@ pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void) {
     }
 }
 
-/// # Safety
-/// Fmarks own their optional additional-data allocations and remain writable through clearing.
-pub unsafe extern "C" fn reovim_undo_clear_mark_data(marks: *mut Mark) {
-    // SAFETY: Caller guarantees `marks` points to a writable array of 26 `Mark` entries.
-    unsafe {
-        let marks = &mut *marks.cast::<[Mark; 26]>();
-        for mark in marks.iter_mut() {
-            allocation::reovim_xfree(mark.additional.cast());
-            mark.additional = ptr::null_mut();
-        }
+/// Frees and clears each named mark's owned `additional` allocation.
+pub(crate) fn clear_mark_data(marks: &mut [Mark; 26]) {
+    for mark in marks.iter_mut() {
+        // SAFETY: `additional` is null or an owned `xmalloc` allocation, nulled right after.
+        unsafe { allocation::reovim_xfree(mark.additional.cast()) };
+        mark.additional = ptr::null_mut();
     }
 }
 
@@ -822,7 +812,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_force_header(b: *mut c_void) -> *mut
             header = buf.read(buf::U_CURHEAD).cast();
             if header.is_null() {
                 header = buf.read(buf::U_NEWHEAD).cast();
-                if reovim_undo_level(b) > 0 && header.is_null() {
+                if undo_level(buf.as_live()) > 0 && header.is_null() {
                     std::process::abort();
                 }
             }
