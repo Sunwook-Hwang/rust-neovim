@@ -474,14 +474,19 @@ fn destination_flags(s: LuvStack, fields: &[(&CStr, i32)]) -> (i32, i32) {
 }
 
 macro_rules! operations {
-    ($($operation:ident, $callback:literal, $($arg:ident = $value:expr),+;)*) => {
+    ($($operation:ident, $callback:expr $(, @root($root_prep:expr, $root_idx:literal))?, $($arg:ident = $value:expr),+;)*) => {
         $(
             fn $operation(s: LuvStack) -> i32 {
                 $(let $arg = ($value)(s);)+
+                let callback: i32 = ($callback)(s);
                 // SAFETY: Lua supplies a live stack. Each argument is validated before rooting
                 // the request, and submit keeps native storage live for the chosen operation.
                 unsafe {
-                    let raw = allocate(s, $callback);
+                    let raw = allocate(s, callback);
+                    $(
+                        ($root_prep)(s);
+                        req::root_data(s, &mut *req::data(raw), $root_idx);
+                    )?
                     submit(s, raw, |loop_, raw, cb| uv::$operation(loop_, raw, $($arg,)+ cb))
                 }
             }
@@ -490,87 +495,59 @@ macro_rules! operations {
 }
 
 operations! {
-    access, 3, name = |s| path(s, 1), mode = |s| access_mode(s, 2);
-    chmod, 3, name = |s| path(s, 1), mode = |s: LuvStack| s.check_integer(2) as i32;
-    chown, 4, name = |s| path(s, 1), uid = |s: LuvStack| s.check_integer(2) as Owner,
+    access, |_| 3, name = |s| path(s, 1), mode = |s| access_mode(s, 2);
+    chmod, |_| 3, name = |s| path(s, 1), mode = |s: LuvStack| s.check_integer(2) as i32;
+    chown, |_| 4, name = |s| path(s, 1), uid = |s: LuvStack| s.check_integer(2) as Owner,
         gid = |s: LuvStack| s.check_integer(3) as Owner;
-    close, 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    fchmod, 3, fd = |s: LuvStack| s.check_integer(1) as i32,
+    close, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
+    copyfile, |s| destination_flags(s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).1,
+        @root(|_| {}, 2),
+        from = |s| path(s, 1), to = |s| path(s, 2),
+        flags = |s| destination_flags(s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).0;
+    fchmod, |_| 3, fd = |s: LuvStack| s.check_integer(1) as i32,
         mode = |s: LuvStack| s.check_integer(2) as i32;
-    fchown, 4, fd = |s: LuvStack| s.check_integer(1) as i32,
+    fchown, |_| 4, fd = |s: LuvStack| s.check_integer(1) as i32,
         uid = |s: LuvStack| s.check_integer(2) as Owner, gid = |s: LuvStack| s.check_integer(3) as Owner;
-    fdatasync, 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    fstat, 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    fsync, 2, fd = |s: LuvStack| s.check_integer(1) as i32;
-    ftruncate, 3, fd = |s: LuvStack| s.check_integer(1) as i32,
+    fdatasync, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
+    fstat, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
+    fsync, |_| 2, fd = |s: LuvStack| s.check_integer(1) as i32;
+    ftruncate, |_| 3, fd = |s: LuvStack| s.check_integer(1) as i32,
         offset = |s: LuvStack| s.check_integer(2) as i64;
-    futime, 4, fd = |s: LuvStack| s.check_integer(1) as i32,
+    futime, |_| 4, fd = |s: LuvStack| s.check_integer(1) as i32,
         atime = |s| modification_time(s, 2), mtime = |s| modification_time(s, 3);
-    lchown, 4, name = |s| path(s, 1), uid = |s: LuvStack| s.check_integer(2) as Owner,
+    lchown, |_| 4, name = |s| path(s, 1), uid = |s: LuvStack| s.check_integer(2) as Owner,
         gid = |s: LuvStack| s.check_integer(3) as Owner;
-    lstat, 2, name = |s| path(s, 1);
-    lutime, 4, name = |s| path(s, 1), atime = |s| modification_time(s, 2),
+    link, |_| 3, @root(|_| {}, 2), from = |s| path(s, 1), to = |s| path(s, 2);
+    lstat, |_| 2, name = |s| path(s, 1);
+    lutime, |_| 4, name = |s| path(s, 1), atime = |s| modification_time(s, 2),
         mtime = |s| modification_time(s, 3);
-    mkdir, 3, name = |s| path(s, 1), mode = |s: LuvStack| s.check_integer(2) as i32;
-    mkdtemp, 2, name = |s| path(s, 1);
-    mkstemp, 2, name = |s| path(s, 1);
-    open, 4, name = |s| path(s, 1), flags = checked_open_flags,
+    mkdir, |_| 3, name = |s| path(s, 1), mode = |s: LuvStack| s.check_integer(2) as i32;
+    mkdtemp, |_| 2, name = |s| path(s, 1);
+    mkstemp, |_| 2, name = |s| path(s, 1);
+    open, |_| 4, name = |s| path(s, 1), flags = checked_open_flags,
         mode = |s: LuvStack| s.check_integer(3) as i32;
-    readlink, 2, name = |s| path(s, 1);
-    realpath, 2, name = |s| path(s, 1);
-    rmdir, 2, name = |s| path(s, 1);
-    sendfile, 5, out = |s: LuvStack| s.check_integer(1) as i32,
+    opendir, |s| { validate_callback(s, 2); let _ = optional_integer(s, 3, 1); 2 },
+        @root(|s: LuvStack| {
+            let count = optional_integer(s, 3, 1) as i32 as isize;
+            s.push_integer(count);
+        }, -1),
+        name = |s| path(s, 1);
+    readlink, |_| 2, name = |s| path(s, 1);
+    realpath, |_| 2, name = |s| path(s, 1);
+    rename, |_| 3, @root(|_| {}, 2), from = |s| path(s, 1), to = |s| path(s, 2);
+    rmdir, |_| 2, name = |s| path(s, 1);
+    sendfile, |_| 5, out = |s: LuvStack| s.check_integer(1) as i32,
         input = |s: LuvStack| s.check_integer(2) as i32, offset = |s: LuvStack| s.check_integer(3) as i64,
         length = |s: LuvStack| s.check_integer(4) as usize;
-    stat, 2, name = |s| path(s, 1);
-    statfs, 2, name = |s| path(s, 1);
-    unlink, 2, name = |s| path(s, 1);
-    utime, 4, name = |s| path(s, 1), atime = |s| modification_time(s, 2),
+    stat, |_| 2, name = |s| path(s, 1);
+    statfs, |_| 2, name = |s| path(s, 1);
+    symlink, |s| destination_flags(s, &[(c"dir", 1), (c"junction", 2)]).1,
+        @root(|_| {}, 2),
+        from = |s| path(s, 1), to = |s| path(s, 2),
+        flags = |s| destination_flags(s, &[(c"dir", 1), (c"junction", 2)]).0;
+    unlink, |_| 2, name = |s| path(s, 1);
+    utime, |_| 4, name = |s| path(s, 1), atime = |s| modification_time(s, 2),
         mtime = |s| modification_time(s, 3);
-}
-
-macro_rules! destination_operations {
-    ($($operation:ident $(, $fields:expr)?;)*) => {
-        $(
-            fn $operation(s: LuvStack) -> i32 {
-                let from = path(s, 1);
-                let to = path(s, 2);
-                let (_flags, callback) = destination_callback!(s $(, $fields)?);
-                // SAFETY: Lua validates both paths. The destination is rooted for asynchronous
-                // error rendering, and the request is rooted until native cleanup.
-                unsafe {
-                    let raw = allocate(s, callback);
-                    req::root_data(s, &mut *req::data(raw), 2);
-                    submit(s, raw, |loop_, raw, cb| {
-                        uv::$operation(loop_, raw, from, to, $(flags_by_fields!($fields, _flags),)? cb)
-                    })
-                }
-            }
-        )*
-    };
-}
-
-macro_rules! destination_callback {
-    ($s:ident) => {
-        (0, 3)
-    };
-    ($s:ident, $fields:expr) => {
-        destination_flags($s, $fields)
-    };
-}
-
-// Make the optional native argument follow the same macro repetition as the flag fields.
-macro_rules! flags_by_fields {
-    ($fields:expr, $flags:ident) => {
-        $flags
-    };
-}
-
-destination_operations! {
-    rename;
-    link;
-    symlink, &[(c"dir", 1), (c"junction", 2)];
-    copyfile, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)];
 }
 
 fn validate_callback(s: LuvStack, index: i32) {
@@ -735,20 +712,6 @@ fn directory(s: LuvStack) -> *mut Directory {
         s.arg_error(1, c"Expected uv_dir_t");
     }
     dir
-}
-
-fn opendir(s: LuvStack) -> i32 {
-    let name = path(s, 1);
-    validate_callback(s, 2);
-    let count = optional_integer(s, 3, 1) as i32 as isize;
-    // SAFETY: validate the Lua arguments and root the count as payload. On success libuv
-    // transfers ownership of the directory to the Lua userdata produced in push_directory.
-    unsafe {
-        let raw = allocate(s, 2);
-        s.push_integer(count);
-        req::root_data(s, &mut *req::data(raw), -1);
-        submit(s, raw, |loop_, raw, cb| uv::opendir(loop_, raw, name, cb))
-    }
 }
 
 fn readdir(s: LuvStack) -> i32 {

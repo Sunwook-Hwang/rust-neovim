@@ -1158,8 +1158,7 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
         None
     };
     lua.pop(1);
-    let s = lua.as_ptr();
-    // SAFETY: `s` is a live `lua_State*` passed by LuaJIT; `node` and `query` are validated above.
+    // SAFETY: `lua` is a live `LuaStack`; `node` and `query` are validated above.
     unsafe {
         let cursor = ts_query_cursor_new();
         ts_query_cursor_set_point_range(
@@ -1181,8 +1180,7 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
         }
         ts_query_cursor_exec(cursor, query, node);
         push_ts_ptr(lua, cursor, TsMeta::QueryCursor);
-        lua_getfenv(s, 1);
-        lua_setfenv(s, -2);
+        lua.copy_fenv(1, -2);
     }
     1
 }

@@ -272,15 +272,14 @@ fn gc(s: LuvStack) -> i32 {
     0
 }
 
-fn kind_of(s: LuvStack, index: i32) -> (RawHandle, i32) {
-    let h = check(s, index);
-    // SAFETY: `check` validates `h` as a live initialized libuv handle.
-    let kind = unsafe { uv::kind(h) };
+fn kind_of(s: LuvStack) -> (RawHandle, i32) {
+    let h = check(s, 1);
+    let kind = query_handle_const(s, None, uv::kind);
     (h, kind)
 }
 
 fn tostring(s: LuvStack) -> i32 {
-    let (h, kind) = kind_of(s, 1);
+    let (h, kind) = kind_of(s);
     let name = HandleKind::name_from_raw(kind)
         .map(|c| c.to_string_lossy())
         .unwrap_or_else(|| std::borrow::Cow::Borrowed("handle"));
@@ -306,8 +305,7 @@ fn close(s: LuvStack) -> i32 {
 }
 
 fn handle_predicate(s: LuvStack, query: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
-    // SAFETY: the query receives a validated native handle and writes no Lua-owned memory.
-    let status = unsafe { query(check(s, 1)) };
+    let status = query_handle_const(s, None, query);
     if status < 0 {
         return s.push_error(status);
     }
@@ -328,8 +326,7 @@ fn has_ref(s: LuvStack) -> i32 {
 }
 
 fn handle_void_op(s: LuvStack, op: unsafe extern "C" fn(RawHandle)) -> i32 {
-    // SAFETY: `check` validates the live libuv handle before invoking `op`.
-    unsafe { op(check(s, 1)) };
+    query_handle_mut(s, None, op);
     0
 }
 
@@ -378,7 +375,7 @@ fn fileno(s: LuvStack) -> i32 {
 }
 
 fn get_type(s: LuvStack) -> i32 {
-    let (_h, kind) = kind_of(s, 1);
+    let (_h, kind) = kind_of(s);
     let name = HandleKind::name_from_raw(kind).unwrap_or(c"");
     s.push_cstr(name);
     s.push_integer(kind as isize);
@@ -633,14 +630,39 @@ pub(super) fn start_path_watcher<Cb>(
     s.push_result(status)
 }
 
+fn query_handle_const<T>(
+    s: LuvStack,
+    kind: Option<HandleKind>,
+    op: unsafe extern "C" fn(*const c_void) -> T,
+) -> T {
+    let raw = match kind {
+        Some(k) => check_kind(s, 1, k),
+        None => check(s, 1),
+    };
+    // SAFETY: `check` / `check_kind` validates the live handle before invoking `op`.
+    unsafe { op(raw) }
+}
+
+fn query_handle_mut<T>(
+    s: LuvStack,
+    kind: Option<HandleKind>,
+    op: unsafe extern "C" fn(*mut c_void) -> T,
+) -> T {
+    let raw = match kind {
+        Some(k) => check_kind(s, 1, k),
+        None => check(s, 1),
+    };
+    // SAFETY: `check` / `check_kind` validates the live handle before invoking `op`.
+    unsafe { op(raw) }
+}
+
 /// Query a scalar value from a validated libuv handle (`*const c_void` ABI).
 pub(super) fn query_const<T>(
     s: LuvStack,
     kind: HandleKind,
     op: unsafe extern "C" fn(*const c_void) -> T,
 ) -> T {
-    // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    unsafe { op(check_kind(s, 1, kind)) }
+    query_handle_const(s, Some(kind), op)
 }
 
 /// Query a scalar value from a validated libuv handle (`*mut c_void` ABI).
@@ -649,8 +671,7 @@ pub(super) fn query_mut<T>(
     kind: HandleKind,
     op: unsafe extern "C" fn(*mut c_void) -> T,
 ) -> T {
-    // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    unsafe { op(check_kind(s, 1, kind)) }
+    query_handle_mut(s, Some(kind), op)
 }
 
 /// Query an integer metric from a validated libuv handle (`*const c_void`) and push it to Lua.

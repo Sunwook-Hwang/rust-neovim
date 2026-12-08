@@ -254,7 +254,7 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
     1
 }
 
-fn run_cstr_status_op<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> i32 {
+pub(super) fn run_cstr_status_op<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> i32 {
     let bytes = s.check_lstring(1);
     let Ok(cstr) = CString::new(bytes) else {
         return s.push_uv_error(-libc::EINVAL, None);
