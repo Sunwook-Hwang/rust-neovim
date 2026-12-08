@@ -1335,7 +1335,9 @@ fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
             let buf_ptr = w.buffer().map_or(ptr::null_mut(), |b| b.as_ptr());
             let cursor =
                 crate::storage::memline::reovim_ml_get_buf(buf_ptr, pos.line).add(pos.col as usize);
-            let width = if crate::statusline::cluster_cells(cursor) == 2
+            let width = if crate::statusline::slice_cluster_cells(
+                core::ffi::CStr::from_ptr(cursor.cast()).to_bytes(),
+            ) == 2
                 && crate::unicode::reovim_isprint(
                     crate::utf8::reovim_utf_ptr2char(cursor),
                     crate::value::expression::text::chartab(),

@@ -300,16 +300,10 @@ pub(crate) unsafe fn string_width(text: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 string.
     unsafe { text_width(text, i32::MAX) }
 }
-pub(crate) unsafe fn cluster_cells(text: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 string.
-    unsafe {
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(
-            text,
-            &widths,
-            crate::options::host::unicode_property(),
-        )
-    }
+pub(crate) fn slice_cluster_cells(bytes: &[u8]) -> i32 {
+    crate::grid::controller::with_width_table(|table| {
+        crate::grid::controller::slice_ptr2cells(bytes, table)
+    })
 }
 unsafe fn character_cells(text: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 string; `chartab` has 256 entries.
@@ -317,7 +311,7 @@ unsafe fn character_cells(text: *const u8) -> i32 {
         if *text < 128 {
             i32::from(*crate::value::expression::text::chartab().add(*text as usize) & 7)
         } else {
-            cluster_cells(text)
+            slice_cluster_cells(core::ffi::CStr::from_ptr(text.cast()).to_bytes())
         }
     }
 }
@@ -1192,7 +1186,8 @@ export!(reovim_redraw_ruler, () -> (), {
         let mut byte = 0;
         let mut cells = 0;
         while buffer[byte] != 0 {
-            cells += cluster_cells(buffer.as_ptr().add(byte));
+            let end = buffer[byte..].iter().position(|&b| b == 0).unwrap_or(buffer.len() - byte);
+            cells += slice_cluster_cells(&buffer[byte..byte + end]);
             if column + cells > width { buffer[byte] = 0; break; }
             byte += crate::grapheme::reovim_utfc_ptr2len(buffer.as_ptr().add(byte), crate::value::mbyte::retired::utf_composinglike) as usize;
         }
@@ -2002,10 +1997,12 @@ unsafe fn reovim_stl_output_item(
 ) -> bool {
     // SAFETY: Caller satisfies the statusline item-output pointer contracts.
     unsafe {
-        let item = item_at_current(state);
+        {
+            let item = item_at_current(state);
+            item.start = *output;
+            item.kind = 0;
+        }
         let items = state.items_ptr();
-        (*item).start = *output;
-        (*item).kind = 0;
         let mut minimum = v.minimum;
         if !v.text.is_null() && *v.text != 0 {
             let mut text_bytes = core::ffi::CStr::from_ptr(v.text.cast()).to_bytes();
@@ -2111,7 +2108,7 @@ unsafe fn reovim_stl_output_item(
             );
             *output = (*output).add(written);
         } else {
-            (*item).kind = 1;
+            item_at_current(state).kind = 1;
         }
         if v.number >= 0 || (!v.flag && !v.text.is_null() && *v.text != 0) {
             *previous_flag = false;
@@ -2122,8 +2119,8 @@ unsafe fn reovim_stl_output_item(
         state.current += 1;
         if v.left_number {
             let item = item_at_current(state);
-            (*item).kind = 3;
-            (*item).start = *output;
+            item.kind = 3;
+            item.start = *output;
             state.current += 1;
         }
         true
@@ -2568,8 +2565,8 @@ unsafe fn reovim_stl_special_value(
                     v.left_number = relative_number && number && relative == 0;
                     if !v.left_number {
                         let item = item_at_current(state);
-                        (*item).kind = 3;
-                        (*item).start = output;
+                        item.kind = 3;
+                        item.start = output;
                         state.current += 1;
                     }
                 }
@@ -2622,16 +2619,15 @@ unsafe fn reovim_stl_special_value(
                 (*column).fold_columns.as_mut_ptr(),
                 folds.as_mut_ptr(),
             );
-            (*item_at_current(state)).minimum =
-                -if crate::drawline::reovim_use_cursor_line_highlight(
-                    win.as_ptr(),
-                    *line_number,
-                    status_hf::lines(),
-                ) {
-                    crate::drawline::CURSOR_FOLD_HIGHLIGHT
-                } else {
-                    crate::drawline::FOLD_HIGHLIGHT
-                };
+            item_at_current(state).minimum = -if crate::drawline::reovim_use_cursor_line_highlight(
+                win.as_ptr(),
+                *line_number,
+                status_hf::lines(),
+            ) {
+                crate::drawline::CURSOR_FOLD_HIGHLIGHT
+            } else {
+                crate::drawline::FOLD_HIGHLIGHT
+            };
             let mut length = 0;
             for &cell in &folds[..fold_width as usize] {
                 length += crate::grid::controller::schar_write_into(cell, &mut temporary[length..]);
@@ -2641,7 +2637,7 @@ unsafe fn reovim_stl_special_value(
         let mut length = 0;
         for index in 0..width {
             let item = item_at_current(state);
-            (*item).start = output.add(length);
+            item.start = output.add(length);
             if fold_width == 0 {
                 let sign = (*column).signs.add(index as usize);
                 let mut text = (*sign).text;
@@ -2655,7 +2651,7 @@ unsafe fn reovim_stl_special_value(
                         temporary[length..].as_mut_ptr(),
                         text.as_mut_ptr(),
                     );
-                    (*item).minimum = -if (*column).sign_cursorline != 0 {
+                    item.minimum = -if (*column).sign_cursorline != 0 {
                         (*column).sign_cursorline
                     } else {
                         highlight
@@ -2665,10 +2661,10 @@ unsafe fn reovim_stl_special_value(
                     temporary[length + 1] = b' ';
                     length += 2;
                     temporary[length] = 0;
-                    (*item).minimum = 0;
+                    item.minimum = 0;
                 }
             }
-            (*item).kind = if fold_width > 0 { 7 } else { 6 };
+            item.kind = if fold_width > 0 { 7 } else { 6 };
             state.current += 1;
         }
         v.text = temporary.as_mut_ptr();
@@ -2689,12 +2685,12 @@ pub struct BuilderState {
 /// reached their capacity. `%s`, `%C` and a left-aligned `%l` add items mid-format, after
 /// the per-format-byte growth check in `reovim_build_stl_str_hl` (Neovim 04197decd6).
 /// Growth moves the arrays, so callers must not keep an older `items` pointer.
-fn item_at_current(state: &mut retired::StatusBuilder) -> *mut StatusItem {
+fn item_at_current(state: &mut retired::StatusBuilder) -> &mut StatusItem {
     if state.current >= state.capacity as i32 {
         state.grow();
     }
-    // SAFETY: `grow()` ensures `0 <= state.current < state.capacity` within `state.items`.
-    unsafe { state.items_ptr().add(state.current as usize) }
+    let idx = state.current as usize;
+    &mut state.items_mut()[idx]
 }
 
 export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8,

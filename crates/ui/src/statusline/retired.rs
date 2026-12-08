@@ -79,6 +79,10 @@ impl StatusBuilder {
     }
 
     #[inline(always)]
+    pub(super) fn items_mut(&mut self) -> &mut [StatusItem] {
+        &mut self.items
+    }
+    #[inline(always)]
     pub(super) fn items_ptr(&mut self) -> *mut StatusItem {
         self.items.as_mut_ptr()
     }
