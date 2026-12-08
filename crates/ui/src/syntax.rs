@@ -1,11 +1,12 @@
 //! Syntax state uses native storage and preserves state transitions across callbacks.
-use crate::garray::{self, GArray};
+use crate::garray::GArray;
 use crate::hashtab::HashTable;
 use crate::regex::{ExtMatch, Pos};
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::mem;
 use core::ptr;
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 /// `offsetof(buf_T, b_mod_xlines)`.
 pub const BUF_MOD_XLINES: usize = 284;
 /// `offsetof(expand_T, xp_buf)`.
@@ -68,8 +69,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn rows() -> i32 {
-        // SAFETY: `Rows` is a main-thread `SyncCell<Align8<4>>` holding an `i32`.
-        unsafe { *globals_retired::Rows.get().cast_const().cast::<i32>() }
+        crate::value::window::host::rows_val()
     }
     #[inline(always)]
     pub(crate) fn changedtick() -> i64 {
@@ -81,13 +81,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn curwin() -> *mut c_void {
-        // SAFETY: `curwin` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
-        unsafe {
-            *globals_retired::curwin
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
-        }
+        crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
     }
     #[inline(always)]
     pub(crate) fn set_curwin(win: *mut c_void) {
@@ -96,28 +90,12 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn curbuf() -> *mut c_void {
-        // SAFETY: `curbuf` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
-        unsafe {
-            *globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
-        }
+        crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
     }
     #[inline(always)]
     pub(crate) fn set_curbuf(buf: *mut c_void) {
         // SAFETY: `curbuf` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
         unsafe { *globals_retired::curbuf.get().cast::<*mut c_void>() = buf };
-    }
-    #[inline(always)]
-    pub(crate) fn first_win() -> *mut c_void {
-        // SAFETY: `firstwin` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
-        unsafe {
-            *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
-        }
     }
     #[inline(always)]
     pub(crate) fn got_int() -> bool {
@@ -146,8 +124,7 @@ pub(crate) mod syn_hf {
     }
     #[inline(always)]
     pub(crate) fn columns() -> i32 {
-        // SAFETY: `Columns` is a main-thread `SyncCell<Align8<4>>` holding an `i32`.
-        unsafe { *globals_retired::Columns.get().cast_const().cast::<i32>() }
+        crate::value::window::host::columns_val()
     }
     #[inline(always)]
     pub(crate) fn syn_cmdlinep() -> *mut *mut u8 {
@@ -178,10 +155,6 @@ pub(crate) mod syn_hf {
         REOVIM_SYNTAX_TRY_NEXT_COLUMN.with(|c| c.set(value));
     }
     #[inline(always)]
-    pub(crate) const fn buf_mod_xlines() -> usize {
-        BUF_MOD_XLINES
-    }
-    #[inline(always)]
     pub(crate) const fn xp_buf() -> usize {
         XP_BUF
     }
@@ -199,56 +172,8 @@ pub(crate) mod syn_hf {
         1128
     }
     #[inline(always)]
-    pub(crate) const fn win_s() -> usize {
-        16
-    }
-    #[inline(always)]
-    pub(crate) const fn win_buffer() -> usize {
-        8
-    }
-    #[inline(always)]
-    pub(crate) const fn win_next() -> usize {
-        112
-    }
-    #[inline(always)]
-    pub(crate) const fn win_fdn() -> usize {
-        912
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_chartab() -> usize {
-        5592
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_lines() -> usize {
-        8
-    }
-    #[inline(always)]
     pub(crate) const fn buf_smc() -> usize {
         10680
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_mod_top() -> usize {
-        276
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_mod_bot() -> usize {
-        280
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_s() -> usize {
-        11264
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_changedtick() -> usize {
-        224
-    }
-    #[inline(always)]
-    pub(crate) const fn win_cursor() -> usize {
-        136
-    }
-    #[inline(always)]
-    pub(crate) const fn buf_isk() -> usize {
-        10448
     }
     #[inline(always)]
     pub(crate) const fn directory_highlight() -> i32 {
@@ -257,10 +182,6 @@ pub(crate) mod syn_hf {
     #[inline(always)]
     pub(crate) const fn block_size() -> usize {
         1168
-    }
-    #[inline(always)]
-    pub(crate) const fn win_spell() -> usize {
-        1036
     }
     #[inline(always)]
     pub(crate) const fn block_spc() -> usize {
@@ -305,22 +226,16 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::storage::memline::reovim_ml_get_length as line_len;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as poll;
     #[inline]
-    pub(crate) unsafe fn advance(p: *const u8) -> i32 {
-        // SAFETY: `advance` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            if *p == 0 {
-                return 0;
-            }
-            if *p < 0x80 && *p.add(1) < 0x80 && !(*p == b'\r' && *p.add(1) == b'\n') {
-                return 1;
-            }
-            crate::grapheme::reovim_cluster_len(
-                p,
-                0,
-                false,
-                utf8proc_grapheme_break_stateful,
+    pub(crate) fn advance_slice(bytes: &[u8]) -> i32 {
+        match bytes {
+            [] | [0, ..] => 0,
+            [a] if *a < 0x80 => 1,
+            [a, b, ..] if *a < 0x80 && *b < 0x80 && !(*a == b'\r' && *b == b'\n') => 1,
+            _ => crate::grapheme::cluster_len_slice::<false>(
+                bytes,
                 crate::value::mbyte::arabic_shaping(),
-            )
+                |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+            ) as i32,
         }
     }
     pub(crate) use crate::allocation::reovim_xstrnsave as strndup;
@@ -447,26 +362,10 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab as init_chartab;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value as get_var;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_var;
+    pub(crate) use crate::value::mbyte::isprintc_direct as printable;
     pub(crate) use crate::value::typval_retired::reovim_value_message as plain_error;
     pub(crate) use reovim_features::profile::reovim_profile_divide as profile_divide;
     pub(crate) use reovim_state::paths::native::is_absolute as path_absolute;
-    #[inline]
-    pub(crate) fn printable(c: i32) -> bool {
-        // SAFETY: `printable` upholds native syntax pointer, GArray, and host lifetime invariants.
-        unsafe {
-            if c < 0x100 {
-                c > 0
-                    && (*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(c as usize)
-                        & 0x10)
-                        != 0
-            } else {
-                crate::unicode::reovim_isprint(
-                    c,
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-                )
-            }
-        }
-    }
 }
 
 macro_rules! export {
@@ -602,48 +501,69 @@ fn ascii_alpha_prefix(bytes: &[u8]) -> &[u8] {
         .unwrap_or(bytes.len());
     &bytes[..end]
 }
-/// View a `GArray`'s initialized prefix as a shared Rust slice.
-/// # Safety
-/// `ga.data` must be null (when `ga.len <= 0`) or point to at least `ga.len` initialized `T`s.
-unsafe fn ga_slice<T>(ga: &GArray) -> &[T] {
-    if ga.data.is_null() || ga.len <= 0 {
-        return &[];
-    }
-    // SAFETY: Caller guarantees `ga.data` holds `ga.len` initialized `T` values.
-    unsafe { core::slice::from_raw_parts(ga.data.cast::<T>(), ga.len as usize) }
+#[derive(Default)]
+struct SynStatePool {
+    entries: Vec<SynState>,
+    target_len: i32,
+    allocated: bool,
+    last_tick: u64,
 }
-/// View a `GArray`'s initialized prefix as a mutable Rust slice.
-/// # Safety
-/// `ga.data` must be null (when `ga.len <= 0`) or point to at least `ga.len` initialized `T`s
-/// with exclusive access.
-unsafe fn ga_slice_mut<T>(ga: &mut GArray) -> &mut [T] {
-    if ga.data.is_null() || ga.len <= 0 {
-        return &mut [];
+
+impl SynStatePool {
+    fn free_count(&self) -> i32 {
+        (self.target_len - self.entries.len() as i32).max(0)
     }
-    // SAFETY: Caller guarantees exclusive access to `ga.len` initialized `T` values.
-    unsafe { core::slice::from_raw_parts_mut(ga.data.cast::<T>(), ga.len as usize) }
+
+    fn find_entry(&self, lnum: i32) -> Option<usize> {
+        self.entries
+            .partition_point(|e| e.lnum <= lnum)
+            .checked_sub(1)
+    }
 }
-/// Grow a `GArray` by `add` zero-initialized elements, advance `ga.len`, and return the
-/// starting index of the newly initialized tail.
-///
-/// Enforces the invariant that `ga.data[0..ga.len]` is always initialized and in-bounds
-/// before any `ga_slice` / `ga_slice_mut` view is formed.
-///
-/// # Safety
-/// `ga` must be a valid `GArray` whose element type is `T` (all-zeros valid for `T`) with
-/// `ga.itemsize as usize == core::mem::size_of::<T>()`, and `add >= 0`.
-unsafe fn ga_extend_zeroed<T>(ga: &mut GArray, add: i32) -> usize {
-    let old_len = ga.len.max(0) as usize;
-    if add <= 0 {
-        return old_len;
-    }
-    // SAFETY: Caller guarantees `ga` is a valid `GArray` for zero-initializable `T`.
-    unsafe {
-        garray::grow(ga, add);
-        ptr::write_bytes(ga.data.cast::<T>().add(old_len), 0, add as usize);
-        ga.len = old_len as i32 + add;
-    }
-    old_len
+
+#[derive(Default)]
+struct SynBlockStore {
+    patterns: Vec<SynPattern>,
+    clusters: Vec<SynCluster>,
+    states: SynStatePool,
+}
+
+thread_local! {
+    static SYN_STORES: RefCell<std::collections::HashMap<usize, SynBlockStore>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+#[inline]
+fn block_key(block: *const SynBlock) -> usize {
+    block as usize
+}
+
+fn with_store<R>(key: usize, f: impl FnOnce(&SynBlockStore) -> R) -> Option<R> {
+    SYN_STORES.with(|stores| stores.borrow().get(&key).map(f))
+}
+
+fn with_store_mut<R>(key: usize, f: impl FnOnce(&mut SynBlockStore) -> R) -> R {
+    SYN_STORES.with(|stores| {
+        let mut map = stores.borrow_mut();
+        let store = map.entry(key).or_default();
+        f(store)
+    })
+}
+
+fn with_patterns<R>(key: usize, f: impl FnOnce(&[SynPattern]) -> R) -> R {
+    SYN_STORES.with(|stores| {
+        let map = stores.borrow();
+        let pats = map.get(&key).map_or(&[][..], |s| s.patterns.as_slice());
+        f(pats)
+    })
+}
+
+fn with_clusters<R>(key: usize, f: impl FnOnce(&[SynCluster]) -> R) -> R {
+    SYN_STORES.with(|stores| {
+        let map = stores.borrow();
+        let clusters = map.get(&key).map_or(&[][..], |s| s.clusters.as_slice());
+        f(clusters)
+    })
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1100,8 +1020,9 @@ impl ChartabGuard {
             if load::<*mut u8>(syn_block.cast(), syn_hf::block_isk()) == empty_option() {
                 return Self { saved: None };
             }
-            let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(syn_buf, syn_hf::buf_chartab());
-            let block = load::<*mut SynBlock>(syn_win, syn_hf::win_s());
+            let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(syn_buf, buf::CHARTAB.offset());
+            let block = LiveWindow::from_raw(syn_win)
+                .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast::<SynBlock>());
             let block_tab = &*field::<[u8; CHARTAB_LEN]>(block.cast(), syn_hf::block_chartab());
             Self {
                 saved: Some(swap_chartab(buf_tab, block_tab)),
@@ -1116,9 +1037,10 @@ impl Drop for ChartabGuard {
             let (syn_win, syn_buf) = with_rt(|rt| (rt.syn_win, rt.syn_buf));
             // SAFETY: `syn_win` and `syn_buf` remain live until `ChartabGuard` drops.
             unsafe {
-                let block = load::<*mut SynBlock>(syn_win, syn_hf::win_s());
+                let block = LiveWindow::from_raw(syn_win)
+                    .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast::<SynBlock>());
                 if load::<*mut u8>(block.cast(), syn_hf::block_isk()) != empty_option() {
-                    let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(syn_buf, syn_hf::buf_chartab());
+                    let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(syn_buf, buf::CHARTAB.offset());
                     *buf_tab = saved;
                 }
             }
@@ -1126,73 +1048,52 @@ impl Drop for ChartabGuard {
     }
 }
 fn syn_stack_free_block(block: &mut SynBlock) {
-    // Always invalidate cached runtime state for `block` (even if `state_array` was not yet
+    // Always invalidate cached runtime state for `block` (even if the state pool was not yet
     // allocated) so stale `StateItem.idx` or dangling `syn_block` pointers never survive
     // `:syntax clear`, `:syntax match/region/cluster/sync`, or `reset_synblock`.
     if with_rt(|rt| rt.syn_block == ptr::from_mut(block)) {
         invalidate_current_state();
         with_rt_mut(|rt| rt.syn_block = ptr::null_mut());
     }
-    if block.state_array.is_null() {
-        return;
-    }
-    // SAFETY: `block.first` and `block.state_array` are live `SynState` allocations owned by `block`.
-    unsafe {
-        let mut p = block.first;
-        while !p.is_null() {
-            clear_syn_state(&mut *p);
-            p = (*p).next;
+    let key = block_key(block);
+    let freed = SYN_STORES.with(|stores| {
+        let mut map = stores.borrow_mut();
+        let Some(store) = map.get_mut(&key) else {
+            return Vec::new();
+        };
+        store.states.allocated = false;
+        store.states.target_len = 0;
+        let entries = mem::take(&mut store.states.entries);
+        if store.patterns.is_empty() && store.clusters.is_empty() {
+            map.remove(&key);
         }
-        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
-            block.state_array,
-            block.state_len as usize,
-        )));
+        entries
+    });
+    for mut entry in freed {
+        clear_syn_state(&mut entry);
     }
     block.state_array = ptr::null_mut();
     block.first = ptr::null_mut();
+    block.firstfree = ptr::null_mut();
     block.state_len = 0;
+    block.free_count = 0;
 }
 fn syn_stack_free_all(block: &mut SynBlock) {
     syn_stack_free_block(block);
     let block_ptr: *mut SynBlock = block;
-    // SAFETY: `first_win()` returns the head of the live window list on the main editor thread.
-    unsafe {
-        let mut window = syn_hf::first_win();
-        while !window.is_null() {
-            if load::<*mut SynBlock>(window, syn_hf::win_s()) == block_ptr
-                && syn_hf::fold_syntax(window)
-            {
-                syn_hf::fold_update(window);
-            }
-            window = load(window, syn_hf::win_next());
+    for window in crate::value::window::host::windows_live_iter() {
+        if window.read(win::SYNTAX).cast::<SynBlock>() == block_ptr
+            && syn_hf::fold_syntax(window.as_ptr())
+        {
+            // SAFETY: `window` is live on the main editor thread and uses syntax folding.
+            unsafe { syn_hf::fold_update(window.as_ptr()) };
         }
     }
 }
 export!(entry_body "syn_stack_free_all", entry_syn_stack_free_all, reovim_syn_stack_free_all, (block:*mut SynBlock)->(), syn_stack_free_all(&mut *block));
-fn syn_stack_free_entry(block: &mut SynBlock, p: &mut SynState) {
-    clear_syn_state(p);
-    p.next = block.firstfree;
-    block.firstfree = ptr::from_mut(p);
-    block.free_count += 1;
-}
-fn syn_stack_find_entry(lnum: i32) -> *mut SynState {
-    let syn_block = with_rt(|rt| rt.syn_block);
-    // SAFETY: `syn_block` and its `first` chain point to live `SynState` entries on the main thread.
-    unsafe {
-        let mut previous = ptr::null_mut();
-        let mut p = (*syn_block).first;
-        while !p.is_null() {
-            if (*p).lnum == lnum {
-                return p;
-            }
-            if (*p).lnum > lnum {
-                break;
-            }
-            previous = p;
-            p = (*p).next;
-        }
-        previous
-    }
+fn syn_stack_find_entry(lnum: i32) -> Option<usize> {
+    let key = with_rt(|rt| block_key(rt.syn_block));
+    with_store(key, |store| store.states.find_entry(lnum)).flatten()
 }
 /// Pure Safe Rust line-shift calculation for a single `SynState` entry after buffer edits.
 /// Returns `None` if the entry falls within the invalidated region and should be freed,
@@ -1224,177 +1125,147 @@ fn syn_stack_apply_changes_entry(
     }
     Some((n, change_lnum))
 }
-fn syn_stack_apply_changes_block(
-    block: &mut SynBlock,
-    buffer: reovim_state::typed_refs::BufferRef,
-) {
-    let buffer = buffer.as_ptr();
-    // SAFETY: `buffer` and `block.first` point to live editor structures on the main thread.
-    unsafe {
-        let mod_top = load::<i32>(buffer, syn_hf::buf_mod_top());
-        let mod_bot = load::<i32>(buffer, syn_hf::buf_mod_bot());
-        let mod_xlines = load::<i32>(buffer, syn_hf::buf_mod_xlines());
-        let sync_linebreaks = block.sync_linebreaks;
-        let mut previous: *mut SynState = ptr::null_mut();
-        let mut p = block.first;
-        while !p.is_null() {
+fn syn_stack_apply_changes_block(key: usize, sync_linebreaks: i32, buffer: LiveBuffer<'_>) {
+    let mod_top = buffer.read(buf::MOD_TOP);
+    let mod_bot = buffer.read(buf::MOD_BOT);
+    let mod_xlines = buffer.read(buf::MOD_XLINES);
+    let mut freed = Vec::new();
+    SYN_STORES.with(|stores| {
+        let mut map = stores.borrow_mut();
+        let Some(store) = map.get_mut(&key) else {
+            return;
+        };
+        let entries = &mut store.states.entries;
+        let mut write = 0usize;
+        for read in 0..entries.len() {
             match syn_stack_apply_changes_entry(
-                (*p).lnum,
-                (*p).change_lnum,
+                entries[read].lnum,
+                entries[read].change_lnum,
                 sync_linebreaks,
                 mod_top,
                 mod_bot,
                 mod_xlines,
             ) {
                 None => {
-                    let next = (*p).next;
-                    if previous.is_null() {
-                        block.first = next;
-                    } else {
-                        (*previous).next = next;
-                    }
-                    syn_stack_free_entry(block, &mut *p);
-                    p = next;
-                    continue;
+                    freed.push(mem::take(&mut entries[read]));
                 }
                 Some((new_lnum, new_change_lnum)) => {
-                    (*p).lnum = new_lnum;
-                    (*p).change_lnum = new_change_lnum;
+                    entries[read].lnum = new_lnum;
+                    entries[read].change_lnum = new_change_lnum;
+                    if write != read {
+                        entries.swap(write, read);
+                    }
+                    write += 1;
                 }
             }
-            previous = p;
-            p = (*p).next;
         }
+        entries.truncate(write);
+    });
+    for mut entry in freed {
+        clear_syn_state(&mut entry);
     }
 }
-fn syn_stack_apply_changes(buffer_ref: reovim_state::typed_refs::BufferRef) {
-    let buffer = buffer_ref.as_ptr();
-    // SAFETY: `buffer` and `first_win()` point to live editor structures on the main thread.
-    unsafe {
-        let block = field::<SynBlock>(buffer, syn_hf::buf_s());
-        syn_stack_apply_changes_block(&mut *block, buffer_ref);
-        let mut window = syn_hf::first_win();
-        while !window.is_null() {
-            if load::<*mut c_void>(window, syn_hf::win_buffer()) == buffer
-                && load::<*mut SynBlock>(window, syn_hf::win_s()) != block
-            {
-                syn_stack_apply_changes_block(
-                    &mut *load::<*mut SynBlock>(window, syn_hf::win_s()),
-                    buffer_ref,
-                );
+fn syn_stack_apply_changes(buffer: LiveBuffer<'_>) {
+    let buf_block = buffer.field_ptr(buf::SYNBLOCK).cast::<SynBlock>();
+    let buf_sync_linebreaks = buffer.read(buf::SYN_SYNC_LINEBREAKS);
+    syn_stack_apply_changes_block(block_key(buf_block), buf_sync_linebreaks, buffer);
+    for window in crate::value::window::host::windows_live_iter() {
+        if window.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr) == buffer.as_ptr() {
+            let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
+            if win_block != buf_block && !win_block.is_null() {
+                // SAFETY: `win_block` points to a live window-private `SynBlock`.
+                let win_sync_linebreaks = unsafe { (*win_block).sync_linebreaks };
+                syn_stack_apply_changes_block(block_key(win_block), win_sync_linebreaks, buffer);
             }
-            window = load(window, syn_hf::win_next());
         }
     }
 }
-export!(entry_body "syn_stack_apply_changes", entry_syn_stack_apply_changes, reovim_syn_stack_apply_changes, (buffer:*mut c_void)->(), syn_stack_apply_changes(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)));
-fn syn_stack_cleanup() -> bool {
-    let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
+export!(entry_body "syn_stack_apply_changes", entry_syn_stack_apply_changes, reovim_syn_stack_apply_changes, (buffer:*mut c_void)->(), if let Some(live_buf) = LiveBuffer::from_raw(buffer) { syn_stack_apply_changes(live_buf); });
+fn syn_stack_cleanup(key: usize, buf_lines: i32) -> bool {
     let rows = syn_hf::rows();
-    // SAFETY: `syn_block` and `syn_buf` point to live `SynBlock` / `buf_T` on the main thread.
-    unsafe {
-        if (*syn_block).first.is_null() {
+    let mut freed = Vec::new();
+    let removed = SYN_STORES.with(|stores| {
+        let mut map = stores.borrow_mut();
+        let Some(store) = map.get_mut(&key) else {
+            return false;
+        };
+        let pool = &mut store.states;
+        if pool.entries.is_empty() {
             return false;
         }
-        let distance = if (*syn_block).state_len <= rows {
+        let distance = if pool.target_len <= rows {
             999999
         } else {
-            load::<i32>(syn_buf, syn_hf::buf_lines()) / ((*syn_block).state_len - rows) + 1
+            buf_lines / (pool.target_len - rows) + 1
         };
-        let mut tick = (*syn_block).last_tick;
+        let mut tick = pool.last_tick;
         let mut above = false;
-        let mut previous = (*syn_block).first;
-        let mut p = (*previous).next;
-        while !p.is_null() {
-            if (*previous).lnum + distance > (*p).lnum {
-                if (*p).tick > (*syn_block).last_tick {
-                    if !above || (*p).tick < tick {
-                        tick = (*p).tick;
+        for pair in pool.entries.windows(2) {
+            let (previous, p) = (&pair[0], &pair[1]);
+            if previous.lnum + distance > p.lnum {
+                if p.tick > pool.last_tick {
+                    if !above || p.tick < tick {
+                        tick = p.tick;
                     }
                     above = true;
-                } else if !above && (*p).tick < tick {
-                    tick = (*p).tick;
+                } else if !above && p.tick < tick {
+                    tick = p.tick;
                 }
             }
-            previous = p;
-            p = (*p).next;
         }
         let mut removed = false;
-        previous = (*syn_block).first;
-        p = (*previous).next;
-        while !p.is_null() {
-            if (*p).tick == tick && (*previous).lnum + distance > (*p).lnum {
-                (*previous).next = (*p).next;
-                syn_stack_free_entry(&mut *syn_block, &mut *p);
-                p = previous;
+        let mut write = 1usize;
+        for read in 1..pool.entries.len() {
+            if pool.entries[read].tick == tick
+                && pool.entries[write - 1].lnum + distance > pool.entries[read].lnum
+            {
+                freed.push(mem::take(&mut pool.entries[read]));
                 removed = true;
+            } else {
+                if write != read {
+                    pool.entries.swap(write, read);
+                }
+                write += 1;
             }
-            previous = p;
-            p = (*p).next;
         }
+        pool.entries.truncate(write);
         removed
+    });
+    for mut entry in freed {
+        clear_syn_state(&mut entry);
     }
+    removed
 }
-/// Pure Safe Rust intrusive singly-linked chain builder over a `SynState` slice.
-fn link_syn_state_chain(mut chain: &mut [SynState]) {
-    while let Some((head, tail)) = chain.split_first_mut() {
-        head.next = tail.first_mut().map_or(ptr::null_mut(), ptr::from_mut);
-        chain = tail;
-    }
-}
-
-fn syn_stack_alloc() {
-    let (block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
+fn syn_stack_alloc(key: usize, buf_lines: i32) {
     let rows = syn_hf::rows();
-    // SAFETY: `block` and `syn_buf` point to live `SynBlock` / `buf_T` on the main thread.
-    unsafe {
-        let mut len = (load::<i32>(syn_buf, syn_hf::buf_lines()) / 16 + rows * 2).clamp(150, 1000);
-        if (*block).state_len <= len * 2 && (*block).state_len >= len {
-            return;
-        }
-        len = load::<i32>(syn_buf, syn_hf::buf_lines());
-        len = syn_stack_target_len(len, rows);
-        if !(*block).state_array.is_null() {
-            while (*block).state_len - (*block).free_count + 2 > len && syn_stack_cleanup() {}
-            len = len.max((*block).state_len - (*block).free_count + 2);
-        }
-        let mut pool = Vec::with_capacity(len as usize);
-        pool.resize_with(len as usize, SynState::default);
-        let raw_slice = Box::into_raw(pool.into_boxed_slice());
-        let slice = &mut *raw_slice;
-        let mut count = 0usize;
-        let mut source = (*block).first;
-        if !(*block).state_array.is_null() {
-            while !source.is_null() {
-                let next_source = (*source).next;
-                slice[count] = mem::take(&mut *source);
-                count += 1;
-                source = next_source;
-            }
-        }
-        let (active, free) = slice.split_at_mut(count);
-        link_syn_state_chain(active);
-        link_syn_state_chain(free);
-        let first = active.first_mut().map_or(ptr::null_mut(), ptr::from_mut);
-        let firstfree = free.first_mut().map_or(ptr::null_mut(), ptr::from_mut);
-        let array = raw_slice.cast::<SynState>();
-        (*block).first = first;
-        (*block).free_count = len - count as i32;
-        (*block).firstfree = firstfree;
-        let old_array = (*block).state_array;
-        let old_len = (*block).state_len as usize;
-        if !old_array.is_null() {
-            drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
-                old_array, old_len,
-            )));
-        }
-        (*block).state_array = array;
-        (*block).state_len = len;
+    let mut len = (buf_lines / 16 + rows * 2).clamp(150, 1000);
+    let already_sized = with_store(key, |store| {
+        store.states.allocated
+            && store.states.target_len <= len * 2
+            && store.states.target_len >= len
+    })
+    .unwrap_or(false);
+    if already_sized {
+        return;
     }
+    len = syn_stack_target_len(buf_lines, rows);
+    let allocated = with_store(key, |store| store.states.allocated).unwrap_or(false);
+    if allocated {
+        while with_store(key, |s| s.states.entries.len() as i32 + 2 > len).unwrap_or(false)
+            && syn_stack_cleanup(key, buf_lines)
+        {}
+        let used = with_store(key, |s| s.states.entries.len() as i32).unwrap_or(0);
+        len = len.max(used + 2);
+    }
+    with_store_mut(key, |store| {
+        store.states.target_len = len;
+        store.states.allocated = true;
+    });
 }
-fn store_current_state() -> *mut SynState {
-    let (lnum, syn_block) = with_rt(|rt| (rt.current_lnum, rt.syn_block));
-    let mut state = syn_stack_find_entry(lnum);
+fn store_current_state() -> Option<i32> {
+    let (lnum, syn_block, syn_buf) = with_rt(|rt| (rt.current_lnum, rt.syn_block, rt.syn_buf));
+    let key = block_key(syn_block);
+    let mut state_idx = syn_stack_find_entry(lnum);
     let i = with_rt(|rt| {
         let mut idx = rt.current_state.len() as i32 - 1;
         while idx >= 0 {
@@ -1410,76 +1281,81 @@ fn store_current_state() -> *mut SynState {
         }
         idx
     });
-    // SAFETY: `syn_block` and `state` point to live `SynBlock` / `SynState` entries on the main thread.
-    unsafe {
-        if i >= 0 {
-            if !state.is_null() {
-                if (*syn_block).first == state {
-                    (*syn_block).first = (*state).next;
-                } else {
-                    let mut previous = (*syn_block).first;
-                    while !previous.is_null() && (*previous).next != state {
-                        previous = (*previous).next;
-                    }
-                    if !previous.is_null() {
-                        (*previous).next = (*state).next;
-                    }
-                }
-                syn_stack_free_entry(&mut *syn_block, &mut *state);
-                state = ptr::null_mut();
-            }
-        } else if state.is_null() || (*state).lnum != lnum {
-            if (*syn_block).free_count == 0 {
-                syn_stack_cleanup();
-                state = syn_stack_find_entry(lnum);
-            }
-            if (*syn_block).free_count == 0 {
-                state = ptr::null_mut();
-            } else {
-                let entry = (*syn_block).firstfree;
-                (*syn_block).firstfree = (*entry).next;
-                (*syn_block).free_count -= 1;
-                if state.is_null() {
-                    (*entry).next = (*syn_block).first;
-                    (*syn_block).first = entry;
-                } else {
-                    (*entry).next = (*state).next;
-                    (*state).next = entry;
-                }
-                state = entry;
-                (*state).storage.clear();
-                (*state).lnum = lnum;
+    let mut stored_lnum = None;
+    if i >= 0 {
+        if let Some(idx) = state_idx {
+            let mut removed = SYN_STORES.with(|stores| {
+                let mut map = stores.borrow_mut();
+                map.get_mut(&key)
+                    .filter(|s| idx < s.states.entries.len())
+                    .map(|s| s.states.entries.remove(idx))
+            });
+            if let Some(ref mut state) = removed {
+                clear_syn_state(state);
             }
         }
-        if !state.is_null() {
-            clear_syn_state(&mut *state);
-            let tick = syn_hf::display_tick();
-            with_rt(|rt| {
-                (*state).storage.replace_from(&rt.current_state, |em| {
-                    crate::regex::reovim_ref_extmatch(em)
+    } else {
+        // SAFETY: `syn_buf` is a live `buf_T` during active syntax matching, and `ExtMatch` refs are valid.
+        unsafe {
+            let need_insert = with_store(key, |s| {
+                state_idx.is_none_or(|idx| s.states.entries[idx].lnum != lnum)
+            })
+            .unwrap_or(true);
+            if need_insert {
+                if with_store(key, |s| s.states.free_count() == 0).unwrap_or(true) {
+                    let buf_lines = LiveBuffer::from_raw(syn_buf).map_or(0, LiveBuffer::line_count);
+                    syn_stack_cleanup(key, buf_lines);
+                    state_idx = syn_stack_find_entry(lnum);
+                }
+                state_idx = with_store_mut(key, |s| {
+                    if s.states.free_count() == 0 {
+                        None
+                    } else {
+                        let insert_pos = state_idx.map_or(0, |idx| idx + 1);
+                        let entry = SynState {
+                            lnum,
+                            ..SynState::default()
+                        };
+                        s.states.entries.insert(insert_pos, entry);
+                        Some(insert_pos)
+                    }
                 });
-                (*state).next_flags = rt.current_next_flags;
-                (*state).next_list = rt.current_next_list;
-            });
-            (*state).tick = tick;
-            (*state).change_lnum = 0;
+            }
+            if let Some(idx) = state_idx {
+                let mut prev_state = with_store_mut(key, |s| mem::take(&mut s.states.entries[idx]));
+                clear_syn_state(&mut prev_state);
+                let tick = syn_hf::display_tick();
+                with_rt(|rt| {
+                    prev_state.storage.replace_from(&rt.current_state, |em| {
+                        crate::regex::reovim_ref_extmatch(em)
+                    });
+                    prev_state.next_flags = rt.current_next_flags;
+                    prev_state.next_list = rt.current_next_list;
+                });
+                prev_state.lnum = lnum;
+                prev_state.tick = tick;
+                prev_state.change_lnum = 0;
+                with_store_mut(key, |s| {
+                    s.states.entries[idx] = prev_state;
+                });
+                stored_lnum = Some(lnum);
+            }
         }
     }
     with_rt_mut(|rt| rt.current_state_stored = true);
-    state
+    stored_lnum
 }
-fn load_current_state(from: &SynState) {
+fn load_current_state_from_store(patterns: &[SynPattern], from: &SynState) {
     clear_current_state();
     validate_current_state();
     let saved_items = from.saved_slice();
-    // SAFETY: `syn_block.patterns` and `source.extmatch` are live on the main editor thread.
+    // SAFETY: `source.extmatch` and highlight group IDs are live on the main editor thread.
     unsafe {
         with_rt_mut(|rt| {
             rt.keepend_level = -1;
             if !saved_items.is_empty() {
                 rt.current_state
                     .resize_with(saved_items.len(), StateItem::default);
-                let patterns = ga_slice::<SynPattern>(&(*rt.syn_block).patterns);
                 for (i, source) in saved_items.iter().enumerate() {
                     let si = &mut rt.current_state[i];
                     si.idx = source.idx;
@@ -1528,75 +1404,94 @@ fn syn_stack_equal_slices(
     }
     true
 }
-fn syntax_end_parsing(window: reovim_state::typed_refs::WindowRef, lnum: i32) {
-    let window = window.as_ptr();
+fn syntax_end_parsing(window: LiveWindow<'_>, lnum: i32) {
     let syn_block = with_rt(|rt| rt.syn_block);
-    // SAFETY: `window` and `syn_block` point to live `win_T` / `SynBlock` on the main thread.
-    unsafe {
-        if syn_block != load::<*mut SynBlock>(window, syn_hf::win_s()) {
-            return;
-        }
-        let mut state = syn_stack_find_entry(lnum);
-        if !state.is_null() && (*state).lnum < lnum {
-            state = (*state).next;
-        }
-        if !state.is_null() && (*state).change_lnum != 0 {
-            (*state).change_lnum = lnum;
-        }
+    if syn_block != window.read(win::SYNTAX).cast() {
+        return;
     }
+    let key = block_key(syn_block);
+    SYN_STORES.with(|stores| {
+        let mut map = stores.borrow_mut();
+        let Some(store) = map.get_mut(&key) else {
+            return;
+        };
+        if let Some(idx) = store.states.find_entry(lnum) {
+            let target_idx = if store.states.entries[idx].lnum < lnum {
+                idx + 1
+            } else {
+                idx
+            };
+            if let Some(entry) = store.states.entries.get_mut(target_idx)
+                && entry.change_lnum != 0
+            {
+                entry.change_lnum = lnum;
+            }
+        }
+    });
 }
-export!(entry_body "syntax_end_parsing", entry_syntax_end_parsing, reovim_syntax_end_parsing, (window:*mut c_void,lnum:i32)->(), syntax_end_parsing(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), lnum));
+export!(entry_body "syntax_end_parsing", entry_syntax_end_parsing, reovim_syntax_end_parsing, (window:*mut c_void,lnum:i32)->(), if let Some(live_win) = LiveWindow::from_raw(window) { syntax_end_parsing(live_win, lnum); });
 fn syntax_check_changed(lnum: i32) -> bool {
     let mut changed = true;
-    let (valid, cur_lnum) = with_rt(|rt| (rt.current_state_valid, rt.current_lnum));
+    let (valid, cur_lnum, syn_block) =
+        with_rt(|rt| (rt.current_state_valid, rt.current_lnum, rt.syn_block));
+    let key = block_key(syn_block);
     if valid && lnum == cur_lnum + 1 {
-        let state = syn_stack_find_entry(lnum);
-        // SAFETY: `state` and `rt.syn_block.patterns` / `ExtMatch` pointers are live on the main thread.
-        unsafe {
-            if !state.is_null() && (*state).lnum == lnum {
-                syn_finish_line(false);
-                let equal = with_rt(|rt| {
-                    let saved_slice = (*state).saved_slice();
-                    let cur_slice = rt.current_state.as_slice();
-                    let patterns = ga_slice::<SynPattern>(&(*rt.syn_block).patterns);
-                    syn_stack_equal_slices(
-                        saved_slice,
-                        cur_slice,
-                        (*state).next_list,
-                        rt.current_next_list,
-                        |idx, left, right| {
-                            if left.is_null() || right.is_null() {
-                                return false;
-                            }
-                            let ic = patterns[idx as usize].ic != 0;
-                            for j in 0..10 {
-                                let a = (*left).matches[j];
-                                let b = (*right).matches[j];
-                                if a != b
-                                    && (a.is_null()
-                                        || b.is_null()
-                                        || crate::value::mbyte::reovim_mb_strcmp_ic(
-                                            ic,
-                                            a,
-                                            b,
-                                            1 << 10,
-                                            utf8proc_decompose_char,
-                                            strcmp,
-                                        ) != 0)
-                                {
+        let has_exact = syn_stack_find_entry(lnum)
+            .and_then(|idx| with_store(key, |s| s.states.entries[idx].lnum == lnum))
+            .unwrap_or(false);
+        if has_exact {
+            syn_finish_line(false);
+            // SAFETY: `ExtMatch` pointers in `saved_slice` / `current_state` are live on the main thread.
+            let equal = unsafe {
+                with_store(key, |store| {
+                    let Some(idx) = store.states.find_entry(lnum) else {
+                        return false;
+                    };
+                    let state = &store.states.entries[idx];
+                    if state.lnum != lnum {
+                        return false;
+                    }
+                    with_rt(|rt| {
+                        syn_stack_equal_slices(
+                            state.saved_slice(),
+                            rt.current_state.as_slice(),
+                            state.next_list,
+                            rt.current_next_list,
+                            |pat_idx, left, right| {
+                                if left.is_null() || right.is_null() {
                                     return false;
                                 }
-                            }
-                            true
-                        },
-                    )
-                });
-                if equal {
-                    changed = false;
-                }
-                with_rt_mut(|rt| rt.current_lnum += 1);
-                store_current_state();
+                                let ic = store.patterns[pat_idx as usize].ic != 0;
+                                for j in 0..10 {
+                                    let a = (*left).matches[j];
+                                    let b = (*right).matches[j];
+                                    if a != b
+                                        && (a.is_null()
+                                            || b.is_null()
+                                            || crate::value::mbyte::reovim_mb_strcmp_ic(
+                                                ic,
+                                                a,
+                                                b,
+                                                1 << 10,
+                                                utf8proc_decompose_char,
+                                                strcmp,
+                                            ) != 0)
+                                    {
+                                        return false;
+                                    }
+                                }
+                                true
+                            },
+                        )
+                    })
+                })
+                .unwrap_or(false)
+            };
+            if equal {
+                changed = false;
             }
+            with_rt_mut(|rt| rt.current_lnum += 1);
+            store_current_state();
         }
     }
     changed
@@ -1734,9 +1629,10 @@ fn update_si_end(si: &mut StateItem, startcol: i32, force: bool) {
             si.extmatch,
         );
         if end.line == 0 {
-            if ga_slice::<SynPattern>(&(*syn_block).patterns)[si.idx as usize].flags & HL_ONELINE
-                != 0
-            {
+            let oneline = with_patterns(block_key(syn_block), |pats| {
+                pats[si.idx as usize].flags & HL_ONELINE != 0
+            });
+            if oneline {
                 si.ends = 1;
                 si.match_end.line = current_lnum;
                 si.match_end.col = syn_hf::line_len(syn_buf, current_lnum);
@@ -1776,11 +1672,10 @@ fn pop_current_state() {
     }
 }
 fn syn_update_ends(start_of_line: bool) {
-    // SAFETY: `syn_block.patterns` is a live `GArray` of `SynPattern` on the main thread.
-    unsafe {
-        if start_of_line {
+    if start_of_line {
+        let key = with_rt(|rt| block_key(rt.syn_block));
+        with_patterns(key, |patterns| {
             with_rt_mut(|rt| {
-                let patterns = ga_slice::<SynPattern>(&(*rt.syn_block).patterns);
                 let current_lnum = rt.current_lnum;
                 for si in &mut rt.current_state {
                     if si.idx >= 0
@@ -1794,7 +1689,7 @@ fn syn_update_ends(start_of_line: bool) {
                     }
                 }
             });
-        }
+        });
     }
     let mut i = with_rt(|rt| {
         let mut idx = rt.current_state.len() as i32 - 1;
@@ -1878,9 +1773,9 @@ fn syn_finish_line(syncing: bool) -> bool {
                     )
                 });
                 if si_idx >= 0
-                    && ga_slice::<SynPattern>(&(*syn_block).patterns)[si_idx as usize].flags
-                        & HL_SYNC
-                        != 0
+                    && with_patterns(block_key(syn_block), |pats| {
+                        pats[si_idx as usize].flags & HL_SYNC != 0
+                    })
                 {
                     return true;
                 }
@@ -1907,7 +1802,7 @@ fn get_syntax_attr(column: i32, mut can_spell: Option<&mut bool>, keep_state: bo
                 (*syn_block).spell == 1
             };
         }
-        if (*syn_block).state_array.is_null() {
+        if !with_store(block_key(syn_block), |s| s.states.allocated).unwrap_or(false) {
             return 0;
         }
         let maximum = load::<i64>(syn_buf, syn_hf::buf_smc());
@@ -1955,20 +1850,19 @@ fn did_match_already_in(
         || matched_ids.iter().rev().any(|&id| id == index)
 }
 fn syn_get_id(
-    window_ref: reovim_state::typed_refs::WindowRef,
+    window: LiveWindow<'_>,
     line: i32,
     column: i32,
     trans: i32,
     spell: Option<&mut bool>,
     keep: i32,
 ) -> i32 {
-    let window = window_ref.as_ptr();
+    let win_ptr = window.as_ptr();
     let (syn_win, syn_buf, current_lnum, current_col) =
         with_rt(|rt| (rt.syn_win, rt.syn_buf, rt.current_lnum, rt.current_col));
-    // SAFETY: `window` points to a live `win_T` on the main editor thread.
-    let win_buf = unsafe { load::<*mut c_void>(window, syn_hf::win_buffer()) };
-    if window != syn_win || win_buf != syn_buf || line != current_lnum || column < current_col {
-        syntax_start(window_ref, line);
+    let win_buf = window.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+    if win_ptr != syn_win || win_buf != syn_buf || line != current_lnum || column < current_col {
+        syntax_start(window, line);
     } else if column > current_col {
         with_rt_mut(|rt| rt.next_match_idx = -1);
     }
@@ -1981,7 +1875,7 @@ fn syn_get_id(
         }
     })
 }
-export!(entry_body "syn_get_id", entry_syn_get_id, reovim_syn_get_id, (window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32, syn_get_id(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line, column, trans, spell.as_mut(), keep));
+export!(entry_body "syn_get_id", entry_syn_get_id, reovim_syn_get_id, (window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32, LiveWindow::from_raw(window).map_or(0, |w| syn_get_id(w, line, column, trans, spell.as_mut(), keep)));
 fn get_syntax_info(sequence: &mut i32) -> i32 {
     with_rt(|rt| {
         *sequence = rt.current_seqnr;
@@ -1989,12 +1883,8 @@ fn get_syntax_info(sequence: &mut i32) -> i32 {
     })
 }
 export!(entry_keep_body "get_syntax_info", entry_get_syntax_info, reovim_get_syntax_info, (sequence:*mut i32)->i32, get_syntax_info(&mut *sequence));
-fn syn_get_concealed_id(
-    window_ref: reovim_state::typed_refs::WindowRef,
-    line: i32,
-    column: i32,
-) -> i32 {
-    syn_get_id(window_ref, line, column, 0, None, 0);
+fn syn_get_concealed_id(window: LiveWindow<'_>, line: i32, column: i32) -> i32 {
+    syn_get_id(window, line, column, 0, None, 0);
     let mut sequence = 0;
     if get_syntax_info(&mut sequence) & HL_CONCEAL != 0 {
         sequence
@@ -2002,7 +1892,7 @@ fn syn_get_concealed_id(
         0
     }
 }
-export!(entry_body "syn_get_concealed_id", entry_syn_get_concealed_id, reovim_syn_get_concealed_id, (window:*mut c_void,line:i32,column:i32)->i32, syn_get_concealed_id(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line, column));
+export!(entry_body "syn_get_concealed_id", entry_syn_get_concealed_id, reovim_syn_get_concealed_id, (window:*mut c_void,line:i32,column:i32)->i32, LiveWindow::from_raw(window).map_or(0, |w| syn_get_concealed_id(w, line, column)));
 fn syn_get_stack_item(index: i32) -> i32 {
     let id = with_rt(|rt| {
         (index >= 0)
@@ -2021,16 +1911,15 @@ export!(safe_entry "syn_get_stack_item", entry_syn_get_stack_item, reovim_syn_ge
 fn cur_foldlevel(items: &[StateItem]) -> i32 {
     items.iter().filter(|si| si.flags & HL_FOLD != 0).count() as i32
 }
-fn syn_get_foldlevel(window_ref: reovim_state::typed_refs::WindowRef, line: i32) -> i32 {
-    let window = window_ref.as_ptr();
-    // SAFETY: `window` points to a live `win_T` whose `w_s` is a valid `SynBlock`.
+fn syn_get_foldlevel(window: LiveWindow<'_>, line: i32) -> i32 {
+    // SAFETY: `window`'s `w_s` points to a live `SynBlock` on the main editor thread.
     unsafe {
-        let block = load::<*mut SynBlock>(window, syn_hf::win_s());
+        let block = window.read(win::SYNTAX).cast::<SynBlock>();
         let mut level = 0;
         if (*block).folditems != 0 && !(*block).error && !(*block).slow {
-            syntax_start(window_ref, line);
+            syntax_start(window, line);
             level = with_rt(|rt| cur_foldlevel(&rt.current_state));
-            if (*load::<*mut SynBlock>(window, syn_hf::win_s())).foldlevel == 1 {
+            if (*window.read(win::SYNTAX).cast::<SynBlock>()).foldlevel == 1 {
                 let mut low = level;
                 while !with_rt(|rt| rt.current_finished) {
                     syn_current_attr(false, false, None, false);
@@ -2044,20 +1933,20 @@ fn syn_get_foldlevel(window_ref: reovim_state::typed_refs::WindowRef, line: i32)
                 }
             }
         }
-        let maximum = load::<i64>(window, syn_hf::win_fdn());
+        let maximum = window.read(win::FOLDNESTMAX);
         if i64::from(level) > maximum {
             level = (maximum as i32).max(0);
         }
         level
     }
 }
-export!(entry_body "syn_get_foldlevel", entry_syn_get_foldlevel, reovim_syn_get_foldlevel, (window:*mut c_void,line:i32)->i32, syn_get_foldlevel(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line));
-fn syntax_present(window: reovim_state::typed_refs::WindowRef) -> bool {
-    let window = window.as_ptr();
-    // SAFETY: `syntax_present` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { (*load::<*mut SynBlock>(window, syn_hf::win_s())).is_present() }
+export!(entry_body "syn_get_foldlevel", entry_syn_get_foldlevel, reovim_syn_get_foldlevel, (window:*mut c_void,line:i32)->i32, LiveWindow::from_raw(window).map_or(0, |w| syn_get_foldlevel(w, line)));
+fn syntax_present(window: LiveWindow<'_>) -> bool {
+    let block = window.read(win::SYNTAX).cast::<SynBlock>();
+    // SAFETY: `block` is a live `SynBlock` owned by `window` when non-null.
+    !block.is_null() && unsafe { (*block).is_present() }
 }
-export!(entry_body "syntax_present", entry_syntax_present, reovim_syntax_present, (window:*mut c_void)->bool, syntax_present(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)));
+export!(entry_body "syntax_present", entry_syntax_present, reovim_syntax_present, (window:*mut c_void)->bool, LiveWindow::from_raw(window).is_some_and(syntax_present));
 fn check_state_ends() {
     // SAFETY: `syn_block`, `syn_buf`, and line pointers are live on the main editor thread.
     unsafe {
@@ -2084,18 +1973,19 @@ fn check_state_ends() {
                 if si.flags & 0x40000 != 0 {
                     si.flags |= HL_CONCEAL;
                 }
-                let patterns = ga_slice::<SynPattern>(&(*syn_block).patterns);
-                with_rt_mut(|rt| {
-                    si.seqnr = rt.next_seqnr;
-                    rt.next_seqnr += 1;
-                    let last = rt.current_state.len() - 1;
-                    rt.current_state[last] = si;
-                    update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
-                        reovim_syntax_id_attr(id)
+                with_patterns(block_key(syn_block), |patterns| {
+                    with_rt_mut(|rt| {
+                        si.seqnr = rt.next_seqnr;
+                        rt.next_seqnr += 1;
+                        let last = rt.current_state.len() - 1;
+                        rt.current_state[last] = si;
+                        update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
+                            reovim_syntax_id_attr(id)
+                        });
+                        rt.current_next_list = ptr::null_mut();
+                        rt.next_match_idx = 0;
+                        rt.next_match_col = i32::MAX;
                     });
-                    rt.current_next_list = ptr::null_mut();
-                    rt.next_match_idx = 0;
-                    rt.next_match_col = i32::MAX;
                 });
                 break;
             }
@@ -2122,7 +2012,9 @@ fn check_state_ends() {
                 break;
             };
             if top.idx >= 0
-                && ga_slice::<SynPattern>(&(*syn_block).patterns)[top.idx as usize].kind == 2
+                && with_patterns(block_key(syn_block), |pats| {
+                    pats[top.idx as usize].kind == 2
+                })
                 && top.flags & (HL_MATCH | HL_KEEPEND) == 0
             {
                 update_si_end(&mut top, col, true);
@@ -2173,9 +2065,10 @@ fn push_next_match() {
             rt.next_match_extmatch,
         )
     });
-    // SAFETY: `syn_block.patterns` and `match_extmatch` are live on the main editor thread.
+    // SAFETY: `syn_block` patterns and `match_extmatch` are live on the main editor thread.
     unsafe {
-        let pat = ga_slice::<SynPattern>(&(*syn_block).patterns)[next_match_idx as usize];
+        let key = block_key(syn_block);
+        let pat = with_patterns(key, |pats| pats[next_match_idx as usize]);
         push_current_state(next_match_idx);
         let mut si = with_rt_mut(|rt| {
             let last_idx = rt.current_state.len() - 1;
@@ -2207,45 +2100,47 @@ fn push_next_match() {
             si.end_of_end = eoe_pos;
             si.end_idx = end_idx;
         }
-        let saved_flags = with_rt_mut(|rt| {
-            let last = rt.current_state.len() - 1;
-            rt.current_state[last] = si;
-            if pat.kind == 2 && pat.flags & HL_ONELINE == 0 {
+        let saved_flags = with_patterns(key, |patterns| {
+            with_rt_mut(|rt| {
+                let last = rt.current_state.len() - 1;
+                rt.current_state[last] = si;
+                if pat.kind == 2 && pat.flags & HL_ONELINE == 0 {
+                    check_keepend_slice(&mut rt.current_state, rt.keepend_level);
+                }
+                if rt.keepend_level < 0 && rt.current_state[last].flags & HL_KEEPEND != 0 {
+                    rt.keepend_level = last as i32;
+                }
                 check_keepend_slice(&mut rt.current_state, rt.keepend_level);
-            }
-            if rt.keepend_level < 0 && rt.current_state[last].flags & HL_KEEPEND != 0 {
-                rt.keepend_level = last as i32;
-            }
-            check_keepend_slice(&mut rt.current_state, rt.keepend_level);
-            let patterns = ga_slice(&(*rt.syn_block).patterns);
-            update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
-                reovim_syntax_id_attr(id)
-            });
-            rt.current_state[last].flags & (HL_CONCEAL | 0x40000)
+                update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
+                    reovim_syntax_id_attr(id)
+                });
+                rt.current_state[last].flags & (HL_CONCEAL | 0x40000)
+            })
         });
         if pat.kind == 2 && pat.match_id != 0 {
             push_current_state(next_match_idx);
-            with_rt_mut(|rt| {
-                let last = rt.current_state.len() - 1;
-                let si = &mut rt.current_state[last];
-                si.highlight_start = h_startpos;
-                si.start_col = current_col;
-                si.match_lnum = current_lnum;
-                si.match_end = eos_pos;
-                si.highlight_end = eos_pos;
-                si.ends = 1;
-                si.end_idx = 0;
-                si.flags = HL_MATCH | saved_flags;
-                si.seqnr = rt.next_seqnr;
-                rt.next_seqnr += 1;
-                if si.flags & 0x40000 != 0 {
-                    si.flags |= HL_CONCEAL;
-                }
-                si.next_list = ptr::null_mut();
-                check_keepend_slice(&mut rt.current_state, rt.keepend_level);
-                let patterns = ga_slice(&(*rt.syn_block).patterns);
-                update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
-                    reovim_syntax_id_attr(id)
+            with_patterns(key, |patterns| {
+                with_rt_mut(|rt| {
+                    let last = rt.current_state.len() - 1;
+                    let si = &mut rt.current_state[last];
+                    si.highlight_start = h_startpos;
+                    si.start_col = current_col;
+                    si.match_lnum = current_lnum;
+                    si.match_end = eos_pos;
+                    si.highlight_end = eos_pos;
+                    si.ends = 1;
+                    si.end_idx = 0;
+                    si.flags = HL_MATCH | saved_flags;
+                    si.seqnr = rt.next_seqnr;
+                    rt.next_seqnr += 1;
+                    if si.flags & 0x40000 != 0 {
+                        si.flags |= HL_CONCEAL;
+                    }
+                    si.next_list = ptr::null_mut();
+                    check_keepend_slice(&mut rt.current_state, rt.keepend_level);
+                    update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
+                        reovim_syntax_id_attr(id)
+                    });
                 });
             });
         }
@@ -2288,7 +2183,8 @@ fn syn_regexec(
                 time.matched += 1;
             }
         }
-        let block = load::<*mut SynBlock>(syn_win, syn_hf::win_s());
+        let block = LiveWindow::from_raw(syn_win)
+            .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast::<SynBlock>());
         if timed_out != 0 && !(*block).slow {
             (*block).slow = true;
             let text = syn_hf::translate(
@@ -2337,7 +2233,7 @@ fn syn_apply_match_offset(
     let buf = with_rt(|rt| rt.syn_buf);
     // SAFETY: `buf` points to a live `buf_T` whose line pointers are valid for `result.line`.
     unsafe {
-        let max_lines = load::<i32>(buf, syn_hf::buf_lines());
+        let max_lines = LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
         if result.line > max_lines {
             if is_start {
                 result.line = max_lines;
@@ -2350,32 +2246,34 @@ fn syn_apply_match_offset(
         if offset != 0 {
             let base = syn_hf::line(buf, result.line);
             let line_len = syn_hf::line_len(buf, result.line).max(0) as usize;
+            let line_bytes = core::slice::from_raw_parts(base, line_len);
             column = step_line_by_chars(
                 line_len,
                 column.max(0) as usize,
                 offset,
-                |col| syn_hf::advance(base.add(col)) as usize,
-                |col| syn_hf::head_off(base, base.add(col - 1)) as usize + 1,
+                |col| syn_hf::advance_slice(&line_bytes[col..]) as usize,
+                |col| crate::value::mbyte::utf_head_off_slice(line_bytes, col - 1) + 1,
             ) as i32;
         }
         result.col = column;
     }
 }
-fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
-    let window = window_ref.as_ptr();
-    // SAFETY: `window` points to a live `win_T` with live `SynBlock`, `buf_T`, and `SynState` pointers.
+fn syntax_start(window: LiveWindow<'_>, line: i32) {
+    let win_ptr = window.as_ptr();
+    // SAFETY: `window` points to a live `win_T` with live `SynBlock`, `buf_T`, and `ExtMatch` pointers.
     unsafe {
-        let mut last_valid = ptr::null_mut();
-        let mut last_min_valid = ptr::null_mut();
-        let mut previous: *mut SynState = ptr::null_mut();
-        let win_block = load::<*mut SynBlock>(window, syn_hf::win_s());
-        let win_buf = load::<*mut c_void>(window, syn_hf::win_buffer());
+        let mut last_valid_lnum = None;
+        let mut last_min_valid_lnum = None;
+        let mut previous_lnum: Option<i32> = None;
+        let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
+        let win_buf_live = window.buffer();
+        let win_buf = win_buf_live.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
         let (cur_block, cur_buf) = with_rt_mut(|rt| {
             rt.current_sub_char = 0;
             (rt.syn_block, rt.syn_buf)
         });
-        let tick_changed = cur_buf.is_null()
-            || syn_hf::changedtick() != load::<i64>(cur_buf, syn_hf::buf_changedtick());
+        let tick_changed =
+            LiveBuffer::from_raw(cur_buf).is_none_or(|b| syn_hf::changedtick() != b.changedtick());
         if cur_block != win_block || cur_buf != win_buf || tick_changed {
             invalidate_current_state();
             with_rt_mut(|rt| {
@@ -2383,17 +2281,20 @@ fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
                 rt.syn_block = win_block;
             });
         }
-        let (syn_block, syn_buf) = with_rt_mut(|rt| {
-            rt.syn_win = window;
-            (rt.syn_block, rt.syn_buf)
+        let syn_block = with_rt_mut(|rt| {
+            rt.syn_win = win_ptr;
+            rt.syn_block
         });
-        syn_hf::set_changedtick(load(syn_buf, syn_hf::buf_changedtick()));
-        syn_stack_alloc();
-        if (*syn_block).state_array.is_null() {
+        let key = block_key(syn_block);
+        syn_hf::set_changedtick(win_buf_live.map_or(0, LiveBuffer::changedtick));
+        let max_lines = win_buf_live.map_or(0, LiveBuffer::line_count);
+        syn_stack_alloc(key, max_lines);
+        if !with_store(key, |s| s.states.allocated).unwrap_or(false) {
             return;
         }
-        (*syn_block).last_tick = syn_hf::display_tick();
-        let max_lines = load::<i32>(syn_buf, syn_hf::buf_lines());
+        let tick = syn_hf::display_tick();
+        (*syn_block).last_tick = tick;
+        with_store_mut(key, |s| s.states.last_tick = tick);
         let (valid, cur_lnum) = with_rt(|rt| (rt.current_state_valid, rt.current_lnum));
         if valid && cur_lnum < line && cur_lnum < max_lines {
             syn_finish_line(false);
@@ -2407,26 +2308,32 @@ fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
         } else {
             invalidate_current_state();
         }
-        if !with_rt(|rt| rt.current_state_valid) && !(*syn_block).state_array.is_null() {
-            let mut p = (*syn_block).first;
-            while !p.is_null() {
-                if (*p).lnum > line {
-                    break;
+        if !with_rt(|rt| rt.current_state_valid) {
+            let sync_minlines = (*syn_block).sync_minlines;
+            with_store(key, |store| {
+                if !store.states.allocated {
+                    return;
                 }
-                if (*p).change_lnum == 0 {
-                    last_valid = p;
-                    if (*p).lnum >= line - (*syn_block).sync_minlines {
-                        last_min_valid = p;
+                for entry in &store.states.entries {
+                    if entry.lnum > line {
+                        break;
+                    }
+                    if entry.change_lnum == 0 {
+                        last_valid_lnum = Some(entry.lnum);
+                        if entry.lnum >= line - sync_minlines {
+                            last_min_valid_lnum = Some(entry.lnum);
+                        }
                     }
                 }
-                p = (*p).next;
-            }
-            if !last_min_valid.is_null() {
-                load_current_state(&*last_min_valid);
-            }
+                if let Some(min_lnum) = last_min_valid_lnum
+                    && let Some(idx) = store.states.find_entry(min_lnum)
+                {
+                    load_current_state_from_store(&store.patterns, &store.states.entries[idx]);
+                }
+            });
         }
         let first_stored = if !with_rt(|rt| rt.current_state_valid) {
-            syn_sync(window_ref, line, last_valid.as_ref());
+            syn_sync(window, line, last_valid_lnum);
             let cur_lnum = with_rt(|rt| rt.current_lnum);
             if cur_lnum == 1 {
                 1
@@ -2437,10 +2344,11 @@ fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
             with_rt(|rt| rt.current_lnum)
         };
         let rows = syn_hf::rows();
-        let distance = if (*syn_block).state_len <= rows {
+        let target_len = with_store(key, |s| s.states.target_len).unwrap_or(0);
+        let distance = if target_len <= rows {
             999999
         } else {
-            load::<i32>(syn_buf, syn_hf::buf_lines()) / ((*syn_block).state_len - rows) + 1
+            max_lines / (target_len - rows) + 1
         };
         while with_rt(|rt| rt.current_lnum) < line {
             syn_start_line();
@@ -2450,33 +2358,29 @@ fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
                 rt.current_lnum
             });
             if cur_lnum >= first_stored {
-                if previous.is_null() {
-                    previous = syn_stack_find_entry(cur_lnum - 1);
+                if previous_lnum.is_none() {
+                    previous_lnum = syn_stack_find_entry(cur_lnum - 1)
+                        .and_then(|idx| with_store(key, |s| s.states.entries[idx].lnum));
                 }
-                let mut state = if previous.is_null() {
-                    (*syn_block).first
-                } else {
-                    previous
-                };
-                while !state.is_null() && (*state).lnum < cur_lnum {
-                    state = (*state).next;
-                }
-                if !state.is_null()
-                    && (*state).lnum == cur_lnum
-                    && with_rt(|rt| {
-                        let saved_slice = (*state).saved_slice();
-                        let cur_slice = rt.current_state.as_slice();
-                        let patterns = ga_slice::<SynPattern>(&(*rt.syn_block).patterns);
+                let matched_prev = with_store_mut(key, |store| {
+                    let idx = store.states.entries.partition_point(|e| e.lnum < cur_lnum);
+                    if idx >= store.states.entries.len()
+                        || store.states.entries[idx].lnum != cur_lnum
+                    {
+                        return None;
+                    }
+                    let equal = with_rt(|rt| {
+                        let state = &store.states.entries[idx];
                         syn_stack_equal_slices(
-                            saved_slice,
-                            cur_slice,
-                            (*state).next_list,
+                            state.saved_slice(),
+                            rt.current_state.as_slice(),
+                            state.next_list,
                             rt.current_next_list,
-                            |idx, left, right| {
+                            |pat_idx, left, right| {
                                 if left.is_null() || right.is_null() {
                                     return false;
                                 }
-                                let ic = patterns[idx as usize].ic != 0;
+                                let ic = store.patterns[pat_idx as usize].ic != 0;
                                 for j in 0..10 {
                                     let a = (*left).matches[j];
                                     let b = (*right).matches[j];
@@ -2498,24 +2402,32 @@ fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
                                 true
                             },
                         )
-                    })
-                {
-                    previous = state;
-                    while !state.is_null() && (*state).change_lnum <= cur_lnum {
-                        if (*state).lnum <= line {
-                            previous = state;
-                        } else if (*state).change_lnum == 0 {
+                    });
+                    if !equal {
+                        return None;
+                    }
+                    let mut prev_idx = idx;
+                    let mut s_idx = idx;
+                    while s_idx < store.states.entries.len()
+                        && store.states.entries[s_idx].change_lnum <= cur_lnum
+                    {
+                        if store.states.entries[s_idx].lnum <= line {
+                            prev_idx = s_idx;
+                        } else if store.states.entries[s_idx].change_lnum == 0 {
                             break;
                         }
-                        (*state).change_lnum = 0;
-                        state = (*state).next;
+                        store.states.entries[s_idx].change_lnum = 0;
+                        s_idx += 1;
                     }
-                    load_current_state(&*previous);
-                } else if previous.is_null()
-                    || cur_lnum == line
-                    || cur_lnum >= (*previous).lnum + distance
+                    load_current_state_from_store(&store.patterns, &store.states.entries[prev_idx]);
+                    Some(store.states.entries[prev_idx].lnum)
+                });
+                if let Some(new_prev) = matched_prev {
+                    previous_lnum = Some(new_prev);
+                } else if previous_lnum
+                    .is_none_or(|prev| cur_lnum == line || cur_lnum >= prev + distance)
                 {
-                    previous = store_current_state();
+                    previous_lnum = store_current_state();
                 }
             }
             syn_hf::poll();
@@ -2527,17 +2439,12 @@ fn syntax_start(window_ref: reovim_state::typed_refs::WindowRef, line: i32) {
         syn_start_line();
     }
 }
-export!(entry_keep_body "syntax_start", entry_syntax_start, reovim_syntax_start, (window:*mut c_void,line:i32)->(), syntax_start(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line));
-fn syn_sync(
-    window: reovim_state::typed_refs::WindowRef,
-    mut start_line: i32,
-    last_valid: Option<&SynState>,
-) {
-    let window = window.as_ptr();
-    let last_valid: *mut SynState =
-        last_valid.map_or(ptr::null_mut(), |s| (s as *const SynState).cast_mut());
+export!(entry_keep_body "syntax_start", entry_syntax_start, reovim_syntax_start, (window:*mut c_void,line:i32)->(), if let Some(live_win) = LiveWindow::from_raw(window) { syntax_start(live_win, line); });
+fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option<i32>) {
+    let win_ptr = window.as_ptr();
     let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
-    // SAFETY: `window`, `syn_block`, `syn_buf`, and `last_valid` point to live editor structures.
+    let key = block_key(syn_block);
+    // SAFETY: `window`, `syn_block`, and `syn_buf` point to live editor structures.
     unsafe {
         let mut found_flags = 0;
         let mut found_index = 0;
@@ -2566,7 +2473,7 @@ fn syn_sync(
         with_rt_mut(|rt| rt.current_lnum = start_line);
         if (*syn_block).sync_flags & 1 != 0 {
             let saved_window = syn_hf::curwin();
-            syn_hf::set_curwin(window);
+            syn_hf::set_curwin(win_ptr);
             let saved_buffer = syn_hf::curbuf();
             syn_hf::set_curbuf(syn_buf);
             while start_line > 1 {
@@ -2580,32 +2487,34 @@ fn syn_sync(
                 start_line -= 1;
             }
             with_rt_mut(|rt| rt.current_lnum = start_line);
-            let cursor = load::<[i32; 3]>(window, syn_hf::win_cursor());
-            let position = field::<[i32; 3]>(window, syn_hf::win_cursor());
-            (*position)[0] = start_line;
-            (*position)[1] = 0;
+            let cursor = window.read(win::CURSOR);
+            let position = field::<reovim_base::Position>(win_ptr, win::CURSOR.offset());
+            (*position).line = start_line;
+            (*position).col = 0;
             if !reovim_edit::value::cindent::retired::native_find_start_comment(
                 (*syn_block).sync_maxlines,
             )
             .is_null()
             {
-                let patterns = ga_slice::<SynPattern>(&(*syn_block).patterns);
-                for index in (0..patterns.len() as i32).rev() {
-                    let pat = &patterns[index as usize];
-                    if pat.syn.id == (*syn_block).sync_id && pat.kind == 2 {
-                        validate_current_state();
-                        push_current_state(index);
-                        with_rt_mut(|rt| {
-                            let last = rt.current_state.len() - 1;
-                            update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
-                                reovim_syntax_id_attr(id)
+                let sync_id = (*syn_block).sync_id;
+                with_patterns(key, |patterns| {
+                    for index in (0..patterns.len() as i32).rev() {
+                        let pat = &patterns[index as usize];
+                        if pat.syn.id == sync_id && pat.kind == 2 {
+                            validate_current_state();
+                            push_current_state(index);
+                            with_rt_mut(|rt| {
+                                let last = rt.current_state.len() - 1;
+                                update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
+                                    reovim_syntax_id_attr(id)
+                                });
                             });
-                        });
-                        break;
+                            break;
+                        }
                     }
-                }
+                });
             }
-            *field::<[i32; 3]>(window, syn_hf::win_cursor()) = cursor;
+            *field::<reovim_base::Position>(win_ptr, win::CURSOR.offset()) = cursor;
             syn_hf::set_curwin(saved_window);
             syn_hf::set_curbuf(saved_buffer);
         } else if (*syn_block).sync_flags & 2 != 0 {
@@ -2629,8 +2538,17 @@ fn syn_sync(
                     with_rt_mut(|rt| rt.current_lnum = start_line);
                     break;
                 }
-                if !last_valid.is_null() && line == (*last_valid).lnum {
-                    load_current_state(&*last_valid);
+                if last_valid_lnum == Some(line) {
+                    with_store(key, |store| {
+                        if let Some(idx) = store.states.find_entry(line)
+                            && store.states.entries[idx].lnum == line
+                        {
+                            load_current_state_from_store(
+                                &store.patterns,
+                                &store.states.entries[idx],
+                            );
+                        }
+                    });
                     break;
                 }
                 if line > 1 && syn_match_linecont(line - 1) != 0 {
@@ -2660,8 +2578,7 @@ fn syn_sync(
                             found_flags = 0;
                             found_index = -1;
                         } else {
-                            let pat =
-                                ga_slice::<SynPattern>(&(*syn_block).patterns)[si.idx as usize];
+                            let pat = with_patterns(key, |pats| pats[si.idx as usize]);
                             found_flags = pat.flags;
                             found_index = pat.sync_idx;
                         }
@@ -2694,11 +2611,12 @@ fn syn_sync(
                     clear_current_state();
                     if found_index >= 0 {
                         push_current_state(found_index);
-                        let patterns = ga_slice::<SynPattern>(&(*syn_block).patterns);
-                        with_rt_mut(|rt| {
-                            let last = rt.current_state.len() - 1;
-                            update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
-                                reovim_syntax_id_attr(id)
+                        with_patterns(key, |patterns| {
+                            with_rt_mut(|rt| {
+                                let last = rt.current_state.len() - 1;
+                                update_si_attr_in(&mut rt.current_state, patterns, last, |id| {
+                                    reovim_syntax_id_attr(id)
+                                });
                             });
                         });
                     }
@@ -2759,25 +2677,31 @@ pub struct Keyword {
     name: [u8; 0],
 }
 fn window_block() -> *mut SynBlock {
-    // SAFETY: `curwin()` points to the active live `win_T` on the main editor thread.
-    unsafe { load(syn_hf::curwin(), syn_hf::win_s()) }
+    crate::value::window::host::curwin_live()
+        .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast())
 }
 fn is_empty_hash_item(item: &crate::hashtab::HashItem) -> bool {
     item.key.is_null() || item.key == syn_hf::hash_removed()
 }
-fn syn_clear_pattern(block: &SynBlock, index: i32) {
-    // SAFETY: `syn_clear_pattern` upholds native syntax pointer, GArray, and host lifetime invariants.
+fn syn_clear_pattern_entry(pat: &SynPattern, prev_kind: Option<u8>) {
+    // SAFETY: `pat` owns valid C pattern/regexp/list allocations on the main thread.
     unsafe {
-        let pats = ga_slice::<SynPattern>(&block.patterns);
-        let pat = &pats[index as usize];
         crate::allocation::xfree(pat.pattern.cast());
         syn_hf::regfree(pat.prog.cast());
-        if index == 0 || pats[(index - 1) as usize].kind != 2 {
+        if prev_kind != Some(2) {
             crate::allocation::xfree(pat.cont_list.cast());
             crate::allocation::xfree(pat.next_list.cast());
             crate::allocation::xfree(pat.syn.cont_in_list.cast());
         }
     }
+}
+fn syn_clear_pattern(block: &SynBlock, index: i32) {
+    let (pat, prev_kind) = with_patterns(block_key(block), |pats| {
+        let idx = index as usize;
+        let prev = idx.checked_sub(1).map(|p| pats[p].kind);
+        (pats[idx], prev)
+    });
+    syn_clear_pattern_entry(&pat, prev_kind);
 }
 /// Sentinel `SynPattern.sync_idx` value meaning `grouphere NONE` / `groupthere NONE` (no target).
 const NONE_IDX: i32 = -2;
@@ -2799,18 +2723,18 @@ fn adjust_sync_indices_on_remove(patterns: &mut [SynPattern], removed_index: i32
 }
 
 fn syn_remove_pattern(block: &mut SynBlock, index: i32) {
-    // SAFETY: `syn_remove_pattern` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        if ga_slice::<SynPattern>(&block.patterns)[index as usize].flags & HL_FOLD != 0 {
-            block.folditems -= 1;
-        }
-        syn_clear_pattern(block, index);
-        let new_len = remove_pattern_at_slice(
-            ga_slice_mut::<SynPattern>(&mut block.patterns),
-            index as usize,
-        );
-        block.patterns.len = new_len as i32;
+    let key = block_key(block);
+    let is_fold = with_patterns(key, |pats| pats[index as usize].flags & HL_FOLD != 0);
+    if is_fold {
+        block.folditems -= 1;
     }
+    syn_clear_pattern(block, index);
+    let new_len = with_store_mut(key, |store| {
+        let new_len = remove_pattern_at_slice(&mut store.patterns, index as usize);
+        store.patterns.truncate(new_len);
+        new_len
+    });
+    block.patterns.len = new_len as i32;
 }
 fn syn_clear_keyword(id: i32, table: &mut HashTable) {
     // SAFETY: `syn_clear_keyword` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -2892,6 +2816,13 @@ fn clear_keywtab(table: &mut HashTable) {
     }
 }
 fn syntax_clear(block: &mut SynBlock) {
+    let key = block_key(block);
+    let (patterns, clusters) = with_store_mut(key, |store| {
+        (
+            mem::take(&mut store.patterns),
+            mem::take(&mut store.clusters),
+        )
+    });
     // SAFETY: `block` owns live `keywords`, `patterns`, `clusters`, and `linecont_*` allocations.
     unsafe {
         block.error = false;
@@ -2903,19 +2834,17 @@ fn syntax_clear(block: &mut SynBlock) {
         block.conceal = 0;
         clear_keywtab(&mut block.keywords);
         clear_keywtab(&mut block.keywords_ic);
-        for index in (0..block.patterns.len).rev() {
-            syn_clear_pattern(block, index);
+        for index in (0..patterns.len()).rev() {
+            let prev_kind = index.checked_sub(1).map(|p| patterns[p].kind);
+            syn_clear_pattern_entry(&patterns[index], prev_kind);
         }
-        garray::clear(ptr::addr_of_mut!(block.patterns));
-        for entry in ga_slice_mut::<SynCluster>(&mut block.clusters)
-            .iter_mut()
-            .rev()
-        {
+        block.patterns.len = 0;
+        for entry in clusters.iter().rev() {
             crate::allocation::xfree(entry.name.cast());
             crate::allocation::xfree(entry.upper.cast());
             crate::allocation::xfree(entry.list.cast());
         }
-        garray::clear(ptr::addr_of_mut!(block.clusters));
+        block.clusters.len = 0;
         block.spell_cluster = 0;
         block.nospell_cluster = 0;
         block.sync_flags = 0;
@@ -2936,58 +2865,68 @@ fn syntax_clear(block: &mut SynBlock) {
 }
 export!(entry_body "syntax_clear", entry_syntax_clear, reovim_syntax_clear, (block:*mut SynBlock)->(), syntax_clear(&mut *block));
 fn syntax_sync_clear() {
-    // SAFETY: `syntax_sync_clear` upholds native syntax pointer, GArray, and host lifetime invariants.
+    let block = window_block();
+    let syncing_indices: Vec<i32> = with_patterns(block_key(block), |pats| {
+        pats.iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, p)| p.syncing)
+            .map(|(i, _)| i as i32)
+            .collect()
+    });
+    // SAFETY: `window_block()` is live on the main editor thread.
     unsafe {
-        for i in (0..(*window_block()).patterns.len).rev() {
-            if ga_slice::<SynPattern>(&(*window_block()).patterns)[i as usize].syncing {
-                syn_remove_pattern(&mut *window_block(), i);
-            }
+        for i in syncing_indices {
+            syn_remove_pattern(&mut *block, i);
         }
-        (*window_block()).sync_flags = 0;
-        (*window_block()).sync_minlines = 0;
-        (*window_block()).sync_maxlines = 0;
-        (*window_block()).sync_linebreaks = 0;
-        syn_hf::regfree((*window_block()).linecont_prog.cast());
-        (*window_block()).linecont_prog = ptr::null_mut();
-        crate::allocation::xfree((*window_block()).linecont_pattern.cast());
-        (*window_block()).linecont_pattern = ptr::null_mut();
-        syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
-        syn_stack_free_all(&mut *window_block());
+        (*block).sync_flags = 0;
+        (*block).sync_minlines = 0;
+        (*block).sync_maxlines = 0;
+        (*block).sync_linebreaks = 0;
+        syn_hf::regfree((*block).linecont_prog.cast());
+        (*block).linecont_prog = ptr::null_mut();
+        crate::allocation::xfree((*block).linecont_pattern.cast());
+        (*block).linecont_pattern = ptr::null_mut();
+        syn_hf::clear_option(field(block.cast(), syn_hf::block_isk()));
+        syn_stack_free_all(&mut *block);
     }
 }
 fn syn_clear_one(id: i32, syncing: bool) {
-    // SAFETY: `syn_clear_one` upholds native syntax pointer, GArray, and host lifetime invariants.
+    let block = window_block();
+    let matching_indices: Vec<i32> = with_patterns(block_key(block), |pats| {
+        pats.iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, p)| i32::from(p.syn.id) == id && p.syncing == syncing)
+            .map(|(i, _)| i as i32)
+            .collect()
+    });
+    // SAFETY: `window_block()` is live on the main editor thread.
     unsafe {
         if !syncing {
-            syn_clear_keyword(id, &mut (*window_block()).keywords);
-            syn_clear_keyword(id, &mut (*window_block()).keywords_ic);
+            syn_clear_keyword(id, &mut (*block).keywords);
+            syn_clear_keyword(id, &mut (*block).keywords_ic);
         }
-        for index in (0..(*window_block()).patterns.len).rev() {
-            let pat = ptr::addr_of_mut!(
-                ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns)[index as usize]
-            );
-            if i32::from((*pat).syn.id) != id || (*pat).syncing != syncing {
-                continue;
-            }
-            syn_remove_pattern(&mut *window_block(), index);
+        for index in matching_indices {
+            syn_remove_pattern(&mut *block, index);
         }
     }
 }
-fn reset_synblock(window: reovim_state::typed_refs::WindowRef) {
-    let window = window.as_ptr();
-    // SAFETY: `reset_synblock` upholds native syntax pointer, GArray, and host lifetime invariants.
+fn reset_synblock(window: LiveWindow<'_>) {
+    let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
+    let buf_block = window.buffer().map_or(ptr::null_mut(), |b| {
+        b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>()
+    });
+    // SAFETY: `win_block` is a live window-private `SynBlock` when `win_block != buf_block`.
     unsafe {
-        if load::<*mut SynBlock>(window, syn_hf::win_s())
-            != field::<SynBlock>(load(window, syn_hf::win_buffer()), syn_hf::buf_s())
-        {
-            syntax_clear(&mut *load::<*mut SynBlock>(window, syn_hf::win_s()));
-            crate::allocation::xfree(load::<*mut c_void>(window, syn_hf::win_s()));
-            *field::<*mut SynBlock>(window, syn_hf::win_s()) =
-                field(load(window, syn_hf::win_buffer()), syn_hf::buf_s());
+        if win_block != buf_block {
+            syntax_clear(&mut *win_block);
+            crate::allocation::xfree(win_block.cast());
+            *field::<*mut SynBlock>(window.as_ptr(), win::SYNTAX.offset()) = buf_block;
         }
     }
 }
-export!(entry_body "reset_synblock", entry_reset_synblock, reovim_reset_synblock, (window:*mut c_void)->(), reset_synblock(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)));
+export!(entry_body "reset_synblock", entry_reset_synblock, reovim_reset_synblock, (window:*mut c_void)->(), if let Some(live_win) = LiveWindow::from_raw(window) { reset_synblock(live_win); });
 unsafe fn add_keyword(
     name: &core::ffi::CStr,
     id: i32,
@@ -3078,7 +3017,7 @@ fn decode_id_list_prefix(first: i16, inc_tag: i32, flags: i32) -> Option<bool> {
     matches.then_some(false)
 }
 unsafe fn in_id_list(si_idx: Option<usize>, list: *mut i16, syn: &SpSyn, flags: i32) -> i32 {
-    // SAFETY: `list` and `syn_block` GArrays are live on the main editor thread.
+    // SAFETY: `list` and `syn_block` are live on the main editor thread.
     unsafe {
         let id = syn.id;
         if let Some(mut idx) = si_idx
@@ -3092,7 +3031,7 @@ unsafe fn in_id_list(si_idx: Option<usize>, list: *mut i16, syn: &SpSyn, flags: 
                 (rt.current_state[idx].idx, rt.syn_block)
             });
             if pat_idx >= 0 {
-                let pat_syn = ga_slice::<SynPattern>(&(*syn_block).patterns)[pat_idx as usize];
+                let pat_syn = with_patterns(block_key(syn_block), |pats| pats[pat_idx as usize]);
                 if in_id_list(None, syn.cont_in_list, &pat_syn.syn, pat_syn.flags) != 0 {
                     return 1;
                 }
@@ -3113,14 +3052,15 @@ unsafe fn in_id_list(si_idx: Option<usize>, list: *mut i16, syn: &SpSyn, flags: 
         };
         let search = if positive { ids } else { rest };
         let syn_block = with_rt(|rt| rt.syn_block);
+        let key = block_key(syn_block);
         for &value in search {
             if value == id {
                 return i32::from(positive);
             }
             if value >= 23000 {
-                let nested = ga_slice::<SynCluster>(&(*syn_block).clusters)
-                    [(i32::from(value) - 23000) as usize]
-                    .list;
+                let nested = with_clusters(key, |clusters| {
+                    clusters[(i32::from(value) - 23000) as usize].list
+                });
                 if !nested.is_null() && syn_hf::depth() < 30 {
                     syn_hf::set_depth(syn_hf::depth() + 1);
                     let found = in_id_list(None, nested, syn, flags);
@@ -3182,8 +3122,10 @@ unsafe fn syntax_word(text: *const u8, buffer: *mut c_void) -> bool {
     unsafe {
         let byte = *text;
         if byte < 128 {
-            let chartab = &*field::<[u64; 4]>(buffer, syn_hf::buf_chartab());
-            syn_chartab_is_ascii_word(chartab, byte)
+            let chartab = LiveBuffer::from_raw(buffer)
+                .expect("live syntax buffer")
+                .read(buf::CHARTAB);
+            syn_chartab_is_ascii_word(&chartab, byte)
         } else {
             syn_hf::word(text.cast_mut(), buffer)
         }
@@ -3206,14 +3148,14 @@ unsafe fn check_keyword_id(
     // SAFETY: `line` is NUL-terminated, and `syn_buf` / `block` are live on the main thread.
     unsafe {
         let text = line.add(start as usize);
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         let mut len = 0;
         loop {
-            let at = text.add(len as usize);
+            let tail = &text_bytes[len as usize..];
             // An ASCII base can still own following combining characters.
-            len += if *at != 0 && (*at).is_ascii() && (*at.add(1)).is_ascii() {
-                1
-            } else {
-                syn_hf::advance(at)
+            len += match tail {
+                [a, b, ..] if a.is_ascii() && b.is_ascii() => 1,
+                _ => syn_hf::advance_slice(tail),
             };
             // No syntax keyword can exceed the existing 80-byte key limit.
             if len > 80 {
@@ -3299,7 +3241,6 @@ fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) 
     out[pos] = 0;
     pos
 }
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 use crate::startup::globals_retired;
@@ -3402,7 +3343,7 @@ use crate::highlight_group::boundary::syn_id2attr as reovim_syntax_id_attr;
 use crate::highlight_group::init_highlight as reovim_syntax_init_highlight;
 use crate::highlight_group::reovim_syn_list_header as reovim_syntax_list_header;
 use crate::highlight_group::reovim_syn_name2id_len as reovim_syntax_group_id;
-use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as reovim_syntax_redraw_buffer;
+use crate::screen::reovim_redraw_curbuf_later as reovim_syntax_redraw_buffer;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as reovim_syntax_redraw;
 unsafe extern "C" fn reovim_syntax_source_cb(
     num_fnames: i32,
@@ -3613,21 +3554,19 @@ fn slice_eq_ascii_upper(raw: &[u8], upper: &[u8]) -> bool {
 }
 
 fn find_cluster_id_slice(block: &SynBlock, name: &[u8]) -> i32 {
-    // SAFETY: `block` is a live `SynBlock` whose `clusters` GArray holds `SynCluster` entries.
+    // SAFETY: `block`'s cluster entries own valid NUL-terminated `upper` C strings.
     unsafe {
-        for (index, entry) in ga_slice::<SynCluster>(&block.clusters)
-            .iter()
-            .enumerate()
-            .rev()
-        {
-            if !entry.upper.is_null() {
-                let candidate_bytes = std::ffi::CStr::from_ptr(entry.upper.cast()).to_bytes();
-                if slice_eq_ascii_upper(name, candidate_bytes) {
-                    return index as i32 + 23000;
+        with_clusters(block_key(block), |clusters| {
+            for (index, entry) in clusters.iter().enumerate().rev() {
+                if !entry.upper.is_null() {
+                    let candidate_bytes = std::ffi::CStr::from_ptr(entry.upper.cast()).to_bytes();
+                    if slice_eq_ascii_upper(name, candidate_bytes) {
+                        return index as i32 + 23000;
+                    }
                 }
             }
-        }
-        0
+            0
+        })
     }
 }
 
@@ -3651,18 +3590,22 @@ fn syn_combine_list_slice(first: &mut *mut i16, second: &[i16], operation: Clust
 }
 
 fn syn_incl_toplevel(id: i32, flags: &mut i32) {
+    let block = window_block();
     // SAFETY: `window_block()` is live on the main editor thread.
     unsafe {
-        if *flags & 1 != 0 || (*window_block()).topgroup == 0 {
+        if *flags & 1 != 0 || (*block).topgroup == 0 {
             return;
         }
         *flags |= 1 | 0x80000;
-        if (*window_block()).topgroup >= 23000 {
-            let index = (*window_block()).topgroup - 23000;
-            let list_ref = &mut ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)
-                [index as usize]
-                .list;
-            syn_combine_list_slice(list_ref, &[id as i16], ClusterOp::Add);
+        if (*block).topgroup >= 23000 {
+            let index = ((*block).topgroup - 23000) as usize;
+            with_store_mut(block_key(block), |store| {
+                syn_combine_list_slice(
+                    &mut store.clusters[index].list,
+                    &[id as i16],
+                    ClusterOp::Add,
+                );
+            });
         }
     }
 }
@@ -3679,13 +3622,11 @@ fn syn_check_cluster(bytes: &[u8]) -> i32 {
     }
 }
 unsafe fn syn_add_cluster(name: *mut u8) -> i32 {
-    // SAFETY: `syn_add_cluster` upholds native syntax pointer, GArray, and host lifetime invariants.
+    let block = window_block();
+    // SAFETY: `block` is live and `name` is a NUL-terminated C string allocated for the cluster.
     unsafe {
-        if (*window_block()).clusters.data.is_null() {
-            (*window_block()).clusters.itemsize = mem::size_of::<SynCluster>() as i32;
-            garray::reovim_ga_set_growsize(ptr::addr_of_mut!((*window_block()).clusters), 10);
-        }
-        let length = (*window_block()).clusters.len;
+        let key = block_key(block);
+        let length = with_clusters(key, |c| c.len() as i32);
         if length >= 32767 - 23000 {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E848: Too many syntax clusters".as_ptr().cast(),
@@ -3693,19 +3634,23 @@ unsafe fn syn_add_cluster(name: *mut u8) -> i32 {
             crate::allocation::xfree(name.cast());
             return 0;
         }
-        let idx = ga_extend_zeroed::<SynCluster>(&mut (*window_block()).clusters, 1);
-        let entry =
-            ptr::addr_of_mut!(ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)[idx]);
-        (*entry).name = name;
-        (*entry).upper = syn_hf::save_upper(name, 0, false);
-        (*entry).list = ptr::null_mut();
+        let upper = syn_hf::save_upper(name, 0, false);
+        let new_len = with_store_mut(key, |store| {
+            store.clusters.push(SynCluster {
+                name,
+                upper,
+                list: ptr::null_mut(),
+            });
+            store.clusters.len() as i32
+        });
+        (*block).clusters.len = new_len;
         // STRICMP in C: ASCII case only, not the UTF-8 folding of strcmp_ic.
         let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
         if bytes.eq_ignore_ascii_case(b"Spell") {
-            (*window_block()).spell_cluster = length + 23000;
+            (*block).spell_cluster = length + 23000;
         }
         if bytes.eq_ignore_ascii_case(b"NoSpell") {
-            (*window_block()).nospell_cluster = length + 23000;
+            (*block).nospell_cluster = length + 23000;
         }
         length + 23000
     }
@@ -3722,20 +3667,20 @@ fn get_group_name_bytes(arg: &[u8]) -> (usize, Option<usize>) {
 }
 
 fn syntime_clear() {
-    // SAFETY: `curwin()` and `window_block()` are live on the main editor thread.
-    unsafe {
-        if !syntax_present(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            syn_hf::curwin(),
-        )) {
+    if !crate::value::window::host::curwin_live().is_some_and(syntax_present) {
+        // SAFETY: Static NUL-terminated message string passed to translate/msg host.
+        unsafe {
             let text =
                 syn_hf::translate(c"No Syntax items defined for this buffer".as_ptr().cast());
             crate::message::reovim_msg(text, 0);
-            return;
         }
-        for pat in ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns) {
+        return;
+    }
+    with_store_mut(block_key(window_block()), |store| {
+        for pat in &mut store.patterns {
             pat.time.clear();
         }
-    }
+    });
 }
 #[repr(C)]
 pub struct TimeEntry {
@@ -3996,25 +3941,24 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
         } else {
             // Original prefix match accepts any argument beginning with 'clear'.
             let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-            let curbuf = syn_hf::curbuf();
+            let curbuf_live = crate::value::window::host::curbuf_live().expect("live curbuf");
+            let curbuf = curbuf_live.as_ptr();
             if arg_bytes.len() >= 5 && arg_bytes[..5].eq_ignore_ascii_case(b"clear") {
-                let buf_tab = *field::<[u8; CHARTAB_LEN]>(curbuf, syn_hf::buf_chartab());
-                *field::<[u8; CHARTAB_LEN]>(window_block().cast(), syn_hf::block_chartab()) =
-                    buf_tab;
+                let buf_tab = curbuf_live.read(buf::CHARTAB);
+                *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = buf_tab;
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
             } else {
-                let saved = *field::<[u8; CHARTAB_LEN]>(curbuf, syn_hf::buf_chartab());
-                let option = load::<*mut u8>(curbuf, syn_hf::buf_isk());
-                *field::<*mut u8>(curbuf, syn_hf::buf_isk()) = syn_hf::duplicate(arg);
+                let saved = curbuf_live.read(buf::CHARTAB);
+                let option = curbuf_live.read(buf::KEYWORD_OPTION);
+                *field::<*mut u8>(curbuf, buf::KEYWORD_OPTION.offset()) = syn_hf::duplicate(arg);
                 let _ = syn_hf::init_chartab(curbuf, false);
-                let updated = *field::<[u8; CHARTAB_LEN]>(curbuf, syn_hf::buf_chartab());
-                *field::<[u8; CHARTAB_LEN]>(window_block().cast(), syn_hf::block_chartab()) =
-                    updated;
-                *field::<[u8; CHARTAB_LEN]>(curbuf, syn_hf::buf_chartab()) = saved;
+                let updated = curbuf_live.read(buf::CHARTAB);
+                *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = updated;
+                *field::<[u64; 4]>(curbuf, buf::CHARTAB.offset()) = saved;
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
                 *field::<*mut u8>(window_block().cast(), syn_hf::block_isk()) =
-                    load(curbuf, syn_hf::buf_isk());
-                *field::<*mut u8>(curbuf, syn_hf::buf_isk()) = option;
+                    curbuf_live.read(buf::KEYWORD_OPTION);
+                *field::<*mut u8>(curbuf, buf::KEYWORD_OPTION.offset()) = option;
             }
         }
         reovim_syntax_redraw(syn_hf::curwin(), 40);
@@ -4033,12 +3977,12 @@ fn syn_cmd_clear(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 syntax_sync_clear();
             } else {
                 syntax_clear(&mut *window_block());
-                if window_block()
-                    == field::<SynBlock>(
-                        load(syn_hf::curwin(), syn_hf::win_buffer()),
-                        syn_hf::buf_s(),
-                    )
-                {
+                let is_buf_syn = crate::value::window::host::curwin_live()
+                    .and_then(|w| w.buffer())
+                    .is_some_and(|b| {
+                        window_block() == b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>()
+                    });
+                if is_buf_syn {
                     syn_hf::unlet(c"b:current_syntax".as_ptr().cast(), 16, true);
                 }
                 syn_hf::unlet(c"w:current_syntax".as_ptr().cast(), 16, true);
@@ -4058,10 +4002,12 @@ fn syn_cmd_clear(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                         syn_hf::error(1, arg);
                         break;
                     }
-                    let entry = &mut ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)
-                        [(id - 23000) as usize];
-                    crate::allocation::xfree(entry.list.cast());
-                    entry.list = ptr::null_mut();
+                    let cluster_idx = (id - 23000) as usize;
+                    with_store_mut(block_key(window_block()), |store| {
+                        let entry = &mut store.clusters[cluster_idx];
+                        crate::allocation::xfree(entry.list.cast());
+                        entry.list = ptr::null_mut();
+                    });
                 } else {
                     let id = reovim_syntax_group_id(arg, end.offset_from(arg) as usize);
                     if id == 0 {
@@ -4158,12 +4104,10 @@ unsafe fn put_id_list(name: *const u8, list: *const i16, hl_id: i32) {
                 SyntaxIdEntry::Contained => syn_hf::puts(c"CONTAINED".as_ptr().cast()),
                 SyntaxIdEntry::Cluster(cluster_idx) => {
                     syn_hf::putchar(i32::from(b'@'));
-                    syn_hf::msg_outtrans(
-                        ga_slice::<SynCluster>(&(*window_block()).clusters)[cluster_idx as usize]
-                            .name,
-                        0,
-                        false,
-                    );
+                    let name_ptr = with_clusters(block_key(window_block()), |clusters| {
+                        clusters[cluster_idx as usize].name
+                    });
+                    syn_hf::msg_outtrans(name_ptr, 0, false);
                 }
                 SyntaxIdEntry::Group(group_idx) => {
                     syn_hf::msg_outtrans(reovim_syntax_group_name(group_idx), 0, false);
@@ -4181,8 +4125,11 @@ fn syn_list_cluster(index: i32) {
     unsafe {
         let mut end_column = 15;
         syn_hf::putchar(i32::from(b'\n'));
-        let entry = &ga_slice::<SynCluster>(&(*window_block()).clusters)[index as usize];
-        syn_hf::msg_outtrans(entry.name, 0, false);
+        let (name_ptr, list) = with_clusters(block_key(window_block()), |clusters| {
+            let entry = &clusters[index as usize];
+            (entry.name, entry.list)
+        });
+        syn_hf::msg_outtrans(name_ptr, 0, false);
         if reovim_base::editor_globals::msg_col() >= end_column {
             end_column = reovim_base::editor_globals::msg_col() + 1;
         }
@@ -4191,7 +4138,6 @@ fn syn_list_cluster(index: i32) {
             end_column = cols - 1;
         }
         syn_hf::advance_col(end_column);
-        let list = ga_slice::<SynCluster>(&(*window_block()).clusters)[index as usize].list;
         if !list.is_null() {
             put_id_list(
                 c"cluster".as_ptr().cast(),
@@ -4274,27 +4220,31 @@ unsafe fn find_endpos(
     start_ext: *mut ExtMatch,
 ) {
     let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
-    // SAFETY: `syn_block.patterns`, `syn_buf`, and `start_ext` are live on the main editor thread.
+    let key = block_key(syn_block);
+    // SAFETY: `syn_block` patterns, `syn_buf`, and `start_ext` are live on the main editor thread.
     unsafe {
         if index < 0 {
             return;
         }
-        if ga_slice::<SynPattern>(&(*syn_block).patterns)[index as usize].kind != 2 {
+        let initial_kind = with_patterns(key, |pats| pats[index as usize].kind);
+        if initial_kind != 2 {
             *out.highlight_end = *start;
             return;
         }
-        while ga_slice::<SynPattern>(&(*syn_block).patterns)[index as usize].kind == 2 {
-            index += 1;
-        }
-        let skip = if ga_slice::<SynPattern>(&(*syn_block).patterns)[index as usize].kind == 4 {
-            let p = ptr::addr_of_mut!(
-                ga_slice_mut::<SynPattern>(&mut (*syn_block).patterns)[index as usize]
-            );
-            index += 1;
-            p
-        } else {
-            ptr::null_mut()
-        };
+        with_patterns(key, |pats| {
+            while pats[index as usize].kind == 2 {
+                index += 1;
+            }
+        });
+        let skip_idx = with_patterns(key, |pats| {
+            if pats[index as usize].kind == 4 {
+                let s = index;
+                index += 1;
+                Some(s)
+            } else {
+                None
+            }
+        });
         crate::regex::reovim_unref_extmatch(*crate::regex::ext_in());
         *crate::regex::ext_in() = crate::regex::reovim_ref_extmatch(start_ext);
         let mut column = start.col;
@@ -4303,21 +4253,23 @@ unsafe fn find_endpos(
         let mut m = empty_multi_match();
         let chartab_guard = ChartabGuard::install();
         let mut had_match = false;
+        let pat_len = with_patterns(key, |pats| pats.len() as i32);
         loop {
             let mut best_index = -1;
             index = first_end;
-            while index < (*syn_block).patterns.len {
-                let pat = ptr::addr_of_mut!(
-                    ga_slice_mut::<SynPattern>(&mut (*syn_block).patterns)[index as usize]
-                );
-                if (*pat).kind != 3 {
+            while index < pat_len {
+                let mut pat = with_patterns(key, |pats| pats[index as usize]);
+                if pat.kind != 3 {
                     break;
                 }
-                let leading = (column - (*pat).offsets[6]).max(0);
-                m.ic = (*pat).ic;
-                m.prog = (*pat).prog.cast();
-                let matched = syn_regexec(&mut m, start.line, leading, &mut (*pat).time);
-                (*pat).prog = m.prog.cast();
+                let leading = (column - pat.offsets[6]).max(0);
+                m.ic = pat.ic;
+                m.prog = pat.prog.cast();
+                let matched = syn_regexec(&mut m, start.line, leading, &mut pat.time);
+                with_store_mut(key, |store| {
+                    store.patterns[index as usize].prog = m.prog.cast();
+                    store.patterns[index as usize].time = pat.time;
+                });
                 if matched && (best_index == -1 || m.start[0].col < best.start[0].col) {
                     best_index = index;
                     best.start[0] = m.start[0];
@@ -4328,15 +4280,19 @@ unsafe fn find_endpos(
             if best_index == -1 {
                 break;
             }
-            if !skip.is_null() {
-                let leading = (column - (*skip).offsets[6]).max(0);
-                m.ic = (*skip).ic;
-                m.prog = (*skip).prog.cast();
-                let matched = syn_regexec(&mut m, start.line, leading, &mut (*skip).time);
-                (*skip).prog = m.prog.cast();
+            if let Some(si) = skip_idx {
+                let mut skip_pat = with_patterns(key, |pats| pats[si as usize]);
+                let leading = (column - skip_pat.offsets[6]).max(0);
+                m.ic = skip_pat.ic;
+                m.prog = skip_pat.prog.cast();
+                let matched = syn_regexec(&mut m, start.line, leading, &mut skip_pat.time);
+                with_store_mut(key, |store| {
+                    store.patterns[si as usize].prog = m.prog.cast();
+                    store.patterns[si as usize].time = skip_pat.time;
+                });
                 if matched && m.start[0].col <= best.start[0].col {
                     let mut pos = Pos { line: 0, col: 0 };
-                    syn_apply_match_offset(&mut pos, &m, &*skip, 1, 1, false);
+                    syn_apply_match_offset(&mut pos, &m, &skip_pat, 1, 1, false);
                     if pos.line > start.line {
                         break;
                     }
@@ -4348,12 +4304,12 @@ unsafe fn find_endpos(
                     continue;
                 }
             }
-            let pat = &ga_slice::<SynPattern>(&(*syn_block).patterns)[best_index as usize];
-            syn_apply_match_offset(out.match_end, &best, pat, 1, 1, false);
+            let pat = with_patterns(key, |pats| pats[best_index as usize]);
+            syn_apply_match_offset(out.match_end, &best, &pat, 1, 1, false);
             if out.match_end.line == start.line && out.match_end.col < start.col {
                 out.match_end.col = start.col;
             }
-            syn_apply_match_offset(out.end_end, &best, pat, 3, 1, false);
+            syn_apply_match_offset(out.end_end, &best, &pat, 3, 1, false);
             if out.end_end.line == start.line && out.end_end.col < start.col {
                 out.end_end.col = start.col;
             }
@@ -4507,67 +4463,44 @@ fn syn_list_keywords(id: i32, table: &HashTable, mut did_header: bool, hl_id: i3
     }
 }
 fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
-    // SAFETY: `syn_list_one` upholds native syntax pointer, GArray, and host lifetime invariants.
+    let block = window_block();
+    let key = block_key(block);
+    // SAFETY: `window_block()` and message host outputs are live on the main editor thread.
     unsafe {
         let mut did_header = false;
         let hl_id = syn_hf::directory_highlight();
         if !syncing {
-            did_header = syn_list_keywords(id, &(*window_block()).keywords, false, hl_id);
-            did_header = syn_list_keywords(id, &(*window_block()).keywords_ic, did_header, hl_id);
+            did_header = syn_list_keywords(id, &(*block).keywords, false, hl_id);
+            did_header = syn_list_keywords(id, &(*block).keywords_ic, did_header, hl_id);
         }
+        let pat_len = with_patterns(key, |pats| pats.len() as i32);
         let mut index = 0;
-        while index < (*window_block()).patterns.len && !syn_hf::got_int() {
-            let pat = ptr::addr_of_mut!(
-                ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns)[index as usize]
-            );
-            if i32::from((*pat).syn.id) != id || (*pat).syncing != syncing {
+        while index < pat_len && !syn_hf::got_int() {
+            let pat = with_patterns(key, |pats| pats[index as usize]);
+            if i32::from(pat.syn.id) != id || pat.syncing != syncing {
                 index += 1;
                 continue;
             }
             reovim_syntax_list_header(did_header, 0, id, true);
             did_header = true;
             syn_hf::set_last_matchgroup(0);
-            if (*pat).kind == 1 {
-                put_pattern(c"match".as_ptr().cast(), 32, pat, hl_id);
+            if pat.kind == 1 {
+                put_pattern(c"match".as_ptr().cast(), 32, &pat, hl_id);
                 syn_hf::putchar(32);
-            } else if (*pat).kind == 2 {
-                while ga_slice::<SynPattern>(&(*window_block()).patterns)[index as usize].kind == 2
-                {
-                    put_pattern(
-                        c"start".as_ptr().cast(),
-                        61,
-                        ptr::addr_of_mut!(
-                            ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns)
-                                [index as usize]
-                        ),
-                        hl_id,
-                    );
+            } else if pat.kind == 2 {
+                while index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 2) {
+                    let p = with_patterns(key, |pats| pats[index as usize]);
+                    put_pattern(c"start".as_ptr().cast(), 61, &p, hl_id);
                     index += 1;
                 }
-                if ga_slice::<SynPattern>(&(*window_block()).patterns)[index as usize].kind == 4 {
-                    put_pattern(
-                        c"skip".as_ptr().cast(),
-                        61,
-                        ptr::addr_of_mut!(
-                            ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns)
-                                [index as usize]
-                        ),
-                        hl_id,
-                    );
+                if index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 4) {
+                    let p = with_patterns(key, |pats| pats[index as usize]);
+                    put_pattern(c"skip".as_ptr().cast(), 61, &p, hl_id);
                     index += 1;
                 }
-                while index < (*window_block()).patterns.len
-                    && ga_slice::<SynPattern>(&(*window_block()).patterns)[index as usize].kind == 3
-                {
-                    put_pattern(
-                        c"end".as_ptr().cast(),
-                        61,
-                        ptr::addr_of_mut!(
-                            ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns)
-                                [index as usize]
-                        ),
-                        hl_id,
-                    );
+                while index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 3) {
+                    let p = with_patterns(key, |pats| pats[index as usize]);
+                    put_pattern(c"end".as_ptr().cast(), 61, &p, hl_id);
                     index += 1;
                 }
                 index -= 1;
@@ -4586,37 +4519,33 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
                 (0x40000, c"concealends"),
             ];
             for (flag, name) in names {
-                if (*pat).flags & flag != 0 {
+                if pat.flags & flag != 0 {
                     syn_hf::puts_hl(name.as_ptr().cast(), hl_id, false);
                     syn_hf::putchar(32);
                 }
             }
-            if !(*pat).cont_list.is_null() {
-                put_id_list(c"contains".as_ptr().cast(), (*pat).cont_list, hl_id);
+            if !pat.cont_list.is_null() {
+                put_id_list(c"contains".as_ptr().cast(), pat.cont_list, hl_id);
             }
-            if !(*pat).syn.cont_in_list.is_null() {
-                put_id_list(
-                    c"containedin".as_ptr().cast(),
-                    (*pat).syn.cont_in_list,
-                    hl_id,
-                );
+            if !pat.syn.cont_in_list.is_null() {
+                put_id_list(c"containedin".as_ptr().cast(), pat.syn.cont_in_list, hl_id);
             }
-            if !(*pat).next_list.is_null() {
-                put_id_list(c"nextgroup".as_ptr().cast(), (*pat).next_list, hl_id);
+            if !pat.next_list.is_null() {
+                put_id_list(c"nextgroup".as_ptr().cast(), pat.next_list, hl_id);
                 for (flag, name) in [
                     (0x100, c"skipwhite"),
                     (0x80, c"skipnl"),
                     (0x200, c"skipempty"),
                 ] {
-                    if (*pat).flags & flag != 0 {
+                    if pat.flags & flag != 0 {
                         syn_hf::puts_hl(name.as_ptr().cast(), hl_id, false);
                         syn_hf::putchar(32);
                     }
                 }
             }
-            if (*pat).flags & HL_SYNC != 0 {
+            if pat.flags & HL_SYNC != 0 {
                 syn_hf::puts_hl(
-                    if (*pat).flags & 0x10 != 0 {
+                    if pat.flags & 0x10 != 0 {
                         c"grouphere".as_ptr().cast()
                     } else {
                         c"groupthere".as_ptr().cast()
@@ -4625,19 +4554,10 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
                     false,
                 );
                 syn_hf::putchar(32);
-                if (*pat).sync_idx >= 0 {
-                    syn_hf::msg_outtrans(
-                        reovim_syntax_group_name(
-                            i32::from(
-                                ga_slice::<SynPattern>(&(*window_block()).patterns)
-                                    [(*pat).sync_idx as usize]
-                                    .syn
-                                    .id,
-                            ) - 1,
-                        ),
-                        0,
-                        false,
-                    );
+                if pat.sync_idx >= 0 {
+                    let target_id =
+                        with_patterns(key, |pats| i32::from(pats[pat.sync_idx as usize].syn.id));
+                    syn_hf::msg_outtrans(reovim_syntax_group_name(target_id - 1), 0, false);
                 } else {
                     syn_hf::puts(c"NONE".as_ptr().cast());
                 }
@@ -4659,7 +4579,7 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
     }
 }
 fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
-    // SAFETY: Static NUL-terminated message kind string passed to `reovim_msg_ext_set_kind`.
+    // SAFETY: Static NUL-terminated literal passed to `msg_ext_set_kind` on the main thread.
     unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()) };
     // SAFETY: `args.arg`, `curwin()`, and `window_block()` are live on the main editor thread.
     unsafe {
@@ -4668,9 +4588,7 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        if !syntax_present(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            syn_hf::curwin(),
-        )) {
+        if !crate::value::window::host::curwin_live().is_some_and(syntax_present) {
             let text =
                 syn_hf::translate(c"No Syntax items defined for this buffer".as_ptr().cast());
             crate::message::reovim_msg(text, 0);
@@ -4721,8 +4639,9 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 syn_list_one(id, false, false);
                 id += 1;
             }
+            let cluster_len = with_clusters(block_key(window_block()), |c| c.len() as i32);
             id = 0;
-            while id < (*window_block()).clusters.len && !syn_hf::got_int() {
+            while id < cluster_len && !syn_hf::got_int() {
                 syn_list_cluster(id);
                 id += 1;
             }
@@ -4849,39 +4768,39 @@ export!(entry_body "ex_syntax", entry_ex_syntax, reovim_ex_syntax, (args:*mut c_
 fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
     // SAFETY: `curwin()`, `curbuf()`, and `window_block()` are live on the main editor thread.
     unsafe {
-        let curwin = syn_hf::curwin();
-        if window_block() == field::<SynBlock>(load(curwin, syn_hf::win_buffer()), syn_hf::buf_s())
-        {
-            *field::<*mut SynBlock>(curwin, syn_hf::win_s()) =
-                crate::allocation::xcalloc(1, syn_hf::block_size()).cast();
-            crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords));
-            crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords_ic));
-            *field::<i32>(curwin, syn_hf::win_spell()) = 0;
-            for offset in [
-                syn_hf::block_spc(),
-                syn_hf::block_spf(),
-                syn_hf::block_spl(),
-                syn_hf::block_spo(),
-                syn_hf::block_isk(),
-            ] {
-                syn_hf::clear_option(field(window_block().cast(), offset));
+        if let Some(curwin_live) = crate::value::window::host::curwin_live() {
+            let is_buf_syn = curwin_live
+                .buffer()
+                .is_some_and(|b| window_block() == b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>());
+            if is_buf_syn {
+                *field::<*mut SynBlock>(curwin_live.as_ptr(), win::SYNTAX.offset()) =
+                    crate::allocation::xcalloc(1, syn_hf::block_size()).cast();
+                crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords));
+                crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords_ic));
+                *field::<i32>(curwin_live.as_ptr(), win::SPELL.offset()) = 0;
+                for offset in [
+                    syn_hf::block_spc(),
+                    syn_hf::block_spf(),
+                    syn_hf::block_spl(),
+                    syn_hf::block_spo(),
+                    syn_hf::block_isk(),
+                ] {
+                    syn_hf::clear_option(field(window_block().cast(), offset));
+                }
             }
         }
         let mut old = syn_hf::get_var(c"b:current_syntax".as_ptr().cast());
         if !old.is_null() {
             old = syn_hf::duplicate(old);
         }
-        let buf = syn_hf::curbuf();
-        let fname = *buf
-            .cast::<u8>()
-            .add(crate::value::window::BUF_FNAME)
-            .cast::<*mut u8>();
+        let curbuf_live = crate::value::window::host::curbuf_live().expect("live curbuf");
+        let fname = curbuf_live.read(buf::FNAME);
         crate::autocmd::dispatch::reovim_autocmd_apply(
             110,
             command_argument(args),
             fname,
             true,
-            buf,
+            curbuf_live.as_ptr(),
         );
         let new = syn_hf::get_var(c"b:current_syntax".as_ptr().cast());
         if !new.is_null() {
@@ -4948,17 +4867,15 @@ fn build_syntime_entries(
 fn syntime_report() {
     // SAFETY: `curwin()`, `window_block()`, and profile/message hosts are live on the main thread.
     unsafe {
-        if !syntax_present(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            syn_hf::curwin(),
-        )) {
+        if !crate::value::window::host::curwin_live().is_some_and(syntax_present) {
             let text =
                 syn_hf::translate(c"No Syntax items defined for this buffer".as_ptr().cast());
             crate::message::reovim_msg(text, 0);
             return;
         }
-        let patterns = ga_slice::<SynPattern>(&(*window_block()).patterns);
-        let (entries, total, total_count) =
-            build_syntime_entries(patterns, |t, c| syn_hf::profile_divide(t, c));
+        let (entries, total, total_count) = with_patterns(block_key(window_block()), |patterns| {
+            build_syntime_entries(patterns, |t, c| syn_hf::profile_divide(t, c))
+        });
         let mut profile_buf = [0u8; 32];
         syn_hf::title(syn_hf::translate(
             c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN"
@@ -5173,9 +5090,10 @@ unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
             .cast_mut()
             .cast(),
             4 => {
-                if index < (*window_block()).clusters.len {
-                    let source =
-                        ga_slice::<SynCluster>(&(*window_block()).clusters)[index as usize].name;
+                let source = with_clusters(block_key(window_block()), |clusters| {
+                    clusters.get(index as usize).map(|c| c.name)
+                });
+                if let Some(source) = source {
                     let name = std::ffi::CStr::from_ptr(source.cast()).to_bytes();
                     let output = field::<u8>(xp, syn_hf::xp_buf());
                     let out_slice = core::slice::from_raw_parts_mut(output, syn_hf::xp_buf_len());
@@ -5366,13 +5284,14 @@ fn syn_cmd_cluster(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                     break;
                 }
                 if id >= 0 && !list.is_null() {
-                    syn_combine_list_slice(
-                        &mut ga_slice_mut::<SynCluster>(&mut (*window_block()).clusters)
-                            [id as usize]
-                            .list,
-                        id_list_slice(list),
-                        op,
-                    );
+                    let list_slice = id_list_slice(list);
+                    with_store_mut(block_key(window_block()), |store| {
+                        syn_combine_list_slice(
+                            &mut store.clusters[id as usize].list,
+                            list_slice,
+                            op,
+                        );
+                    });
                 }
                 crate::allocation::xfree(list.cast());
                 found = true;
@@ -5839,7 +5758,9 @@ unsafe fn get_syn_options(
                 }
                 11 if *arg.add(5) == b'=' => {
                     *conceal_char = crate::utf8::reovim_utf_ptr2char(arg.add(6));
-                    let advance = syn_hf::advance(arg.add(6));
+                    let advance = syn_hf::advance_slice(
+                        core::ffi::CStr::from_ptr(arg.add(6).cast()).to_bytes(),
+                    );
                     if !syn_hf::printable(*conceal_char) {
                         syn_hf::error(10, ptr::null());
                         return ptr::null_mut();
@@ -5868,8 +5789,10 @@ unsafe fn get_syn_options(
                             *(*opt).sync_idx = NONE_IDX;
                         } else {
                             let id = reovim_syntax_group_id(start, name_len);
-                            let patterns = ga_slice::<SynPattern>(&(*window_block()).patterns);
-                            if let Some(idx) = find_sync_region_pattern_idx(patterns, id) {
+                            let found_idx = with_patterns(block_key(window_block()), |patterns| {
+                                find_sync_region_pattern_idx(patterns, id)
+                            });
+                            if let Some(idx) = found_idx {
                                 *(*opt).sync_idx = idx;
                             } else {
                                 let mut err_name = Vec::with_capacity(name_len + 1);
@@ -5890,12 +5813,7 @@ unsafe fn get_syn_options(
     }
 }
 fn init_syn_patterns() {
-    // SAFETY: `init_syn_patterns` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        let a = ptr::addr_of_mut!((*window_block()).patterns);
-        (*a).itemsize = mem::size_of::<SynPattern>() as i32;
-        garray::reovim_ga_set_growsize(a, 10);
-    }
+    with_store_mut(block_key(window_block()), |_| {});
 }
 /// Parse one `:syntax keyword` token up to ASCII whitespace, unescaping `\` + next byte,
 /// append the unescaped token followed by a NUL byte into `out`, and return the number
@@ -5960,7 +5878,7 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                     for raw_kw in buffer.split(|&b| b == 0).take(count) {
                         let res = expand_syn_keyword_optional(
                             raw_kw,
-                            |tail| syn_hf::advance(tail.as_ptr()) as usize,
+                            |tail| syn_hf::advance_slice(tail) as usize,
                             |kw| {
                                 scratch.clear();
                                 scratch.extend_from_slice(kw);
@@ -6044,10 +5962,7 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(id, &mut opt.flags);
-                    let patterns = &mut (*window_block()).patterns;
-                    let idx = ga_extend_zeroed::<SynPattern>(patterns, 1);
-                    let pat = &mut ga_slice_mut::<SynPattern>(patterns)[idx];
-                    *pat = value;
+                    let mut pat = value;
                     pat.syncing = syncing != 0;
                     pat.kind = 1;
                     pat.syn.id = id as i16;
@@ -6058,17 +5973,23 @@ fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                     pat.syn.cont_in_list = opt.cont_in_list;
                     pat.cchar = conceal;
                     pat.next_list = opt.next_list;
+                    let block = window_block();
+                    let new_len = with_store_mut(block_key(block), |store| {
+                        store.patterns.push(pat);
+                        store.patterns.len() as i32
+                    });
+                    (*block).patterns.len = new_len;
                     if !opt.cont_in_list.is_null() {
-                        (*window_block()).containedin = 1;
+                        (*block).containedin = 1;
                     }
                     if opt.flags & HL_SYNC != 0 {
-                        (*window_block()).sync_flags |= 2;
+                        (*block).sync_flags |= 2;
                     }
                     if opt.flags & HL_FOLD != 0 {
-                        (*window_block()).folditems += 1;
+                        (*block).folditems += 1;
                     }
                     reovim_syntax_redraw_buffer(35);
-                    syn_stack_free_all(&mut *window_block());
+                    syn_stack_free_all(&mut *block);
                     return;
                 }
             }
@@ -6224,18 +6145,16 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                 let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(id, &mut opt.flags);
-                    let start_idx =
-                        ga_extend_zeroed::<SynPattern>(&mut (*window_block()).patterns, count);
-                    let mut idx = start_idx;
+                    let block = window_block();
                     let mut has_containedin = false;
                     let mut added_folditems = 0i32;
-                    {
-                        let pats = ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns);
+                    let inc_tag = syn_hf::current_syn_inc_tag();
+                    let new_len = with_store_mut(block_key(block), |store| {
+                        store.patterns.reserve(count as usize);
                         // Iterate in reverse to preserve LIFO ordering of the original linked list.
                         for (kind, entries) in lists.iter().enumerate() {
                             for (entry_group, entry_pattern) in entries.iter().rev() {
-                                let pat = &mut pats[idx];
-                                *pat = **entry_pattern;
+                                let mut pat = **entry_pattern;
                                 pat.syncing = syncing != 0;
                                 pat.kind = match kind {
                                     0 => 2,
@@ -6244,7 +6163,7 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                                 };
                                 pat.flags |= opt.flags;
                                 pat.syn.id = id as i16;
-                                pat.syn.inc_tag = syn_hf::current_syn_inc_tag();
+                                pat.syn.inc_tag = inc_tag;
                                 pat.match_id = *entry_group as i16;
                                 pat.cchar = conceal;
                                 if kind == 0 {
@@ -6255,21 +6174,23 @@ fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                                     }
                                     pat.next_list = opt.next_list;
                                 }
-                                idx += 1;
+                                store.patterns.push(pat);
                                 if opt.flags & HL_FOLD != 0 {
                                     added_folditems += 1;
                                 }
                             }
                         }
-                    }
+                        store.patterns.len() as i32
+                    });
+                    (*block).patterns.len = new_len;
                     if has_containedin {
-                        (*window_block()).containedin = 1;
+                        (*block).containedin = 1;
                     }
                     if added_folditems != 0 {
-                        (*window_block()).folditems += added_folditems;
+                        (*block).folditems += added_folditems;
                     }
                     reovim_syntax_redraw_buffer(35);
-                    syn_stack_free_all(&mut *window_block());
+                    syn_stack_free_all(&mut *block);
                     success = true;
                 }
             }
@@ -6569,30 +6490,29 @@ fn syn_current_attr(
                         });
                     }
                 }
-                if id == 0 && (*syn_block).patterns.len != 0 {
+                let pat_len = with_patterns(block_key(syn_block), |pats| pats.len() as i32);
+                if id == 0 && pat_len != 0 {
+                    let key = block_key(syn_block);
                     if with_rt(|rt| rt.next_match_idx < 0 || rt.next_match_col < rt.current_col) {
                         with_rt_mut(|rt| {
                             rt.next_match_idx = 0;
                             rt.next_match_col = i32::MAX;
                         });
-                        for idx in (0..(*syn_block).patterns.len).rev() {
-                            let pat = ptr::addr_of_mut!(
-                                ga_slice_mut::<SynPattern>(&mut (*syn_block).patterns)
-                                    [idx as usize]
-                            );
-                            if (*pat).syncing != syncing
-                                || (!displaying && (*pat).flags & 0x1000 != 0)
-                                || !matches!((*pat).kind, 1 | 2)
+                        for idx in (0..pat_len).rev() {
+                            let mut pat = with_patterns(key, |pats| pats[idx as usize]);
+                            if pat.syncing != syncing
+                                || (!displaying && pat.flags & 0x1000 != 0)
+                                || !matches!(pat.kind, 1 | 2)
                             {
                                 continue;
                             }
                             let current_next_list = with_rt(|rt| rt.current_next_list);
                             let eligible = if !current_next_list.is_null() {
-                                in_id_list(None, current_next_list, &(*pat).syn, 0) != 0
+                                in_id_list(None, current_next_list, &pat.syn, 0) != 0
                             } else if cur_idx.is_none() {
-                                (*pat).flags & 1 == 0
+                                pat.flags & 1 == 0
                             } else {
-                                in_id_list(cur_idx, cur_cont_list, &(*pat).syn, (*pat).flags) != 0
+                                in_id_list(cur_idx, cur_cont_list, &pat.syn, pat.flags) != 0
                             };
                             if !eligible {
                                 continue;
@@ -6605,28 +6525,36 @@ fn syn_current_attr(
                                     rt.current_col,
                                 )
                             });
-                            if (*pat).line_id == cur_line_id && (*pat).start_col >= next_match_col {
+                            if pat.line_id == cur_line_id && pat.start_col >= next_match_col {
                                 continue;
                             }
-                            (*pat).line_id = cur_line_id;
-                            let start_column = (cur_col - (*pat).offsets[6]).max(0);
-                            m.ic = (*pat).ic;
-                            m.prog = (*pat).prog.cast();
+                            let start_column = (cur_col - pat.offsets[6]).max(0);
+                            m.ic = pat.ic;
+                            m.prog = pat.prog.cast();
                             let matched =
-                                syn_regexec(&mut m, cur_lnum, start_column, &mut (*pat).time);
-                            (*pat).prog = m.prog.cast();
-                            if !matched {
-                                (*pat).start_col = i32::MAX;
-                                continue;
-                            }
+                                syn_regexec(&mut m, cur_lnum, start_column, &mut pat.time);
                             let mut pos = Pos { line: 0, col: 0 };
-                            syn_apply_match_offset(&mut pos, &m, &*pat, 0, -1, true);
-                            if pos.line > cur_lnum {
-                                (*pat).start_col = i32::MAX;
+                            let start_col = if !matched {
+                                i32::MAX
+                            } else {
+                                syn_apply_match_offset(&mut pos, &m, &pat, 0, -1, true);
+                                if pos.line > cur_lnum {
+                                    i32::MAX
+                                } else {
+                                    pos.col
+                                }
+                            };
+                            with_store_mut(key, |store| {
+                                let slot = &mut store.patterns[idx as usize];
+                                slot.line_id = cur_line_id;
+                                slot.prog = m.prog.cast();
+                                slot.time = pat.time;
+                                slot.start_col = start_col;
+                            });
+                            if !matched || pos.line > cur_lnum {
                                 continue;
                             }
-                            let start = pos.col;
-                            (*pat).start_col = start;
+                            let start = start_col;
                             if start >= next_match_col {
                                 continue;
                             }
@@ -6645,8 +6573,8 @@ fn syn_current_attr(
                             let mut end = m.end[0];
                             let mut hl_start = Pos { line: 0, col: 0 };
                             let mut eos = Pos { line: 0, col: 0 };
-                            syn_apply_match_offset(&mut hl_start, &m, &*pat, 2, -1, true);
-                            syn_apply_match_offset(&mut eos, &m, &*pat, 4, 0, false);
+                            syn_apply_match_offset(&mut hl_start, &m, &pat, 2, -1, true);
+                            syn_apply_match_offset(&mut eos, &m, &pat, 4, 0, false);
                             crate::regex::reovim_unref_extmatch(external);
                             external = *crate::regex::ext_out();
                             *crate::regex::ext_out() = ptr::null_mut();
@@ -6654,7 +6582,7 @@ fn syn_current_attr(
                             let mut eoe = Pos { line: 0, col: 0 };
                             let mut end_idx = 0;
                             let mut hl_end = Pos { line: 0, col: 0 };
-                            if (*pat).kind == 2 && (*pat).flags & HL_ONELINE != 0 {
+                            if pat.kind == 2 && pat.flags & HL_ONELINE != 0 {
                                 let begin = end;
                                 find_endpos(
                                     idx,
@@ -6671,9 +6599,9 @@ fn syn_current_attr(
                                 if end.line == 0 {
                                     continue;
                                 }
-                            } else if (*pat).kind == 1 {
-                                syn_apply_match_offset(&mut hl_end, &m, &*pat, 3, 0, false);
-                                syn_apply_match_offset(&mut end, &m, &*pat, 1, 0, false);
+                            } else if pat.kind == 1 {
+                                syn_apply_match_offset(&mut hl_end, &m, &pat, 3, 0, false);
+                                syn_apply_match_offset(&mut end, &m, &pat, 1, 0, false);
                                 if end.line == cur_lnum && end.col + i32::from(syncing) < start {
                                     if m.start[0].col == m.end[0].col {
                                         syn_hf::set_try_next_column(true);
@@ -6712,8 +6640,7 @@ fn syn_current_attr(
                             )
                         });
                     if next_match_idx >= 0 && next_match_col == cur_col {
-                        let pat =
-                            ga_slice::<SynPattern>(&(*syn_block).patterns)[next_match_idx as usize];
+                        let pat = with_patterns(key, |pats| pats[next_match_idx as usize]);
                         if m_endpos.line == cur_lnum
                             && m_endpos.col == cur_col
                             && !pat.next_list.is_null()
@@ -7982,21 +7909,27 @@ mod tests {
     }
 
     #[test]
-    fn link_syn_state_chain_and_keyword_list_state_without_unsafe() {
-        let mut nodes = [
-            SynState::default(),
-            SynState::default(),
-            SynState::default(),
-        ];
-        let p1 = ptr::from_ref(&nodes[1]);
-        let p2 = ptr::from_ref(&nodes[2]);
-        link_syn_state_chain(&mut nodes);
-        assert_eq!(nodes[0].next.cast_const(), p1);
-        assert_eq!(nodes[1].next.cast_const(), p2);
-        assert!(nodes[2].next.is_null());
-
-        let mut empty: [SynState; 0] = [];
-        link_syn_state_chain(&mut empty);
+    fn syn_state_pool_and_keyword_list_state_without_unsafe() {
+        let mut pool = SynStatePool {
+            entries: [5, 10, 20]
+                .into_iter()
+                .map(|lnum| SynState {
+                    lnum,
+                    ..SynState::default()
+                })
+                .collect(),
+            target_len: 10,
+            allocated: true,
+            last_tick: 0,
+        };
+        assert_eq!(pool.free_count(), 7);
+        assert_eq!(pool.find_entry(1), None);
+        assert_eq!(pool.find_entry(5), Some(0));
+        assert_eq!(pool.find_entry(12), Some(1));
+        assert_eq!(pool.find_entry(25), Some(2));
+        pool.entries.clear();
+        assert_eq!(pool.find_entry(10), None);
+        assert_eq!(pool.free_count(), 10);
 
         let mut st = KeywordListState::default();
         assert!(!st.needs_newline(0, ptr::null(), ptr::null()));
