@@ -6,7 +6,7 @@ use super::retired::{
 };
 use super::with_url;
 use core::{ffi::c_char, ptr, slice};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 use reovim_base::garray::{GArray, grow};
 use reovim_base::text::{length, reovim_text_skipwhite};
 
@@ -137,19 +137,25 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
 ) -> i32 {
     // SAFETY: Caller guarantees `gap` is a live `GArray` and `pattern` is a valid backtick-quoted string.
     unsafe {
-        let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2).cast::<u8>();
-        let output = if *cmd == b'=' {
-            crate::upcalls::reovim_upcall_l4e_e_eval_to_string(cmd.add(1).cast(), true, false)
-                .cast::<u8>()
+        let pat_bytes = slice::from_raw_parts(pattern.add(1), length(pattern) - 2);
+        let mut cmd = Vec::with_capacity(pat_bytes.len() + 1);
+        cmd.extend_from_slice(pat_bytes);
+        cmd.push(0);
+        let output = if cmd[0] == b'=' {
+            crate::upcalls::reovim_upcall_l4e_e_eval_to_string(
+                cmd.as_mut_ptr().add(1).cast(),
+                true,
+                false,
+            )
+            .cast::<u8>()
         } else {
             let flags = if expand & EW_SILENT != 0 {
                 K_SHELL_OPT_SILENT
             } else {
                 0
             };
-            get_cmd_output(cmd, ptr::null_mut(), flags, ptr::null_mut())
+            get_cmd_output(cmd.as_mut_ptr(), ptr::null_mut(), flags, ptr::null_mut())
         };
-        reovim_xfree(cmd.cast());
         if output.is_null() {
             return -1;
         }

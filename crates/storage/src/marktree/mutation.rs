@@ -1,5 +1,6 @@
 //! Tree insertion and metadata repair compose direct Rust intersection/iterator kernels.
 use super::{iterator::*, *};
+use std::collections::HashMap;
 /// Pure safe set transition for pivoting a child node between siblings:
 /// given sorted `x`, `y`, and `w`, computes:
 /// - `y[..new_y_len] = y ∩ (x ∪ w)` (in place)
@@ -908,36 +909,41 @@ pub struct Damage {
     pub old_index: i32,
     pub new_index: i32,
 }
+impl Default for Damage {
+    fn default() -> Self {
+        Self {
+            old: ptr::null_mut(),
+            new: ptr::null_mut(),
+            old_index: 0,
+            new_index: 0,
+        }
+    }
+}
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct DamagePair {
     pub start: Damage,
     pub end: Damage,
 }
 /// # Safety
-/// Damage map is Native-compatible and iterators select live keys to be swapped.
-pub unsafe fn check_damage(_tree: *mut Tree, damage: *mut Map, from: *const Iter, to: *const Iter) {
+/// Iterators select live keys to be swapped.
+pub unsafe fn check_damage(
+    _tree: *mut Tree,
+    damage: &mut HashMap<u64, DamagePair>,
+    from: *const Iter,
+    to: *const Iter,
+) {
+    // SAFETY: Caller guarantees `from` and `to` point to live marktree iterators.
     unsafe {
         let key = *raw_key(from);
         let id = lookup_id(key.namespace, key.id, false);
-        let initial: DamagePair = mem::zeroed();
-        let pair = maps::reovim_map_put_ref(
-            damage,
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<DamagePair>(),
-            ptr::addr_of!(initial).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-        .cast::<DamagePair>();
+        let pair = damage.entry(id).or_default();
         let slot = if key.flags & END != 0 {
-            ptr::addr_of_mut!((*pair).end)
+            &mut pair.end
         } else {
-            ptr::addr_of_mut!((*pair).start)
+            &mut pair.start
         };
-        debug_assert!((*slot).new.is_null());
+        debug_assert!(slot.new.is_null());
         *slot = Damage {
             old: (*from).node,
             new: (*to).node,
@@ -948,7 +954,12 @@ pub unsafe fn check_damage(_tree: *mut Tree, damage: *mut Map, from: *const Iter
 }
 /// # Safety
 /// Iterators select distinct live keys and metadata/map may be exclusively mutated.
-pub unsafe fn swap_keys(tree: *mut Tree, a: *const Iter, b: *const Iter, damage: *mut Map) {
+pub unsafe fn swap_keys(
+    tree: *mut Tree,
+    a: *const Iter,
+    b: *const Iter,
+    damage: &mut HashMap<u64, DamagePair>,
+) {
     unsafe {
         if (*(*a).node).level != 0 || (*a).node != (*b).node {
             if (*raw_key(a)).flags & PAIRED != 0 {
@@ -1065,7 +1076,7 @@ pub unsafe fn marktree_splice(
         }
         let mut past_right = false;
         let mut moved = false;
-        let mut damage: Map = mem::zeroed();
+        let mut damage: HashMap<u64, DamagePair> = HashMap::new();
         if may_delete {
             'deleted: while !itr.node.is_null() && !past_right {
                 let mut local_start = start;
@@ -1175,10 +1186,7 @@ pub unsafe fn marktree_splice(
             }
             marktree_itr_next_skip(tree, &mut itr, true, false, ptr::null_mut(), ptr::null());
         }
-        // No damage-map removals occur; Native map_foreach scans all stored key slots.
-        for i in 0..damage.set.hash.keys as usize {
-            let id = *damage.set.keys.cast::<u64>().add(i);
-            let d = *damage.values.cast::<DamagePair>().add(i);
+        for (&id, &d) in &damage {
             if !d.start.old.is_null() && !d.end.old.is_null() {
                 marktree_itr_set_node(tree, &mut itr, d.start.old, d.start.old_index);
                 marktree_itr_set_node(tree, &mut end_itr, d.end.old, d.end.old_index);
@@ -1210,7 +1218,6 @@ pub unsafe fn marktree_splice(
                 }
             }
         }
-        maps::reovim_map_destroy(&mut damage);
         moved
     }
 }

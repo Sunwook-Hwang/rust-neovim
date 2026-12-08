@@ -107,15 +107,14 @@ pub unsafe extern "C" fn reovim_path_try_shorten(
 ) -> *mut u8 {
     // SAFETY: Caller provides valid NUL-terminated `path` and valid callback pointers.
     unsafe {
-        let dir = reovim_xmalloc(MAXPATHL).cast();
+        let mut dir = vec![0u8; MAXPATHL];
         let mut result = path;
-        if os_dirname(dir, MAXPATHL) != 0 {
-            let suffix = reovim_path_shorten(path, dir, flags, alpha, compare);
+        if os_dirname(dir.as_mut_ptr(), MAXPATHL) != 0 {
+            let suffix = reovim_path_shorten(path, dir.as_mut_ptr(), flags, alpha, compare);
             if !suffix.is_null() && *suffix != 0 {
                 result = suffix;
             }
         }
-        reovim_xfree(dir.cast());
         result
     }
 }
