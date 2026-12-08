@@ -30,7 +30,7 @@ unsafe fn nil(state: *mut State) {
 unsafe fn empty_dict(state: *mut State) {
     unsafe {
         if *super::converter_retired::typval_conv_special.get() {
-            reovim_lua_create_typed_table(state, 0, 0, DICT_OBJECT);
+            super::push_typed_table(LuaStack::from_raw(state), 0, 0, DICT_OBJECT);
         } else {
             lua_createtable(state, 0, 0);
             super::executor::retired::nlua_pushref(

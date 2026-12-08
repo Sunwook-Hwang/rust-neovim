@@ -1372,7 +1372,7 @@ runtime!(reovim_lua_expand_pat,(h,expansion:*mut c_void)->(),{
         position: 0,
         size: 0,
     };
-    let prefix = reovim_lua_pop_integer(state, &mut arena, &mut error) as isize;
+    let prefix = converter_retired::entry_nlua_pop_integer(state, &mut arena, &mut error) as isize;
     let mut success = false;
     if error.kind == super::ERROR_NONE && prefix <= length {
         let completions = reovim_lua_pop_array(state, &mut arena, &mut error);

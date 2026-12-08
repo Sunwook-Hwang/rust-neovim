@@ -75,8 +75,67 @@ pub(crate) const SPECIAL_NULL: i32 = 0;
 
 #[inline]
 unsafe fn pop(state: *mut State, count: i32) {
+    // SAFETY: Caller supplies a live `lua_State*`.
     unsafe {
         lua_settop(state, -count - 1);
+    }
+}
+
+/// Domain error for Safe Rust Lua-to-API scalar and table conversions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConvError {
+    ExpectedString,
+    ExpectedNumber,
+    NotIntegral,
+    NotBoolean,
+    TypeMismatch { expected_kind: i32, is_table: bool },
+}
+
+impl ConvError {
+    pub(super) const fn as_validation_cstr(self) -> Option<(i32, &'static core::ffi::CStr)> {
+        match self {
+            Self::ExpectedString => Some((ERROR_VALIDATION, c"Expected Lua string")),
+            Self::ExpectedNumber => Some((ERROR_VALIDATION, c"Expected Lua number")),
+            Self::NotIntegral => Some((ERROR_EXCEPTION, c"Number is not integral")),
+            Self::NotBoolean => Some((ERROR_VALIDATION, c"not a boolean")),
+            Self::TypeMismatch { .. } => None,
+        }
+    }
+}
+
+/// FFI boundary helper writing a `ConvError` into a caller-supplied `*mut ApiError`.
+///
+/// # Safety
+/// `error` must be a valid `*mut ApiError` (or null for `TypeMismatch`, matching legacy `check_type`).
+pub(super) unsafe fn write_conv_error(error: *mut ApiError, err: ConvError) {
+    match err {
+        ConvError::TypeMismatch {
+            expected_kind,
+            is_table,
+        } => {
+            if !error.is_null() {
+                // SAFETY: `error` is a valid non-null `ApiError*`.
+                unsafe {
+                    crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(
+                        error,
+                        expected_kind,
+                        is_table,
+                    );
+                }
+            }
+        }
+        other => {
+            if let Some((code, msg)) = other.as_validation_cstr() {
+                // SAFETY: `error` is a valid `ApiError*` and `msg` is a static NUL-terminated CStr.
+                unsafe {
+                    crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
+                        error,
+                        code,
+                        msg.as_ptr().cast(),
+                    );
+                }
+            }
+        }
     }
 }
 /// Pure Safe Rust validator for positive integer Lua array keys.
@@ -222,19 +281,13 @@ macro_rules! convert {
         }
     };
 }
-fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind: i32) {
+pub(super) fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind: i32) {
     lua.create_table(array as i32, record.wrapping_add(1) as i32);
     lua.push_bool(true);
     lua.push_number(f64::from(kind));
     lua.raw_set(-3);
 }
 
-pub unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32) {
-    // SAFETY: `state` is a valid LuaJIT state.
-    let lua = unsafe { LuaStack::from_raw(state) };
-    push_typed_table(lua, array, record, kind);
-}
-pub use typed_table as reovim_lua_create_typed_table;
 convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32)->(),{
     unsafe {
         let _ = flags;
@@ -249,63 +302,57 @@ convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32)->(),{
         )
     }
 });
-convert!(reovim_lua_push_integer,(state,number:i64,flags:i32)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushnumber(state, number as f64)
-    }
-});
-convert!(reovim_lua_push_boolean,(state,value:bool,flags:i32)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushboolean(state, i32::from(value))
-    }
-});
-convert!(reovim_lua_push_float,(state,number:f64,flags:i32)->(),{
-    unsafe {
-        if flags & 1 != 0 {
-            typed_table(state, 0, 1, FLOAT_OBJECT);
-            lua_pushboolean(state, 0);
-            lua_pushnumber(state, number);
-            lua_rawset(state, -3);
-        } else {
-            lua_pushnumber(state, number);
-        }
-    }
-});
-convert!(reovim_lua_push_handle,(state,number:i32,flags:i32)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushnumber(state, f64::from(number))
-    }
-});
-unsafe fn check_type(state: *mut State, error: *mut ApiError, kind: i32) -> TableProps {
-    unsafe {
-        if lua_type(state, -1) != TABLE {
-            if !error.is_null() {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(error, kind, false);
-            }
-            return TableProps::empty();
-        }
-        let mut props = traverse(LuaStack::from_raw(state));
-        if kind == DICT_OBJECT
-            && props.kind == ARRAY_OBJECT
-            && props.max_index == 0
-            && !props.has_type
-        {
-            props.kind = DICT_OBJECT;
-        }
-        if props.kind != kind && !error.is_null() {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(error, kind, true);
-        }
-        props
+
+pub(super) fn push_integer(lua: LuaStack, number: i64, _flags: i32) {
+    lua.push_number(number as f64);
+}
+
+pub(super) fn push_boolean(lua: LuaStack, value: bool, _flags: i32) {
+    lua.push_bool(value);
+}
+
+pub(super) fn push_float(lua: LuaStack, number: f64, flags: i32) {
+    if flags & 1 != 0 {
+        push_typed_table(lua, 0, 1, FLOAT_OBJECT);
+        lua.push_bool(false);
+        lua.push_number(number);
+        lua.raw_set(-3);
+    } else {
+        lua.push_number(number);
     }
 }
+
+pub(super) fn push_handle(lua: LuaStack, number: i32, _flags: i32) {
+    lua.push_number(f64::from(number));
+}
+
+pub(super) fn check_table_type(lua: LuaStack, kind: i32) -> Result<TableProps, ConvError> {
+    if lua.type_at(-1) != TABLE {
+        return Err(ConvError::TypeMismatch {
+            expected_kind: kind,
+            is_table: false,
+        });
+    }
+    let mut props = traverse(lua);
+    if kind == DICT_OBJECT && props.kind == ARRAY_OBJECT && props.max_index == 0 && !props.has_type
+    {
+        props.kind = DICT_OBJECT;
+    }
+    if props.kind != kind {
+        return Err(ConvError::TypeMismatch {
+            expected_kind: kind,
+            is_table: true,
+        });
+    }
+    Ok(props)
+}
+
 convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError)->ApiString,{
     unsafe {
-        if lua_type(state, -1) != STRING {
-            pop(state, 1);
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua string".as_ptr().cast());
+        let lua = LuaStack::from_raw(state);
+        if lua.type_at(-1) != STRING {
+            lua.pop(1);
+            write_conv_error(error, ConvError::ExpectedString);
             return ApiString {
                 data: ptr::null_mut(),
                 size: 0,
@@ -314,103 +361,71 @@ convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError)->Api
         let mut size = 0;
         let text = lua_tolstring(state, -1, &mut size);
         let data = allocation::reovim_arena_memdupz(arena, text, size);
-        pop(state, 1);
+        lua.pop(1);
         ApiString { data, size }
     }
 });
-unsafe fn integer_with_type(state: *mut State, kind: i32, error: *mut ApiError) -> i64 {
-    unsafe {
-        if kind != NUMBER {
-            pop(state, 1);
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                error,
-                ERROR_VALIDATION,
-                c"Expected Lua number".as_ptr().cast(),
-            );
-            return 0;
-        }
-        let number = lua_tonumber(state, -1);
-        pop(state, 1);
-        match lua_number_to_i64(number) {
-            Some(integer) => integer,
-            None => {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                    error,
-                    ERROR_EXCEPTION,
-                    c"Number is not integral".as_ptr().cast(),
-                );
-                0
-            }
-        }
+
+pub(super) fn pop_integer_with_type_val(lua: LuaStack, kind: i32) -> Result<i64, ConvError> {
+    if kind != NUMBER {
+        lua.pop(1);
+        return Err(ConvError::ExpectedNumber);
     }
+    let number = lua.to_number(-1);
+    lua.pop(1);
+    lua_number_to_i64(number).ok_or(ConvError::NotIntegral)
 }
-convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError)->i64,{
-    unsafe {
-        let _ = arena;
-        integer_with_type(state, lua_type(state, -1), error)
+
+pub(super) fn pop_integer_val(lua: LuaStack) -> Result<i64, ConvError> {
+    pop_integer_with_type_val(lua, lua.type_at(-1))
+}
+
+pub(super) fn pop_boolean(lua: LuaStack, _arena: *mut Arena, _error: *mut ApiError) -> bool {
+    let value = lua.to_bool(-1);
+    lua.pop(1);
+    value
+}
+
+pub(super) fn pop_boolean_strict_val(lua: LuaStack) -> Result<bool, ConvError> {
+    let res = match lua.type_at(-1) {
+        BOOLEAN => Ok(lua.to_bool(-1)),
+        NUMBER => Ok(lua.to_number(-1) != 0.0),
+        NIL => Ok(false),
+        _ => Err(ConvError::NotBoolean),
+    };
+    lua.pop(1);
+    res
+}
+
+pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
+    if lua.type_at(-1) == NUMBER {
+        let value = lua.to_number(-1);
+        lua.pop(1);
+        return Ok(value);
     }
-});
-convert!(reovim_lua_pop_boolean,(state,arena:*mut Arena,error:*mut ApiError)->bool,{
-    unsafe {
-        let _ = (arena, error);
-        let value = lua_toboolean(state, -1) != 0;
-        pop(state, 1);
-        value
-    }
-});
-convert!(reovim_lua_pop_boolean_strict,(state,error:*mut ApiError)->bool,{
-    unsafe {
-        let value = match lua_type(state, -1) {
-            BOOLEAN => lua_toboolean(state, -1) != 0,
-            NUMBER => lua_tonumber(state, -1) != 0.0,
-            NIL => false,
-            _ => {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"not a boolean".as_ptr().cast());
-                false
-            }
-        };
-        pop(state, 1);
-        value
-    }
-});
-convert!(reovim_lua_pop_float,(state,arena:*mut Arena,error:*mut ApiError)->f64,{
-    unsafe {
-        let _ = arena;
-        if lua_type(state, -1) == NUMBER {
-            let value = lua_tonumber(state, -1);
-            pop(state, 1);
-            return value;
-        }
-        let props = check_type(state, error, FLOAT_OBJECT);
-        pop(state, 1);
-        if props.kind == FLOAT_OBJECT {
-            props.value
-        } else {
-            0.0
-        }
-    }
-});
+    let res = check_table_type(lua, FLOAT_OBJECT).map(|props| props.value);
+    lua.pop(1);
+    res
+}
+
 convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError)->i32,{
     unsafe {
         let _ = (arena, error);
         let reference = executor::retired::nlua_ref_global(state, -1);
-        pop(state, 1);
+        LuaStack::from_raw(state).pop(1);
         reference
     }
 });
-convert!(reovim_lua_pop_handle,(state,arena:*mut Arena,error:*mut ApiError)->i32,{
-    unsafe {
-        let _ = arena;
-        let value = if lua_type(state, -1) != NUMBER {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua number".as_ptr().cast());
-            -1
-        } else {
-            lua_tonumber(state, -1) as i32
-        };
-        pop(state, 1);
-        value
-    }
-});
+
+pub(super) fn pop_handle_val(lua: LuaStack) -> Result<i32, ConvError> {
+    let res = if lua.type_at(-1) != NUMBER {
+        Err(ConvError::ExpectedNumber)
+    } else {
+        Ok(lua.to_number(-1) as i32)
+    };
+    lua.pop(1);
+    res
+}
 crate::foundations::layout!(
     reovim_lua_converter_layout,
     TableProps {
@@ -465,7 +480,7 @@ pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32)
             }
             1 => lua_pushboolean(state, i32::from((*object).data.boolean)),
             2 => lua_pushnumber(state, (*object).data.integer as f64),
-            3 => reovim_lua_push_float(state, (*object).data.floating, flags),
+            3 => push_float(LuaStack::from_raw(state), (*object).data.floating, flags),
             4 => reovim_lua_push_string(state, (*object).data.string, flags),
             5 => push_array(state, (*object).data.array, flags),
             6 => push_dict(state, (*object).data.dict, flags),
@@ -619,6 +634,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
     error: *mut ApiError,
 ) -> ApiObject {
     unsafe {
+        let lua = LuaStack::from_raw(state);
         let mut result = nil_object();
         let initial = lua_gettop(state);
         let mut stack = Stack::new();
@@ -640,7 +656,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 if (*current.object).kind == DICT_OBJECT {
                     let container = ptr::addr_of_mut!((*current.object).data.dict);
                     if (*container).size == (*container).capacity {
-                        pop(state, 2);
+                        lua.pop(2);
                         continue;
                     }
                     let mut found = false;
@@ -649,7 +665,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                             found = true;
                             break;
                         }
-                        pop(state, 1);
+                        lua.pop(1);
                     }
                     if found {
                         let mut length = 0;
@@ -667,13 +683,13 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                             container: false,
                         };
                     } else {
-                        pop(state, 1);
+                        lua.pop(1);
                         continue;
                     }
                 } else {
                     let container = ptr::addr_of_mut!((*current.object).data.array);
                     if (*container).size == (*container).capacity {
-                        pop(state, 1);
+                        lua.pop(1);
                         continue;
                     }
                     let index = (*container).size;
@@ -778,7 +794,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                         converter_retired::reovim_lua_nil_reference(),
                     );
                     let nil = lua_rawequal(state, -2, -1) != 0;
-                    pop(state, 1);
+                    lua.pop(1);
                     if !nil {
                         crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
                             error,
@@ -794,7 +810,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 ),
             }
             if !current.container {
-                pop(state, 1);
+                lua.pop(1);
             }
         }
         stack.destroy();
@@ -803,7 +819,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                 crate::api::incoming::reovim_api_direct_api_free_object(result);
             }
             result = nil_object();
-            pop(state, lua_gettop(state) - initial + 1);
+            lua.pop(lua_gettop(state) - initial + 1);
         }
         debug_assert_eq!(lua_gettop(state), initial - 1);
         result
@@ -832,16 +848,17 @@ unsafe fn pop_array_unchecked(
     error: *mut ApiError,
 ) -> ApiArray {
     unsafe {
+        let lua = LuaStack::from_raw(state);
         let mut result = array(arena, props.max_index);
         if props.max_index == 0 {
-            pop(state, 1);
+            lua.pop(1);
             return result;
         }
         for index in 1..=props.max_index {
             lua_rawgeti(state, -1, index as i32);
             let value = pop_object_mode::<false>(state, arena, error);
             if (*error).kind != ERROR_NONE {
-                pop(state, 1);
+                lua.pop(1);
                 if arena.is_null() {
                     crate::api::incoming::reovim_api_direct_api_free_array(result);
                 }
@@ -854,20 +871,24 @@ unsafe fn pop_array_unchecked(
             ptr::write(result.items.add(result.size), value);
             result.size += 1;
         }
-        pop(state, 1);
+        lua.pop(1);
         result
     }
 }
 convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
     unsafe {
-        let props = check_type(state, error, ARRAY_OBJECT);
-        if props.kind != ARRAY_OBJECT {
-            return ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-        }
+        let lua = LuaStack::from_raw(state);
+        let props = match check_table_type(lua, ARRAY_OBJECT) {
+            Ok(props) => props,
+            Err(err) => {
+                write_conv_error(error, err);
+                return ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                };
+            }
+        };
         pop_array_unchecked(state, props, arena, error)
     }
 });
@@ -878,9 +899,10 @@ unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
     error: *mut ApiError,
 ) -> ApiDict {
     unsafe {
+        let lua = LuaStack::from_raw(state);
         let mut result = dict(arena, props.string_keys);
         if props.string_keys == 0 {
-            pop(state, 1);
+            lua.pop(1);
             return result;
         }
         lua_pushnil(state);
@@ -894,13 +916,13 @@ unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
                     ptr::write(result.items.add(result.size), ApiPair { key, value });
                     result.size += 1;
                 } else {
-                    pop(state, 1);
+                    lua.pop(1);
                 }
                 if (*error).kind != ERROR_NONE {
                     if arena.is_null() {
                         crate::api::incoming::reovim_api_direct_api_free_dict(result);
                     }
-                    pop(state, 2);
+                    lua.pop(2);
                     return ApiDict {
                         size: 0,
                         capacity: 0,
@@ -909,45 +931,37 @@ unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
                 }
                 index += 1;
             } else {
-                pop(state, 1);
+                lua.pop(1);
             }
         }
-        pop(state, 1);
+        lua.pop(1);
         result
     }
 }
-unsafe fn pop_dict_unchecked(
-    state: *mut State,
-    props: TableProps,
-    reference: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiDict {
+convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
     unsafe {
+        let lua = LuaStack::from_raw(state);
+        let props = match check_table_type(lua, DICT_OBJECT) {
+            Ok(props) => props,
+            Err(err) => {
+                write_conv_error(error, err);
+                lua.pop(1);
+                return ApiDict {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                };
+            }
+        };
         if reference {
             pop_dict_unchecked_mode::<true>(state, props, arena, error)
         } else {
             pop_dict_unchecked_mode::<false>(state, props, arena, error)
         }
     }
-}
-convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
-    unsafe {
-        let props = check_type(state, error, DICT_OBJECT);
-        if props.kind != DICT_OBJECT {
-            pop(state, 1);
-            return ApiDict {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-        }
-        pop_dict_unchecked(state, props, reference, arena, error)
-    }
 });
-convert!(reovim_lua_init_types,(state)->(),{
-    // SAFETY: Caller guarantees `state` is a live `lua_State*`.
-    let lua = unsafe { LuaStack::from_raw(state) };
+
+pub(super) fn init_types(lua: LuaStack) {
     lua.push_bytes(b"type_idx");
     lua.push_bool(true);
     lua.raw_set(-3);
@@ -969,7 +983,7 @@ convert!(reovim_lua_init_types,(state)->(),{
         lua.raw_set(-3);
     }
     lua.raw_set(-3);
-});
+}
 
 #[derive(Clone, Copy)]
 struct ValueItem {
@@ -992,6 +1006,7 @@ impl ValueItem {
 }
 pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
     unsafe {
+        let lua = LuaStack::from_raw(state);
         let mut success = true;
         let initial = lua_gettop(state);
         let mut stack = Stack::new();
@@ -1011,7 +1026,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                             found = true;
                             break;
                         }
-                        pop(state, 1);
+                        lua.pop(1);
                     }
                     if found {
                         let mut length = 0;
@@ -1040,13 +1055,13 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                             current = ValueItem::leaf(ptr::addr_of_mut!((*item).value));
                         }
                     } else {
-                        pop(state, 1);
+                        lua.pop(1);
                         continue;
                     }
                 } else {
                     let list = (*current.value).data.list;
                     if (*list).len as usize == current.length {
-                        pop(state, 1);
+                        lua.pop(1);
                         continue;
                     }
                     lua_rawgeti(state, -1, (*list).len + 1);
@@ -1096,7 +1111,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                 TABLE => {
                     let mut reference = crate::value::typval_retired::LUA_NOREF;
                     if lua_getmetatable(state, -1) != 0 {
-                        pop(state, 1);
+                        lua.pop(1);
                         reference = executor::retired::nlua_ref_global(state, -1);
                     }
                     let props = traverse(LuaStack::from_raw(state));
@@ -1196,7 +1211,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                         converter_retired::reovim_lua_nil_reference(),
                     );
                     let nil = lua_rawequal(state, -2, -1) != 0;
-                    pop(state, 1);
+                    lua.pop(1);
                     if nil {
                         (*current.value).kind = 8;
                         (*current.value).data.small = SPECIAL_NULL;
@@ -1219,7 +1234,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                 }
             }
             if !current.container {
-                pop(state, 1);
+                lua.pop(1);
             }
         }
         stack.destroy();
@@ -1230,7 +1245,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                 lock: 0,
                 data: Payload { number: 0 },
             };
-            pop(state, lua_gettop(state) - initial + 1);
+            lua.pop(lua_gettop(state) - initial + 1);
         }
         debug_assert_eq!(lua_gettop(state), initial - 1);
         success
@@ -1249,13 +1264,14 @@ pub struct KeyField {
 pub type FieldLookup = unsafe extern "C-unwind" fn(*const u8, usize) -> *mut KeyField;
 convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,error_option:*mut *mut u8,arena:*mut Arena,error:*mut ApiError)->(),{
     unsafe {
-        if lua_type(state, -1) != TABLE {
+        let lua = LuaStack::from_raw(state);
+        if lua.type_at(-1) != TABLE {
             crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua table".as_ptr().cast());
-            pop(state, -1);
+            lua.pop(-1);
             return;
         }
-        lua_pushnil(state);
-        while lua_next(state, -2) != 0 {
+        lua.push_nil();
+        while lua.next(-2) {
             let mut length = 0;
             let raw = lua_tolstring(state, -2, &mut length);
             let text = if raw.is_null() {
@@ -1266,7 +1282,7 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
             let field = lookup(text, length);
             if field.is_null() {
                 crate::api::incoming::reovim_api_indirect_reovim_lua_key_error(error, text, length);
-                pop(state, 3);
+                lua.pop(3);
                 return;
             }
             if (*field).optional >= 0 {
@@ -1280,31 +1296,43 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
                 ),
                 1 => ptr::write(
                     destination.cast::<bool>(),
-                    reovim_lua_pop_boolean_strict(state, error),
+                    pop_boolean_strict_val(lua).unwrap_or_else(|e| {
+                        write_conv_error(error, e);
+                        false
+                    }),
                 ),
                 2 => {
                     let number = if (*field).highlight {
-                        let kind = lua_type(state, -1);
+                        let kind = lua.type_at(-1);
                         if kind == STRING {
                             let mut length = 0;
                             let name = lua_tolstring(state, -1, &mut length);
-                            pop(state, 1);
+                            lua.pop(1);
                             if length > 0 {
                                 i64::from(converter_retired::syn_check_group(name, length))
                             } else {
                                 0
                             }
                         } else {
-                            integer_with_type(state, kind, error)
+                            pop_integer_with_type_val(lua, kind).unwrap_or_else(|e| {
+                                write_conv_error(error, e);
+                                0
+                            })
                         }
                     } else {
-                        reovim_lua_pop_integer(state, arena, error)
+                        pop_integer_val(lua).unwrap_or_else(|e| {
+                            write_conv_error(error, e);
+                            0
+                        })
                     };
                     ptr::write(destination.cast::<i64>(), number);
                 }
                 3 => ptr::write(
                     destination.cast::<f64>(),
-                    reovim_lua_pop_float(state, arena, error),
+                    pop_float_val(lua).unwrap_or_else(|e| {
+                        write_conv_error(error, e);
+                        0.0
+                    }),
                 ),
                 4 => ptr::write(
                     destination.cast::<ApiString>(),
@@ -1324,7 +1352,10 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
                 ),
                 8..=10 => ptr::write(
                     destination.cast::<i32>(),
-                    reovim_lua_pop_handle(state, arena, error),
+                    pop_handle_val(lua).unwrap_or_else(|e| {
+                        write_conv_error(error, e);
+                        -1
+                    }),
                 ),
                 _ => std::process::abort(),
             }
@@ -1333,7 +1364,7 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
                 break;
             }
         }
-        pop(state, 1);
+        lua.pop(1);
     }
 });
 convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField)->(),{
@@ -1443,5 +1474,33 @@ mod tests {
         ));
         assert!(script_engine_from_u8(1).is_none());
         assert!(script_engine_from_u8(255).is_none());
+    }
+
+    #[test]
+    fn conv_error_maps_validation_messages_and_type_mismatch() {
+        assert_eq!(
+            ConvError::ExpectedString.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Expected Lua string"))
+        );
+        assert_eq!(
+            ConvError::ExpectedNumber.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Expected Lua number"))
+        );
+        assert_eq!(
+            ConvError::NotIntegral.as_validation_cstr(),
+            Some((ERROR_EXCEPTION, c"Number is not integral"))
+        );
+        assert_eq!(
+            ConvError::NotBoolean.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"not a boolean"))
+        );
+        assert_eq!(
+            ConvError::TypeMismatch {
+                expected_kind: ARRAY_OBJECT,
+                is_table: true,
+            }
+            .as_validation_cstr(),
+            None
+        );
     }
 }
