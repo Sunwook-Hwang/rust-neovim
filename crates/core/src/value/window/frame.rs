@@ -850,17 +850,6 @@ fn last_status_rec_live(live_fr: &mut LiveFrameMut<'_>, status: bool, global: bo
     }
 }
 
-/// # Safety
-/// `fr` must be null or a live writable `frame_T*` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_last_status_rec(fr: *mut c_void, status: bool, global: bool) {
-    // SAFETY: Caller passes null or a live writable `frame_T*` on the editor main thread.
-    let Some(mut live_fr) = (unsafe { LiveFrameMut::from_raw(fr) }) else {
-        return;
-    };
-    last_status_rec_live(&mut live_fr, status, global);
-}
-
 fn last_status(more: bool) {
     if let Some(mut top) = super::host::topframe_live_mut() {
         last_status_rec_live(&mut top, last_stl_height(more) > 0, global_stl_height() > 0);
@@ -2811,43 +2800,40 @@ fn tabpage_enter_flags(enter: bool, leave: bool) -> i32 {
         }
 }
 
-fn leaving_window(live_win: Option<LiveWindow<'_>>) {
-    use reovim_base::typed_refs::{LiveBufferMut, buf};
-    let Some(live_win) = live_win else {
+fn leaving_window(live_win: Option<LiveWindowMut<'_>>) {
+    use reovim_base::typed_refs::{BufferTag, buf, win};
+    let Some(mut live_win) = live_win else {
         return;
     };
-    let Some(buffer) = live_win.buffer() else {
+    let Some(buffer) = live_win.as_ref().buffer() else {
         return;
     };
-    if !super::host::prompt(buffer) || super::host::is_window_aucmd(live_win) {
+    if !super::host::prompt(buffer) || super::host::is_window_aucmd(live_win.as_ref()) {
         return;
     }
-    // SAFETY: `buffer` is a live `buf_T` and `super::STATE` is the initialized editor mode bitmask on the main thread.
-    unsafe {
-        let Some(mut live_buf) = LiveBufferMut::from_raw(buffer.as_ptr()) else {
-            return;
-        };
-        live_buf.write(
-            buf::PROMPT_INSERT,
-            reovim_base::editor_globals::restart_edit(),
-        );
-        if reovim_base::editor_globals::restart_edit() != 0
-            && reovim_base::editor_globals::mode_displayed()
-        {
-            reovim_base::editor_globals::set_clear_cmdline(true);
-        }
-        reovim_base::editor_globals::set_restart_edit(0);
-        if *super::STATE & super::INSERT_MODE != 0
-            && !reovim_base::editor_globals::stop_insert_mode()
-        {
-            reovim_base::editor_globals::set_stop_insert_mode(true);
-            if live_buf.read(buf::PROMPT_INSERT) == 0 {
-                live_buf.write(buf::PROMPT_INSERT, i32::from(b'A'));
-            }
+    let Some(mut live_buf) = live_win.linked_mut::<BufferTag>(win::BUFFER) else {
+        return;
+    };
+    live_buf.write(
+        buf::PROMPT_INSERT,
+        reovim_base::editor_globals::restart_edit(),
+    );
+    if reovim_base::editor_globals::restart_edit() != 0
+        && reovim_base::editor_globals::mode_displayed()
+    {
+        reovim_base::editor_globals::set_clear_cmdline(true);
+    }
+    reovim_base::editor_globals::set_restart_edit(0);
+    if super::host::state_val() & super::INSERT_MODE != 0
+        && !reovim_base::editor_globals::stop_insert_mode()
+    {
+        reovim_base::editor_globals::set_stop_insert_mode(true);
+        if live_buf.read(buf::PROMPT_INSERT) == 0 {
+            live_buf.write(buf::PROMPT_INSERT, i32::from(b'A'));
         }
     }
 }
-export!(live_win reovim_leaving_window,leaving_window,()->());
+export!(live_win_mut reovim_leaving_window,leaving_window,()->());
 fn entering_window(live_win: Option<LiveWindow<'_>>) {
     use reovim_base::typed_refs::buf;
     let Some(live_win) = live_win else {
@@ -2880,7 +2866,7 @@ fn leave_tabpage(
     // SAFETY: `new_buffer` is null or a live `buf_T` on the editor main thread.
     unsafe {
         let tab = *super::host::current_tab();
-        leaving_window(super::host::curwin_live());
+        leaving_window(super::host::curwin_live_mut());
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         if trigger {
             if new_buffer != *super::host::current_buf() {
@@ -3859,16 +3845,12 @@ fn copy_live_string<Tag>(
     old: reovim_base::typed_refs::LiveRef<'_, Tag>,
     field_off: reovim_base::typed_refs::FieldOffset<Tag, *mut u8>,
 ) {
-    // SAFETY: `old`'s string field is either null or a NUL-terminated C string on the editor main thread.
-    unsafe {
-        let source = old.read(field_off).cast_const();
-        let copied = if source.is_null() {
-            ptr::null_mut()
-        } else {
-            duplicate(source, CStr::from_ptr(source.cast()).count_bytes())
-        };
-        new.write(field_off, copied);
-    }
+    let copied = if old.read(field_off).is_null() {
+        ptr::null_mut()
+    } else {
+        duplicate_bytes(old.read_cstr_bytes(field_off))
+    };
+    new.write(field_off, copied);
 }
 fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags: i32) {
     use reovim_base::typed_refs::{LiveBufferMut, buf, win};
@@ -4039,15 +4021,6 @@ pub(super) fn check_split_disallowed_live(window: Option<LiveWindow<'_>>) -> i32
         super::host::show_api_error_ref(&mut error);
     }
     i32::from(allowed)
-}
-
-/// # Safety
-/// `window` must be null or a live `win_T*` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_check_split_disallowed(window: *mut c_void) -> i32 {
-    // SAFETY: Caller passes null or a live `win_T*` on the editor main thread.
-    let win = unsafe { LiveWindow::from_raw(window) };
-    check_split_disallowed_live(win)
 }
 
 fn equal_axis_count_live<const HEIGHT: bool>(frame: LiveFrame<'_>, minimum: i32) -> i32 {
@@ -5129,19 +5102,6 @@ fn win_free(
         crate::value::window::eval_retired::reovim_window_block(false);
     }
 }
-/// # Safety
-/// Caller transfers ownership of `window` (if non-null) on the editor main thread.
-pub unsafe extern "C" fn reovim_win_free(window: *mut c_void, tab: *mut c_void) {
-    // SAFETY: Caller guarantees `window` and `tab` are null or live pointers on the main thread.
-    let (live_win, live_tab) = unsafe {
-        (
-            LiveWindowMut::from_raw(window),
-            reovim_base::typed_refs::LiveTabpage::from_raw(tab),
-        )
-    };
-    win_free(live_win, live_tab);
-}
-
 fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
     use reovim_base::typed_refs::win;
     let Some(target_win) = target_win else {
@@ -5156,7 +5116,7 @@ fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
         }
         let mut other_buffer = false;
         if !invalid {
-            leaving_window(super::host::curwin_live());
+            leaving_window(super::host::curwin_live_mut());
         }
         if !invalid && flags & crate::value::window::LEAVE_AUTOCMD != 0 {
             if target_win.read(win::BUFFER) != *super::host::current_buf() {
@@ -6229,7 +6189,7 @@ fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -
         }
         let mut other_buffer = false;
         if window == *super::host::current_win() {
-            leaving_window(super::host::curwin_live());
+            leaving_window(super::host::curwin_live_mut());
             let alternate = if live_win.is_floating() {
                 win_float_find_altwin_live(Some(live_win.raw()), None)
                     .map_or(ptr::null_mut(), WindowRef::as_ptr)
