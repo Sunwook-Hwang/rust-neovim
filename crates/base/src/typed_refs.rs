@@ -1735,6 +1735,8 @@ pub mod win {
     pub const SCROLL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_SCROLL);
     pub const ALIST: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_ALIST);
     pub const ARG_INDEX: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ARG_INDEX);
+    pub const ARG_IDX_INVALID: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::ARGUMENT_INVALID);
     pub const LLIST_REF: FieldOffset<WindowTag, *mut c_void> =
         FieldOffset::new(window::WIN_LLIST_REF);
     pub const CURSORLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORLINE);
@@ -2585,6 +2587,10 @@ mod tests {
         assert_eq!(
             win::GRID_PENDING.offset(),
             crate::window_consts::GRID_PENDING
+        );
+        assert_eq!(
+            win::ARG_IDX_INVALID.offset(),
+            crate::window_consts::ARGUMENT_INVALID
         );
         assert_eq!(win::FILL_EOB.offset(), crate::window_consts::WIN_FILL_EOB);
         assert_eq!(
