@@ -148,16 +148,6 @@ pub(crate) fn argopt_value_getter_index(before_eq: &[u8]) -> Option<usize> {
     None
 }
 
-unsafe fn format_number(out: *mut u8, size: usize, value: i32, script: bool) {
-    if size == 0 {
-        return;
-    }
-    // SAFETY: `out` has `size` writable bytes.
-    unsafe {
-        let dst = slice::from_raw_parts_mut(out, size);
-        format_number_slice(dst, value, script);
-    }
-}
 use super::ranges::cur_buffer as buf;
 use native::id;
 unsafe fn free(p: *mut u8) {
@@ -165,13 +155,18 @@ unsafe fn free(p: *mut u8) {
     unsafe { reovim_xfree(p.cast()) }
 }
 use reovim_xstrdup as duplicate;
-unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    // SAFETY: `p` is a valid NUL-terminated C string.
-    unsafe { slice::from_raw_parts(p, string_len(p)).starts_with(s) }
-}
-unsafe fn contains(p: *const u8, byte: u8) -> bool {
-    // SAFETY: `p` is a valid NUL-terminated C string.
-    unsafe { slice::from_raw_parts(p, string_len(p)).contains(&byte) }
+
+/// Pure Safe Rust filename extension stripper (`:r` / `<` modifier): returns the byte length
+/// before the last `.` at or after `tail_offset`, or `bytes.len()` if none.
+#[inline]
+pub(crate) fn strip_extension_len(bytes: &[u8], tail_offset: usize) -> usize {
+    if let Some(dot) = bytes.iter().rposition(|&b| b == b'.')
+        && dot >= tail_offset
+    {
+        dot
+    } else {
+        bytes.len()
+    }
 }
 /// # Safety
 /// Source is terminated; used points to writable storage and remains unchanged on no match.
@@ -214,7 +209,9 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
             super::ex_docmd_retired::ExpandGeneric(pat, xp, regex, matches, count, getter, false);
             return 1;
         }
-        if *super::slot_at::<usize>(xp, native::offsets(), 2) == 2 && prefix(pattern, b"ff") {
+        if *super::slot_at::<usize>(xp, native::offsets(), 2) == 2
+            && slice::from_raw_parts(pattern, string_len(pattern)).starts_with(b"ff")
+        {
             *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
             *count = 1;
             **matches = duplicate(c"fileformat=".as_ptr().cast());
@@ -542,9 +539,8 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(2);
                         return ptr::null_mut();
                     }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
+                    format_number_slice(
+                        &mut number,
                         reovim_base::editor_globals::autocmd_bufnr(),
                         false,
                     );
@@ -579,9 +575,8 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(7);
                         return ptr::null_mut();
                     }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
+                    format_number_slice(
+                        &mut number,
                         super::ex_docmd_retired::reovim_filename_source_line(),
                         false,
                     );
@@ -594,9 +589,8 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(8);
                         return ptr::null_mut();
                     }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
+                    format_number_slice(
+                        &mut number,
                         (*native::context()).line
                             + super::ex_docmd_retired::reovim_filename_source_line(),
                         false,
@@ -608,12 +602,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(9);
                         return ptr::null_mut();
                     }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
-                        (*native::context()).id,
-                        true,
-                    );
+                    format_number_slice(&mut number, (*native::context()).id, true);
                     result = number.as_mut_ptr();
                 }
                 _ => {
@@ -623,15 +612,8 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
             length = string_len(result);
             if *src.add(*used) == b'<' {
                 *used += 1;
-                let mut last = ptr::null_mut();
-                for i in 0..length {
-                    if *result.add(i) == b'.' {
-                        last = result.add(i);
-                    }
-                }
-                if !last.is_null() && last >= path_tail(result) {
-                    length = last.offset_from(result) as usize;
-                }
+                let tail_off = path_tail(result).offset_from(result).max(0) as usize;
+                length = strip_extension_len(slice::from_raw_parts(result, length), tail_off);
             } else if !skip_mod {
                 valid |= native::modify(src, tilde, used, &mut result, &mut owned, &mut length);
                 if result.is_null() {
@@ -659,7 +641,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
         let mut result = duplicate(arg);
         let mut p = result;
         while *p != 0 {
-            if !prefix(p, b"<sfile>") {
+            if !slice::from_raw_parts(p, string_len(p)).starts_with(b"<sfile>") {
                 p = p.add(1);
                 continue;
             }
@@ -747,7 +729,9 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
                 || *p == b'\n'
             {
                 // The preceding byte belongs to the command prefix even when p equals arg.
-                if (!contains(*native::cpoptions(), id(27) as u8) || (*e).argt & id(19) as u32 == 0)
+                let cpo = *native::cpoptions();
+                if (!slice::from_raw_parts(cpo, string_len(cpo)).contains(&(id(27) as u8))
+                    || (*e).argt & id(19) as u32 == 0)
                     && *p.sub(1) == b'\\'
                 {
                     ptr::copy(p, p.sub(1), string_len(p) + 1);
@@ -806,7 +790,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 p = p.add(used);
                 continue;
             }
-            if contains(repl, b'$') || contains(repl, b'~') {
+            let repl_slice = slice::from_raw_parts(repl, string_len(repl));
+            if repl_slice.contains(&b'$') || repl_slice.contains(&b'~') {
                 let old = repl;
                 repl = super::ex_docmd_retired::expand_env_save(repl);
                 free(old);
@@ -818,22 +803,17 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     || (*e).cmdidx == id(29))
                 && (*e).argt & id(30) as u32 == 0
             {
-                let mut scan = repl;
-                while *scan != 0 {
-                    if contains(*native::escape_chars(), *scan) {
-                        let old = repl;
-                        repl = super::ex_docmd_retired::vim_strsave_escaped(
-                            repl,
-                            *native::escape_chars(),
-                        );
-                        free(old);
-                        break;
-                    }
-                    scan = scan.add(1);
+                let esc = *native::escape_chars();
+                let esc_slice = slice::from_raw_parts(esc, string_len(esc));
+                let repl_slice = slice::from_raw_parts(repl, string_len(repl));
+                if repl_slice.iter().any(|b| esc_slice.contains(b)) {
+                    let old = repl;
+                    repl = super::ex_docmd_retired::vim_strsave_escaped(repl, esc);
+                    free(old);
                 }
             }
             if ((*e).usefilter != 0 || (*e).cmdidx == id(28) || (*e).cmdidx == id(29))
-                && contains(repl, b'!')
+                && slice::from_raw_parts(repl, string_len(repl)).contains(&b'!')
             {
                 let old = repl;
                 repl = super::ex_docmd_retired::vim_strsave_escaped(repl, c"!".as_ptr().cast());
@@ -844,7 +824,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
         }
         if (*e).argt & id(30) as u32 != 0 && (*e).usefilter == 0 {
             if wild {
-                if contains((*e).arg, b'$') || contains((*e).arg, b'~') {
+                let arg_slice = slice::from_raw_parts((*e).arg, string_len((*e).arg));
+                if arg_slice.contains(&b'$') || arg_slice.contains(&b'~') {
                     super::ex_docmd_retired::expand_env_esc(
                         (*e).arg,
                         native::name(),
@@ -1126,5 +1107,12 @@ mod tests {
         append_command_into(&mut long_buf, b"cmd");
         let end = long_buf.iter().position(|&b| b == 0).unwrap();
         assert_eq!(&long_buf[..end], b"xxxxxxxxxxxxxxxxxxxx...: cmd");
+    }
+
+    #[test]
+    fn strip_extension_len_strips_only_after_tail_offset() {
+        assert_eq!(strip_extension_len(b"dir.d/file.txt", 6), 10);
+        assert_eq!(strip_extension_len(b"dir.d/file", 6), 10);
+        assert_eq!(strip_extension_len(b"a.b.c", 0), 3);
     }
 }

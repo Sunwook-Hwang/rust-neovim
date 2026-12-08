@@ -172,17 +172,6 @@ unsafe fn help_error(kind: i32, a: *const u8, b: *const u8) {
         }
     }
 }
-unsafe fn find_byte(mut p: *const u8, needle: u8) -> *mut u8 {
-    unsafe {
-        while *p != 0 {
-            if *p == needle {
-                return p.cast_mut();
-            }
-            p = p.add(1);
-        }
-        ptr::null_mut()
-    }
-}
 /// Format `"E154: Duplicate tag \"<tag>\" in file <dir>/<file>\0"` into `out`,
 /// returning the number of bytes written excluding the trailing NUL.
 pub(crate) fn format_duplicate_tag_slice(
@@ -213,24 +202,36 @@ pub(crate) fn format_duplicate_tag_slice(
     pos
 }
 
-unsafe fn format_duplicate(
-    out: *mut u8,
-    size: usize,
-    tag: *const u8,
-    dir: *const u8,
-    file: *const u8,
-) {
-    if size == 0 {
-        return;
+/// Pure Safe Rust formatter for the synthetic `help-tags` header entry.
+pub(crate) fn format_help_tags_header(tagfile: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(13 + tagfile.len());
+    out.extend_from_slice(b"help-tags\t");
+    out.extend_from_slice(tagfile);
+    out.extend_from_slice(b"\t1\n");
+    out
+}
+
+/// Pure Safe Rust formatter for a single sorted help-tag output line (`<tag>\t<file>\t/*<escaped>*\n`).
+pub(crate) fn format_help_tag_output_line(entry: &[u8]) -> Vec<u8> {
+    if entry.starts_with(b"help-tags\t") {
+        return entry.to_vec();
     }
-    // SAFETY: `out` has `size` writable bytes; `tag`, `dir`, and `file` are NUL-terminated.
-    unsafe {
-        let dst = core::slice::from_raw_parts_mut(out, size);
-        let tag_bytes = core::slice::from_raw_parts(tag, string_len(tag));
-        let dir_bytes = core::slice::from_raw_parts(dir, string_len(dir));
-        let file_bytes = core::slice::from_raw_parts(file, string_len(file));
-        format_duplicate_tag_slice(dst, tag_bytes, dir_bytes, file_bytes);
+    let tag_end = entry
+        .iter()
+        .position(|&b| b == b'\t')
+        .unwrap_or(entry.len());
+    let tag = &entry[..tag_end];
+    let mut out = Vec::with_capacity(entry.len() + tag.len() + 6);
+    out.extend_from_slice(entry);
+    out.extend_from_slice(b"\t/*");
+    for &b in tag {
+        if matches!(b, b'\\' | b'/') {
+            out.push(b'\\');
+        }
+        out.push(b);
     }
+    out.extend_from_slice(b"*\n");
+    out
 }
 unsafe fn is_help_buffer(b: *mut c_void) -> bool {
     unsafe { crate::storage::buffer::reovim_buffer_type(b, 0) }
@@ -724,20 +725,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
     }
 }
 unsafe fn append_tag(ga: *mut GArray, string: *mut u8) {
+    // SAFETY: `ga` is a live `GArray` of `*mut u8` pointers.
     unsafe {
         let item = reovim_ga_append_via_ptr(ga, mem::size_of::<*mut u8>()).cast::<*mut u8>();
         *item = string;
-    }
-}
-unsafe fn concatenate(out: *mut u8, parts: &[*const u8]) {
-    unsafe {
-        let mut at = 0;
-        for &p in parts {
-            let len = string_len(p);
-            ptr::copy_nonoverlapping(p, out.add(at), len);
-            at += len;
-        }
-        *out.add(at) = 0;
     }
 }
 /// # Safety
@@ -798,15 +789,11 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                 true,
             ) == id(15)
         {
-            let s = reovim_xmalloc(18 + string_len(tagfile)).cast::<u8>();
-            concatenate(
-                s,
-                &[
-                    c"help-tags\t".as_ptr().cast(),
-                    tagfile,
-                    c"\t1\n".as_ptr().cast(),
-                ],
-            );
+            let tagfile_bytes = core::ffi::CStr::from_ptr(tagfile.cast()).to_bytes();
+            let header = format_help_tags_header(tagfile_bytes);
+            let s = reovim_xmalloc(header.len() + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(header.as_ptr(), s, header.len());
+            *s.add(header.len()) = 0;
             append_tag(&mut ga, s);
         }
         for index in 0..count {
@@ -852,37 +839,24 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         retired::FreeWild(count, files);
         if !*interrupted() && !ga.data.is_null() {
             crate::text::reovim_sort_strings(ga.data.cast(), ga.len);
+            let dir_bytes = core::ffi::CStr::from_ptr(dir.cast()).to_bytes();
             for i in 1..ga.len {
                 let prev_ptr = *ga.data.cast::<*mut u8>().add(i as usize - 1);
                 let curr_ptr = *ga.data.cast::<*mut u8>().add(i as usize);
                 let prev = core::ffi::CStr::from_ptr(prev_ptr.cast()).to_bytes();
                 let curr = core::ffi::CStr::from_ptr(curr_ptr.cast()).to_bytes();
                 if let Some(tab) = duplicate_help_tag_tab_offset(prev, curr) {
-                    let tab_ptr = curr_ptr.add(tab);
-                    *tab_ptr = 0;
-                    format_duplicate(name(), PATH_SIZE, curr_ptr, dir, tab_ptr.add(1));
+                    let dst = core::slice::from_raw_parts_mut(name(), PATH_SIZE);
+                    format_duplicate_tag_slice(dst, &curr[..tab], dir_bytes, &curr[tab + 1..]);
                     help_error(9, name(), ptr::null());
-                    *tab_ptr = b'\t';
                 }
             }
             for i in 0..ga.len {
                 let s = *ga.data.cast::<*mut u8>().add(i as usize);
-                let help = b"help-tags\t";
-                let special = (0..help.len()).all(|k| *s.add(k) == help[k]);
-                if special {
-                    fprintf(tags, c"%s".as_ptr().cast(), s);
-                } else {
-                    fprintf(tags, c"%s\t/*".as_ptr().cast(), s);
-                    let mut p = s;
-                    while *p != b'\t' {
-                        if *p == b'\\' || *p == b'/' {
-                            fprintf(tags, c"%c".as_ptr().cast(), i32::from(b'\\'));
-                        }
-                        fprintf(tags, c"%c".as_ptr().cast(), i32::from(*p as i8));
-                        p = p.add(1);
-                    }
-                    fprintf(tags, c"*\n".as_ptr().cast());
-                }
+                let entry = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+                let mut formatted = format_help_tag_output_line(entry);
+                formatted.push(0);
+                fprintf(tags, c"%s".as_ptr().cast(), formatted.as_ptr());
             }
         }
         reovim_ga_clear_strings(&mut ga);
@@ -1161,5 +1135,18 @@ mod tests {
             None
         );
         assert_eq!(duplicate_help_tag_tab_offset(b"foo", b"foo"), None);
+    }
+
+    #[test]
+    fn format_help_tags_header_and_output_line_escape_slashes_and_backslashes() {
+        assert_eq!(format_help_tags_header(b"tags"), b"help-tags\ttags\t1\n");
+        assert_eq!(
+            format_help_tag_output_line(b"help-tags\ttags\t1\n"),
+            b"help-tags\ttags\t1\n"
+        );
+        assert_eq!(
+            format_help_tag_output_line(b"a/b\\c\tdoc.txt"),
+            b"a/b\\c\tdoc.txt\t/*a\\/b\\\\c*\n"
+        );
     }
 }
