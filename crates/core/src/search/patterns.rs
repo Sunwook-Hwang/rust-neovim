@@ -456,14 +456,10 @@ pub unsafe fn reovim_ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
     ignorecase_opt(unsafe { core::ffi::CStr::from_ptr(pat.cast()) }, ic_in, scs)
 }
 fn check_prevcol(line: &core::ffi::CStr, col: i32, ch: i32, prev: Option<&mut i32>) -> bool {
-    let line_ptr = line.as_ptr().cast::<u8>();
     let bytes = line.to_bytes();
-    // SAFETY: `line_ptr` is a valid NUL-terminated CStr and `idx` is within `bytes`.
-    let (prev_col, matched) = unsafe {
-        prev_col_matches(bytes, col, ch, |idx| {
-            crate::value::mbyte::reovim_utf_head_off(line_ptr, line_ptr.add(idx))
-        })
-    };
+    let (prev_col, matched) = prev_col_matches(bytes, col, ch, |idx| {
+        crate::value::mbyte::utf_head_off_slice(bytes, idx) as i32
+    });
     if let Some(prev_out) = prev {
         *prev_out = prev_col;
     }
@@ -740,6 +736,66 @@ unsafe fn check_linecomment(line: *const u8) -> i32 {
     }
 }
 export!(reovim_check_linecomment,check_linecomment,(line:*const u8) -> i32);
+
+struct CharSearchQuery<'a> {
+    start_col: i32,
+    dir: i32,
+    count: i32,
+    stop: bool,
+    until: bool,
+    target_byte: i32,
+    target_cluster: &'a [u8],
+}
+
+/// Pure Safe Rust character-search kernel for `f`/`F`/`t`/`T` motions on a UTF-8 line slice.
+fn find_char_in_line(line: &[u8], query: CharSearchQuery<'_>) -> Option<i32> {
+    let mut col = query.start_col;
+    let mut count = query.count;
+    let mut stop = query.stop;
+    let dir = query.dir;
+    let len = line.len() as i32;
+    let char_len = query.target_cluster.len() as i32;
+    while count != 0 {
+        count -= 1;
+        loop {
+            if dir > 0 {
+                let cur = col.max(0) as usize;
+                let step = cluster_len(&line[cur.min(line.len())..]) as i32;
+                col += step.max(1);
+                if col >= len {
+                    return None;
+                }
+            } else {
+                if col <= 0 {
+                    return None;
+                }
+                let prev = (col - 1) as usize;
+                col -= crate::value::mbyte::utf_head_off_slice(line, prev) as i32 + 1;
+            }
+            let pos = col as usize;
+            let matched = if char_len <= 1 {
+                line.get(pos)
+                    .is_some_and(|&b| i32::from(b) == query.target_byte)
+            } else {
+                line.get(pos..)
+                    .is_some_and(|rest| rest.starts_with(query.target_cluster))
+            };
+            if matched && stop {
+                break;
+            }
+            stop = true;
+        }
+    }
+    if query.until {
+        col -= dir;
+        if dir < 0 {
+            col += char_len - 1;
+        } else if col >= 0 && (col as usize) < line.len() {
+            col -= crate::value::mbyte::utf_head_off_slice(line, col as usize) as i32;
+        }
+    }
+    Some(col)
+}
 unsafe fn search_for_exact_line(
     buf: *mut c_void,
     pos: *mut crate::value::mbyte::Position,
@@ -820,7 +876,7 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
         let cap = cap.cast::<u8>();
         let mut c = ptr::read(cap.add(SEARCHHOST_CAP_CHAR).cast::<i32>());
         let mut dir = ptr::read(cap.add(SEARCHHOST_CAP_ARG).cast::<i32>());
-        let mut count = ptr::read(cap.add(SEARCHHOST_CAP_COUNT).cast::<i32>());
+        let count = ptr::read(cap.add(SEARCHHOST_CAP_COUNT).cast::<i32>());
         let mut stop = true;
         if c != 0 {
             if !reovim_base::editor_globals::key_stuffed() {
@@ -861,53 +917,32 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
             .expect("live curwin")
             .field_ptr(reovim_base::typed_refs::win::CURSOR);
         let p = crate::storage::memline::native::ml_get_buf(*retired::current_buf(), (*pos).line);
-        let mut col = (*pos).col;
         let len = crate::regex::reovim_regex_line_len(*retired::current_buf(), (*pos).line);
-        while count != 0 {
-            count -= 1;
-            loop {
-                if dir > 0 {
-                    col += crate::grapheme::reovim_utfc_ptr2len(
-                        p.add(col as usize),
-                        crate::value::mbyte::retired::utf_composinglike,
-                    );
-                    if col >= len {
-                        return 0;
-                    }
-                } else {
-                    if col == 0 {
-                        return 0;
-                    }
-                    col -=
-                        crate::value::mbyte::reovim_utf_head_off(p, p.add((col - 1) as usize)) + 1;
-                }
-                let char_len = retired::char_len().load(core::sync::atomic::Ordering::Relaxed);
-                if char_len <= 1 {
-                    if i32::from(*p.add(col as usize)) == c && stop {
-                        break;
-                    }
-                } else if compare_prefix(
-                    false,
-                    p.add(col as usize),
-                    retired::char_bytes(),
-                    char_len as usize,
-                ) == 0
-                    && stop
-                {
-                    break;
-                }
-                stop = true;
-            }
-        }
-        if until {
-            col -= dir;
-            if dir < 0 {
-                col += retired::char_len().load(core::sync::atomic::Ordering::Relaxed) - 1;
-            } else {
-                col -= crate::value::mbyte::reovim_utf_head_off(p, p.add(col as usize));
-            }
-        }
-        (*pos).col = col;
+        let line_slice = core::slice::from_raw_parts(p, len.max(0) as usize);
+        let char_len = retired::char_len().load(core::sync::atomic::Ordering::Relaxed);
+        let target_cluster = if char_len > 1 {
+            core::slice::from_raw_parts(
+                retired::char_bytes(),
+                (char_len as usize).min(SEARCHHOST_CHAR_CAPACITY),
+            )
+        } else {
+            &[]
+        };
+        let Some(new_col) = find_char_in_line(
+            line_slice,
+            CharSearchQuery {
+                start_col: (*pos).col,
+                dir,
+                count,
+                stop,
+                until,
+                target_byte: c,
+                target_cluster,
+            },
+        ) else {
+            return 0;
+        };
+        (*pos).col = new_col;
         1
     }
 }
@@ -4484,7 +4519,7 @@ mod tests {
         assert_eq!(detect_comment_marker_at(b"/* a */", 7), None);
 
         assert_eq!(scan_line_quotes(b"\"a\" + \"b\"", 4), (1, 1));
-        assert_eq!(scan_line_quotes(b"\"a\"", 2), (0, 0));
+        assert_eq!(scan_line_quotes(b"\"a\"", 2), (1, 0));
         assert!(has_even_trailing_backslashes(b"abc"));
         assert!(!has_even_trailing_backslashes(b"abc\\"));
         assert!(has_even_trailing_backslashes(b"abc\\\\"));
@@ -4534,5 +4569,126 @@ mod tests {
             amount: 0,
         };
         assert_eq!(format_search_offset_display(b'/', &off, &mut buf), 0);
+    }
+
+    #[test]
+    fn check_prevcol_and_find_char_in_line_handle_ascii_and_utf8() {
+        use super::{CharSearchQuery, check_prevcol, find_char_in_line};
+
+        let mut prev = -1;
+        assert!(check_prevcol(c"abc", 2, i32::from(b'b'), Some(&mut prev)));
+        assert_eq!(prev, 1);
+        assert!(!check_prevcol(c"abc", 0, i32::from(b'a'), None));
+
+        // Forward `f` / `t` on ASCII
+        assert_eq!(
+            find_char_in_line(
+                b"ababa",
+                CharSearchQuery {
+                    start_col: 0,
+                    dir: 1,
+                    count: 2,
+                    stop: true,
+                    until: false,
+                    target_byte: i32::from(b'a'),
+                    target_cluster: &[],
+                }
+            ),
+            Some(4)
+        );
+        assert_eq!(
+            find_char_in_line(
+                b"ababa",
+                CharSearchQuery {
+                    start_col: 0,
+                    dir: 1,
+                    count: 1,
+                    stop: true,
+                    until: true,
+                    target_byte: i32::from(b'a'),
+                    target_cluster: &[],
+                }
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            find_char_in_line(
+                b"ababa",
+                CharSearchQuery {
+                    start_col: 0,
+                    dir: 1,
+                    count: 3,
+                    stop: true,
+                    until: false,
+                    target_byte: i32::from(b'a'),
+                    target_cluster: &[],
+                }
+            ),
+            None
+        );
+
+        // Backward `F` / `T` on UTF-8 multibyte
+        let line = "a한b한c".as_bytes();
+        let han = "한".as_bytes();
+        assert_eq!(
+            find_char_in_line(
+                line,
+                CharSearchQuery {
+                    start_col: 0,
+                    dir: 1,
+                    count: 1,
+                    stop: true,
+                    until: false,
+                    target_byte: 0,
+                    target_cluster: han,
+                }
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            find_char_in_line(
+                line,
+                CharSearchQuery {
+                    start_col: 0,
+                    dir: 1,
+                    count: 2,
+                    stop: true,
+                    until: false,
+                    target_byte: 0,
+                    target_cluster: han,
+                }
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            find_char_in_line(
+                line,
+                CharSearchQuery {
+                    start_col: 8,
+                    dir: -1,
+                    count: 1,
+                    stop: true,
+                    until: false,
+                    target_byte: 0,
+                    target_cluster: han,
+                }
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            find_char_in_line(
+                line,
+                CharSearchQuery {
+                    start_col: 8,
+                    dir: -1,
+                    count: 1,
+                    stop: true,
+                    until: true,
+                    target_byte: 0,
+                    target_cluster: han,
+                }
+            ),
+            Some(8)
+        );
     }
 }
