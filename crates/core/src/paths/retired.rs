@@ -8,7 +8,10 @@ use crate::garray::GArray;
 struct DirectoryStorage([u8; 456]);
 
 use crate::environment::access::reovim_os_getenv as os_getenv;
-pub(super) use crate::ffi::libc_ext::isalpha;
+/// Pure Safe Rust ASCII alphabetic check (`isalpha` C-ABI callback replacement).
+pub(super) extern "C" fn isalpha(c: i32) -> i32 {
+    i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
+}
 pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
 pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 

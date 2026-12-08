@@ -20,7 +20,7 @@ pub use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{BufferRef, WindowRef};
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, WindowRef, buf, win};
 
 /// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab)`.
 pub(crate) const CMOD_FLAGS: usize = 0;
@@ -248,19 +248,18 @@ pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
 pub(crate) unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
     // SAFETY: Caller passes a live `win_T*` with valid border adjustment and handle fields.
     unsafe {
-        let Some(win_ref) = WindowRef::from_raw(p) else {
+        let Some(live_win) = LiveWindow::from_raw(p) else {
             return;
         };
         if ui_has(UI_MULTIGRID) {
-            let wp = win_ref.as_ptr();
-            let adj = at::<i32>(wp, crate::value::window::WIN_BORDER_ADJ);
+            let adj = live_win.read(win::BORDER_ADJ);
             ui_call_win_viewport_margins(
-                i64::from(*at::<i32>(wp, super::GRID_HANDLE)),
-                *at::<i32>(wp, crate::value::window::WIN_HANDLE),
-                i64::from(*at::<i32>(wp, crate::value::window::WIN_ROW_OFFSET)),
-                i64::from(*adj.add(2)),
-                i64::from(*at::<i32>(wp, crate::value::window::WIN_COL_OFFSET)),
-                i64::from(*adj.add(1)),
+                i64::from(live_win.read(win::GRID_HANDLE)),
+                live_win.read(win::HANDLE),
+                i64::from(live_win.read(win::ROW_OFFSET)),
+                i64::from(adj[2]),
+                i64::from(live_win.read(win::COL_OFFSET)),
+                i64::from(adj[1]),
             );
         }
     }
@@ -379,17 +378,16 @@ pub use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as reovim_window_he
 pub(crate) unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
     // SAFETY: Caller passes a live `win_T*` with valid geometry and handle fields.
     unsafe {
-        let Some(win_ref) = WindowRef::from_raw(p) else {
+        let Some(live_win) = LiveWindow::from_raw(p) else {
             return;
         };
-        let wp = win_ref.as_ptr();
         ui_call_win_pos(
-            i64::from(*at::<i32>(wp, super::GRID_HANDLE)),
-            *at::<i32>(wp, crate::value::window::WIN_HANDLE),
-            i64::from(*at::<i32>(wp, crate::value::window::WIN_ROW)),
-            i64::from(*at::<i32>(wp, crate::value::window::WIN_COL)),
-            i64::from(*at::<i32>(wp, crate::value::window::WIN_WIDTH)),
-            i64::from(*at::<i32>(wp, crate::value::window::WIN_HEIGHT)),
+            i64::from(live_win.read(win::GRID_HANDLE)),
+            live_win.read(win::HANDLE),
+            i64::from(live_win.read(win::ROW)),
+            i64::from(live_win.read(win::COL)),
+            i64::from(live_win.read(win::WIDTH)),
+            i64::from(live_win.read(win::HEIGHT)),
         );
     }
 }
@@ -463,19 +461,20 @@ pub use home_replace_save as reovim_buffer_replace_home;
 pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
     // SAFETY: Caller passes a live `buf_T*` whose `b_wininfo` is a `kvec_t` owned by `xmalloc`.
     unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(b) else {
+        let Some(mut live_buf) = LiveBufferMut::from_raw(b) else {
             return;
         };
-        let bp = buf_ref.as_ptr();
         // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
-        let size = at::<usize>(bp, crate::value::window::BUFFER_INFOS_SIZE);
-        let capacity = at::<usize>(bp, super::BUFFER_INFOS_CAPACITY);
-        let items = at::<*mut c_void>(bp, crate::value::window::BUFFER_INFOS_ITEMS);
-        if *size == *capacity {
-            *capacity = next_history_capacity(*capacity);
-            *items = xrealloc(*items, size_of::<*mut c_void>() * *capacity);
+        let size = live_buf.read(buf::INFOS_SIZE);
+        let cap = live_buf.read(buf::INFOS_CAPACITY);
+        if size == cap {
+            let next_cap = next_history_capacity(cap);
+            live_buf.write(buf::INFOS_CAPACITY, next_cap);
+            let old_items = live_buf.read(buf::INFOS_ITEMS);
+            let new_items = xrealloc(old_items, size_of::<*mut c_void>() * next_cap);
+            live_buf.write(buf::INFOS_ITEMS, new_items);
         }
-        *size += 1;
+        live_buf.write(buf::INFOS_SIZE, size + 1);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
@@ -610,9 +609,10 @@ pub(crate) unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
 pub(crate) use buf_check_timestamp as reovim_buffer_check_timestamp;
 pub(crate) use keymap_init as reovim_buffer_keymap_init;
 pub(crate) use parse_spelllang as reovim_buffer_parse_spell_language;
-pub unsafe extern "C" fn reovim_buffer_current_time() -> i64 {
-    // SAFETY: `time(NULL)` has no memory preconditions.
-    unsafe { time(ptr::null_mut()) }
+pub extern "C" fn reovim_buffer_current_time() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_recover() {
     // SAFETY: Runs swap-file recovery on the main thread.

@@ -41,12 +41,11 @@ pub(crate) unsafe fn free_findfile() {
 }
 
 use crate::autocmd::apply_autocmds;
-use crate::ffi::libc_ext::isalpha;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::paths::retired::{
     entry_expand_wildcards as expand_wildcards, entry_path_fnamecmp as path_fnamecmp,
     entry_path_fnamencmp as path_fnamencmp, entry_pathcmp as pathcmp,
-    entry_simplify_filename as simplify_filename,
+    entry_simplify_filename as simplify_filename, isalpha,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
