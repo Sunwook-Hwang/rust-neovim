@@ -81,19 +81,22 @@ pub(super) unsafe fn new(term: Terminal, rows: i32, cols: i32) -> *mut Emulator 
     ptr::null_mut()
 }
 
+fn lookup(term: Terminal) -> Option<Rc<Emulator>> {
+    EMULATORS.with(|m| m.borrow().get(&(term as usize)).cloned())
+}
+
 /// Frees the emulator of `term`.
-pub(super) unsafe fn free(term: Terminal) {
+pub(super) fn free(term: Terminal) {
     let key = term as usize;
-    let should_remove = EMULATORS.with(|m| {
-        m.borrow()
+    EMULATORS.with(|m| {
+        let mut map = m.borrow_mut();
+        if map
             .get(&key)
             .is_some_and(|slot| slot.should_drop_on_release())
+        {
+            map.remove(&key);
+        }
     });
-    if should_remove {
-        EMULATORS.with(|m| {
-            m.borrow_mut().remove(&key);
-        });
-    }
 }
 
 impl Emulator {
@@ -131,20 +134,14 @@ impl Drop for BusyGuard {
     }
 }
 
-/// Runs `f` on the emulator of `term` with its host, then any input that
-/// arrived meanwhile. `None` if the emulator is already in use.
-pub(super) unsafe fn with<R>(
+fn with_slot<R>(
     term: Terminal,
+    slot: Rc<Emulator>,
     f: impl FnOnce(&mut Vterm, &mut TermCallbacks) -> R,
-) -> Option<R> {
-    let key = term as usize;
-    let slot = EMULATORS.with(|m| m.borrow().get(&key).cloned())?;
-    if slot.busy.get() {
-        return None;
-    }
+) -> R {
     slot.busy.set(true);
     let _guard = BusyGuard {
-        key,
+        key: term as usize,
         slot: Rc::clone(&slot),
     };
     let mut vt = slot.vt.borrow_mut();
@@ -167,12 +164,25 @@ pub(super) unsafe fn with<R>(
         // The queued input skipped the flush its own receive would do.
         vt.screen.flush_damage(&mut host);
     }
-    Some(r)
+    r
+}
+
+/// Runs `f` on the emulator of `term` with its host, then any input that
+/// arrived meanwhile. `None` if the emulator is already in use.
+pub(super) unsafe fn with<R>(
+    term: Terminal,
+    f: impl FnOnce(&mut Vterm, &mut TermCallbacks) -> R,
+) -> Option<R> {
+    let slot = lookup(term)?;
+    if slot.busy.get() {
+        return None;
+    }
+    Some(with_slot(term, slot, f))
 }
 
 /// Reads the emulator of `term`. `None` while it is in use.
-pub(super) unsafe fn get<R>(term: Terminal, f: impl FnOnce(&Vterm) -> R) -> Option<R> {
-    let slot = EMULATORS.with(|m| m.borrow().get(&(term as usize)).cloned())?;
+pub(super) fn get<R>(term: Terminal, f: impl FnOnce(&Vterm) -> R) -> Option<R> {
+    let slot = lookup(term)?;
     if slot.busy.get() {
         None
     } else {
@@ -182,32 +192,27 @@ pub(super) unsafe fn get<R>(term: Terminal, f: impl FnOnce(&Vterm) -> R) -> Opti
 }
 
 /// True while the emulator of `term` is in use.
-pub(super) unsafe fn busy(term: Terminal) -> bool {
-    EMULATORS.with(|m| {
-        m.borrow()
-            .get(&(term as usize))
-            .is_some_and(|slot| slot.busy.get())
-    })
+pub(super) fn busy(term: Terminal) -> bool {
+    lookup(term).is_some_and(|slot| slot.busy.get())
 }
 
 /// `vterm_input_write`. Input that arrives while the emulator is in use runs
 /// after the current write; returns false in that case.
 pub(super) unsafe fn input(term: Terminal, bytes: &[u8]) -> bool {
-    let Some(slot) = EMULATORS.with(|m| m.borrow().get(&(term as usize)).cloned()) else {
+    let Some(slot) = lookup(term) else {
         return false;
     };
     if slot.busy.get() {
         slot.deferred.borrow_mut().extend_from_slice(bytes);
         return false;
     }
-    // SAFETY: Caller passes a live `Terminal` handle; `slot` is idle and owned on this thread.
-    unsafe { with(term, |vt, host| vt.input_write(bytes, host)).is_some() }
+    with_slot(term, slot, |vt, host| vt.input_write(bytes, host));
+    true
 }
 
 /// `vterm_get_size`: (rows, cols).
-pub(super) unsafe fn size(term: Terminal) -> Option<(i32, i32)> {
-    // SAFETY: Caller passes a live `Terminal` handle owned on this thread.
-    unsafe { get(term, |vt| (vt.state.rows, vt.state.cols)) }
+pub(super) fn size(term: Terminal) -> Option<(i32, i32)> {
+    get(term, |vt| (vt.state.rows, vt.state.cols))
 }
 
 fn terminator(t: Terminator) -> i32 {

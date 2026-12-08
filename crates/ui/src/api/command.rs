@@ -11,7 +11,6 @@ use crate::{
     completion::{
         attributes, metadata,
         registry::{self, Command},
-        user,
     },
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
@@ -59,7 +58,63 @@ const RANGE: usize = 10;
 fn has(o: &UserOptions, k: usize) -> bool {
     o.present & USER_BITS[k] != 0
 }
-use super::helpers::{bytes, expect_cstr as expect, invalid_str as invalid, set_error as fail};
+use super::helpers::{bytes, set_error as fail};
+
+const fn cstr_api_string(s: &'static CStr) -> String {
+    String {
+        data: s.as_ptr().cast_mut().cast(),
+        size: s.to_bytes().len(),
+    }
+}
+
+/// # Safety
+/// `s.data` must be null or valid for reading `s.size` bytes.
+unsafe fn api_str_bytes<'a>(s: String) -> &'a [u8] {
+    if s.size == 0 || s.data.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `s.data` is valid for reading `s.size` bytes.
+        unsafe { slice::from_raw_parts(s.data, s.size) }
+    }
+}
+
+/// # Safety
+/// `arr.items` must be null or valid for reading `arr.size` `Object` values.
+unsafe fn api_array_slice<'a>(arr: Array) -> &'a [Object] {
+    if arr.size == 0 || arr.items.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `arr.items` is valid for reading `arr.size` `Object`s.
+        unsafe { slice::from_raw_parts(arr.items, arr.size) }
+    }
+}
+
+fn builtin_commands() -> &'static [lookup::Definition] {
+    // SAFETY: `lookup::commands()` points to the static `CMDNAMES` table of `CMD_SIZE` entries.
+    unsafe { slice::from_raw_parts(lookup::commands(), usercmd_retired::CMD_SIZE as usize) }
+}
+
+/// # Safety
+/// `array` must be null or point to a valid `GArray` of `Command` entries.
+unsafe fn user_commands_slice<'a>(array: *const GArray) -> &'a [Command] {
+    // SAFETY: Caller guarantees `array` is null or a live `GArray` of `Command` values.
+    unsafe {
+        if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
+            &[]
+        } else {
+            slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize)
+        }
+    }
+}
+
+fn format_cmd_error(prefix: &[u8], name: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(prefix.len() + name.len() + suffix.len());
+    message.extend_from_slice(prefix);
+    message.extend_from_slice(name);
+    message.extend_from_slice(suffix);
+    message
+}
+
 fn split_map_lhs_rhs(all: &[u8]) -> (usize, Option<usize>) {
     let lhs = all
         .iter()
@@ -72,74 +127,97 @@ fn split_map_lhs_rhs(all: &[u8]) -> (usize, Option<usize>) {
     (lhs, rhs)
 }
 
-unsafe fn parse_map(arg: *const u8, arena: *mut Arena) -> Array {
-    // SAFETY: Caller supplies a NUL-terminated `arg` pointer and null/valid `arena`.
-    unsafe {
-        let all = bytes(arg);
-        let (lhs, rhs) = split_map_lhs_rhs(all);
-        let first = string_object(String {
-            data: arg.cast_mut(),
-            size: lhs,
+fn split_map_objects(all: &[u8]) -> ([Object; 2], usize) {
+    let (lhs, rhs) = split_map_lhs_rhs(all);
+    let first = string_object(String {
+        data: all.as_ptr().cast_mut(),
+        size: lhs,
+    });
+    if let Some(rhs_off) = rhs {
+        let tail = &all[rhs_off..];
+        let second = string_object(String {
+            data: tail.as_ptr().cast_mut(),
+            size: tail.len(),
         });
-        if let Some(rhs_off) = rhs {
-            let second = string_object(String {
-                data: arg.add(rhs_off).cast_mut(),
-                size: all.len() - rhs_off,
-            });
-            helpers::arena_array_from_slice(arena, &[first, second])
-        } else {
-            helpers::arena_array_from_slice(arena, &[first])
+        ([first, second], 2)
+    } else {
+        ([first, helpers::nil()], 1)
+    }
+}
+
+fn split_user_cmd_args_into(
+    arg: &[u8],
+    mut out_buf: &mut [u8],
+    mut push_str: impl FnMut(&[u8]),
+) {
+    let mut end = 0;
+    loop {
+        let (next_end, len, done) = reovim_base::text::split_user_cmd_arg(arg, end, out_buf);
+        if !done {
+            end = next_end;
+        }
+        if len > 0 {
+            let buf = mem::take(&mut out_buf);
+            let (head, tail) = buf.split_at_mut(len + 1);
+            push_str(&head[..len]);
+            out_buf = tail;
+        }
+        if done {
+            break;
         }
     }
 }
+
 fn is_ascii_blank(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| matches!(b, b' ' | b'\t'))
 }
-fn iswhite(s: String) -> bool {
-    if s.size == 0 || s.data.is_null() {
-        return true;
-    }
-    // SAFETY: `s` is a valid `ApiString` with `s.size` readable bytes.
-    let raw = unsafe { slice::from_raw_parts(s.data, s.size) };
-    is_ascii_blank(raw)
-}
-fn delete_buffer(id: i32, name: String, e: &mut Error) {
-    // SAFETY: Caller supplies a valid NUL-terminated command `name` and editor buffer state is live.
+
+/// Removes the user command matching `target` from `array` if present, returning `true` on match.
+fn delete_user_command_in_array(array: *mut GArray, target: &[u8]) -> bool {
+    // SAFETY: `array` points to a live `GArray` of `Command` entries on the main thread.
     unsafe {
-        let array = if id == -1 {
-            usercmd_retired::ucmds_ptr()
-        } else {
-            let b = helpers::reovim_api_find_buffer_by_handle(id, e);
-            if e.kind != -1 {
-                return;
-            }
-            b.byte_add(usercmd_retired::BUF_UCMDS).cast::<GArray>()
-        };
-        if (*array).len > 0 {
-            let target = core::ffi::CStr::from_ptr(name.data.cast()).to_bytes();
-            let commands =
-                core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
-            let i = commands.partition_point(|cmd| {
-                core::ffi::CStr::from_ptr(cmd.name.cast()).to_bytes() < target
-            });
-            if i < commands.len()
-                && core::ffi::CStr::from_ptr(commands[i].name.cast()).to_bytes() == target
-            {
-                let old_len = (*array).len as usize;
-                let cmds =
-                    core::slice::from_raw_parts_mut((*array).data.cast::<Command>(), old_len);
-                registry::reovim_free_ucmd(&raw mut cmds[i]);
-                cmds[i..].rotate_left(1);
-                (*array).len = (old_len - 1) as i32;
-                return;
-            }
+        let commands = user_commands_slice(array);
+        if commands.is_empty() {
+            return false;
         }
-        let target = bytes(name.data);
-        let mut message = Vec::with_capacity(29 + target.len());
-        message.extend_from_slice(b"Invalid command (not found): ");
-        message.extend_from_slice(target);
-        fail(e, 0, &message);
+        let i = commands
+            .partition_point(|cmd| CStr::from_ptr(cmd.name.cast()).to_bytes() < target);
+        if i < commands.len() && CStr::from_ptr(commands[i].name.cast()).to_bytes() == target {
+            let old_len = commands.len();
+            let cmds = slice::from_raw_parts_mut((*array).data.cast::<Command>(), old_len);
+            registry::reovim_free_ucmd(&raw mut cmds[i]);
+            cmds[i..].rotate_left(1);
+            (*array).len = (old_len - 1) as i32;
+            return true;
+        }
+        false
     }
+}
+
+fn delete_buffer(id: i32, name: String, e: &mut Error) {
+    let array = if id == -1 {
+        // SAFETY: Global user-commands `GArray` pointer is initialized on the main thread.
+        unsafe { usercmd_retired::ucmds_ptr() }
+    } else {
+        let Some(buf) = helpers::find_buffer_live(id, e) else {
+            return;
+        };
+        if e.kind != -1 {
+            return;
+        }
+        buf.field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+            .cast::<GArray>()
+    };
+    // SAFETY: Caller supplies a valid `ApiString` `name`.
+    let target = helpers::truncate_at_nul(unsafe { api_str_bytes(name) });
+    if delete_user_command_in_array(array, target) {
+        return;
+    }
+    fail(
+        e,
+        0,
+        &format_cmd_error(b"Invalid command (not found): ", target, b""),
+    );
 }
 fn delete_global(name: String, e: &mut Error) {
     delete_buffer(-1, name, e)
@@ -148,22 +226,23 @@ fn get_buffer(id: i32, o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
     if e.kind != -1 {
         return helpers::empty_dict();
     }
-    // SAFETY: `a` is a valid/null arena and `e` is a live error out-param for metadata/buffer lookup.
-    unsafe {
-        if id == -1 {
-            if o.builtin {
-                fail(e, 1, b"builtin=true not implemented");
-                return helpers::empty_dict();
-            }
-            return metadata::reovim_commands_array(ptr::null_mut(), a.cast());
+    let buf_ptr = if id == -1 {
+        if o.builtin {
+            fail(e, 1, b"builtin=true not implemented");
+            return helpers::empty_dict();
         }
-        let b = helpers::reovim_api_find_buffer_by_handle(id, e);
-        if o.builtin || b.is_null() {
-            helpers::empty_dict()
-        } else {
-            metadata::reovim_commands_array(b, a.cast())
+        ptr::null_mut()
+    } else {
+        let Some(b) = helpers::find_buffer_live(id, e) else {
+            return helpers::empty_dict();
+        };
+        if o.builtin {
+            return helpers::empty_dict();
         }
-    }
+        b.as_ptr()
+    };
+    // SAFETY: `a` is null or a valid `Arena`, and `buf_ptr` is null (global) or a live buffer pointer.
+    unsafe { metadata::reovim_commands_array(buf_ptr, a.cast()) }
 }
 fn get_global(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
     get_buffer(-1, o, a, e)
@@ -172,45 +251,112 @@ fn create_global(id: u64, name: String, cmd: Object, o: &mut UserOptions, e: &mu
     create(id, name, cmd, o, 0, e)
 }
 
+fn set_curbuf_ptr(buf: *mut c_void) {
+    let slot: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
+    // SAFETY: Main-thread `curbuf` global slot is always valid and aligned for `*mut c_void`.
+    unsafe {
+        *slot = buf;
+    }
+}
+
 /// RAII guard that temporarily switches `curbuf` and restores it on drop/unwind.
 struct CurbufGuard {
-    slot: *mut *mut c_void,
     saved: *mut c_void,
 }
 
 impl CurbufGuard {
     fn switch(buf: reovim_state::typed_refs::BufferRef) -> Self {
-        let slot: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
-        // SAFETY: Main-thread `curbuf` global slot is always valid and aligned; `buf` is a live `BufferRef`.
-        let saved = unsafe {
-            let old = *slot;
-            *slot = buf.as_ptr();
-            old
-        };
-        Self { slot, saved }
+        let saved =
+            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+        set_curbuf_ptr(buf.as_ptr());
+        Self { saved }
     }
 }
 
 impl Drop for CurbufGuard {
     fn drop(&mut self) {
-        // SAFETY: `self.slot` is the main-thread `curbuf` global slot saved by `switch`.
-        unsafe {
-            *self.slot = self.saved;
-        }
+        set_curbuf_ptr(self.saved);
     }
 }
 
 fn create_buffer(id: u64, bid: i32, name: String, cmd: Object, o: &mut UserOptions, e: &mut Error) {
-    // SAFETY: Buffer handle lookup and temporary `curbuf` switch run on the main thread.
-    let _guard = unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
-        if e.kind != -1 {
-            return;
-        }
-        CurbufGuard::switch(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b))
+    let Some(b) = helpers::find_buffer_live(bid, e) else {
+        return;
     };
+    if e.kind != -1 {
+        return;
+    }
+    let _guard = CurbufGuard::switch(b.raw());
     create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
 }
+
+#[derive(Clone, Copy)]
+enum ApiScalar<'a> {
+    Bool(bool),
+    Int(i64),
+    Str(&'a [u8]),
+    Other,
+}
+
+fn validate_new_user_command_name(name: &[u8]) -> Result<(), &'static CStr> {
+    if reovim_base::text::validate_user_cmd_name(name).is_none() {
+        return Err(c"command name");
+    }
+    if name.first().is_some_and(u8::is_ascii_lowercase) {
+        return Err(c"command name (must start with uppercase)");
+    }
+    Ok(())
+}
+
+fn parse_nargs_argt(
+    present: bool,
+    val: ApiScalar<'_>,
+    masks: &[u32],
+) -> Result<u32, (Option<Vec<u8>>, i64)> {
+    match val {
+        ApiScalar::Int(0) => Ok(0),
+        ApiScalar::Int(1) => Ok(masks[4] | masks[5] | masks[6]),
+        ApiScalar::Int(n) => Err((None, n)),
+        ApiScalar::Str(b"*") => Ok(masks[4]),
+        ApiScalar::Str(b"?") => Ok(masks[4] | masks[5]),
+        ApiScalar::Str(b"+") => Ok(masks[4] | masks[6]),
+        ApiScalar::Str(s) => Err((Some(helpers::truncate_at_nul(s).to_vec()), 0)),
+        _ if present => Err((Some(Vec::new()), 0)),
+        _ => Ok(0),
+    }
+}
+
+fn parse_range_spec(
+    present: bool,
+    val: ApiScalar<'_>,
+    masks: &[u32],
+    contexts: &[i32],
+) -> Result<(u32, Option<i32>, Option<i64>), ()> {
+    match val {
+        ApiScalar::Bool(true) => Ok((masks[7], Some(contexts[1]), None)),
+        ApiScalar::Bool(false) => Ok((0, None, None)),
+        ApiScalar::Str(b"%") => Ok((masks[7] | masks[8], Some(contexts[1]), None)),
+        ApiScalar::Int(n) => Ok((masks[7] | masks[9], Some(contexts[1]), Some(n))),
+        _ if present => Err(()),
+        _ => Ok((0, None, None)),
+    }
+}
+
+fn parse_count_spec(
+    present: bool,
+    val: ApiScalar<'_>,
+    masks: &[u32],
+    contexts: &[i32],
+) -> Result<(u32, Option<i32>, Option<i64>), ()> {
+    match val {
+        ApiScalar::Bool(true) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(0))),
+        ApiScalar::Bool(false) => Ok((0, None, None)),
+        ApiScalar::Int(n) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(n))),
+        _ if present => Err(()),
+        _ => Ok((0, None, None)),
+    }
+}
+
 fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e: &mut Error) {
     // SAFETY: Caller supplies valid API `name`/`cmd` objects and main-thread editor state is live.
     unsafe {
@@ -232,117 +378,83 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
             usercmd_retired::LUA_NOREF,
         );
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+        let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
         let mut native_reference = 0;
         'validate: {
-            if user::reovim_uc_validate_name(name.data).is_null() {
-                invalid(e, c"command name", name.data, 0);
-                break 'validate;
-            }
-            if (*name.data).is_ascii_lowercase() {
-                invalid(e, c"command name (must start with uppercase)", name.data, 0);
+            let name_bytes = helpers::truncate_at_nul(api_str_bytes(name));
+            if let Err(err_label) = validate_new_user_command_name(name_bytes) {
+                helpers::invalid_cstr(e, err_label, Some(name_bytes), 0, true);
                 break 'validate;
             }
             if has(o, RANGE) && has(o, COUNT) {
                 fail(e, 1, b"Cannot use both 'range' and 'count'");
                 break 'validate;
             }
-            match o.nargs.kind {
-                2 => match o.nargs.data.integer {
-                    0 => (),
-                    1 => argt |= masks[4] | masks[5] | masks[6],
-                    n => {
-                        invalid(e, c"nargs", ptr::null(), n);
-                        break 'validate;
-                    }
-                },
-                4 => {
-                    let s = o.nargs.data.string;
-                    if s.size > 1 {
-                        invalid(e, c"nargs", s.data, 0);
-                        break 'validate;
-                    }
-                    match *s.data {
-                        b'*' => argt |= masks[4],
-                        b'?' => argt |= masks[4] | masks[5],
-                        b'+' => argt |= masks[4] | masks[6],
-                        _ => {
-                            invalid(e, c"nargs", s.data, 0);
-                            break 'validate;
-                        }
-                    }
-                }
-                _ => {
-                    if has(o, NARGS) {
-                        invalid(e, c"nargs", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
+            let mut scalars = [ApiScalar::Other; 3];
+            for (dst, obj) in scalars.iter_mut().zip([o.nargs, o.range, o.count]) {
+                *dst = match obj.kind {
+                    1 => ApiScalar::Bool(obj.data.boolean),
+                    2 => ApiScalar::Int(obj.data.integer),
+                    4 => ApiScalar::Str(api_str_bytes(obj.data.string)),
+                    _ => ApiScalar::Other,
+                };
+            }
+            let [nargs_scalar, range_scalar, count_scalar] = scalars;
+            match parse_nargs_argt(has(o, NARGS), nargs_scalar, masks) {
+                Ok(bits) => argt |= bits,
+                Err((text, num)) => {
+                    helpers::invalid_cstr(e, c"nargs", text.as_deref(), num, true);
+                    break 'validate;
                 }
             }
             if has(o, COMPLETE) && argt == 0 {
                 fail(e, 1, b"'complete' used without 'nargs'");
                 break 'validate;
             }
-            match o.range.kind {
-                1 => {
-                    if o.range.data.boolean {
-                        argt |= masks[7];
-                        address = usercmd_retired::ATTRIBUTE_CONTEXTS[1];
+            match parse_range_spec(has(o, RANGE), range_scalar, masks, contexts) {
+                Ok((bits, addr, def)) => {
+                    argt |= bits;
+                    if let Some(a) = addr {
+                        address = a;
+                    }
+                    if let Some(d) = def {
+                        default = d;
                     }
                 }
-                4 => {
-                    let s = o.range.data.string;
-                    if *s.data != b'%' || s.size != 1 {
-                        invalid(e, c"range", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
-                    argt |= masks[7] | masks[8];
-                    address = usercmd_retired::ATTRIBUTE_CONTEXTS[1];
-                }
-                2 => {
-                    argt |= masks[7] | masks[9];
-                    default = o.range.data.integer;
-                    address = usercmd_retired::ATTRIBUTE_CONTEXTS[1];
-                }
-                _ => {
-                    if has(o, RANGE) {
-                        invalid(e, c"range", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
+                Err(()) => {
+                    helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
+                    break 'validate;
                 }
             }
-            match o.count.kind {
-                1 => {
-                    if o.count.data.boolean {
-                        argt |= masks[10] | masks[9] | masks[7];
-                        address = usercmd_retired::ATTRIBUTE_CONTEXTS[2];
-                        default = 0;
+            match parse_count_spec(has(o, COUNT), count_scalar, masks, contexts) {
+                Ok((bits, addr, def)) => {
+                    argt |= bits;
+                    if let Some(a) = addr {
+                        address = a;
+                    }
+                    if let Some(d) = def {
+                        default = d;
                     }
                 }
-                2 => {
-                    argt |= masks[10] | masks[9] | masks[7];
-                    address = usercmd_retired::ATTRIBUTE_CONTEXTS[2];
-                    default = o.count.data.integer;
-                }
-                _ => {
-                    if has(o, COUNT) {
-                        invalid(e, c"count", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
+                Err(()) => {
+                    helpers::invalid_cstr(e, c"count", Some(b""), 0, true);
+                    break 'validate;
                 }
             }
             if has(o, ADDR) {
                 if o.addr.kind != 4 {
-                    expect(e, c"addr", c"String", helpers::typename(o.addr.kind));
+                    helpers::expect_cstr_kind(e, c"addr", helpers::ApiObjectKind::String, o.addr.kind);
                     break 'validate;
                 }
                 let s = o.addr.data.string;
                 if attributes::reovim_parse_addr_type_arg(s.data, s.size as i32, &mut address) == 0
                 {
-                    invalid(e, c"addr", s.data, 0);
+                    let addr_text = helpers::truncate_at_nul(api_str_bytes(s));
+                    helpers::invalid_cstr(e, c"addr", Some(addr_text), 0, true);
                     break 'validate;
                 }
                 argt |= masks[7];
-                if address != usercmd_retired::ATTRIBUTE_CONTEXTS[1] {
+                if address != contexts[1] {
                     argt |= masks[9];
                 }
             }
@@ -378,13 +490,14 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
                         &mut completion_argument,
                     ) == 0
                     {
-                        invalid(e, c"complete", s.data, 0);
+                        let compl_text = helpers::truncate_at_nul(api_str_bytes(s));
+                        helpers::invalid_cstr(e, c"complete", Some(compl_text), 0, true);
                         break 'validate;
                     }
                 }
                 _ => {
                     if has(o, COMPLETE) {
-                        expect(e, c"complete", c"Function or String", ptr::null());
+                        helpers::expect_cstr_bytes(e, c"complete", b"Function or String", None);
                         break 'validate;
                     }
                 }
@@ -394,11 +507,11 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
                     preview_reference = o.preview.data.lua_ref;
                     o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
                 } else {
-                    expect(
+                    helpers::expect_cstr_kind(
                         e,
                         c"preview",
-                        c"Function",
-                        helpers::typename(o.preview.kind),
+                        helpers::ApiObjectKind::LuaRef,
+                        o.preview.kind,
                     );
                     break 'validate;
                 }
@@ -415,7 +528,7 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
                             break 'validate;
                         }
                     } else {
-                        expect(e, c"command", c"Function or String", ptr::null());
+                        helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
                         break 'validate;
                     }
                     if o.desc.kind == 4 {
@@ -426,7 +539,7 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
                 }
                 4 => cmd.data.string.data,
                 _ => {
-                    expect(e, c"command", c"Function or String", ptr::null());
+                    helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
                     break 'validate;
                 }
             };
@@ -496,18 +609,6 @@ impl Default for CommandOptions {
             nargs: helpers::nil(),
             addr: helpers::empty_string(),
             nextcmd: helpers::empty_string(),
-        }
-    }
-}
-unsafe fn borrowed(p: *const u8) -> String {
-    unsafe {
-        if p.is_null() {
-            helpers::empty_string()
-        } else {
-            String {
-                data: p.cast_mut(),
-                size: bytes(p).len(),
-            }
         }
     }
 }
@@ -695,15 +796,21 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             return out;
         }
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let length = bytes(ea.arg).len();
+        let arg_bytes = if ea.arg.is_null() {
+            &[]
+        } else {
+            bytes(ea.arg)
+        };
+        let length = arg_bytes.len();
         let mut args = helpers::empty_array();
         if ea.cmdidx != usercmd_retired::CMD_SIZE
             && lookup::reovim_cmd_is_map(ea.cmdidx)
-            && *ea.arg != 0
+            && !arg_bytes.is_empty()
         {
-            args = parse_map(ea.arg, a);
+            let (items, count) = split_map_objects(arg_bytes);
+            args = helpers::arena_array_from_slice(a, &items[..count]);
         } else if ea.argt & masks[5] != 0 {
-            if *ea.arg != 0 {
+            if !arg_bytes.is_empty() {
                 args = helpers::arena_array_from_slice(
                     a,
                     &[string_object(String {
@@ -713,48 +820,48 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
                 );
             }
         } else {
-            let (mut end, mut len, mut done) = (0, 0, false);
-            let mut buf = allocation::reovim_arena_alloc(a, length + 1, false).cast::<u8>();
-            args = helpers::arena_array(a, user::reovim_uc_nargs_upper_bound(ea.arg, length));
-            while !done {
-                done = user::reovim_uc_split_args_iter(ea.arg, length, &mut end, buf, &mut len);
-                if len > 0 {
+            let buf = allocation::reovim_arena_alloc(a, length + 1, false).cast::<u8>();
+            let upper = reovim_base::text::uc_nargs_upper_bound_bytes(arg_bytes);
+            args = helpers::arena_array(a, upper);
+            if !arg_bytes.is_empty() && !buf.is_null() {
+                let buf_slice = slice::from_raw_parts_mut(buf, length + 1);
+                split_user_cmd_args_into(arg_bytes, buf_slice, |token| {
                     push(
                         &mut args,
                         string_object(String {
-                            data: buf,
-                            size: len,
+                            data: token.as_ptr().cast_mut(),
+                            size: token.len(),
                         }),
                     );
-                    buf = buf.add(len + 1);
-                }
+                });
             }
         }
         let command = if ea.cmdidx == usercmd_retired::CMD_USER {
-            (*usercmd_retired::ucmds_ptr())
-                .data
-                .cast::<Command>()
-                .add(ea.useridx as usize)
+            usize::try_from(ea.useridx)
+                .ok()
+                .and_then(|idx| user_commands_slice(usercmd_retired::ucmds_ptr()).get(idx))
         } else if ea.cmdidx == usercmd_retired::CMD_USER_BUF {
-            (*crate::value::window::host::curbuf_live()
+            let ucmds = crate::value::window::host::curbuf_live()
                 .expect("live curbuf")
-                .as_ptr()
-                .byte_add(usercmd_retired::BUF_UCMDS)
-                .cast::<GArray>())
-            .data
-            .cast::<Command>()
-            .add(ea.useridx as usize)
+                .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+                .cast::<GArray>();
+            usize::try_from(ea.useridx)
+                .ok()
+                .and_then(|idx| user_commands_slice(ucmds).get(idx))
         } else {
-            ptr::null_mut()
+            None
         };
-        let name = if ea.cmdidx == usercmd_retired::CMD_SIZE {
-            c"".as_ptr().cast_mut().cast()
-        } else if !command.is_null() {
-            (*command).name
+        out.cmd = if ea.cmdidx == usercmd_retired::CMD_SIZE {
+            cstr_api_string(c"")
+        } else if let Some(cmd) = command {
+            helpers::borrowed(cmd.name)
         } else {
-            (*crate::command::lookup::commands().add(ea.cmdidx as usize)).name
+            let name = usize::try_from(ea.cmdidx)
+                .ok()
+                .and_then(|idx| builtin_commands().get(idx))
+                .map_or(ptr::null(), |def| def.name);
+            helpers::borrowed(name)
         };
-        out.cmd = borrowed(name);
         out.present |= CMD_BITS[0];
         if ea.argt & masks[7] != 0 && ea.addr_count > 0 {
             out.range = if ea.addr_count > 1 {
@@ -768,20 +875,19 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             out.present |= CMD_BITS[1];
         }
         if ea.argt & masks[10] != 0 {
+            let cmd_default = command.map_or(0, |c| c.default);
             let count = if ea.addr_count > 0 {
                 ea.line2 as i64
-            } else if !command.is_null() {
-                (*command).default
             } else {
-                0
+                cmd_default
             };
-            if ea.addr_count > 0 || (!command.is_null() && (*command).default != 0) || count != 0 {
+            if ea.addr_count > 0 || cmd_default != 0 || count != 0 {
                 out.count = count;
                 out.present |= CMD_BITS[2];
             }
         }
         if ea.argt & masks[1] != 0 {
-            let reg = [ea.regname as u8, 0];
+            let reg = [ea.regname as u8];
             out.reg = helpers::arena_string(
                 a,
                 String {
@@ -795,7 +901,7 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         out.args = args;
         out.present |= CMD_BITS[4] | CMD_BITS[5];
         let nargs = nargs_indicator(ea.argt, masks);
-        let chars = [nargs, 0];
+        let chars = [nargs];
         out.nargs = string_object(helpers::arena_string(
             a,
             String {
@@ -804,9 +910,8 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             },
         ));
         out.present |= CMD_BITS[8];
-        let addr = addr_type_name(ea.addr_type);
-        out.addr = borrowed(addr.as_ptr().cast());
-        out.nextcmd = borrowed(ea.nextcmd);
+        out.addr = cstr_api_string(addr_type_name(ea.addr_type));
+        out.nextcmd = helpers::borrowed(ea.nextcmd);
         out.present |= CMD_BITS[9] | CMD_BITS[10];
         let mut mods = helpers::arena_dict(a, 20);
         let mut filter = helpers::arena_dict(a, 2);
@@ -815,7 +920,7 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             c"pattern",
             string_object(helpers::arena_string(
                 a,
-                borrowed(info.modifiers.filter_pattern),
+                helpers::borrowed(info.modifiers.filter_pattern),
             )),
         );
         put(&mut filter, c"force", boolean(info.modifiers.filter_force));
@@ -878,11 +983,7 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             boolean(info.modifiers.split & m_splits[5] != 0),
         );
         let split = split_mod_name(info.modifiers.split, m_splits);
-        put(
-            &mut mods,
-            c"split",
-            string_object(borrowed(split.as_ptr().cast())),
-        );
+        put(&mut mods, c"split", string_object(cstr_api_string(split)));
         out.mods = mods;
         out.present |= CMD_BITS[7];
         let mut magic = helpers::arena_dict(a, 2);
@@ -912,142 +1013,181 @@ fn decimal(value: i64, scratch: &mut [u8; 20]) -> &[u8] {
     }
     &scratch[start..]
 }
+struct BuiltCommandLine {
+    bytes: Vec<u8>,
+    name_index: usize,
+    arg_index: usize,
+    arg_lengths: Vec<usize>,
+}
+
+struct CommandLineSpec<'a> {
+    cmd_name: &'a [u8],
+    argt: u32,
+    line1: i32,
+    line2: i32,
+    forceit: i32,
+    regname: i32,
+    cm: &'a dispatch::NativeModifiers,
+    arg_slices: &'a [&'a [u8]],
+}
+
+fn format_command_line(spec: CommandLineSpec<'_>, addr_count: &mut i32) -> BuiltCommandLine {
+    let CommandLineSpec {
+        cmd_name,
+        argt,
+        line1,
+        line2,
+        forceit,
+        regname,
+        cm,
+        arg_slices,
+    } = spec;
+    let m_flags = &usercmd_retired::MODIFIER_FLAGS;
+    let m_splits = &usercmd_retired::MODIFIER_SPLITS;
+    let mask = &usercmd_retired::ATTRIBUTE_MASKS;
+    let mut text = Vec::<u8>::with_capacity(32);
+    let mut number = [0; 20];
+    if cm.tab != 0 {
+        text.extend_from_slice(decimal(cm.tab.wrapping_sub(1) as i64, &mut number));
+        text.extend_from_slice(b"tab ");
+    }
+    if cm.verbose > 0 {
+        text.extend_from_slice(decimal((cm.verbose - 1) as i64, &mut number));
+        text.extend_from_slice(b"verbose ");
+    }
+    if cm.flags & m_flags[13] != 0 {
+        text.extend_from_slice(b"silent! ");
+    } else if cm.flags & m_flags[12] != 0 {
+        text.extend_from_slice(b"silent ");
+    }
+    if cm.flags & m_flags[9] != 0 {
+        text.extend_from_slice(b"unsilent ");
+    }
+    let split = cm.split & (m_splits[0] | m_splits[1] | m_splits[2] | m_splits[3]);
+    for (kind, word) in [
+        (m_splits[0], b"aboveleft ".as_slice()),
+        (m_splits[1], b"belowright ".as_slice()),
+        (m_splits[3], b"topleft ".as_slice()),
+        (m_splits[2], b"botright ".as_slice()),
+    ] {
+        if split == kind {
+            text.extend_from_slice(word);
+            break;
+        }
+    }
+    for (kind, word) in [
+        (m_splits[4], b"vertical ".as_slice()),
+        (m_splits[5], b"horizontal ".as_slice()),
+    ] {
+        if cm.split & kind != 0 {
+            text.extend_from_slice(word);
+        }
+    }
+    for (i, word) in [
+        (11, b"sandbox ".as_slice()),
+        (10, b"noautocmd ".as_slice()),
+        (0, b"browse ".as_slice()),
+        (1, b"confirm ".as_slice()),
+        (2, b"hide ".as_slice()),
+        (3, b"keepalt ".as_slice()),
+        (4, b"keepjumps ".as_slice()),
+        (5, b"keepmarks ".as_slice()),
+        (6, b"keeppatterns ".as_slice()),
+        (7, b"lockmarks ".as_slice()),
+        (8, b"noswapfile ".as_slice()),
+    ] {
+        if cm.flags & m_flags[i] != 0 {
+            text.extend_from_slice(word);
+        }
+    }
+    if argt & mask[7] != 0 {
+        if *addr_count == 1 {
+            text.extend_from_slice(decimal(line2 as i64, &mut number));
+        } else if *addr_count > 1 {
+            text.extend_from_slice(decimal(line1 as i64, &mut number));
+            text.push(b',');
+            text.extend_from_slice(decimal(line2 as i64, &mut number));
+            *addr_count = 2;
+        }
+    }
+    let name_index = text.len();
+    text.extend_from_slice(cmd_name);
+    if argt & mask[0] != 0 && forceit != 0 {
+        text.push(b'!');
+    }
+    if argt & mask[1] != 0 && regname != 0 {
+        text.push(b' ');
+        text.push(regname as u8);
+    }
+    let arg_index = text.len();
+    let extra: usize = arg_slices.len() + 1 + arg_slices.iter().map(|s| s.len()).sum::<usize>();
+    text.reserve(extra);
+    let mut arg_lengths = Vec::with_capacity(arg_slices.len());
+    for &arg in arg_slices {
+        arg_lengths.push(arg.len());
+        text.push(b' ');
+        text.extend_from_slice(arg);
+    }
+    text.push(0);
+    BuiltCommandLine {
+        bytes: text,
+        name_index,
+        arg_index,
+        arg_lengths,
+    }
+}
+
 fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
     // SAFETY: `e.cmd` is NUL-terminated and `args` holds `args.size` initialized `String` objects.
     unsafe {
-        let cm = &info.modifiers;
-        let m_flags = &usercmd_retired::MODIFIER_FLAGS;
-        let m_splits = &usercmd_retired::MODIFIER_SPLITS;
-        let mask = &usercmd_retired::ATTRIBUTE_MASKS;
-        let mut text = Vec::<u8>::with_capacity(32);
-        let mut number = [0; 20];
-        if cm.tab != 0 {
-            text.extend_from_slice(decimal(cm.tab.wrapping_sub(1) as i64, &mut number));
-            text.extend_from_slice(b"tab ");
+        let arg_items = api_array_slice(args);
+        let mut arg_slices = Vec::with_capacity(arg_items.len());
+        for item in arg_items {
+            arg_slices.push(api_str_bytes(item.data.string));
         }
-        if cm.verbose > 0 {
-            text.extend_from_slice(decimal((cm.verbose - 1) as i64, &mut number));
-            text.extend_from_slice(b"verbose ");
-        }
-        if cm.flags & m_flags[13] != 0 {
-            text.extend_from_slice(b"silent! ");
-        } else if cm.flags & m_flags[12] != 0 {
-            text.extend_from_slice(b"silent ");
-        }
-        if cm.flags & m_flags[9] != 0 {
-            text.extend_from_slice(b"unsilent ");
-        }
-        let split = cm.split & (m_splits[0] | m_splits[1] | m_splits[2] | m_splits[3]);
-        for (kind, word) in [
-            (m_splits[0], b"aboveleft ".as_slice()),
-            (m_splits[1], b"belowright ".as_slice()),
-            (m_splits[3], b"topleft ".as_slice()),
-            (m_splits[2], b"botright ".as_slice()),
-        ] {
-            if split == kind {
-                text.extend_from_slice(word);
-                break;
-            }
-        }
-        for (kind, word) in [
-            (m_splits[4], b"vertical ".as_slice()),
-            (m_splits[5], b"horizontal ".as_slice()),
-        ] {
-            if cm.split & kind != 0 {
-                text.extend_from_slice(word);
-            }
-        }
-        for (i, word) in [
-            (11, b"sandbox ".as_slice()),
-            (10, b"noautocmd ".as_slice()),
-            (0, b"browse ".as_slice()),
-            (1, b"confirm ".as_slice()),
-            (2, b"hide ".as_slice()),
-            (3, b"keepalt ".as_slice()),
-            (4, b"keepjumps ".as_slice()),
-            (5, b"keepmarks ".as_slice()),
-            (6, b"keeppatterns ".as_slice()),
-            (7, b"lockmarks ".as_slice()),
-            (8, b"noswapfile ".as_slice()),
-        ] {
-            if cm.flags & m_flags[i] != 0 {
-                text.extend_from_slice(word);
-            }
-        }
-        if e.argt & mask[7] != 0 {
-            if e.addr_count == 1 {
-                text.extend_from_slice(decimal(e.line2 as i64, &mut number));
-            } else if e.addr_count > 1 {
-                text.extend_from_slice(decimal(e.line1 as i64, &mut number));
-                text.push(b',');
-                text.extend_from_slice(decimal(e.line2 as i64, &mut number));
-                e.addr_count = 2;
-            }
-        }
-        let name_index = text.len();
-        text.extend_from_slice(bytes(e.cmd));
-        if e.argt & mask[0] != 0 && e.forceit != 0 {
-            text.push(b'!');
-        }
-        if e.argt & mask[1] != 0 && e.regname != 0 {
-            text.push(b' ');
-            text.push(e.regname as u8);
-        }
-        let arg_items = if args.size > 0 && !args.items.is_null() {
-            slice::from_raw_parts(args.items, args.size)
-        } else {
-            &[]
-        };
-        e.argc = arg_items.len();
-        e.arglens = if !arg_items.is_empty() {
-            allocation::reovim_xcalloc(arg_items.len(), mem::size_of::<usize>()).cast()
-        } else {
-            ptr::null_mut()
-        };
-        let arg_index = text.len();
-        let extra: usize = arg_items.len()
-            + 1
-            + arg_items
-                .iter()
-                .map(|item| item.data.string.size)
-                .sum::<usize>();
-        text.reserve(extra);
-        if !arg_items.is_empty() {
-            let arglens = slice::from_raw_parts_mut(e.arglens, arg_items.len());
-            for (dst_len, item) in arglens.iter_mut().zip(arg_items) {
-                let s = item.data.string;
-                *dst_len = s.size;
-                text.push(b' ');
-                if s.size > 0 {
-                    text.extend_from_slice(slice::from_raw_parts(s.data, s.size));
-                }
-            }
-        }
-        text.push(0);
-        let len = text.len();
-        let storage = allocation::reovim_xmemdup(text.as_ptr().cast(), len).cast::<u8>();
-        drop(text);
-        e.cmd = storage.add(name_index);
-        e.args = if !arg_items.is_empty() {
-            allocation::reovim_xcalloc(arg_items.len(), mem::size_of::<*mut u8>()).cast()
-        } else {
-            ptr::null_mut()
-        };
-        let mut offset = arg_index;
-        if !arg_items.is_empty() {
-            let arglens = slice::from_raw_parts(e.arglens, arg_items.len());
-            let arg_ptrs = slice::from_raw_parts_mut(e.args, arg_items.len());
-            for (dst_ptr, &arg_len) in arg_ptrs.iter_mut().zip(arglens) {
+        let built = format_command_line(
+            CommandLineSpec {
+                cmd_name: bytes(e.cmd),
+                argt: e.argt,
+                line1: e.line1,
+                line2: e.line2,
+                forceit: e.forceit,
+                regname: e.regname,
+                cm: &info.modifiers,
+                arg_slices: &arg_slices,
+            },
+            &mut e.addr_count,
+        );
+        let len = built.bytes.len();
+        let storage = allocation::reovim_xmemdup(built.bytes.as_ptr().cast(), len).cast::<u8>();
+        drop(built.bytes);
+        e.cmd = storage.add(built.name_index);
+        e.argc = built.arg_lengths.len();
+        if !built.arg_lengths.is_empty() {
+            e.arglens =
+                allocation::reovim_xcalloc(built.arg_lengths.len(), mem::size_of::<usize>()).cast();
+            e.args =
+                allocation::reovim_xcalloc(built.arg_lengths.len(), mem::size_of::<*mut u8>())
+                    .cast();
+            let arglens = slice::from_raw_parts_mut(e.arglens, built.arg_lengths.len());
+            let arg_ptrs = slice::from_raw_parts_mut(e.args, built.arg_lengths.len());
+            let mut offset = built.arg_index;
+            for ((dst_len, dst_ptr), &arg_len) in arglens
+                .iter_mut()
+                .zip(arg_ptrs.iter_mut())
+                .zip(&built.arg_lengths)
+            {
+                *dst_len = arg_len;
                 offset += 1;
                 *dst_ptr = storage.add(offset);
                 offset += arg_len;
             }
-        }
-        e.arg = if !arg_items.is_empty() {
-            *e.args
+            e.arg = *e.args;
         } else {
-            storage.add(len - 1)
-        };
+            e.arglens = ptr::null_mut();
+            e.args = ptr::null_mut();
+            e.arg = storage.add(len - 1);
+        }
         *line = storage;
         let p = crate::command::filename::reovim_replace_makeprg(e, e.arg, line);
         if p != e.arg {
@@ -1196,18 +1336,22 @@ pub(crate) fn parse_c_decimal_opt(bytes: &[u8]) -> Option<i32> {
     let (value, consumed) = parse_c_strtol_base10(bytes);
     (consumed != 0).then_some(value as i32)
 }
-fn reject_modifier(e: &mut Error, valid: bool, kind: &[u8], name: *const u8) -> bool {
+fn parse_nonneg_count_str(raw: &[u8]) -> Option<i64> {
+    if raw.is_empty() {
+        return None;
+    }
+    let cstr_len = helpers::truncate_at_nul(raw).len();
+    let (n, consumed) = parse_c_strtol_base10(&raw[..cstr_len]);
+    (consumed == cstr_len && n >= 0).then_some(n)
+}
+
+fn reject_modifier(e: &mut Error, valid: bool, kind: &[u8], name: &[u8]) -> bool {
     if valid {
         return false;
     }
-    // SAFETY: `name` is a NUL-terminated command name pointer from `CommandOptions`.
-    unsafe {
-        let mut text = b"Command cannot accept ".to_vec();
-        text.extend_from_slice(kind);
-        text.extend_from_slice(b": ");
-        text.extend_from_slice(bytes(name));
-        fail(e, 1, &text);
-    }
+    let mut text = format_cmd_error(b"Command cannot accept ", kind, b": ");
+    text.extend_from_slice(name);
+    fail(e, 1, &text);
     true
 }
 fn execute(
@@ -1232,8 +1376,9 @@ fn execute(
                 helpers::set_required(e, c"cmd");
                 break 'command;
             }
-            if *cmd.cmd.data == 0 && !((present(1) && cmd.range.size > 0) || present(7)) {
-                expect(e, c"cmd", c"non-empty String", ptr::null());
+            let cmd_bytes = helpers::truncate_at_nul(api_str_bytes(cmd.cmd));
+            if cmd_bytes.is_empty() && !((present(1) && cmd.range.size > 0) || present(7)) {
+                helpers::expect_cstr_bytes(e, c"cmd", b"non-empty String", None);
                 break 'command;
             }
             let name = helpers::arena_string(a, cmd.cmd).data;
@@ -1242,7 +1387,7 @@ fn execute(
                 lookup::reovim_cmd_find_ex_command((&mut ea as *mut Exarg).cast(), ptr::null_mut());
             if !found.is_null()
                 && ea.cmdidx == usercmd_retired::CMD_SIZE
-                && (*ea.cmd).is_ascii_uppercase()
+                && cmd_bytes.first().is_some_and(u8::is_ascii_uppercase)
                 && crate::value::window::eval_retired::reovim_window_has_event(29i32)
             {
                 let text = helpers::arena_string(a, cmd.cmd).data;
@@ -1263,26 +1408,26 @@ fn execute(
                 };
             }
             let range_only = ea.cmdidx == usercmd_retired::CMD_SIZE
-                && *cmd.cmd.data == 0
+                && cmd_bytes.is_empty()
                 && present(1)
                 && cmd.range.size > 0;
             if ea.cmdidx == usercmd_retired::CMD_SIZE
-                && *cmd.cmd.data == 0
+                && cmd_bytes.is_empty()
                 && (!present(1) || cmd.range.size == 0)
                 && present(7)
             {
                 break 'command;
             }
             if !((!found.is_null() && ea.cmdidx != usercmd_retired::CMD_SIZE) || range_only) {
-                let mut text = b"Command not found: ".to_vec();
-                text.extend_from_slice(bytes(name));
-                fail(e, 1, &text);
+                fail(e, 1, &format_cmd_error(b"Command not found: ", cmd_bytes, b""));
                 break 'command;
             }
             if !range_only && lookup::reovim_cmd_is_ni(ea.cmdidx) {
-                let mut text = b"Command not implemented: ".to_vec();
-                text.extend_from_slice(bytes(name));
-                fail(e, 1, &text);
+                fail(
+                    e,
+                    1,
+                    &format_cmd_error(b"Command not implemented: ", cmd_bytes, b""),
+                );
                 break 'command;
             }
             if !range_only {
@@ -1291,13 +1436,17 @@ fn execute(
                 {
                     registry::reovim_get_user_command_name(ea.useridx, ea.cmdidx)
                 } else {
-                    (*crate::command::lookup::commands().add(ea.cmdidx as usize)).name
+                    usize::try_from(ea.cmdidx)
+                        .ok()
+                        .and_then(|idx| builtin_commands().get(idx))
+                        .map_or(ptr::null(), |def| def.name)
                 };
-                if !bytes(full).starts_with(bytes(name)) {
-                    let mut text = b"Invalid command: \"".to_vec();
-                    text.extend_from_slice(bytes(name));
-                    text.push(b'"');
-                    fail(e, 1, &text);
+                if full.is_null() || !bytes(full).starts_with(cmd_bytes) {
+                    fail(
+                        e,
+                        1,
+                        &format_cmd_error(b"Invalid command: \"", cmd_bytes, b"\""),
+                    );
                     break 'command;
                 }
             }
@@ -1305,31 +1454,23 @@ fn execute(
                 ea.argt = masks[7] | EXTRA_FLAGS[0];
             } else if ea.cmdidx != usercmd_retired::CMD_USER
                 && ea.cmdidx != usercmd_retired::CMD_USER_BUF
+                && let Some(def) = usize::try_from(ea.cmdidx)
+                    .ok()
+                    .and_then(|idx| builtin_commands().get(idx))
             {
-                ea.argt = (*crate::command::lookup::commands().add(ea.cmdidx as usize)).flags;
+                ea.argt = def.flags;
             }
             let mut count_arg = false;
             if present(5) {
-                if cmd.args.size == 1 && ea.argt & masks[10] != 0 && ea.argt & masks[4] == 0 {
-                    let first = *cmd.args.items;
-                    let mut numeric = false;
-                    let mut count = 0;
-                    if first.kind == 2 {
-                        numeric = true;
-                        count = first.data.integer;
-                    } else if first.kind == 4 {
-                        let s = first.data.string;
-                        if s.size > 0 && !s.data.is_null() {
-                            let raw = core::slice::from_raw_parts(s.data, s.size);
-                            let cstr_len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                            let (n, consumed) = parse_c_strtol_base10(&raw[..cstr_len]);
-                            if consumed == cstr_len {
-                                numeric = true;
-                                count = n;
-                            }
-                        }
-                    }
-                    if numeric && count >= 0 {
+                let cmd_args = api_array_slice(cmd.args);
+                if cmd_args.len() == 1 && ea.argt & masks[10] != 0 && ea.argt & masks[4] == 0 {
+                    let first = cmd_args[0];
+                    let maybe_count = match first.kind {
+                        2 if first.data.integer >= 0 => Some(first.data.integer),
+                        4 => parse_nonneg_count_str(api_str_bytes(first.data.string)),
+                        _ => None,
+                    };
+                    if let Some(count) = maybe_count {
                         count_arg = true;
                         ea.addr_count = 1;
                         ea.line1 = count as i32;
@@ -1338,20 +1479,12 @@ fn execute(
                     }
                 }
                 if !count_arg {
-                    let cmd_args = if cmd.args.size > 0 && !cmd.args.items.is_null() {
-                        slice::from_raw_parts(cmd.args.items, cmd.args.size)
-                    } else {
-                        &[]
-                    };
                     args = helpers::arena_array(a, cmd_args.len());
                     for &elem in cmd_args {
                         let string = match elem.kind {
                             1 => {
                                 let text = if elem.data.boolean { c"1" } else { c"0" };
-                                string_object(helpers::arena_string(
-                                    a,
-                                    borrowed(text.as_ptr().cast()),
-                                ))
+                                string_object(helpers::arena_string(a, cstr_api_string(text)))
                             }
                             2 | 8 | 9 | 10 => {
                                 let mut number = [0; 20];
@@ -1366,19 +1499,21 @@ fn execute(
                                 string_object(s)
                             }
                             4 => {
-                                if iswhite(elem.data.string) {
-                                    expect(e, c"command arg", c"non-whitespace", ptr::null());
+                                if is_ascii_blank(api_str_bytes(elem.data.string)) {
+                                    helpers::expect_cstr_bytes(
+                                        e,
+                                        c"command arg",
+                                        b"non-whitespace",
+                                        None,
+                                    );
                                     break 'command;
                                 }
                                 elem
                             }
                             _ => {
-                                expect(
-                                    e,
-                                    c"command arg",
-                                    c"valid type",
-                                    helpers::typename(elem.kind),
-                                );
+                                let actual = helpers::ApiObjectKind::from_raw(elem.kind)
+                                    .map(|k| k.type_name().to_bytes());
+                                helpers::expect_cstr_bytes(e, c"command arg", b"valid type", actual);
                                 break 'command;
                             }
                         };
@@ -1391,32 +1526,31 @@ fn execute(
                 }
             }
             if !range_only {
-                ranges::reovim_cmd_set_address(
-                    &mut ea,
-                    if args.size > 0 {
-                        (*args.items).data.string.data
-                    } else {
-                        ptr::null_mut()
-                    },
-                );
+                let first_arg = if let Some(first) = api_array_slice(args).first() {
+                    first.data.string.data
+                } else {
+                    ptr::null_mut()
+                };
+                ranges::reovim_cmd_set_address(&mut ea, first_arg);
             }
             if present(1) {
-                if reject_modifier(e, ea.argt & masks[7] != 0, b"range", cmd.cmd.data) {
+                if reject_modifier(e, ea.argt & masks[7] != 0, b"range", cmd_bytes) {
                     break 'command;
                 }
                 if cmd.range.size > 2 {
-                    expect(e, c"range", c"<=2 elements", ptr::null());
+                    helpers::expect_cstr_bytes(e, c"range", b"<=2 elements", None);
                     break 'command;
                 }
-                let range_items = if cmd.range.size > 0 && !cmd.range.items.is_null() {
-                    slice::from_raw_parts(cmd.range.items, cmd.range.size)
-                } else {
-                    &[]
-                };
+                let range_items = api_array_slice(cmd.range);
                 ea.addr_count = range_items.len() as i32;
                 for &item in range_items {
                     if item.kind != 2 || item.data.integer < 0 {
-                        expect(e, c"range element", c"non-negative Integer", ptr::null());
+                        helpers::expect_cstr_bytes(
+                            e,
+                            c"range element",
+                            b"non-negative Integer",
+                            None,
+                        );
                         break 'command;
                     }
                 }
@@ -1425,7 +1559,7 @@ fn execute(
                     ea.line2 = last.data.integer as i32;
                 }
                 if !ranges::reovim_cmd_invalid_range(&mut ea).is_null() {
-                    invalid(e, c"range", c"".as_ptr().cast(), 0);
+                    helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
                     break 'command;
                 }
             }
@@ -1447,24 +1581,27 @@ fn execute(
                     fail(e, 1, b"Cannot specify both 'count' and numeric argument");
                     break 'command;
                 }
-                if reject_modifier(e, ea.argt & masks[10] != 0, b"count", cmd.cmd.data) {
+                if reject_modifier(e, ea.argt & masks[10] != 0, b"count", cmd_bytes) {
                     break 'command;
                 }
                 if cmd.count < 0 {
-                    expect(e, c"count", c"non-negative Integer", ptr::null());
+                    helpers::expect_cstr_bytes(e, c"count", b"non-negative Integer", None);
                     break 'command;
                 }
                 ranges::reovim_cmd_set_count(&mut ea, cmd.count as i32, true);
             }
             if present(3) {
-                if reject_modifier(e, ea.argt & masks[1] != 0, b"register", cmd.cmd.data) {
+                if reject_modifier(e, ea.argt & masks[1] != 0, b"register", cmd_bytes) {
                     break 'command;
                 }
-                if cmd.reg.size != 1 {
-                    expect(e, c"reg", c"single character", cmd.reg.data);
+                let reg_bytes = api_str_bytes(cmd.reg);
+                if reg_bytes.len() != 1 {
+                    let actual = (!cmd.reg.data.is_null())
+                        .then(|| helpers::truncate_at_nul(reg_bytes));
+                    helpers::expect_cstr_bytes(e, c"reg", b"single character", actual);
                     break 'command;
                 }
-                let reg = *cmd.reg.data;
+                let reg = reg_bytes[0];
                 if reg == b'=' {
                     fail(e, 1, b"Cannot use register \"=");
                     break 'command;
@@ -1475,9 +1612,7 @@ fn execute(
                         && ea.cmdidx != usercmd_retired::CMD_USER_BUF
                         && ![344i32, 197].contains(&ea.cmdidx),
                 ) {
-                    let mut text = b"Invalid register: \"".to_vec();
-                    text.push(reg);
-                    fail(e, 1, &text);
+                    fail(e, 1, &format_cmd_error(b"Invalid register: \"", &[reg], b""));
                     break 'command;
                 }
                 ea.regname = reg as i32;
@@ -1487,7 +1622,7 @@ fn execute(
                 e,
                 ea.forceit == 0 || ea.argt & masks[0] != 0,
                 b"bang",
-                cmd.cmd.data,
+                cmd_bytes,
             ) {
                 break 'command;
             }
@@ -1542,7 +1677,8 @@ fn execute(
                     }
                     if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
                         info.modifiers.filter_force = filter.force;
-                        if *filter.pattern.data != 0 || filter.force {
+                        let pat_first = api_str_bytes(filter.pattern).first().copied().unwrap_or(0);
+                        if pat_first != 0 || filter.force {
                             info.modifiers.filter_pattern = helpers::string_cstr(filter.pattern);
                             (*info.modifiers.filter_match.as_mut_ptr()).prog =
                                 crate::regex::reovim_vim_regcomp(
@@ -1567,8 +1703,9 @@ fn execute(
                     info.modifiers.split |= m_splits[5];
                 }
                 if mods.present & MOD_BITS[19] != 0 {
-                    let Some(split) = parse_mod_split(bytes(mods.split.data), m_splits) else {
-                        invalid(e, c"mods.split", c"".as_ptr().cast(), 0);
+                    let split_bytes = helpers::truncate_at_nul(api_str_bytes(mods.split));
+                    let Some(split) = parse_mod_split(split_bytes, m_splits) else {
+                        helpers::invalid_cstr(e, c"mods.split", Some(b""), 0, true);
                         break 'command;
                     };
                     info.modifiers.split |= split;
@@ -1605,11 +1742,11 @@ fn execute(
             build(&mut line, &mut ea, &info, args);
             ea.cmdlinep = &mut line;
             if ea.argt & EXTRA_FLAGS[1] != 0 {
-                while *ea.arg == b'+' && *ea.arg.add(1) == b'+' {
+                while !ea.arg.is_null() && bytes(ea.arg).starts_with(b"++") {
                     let old = ea.arg;
                     let status = arguments::reovim_cmd_getargopt((&mut ea as *mut Exarg).cast());
                     if status == 0 && !lookup::reovim_cmd_is_ni(ea.cmdidx) {
-                        invalid(e, c"argument ", old, 0);
+                        helpers::invalid_cstr(e, c"argument ", Some(bytes(old)), 0, true);
                         break 'command;
                     }
                 }
@@ -1650,18 +1787,16 @@ fn execute(
                 reovim_base::editor_globals::set_msg_col(old_col);
             }
             helpers::try_leave(&saved, e);
-            if e.kind == -1 && opts.output && capture.len > 1 {
+            if e.kind == -1 && opts.output && capture.len > 1 && !capture.data.is_null() {
+                let cap_bytes = slice::from_raw_parts(capture.data, capture.len as usize);
+                let trimmed = cap_bytes.strip_prefix(b"\n").unwrap_or(cap_bytes);
                 ret = helpers::arena_string(
                     a,
                     String {
-                        data: capture.data,
-                        size: capture.len as usize,
+                        data: trimmed.as_ptr().cast_mut(),
+                        size: trimmed.len(),
                     },
                 );
-                if *ret.data == b'\n' {
-                    ret.data = ret.data.add(1);
-                    ret.size -= 1;
-                }
             }
             if opts.output {
                 crate::garray::reovim_ga_clear(&mut capture);
@@ -1904,5 +2039,91 @@ mod tests {
         assert_eq!(super::split_mod_name(2, &m_splits), c"belowright");
         assert_eq!(super::split_mod_name(8, &m_splits), c"topleft");
         assert_eq!(super::split_mod_name(4 | 8, &m_splits), c"botright");
+    }
+
+    #[test]
+    fn user_cmd_validation_and_arg_splitting_without_unsafe() {
+        assert_eq!(super::validate_new_user_command_name(b"Foo"), Ok(()));
+        assert_eq!(
+            super::validate_new_user_command_name(b"foo"),
+            Err(c"command name (must start with uppercase)")
+        );
+        assert_eq!(
+            super::validate_new_user_command_name(b"Bad-Name"),
+            Err(c"command name")
+        );
+
+        let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40];
+        let contexts = [0, 1, 2];
+        assert_eq!(
+            super::parse_nargs_argt(true, super::ApiScalar::Int(1), &masks),
+            Ok(0x1 | 0x2 | 0x4)
+        );
+        assert_eq!(
+            super::parse_nargs_argt(true, super::ApiScalar::Str(b"?"), &masks),
+            Ok(0x1 | 0x2)
+        );
+        assert_eq!(
+            super::parse_nargs_argt(true, super::ApiScalar::Int(2), &masks),
+            Err((None, 2))
+        );
+        assert_eq!(
+            super::parse_range_spec(true, super::ApiScalar::Str(b"%"), &masks, &contexts),
+            Ok((0x8 | 0x10, Some(1), None))
+        );
+        assert_eq!(
+            super::parse_count_spec(true, super::ApiScalar::Bool(true), &masks, &contexts),
+            Ok((0x40 | 0x20 | 0x8, Some(2), Some(0)))
+        );
+
+        let mut buf = [0u8; 32];
+        let mut tokens: Vec<Vec<u8>> = Vec::new();
+        super::split_user_cmd_args_into(b"one  two\\ b three", &mut buf, |tok| {
+            tokens.push(tok.to_vec());
+        });
+        assert_eq!(
+            tokens,
+            vec![b"one".to_vec(), b"two b".to_vec(), b"three".to_vec()]
+        );
+
+        assert_eq!(super::parse_nonneg_count_str(b"42"), Some(42));
+        assert_eq!(super::parse_nonneg_count_str(b"-1"), None);
+        assert_eq!(super::parse_nonneg_count_str(b"12x"), None);
+        assert_eq!(super::parse_nonneg_count_str(b""), None);
+        assert_eq!(
+            super::format_cmd_error(b"Command not found: ", b"Foo", b""),
+            b"Command not found: Foo"
+        );
+    }
+
+    #[test]
+    fn format_command_line_without_unsafe() {
+        let mut info = super::empty_parse_info();
+        info.modifiers.tab = 3;
+        info.modifiers.verbose = 2;
+        let mut addr_count = 2;
+        let built = super::format_command_line(
+            super::CommandLineSpec {
+                cmd_name: b"MyCmd",
+                argt: u32::MAX,
+                line1: 1,
+                line2: 10,
+                forceit: 1,
+                regname: b'a' as i32,
+                cm: &info.modifiers,
+                arg_slices: &[b"first", b"second"],
+            },
+            &mut addr_count,
+        );
+        assert_eq!(addr_count, 2);
+        assert_eq!(built.arg_lengths, vec![5, 6]);
+        assert_eq!(
+            built.bytes,
+            b"2tab 1verbose 1,10MyCmd! a first second\0"
+        );
+        assert_eq!(
+            &built.bytes[built.name_index..built.name_index + 5],
+            b"MyCmd"
+        );
     }
 }
