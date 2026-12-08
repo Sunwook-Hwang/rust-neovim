@@ -129,23 +129,20 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
     fn list(&mut self, value: *mut Value, list: *mut List, kind: i32) -> bool {
         // SAFETY: `list` is either null or a live Vimscript `List` owned by the walked `Value`.
         unsafe {
-            if list.is_null() {
+            let Some(list_ref) = list.as_mut() else {
                 return self.simple(if kind == 2 { 18 } else { 14 }, value);
-            }
-            let saved = (*list).copy_id;
-            match self.reference(list.cast(), &mut (*list).copy_id, kind) {
+            };
+            let saved = list_ref.copy_id;
+            match self.reference(list.cast(), &mut list_ref.copy_id, kind) {
                 0 => return false,
                 1 => return true,
                 _ => {}
             }
-            if !self.sized(
-                if kind == 2 { 19 } else { 15 },
-                value,
-                list_len(list) as usize,
-            ) {
+            let len = list_ref.len as usize;
+            let mut item = list_ref.first;
+            if !self.sized(if kind == 2 { 19 } else { 15 }, value, len) {
                 return false;
             }
-            let mut item = (*list).first;
             if FORMAT == 4 && kind == 1 {
                 // Consume leaf prefixes once, without traversal frames or Events.
                 // Keep the last child pending so the ordinary recursive walker
@@ -216,34 +213,33 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
             true
         }
     }
-    fn dict(&mut self, value: *mut Value, location: *mut *mut Dict) -> bool {
-        // SAFETY: `location` points to a non-null live `Dict` slot in the walked `Value` or `Partial`.
-        unsafe {
-            let dict = *location;
-            let saved = (*dict).copy_id;
-            match self.reference(dict.cast(), &mut (*dict).copy_id, 0) {
-                0 => return false,
-                1 => return true,
-                _ => {}
-            }
-            if !self.sized(19, value, (*dict).table.used) {
-                return false;
-            }
-            self.push(ConversionValue {
-                kind: 0,
-                value,
-                copy_id: saved,
-                data: ConversionPayload {
-                    dict: ConversionDict {
-                        dict,
-                        location,
-                        slot: (*dict).table.array,
-                        todo: (*dict).table.used,
-                    },
-                },
-            });
-            true
+    fn dict(&mut self, value: *mut Value, dict: &mut Dict) -> bool {
+        let dict_ptr = ptr::from_mut(dict);
+        let saved = dict.copy_id;
+        match self.reference(dict_ptr.cast(), &mut dict.copy_id, 0) {
+            0 => return false,
+            1 => return true,
+            _ => {}
         }
+        let used = dict.table.used;
+        let array = dict.table.array;
+        if !self.sized(19, value, used) {
+            return false;
+        }
+        self.push(ConversionValue {
+            kind: 0,
+            value,
+            copy_id: saved,
+            data: ConversionPayload {
+                dict: ConversionDict {
+                    dict: dict_ptr,
+                    location: ptr::null_mut(),
+                    slot: array,
+                    todo: used,
+                },
+            },
+        });
+        true
     }
     // Malformed special representations fall back to ordinary dictionary output.
     fn special(&mut self, value: &mut Value) -> Option<bool> {
@@ -332,26 +328,47 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 crate::value::ScalarSnapshot::NullContainer(_) => {}
             }
         }
-        // SAFETY: `value` is a live non-scalar `Value`; union reads are gated by `value.kind`.
-        unsafe {
-            match value.kind {
-                STRING => {
-                    let text = value.data.string;
-                    let slice = if text.is_null() {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(text, garray::string_len(text))
-                    };
-                    self.text(6, value_ptr, slice)
+        if value.kind == DICT {
+            if safe_tv::dict_ref(value).is_none_or(|d| d.table.used == 0) {
+                return self.simple(18, value_ptr);
+            }
+            if let Some(ok) = self.special(value) {
+                return ok;
+            }
+        }
+        match value.kind {
+            STRING => {
+                let slice = TypvalRef::from_ref(value).as_str_bytes().unwrap_or(&[]);
+                self.text(6, value_ptr, slice)
+            }
+            BLOB => {
+                let bytes = safe_tv::blob_bytes(value);
+                let container = safe_tv::with_blob_mut(value, |b| core::ptr::from_ref(b).cast())
+                    .unwrap_or(ptr::null());
+                let mut event = Event::new(9, value_ptr);
+                event.container = container;
+                event.length = bytes.len();
+                self.event(event)
+            }
+            LIST => {
+                let list = TypvalRef::from_ref(value)
+                    .as_list_ptr()
+                    .unwrap_or(ptr::null_mut());
+                if safe_tv::list_ref(value).is_none_or(|l| l.len == 0) {
+                    self.simple(14, value_ptr)
+                } else {
+                    self.list(value_ptr, list, 1)
                 }
-                BLOB => {
-                    let blob = value.data.blob;
-                    let mut event = Event::new(9, value_ptr);
-                    event.container = blob.cast();
-                    event.length = blob_len(blob) as usize;
-                    self.event(event)
-                }
-                FUNC | PARTIAL => {
+            }
+            FUNC | PARTIAL | DICT => {
+                // SAFETY: `value` is a live `FUNC`, `PARTIAL`, or non-empty `DICT` `Value`.
+                unsafe {
+                    if value.kind == DICT {
+                        let Some(dict) = TypvalRef::from_ref(value).as_dict_ptr() else {
+                            return self.simple(18, value_ptr);
+                        };
+                        return self.dict(value_ptr, &mut *dict);
+                    }
                     let partial = value.data.pointer.cast::<Partial>();
                     let name = if value.kind == FUNC {
                         value.data.string
@@ -395,34 +412,16 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         true
                     }
                 }
-                LIST => {
-                    let list = value.data.list;
-                    if list_len(list) == 0 {
-                        self.simple(14, value_ptr)
-                    } else {
-                        self.list(value_ptr, list, 1)
-                    }
-                }
-                DICT => {
-                    let location = ptr::addr_of_mut!(value.data.dict);
-                    if dict_len(*location) == 0 {
-                        self.simple(18, value_ptr)
-                    } else if let Some(ok) = self.special(value) {
-                        ok
-                    } else {
-                        self.dict(value_ptr, location)
-                    }
-                }
-                _ => unreachable!(),
             }
+            _ => unreachable!(),
         }
     }
     fn walk(&mut self, root: &mut Value) -> bool {
+        if !self.one(root) {
+            return false;
+        }
         // SAFETY: `self.stack` holds live traversal frames for `Walker` and container pointers remain valid.
         unsafe {
-            if !self.one(root) {
-                return false;
-            }
             while !self.stack.is_empty() {
                 let frame_index = self.stack.len() - 1;
                 let frame = self.stack[frame_index];
@@ -449,8 +448,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         let item = dict_slot_item(slot);
                         self.stack[frame_index].data.dict.todo -= 1;
                         self.stack[frame_index].data.dict.slot = slot.add(1);
-                        let key = dict_key(item);
-                        let key_slice = core::slice::from_raw_parts(key, garray::string_len(key));
+                        let key_slice = CStr::from_ptr(dict_key(item).cast()).to_bytes();
                         if !self.text(7, ptr::null_mut(), key_slice) || !self.simple(21, value) {
                             return false;
                         }
@@ -528,24 +526,20 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                 } else {
                                     (*data.partial).dict
                                 };
-                                if dict.is_null() {
-                                    if !self.numeric(12, value, -1) {
+                                if let Some(dict_ref) = dict.as_mut() {
+                                    let used = dict_ref.table.used;
+                                    if !self.numeric(12, value, used as i64) {
                                         return false;
                                     }
-                                } else {
-                                    if !self.numeric(12, value, (*dict).table.used as i64) {
-                                        return false;
-                                    }
-                                    if (*dict).table.used == 0 {
+                                    if used == 0 {
                                         if !self.simple(18, ptr::null_mut()) {
                                             return false;
                                         }
-                                    } else if !self.dict(
-                                        ptr::null_mut(),
-                                        ptr::addr_of_mut!((*data.partial).dict),
-                                    ) {
+                                    } else if !self.dict(ptr::null_mut(), dict_ref) {
                                         return false;
                                     }
+                                } else if !self.numeric(12, value, -1) {
+                                    return false;
                                 }
                             }
                             2 => {
@@ -939,12 +933,11 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         }
                     } else {
                         let mut buf = [0u8; 65];
-                        (crate::value::typval_retired::reovim_value_format_float)(
-                            buf.as_mut_ptr(),
-                            number,
-                        );
-                        let formatted_len = garray::string_len(buf.as_ptr());
-                        self.write(&buf[..formatted_len]);
+                        let float_val =
+                            Value::from_scalar(crate::value::ScalarSnapshot::Float(number), 0);
+                        if let Some(formatted) = safe_tv::get_string_buf(&float_val, &mut buf) {
+                            self.write(formatted.to_bytes());
+                        }
                     }
                 }
                 6 | 7 => {
@@ -999,18 +992,12 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         );
                         self.write(b"function(NULL");
                     } else {
-                        let prefix_len = garray::string_len(event.prefix);
-                        let prefix_slice = if prefix_len == 0 {
-                            &[]
+                        let prefix_slice = if event.prefix.is_null() {
+                            &[][..]
                         } else {
-                            core::slice::from_raw_parts(event.prefix, prefix_len)
+                            CStr::from_ptr(event.prefix.cast()).to_bytes()
                         };
-                        let name_len = garray::string_len(event.bytes);
-                        let name_slice = if name_len == 0 {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts(event.bytes, name_len)
-                        };
+                        let name_slice = CStr::from_ptr(event.bytes.cast()).to_bytes();
                         self.write(b"function('");
                         self.write(prefix_slice);
                         write_vim_quoted_inner(name_slice, |chunk| self.write(chunk));
@@ -1096,18 +1083,12 @@ pub(in super::super) fn encode_garray(
     label: &CStr,
     format: i32,
 ) -> i32 {
-    // SAFETY: `eval_msgpack_type_lists` holds 8 live `*const List` pointers and `reovim_get_copyID` runs on the main thread.
-    let (types, copy_id) = unsafe {
-        let types = (format >= 2).then(|| {
-            &*retired::eval_msgpack_type_lists
-                .get()
-                .cast::<[*const List; 8]>()
-        });
-        (types, reovim_get_copyID())
-    };
+    let types = (format >= 2).then(|| core::array::from_fn(crate::value::decode::msgpack_type_list));
+    // SAFETY: `reovim_get_copyID` runs on the editor main thread and atomically yields a fresh copy ID.
+    let copy_id = unsafe { reovim_get_copyID() };
     dispatch_walk(
         format >= 2,
-        types,
+        types.as_ref(),
         format,
         OutputSink::GArray(array),
         root,
