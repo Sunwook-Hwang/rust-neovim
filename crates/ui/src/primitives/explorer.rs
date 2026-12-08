@@ -353,14 +353,14 @@ fn set_row_tracking_extmark(buf: i64, row_ns: i64, row: i64) -> Option<i64> {
         kind: -1,
         message: std::ptr::null_mut(),
     };
-    // SAFETY: `ExtmarkSetOptions` is a POD C-ABI struct where all-zero represents
-    // no optional fields set (`is_set__ == 0`), and `entry_nvim_buf_set_extmark`
-    // is invoked on the main editor thread with valid mutable pointers for the call.
-    let mark_id = unsafe {
-        let mut mark_opts: ExtmarkSetOptions = std::mem::zeroed();
-        mark_opts.invalidate = true;
-        entry_nvim_buf_set_extmark(buf as i32, row_ns, row, 0, &mut mark_opts, &mut err)
+    let mut mark_opts = ExtmarkSetOptions {
+        invalidate: true,
+        ..ExtmarkSetOptions::default()
     };
+    // SAFETY: `entry_nvim_buf_set_extmark` is invoked on the main editor thread with valid
+    // initialized `mark_opts` and `err` pointers for the duration of the call.
+    let mark_id =
+        unsafe { entry_nvim_buf_set_extmark(buf as i32, row_ns, row, 0, &mut mark_opts, &mut err) };
     (err.kind == -1 && mark_id > 0).then_some(mark_id)
 }
 

@@ -80,6 +80,68 @@ pub struct SetOptions {
     pub scoped: bool,
     pub _subpriority: i64,
 }
+impl Default for SetOptions {
+    fn default() -> Self {
+        Self {
+            present: 0,
+            id: 0,
+            end_line: 0,
+            end_row: 0,
+            end_col: 0,
+            hl_group: helpers::nil(),
+            virt_text: helpers::empty_array(),
+            virt_text_pos: helpers::empty_string(),
+            virt_text_win_col: 0,
+            virt_text_hide: false,
+            virt_text_repeat_linebreak: false,
+            hl_eol: false,
+            hl_mode: helpers::empty_string(),
+            invalidate: false,
+            ephemeral: false,
+            priority: 0,
+            right_gravity: false,
+            end_right_gravity: false,
+            virt_lines: helpers::empty_array(),
+            virt_lines_above: false,
+            virt_lines_leftcol: false,
+            virt_lines_overflow: helpers::empty_string(),
+            strict: false,
+            sign_text: helpers::empty_string(),
+            sign_hl_group: 0,
+            number_hl_group: 0,
+            line_hl_group: 0,
+            cursorline_hl_group: 0,
+            conceal: helpers::empty_string(),
+            conceal_lines: helpers::empty_string(),
+            spell: false,
+            ui_watched: false,
+            undo_restore: false,
+            url: helpers::empty_string(),
+            scoped: false,
+            _subpriority: 0,
+        }
+    }
+}
+
+const fn empty_virt_text() -> decoration::VirtText {
+    decoration::VirtText {
+        flags: 0,
+        hl_mode: 0,
+        priority: 0,
+        width: 0,
+        col: 0,
+        position: 0,
+        data: decoration::VirtData {
+            text: NativeVec {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            },
+        },
+        next: ptr::null_mut(),
+    }
+}
+
 #[repr(C)]
 pub struct ProviderOptions {
     pub present: u64,
@@ -997,7 +1059,7 @@ unsafe fn set_mark(
     unsafe {
         let mut hl = inline_highlight();
         let mut sign = sign_highlight();
-        let mut vt: decoration::VirtText = mem::zeroed();
+        let mut vt = empty_virt_text();
         vt.priority = 0x1000;
         let mut vl = vt;
         vl.flags = 1;
@@ -2735,5 +2797,20 @@ mod tests {
         assert!(table.entries().is_empty());
         assert_eq!(table.lookup_by_name(b"stable_ns"), None);
         assert_eq!(table.describe_ptr(id), None);
+    }
+
+    #[test]
+    fn set_options_default_and_empty_virt_text_without_unsafe() {
+        let opts = super::SetOptions::default();
+        assert_eq!(opts.present, 0);
+        assert!(!opts.invalidate && !opts.ephemeral && !opts.scoped);
+        assert_eq!(opts.hl_group.kind, 0);
+        assert!(opts.virt_text.items.is_null());
+        assert!(opts.url.data.is_null());
+
+        let vt = super::empty_virt_text();
+        assert_eq!(vt.flags, 0);
+        assert_eq!(vt.priority, 0);
+        assert!(vt.next.is_null());
     }
 }

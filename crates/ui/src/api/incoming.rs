@@ -123,7 +123,7 @@ callback!(reovim_api_indirect_reovim_hl_remote_define,(remote:*mut core::ffi::c_
 callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,highlight,check,history,clear)});
 callback!(reovim_api_indirect_reovim_message_echo,(chunks:Array,id:*const u8,status:*const u8)->(),{
 let borrowed=|p:*const u8|String{data:p.cast_mut(),size:core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()};
-let mut options:vim::EchoOptions=core::mem::zeroed();options.kind=borrowed(c"progress".as_ptr().cast());options.source=borrowed(c"nvim".as_ptr().cast());options.status=borrowed(status);options.id=Object{kind:4,data:ApiData{string:borrowed(id)}};
+let options=vim::EchoOptions{kind:borrowed(c"progress".as_ptr().cast()),source:borrowed(c"nvim".as_ptr().cast()),status:borrowed(status),id:Object{kind:4,data:ApiData{string:borrowed(id)}},..vim::EchoOptions::default()};
 let mut error=Error{kind:-1,message:core::ptr::null_mut()};let _=vim::reovim_api_vim_echo(chunks,false,&options,&mut error);
 });
 

@@ -340,11 +340,11 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         cursor::reovim_check_cursor_col(p);
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
             .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
-        let mut saved = mem::zeroed();
-        window::reovim_switch_win(&mut saved, p, ptr::null_mut(), true);
+        let mut saved = mem::MaybeUninit::<window::SwitchWin>::uninit();
+        window::reovim_switch_win(saved.as_mut_ptr(), p, ptr::null_mut(), true);
         cursor::viewport::scroll::reovim_update_topline(*crate::value::window::host::current_win());
         cursor::viewport::reovim_validate_cursor(*crate::value::window::host::current_win());
-        window::reovim_restore_win(&mut saved, true);
+        window::reovim_restore_win(saved.as_mut_ptr(), true);
         screen::reovim_redraw_later(p, 10i32);
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
             .field(reovim_state::typed_refs::win::REDR_STATUS) = true;

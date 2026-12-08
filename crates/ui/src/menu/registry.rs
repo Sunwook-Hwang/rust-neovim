@@ -2,10 +2,7 @@
 use super::retired;
 use super::{ownership::*, tree::*};
 use crate::allocation::{reovim_xcalloc, reovim_xmemdupz, reovim_xstrdup};
-use core::{
-    mem::{MaybeUninit, size_of},
-    ptr,
-};
+use core::{mem::size_of, ptr};
 
 /// Pure Safe Rust builder for `:amenu` mode-specific prefix/suffix wrapping (`\x03...\x1c\x07` for
 /// visual/select/op-pending/cmdline modes and `\x1c\x0f...` for insert mode).
@@ -444,22 +441,19 @@ pub(crate) unsafe fn reovim_ex_menu(
                         .cast::<*const u8>(),
                 );
             }
-            let mut argument = MaybeUninit::<Menu>::uninit();
-            let menu = argument.as_mut_ptr();
-            ptr::addr_of_mut!((*menu).modes).write(modes);
-            ptr::addr_of_mut!((*menu).noremap)
-                .cast::<i32>()
-                .write(remap);
-            ptr::addr_of_mut!((*menu).silent)
-                .cast::<bool>()
-                .write(silent);
-            reovim_add_menu_path(path, menu, priorities.as_ptr(), mapping);
+            let mut argument = Menu {
+                modes,
+                ..Menu::default()
+            };
+            argument.noremap[0] = remap;
+            argument.silent[0] = silent;
+            reovim_add_menu_path(path, &argument, priorities.as_ptr(), mapping);
             if super::reovim_menu_is_popup(path) {
                 for bit in 0..7 {
                     if modes & (1 << bit) != 0 {
                         let popup = reovim_popup_mode_name(path, bit);
-                        ptr::addr_of_mut!((*menu).modes).write(modes);
-                        reovim_add_menu_path(popup, menu, priorities.as_ptr(), mapping);
+                        argument.modes = modes;
+                        reovim_add_menu_path(popup, &argument, priorities.as_ptr(), mapping);
                         reovim_base::allocation::ops::free(popup.cast());
                     }
                 }

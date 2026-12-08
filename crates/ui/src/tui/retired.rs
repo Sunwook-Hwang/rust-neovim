@@ -23,7 +23,7 @@ use crate::{
 };
 use core::{
     ffi::c_void,
-    mem::{MaybeUninit, offset_of, size_of},
+    mem::{offset_of, size_of},
     ptr,
 };
 use reovim_base::SyncCell;

@@ -63,6 +63,23 @@ pub struct EchoOptions {
     pub source: String,
     pub data: Dict,
 }
+impl Default for EchoOptions {
+    fn default() -> Self {
+        Self {
+            present: 0,
+            err: false,
+            verbose: false,
+            truncate: false,
+            kind: helpers::empty_string(),
+            id: helpers::nil(),
+            title: helpers::empty_string(),
+            status: helpers::empty_string(),
+            percent: 0,
+            source: helpers::empty_string(),
+            data: helpers::empty_dict(),
+        }
+    }
+}
 #[repr(C)]
 pub struct RedrawOptions {
     pub present: u64,

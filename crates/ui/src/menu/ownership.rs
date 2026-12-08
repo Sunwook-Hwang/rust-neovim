@@ -21,6 +21,27 @@ pub struct Menu {
     pub parent: *mut Menu,
     pub next: *mut Menu,
 }
+impl Default for Menu {
+    fn default() -> Self {
+        Self {
+            modes: 0,
+            enabled: 0,
+            name: ptr::null_mut(),
+            displayed: ptr::null_mut(),
+            english: ptr::null_mut(),
+            english_displayed: ptr::null_mut(),
+            mnemonic: 0,
+            accelerator: ptr::null_mut(),
+            priority: 0,
+            strings: [ptr::null_mut(); 8],
+            noremap: [0; 8],
+            silent: [false; 8],
+            children: ptr::null_mut(),
+            parent: ptr::null_mut(),
+            next: ptr::null_mut(),
+        }
+    }
+}
 unsafe fn cluster_length(p: *const u8) -> i32 {
     unsafe {
         if *p == 0 {
