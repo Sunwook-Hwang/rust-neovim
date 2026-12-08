@@ -219,7 +219,10 @@ pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr
                         let group = if mark.namespace == 0 {
                             ptr::null()
                         } else {
-                            (host_describe_namespace())(mark.namespace as i32, c"".as_ptr().cast())
+                            crate::api::extmark::describe(
+                                mark.namespace as i32,
+                                c"".as_ptr().cast(),
+                            )
                         };
                         show_message(
                             3,
@@ -281,9 +284,18 @@ pub(crate) unsafe fn sign_define_cmd(name: &CStr, mut line: *mut u8) {
             *line = 0;
             line = line.add(1);
         }
-        let icon = (!attrs[0].is_null()).then(|| CStr::from_ptr(attrs[0].cast()));
+        let opt_bytes = |p: *mut u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
         sign_define_by_name(
-            name, icon, attrs[1], attrs[2], attrs[3], attrs[4], attrs[5], priority,
+            name,
+            SignDefineAttrs {
+                icon: opt_bytes(attrs[0]),
+                text: opt_bytes(attrs[1]),
+                line: opt_bytes(attrs[2]),
+                highlight: opt_bytes(attrs[3]),
+                cursorline: opt_bytes(attrs[4]),
+                number: opt_bytes(attrs[5]),
+            },
+            priority,
         );
     }
 }

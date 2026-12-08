@@ -214,13 +214,6 @@ pub(super) fn host_first_buffer() -> *const *mut c_void {
     retired::firstbuf.get().cast_const().cast()
 }
 #[inline(always)]
-pub(super) fn host_describe_namespace() -> unsafe extern "C" fn(i32, *const u8) -> *const u8 {
-    unsafe extern "C" fn describe(ns: i32, unknown: *const u8) -> *const u8 {
-        crate::api::extmark::describe(ns, unknown)
-    }
-    describe
-}
-#[inline(always)]
 pub(super) fn host_fold_open() -> unsafe extern "C-unwind" fn() {
     retired::foldOpenCursor
 }
@@ -477,26 +470,38 @@ pub unsafe extern "C" fn init_sign_text(
 }
 
 /// # Safety
-/// `text` and optional highlight C strings must be valid NUL-terminated pointers if non-null.
-pub(crate) unsafe fn sign_define_by_name(
-    name: &CStr,
-    icon: Option<&CStr>,
-    text: *mut u8,
-    line: *const u8,
-    highlight: *const u8,
-    cursorline: *const u8,
-    number: *const u8,
-    priority: i32,
-) -> i32 {
+pub(crate) struct SignDefineAttrs<'a> {
+    pub(crate) icon: Option<&'a [u8]>,
+    pub(crate) text: Option<&'a [u8]>,
+    pub(crate) line: Option<&'a [u8]>,
+    pub(crate) highlight: Option<&'a [u8]>,
+    pub(crate) cursorline: Option<&'a [u8]>,
+    pub(crate) number: Option<&'a [u8]>,
+}
+
+pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, priority: i32) -> i32 {
+    let SignDefineAttrs {
+        icon,
+        text,
+        line,
+        highlight,
+        cursorline,
+        number,
+    } = attrs;
     let name_bytes = name.to_bytes();
-    let icon_bytes = icon.map(CStr::to_bytes);
     let (sp, new) = SIGN_DEFINITIONS.with(|reg| {
         let mut reg = reg.borrow_mut();
         let (entry, is_new) = reg.get_or_insert(name_bytes);
-        if let Some(bytes) = icon_bytes {
+        if let Some(bytes) = icon {
             entry.set_icon(bytes);
         }
         (&raw mut entry.def, is_new)
+    });
+    let mut text_buf = text.map(|bytes| {
+        let mut buf = Vec::with_capacity(bytes.len() + 1);
+        buf.extend_from_slice(bytes);
+        buf.push(0);
+        buf
     });
     // SAFETY: `sp` points to a pinned `OwnedSignDef::def` on the main editor thread.
     unsafe {
@@ -505,7 +510,9 @@ pub(crate) unsafe fn sign_define_by_name(
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
             });
         }
-        if !text.is_null() && init_sign_text(sp, ptr::addr_of_mut!((*sp).text).cast(), text) == 0 {
+        if let Some(buf) = text_buf.as_mut()
+            && init_sign_text(sp, ptr::addr_of_mut!((*sp).text).cast(), buf.as_mut_ptr()) == 0
+        {
             return 0;
         }
         (*sp).priority = priority;
@@ -515,11 +522,11 @@ pub(crate) unsafe fn sign_define_by_name(
             (cursorline, ptr::addr_of_mut!((*sp).cursorline)),
             (number, ptr::addr_of_mut!((*sp).number)),
         ] {
-            if !arg.is_null() {
-                *dst = if *arg == 0 {
+            if let Some(bytes) = arg {
+                *dst = if bytes.is_empty() {
                     0
                 } else {
-                    highlight_group::reovim_syn_check_group(arg, garray::string_len(arg))
+                    highlight_group::reovim_syn_check_group(bytes.as_ptr(), bytes.len())
                 };
             }
         }
@@ -637,50 +644,62 @@ pub(crate) fn sign_get_info_dict(sp: &Definition) -> *mut Dict {
     }
 }
 
-/// # Safety
 pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) -> i32 {
-    let dict_ptr: *const Dict = dict.map_or(ptr::null(), core::ptr::from_ref);
-    let priority = dict.map_or(-1, |d| {
-        reovim_features::safe_facade::DictRef::from_ref(d).get_number_def(c"priority", -1) as i32
-    });
-    // SAFETY: `name` and `dict` are optional live references on the main editor thread.
-    unsafe {
-        let mut name_buf = [0u8; 65];
-        let name_cstr = match name {
-            Some(cstr) => cstr,
-            None => {
-                let raw = value::reovim_tv_dict_get_string(
-                    dict_ptr,
-                    c"name".as_ptr().cast(),
-                    false,
-                    name_buf.as_mut_ptr(),
-                );
-                if raw.is_null() || *raw == 0 {
-                    return -1;
-                }
-                CStr::from_ptr(raw.cast())
+    let dict_ref = dict.map(reovim_features::safe_facade::DictRef::from_ref);
+    let priority = dict_ref.map_or(-1, |d| d.get_number_def(c"priority", -1) as i32);
+    let mut name_buf = [0u8; 65];
+    let owned_name = match name {
+        Some(_) => None,
+        None => {
+            let Some(d) = dict_ref else {
+                return -1;
+            };
+            let Some(tv) = d.find("name") else {
+                return -1;
+            };
+            let Some(bytes) = value::ValueRef::from_value(tv.as_raw()).str_bytes(&mut name_buf)
+            else {
+                return -1;
+            };
+            if bytes.is_empty() {
+                return -1;
             }
-        };
-        let mut attr_bufs = [[0u8; 65]; 6];
-        let mut attrs = [ptr::null_mut(); 6];
-        if !dict_ptr.is_null() {
-            for (i, key) in [c"icon", c"linehl", c"text", c"texthl", c"culhl", c"numhl"]
-                .iter()
-                .enumerate()
+            let nul_pos = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+            std::ffi::CString::new(&bytes[..nul_pos]).ok()
+        }
+    };
+    let name_cstr = match (name, owned_name.as_deref()) {
+        (Some(cstr), _) => cstr,
+        (None, Some(cstr)) => cstr,
+        (None, None) => return -1,
+    };
+    let mut attr_bufs = [[0u8; 65]; 6];
+    let mut attrs: [Option<Vec<u8>>; 6] = [None, None, None, None, None, None];
+    if let Some(d) = dict_ref {
+        for (i, key) in ["icon", "linehl", "text", "texthl", "culhl", "numhl"]
+            .iter()
+            .enumerate()
+        {
+            if let Some(tv) = d.find(key)
+                && let Some(bytes) =
+                    value::ValueRef::from_value(tv.as_raw()).str_bytes(&mut attr_bufs[i])
             {
-                attrs[i] = value::reovim_tv_dict_get_string(
-                    dict_ptr,
-                    key.as_ptr().cast(),
-                    false,
-                    attr_bufs[i].as_mut_ptr(),
-                );
+                attrs[i] = Some(bytes.to_vec());
             }
         }
-        let icon_cstr = (!attrs[0].is_null()).then(|| CStr::from_ptr(attrs[0].cast()));
-        sign_define_by_name(
-            name_cstr, icon_cstr, attrs[2], attrs[1], attrs[3], attrs[4], attrs[5], priority,
-        ) - 1
     }
+    sign_define_by_name(
+        name_cstr,
+        SignDefineAttrs {
+            icon: attrs[0].as_deref(),
+            text: attrs[2].as_deref(),
+            line: attrs[1].as_deref(),
+            highlight: attrs[3].as_deref(),
+            cursorline: attrs[4].as_deref(),
+            number: attrs[5].as_deref(),
+        },
+        priority,
+    ) - 1
 }
 
 pub(crate) fn sign_define_multiple(list: Option<&List>, out: &mut List) {
