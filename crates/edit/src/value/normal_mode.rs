@@ -220,13 +220,10 @@ pub fn reovim_unadjust_for_sel_inner(pp: &mut Pos) -> bool {
         pp.extra -= 1;
     } else if pp.col > 0 {
         pp.col -= 1;
-        // SAFETY: Single-threaded editor runtime; `pp` is a valid position in the current buffer.
-        unsafe {
-            crate::value::normal_mode::retired::callbacks::adjust_pos(pp);
-            if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
-                // Put the cursor on the last cell of the character.
-                pp.extra = crate::value::normal_mode::retired::callbacks::char_cells_minus_one(pp);
-            }
+        crate::value::normal_mode::retired::callbacks::adjust_pos(pp);
+        if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
+            // Put the cursor on the last cell of the character.
+            pp.extra = crate::value::normal_mode::retired::callbacks::char_cells_minus_one(pp);
         }
     } else if pp.line > 1 {
         pp.line -= 1;
@@ -832,7 +829,7 @@ pub fn reovim_nv_findpar(cap: &mut Command) {
         (*o).use_register_one = true;
         *field::<i32>(*host::current_win(), 152_usize) = 1;
         if !crate::value::normal_mode::retired::callbacks::find_par(
-            &raw mut (*o).inclusive,
+            &mut (*o).inclusive,
             cap.argument,
             cap.count_one,
         ) {
@@ -1358,7 +1355,7 @@ pub fn reovim_nv_csearch(cap: &mut Command) {
             && (t_cmd || op_type(cap) != OP_NOP)
         {
             (*cursor()).extra =
-                crate::value::normal_mode::retired::callbacks::char_cells_minus_one(cursor());
+                crate::value::normal_mode::retired::callbacks::char_cells_minus_one(&mut *cursor());
         } else {
             (*cursor()).extra = 0;
         }
@@ -1401,8 +1398,7 @@ pub fn reovim_nv_percent(cap: &mut Command) {
             // "%" : go to matching paren
             set_motion(cap, MT_CHAR_WISE);
             (*cap.operator).use_register_one = true;
-            let pos =
-                crate::value::normal_mode::retired::callbacks::find_match(cap.operator.cast());
+            let pos = crate::value::normal_mode::retired::callbacks::find_match(&mut *cap.operator);
             if pos.is_null() {
                 clearopbeep(&mut *cap.operator);
             } else {
@@ -1815,21 +1811,14 @@ use reovim_nv_operator as nv_operator;
 
 /// Set v:operator to the characters for "optype".
 pub fn reovim_set_op_var(optype: i32) {
-    // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
-    unsafe {
-        if optype == OP_NOP {
-            crate::value::normal_mode::retired::callbacks::set_op_string(ptr::null(), 0);
-        } else {
-            let opchars = [
-                crate::value::normal_mode::retired::get_op_char(optype) as u8,
-                crate::value::normal_mode::retired::get_extra_op_char(optype) as u8,
-                0,
-            ];
-            crate::value::normal_mode::retired::callbacks::set_op_string(
-                opchars.as_ptr().cast(),
-                2,
-            );
-        }
+    if optype == OP_NOP {
+        crate::value::normal_mode::retired::callbacks::set_op_string(None);
+    } else {
+        let opchars = [
+            crate::value::normal_mode::retired::get_op_char(optype) as u8,
+            crate::value::normal_mode::retired::get_extra_op_char(optype) as u8,
+        ];
+        crate::value::normal_mode::retired::callbacks::set_op_string(Some(&opchars));
     }
 }
 use reovim_set_op_var as set_op_var;
@@ -2372,20 +2361,17 @@ use reovim_nv_record as nv_record;
 
 /// Handle an arbitrary event in normal mode
 pub fn reovim_nv_event(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
-    unsafe {
-        // Garbage collection should have been executed before blocking for events in
-        // the `input_get` in `state_enter`, but we call it now to make sure that
-        // `state_handle_k_event` won't be blocked.
-        reovim_base::editor_globals::set_may_garbage_collect(false);
-        let may_restart = reovim_base::editor_globals::restart_edit() != 0
-            || reovim_base::editor_globals::restart_visual_select() != 0;
-        crate::value::normal_mode::retired::callbacks::handle_k_event();
-        if may_restart {
-            // Tricky: if restart_edit was set before the handler we are in ctrl-o mode,
-            // but if not, the event should be allowed to trigger :startinsert.
-            cap.result |= CA_COMMAND_BUSY; // don't call edit() or restart Select now
-        }
+    // Garbage collection should have been executed before blocking for events in
+    // the `input_get` in `state_enter`, but we call it now to make sure that
+    // `state_handle_k_event` won't be blocked.
+    reovim_base::editor_globals::set_may_garbage_collect(false);
+    let may_restart = reovim_base::editor_globals::restart_edit() != 0
+        || reovim_base::editor_globals::restart_visual_select() != 0;
+    crate::value::normal_mode::retired::callbacks::handle_k_event();
+    if may_restart {
+        // Tricky: if restart_edit was set before the handler we are in ctrl-o mode,
+        // but if not, the event should be allowed to trigger :startinsert.
+        cap.result |= CA_COMMAND_BUSY; // don't call edit() or restart Select now
     }
 }
 use reovim_nv_event as nv_event;
@@ -2620,7 +2606,7 @@ pub fn reovim_v_swap_corners(c: i32) {
             let (mut left, mut right) = (0, 0);
             crate::value::normal_mode::retired::callbacks::vcols(
                 &mut old_cursor,
-                v,
+                &mut *v,
                 &mut left,
                 &mut right,
             );

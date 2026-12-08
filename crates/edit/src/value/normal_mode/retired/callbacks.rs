@@ -38,7 +38,7 @@ const _: () = {
 struct NoMappingGuard;
 
 impl NoMappingGuard {
-    unsafe fn enter() -> Self {
+    fn enter() -> Self {
         // SAFETY: Single-threaded editor runtime; `no_mapping` is a live `i32` global.
         unsafe {
             *globals::no_mapping.get().cast::<i32>() += 1;
@@ -97,10 +97,12 @@ const fn exit_hint_message(any_changed: bool) -> &'static CStr {
 }
 
 /// `curwin` and `curbuf` (globals.h), read at every use like the C globals.
-unsafe fn curwin() -> *mut c_void {
+fn curwin() -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; `curwin` is a live global pointer slot.
     unsafe { *globals::curwin.get().cast_const().cast() }
 }
-unsafe fn curbuf() -> *mut c_void {
+fn curbuf() -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global pointer slot.
     unsafe { *globals::curbuf.get().cast_const().cast() }
 }
 
@@ -234,18 +236,22 @@ unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
 }
 
 pub(in crate::value::normal_mode) use crate::keycodes::retired::entry_simplify_key as simplify;
-pub(in crate::value::normal_mode) unsafe fn help() {
+pub(in crate::value::normal_mode) fn help() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { ex_help(ptr::null_mut()) }
 }
-pub(in crate::value::normal_mode) unsafe fn prompt_not_editable() -> bool {
+pub(in crate::value::normal_mode) fn prompt_not_editable() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { bt_prompt(curbuf()) && !prompt_curpos_editable() }
 }
-pub(in crate::value::normal_mode) unsafe fn page_scroll(dir: i32, count: i32) {
+pub(in crate::value::normal_mode) fn page_scroll(dir: i32, count: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         pagescroll(dir, count, false);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn exec_recorded() -> bool {
+pub(in crate::value::normal_mode) fn exec_recorded() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         do_execreg(
             *globals::reg_recorded.get().cast_const().cast::<i32>(),
@@ -256,10 +262,12 @@ pub(in crate::value::normal_mode) unsafe fn exec_recorded() -> bool {
     }
 }
 pub(in crate::value::normal_mode) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as show_mode;
-pub(in crate::value::normal_mode) unsafe fn file_info(fullname: i32) {
+pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { fileinfo(fullname, 0, true) }
 }
-pub(in crate::value::normal_mode) unsafe fn clear_syntax_and_redraw() {
+pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         syn_stack_free_all(
             (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
@@ -280,31 +288,34 @@ pub(in crate::value::normal_mode) unsafe fn clear_syntax_and_redraw() {
         redraw_later(curwin(), UPD_CLEAR);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn edit_alternate(n: i32) {
+pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn tag_pop(count: i32) {
+pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { do_tag(c"".as_ptr().cast_mut().cast(), DT_POP, count, 0, true) }
 }
-pub(crate) unsafe fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
+pub(crate) fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { cursor_up(n, upd_topline) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn beginline_white_fix() {
+pub(in crate::value::normal_mode) fn beginline_white_fix() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { beginline(BL_WHITE_FIX) }
 }
-pub(in crate::value::normal_mode) unsafe fn set_mark(c: i32) -> bool {
+pub(in crate::value::normal_mode) fn set_mark(c: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { setmark(c) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn find_par(
-    pincl: *mut bool,
-    dir: i32,
-    count: i32,
-) -> bool {
+pub(in crate::value::normal_mode) fn find_par(pincl: &mut bool, dir: i32, count: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `pincl` is a valid `&mut bool`.
     unsafe { findpar(pincl, dir, count, 0, false) }
 }
-pub(in crate::value::normal_mode) unsafe fn fdo_block_typed() -> bool {
+pub(in crate::value::normal_mode) fn fdo_block_typed() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         (*globals::fdo_flags.get().cast_const().cast::<u32>() & FDO_FLAG_BLOCK) != 0
             && *globals::KeyTyped.get().cast_const().cast::<bool>()
@@ -313,26 +324,33 @@ pub(in crate::value::normal_mode) unsafe fn fdo_block_typed() -> bool {
 pub(in crate::value::normal_mode) unsafe fn mark_move(fm: *mut c_void, flags: i32) -> i32 {
     unsafe { mark_move_to(fm.cast(), flags) }
 }
-pub(in crate::value::normal_mode) unsafe fn fdo_has(flag: i32) -> bool {
+pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { (*globals::fdo_flags.get().cast_const().cast::<u32>() & flag as u32) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn key_typed() -> bool {
+pub(in crate::value::normal_mode) fn key_typed() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { *globals::KeyTyped.get().cast_const().cast::<bool>() }
 }
-pub(in crate::value::normal_mode) unsafe fn buf_quickfix() -> bool {
+pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { bt_quickfix(curbuf()) }
 }
-pub(in crate::value::normal_mode) unsafe fn view_result() {
+pub(in crate::value::normal_mode) fn view_result() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { qf_view_result(false) }
 }
-pub(in crate::value::normal_mode) unsafe fn buf_prompt() -> bool {
+pub(in crate::value::normal_mode) fn buf_prompt() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { bt_prompt(curbuf()) }
 }
 pub(in crate::value::normal_mode) use crate::input::edit::retired::entry_prompt_curpos_editable as curpos_editable;
-pub(crate) unsafe fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
+pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { cursor_down(n, upd_topline) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
+pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { getcmdline(firstc, count, 0, true).cast() }
 }
 pub(in crate::value::normal_mode) unsafe fn search(
@@ -363,7 +381,8 @@ pub(in crate::value::normal_mode) unsafe fn search(
         i
     }
 }
-pub(in crate::value::normal_mode) unsafe fn redraw_for_hlsearch() {
+pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         if *globals::p_hls.get().cast_const().cast::<i32>() != 0
             && !reovim_base::editor_globals::no_hlsearch()
@@ -373,55 +392,68 @@ pub(in crate::value::normal_mode) unsafe fn redraw_for_hlsearch() {
         }
     }
 }
-pub(in crate::value::normal_mode) unsafe fn check_cursor_cb() {
+pub(in crate::value::normal_mode) fn check_cursor_cb() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { check_cursor(curwin()) }
 }
-pub(in crate::value::normal_mode) unsafe fn search_char(
-    cap: *mut crate::cursor::mouse::control::Command,
+pub(in crate::value::normal_mode) fn search_char(
+    cap: &mut crate::cursor::mouse::control::Command,
     t_cmd: bool,
 ) -> bool {
-    // SAFETY: Caller passes a valid `Command` (`cmdarg_T`) pointer.
-    unsafe { searchc(cap.cast(), t_cmd) != 0 }
+    // SAFETY: Single-threaded editor runtime; `cap` is a live `Command` (`cmdarg_T`).
+    unsafe { searchc((&raw mut *cap).cast(), t_cmd) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn find_match(oap: *mut c_void) -> *mut Pos {
-    unsafe { findmatch(oap, 0) }
+pub(in crate::value::normal_mode) fn find_match(
+    oap: &mut crate::input::buffer::OperatorArguments,
+) -> *mut Pos {
+    // SAFETY: Single-threaded editor runtime; `oap` is a live `OperatorArguments`.
+    unsafe { findmatch((&raw mut *oap).cast(), 0) }
 }
-pub(in crate::value::normal_mode) unsafe fn find_sent(dir: i32, count: i32) -> bool {
+pub(in crate::value::normal_mode) fn find_sent(dir: i32, count: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { findsent(dir, count) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn modifiable() -> bool {
+pub(in crate::value::normal_mode) fn modifiable() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
             .field(reovim_state::typed_refs::buf::MODIFIABLE)
             != 0
     }
 }
-pub(in crate::value::normal_mode) unsafe fn emsg_modifiable() {
+pub(in crate::value::normal_mode) fn emsg_modifiable() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         crate::message::emsg((&raw const globals::e_modifiable).cast());
     }
 }
-pub(in crate::value::normal_mode) unsafe fn coladvance_viscol() {
+pub(in crate::value::normal_mode) fn coladvance_viscol() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         coladvance(curwin(), getviscol());
     }
 }
-pub(in crate::value::normal_mode) unsafe fn literal() -> i32 {
+pub(in crate::value::normal_mode) fn literal() -> i32 {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { get_literal(false) }
 }
-pub(in crate::value::normal_mode) unsafe fn jop_view() -> bool {
+pub(in crate::value::normal_mode) fn jop_view() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { (*globals::jop_flags.get().cast_const().cast::<u32>() & OPT_JOP_FLAG_VIEW) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn get_mark(name: i32) -> *mut c_void {
+pub(in crate::value::normal_mode) fn get_mark(name: i32) -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { mark_get(curbuf(), curwin(), ptr::null_mut(), K_MARK_ALL, name).cast() }
 }
-pub(in crate::value::normal_mode) unsafe fn changelist(count: i32) -> *mut c_void {
+pub(in crate::value::normal_mode) fn changelist(count: i32) -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { get_changelist(curbuf(), curwin(), count).cast() }
 }
-pub(in crate::value::normal_mode) unsafe fn jumplist(count: i32) -> *mut c_void {
+pub(in crate::value::normal_mode) fn jumplist(count: i32) -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { get_jumplist(curwin(), count).cast() }
 }
-pub(in crate::value::normal_mode) unsafe fn changelist_error(count1: i32) {
+pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
     // SAFETY: `curbuf` is initialized and `emsg` accepts a static NUL-terminated C string.
     unsafe {
         let change_count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
@@ -433,15 +465,17 @@ pub(in crate::value::normal_mode) unsafe fn changelist_error(count1: i32) {
         );
     }
 }
-pub(in crate::value::normal_mode) unsafe fn suspend() {
+pub(in crate::value::normal_mode) fn suspend() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         do_cmdline_cmd(c"st".as_ptr().cast());
     }
 }
-pub(in crate::value::normal_mode) unsafe fn redo(count: i32, old_redo: bool) -> bool {
+pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { start_redo(count, old_redo) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn read_select_register() {
+pub(in crate::value::normal_mode) fn read_select_register() {
     // SAFETY: Single-threaded editor runtime; `globals` and `langmap_mapchar` are initialized.
     unsafe {
         let _no_mapping = NoMappingGuard::enter();
@@ -475,83 +509,103 @@ pub(in crate::value::normal_mode) unsafe fn read_select_register() {
         ));
     }
 }
-pub(in crate::value::normal_mode) unsafe fn tildeop() -> bool {
+pub(in crate::value::normal_mode) fn tildeop() -> bool {
     // SAFETY: `p_to` is an initialized global option.
     unsafe { *globals::p_to.get().cast_const().cast::<i32>() != 0 }
 }
 pub(in crate::value::normal_mode) fn is_change(op: i32) -> bool {
     op_is_change(op) != 0
 }
-pub(in crate::value::normal_mode) unsafe fn set_op_string(s: *const c_char, len: isize) {
-    unsafe { set_vim_var_string(VV_OP, s.cast(), len) }
+pub(in crate::value::normal_mode) fn set_op_string(s: Option<&[u8]>) {
+    let (ptr, len) = match s {
+        Some(bytes) => (bytes.as_ptr().cast(), bytes.len() as isize),
+        None => (ptr::null(), 0),
+    };
+    // SAFETY: Single-threaded editor runtime; `ptr`/`len` is either null/0 or a valid byte slice.
+    unsafe { set_vim_var_string(VV_OP, ptr, len) }
 }
-pub(in crate::value::normal_mode) unsafe fn col_advance(col: i32) {
+pub(in crate::value::normal_mode) fn col_advance(col: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         coladvance(curwin(), col);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn back_word(count: i32, bigword: bool) -> bool {
+pub(in crate::value::normal_mode) fn back_word(count: i32, bigword: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { bck_word(count, bigword, false) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn ve_onemore() -> bool {
+pub(in crate::value::normal_mode) fn ve_onemore() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { (crate::cursor::retired::get_ve_flags(curwin()) & VE_FLAG_ONEMORE) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn one_left() -> bool {
+pub(in crate::value::normal_mode) fn one_left() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { oneleft() != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn one_right() -> bool {
+pub(in crate::value::normal_mode) fn one_right() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { oneright() != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn whichwrap_has(c: i32) -> bool {
+pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
     // SAFETY: `p_ww` points to a NUL-terminated option string (or null before init).
     unsafe {
         let p = *globals::p_ww.get().cast_const().cast::<*const c_char>();
         !p.is_null() && option_contains_byte(CStr::from_ptr(p).to_bytes(), c)
     }
 }
-pub(in crate::value::normal_mode) unsafe fn line_empty(lnum: i32) -> bool {
+pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { *ml_get(lnum) == 0 }
 }
 pub(in crate::value::normal_mode) unsafe fn char_len(p: *const c_char) -> i32 {
     unsafe { utfc_ptr2len(p.cast()) }
 }
-pub(in crate::value::normal_mode) unsafe fn halfpage(dir: i32, count: i32) {
+pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         pagescroll(dir, count, true);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn join(count: usize, insert_space: bool) {
+pub(in crate::value::normal_mode) fn join(count: usize, insert_space: bool) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         do_join(count, insert_space, true, true, true);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn prompt_before_start() -> bool {
+pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         bt_prompt(curbuf())
             && (*at::<Pos>(curwin(), 136_usize)).line < (*at::<Pos>(curbuf(), 11224_usize)).line
     }
 }
-pub(in crate::value::normal_mode) unsafe fn exec_register(regname: i32) -> bool {
+pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { do_execreg(regname, 0, 0, 0) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn emsg_cmdwin_open() {
+pub(in crate::value::normal_mode) fn emsg_cmdwin_open() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         crate::message::emsg(text(E_CMDLINE_WINDOW_ALREADY_OPEN).cast());
     }
 }
-pub(in crate::value::normal_mode) unsafe fn record(c: i32) -> bool {
+pub(in crate::value::normal_mode) fn record(c: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { do_record(c) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn handle_k_event() {
+pub(in crate::value::normal_mode) fn handle_k_event() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         state_handle_k_event();
         *globals::finish_op.get().cast::<bool>() = false;
     }
 }
-pub(in crate::value::normal_mode) unsafe fn ve_all() -> bool {
+pub(in crate::value::normal_mode) fn ve_all() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { crate::cursor::retired::get_ve_flags(curwin()) == VE_FLAG_ALL }
 }
-pub(in crate::value::normal_mode) unsafe fn save_changedtick_i() {
+pub(in crate::value::normal_mode) fn save_changedtick_i() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
             .field(reovim_state::typed_refs::buf::LAST_INSERT_TICK) =
@@ -559,7 +613,8 @@ pub(in crate::value::normal_mode) unsafe fn save_changedtick_i() {
                 .field(reovim_state::typed_refs::buf::CHANGEDTICK)
     }
 }
-pub(in crate::value::normal_mode) unsafe fn move_to_fold_edge(first: bool) {
+pub(in crate::value::normal_mode) fn move_to_fold_edge(first: bool) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         let lnum = &raw mut (*at::<Pos>(curwin(), 136_usize)).line;
         if first {
@@ -569,10 +624,12 @@ pub(in crate::value::normal_mode) unsafe fn move_to_fold_edge(first: bool) {
         }
     }
 }
-pub(in crate::value::normal_mode) unsafe fn save(top: i32, bot: i32) -> bool {
+pub(in crate::value::normal_mode) fn save(top: i32, bot: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { u_save(top, bot) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn open(dir: i32) -> bool {
+pub(in crate::value::normal_mode) fn open(dir: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         let flags = if has_format_option(FO_OPEN_COMS) {
             OPENLINE_DO_COM
@@ -582,7 +639,8 @@ pub(in crate::value::normal_mode) unsafe fn open(dir: i32) -> bool {
         open_line(dir, flags, 0, ptr::null_mut())
     }
 }
-pub(in crate::value::normal_mode) unsafe fn invalidate_cursorline_row() {
+pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         if win_cursorline_standout(curwin()) {
             // force redraw of cursorline
@@ -591,51 +649,51 @@ pub(in crate::value::normal_mode) unsafe fn invalidate_cursorline_row() {
         }
     }
 }
-pub(in crate::value::normal_mode) unsafe fn check_lnum() {
+pub(in crate::value::normal_mode) fn check_lnum() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { check_cursor_lnum(curwin()) }
 }
-pub(in crate::value::normal_mode) unsafe fn cpo_changew() -> bool {
+pub(in crate::value::normal_mode) fn cpo_changew() -> bool {
     // SAFETY: `p_cpo` points to a NUL-terminated option string (or null before init).
     unsafe {
         let p = *globals::p_cpo.get().cast_const().cast::<*const c_char>();
         !p.is_null() && option_contains_byte(CStr::from_ptr(p).to_bytes(), CPO_CHANGEW)
     }
 }
-pub(in crate::value::normal_mode) unsafe fn word_end(
-    count: i32,
-    bigword: bool,
-    stop: bool,
-) -> bool {
+pub(in crate::value::normal_mode) fn word_end(count: i32, bigword: bool, stop: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { end_word(count, bigword, stop, false) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn word_forward(
-    count: i32,
-    bigword: bool,
-    eol: bool,
-) -> bool {
+pub(in crate::value::normal_mode) fn word_forward(count: i32, bigword: bool, eol: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { fwd_word(count, bigword, eol) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn vcols(
-    pos1: *mut Pos,
-    pos2: *mut Pos,
-    left: *mut i32,
-    right: *mut i32,
+pub(in crate::value::normal_mode) fn vcols(
+    pos1: &mut Pos,
+    pos2: &mut Pos,
+    left: &mut i32,
+    right: &mut i32,
 ) {
+    // SAFETY: Single-threaded editor runtime; `curwin` and position/output refs are valid.
     unsafe { getvcols(curwin(), pos1, pos2, left, right) }
 }
-pub(in crate::value::normal_mode) unsafe fn save_cursor() -> bool {
+pub(in crate::value::normal_mode) fn save_cursor() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { u_save_cursor() != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn save_sub(lnum: i32) -> bool {
+pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { u_savesub(lnum) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn clear_line() {
+pub(in crate::value::normal_mode) fn clear_line() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { u_clearline(curbuf()) }
 }
-pub(in crate::value::normal_mode) unsafe fn lines_changed(lnum: i32, col: i32, lnume: i32) {
+pub(in crate::value::normal_mode) fn lines_changed(lnum: i32, col: i32, lnume: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { changed_lines(curbuf(), lnum, col, lnume, 0, true) }
 }
-pub(in crate::value::normal_mode) unsafe fn exit_hint() {
+pub(in crate::value::normal_mode) fn exit_hint() {
     // SAFETY: `anyBufIsChanged` and `reovim_msg` operate on live editor state and static CStr.
     unsafe {
         crate::message::reovim_msg(exit_hint_message(anyBufIsChanged()).as_ptr().cast(), 0);
@@ -645,13 +703,16 @@ pub(in crate::value::normal_mode) fn ex_normal_typebuf_empty() -> bool {
     reovim_base::editor_globals::ex_normal_busy() != 0
         && reovim_base::editor_globals::typebuf_was_empty() != 0
 }
-pub(in crate::value::normal_mode) unsafe fn check_col() {
+pub(in crate::value::normal_mode) fn check_col() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { check_cursor_col(curwin()) }
 }
-pub(in crate::value::normal_mode) unsafe fn beep_esc() {
+pub(in crate::value::normal_mode) fn beep_esc() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { vim_beep(BO_FLAG_ESC) }
 }
-pub(in crate::value::normal_mode) unsafe fn can_insert() -> bool {
+pub(in crate::value::normal_mode) fn can_insert() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
             .field(reovim_state::typed_refs::buf::MODIFIABLE)
@@ -661,10 +722,12 @@ pub(in crate::value::normal_mode) unsafe fn can_insert() -> bool {
             .is_null()
     }
 }
-pub(in crate::value::normal_mode) unsafe fn ve_block() -> bool {
+pub(in crate::value::normal_mode) fn ve_block() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { (crate::cursor::retired::get_ve_flags(curwin()) & VE_FLAG_BLOCK) != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn coladvance_virtcol() {
+pub(in crate::value::normal_mode) fn coladvance_virtcol() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         validate_virtcol(curwin());
         coladvance(
@@ -674,7 +737,8 @@ pub(in crate::value::normal_mode) unsafe fn coladvance_virtcol() {
         );
     }
 }
-pub(in crate::value::normal_mode) unsafe fn visual_start_redraw() {
+pub(in crate::value::normal_mode) fn visual_start_redraw() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         if *globals::p_smd.get().cast_const().cast::<i32>() != 0
             && reovim_base::editor_globals::msg_silent() == 0
@@ -696,10 +760,12 @@ pub(in crate::value::normal_mode) unsafe fn visual_start_redraw() {
         redraw_curbuf_later(UPD_VALID);
     }
 }
-pub(in crate::value::normal_mode) unsafe fn topline() {
+pub(in crate::value::normal_mode) fn topline() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { update_topline(curwin()) }
 }
-pub(in crate::value::normal_mode) unsafe fn end_visual_save() {
+pub(in crate::value::normal_mode) fn end_visual_save() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         setmouse();
         // Don't leave the cursor past the end of the line
@@ -714,23 +780,27 @@ pub(in crate::value::normal_mode) unsafe fn end_visual_save() {
 }
 pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;
 pub(in crate::value::normal_mode) use crate::input::buffer::retired::stuff_empty as stuff_is_empty;
-pub(in crate::value::normal_mode) unsafe fn typed() -> bool {
+pub(in crate::value::normal_mode) fn typed() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { typebuf_typed() != 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn selectmode_has(c: i32) -> bool {
+pub(in crate::value::normal_mode) fn selectmode_has(c: i32) -> bool {
     // SAFETY: `p_slm` points to a NUL-terminated option string (or null before init).
     unsafe {
         let p = *globals::p_slm.get().cast_const().cast::<*const c_char>();
         !p.is_null() && option_contains_byte(CStr::from_ptr(p).to_bytes(), c)
     }
 }
-pub(in crate::value::normal_mode) unsafe fn adjust_pos(pos: *mut Pos) {
+pub(in crate::value::normal_mode) fn adjust_pos(pos: &mut Pos) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `pos` are valid.
     unsafe { crate::value::marks::retired::entry_mark_mb_adjustpos(curbuf(), pos) }
 }
-pub(in crate::value::normal_mode) unsafe fn virtual_is_active() -> bool {
+pub(in crate::value::normal_mode) fn virtual_is_active() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { crate::foundations::state_retired::entry_virtual_active(curwin()) }
 }
-pub(in crate::value::normal_mode) unsafe fn char_cells_minus_one(pos: *mut Pos) -> i32 {
+pub(in crate::value::normal_mode) fn char_cells_minus_one(pos: &mut Pos) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curwin` and `pos` are valid.
     unsafe {
         let (mut cs, mut ce) = (0, 0);
         getvcol(curwin(), pos, &raw mut cs, ptr::null_mut(), &raw mut ce);
@@ -739,49 +809,50 @@ pub(in crate::value::normal_mode) unsafe fn char_cells_minus_one(pos: *mut Pos) 
 }
 pub(in crate::value::normal_mode) use crate::input::buffer::retired::AppendNumberToRedobuff as redo_number;
 pub(in crate::value::normal_mode) use crate::storage::memline::native::ml_get_len as line_len;
-pub(in crate::value::normal_mode) unsafe fn redraw_inverted() {
+pub(in crate::value::normal_mode) fn redraw_inverted() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
-pub(in crate::value::normal_mode) unsafe fn showcmd_message(command: *const u8) {
-    unsafe {
-        let zero = ApiObject {
-            kind: OBJECT_INTEGER,
-            data: ApiData { integer: 0 },
-        };
-        let mut chunk = [zero; 3];
-        let mut content = [zero; 1];
-        let mut size = 0;
-        if *command != NUL {
-            let len = core::ffi::CStr::from_ptr(command.cast()).count_bytes();
-            chunk[1] = ApiObject {
-                kind: OBJECT_STRING,
-                data: ApiData {
-                    string: ApiString {
-                        data: command.cast_mut(),
-                        size: len,
-                    },
+pub(in crate::value::normal_mode) fn showcmd_message(command: &CStr) {
+    let zero = ApiObject {
+        kind: OBJECT_INTEGER,
+        data: ApiData { integer: 0 },
+    };
+    let mut chunk = [zero; 3];
+    let mut content = [zero; 1];
+    let mut size = 0;
+    let bytes = command.to_bytes();
+    if !bytes.is_empty() {
+        chunk[1] = ApiObject {
+            kind: OBJECT_STRING,
+            data: ApiData {
+                string: ApiString {
+                    data: command.as_ptr().cast_mut().cast(),
+                    size: bytes.len(),
                 },
-            };
-            let chunk = ApiArray {
-                size: 3,
-                capacity: 3,
-                items: chunk.as_mut_ptr(),
-            };
-            content[0] = ApiObject {
-                kind: OBJECT_ARRAY,
-                data: ApiData { array: chunk },
-            };
-            size = 1;
-        }
-        let content_array = ApiArray {
-            size,
-            capacity: 1,
-            items: content.as_mut_ptr(),
+            },
         };
-        ui_call_msg_showcmd(content_array);
+        let chunk = ApiArray {
+            size: 3,
+            capacity: 3,
+            items: chunk.as_mut_ptr(),
+        };
+        content[0] = ApiObject {
+            kind: OBJECT_ARRAY,
+            data: ApiData { array: chunk },
+        };
+        size = 1;
     }
+    let content_array = ApiArray {
+        size,
+        capacity: 1,
+        items: content.as_mut_ptr(),
+    };
+    // SAFETY: Single-threaded editor runtime; `content_array` borrows live stack buffers for the call.
+    unsafe { ui_call_msg_showcmd(content_array) };
 }
-pub(in crate::value::normal_mode) unsafe fn ident_missing(string: bool) {
+pub(in crate::value::normal_mode) fn ident_missing(string: bool) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         if string {
             crate::message::emsg(c"E348: No string under cursor".as_ptr().cast());
@@ -790,7 +861,8 @@ pub(in crate::value::normal_mode) unsafe fn ident_missing(string: bool) {
         }
     }
 }
-pub(in crate::value::normal_mode) unsafe fn ex_input(key: bool, keep: bool) -> bool {
+pub(in crate::value::normal_mode) fn ex_input(key: bool, keep: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         let getline: LineGetter = if key { getcmdkeycmd } else { getexline };
         let flags = if keep { DOCMD_KEEPLINE } else { 0 };
@@ -800,14 +872,16 @@ pub(in crate::value::normal_mode) unsafe fn ex_input(key: bool, keep: bool) -> b
 pub(in crate::value::normal_mode) unsafe fn comment_leader(line: *mut u8) -> bool {
     unsafe { get_leader_len(line.cast(), ptr::null_mut(), false, true) > 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn show_search_count() -> bool {
+pub(in crate::value::normal_mode) fn show_search_count() -> bool {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         crate::message::reovim_messaging()
             && reovim_base::editor_globals::msg_silent() == 0
             && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT)
     }
 }
-pub(in crate::value::normal_mode) unsafe fn keyword_terminal_map() {
+pub(in crate::value::normal_mode) fn keyword_terminal_map() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         add_map(
             c"<esc>".as_ptr().cast_mut().cast(),
@@ -817,10 +891,12 @@ pub(in crate::value::normal_mode) unsafe fn keyword_terminal_map() {
         )
     }
 }
-pub(in crate::value::normal_mode) unsafe fn update_diffs() {
+pub(in crate::value::normal_mode) fn update_diffs() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { ex_diffupdate(ptr::null_mut()) }
 }
-pub(in crate::value::normal_mode) unsafe fn finish_startup_timing() {
+pub(in crate::value::normal_mode) fn finish_startup_timing() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe {
         if !(*globals::time_fd.get().cast_const().cast::<*mut c_void>()).is_null() {
             // TIME_MSG("first screen update"); its own NULL check is already satisfied.
@@ -829,13 +905,15 @@ pub(in crate::value::normal_mode) unsafe fn finish_startup_timing() {
         }
     }
 }
-pub(in crate::value::normal_mode) unsafe fn ascii_info() {
+pub(in crate::value::normal_mode) fn ascii_info() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { do_ascii(ptr::null_mut()) }
 }
-pub(in crate::value::normal_mode) unsafe fn undo_timeline(step: i32) {
+pub(in crate::value::normal_mode) fn undo_timeline(step: i32) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { undo_time(step, false, false, false) }
 }
-pub(in crate::value::normal_mode) unsafe fn fold_erase_error() {
+pub(in crate::value::normal_mode) fn fold_erase_error() {
     // SAFETY: Static NUL-terminated error message passed to `emsg`.
     unsafe {
         crate::message::emsg(

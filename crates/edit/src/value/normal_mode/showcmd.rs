@@ -175,7 +175,7 @@ pub fn reovim_display_showcmd() {
                 }
             }
             _ if external() => crate::value::normal_mode::retired::callbacks::showcmd_message(
-                crate::value::normal_mode::host::showcmd(),
+                core::ffi::CStr::from_ptr(crate::value::normal_mode::host::showcmd().cast()),
             ),
             _ if *crate::message::host::command_height() != 0 => {
                 crate::message::reovim_msg_grid_validate();
@@ -239,8 +239,8 @@ fn selection_size() {
             let _guard = ShowbreakGuard::clear_for_block_measure();
             let (mut left, mut right) = (0, 0);
             crate::value::normal_mode::retired::callbacks::vcols(
-                cursor(),
-                crate::value::normal_mode::host::visual(),
+                &mut *cursor(),
+                &mut *crate::value::normal_mode::host::visual(),
                 &mut left,
                 &mut right,
             );
