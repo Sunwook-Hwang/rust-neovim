@@ -5824,8 +5824,7 @@ struct RegEngine {
 }
 
 unsafe extern "C" fn bt_regcomp_entry(expr: *mut u8, re_flags: i32) -> *mut Prog {
-    // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { bt::bt_regcomp(expr, re_flags) }
+    bt::bt_regcomp(expr, re_flags)
 }
 unsafe extern "C" fn bt_regfree_entry(prog: *mut Prog) {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.

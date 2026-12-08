@@ -47,7 +47,8 @@ fn push_frame(frame: super::super::RegFrame) -> bool {
 fn limit(bytes: &[u8]) -> i64 {
     i64::from(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
-pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
+pub(super) fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
+    // SAFETY: `scan` points into a live BT bytecode program and `rex()` holds active match state.
     unsafe {
         let r = super::super::rex();
         let multi = (*r).single.is_null();
@@ -603,13 +604,15 @@ fn restore_capture(item: &RegItem) {
         }
     }
 }
-unsafe fn back_char(p: *mut u8) -> *mut u8 {
+fn back_char(p: *mut u8) -> *mut u8 {
+    // SAFETY: `p` points past the start of the active NUL-terminated `rex().line`.
     unsafe {
         let q = p.sub(1);
         q.sub(crate::regex_engine::reovim_regex_head_off((*super::super::rex()).line, q) as usize)
     }
 }
-pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32) -> bool {
+pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32) -> bool {
+    // SAFETY: `scan` points into a live BT program and `time`/`timed_out` are valid optional timeout pointers.
     unsafe {
         let r = super::super::rex();
         super::super::regstack_reset();

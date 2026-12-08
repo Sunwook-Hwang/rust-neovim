@@ -347,7 +347,8 @@ pub(super) struct BtProg {
     zgroups: u8,
     program: [u8; 0],
 }
-pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
+pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
+    // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
     unsafe {
         if expr.is_null() {
             return error(8, false, 0).cast();
@@ -422,7 +423,8 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
     }
 }
 
-unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
+fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
+    // SAFETY: `prog` is a live `BtProg` and `rex()` holds active match state for `col`.
     unsafe {
         let r = super::rex();
         (*r).input = (*r).line.offset(col as isize);
@@ -492,12 +494,13 @@ unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32)
 
 // C breakcheck services may update the interrupt flag through the host pointer.
 #[allow(clippy::while_immutable_condition)]
-pub(super) unsafe fn bt_regexec_both(
+pub(super) fn bt_regexec_both(
     mut text: *mut u8,
     mut col: i32,
     tm: *mut u64,
     timed_out: *mut i32,
 ) -> i32 {
+    // SAFETY: `rex()` holds active single/multi match state and `text`/`tm`/`timed_out` follow the BT exec contract.
     unsafe {
         let r = super::rex();
         let prog = if (*r).single.is_null() {
@@ -704,12 +707,13 @@ impl AsciiBitset {
     }
 }
 
-unsafe fn repeat_set<const BITSET: bool>(
+fn repeat_set<const BITSET: bool>(
     operand: *mut u8,
     maxcount: i64,
     with_newline: bool,
     positive: bool,
 ) -> i32 {
+    // SAFETY: `operand` is a NUL-terminated character-class operand inside a live BT program.
     unsafe {
         let r = super::rex();
         let mut scan = (*r).input;
@@ -763,7 +767,8 @@ unsafe fn repeat_set<const BITSET: bool>(
     }
 }
 
-unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
+fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
+    // SAFETY: `program` points to a live BT bytecode instruction and `rex()` holds active match state.
     unsafe {
         let r = super::rex();
         let mut scan = (*r).input;

@@ -73,13 +73,14 @@ fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
         true
     }
 }
-unsafe fn vim_regsub_both_inner<const BULK: bool>(
+fn vim_regsub_both_inner<const BULK: bool>(
     source: *mut u8,
     expr: *mut c_void,
     dest: *mut u8,
     capacity: i32,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `source` or `expr`, writable `dest[..capacity]`, and live `rex()` state.
     unsafe {
         let copy = flags & 1 != 0;
         if source.is_null() && expr.is_null() || dest.is_null() {
@@ -405,13 +406,14 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
         out as i32 + 1
     }
 }
-unsafe fn vim_regsub_both(
+fn vim_regsub_both(
     source: *mut u8,
     expr: *mut c_void,
     dest: *mut u8,
     capacity: i32,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `source` or `expr`, writable `dest[..capacity]`, and live `rex()` state.
     unsafe {
         // Compile out bulk checks for Unicode-leading or case-transforming
         // replacements; these retain the compact original loops.
@@ -430,7 +432,7 @@ unsafe fn vim_regsub_both(
     }
 }
 
-unsafe fn vim_regsub(
+fn vim_regsub(
     m: *mut Match,
     source: *mut u8,
     expr: *mut c_void,
@@ -438,6 +440,7 @@ unsafe fn vim_regsub(
     len: i32,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller passes live `Match`, valid `source`/`expr`, and writable `dest[..len]` on the main thread.
     unsafe {
         let _rex_guard = super::RexGuard::enter();
         (*super::rex()).single = m;
@@ -449,7 +452,7 @@ unsafe fn vim_regsub(
         vim_regsub_both(source, expr, dest, len, flags)
     }
 }
-unsafe fn vim_regsub_multi(
+fn vim_regsub_multi(
     m: *mut MultiMatch,
     line: i32,
     source: *mut u8,
@@ -457,6 +460,7 @@ unsafe fn vim_regsub_multi(
     len: i32,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller passes live `MultiMatch`, valid `source`, and writable `dest[..len]` on the main thread.
     unsafe {
         let _rex_guard = super::RexGuard::enter();
         (*super::rex()).single = ptr::null_mut();
@@ -481,8 +485,7 @@ macro_rules! export {
         /// Replacement, destination and borrowed host state follow the pinned C contract.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: caller upholds the regex substitute FFI contract.
-            unsafe { $kernel($($arg),*) }
+            $kernel($($arg),*)
         }
     };
 }

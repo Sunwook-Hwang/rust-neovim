@@ -219,7 +219,7 @@ pub fn lookup(pattern: &[u8], flags: i32, engine: i32, cpo_lit: bool) -> Option<
 
 /// Inserts a newly compiled program into the shared cache.
 /// Any evicted unreferenced program is freed immediately via `free_prog_raw`.
-pub unsafe fn insert(
+pub(crate) fn insert(
     pattern: &[u8],
     flags: i32,
     engine: i32,
@@ -237,20 +237,18 @@ pub unsafe fn insert(
     key.extend_from_slice(pattern);
     let evicted = PROG_CACHE.with_borrow_mut(|c| c.insert(key.into_boxed_slice(), prog, had_eol));
     if let Some(old) = evicted {
-        // SAFETY: `old` was evicted with `refs == 0` and has a valid engine vtable.
-        unsafe { free_prog_raw(old) };
+        free_prog_raw(old);
     }
 }
 
 /// Releases `prog` back to the cache if cached, or frees it immediately if uncached.
-pub unsafe fn release_or_free(prog: *mut Prog) {
+pub(crate) fn release_or_free(prog: *mut Prog) {
     if prog.is_null() {
         return;
     }
     let cached = PROG_CACHE.with_borrow_mut(|c| c.release(prog));
     if !cached {
-        // SAFETY: `prog` is uncached and caller transfers ownership.
-        unsafe { free_prog_raw(prog) };
+        free_prog_raw(prog);
     }
 }
 
@@ -258,15 +256,13 @@ pub unsafe fn release_or_free(prog: *mut Prog) {
 pub fn drain_unreferenced() {
     let progs = PROG_CACHE.with_borrow_mut(ProgCache::drain_unreferenced);
     for prog in progs {
-        // SAFETY: only `insert` (an `unsafe fn` taking ownership) adds programs, and each
-        // drained one had `refs == 0`, so no holder remains and the cache owns it.
-        unsafe { free_prog_raw(prog) };
+        free_prog_raw(prog);
     }
 }
 
 /// Calls the engine's `regfree` vtable entry directly.
 #[inline]
-pub unsafe fn free_prog_raw(prog: *mut Prog) {
+pub(crate) fn free_prog_raw(prog: *mut Prog) {
     if !prog.is_null() {
         // SAFETY: `(*prog).engine` points to the static engine vtable whose second slot is `regfree`.
         unsafe {
