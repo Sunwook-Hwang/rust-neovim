@@ -8,16 +8,13 @@
 //! O(1), or discards and frees it if edits or `:bwipeout!` invalidated the generation.
 
 use super::{
-    State, TsMeta, check_udata, reovim_ts_parser_check, reovim_ts_push_ranges, reovim_ts_push_tree,
+    TsMeta, check_udata, reovim_ts_parser_check, reovim_ts_push_ranges, reovim_ts_push_tree,
     step_gc_for_large_tree,
 };
 use crate::allocation::xfree;
 use crate::ffi::{
     libuv,
-    luajit::{
-        lua_gettop, lua_pushcclosure, lua_pushinteger, lua_pushnil, lua_toboolean, lua_tointeger,
-        lua_type,
-    },
+    luajit::{lua_gettop, lua_pushinteger, lua_pushnil, lua_toboolean, lua_tointeger, lua_type},
     treesitter::{
         BUF_ML_LINE_COUNT, BUF_NO_EOL_LNUM, BUF_P_BIN, BUF_P_EOL, BUF_P_FIXEOL, Input,
         ParseOptions, ParseState, Point, Range, line_has_eol, ts_parser_delete,
@@ -321,7 +318,8 @@ unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
 }
 
 /// `vim.rvim.ts_parse_async_start(parser, old_tree, bufnr, bytes, async_handle) -> job_id | nil`
-unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
+extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
+    let state = lua.as_ptr();
     // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`; parser/tree
     // userdata and buffer handle are validated before dereferencing.
     unsafe {
@@ -507,18 +505,13 @@ extern "C-unwind" fn ts_parse_async_pending_count(lua: LuaStack) -> i32 {
 }
 
 /// Registers `vim.rvim.ts_parse_async_*` onto the `vim.rvim` table at the top of the Lua stack.
-pub(crate) unsafe fn register_lua(state: *mut State) {
-    // SAFETY: Caller has the `vim.rvim` table on top of a valid main-thread `lua_State*`.
-    let lua = unsafe { LuaStack::from_raw(state) };
-    // SAFETY: `state` is a live `lua_State*` and `ts_parse_async_start` is a valid C-unwind callback.
-    unsafe { lua_pushcclosure(state, ts_parse_async_start, 0) };
-    lua.set_field(-2, c"ts_parse_async_start");
-
+pub(crate) fn register_lua(lua: LuaStack) {
     for &(name, func) in &[
         (
-            c"ts_parse_async_cancel",
-            ts_parse_async_cancel as crate::lua::stack::SafeLuaFn,
+            c"ts_parse_async_start",
+            ts_parse_async_start as crate::lua::stack::SafeLuaFn,
         ),
+        (c"ts_parse_async_cancel", ts_parse_async_cancel),
         (c"ts_parse_async_take", ts_parse_async_take),
         (c"ts_parse_async_is_ready", ts_parse_async_is_ready),
         (

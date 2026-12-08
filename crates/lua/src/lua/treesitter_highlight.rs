@@ -10,9 +10,9 @@ use crate::allocation::xfree;
 use crate::ffi::{
     luajit::{
         lua_checkstack, lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean,
-        lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber,
-        lua_pushvalue, lua_rawgeti, lua_rawseti, lua_setfield, lua_setmetatable, lua_settop,
-        lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata,
+        lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawgeti,
+        lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tointeger, lua_tonumber,
+        lua_type, luaL_checkudata,
     },
     treesitter::{
         Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant,
@@ -1091,7 +1091,8 @@ unsafe fn compile_pattern(q: *mut c_void, pattern_idx: u32) -> Option<PatternPla
 }
 
 /// `vim.rvim.ts_compile_highlight_plan(ts_query, hl_ids, spell_flags)` -> `TsHighlightPlan?`
-unsafe extern "C-unwind" fn ts_compile_highlight_plan(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_compile_highlight_plan(lua: LuaStack) -> i32 {
+    let s = lua.as_ptr();
     // SAFETY: Lua passes `(ts_query, hl_ids_table, spell_flags_table)` on a live state.
     unsafe {
         let q = reovim_ts_query_check(s, 1);
@@ -1193,7 +1194,8 @@ extern "C-unwind" fn ts_cursor_close(lua: LuaStack) -> i32 {
 ///     range_start_row, range_start_col, range_end_row, range_end_col,
 ///     subtree_counter, on_spell, base_priority)`
 /// Returns `(ok, next_row, next_col, cursor_or_nil, root_skipped)`.
-unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
+    let s = lua.as_ptr();
     // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; all tree-sitter and
     // decoration calls execute on the main editor thread within a live decoration provider frame.
     unsafe {
@@ -1753,7 +1755,8 @@ unsafe fn compile_injection_pattern(
 }
 
 /// `vim.rvim.ts_compile_injection_plan(ts_query)` -> `TsInjectionPlan?`
-unsafe extern "C-unwind" fn ts_compile_injection_plan(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_compile_injection_plan(lua: LuaStack) -> i32 {
+    let s = lua.as_ptr();
     // SAFETY: Lua passes `(ts_query)` on a live state.
     unsafe {
         let q = reovim_ts_query_check(s, 1);
@@ -1877,7 +1880,8 @@ fn push_range6(lua: LuaStack, r: [u32; 6]) {
 /// Returns `(ok, matches_or_nil)` where each entry in `matches` is:
 /// `{ pattern_1based, lang_kind, lang_str_or_nil, combined, ranges }`
 /// with `lang_kind`: `0 = literal/capture lang`, `1 = self`, `2 = parent`, `3 = filename`, `4 = none`.
-unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
+    let s = lua.as_ptr();
     // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; the temporary
     // `TSQueryCursor` is deterministically deleted before returning.
     unsafe {
@@ -2113,28 +2117,22 @@ pub(crate) unsafe fn register_on_vim(state: *mut State) {
         lua.set_field(-3, c"rvim");
     }
 
-    lua.push_cclosure(ts_cursor_close, 0);
-    lua.set_field(-2, c"ts_cursor_close");
-
-    lua.push_cclosure(ts_hl_cache_invalidate, 0);
-    lua.set_field(-2, c"ts_hl_cache_invalidate");
-
-    // SAFETY: `state` is live with `vim.rvim` at stack top; raw callbacks follow Lua C ABI.
-    unsafe {
-        lua_pushcclosure(state, ts_compile_highlight_plan, 0);
-        lua_setfield(state, -2, c"ts_compile_highlight_plan".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_highlight_range, 0);
-        lua_setfield(state, -2, c"ts_highlight_range".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_compile_injection_plan, 0);
-        lua_setfield(state, -2, c"ts_compile_injection_plan".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_match_injections, 0);
-        lua_setfield(state, -2, c"ts_match_injections".as_ptr().cast());
-
-        super::async_parse::register_lua(state);
+    for &(name, func) in &[
+        (
+            c"ts_cursor_close",
+            ts_cursor_close as crate::lua::stack::SafeLuaFn,
+        ),
+        (c"ts_hl_cache_invalidate", ts_hl_cache_invalidate),
+        (c"ts_compile_highlight_plan", ts_compile_highlight_plan),
+        (c"ts_highlight_range", ts_highlight_range),
+        (c"ts_compile_injection_plan", ts_compile_injection_plan),
+        (c"ts_match_injections", ts_match_injections),
+    ] {
+        lua.push_cclosure(func, 0);
+        lua.set_field(-2, name);
     }
+
+    super::async_parse::register_lua(lua);
 
     lua.pop(1);
 }
