@@ -62,9 +62,7 @@ pub(super) fn is_type(b: LiveBuffer<'_>, t: BufType) -> bool {
     unsafe { reovim_buffer_type(b.as_ptr(), t as i32) }
 }
 fn reset() {
-    // SAFETY: `curwin` is live on the editor main thread.
-    unsafe {
-        let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+    if let Some(mut curwin) = crate::value::window::host::curwin_live_mut() {
         curwin.write(win::SCROLLBIND, 0);
         curwin.write(win::CURSORBIND, 0);
     }
@@ -296,12 +294,8 @@ fn set_options() {
     option(1, Some(b"quickfix\0"));
     option(2, Some(b"hide\0"));
     reset();
-    // SAFETY: `curwin` is live on the editor main thread.
-    unsafe {
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::DIFF) = 0;
+    if let Some(mut curwin) = crate::value::window::host::curwin_live_mut() {
+        curwin.write(win::DIFF, 0);
     }
     option(3, Some(b"manual\0"));
 }
