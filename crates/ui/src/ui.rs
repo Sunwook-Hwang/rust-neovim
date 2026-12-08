@@ -1046,7 +1046,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         let first_arg_kind = if name_bytes == b"msg_show" {
             // A message without a kind has a NULL string; strequal() matches no kind then.
-            let first = (!args.items.is_null())
+            let first = (args.size > 0 && !args.items.is_null())
                 .then(|| core::slice::from_raw_parts(args.items, args.size).first())
                 .flatten();
             match first {
@@ -1482,11 +1482,9 @@ pub fn reovim_vim_beep(value: u32) {
         .to_bytes()
         .contains(&b'e')
         {
-            {
-                crate::message::reovim_msg_source(crate::message::host::warning_highlight());
-                let text = c"Beep!".as_ptr().cast();
-                crate::message::reovim_msg(text, crate::message::host::warning_highlight());
-            };
+            crate::message::reovim_msg_source(crate::message::host::warning_highlight());
+            let text = c"Beep!".as_ptr().cast();
+            crate::message::reovim_msg(text, crate::message::host::warning_highlight());
         }
     }
 }
@@ -1508,7 +1506,7 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
     else {
         // SAFETY: `error` is a valid `ApiError` pointer supplied by the C API caller.
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_ui_invalid_grid(error, handle as i64);
+            crate::api::helpers::set_invalid_num(&mut *error, c"window handle", i64::from(handle));
         }
         return;
     };
@@ -1727,8 +1725,7 @@ const fn sentinel_value() -> crate::value::Value {
 }
 
 fn ui_namespace_name(namespace: u32) -> *const u8 {
-    // SAFETY: Main-thread lookup of a UI callback namespace name.
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace) }
+    crate::api::extmark::describe(namespace as i32, c"(UNKNOWN PLUGIN)".as_ptr().cast())
 }
 
 /// # Safety

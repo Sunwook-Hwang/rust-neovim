@@ -26,11 +26,11 @@ fn replace_newlines_before_nul(bytes: &mut [u8]) {
 }
 use crate::value::operators::retired::get_region_bytecount;
 use crate::{
-    allocation::{self, Arena},
+    allocation::Arena,
     command::write_commands,
     cursor,
     decoration::{
-        ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
+        ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair as Pair, ApiString as String,
     },
     extmark,
@@ -82,20 +82,6 @@ const fn empty_autocmd_save() -> AutoCommandSave {
         visual: false,
         prompt: 0,
     }
-}
-
-const fn string_object(s: String) -> Object {
-    Object {
-        kind: 4,
-        data: ApiData { string: s },
-    }
-}
-
-fn empty_string_object() -> Object {
-    string_object(String {
-        data: c"".as_ptr().cast_mut().cast(),
-        size: 0,
-    })
 }
 
 fn normalize_col(col: i64, line_len: i32) -> Option<usize> {
@@ -186,7 +172,11 @@ fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWin
                 tab.first_win_mut()
             };
             while let Some(mut win) = win_opt {
-                if win.as_ref().buffer().is_some_and(|wb| wb.raw() == b.raw()) {
+                if win
+                    .as_ref()
+                    .buffer()
+                    .is_some_and(|wb| wb.raw() == b.raw())
+                {
                     f(&mut win);
                 }
                 win_opt = win.into_next();
@@ -322,6 +312,24 @@ fn assemble_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8], dst:
     dst[tail..].copy_from_slice(suffix);
 }
 
+/// Allocates a NUL-terminated memline buffer for `nvim_buf_set_text` from `prefix`,
+/// `replacement` (embedded NULs translated to `b'\n'`), and `suffix`.
+fn build_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let len = prefix.len() + replacement.len() + suffix.len();
+    let mut out = vec![0u8; len + 1];
+    assemble_set_text_line(prefix, replacement, suffix, &mut out[..len]);
+    out
+}
+
+/// Encodes raw line bytes into a NUL-terminated memline buffer, translating embedded
+/// NUL bytes to `b'\n'` per Neovim's memline convention.
+fn encode_memline_line(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 1);
+    out.extend(bytes.iter().map(|&b| if b == 0 { b'\n' } else { b }));
+    out.push(0);
+    out
+}
+
 // Keep the replacement-only stack frame out of ordinary line reads.
 #[inline(never)]
 fn push_replaced_line(state: ptr::NonNull<c_void>, src: &[u8], first: usize) {
@@ -389,7 +397,7 @@ fn push_line(
                 assert!(!a.items.is_null() && a.size < a.capacity);
                 let slot = a.size;
                 let slots = core::slice::from_raw_parts_mut(a.items, a.capacity);
-                slots[slot] = string_object(text);
+                slots[slot] = helpers::string(text);
                 a.size = slot + 1;
             }
             LineSink::Single(out) => {
@@ -490,7 +498,15 @@ pub(crate) fn get_lines(
     };
     let mut sink = LineSink::for_output(state, &mut out);
     init_lines(&mut sink, size, arena);
-    collect_into(b, size, start, 0, c != (1u64 << 63), Some(&mut sink), arena);
+    collect_into(
+        b,
+        size,
+        start,
+        0,
+        c != (1u64 << 63),
+        Some(&mut sink),
+        arena,
+    );
     out
 }
 
@@ -708,20 +724,6 @@ fn fix_columns(
     }
     win.write(win_fields::CURSOR, cursor_pos);
 }
-fn copy_line(arena: *mut Arena, text: String) -> *mut u8 {
-    // SAFETY: Caller supplies a live arena and readable `text` slice.
-    unsafe {
-        let p = allocation::reovim_arena_memdupz(arena, text.data.cast(), text.size).cast::<u8>();
-        if text.size > 0 {
-            for byte in core::slice::from_raw_parts_mut(p, text.size) {
-                if *byte == 0 {
-                    *byte = b'\n';
-                }
-            }
-        }
-        p
-    }
-}
 fn mutate_after_undo(
     b: BufferRef,
     start: i64,
@@ -790,7 +792,7 @@ pub(crate) fn set_lines(
     end: i64,
     strict: bool,
     replacement: Array,
-    arena: *mut Arena,
+    _arena: *mut Arena,
     e: &mut Error,
 ) {
     let Some(b) = ensure_loaded_live(id, e) else {
@@ -818,16 +820,25 @@ pub(crate) fn set_lines(
         }
         let mut mutated = None;
         let n = replacement.size;
-        // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
+        // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` is caller-owned.
         unsafe {
+            let mut encoded_lines = Vec::with_capacity(n);
             let mut line_ptrs = Vec::with_capacity(n);
             let mut inserted = 0isize;
-            if n > 0 {
+            if n > 0 && !replacement.items.is_null() {
                 let rep_items = core::slice::from_raw_parts(replacement.items, n);
                 for item in rep_items {
                     let s = item.data.string;
-                    line_ptrs.push(copy_line(arena, s));
+                    let bytes = if s.size == 0 || s.data.is_null() {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(s.data, s.size)
+                    };
+                    encoded_lines.push(encode_memline_line(bytes));
                     inserted += s.size as isize + 1;
+                }
+                for line in &mut encoded_lines {
+                    line_ptrs.push(line.as_mut_ptr());
                 }
             }
             if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
@@ -904,7 +915,7 @@ fn set_text(
     er: i64,
     ec: i64,
     replacement: Array,
-    arena: *mut Arena,
+    _arena: *mut Arena,
     e: &mut Error,
 ) {
     let Some(b) = ensure_loaded_live(id, e) else {
@@ -922,9 +933,9 @@ fn set_text(
         return;
     }
     let raw_b = b.as_ptr();
-    let single_empty = [empty_string_object()];
+    let single_empty = [helpers::string(helpers::empty_string())];
     let mut window_update: Option<(usize, i32, usize, usize, i32)> = None;
-    // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
+    // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` is caller-owned.
     unsafe {
         // Another line lookup can release its cache: copy before the next lookup.
         let text = memline::reovim_ml_get_buf(raw_b, sr as i32);
@@ -933,7 +944,12 @@ fn set_text(
             range(e, c"start_col");
             return;
         };
-        let start = allocation::reovim_arena_memdupz(arena, text.cast(), sc).cast::<u8>();
+        let start_line = if text.is_null() || slen <= 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, slen as usize)
+        };
+        let prefix = start_line.get(..sc).unwrap_or(&[]).to_vec();
         let text = memline::reovim_ml_get_buf(raw_b, er as i32);
         let elen = memline::reovim_ml_get_length(raw_b, er as i32);
         let Some(ec) = normalize_col(ec, elen) else {
@@ -945,9 +961,7 @@ fn set_text(
         } else {
             core::slice::from_raw_parts(text, elen as usize)
         };
-        let tail_src = &end_line[ec..];
-        let end =
-            allocation::reovim_arena_memdupz(arena, tail_src.as_ptr(), tail_src.len()).cast::<u8>();
+        let suffix = end_line.get(ec..).unwrap_or(&[]).to_vec();
         if sr > er || (sr == er && sc > ec) {
             invalid(e, b"'start' is higher than 'end'");
             return;
@@ -955,7 +969,7 @@ fn set_text(
         if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
             return;
         }
-        let rep_items = if replacement.size == 0 {
+        let rep_items = if replacement.size == 0 || replacement.items.is_null() {
             &single_empty[..]
         } else {
             core::slice::from_raw_parts(replacement.items, replacement.size)
@@ -972,59 +986,38 @@ fn set_text(
         };
         let first_item = rep_items[0].data.string;
         let last_item = rep_items[n - 1].data.string;
-        let tail = tail_src.len();
-        let prefix_slice = if sc > 0 {
-            core::slice::from_raw_parts(start, sc)
-        } else {
+        let first_rep = if first_item.size == 0 || first_item.data.is_null() {
             &[][..]
-        };
-        let first_rep = if first_item.size > 0 {
+        } else {
             core::slice::from_raw_parts(first_item.data, first_item.size)
-        } else {
-            &[][..]
         };
-        let tail_slice = if tail > 0 {
-            core::slice::from_raw_parts(end, tail)
-        } else {
-            &[][..]
-        };
-        let firstlen =
-            prefix_slice.len() + first_rep.len() + if n == 1 { tail_slice.len() } else { 0 };
-        let first = allocation::reovim_arena_allocz(arena, firstlen);
-        assemble_set_text_line(
-            prefix_slice,
+        let mut owned_lines = Vec::with_capacity(n);
+        owned_lines.push(build_set_text_line(
+            &prefix,
             first_rep,
-            if n == 1 { tail_slice } else { &[] },
-            core::slice::from_raw_parts_mut(first, firstlen),
-        );
-        let mut last = ptr::null_mut();
-        if n > 1 {
-            let last_rep = if last_item.size > 0 {
-                core::slice::from_raw_parts(last_item.data, last_item.size)
-            } else {
-                &[][..]
-            };
-            let lastlen = last_rep.len() + tail_slice.len();
-            last = allocation::reovim_arena_allocz(arena, lastlen);
-            assemble_set_text_line(
-                &[],
-                last_rep,
-                tail_slice,
-                core::slice::from_raw_parts_mut(last, lastlen),
-            );
-        }
-        let mut line_ptrs = Vec::with_capacity(n);
-        line_ptrs.push(first);
+            if n == 1 { &suffix } else { &[] },
+        ));
         let mut new_byte = first_item.size as isize;
         if n > 1 {
             for rep in &rep_items[1..n - 1] {
                 let item = rep.data.string;
-                line_ptrs.push(copy_line(arena, item));
+                let item_bytes = if item.size == 0 || item.data.is_null() {
+                    &[][..]
+                } else {
+                    core::slice::from_raw_parts(item.data, item.size)
+                };
+                owned_lines.push(encode_memline_line(item_bytes));
                 new_byte += item.size as isize + 1;
             }
-            line_ptrs.push(last);
+            let last_rep = if last_item.size == 0 || last_item.data.is_null() {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(last_item.data, last_item.size)
+            };
+            owned_lines.push(build_set_text_line(&[], last_rep, &suffix));
             new_byte += last_item.size as isize + 1;
         }
+        let line_ptrs: Vec<*mut u8> = owned_lines.iter_mut().map(Vec::as_mut_ptr).collect();
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
         if b.modifiable() == 0 {
@@ -1093,7 +1086,13 @@ fn set_text(
                 let pos = win.read(win_fields::CURSOR);
                 if pos.line >= sr as i32 && pos.line <= er as i32 {
                     fix_columns(
-                        win, sr as i32, sc as i32, er as i32, ec as i32, n as i32, last_cols,
+                        win,
+                        sr as i32,
+                        sc as i32,
+                        er as i32,
+                        ec as i32,
+                        n as i32,
+                        last_cols,
                     );
                 } else {
                     fix_cursor(win, sr as i32, er as i32, extra);
@@ -1250,49 +1249,59 @@ fn delete(id: i32, opts: &DeleteOptions, e: &mut Error) {
         error(e, b"Failed to unload buffer.");
     }
 }
-fn mark_name(name: String, e: &mut Error) -> bool {
-    if name.size != 1 {
-        // SAFETY: `name.data` is null or a valid NUL-terminated string per `ApiString` contract.
-        let text = unsafe { (!name.data.is_null()).then(|| helpers::bytes(name.data)) };
-        helpers::invalid_cstr(e, c"mark name (must be a single char)", text, 0, true);
-        return false;
+fn mark_name(name_bytes: Option<&[u8]>, e: &mut Error) -> Option<u8> {
+    match name_bytes {
+        Some(&[ch]) => Some(ch),
+        other => {
+            helpers::invalid_cstr(
+                e,
+                c"mark name (must be a single char)",
+                other.map(helpers::truncate_at_nul),
+                0,
+                true,
+            );
+            None
+        }
     }
-    true
 }
-fn find_mark(b: BufferRef, name: String, e: &mut Error) -> Option<value::marks::Mark> {
+fn find_mark(
+    b: BufferRef,
+    mark_char: u8,
+    err_bytes: Option<&[u8]>,
+    e: &mut Error,
+) -> Option<value::marks::Mark> {
     let curwin =
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    // SAFETY: `b` is a live buffer on the main thread and `name` has length 1.
-    let (mark, err_text) = unsafe {
+    // SAFETY: `b` is a live buffer on the main thread.
+    let mark = unsafe {
         let mark = value::marks::reovim_mark_get(
             b.as_ptr(),
             curwin,
             ptr::null_mut(),
             2i32,
-            *name.data as i32,
+            i32::from(mark_char),
         );
-        if mark.is_null() {
-            (
-                None,
-                (!name.data.is_null()).then(|| helpers::bytes(name.data)),
-            )
-        } else {
-            (Some(*mark), None)
-        }
+        (!mark.is_null()).then(|| *mark)
     };
     if mark.is_none() {
-        helpers::invalid_cstr(e, c"mark name", err_text, 0, true);
+        helpers::invalid_cstr(
+            e,
+            c"mark name",
+            err_bytes.map(helpers::truncate_at_nul),
+            0,
+            true,
+        );
     }
     mark
 }
-fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
+fn del_mark(id: i32, name: String, name_bytes: Option<&[u8]>, e: &mut Error) -> bool {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return false;
     };
-    if !mark_name(name, e) {
+    let Some(mark_char) = mark_name(name_bytes, e) else {
         return false;
-    }
-    let Some(m) = find_mark(b.raw(), name, e) else {
+    };
+    let Some(m) = find_mark(b.raw(), mark_char, name_bytes, e) else {
         return false;
     };
     if m.position.line != 0 && m.number == b.number() {
@@ -1301,29 +1310,31 @@ fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
         false
     }
 }
-fn set_mark(id: i32, name: String, line: i64, col: i64, _opts: *const u8, e: &mut Error) -> bool {
+fn set_mark(
+    id: i32,
+    name: String,
+    name_bytes: Option<&[u8]>,
+    line: i64,
+    col: i64,
+    _opts: *const u8,
+    e: &mut Error,
+) -> bool {
     let Some(b) = ensure_loaded_live(id, e) else {
         return false;
     };
-    if !mark_name(name, e) {
+    if mark_name(name_bytes, e).is_none() {
         return false;
     }
     helpers::mark(Some(b.raw()), name, line, col, e)
 }
-fn integer(n: i64) -> Object {
-    Object {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
+fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: *mut Arena, e: &mut Error) -> Array {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_array();
     };
-    if !mark_name(name, e) {
+    let Some(mark_char) = mark_name(name_bytes, e) else {
         return helpers::empty_array();
-    }
-    let Some(m) = find_mark(b.raw(), name, e) else {
+    };
+    let Some(m) = find_mark(b.raw(), mark_char, name_bytes, e) else {
         return helpers::empty_array();
     };
     let (line, col) = if m.number == b.number() {
@@ -1331,7 +1342,10 @@ fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
     } else {
         (0, 0)
     };
-    let items = [integer(line as i64), integer(col as i64)];
+    let items = [
+        helpers::integer(line as i64),
+        helpers::integer(col as i64),
+    ];
     // SAFETY: `arena` is null or valid writable on the main thread.
     unsafe { helpers::arena_array_from_slice(arena, &items) }
 }
@@ -1341,17 +1355,16 @@ struct BufCallGuard {
     restored: bool,
 }
 impl BufCallGuard {
-    fn new() -> Self {
-        Self {
+    fn enter(b: LiveBuffer<'_>) -> Self {
+        let mut guard = Self {
             scratch: empty_autocmd_save(),
             saved: helpers::TryState::default(),
             restored: false,
-        }
-    }
-    fn enter(&mut self, b: LiveBuffer<'_>) {
-        helpers::try_enter(&mut self.saved);
-        // SAFETY: `self.scratch` is a valid `AutoCommandSave` and `b` is a live buffer on the main thread.
-        unsafe { aucmd_prepbuf(&mut self.scratch, b.as_ptr()) };
+        };
+        helpers::try_enter(&mut guard.saved);
+        // SAFETY: `guard.scratch` is a valid `AutoCommandSave` and `b` is a live buffer on the main thread.
+        unsafe { aucmd_prepbuf(&mut guard.scratch, b.as_ptr()) };
+        guard
     }
     fn restore(&mut self, err: &mut Error) {
         // SAFETY: `self.scratch` was initialized by `aucmd_prepbuf` in `enter`.
@@ -1376,8 +1389,7 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::nil();
     };
-    let mut guard = BufCallGuard::new();
-    guard.enter(b);
+    let guard = BufCallGuard::enter(b);
     // SAFETY: `b` is active via `BufCallGuard` and `fun` is a live Lua ref on the main thread.
     let out = unsafe {
         executor::reovim_lua_call_ref(
@@ -1410,45 +1422,32 @@ fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_dict();
     };
-    let raw_b = b.as_ptr();
     let flush_count = b.read(buf_fields::FLUSH_COUNT);
     let current_lnum = b.read(ML_NUMBER);
     let line_dirty = b.read(ML_FLAGS) & 2i32 != 0;
     let dirty_bytes = b.read(buf_fields::DELETED_BYTES);
     let dirty_bytes2 = b.read(buf_fields::DELETED_BYTES2);
+    let virt_blocks = b.read(buf_fields::MARKTREE_META_ROOT)[0];
     let old = b.read(buf_fields::U_CURHEAD);
     let u = if old.is_null() {
         b.read(buf_fields::U_NEWHEAD)
     } else {
         old
     };
-    // SAFETY: `b` is a live buffer on the main thread and `arena` is null or valid writable.
+    // SAFETY: `u` (when non-null) is a live undo header on the main thread and `arena` is null or valid writable.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 7);
-        put(&mut out, c"flush_count", integer(flush_count as i64));
-        put(&mut out, c"current_lnum", integer(current_lnum as i64));
-        put(
-            &mut out,
-            c"line_dirty",
-            Object {
-                kind: 1,
-                data: ApiData {
-                    boolean: line_dirty,
-                },
-            },
-        );
-        put(&mut out, c"dirty_bytes", integer(dirty_bytes as i64));
-        put(&mut out, c"dirty_bytes2", integer(dirty_bytes2 as i64));
-        put(
-            &mut out,
-            c"virt_blocks",
-            integer(crate::storage::change::retired::metadata(raw_b, 1i32) as i64),
-        );
+        put(&mut out, c"flush_count", helpers::integer(flush_count as i64));
+        put(&mut out, c"current_lnum", helpers::integer(current_lnum as i64));
+        put(&mut out, c"line_dirty", helpers::boolean(line_dirty));
+        put(&mut out, c"dirty_bytes", helpers::integer(dirty_bytes as i64));
+        put(&mut out, c"dirty_bytes2", helpers::integer(dirty_bytes2 as i64));
+        put(&mut out, c"virt_blocks", helpers::integer(virt_blocks as i64));
         if !u.is_null() {
             put(
                 &mut out,
                 c"uhp_extmark_size",
-                integer(read::<usize>(u, 1120usize) as i64),
+                helpers::integer(read::<usize>(u, 1120usize) as i64),
             );
         }
         out
@@ -1468,7 +1467,7 @@ pub(crate) fn legacy_get(id: i32, index: i64, arena: *mut Arena, e: &mut Error) 
     out
 }
 pub(crate) fn legacy_set(id: i32, index: i64, line: String, arena: *mut Arena, e: &mut Error) {
-    let mut object = string_object(line);
+    let mut object = helpers::string(line);
     let index = legacy_index(index);
     set_lines(
         0,
@@ -1563,9 +1562,36 @@ entry!("nvim_buf_get_name",entry_nvim_buf_get_name,(id:i32,e:*mut Error)->String
 entry!("nvim_buf_is_loaded",entry_nvim_buf_is_loaded,safe,(id:i32)->bool,is_loaded(id));
 entry!("nvim_buf_delete",entry_nvim_buf_delete,(id:i32,opts:*const DeleteOptions,e:*mut Error)->(),delete(id,&*opts,&mut *e));
 entry!("nvim_buf_is_valid",entry_nvim_buf_is_valid,safe,(id:i32)->bool,is_valid(id));
-entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,(id:i32,name:String,e:*mut Error)->bool,del_mark(id,name,&mut *e));
-entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool,set_mark(id,name,line,col,opts,&mut *e));
-entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array,get_mark(id,name,arena,&mut *e));
+entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,(id:i32,name:String,e:*mut Error)->bool,{
+    let name_bytes = (!name.data.is_null()).then(|| {
+        if name.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(name.data, name.size)
+        }
+    });
+    del_mark(id,name,name_bytes,&mut *e)
+});
+entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool,{
+    let name_bytes = (!name.data.is_null()).then(|| {
+        if name.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(name.data, name.size)
+        }
+    });
+    set_mark(id,name,name_bytes,line,col,opts,&mut *e)
+});
+entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array,{
+    let name_bytes = (!name.data.is_null()).then(|| {
+        if name.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(name.data, name.size)
+        }
+    });
+    get_mark(id,name_bytes,arena,&mut *e)
+});
 entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena,&mut *e));
 entry!("buf_collect_lines",entry_buf_collect_lines,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->(),collect(BufferRef::from_raw_unchecked(b),n,start,idx,replace,a.as_mut(),state,arena));
 entry!("nvim_buf_set_name",entry_nvim_buf_set_name,(id:i32,name:String,e:*mut Error)->(),set_name(id,name,&mut *e));
@@ -1590,8 +1616,7 @@ pub fn buf_call<T>(
         return Err(api_error_message(&mut err));
     };
 
-    let mut guard = BufCallGuard::new();
-    guard.enter(b);
+    let guard = BufCallGuard::enter(b);
 
     let result = f();
 
@@ -1772,5 +1797,32 @@ mod buffer_newline_safe_tests {
         assert_eq!(super::legacy_index(3), 3);
         assert_eq!(super::legacy_index(-1), -2);
         assert_eq!(super::legacy_index(i64::MIN), i64::MAX);
+    }
+
+    #[test]
+    fn encode_memline_line_and_build_set_text_line_are_pure_safe_rust() {
+        assert_eq!(super::encode_memline_line(b""), b"\0");
+        assert_eq!(super::encode_memline_line(b"a\0b\nc"), b"a\nb\nc\0");
+
+        assert_eq!(
+            super::build_set_text_line(b"pre", b"x\0y", b"suf"),
+            b"prex\nysuf\0"
+        );
+        assert_eq!(super::build_set_text_line(b"", b"", b""), b"\0");
+    }
+
+    #[test]
+    fn mark_name_validates_single_byte_and_formats_invalid_error() {
+        let mut err = super::empty_error();
+        assert_eq!(super::mark_name(Some(b"a"), &mut err), Some(b'a'));
+        assert_eq!(err.kind, -1);
+
+        assert_eq!(super::mark_name(Some(b"ab\0cd"), &mut err), None);
+        assert_eq!(err.kind, 1);
+        super::helpers::clear_error_ref(&mut err);
+
+        assert_eq!(super::mark_name(None, &mut err), None);
+        assert_eq!(err.kind, 1);
+        super::helpers::clear_error_ref(&mut err);
     }
 }
