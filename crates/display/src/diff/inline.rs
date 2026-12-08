@@ -7,9 +7,7 @@ use super::{
     status::{Change, DiffLine},
 };
 use crate::{
-    allocation::xfree,
-    options::field,
-    storage::memline::reovim_ml_get_buf,
+    allocation::xfree, options::field, storage::memline::reovim_ml_get_buf,
     value::mbyte::reovim_utf_head_off,
 };
 use core::{
