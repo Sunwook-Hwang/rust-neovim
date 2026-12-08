@@ -63,9 +63,8 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
         let mut cur = crate::value::window::host::firstbuf_live();
         while let Some(buf) = cur {
             let s: *const u8 = buf.read(buf::SFNAME).cast_const();
-            let b = buf.as_ptr();
             if !s.is_null()
-                && (retired::native_url(s) || retired::native_nofilename(b))
+                && (retired::native_url(s) || retired::native_nofilename(buf))
                 && core::ffi::CStr::from_ptr(s.cast()).to_bytes() == target_bytes
             {
                 return Some(buf);
@@ -140,12 +139,11 @@ fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     };
     // SAFETY: `arg` is a live builtin argument on the editor main thread.
     unsafe {
-        let b = retired::native_get_arg(arg.as_ptr());
-        if !b.is_null() {
+        if let Some(live_b) = LiveBuffer::from_raw(retired::native_get_arg(arg)) {
             if reovim_base::editor_globals::swap_exists_action() != 4 {
                 reovim_base::editor_globals::set_swap_exists_action(0);
             }
-            retired::native_ensure_loaded(b);
+            retired::native_ensure_loaded(live_b);
         }
     }
 }
@@ -155,9 +153,7 @@ fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         None => crate::value::window::host::curbuf_live(),
         Some(arg) => {
             // SAFETY: `arg` is a live builtin argument on the editor main thread.
-            unsafe {
-                reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_buf_arg(arg.as_ptr()))
-            }
+            unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_buf_arg(arg)) }
         }
     };
     if let Some(buf) = live_buf {
@@ -174,11 +170,11 @@ fn f_bufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         Some(arg) => {
             // SAFETY: `arg` is a live builtin argument on the editor main thread.
             unsafe {
-                if !retired::native_check_arg(arg.as_ptr()) {
+                if !retired::native_check_arg(arg) {
                     return;
                 }
                 reovim_base::editor_globals::add_emsg_off(1);
-                let b = retired::native_get_buf(arg.as_ptr(), false);
+                let b = retired::native_get_buf(arg, false);
                 reovim_base::editor_globals::add_emsg_off(-1);
                 reovim_base::typed_refs::LiveBuffer::from_raw(b)
             }
@@ -210,8 +206,7 @@ fn buf_win_common(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, get_nr: bool) {
     let Some(arg0) = args.get(0) else {
         return;
     };
-    // SAFETY: `arg0` is a live builtin argument on the editor main thread.
-    let b = unsafe { retired::native_buf_arg(arg0.as_ptr()) };
+    let b = retired::native_buf_arg(arg0);
     if b.is_null() {
         return;
     }
@@ -275,9 +270,9 @@ fn get_buffer_info_windows_live(
         let lnum = if is_curbuf {
             curwin_lnum
         } else {
-            retired::native_find_lnum(b)
+            retired::native_find_lnum(live_buf)
         };
-        (lnum, retired::native_changed(b), b == *command_buf())
+        (lnum, retired::native_changed(live_buf), b == *command_buf())
     };
     d.add_number(b"lnum", i64::from(lnum));
     d.add_number(b"linecount", i64::from(live_buf.line_count()));
@@ -312,8 +307,13 @@ fn get_buffer_info_windows_live(
     });
     // SAFETY: `live_buf` and `d` are live editor structs on the main thread.
     unsafe {
-        if retired::native_has_signs(b) {
-            dict_add_list(d.as_ptr(), b"signs".as_ptr(), 5, retired::native_signs(b));
+        if retired::native_has_signs(live_buf) {
+            dict_add_list(
+                d.as_ptr(),
+                b"signs".as_ptr(),
+                5,
+                retired::native_signs(live_buf),
+            );
         }
     }
     d.add_number(b"lastused", live_buf.read(buf::LAST_USED));
@@ -340,9 +340,7 @@ fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         } else {
             // SAFETY: `arg0` is a live builtin argument on the editor main thread.
             let found = unsafe {
-                reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_buf_arg(
-                    arg0.as_ptr(),
-                ))
+                reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_buf_arg(arg0))
             };
             if found.is_none() {
                 return;
@@ -412,7 +410,6 @@ fn get_buffer_lines_live(
         return;
     }
     let count = live_buf.line_count();
-    let b = live_buf.as_ptr();
     if retlist {
         let (mut s_line, e_line) = clamp_buf_line_range(start, end, count);
         let Some(mut list) = ret.alloc_list((e_line - s_line + 1) as isize) else {
@@ -421,11 +418,11 @@ fn get_buffer_lines_live(
         // SAFETY: `live_buf` is loaded and `s_line..=e_line` is clamped to `1..=count`.
         unsafe {
             while s_line <= e_line {
-                let s = retired::native_line(b, s_line);
+                let s = retired::native_line(live_buf, s_line);
                 list_append_string(
                     list.as_ptr(),
                     s,
-                    retired::native_line_len(b, s_line) as isize,
+                    retired::native_line_len(live_buf, s_line) as isize,
                 );
                 s_line += 1;
             }
@@ -433,8 +430,8 @@ fn get_buffer_lines_live(
     } else if start >= 1 && start <= count {
         // SAFETY: `live_buf` is loaded and `1 <= start <= count`.
         let bytes = unsafe {
-            let s = retired::native_line(b, start);
-            let len = retired::native_line_len(b, start).max(0) as usize;
+            let s = retired::native_line(live_buf, start);
+            let len = retired::native_line_len(live_buf, start).max(0) as usize;
             core::slice::from_raw_parts(s, len)
         };
         ret.set_bytes(bytes);
@@ -448,16 +445,16 @@ fn getbufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, retlist: bool) {
     // SAFETY: `args` are valid builtin slots on the editor main thread.
     let (live_buf, start, end) = unsafe {
         let before = *did_emsg();
-        let b = retired::native_buf_arg(arg0.as_ptr());
-        let start = retired::native_lnum_buf(arg1.as_ptr(), b);
+        let live_buf = LiveBuffer::from_raw(retired::native_buf_arg(arg0));
+        let start = retired::native_lnum_buf(arg1, live_buf);
         if *did_emsg() > before {
             return;
         }
         let end = match arg2 {
             None => start,
-            Some(a2) => retired::native_lnum_buf(a2.as_ptr(), b),
+            Some(a2) => retired::native_lnum_buf(a2, live_buf),
         };
-        (LiveBuffer::from_raw(b), start, end)
+        (live_buf, start, end)
     };
     get_buffer_lines_live(live_buf, start, end, retlist, ret);
 }
@@ -467,14 +464,10 @@ fn f_getline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     let arg1 = args.get(1);
     let retlist = arg1.is_some();
-    // SAFETY: `args` are valid builtin slots on the editor main thread.
-    let (start, end) = unsafe {
-        let start = retired::native_lnum(arg0.as_ptr());
-        let end = match arg1 {
-            Some(a1) => retired::native_lnum(a1.as_ptr()),
-            None => start,
-        };
-        (start, end)
+    let start = retired::native_lnum(arg0);
+    let end = match arg1 {
+        Some(a1) => retired::native_lnum(a1),
+        None => start,
     };
     get_buffer_lines_live(
         crate::value::window::host::curbuf_live(),
@@ -499,16 +492,16 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     // SAFETY: `args` are valid builtin arguments on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let b = retired::native_get_buf(arg0.as_ptr(), false);
+        let b = retired::native_get_buf(arg0, false);
         let Some(live_b) = LiveBuffer::from_raw(b) else {
             return;
         };
-        let first = retired::native_lnum_buf(arg1.as_ptr(), b);
+        let first = retired::native_lnum_buf(arg1, Some(live_b));
         if *did_emsg() > before {
             return;
         }
         let mut last = match arg2 {
-            Some(a2) => retired::native_lnum_buf(a2.as_ptr(), b),
+            Some(a2) => retired::native_lnum_buf(a2, Some(live_b)),
             None => first,
         };
         if !live_b.is_loaded() || first < 1 || first > live_b.line_count() || last < first {
@@ -624,7 +617,8 @@ fn set_buffer_lines(
                     retired::u_sync(true);
                 }
                 if !append && line_number <= curbuf_lines() {
-                    let old = retired::native_line(*current_buf(), line_number);
+                    let old = crate::value::window::host::curbuf_live()
+                        .map_or(ptr::null(), |cb| retired::native_line(cb, line_number));
                     let old_length = garray::string_len(old) as i32;
                     if retired::u_savesub(line_number) != 0
                         && retired::native_replace(line_number, line, true) != 0
@@ -689,12 +683,11 @@ fn buf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append: bo
     // SAFETY: `args` and `result` are valid builtin slots on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let Some(live_buf) = LiveBuffer::from_raw(retired::native_get_buf(arg0.as_ptr(), false))
-        else {
+        let Some(live_buf) = LiveBuffer::from_raw(retired::native_get_buf(arg0, false)) else {
             result.set_number(1);
             return;
         };
-        let number = retired::native_lnum_buf(arg1.as_ptr(), live_buf.as_ptr());
+        let number = retired::native_lnum_buf(arg1, Some(live_buf));
         if *did_emsg() == before {
             set_buffer_lines(live_buf, number, append, arg2, result);
         }
@@ -707,7 +700,7 @@ fn curbuf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append:
     // SAFETY: `args` and `result` are valid builtin slots on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let number = retired::native_lnum(arg0.as_ptr());
+        let number = retired::native_lnum(arg0);
         if *did_emsg() == before {
             if let Some(cur) = crate::value::window::host::curbuf_live() {
                 set_buffer_lines(cur, number, append, arg1, result);
@@ -780,8 +773,7 @@ fn prompt_callback(
         if retired::check_secure() {
             return;
         }
-        let Some(live_buf) = LiveBufferMut::from_raw(retired::native_get_buf(arg0.as_ptr(), false))
-        else {
+        let Some(live_buf) = LiveBufferMut::from_raw(retired::native_get_buf(arg0, false)) else {
             return;
         };
         let mut callback = Callback {
@@ -819,18 +811,18 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     // SAFETY: `args` are valid builtin arguments on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let buffer = retired::native_buf_arg(arg0.as_ptr());
+        let buffer = retired::native_buf_arg(arg0);
         let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
             return;
         };
-        if !retired::native_prompt(buffer) {
+        if !retired::native_prompt(live_buf.as_ref()) {
             return;
         }
         let number = live_buf.read(buf::PROMPT_START_LINE).wrapping_sub(1).max(0);
         let mut concatenated = false;
         if !live_buf.read(buf::PROMPT_APPEND) {
             let text_ptr = if number > 0 {
-                retired::native_line(buffer, number)
+                retired::native_line(live_buf.as_ref(), number)
             } else {
                 c"".as_ptr().cast()
             };
@@ -923,7 +915,7 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
         if retired::check_secure() {
             return;
         }
-        let buffer = retired::native_get_buf(arg0.as_ptr(), false);
+        let buffer = retired::native_get_buf(arg0, false);
         let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
             return;
         };
@@ -935,7 +927,7 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
         );
         let prompt_bytes = core::ffi::CStr::from_ptr(prompt.cast()).to_bytes();
         let length = prompt_bytes.len() as i32;
-        if retired::native_prompt(buffer) && live_buf.as_ref().is_loaded() {
+        if retired::native_prompt(live_buf.as_ref()) && live_buf.as_ref().is_loaded() {
             let mut number = live_buf.read(buf::PROMPT_START_LINE);
             let cur_lines =
                 crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
@@ -946,9 +938,9 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                     cur_b.write(buf::PROMPT_APPEND, true);
                 }
             }
-            let old_prompt = retired::native_prompt_string(buffer);
-            let old_line = retired::native_line(buffer, number);
-            let old_length = retired::native_line_len(buffer, number);
+            let old_prompt = retired::native_prompt_string(live_buf.as_ref());
+            let old_line = retired::native_line(live_buf.as_ref(), number);
+            let old_length = retired::native_line_len(live_buf.as_ref(), number);
             let old_prompt_slice = core::ffi::CStr::from_ptr(old_prompt.cast()).to_bytes();
             let old_line_slice = core::slice::from_raw_parts(old_line, old_length.max(0) as usize);
             let cur_col =
@@ -1005,7 +997,8 @@ fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
 }
 
 pub unsafe fn buf_arg(arg: *mut Value) -> *mut c_void {
-    unsafe { retired::native_buf_arg(arg) }
+    // SAFETY: Caller passes a valid `Value*` on the editor main thread.
+    unsafe { super::ValueRef::from_raw(arg) }.map_or(ptr::null_mut(), retired::native_buf_arg)
 }
 
 /// Filter flags for `getbufinfo({buflisted, bufloaded, bufmodified})`.

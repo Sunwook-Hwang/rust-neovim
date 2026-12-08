@@ -27,8 +27,8 @@ const FILE_MODES: [u64; 8] = [
 const INVALID_ARGUMENT: *const u8 = c"E474: Invalid argument".as_ptr().cast();
 const INVALID_EXPRESSION: *const u8 = c"E15: Invalid expression: \"%s\"".as_ptr().cast();
 const BACKSLASH: bool = cfg!(windows);
-const WRITE_ERROR: *const u8 = c"E80: Error while writing: %s".as_ptr().cast();
-const MKDIR_FAILURE: *const u8 = c"E739: Cannot create directory %s: %s".as_ptr().cast();
+const WRITE_ERROR: &core::ffi::CStr = c"E80: Error while writing: %s";
+const MKDIR_FAILURE: &core::ffi::CStr = c"E739: Cannot create directory %s: %s";
 const DIRECTORY_ERROR: *const u8 = c"E17: \"%s\" is a directory".as_ptr().cast();
 const OPEN_ERROR: *const u8 = c"E484: Can't open file %s".as_ptr().cast();
 const READ_ERROR: *const u8 = c"E485: Can't read file %s".as_ptr().cast();
@@ -121,9 +121,9 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
     let mut scope = 2;
     if (*args.add(1)).kind != UNKNOWN {
         let name = control::reovim_value_get_string(args.add(1));
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let Some(parsed) = parse_chdir_scope(bytes) else {
-            retired::fs_scope_error(name);
+        let scope_cstr = std::ffi::CStr::from_ptr(name.cast());
+        let Some(parsed) = parse_chdir_scope(scope_cstr.to_bytes()) else {
+            retired::fs_scope_error(scope_cstr);
             return;
         };
         scope = parsed;
@@ -555,10 +555,7 @@ filesystem!(reovim_fs_findfile,(h,args:*mut Value,result:*mut Value)->(),{
 #[repr(C, align(16))]
 struct FileStorage([u8; 256]);
 fn write_error(_h: Fs, error: i32) {
-    // SAFETY: `WRITE_ERROR` is a static NUL-terminated error format string on the main thread.
-    unsafe {
-        retired::fs_io_error(WRITE_ERROR, error, ptr::null());
-    }
+    retired::fs_io_error(WRITE_ERROR, error, None);
 }
 filesystem!(reovim_fs_write_data,(h,file:*mut c_void,data:*const u8,size:usize)->bool,{
     if size > 0 {
@@ -784,9 +781,9 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     );
     if error != 0 {
         retired::fs_io_error(
-            c"E482: Can't open file %s for writing: %s".as_ptr().cast(),
+            c"E482: Can't open file %s for writing: %s",
             error,
-            name,
+            (!name.is_null()).then(|| std::ffi::CStr::from_ptr(name.cast())),
         );
         return;
     }
@@ -817,9 +814,9 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     let error = crate::filesystem::buffered::entry_file_close(file.cast(), sync);
     if error != 0 {
         retired::fs_io_error(
-            c"E80: Error when closing file %s: %s".as_ptr().cast(),
+            c"E80: Error when closing file %s: %s",
             error,
-            name,
+            (!name.is_null()).then(|| std::ffi::CStr::from_ptr(name.cast())),
         );
     }
 });
@@ -868,7 +865,11 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
                 },
             );
             if error != 0 {
-                retired::fs_io_error(MKDIR_FAILURE, error, failed);
+                retired::fs_io_error(
+                    MKDIR_FAILURE,
+                    error,
+                    (!failed.is_null()).then(|| std::ffi::CStr::from_ptr(failed.cast())),
+                );
                 crate::allocation::xfree(failed.cast());
                 return;
             }
@@ -1765,8 +1766,9 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     let name = control::reovim_value_get_string(args);
     if RESOLVE_MODE == 0 {
-        let mut resolved = retired::fs_shortcut(name);
-        if resolved.is_null() && retired::fs_reparse(name) {
+        let name_cstr = std::ffi::CStr::from_ptr(name.cast());
+        let mut resolved = retired::fs_shortcut(name_cstr);
+        if resolved.is_null() && retired::fs_reparse(name_cstr) {
             resolved = crate::filesystem::operations::reovim_os_realpath(name, ptr::null_mut(), MAX_PATH + 1);
         }
         (*result).data.string = if resolved.is_null() {

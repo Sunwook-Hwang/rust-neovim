@@ -79,7 +79,8 @@ pub(super) unsafe extern "C" fn fs_stream_seek(
     }
 }
 
-pub(super) unsafe extern "C" fn fs_scope_error(scope: *const u8) {
+pub(super) fn fs_scope_error(scope: &core::ffi::CStr) {
+    // SAFETY: `scope` is a valid NUL-terminated `CStr` and `e_invargNval` is a static error format on the main thread.
     unsafe {
         crate::message::semsg_fmt(
             crate::os_shell::reovim_text_gettext(
@@ -87,31 +88,32 @@ pub(super) unsafe extern "C" fn fs_scope_error(scope: *const u8) {
             ),
             &[
                 crate::message::FormatArg::Str(c"scope".as_ptr().cast::<u8>()),
-                crate::message::FormatArg::Str(scope),
+                crate::message::FormatArg::Str(scope.as_ptr().cast::<u8>()),
             ],
         );
     }
 }
 
-pub(super) unsafe extern "C" fn fs_io_error(format: *const u8, error: i32, name: *const u8) {
+pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&core::ffi::CStr>) {
+    // SAFETY: `format` and `name` (if present) are valid NUL-terminated `CStr`s on the main thread.
     unsafe {
-        let fmt = crate::os_shell::reovim_text_gettext(format);
+        let fmt = crate::os_shell::reovim_text_gettext(format.as_ptr().cast());
         let err = UvError(error).message_ptr();
-        if name.is_null() {
-            crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(err)]);
-        } else {
-            crate::message::semsg_fmt(
+        match name {
+            None => crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(err)]),
+            Some(name) => crate::message::semsg_fmt(
                 fmt,
                 &[
-                    crate::message::FormatArg::Str(name),
+                    crate::message::FormatArg::Str(name.as_ptr().cast()),
                     crate::message::FormatArg::Str(err),
                 ],
-            );
-        }
+            ),
+        };
     }
 }
 
-pub(super) unsafe extern "C" fn fs_global_directory() -> *const u8 {
+pub(super) extern "C" fn fs_global_directory() -> *const u8 {
+    // SAFETY: Reads main-thread `globaldir` option pointer.
     unsafe {
         *crate::startup::globals_retired::globaldir
             .get()
@@ -120,7 +122,7 @@ pub(super) unsafe extern "C" fn fs_global_directory() -> *const u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn fs_search_path() -> *const u8 {
+pub(super) extern "C" fn fs_search_path() -> *const u8 {
     let bp = crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
         b.read(reovim_base::typed_refs::buf::PATH).cast_const()
     });
@@ -140,7 +142,8 @@ pub(super) extern "C" fn fs_buffer_name() -> *const u8 {
     })
 }
 
-pub(super) unsafe extern "C" fn fs_lua_script() -> bool {
+pub(super) extern "C" fn fs_lua_script() -> bool {
+    // SAFETY: Reads main-thread `current_sctx` script context ID.
     unsafe {
         script_is_lua(
             *crate::startup::globals_retired::current_sctx
@@ -151,14 +154,16 @@ pub(super) unsafe extern "C" fn fs_lua_script() -> bool {
     }
 }
 
-pub(super) unsafe extern "C" fn fs_wild_ignorecase() -> bool {
+pub(super) extern "C" fn fs_wild_ignorecase() -> bool {
+    // SAFETY: Reads main-thread `K_OPT_WILDIGNORECASE` boolean option.
     unsafe { *(option_var_ptr(K_OPT_WILDIGNORECASE).cast::<i32>()) != 0 }
 }
 
-pub(super) unsafe extern "C" fn fs_shortcut(path: *const u8) -> *mut u8 {
+pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> *mut u8 {
     #[cfg(windows)]
     {
-        unsafe { os_resolve_shortcut(path) }
+        // SAFETY: `path` is a valid NUL-terminated `CStr` on the main thread.
+        unsafe { os_resolve_shortcut(path.as_ptr().cast()) }
     }
     #[cfg(not(windows))]
     {
@@ -167,10 +172,11 @@ pub(super) unsafe extern "C" fn fs_shortcut(path: *const u8) -> *mut u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn fs_reparse(path: *const u8) -> bool {
+pub(super) fn fs_reparse(path: &core::ffi::CStr) -> bool {
     #[cfg(windows)]
     {
-        unsafe { os_is_reparse_point_include(path) }
+        // SAFETY: `path` is a valid NUL-terminated `CStr` on the main thread.
+        unsafe { os_is_reparse_point_include(path.as_ptr().cast()) }
     }
     #[cfg(not(windows))]
     {

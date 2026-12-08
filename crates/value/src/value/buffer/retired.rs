@@ -52,17 +52,21 @@ const EXTMARK_NO_UNDO: i32 = 2;
 pub(super) const COB_SIZE: usize = 72;
 
 // Static C callbacks of the retired file, ported.
-pub(super) unsafe extern "C" fn native_find_nr(n: i32) -> *mut c_void {
+pub(super) extern "C" fn native_find_nr(n: i32) -> *mut c_void {
+    // SAFETY: Looks up buffer by number on the editor main thread.
     unsafe { buflist_findnr(n) }
 }
 pub(super) unsafe extern "C" fn native_find_name(s: *const u8) -> *mut c_void {
+    // SAFETY: Caller passes a valid NUL-terminated path C string.
     unsafe { buflist_findname_exp(s.cast_mut()) }
 }
 pub(super) unsafe extern "C" fn native_url(s: *const u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated path C string.
     unsafe { path_with_url(s) != 0 }
 }
-pub(super) unsafe extern "C" fn native_nofilename(b: *mut c_void) -> bool {
-    unsafe { bt_nofilename(b) }
+pub(super) fn native_nofilename(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread.
+    unsafe { bt_nofilename(b.as_ptr()) }
 }
 pub(super) unsafe extern "C" fn native_prep(a: *mut c_void, b: *mut c_void) {
     // SAFETY: Caller passes valid autocmd save storage and buffer pointer.
@@ -72,66 +76,87 @@ pub(super) unsafe extern "C" fn native_restore(a: *mut c_void) {
     // SAFETY: Caller passes autocmd save storage initialized by `aucmd_prepbuf`.
     unsafe { crate::autocmd::context::aucmd_restbuf(a.cast()) }
 }
-pub(super) unsafe extern "C" fn native_buf_arg(a: *mut Value) -> *mut c_void {
-    unsafe { tv_get_buf_from_arg(a) }
+pub(super) fn native_buf_arg(a: super::ValueRef<'_>) -> *mut c_void {
+    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
+    unsafe { tv_get_buf_from_arg(a.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_get_buf(a: *mut Value, d: bool) -> *mut c_void {
-    unsafe { tv_get_buf(a, i32::from(d)) }
+pub(super) fn native_get_buf(a: super::ValueRef<'_>, d: bool) -> *mut c_void {
+    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
+    unsafe { tv_get_buf(a.as_ptr(), i32::from(d)) }
 }
-pub(super) unsafe extern "C" fn native_get_arg(a: *mut Value) -> *mut c_void {
-    unsafe { get_buf_arg(a) }
+pub(super) fn native_get_arg(a: super::ValueRef<'_>) -> *mut c_void {
+    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
+    unsafe { get_buf_arg(a.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_check_arg(a: *const Value) -> bool {
-    unsafe { tv_check_str_or_nr(a) }
+pub(super) fn native_check_arg(a: super::ValueRef<'_>) -> bool {
+    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
+    unsafe { tv_check_str_or_nr(a.as_ptr()) }
 }
 pub(super) unsafe extern "C" fn native_new_buf(s: *const u8) -> *mut c_void {
+    // SAFETY: Caller passes a valid NUL-terminated path C string.
     unsafe { buflist_new(s.cast_mut(), ptr::null_mut(), 1, 0) }
 }
-pub(super) unsafe extern "C" fn native_ensure_loaded(b: *mut c_void) {
+pub(super) fn native_ensure_loaded(b: reovim_base::typed_refs::LiveBuffer<'_>) {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread.
     unsafe {
-        buf_ensure_loaded(b);
+        buf_ensure_loaded(b.as_ptr());
     }
 }
-pub(super) unsafe extern "C" fn native_has_winnr(w: *mut c_void, t: *mut c_void) -> bool {
-    unsafe { win_has_winnr(w, t) }
+pub(super) fn native_has_winnr(
+    w: reovim_base::typed_refs::LiveWindow<'_>,
+    t: reovim_base::typed_refs::LiveTabpage<'_>,
+) -> bool {
+    crate::value::window::win_has_winnr_live(w, t)
 }
-pub(super) unsafe extern "C" fn native_find_lnum(b: *mut c_void) -> i32 {
-    unsafe { buflist_findlnum(b) }
+pub(super) fn native_find_lnum(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread.
+    unsafe { buflist_findlnum(b.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_changed(b: *mut c_void) -> bool {
-    unsafe { bufIsChanged(b) }
+pub(super) fn native_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread.
+    unsafe { bufIsChanged(b.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_changedtick(b: *mut c_void) -> i64 {
-    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(b) }
-        .map_or(0, reovim_base::typed_refs::LiveBuffer::changedtick)
+pub(super) fn native_changedtick(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i64 {
+    b.changedtick()
 }
-pub(super) unsafe extern "C" fn native_has_signs(b: *mut c_void) -> bool {
-    unsafe { buf_has_signs(b) }
+pub(super) fn native_has_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread.
+    unsafe { buf_has_signs(b.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_signs(b: *mut c_void) -> *mut List {
-    unsafe { get_buffer_signs(b) }
+pub(super) fn native_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> *mut List {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread.
+    unsafe { get_buffer_signs(b.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_line(b: *mut c_void, n: i32) -> *const u8 {
-    // SAFETY: Caller passes a valid buffer pointer and 1-based line number.
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(b, n).cast_const() }
+pub(super) fn native_line(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) -> *const u8 {
+    // SAFETY: `b` is a live `buf_T` and `n` is a 1-based line number on the main thread.
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(b.as_ptr(), n).cast_const() }
 }
-pub(super) unsafe extern "C" fn native_line_len(b: *mut c_void, n: i32) -> i32 {
-    unsafe { ml_get_buf_len(b, n) }
+pub(super) fn native_line_len(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) -> i32 {
+    // SAFETY: `b` is a live `buf_T` and `n` is a 1-based line number on the main thread.
+    unsafe { ml_get_buf_len(b.as_ptr(), n) }
 }
-pub(super) unsafe extern "C" fn native_lnum_buf(a: *mut Value, b: *mut c_void) -> i32 {
-    unsafe { tv_get_lnum_buf(a, b) }
+pub(super) fn native_lnum_buf(
+    a: super::ValueRef<'_>,
+    b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+) -> i32 {
+    let b_ptr = b.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
+    // SAFETY: `a` is a valid borrowed `Value` and `b_ptr` is null or a live `buf_T` on the main thread.
+    unsafe { tv_get_lnum_buf(a.as_ptr(), b_ptr) }
 }
-pub(super) unsafe extern "C" fn native_lnum(a: *mut Value) -> i32 {
-    unsafe { tv_get_lnum(a) }
+pub(super) fn native_lnum(a: super::ValueRef<'_>) -> i32 {
+    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
+    unsafe { tv_get_lnum(a.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn native_unblock() {
+pub(super) extern "C" fn native_unblock() {
+    // SAFETY: Unblocks autocmds on the editor main thread.
     unsafe { unblock_autocmds() }
 }
 pub(super) unsafe extern "C" fn native_ref_valid(r: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `bufref_T*` on the editor main thread.
     unsafe { bufref_valid(r.cast()) }
 }
-pub(super) unsafe extern "C" fn native_delete_line(n: i32) {
+pub(super) extern "C" fn native_delete_line(n: i32) {
+    // SAFETY: Deletes 1-based line `n` from `curbuf` on the editor main thread.
     unsafe {
         ml_delete_flags(n, ML_DEL_MESSAGE);
     }
@@ -161,17 +186,21 @@ pub(super) unsafe extern "C" fn native_append(
 pub(super) unsafe extern "C" fn native_add(name: *const u8, flags: i32) -> i32 {
     unsafe { buflist_add(name.cast_mut(), flags) }
 }
-pub(super) unsafe extern "C" fn native_prompt(buffer: *mut c_void) -> bool {
-    unsafe { bt_prompt(buffer) }
+pub(super) fn native_prompt(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
+    unsafe { bt_prompt(buffer.as_ptr()) }
 }
 pub(super) unsafe extern "C" fn native_set_ref(r: *mut c_void, buffer: *mut c_void) {
+    // SAFETY: Caller passes valid `bufref_T*` and `buf_T*` on the editor main thread.
     unsafe { set_bufref(r.cast(), buffer) }
 }
-pub(super) unsafe extern "C" fn native_prompt_string(buffer: *mut c_void) -> *const u8 {
-    // SAFETY: Caller passes a valid prompt buffer pointer.
+pub(super) fn native_prompt_string(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> *const u8 {
+    // SAFETY: `buffer` is a live prompt `buf_T` on the editor main thread.
     unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(buffer.cast_const())
-            .cast_const()
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(
+            buffer.as_ptr().cast_const(),
+        )
+        .cast_const()
     }
 }
 pub(super) unsafe extern "C" fn native_replace_buf(

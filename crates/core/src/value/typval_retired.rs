@@ -253,7 +253,7 @@ pub(crate) unsafe extern "C" fn reovim_value_check_arg(
     }
 }
 
-unsafe extern "C" fn reovim_value_invalid_blob(n: i32) {
+extern "C" fn reovim_value_invalid_blob(n: i32) {
     // SAFETY: Static NUL-terminated format string with one signed integer argument.
     unsafe {
         crate::message::semsg_fmt(
