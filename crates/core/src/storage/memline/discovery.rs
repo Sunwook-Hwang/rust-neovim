@@ -4,7 +4,54 @@ use crate::{
     allocation,
     value::{self, Dict},
 };
-use core::{ffi::CStr, mem::MaybeUninit};
+use core::ffi::CStr;
+
+/// Typed resolution chosen via `SwapExists` (`v:swapchoice`) or the `E325` attention dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SwapExistsChoice {
+    None,
+    OpenReadOnly,
+    EditAnyway,
+    Recover,
+    Delete,
+    Quit,
+    Abort,
+}
+
+impl SwapExistsChoice {
+    #[inline]
+    pub(super) const fn from_v_swapchoice(byte: u8) -> Self {
+        match byte {
+            b'o' => Self::OpenReadOnly,
+            b'e' => Self::EditAnyway,
+            b'r' => Self::Recover,
+            b'd' => Self::Delete,
+            b'q' => Self::Quit,
+            b'a' => Self::Abort,
+            _ => Self::None,
+        }
+    }
+
+    /// Maps the 1-based button index returned by `swap_dialog` (which omits `Delete it`
+    /// when the owning process is still running) to a typed choice.
+    #[inline]
+    pub(super) const fn from_dialog_result(result: i32, running: bool) -> Self {
+        let adjusted = if running && result >= 4 {
+            result + 1
+        } else {
+            result
+        };
+        match adjusted {
+            1 => Self::OpenReadOnly,
+            2 => Self::EditAnyway,
+            3 => Self::Recover,
+            4 => Self::Delete,
+            5 => Self::Quit,
+            6 => Self::Abort,
+            _ => Self::None,
+        }
+    }
+}
 /// # Safety
 /// Names are terminated and output has Native path-capacity bytes.
 pub unsafe extern "C" fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u8) -> i32 {
@@ -124,7 +171,11 @@ pub unsafe extern "C" fn reovim_storage_recovery_names(
 }
 /// # Safety
 /// Buffer stays live through the SwapExists event; variable services retain Native ownership.
-pub(crate) unsafe fn reovim_storage_swap_exists(buffer: *mut c_void, name: *mut u8) -> i32 {
+pub(super) unsafe fn reovim_storage_swap_exists(
+    buffer: *mut c_void,
+    name: *mut u8,
+) -> SwapExistsChoice {
+    // SAFETY: Caller passes a live `buf_T` and NUL-terminated swapfile path on the main thread.
     unsafe {
         native::set_vim_var_string(47i32, name, -1);
         native::set_vim_var_string(48i32, ptr::null(), -1);
@@ -141,15 +192,7 @@ pub(crate) unsafe fn reovim_storage_swap_exists(buffer: *mut c_void, name: *mut 
             reovim_base::editor_globals::allbuf_lock() - 1,
         );
         native::set_vim_var_string(47i32, ptr::null(), -1);
-        match *native::get_vim_var_str(48i32) {
-            b'o' => 1,
-            b'e' => 2,
-            b'r' => 3,
-            b'd' => 4,
-            b'q' => 5,
-            b'a' => 6,
-            _ => 0,
-        }
+        SwapExistsChoice::from_v_swapchoice(*native::get_vim_var_str(48i32))
     }
 }
 unsafe fn string(d: *mut Dict, key: &[u8], text: *const u8, length: i32) {
@@ -160,29 +203,30 @@ unsafe fn string(d: *mut Dict, key: &[u8], text: *const u8, length: i32) {
 /// # Safety
 /// Name is terminated; dictionary is live for allocation and insertion services.
 pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
+    // SAFETY: Caller passes a NUL-terminated path and a live mutable `Dict` on the main thread.
     unsafe {
         let fd = native::os_open(name, 0i32, 0);
-        let mut block = MaybeUninit::<ZeroBlock>::uninit();
+        let mut block = super::empty_zero_block();
         let error = if fd < 0 {
             Some(c"Cannot open file")
         } else {
             let error =
-                if native::read_eintr(fd, block.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
+                if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
                     != mem::size_of::<ZeroBlock>() as isize
                 {
                     Some(c"Cannot read file")
                 } else {
-                    let z = block.as_ptr();
+                    let z = &raw const block;
                     if !reovim_ml_check_id(z) {
                         Some(c"Not a swap file")
                     } else if reovim_ml_magic_wrong(z) != 0 {
                         Some(c"Magic number mismatch")
                     } else {
                         for (key, text, len) in [
-                            (b"version".as_slice(), (*z).version.as_ptr(), 10),
-                            (b"user".as_slice(), (*z).user.as_ptr(), 40),
-                            (b"host".as_slice(), (*z).hostname.as_ptr(), 40),
-                            (b"fname".as_slice(), (*z).filename.as_ptr(), 900),
+                            (b"version".as_slice(), block.version.as_ptr(), 10),
+                            (b"user".as_slice(), block.user.as_ptr(), 40),
+                            (b"host".as_slice(), block.hostname.as_ptr(), 40),
+                            (b"fname".as_slice(), block.filename.as_ptr(), 900),
                         ] {
                             string(d, key, text, len);
                         }
@@ -193,12 +237,12 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
                             ),
                             (
                                 b"mtime".as_slice(),
-                                reovim_ml_bytes_to_long((*z).mtime.as_ptr()),
+                                reovim_ml_bytes_to_long(block.mtime.as_ptr()),
                             ),
-                            (b"dirty".as_slice(), i64::from((*z).filename[899] != 0)),
+                            (b"dirty".as_slice(), i64::from(block.filename[899] != 0)),
                             (
                                 b"inode".as_slice(),
-                                reovim_ml_bytes_to_long((*z).inode.as_ptr()),
+                                reovim_ml_bytes_to_long(block.inode.as_ptr()),
                             ),
                         ] {
                             value::reovim_tv_dict_add_nr(d, key.as_ptr(), key.len(), n);
@@ -371,5 +415,73 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);
         total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SwapExistsChoice;
+
+    #[test]
+    fn swap_exists_choice_decodes_v_swapchoice_and_dialog_buttons() {
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(b'o'),
+            SwapExistsChoice::OpenReadOnly
+        );
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(b'e'),
+            SwapExistsChoice::EditAnyway
+        );
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(b'r'),
+            SwapExistsChoice::Recover
+        );
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(b'd'),
+            SwapExistsChoice::Delete
+        );
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(b'q'),
+            SwapExistsChoice::Quit
+        );
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(b'a'),
+            SwapExistsChoice::Abort
+        );
+        assert_eq!(
+            SwapExistsChoice::from_v_swapchoice(0),
+            SwapExistsChoice::None
+        );
+
+        // When owning process is not running, button 4 is Delete, 5 Quit, 6 Abort.
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(4, false),
+            SwapExistsChoice::Delete
+        );
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(5, false),
+            SwapExistsChoice::Quit
+        );
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(6, false),
+            SwapExistsChoice::Abort
+        );
+        // When owning process is still running, Delete is omitted so 4 -> Quit, 5 -> Abort.
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(3, true),
+            SwapExistsChoice::Recover
+        );
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(4, true),
+            SwapExistsChoice::Quit
+        );
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(5, true),
+            SwapExistsChoice::Abort
+        );
+        assert_eq!(
+            SwapExistsChoice::from_dialog_result(0, true),
+            SwapExistsChoice::None
+        );
     }
 }

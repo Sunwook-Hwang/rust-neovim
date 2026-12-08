@@ -17,3 +17,22 @@ pub mod selection;
 pub use reovim_ml_append_buffer as ml_append_buf;
 pub use reovim_ml_delete_buffer as ml_delete_buf;
 pub use reovim_ml_replace_buf as ml_replace_buf;
+
+/// Returns a zero-initialized `ZeroBlock` header without `MaybeUninit`.
+pub(super) const fn empty_zero_block() -> ZeroBlock {
+    ZeroBlock {
+        id: [0; 2],
+        version: [0; 10],
+        page_size: [0; 4],
+        mtime: [0; 4],
+        inode: [0; 4],
+        pid: [0; 4],
+        user: [0; 40],
+        hostname: [0; 40],
+        filename: [0; 900],
+        magic_long: 0,
+        magic_int: 0,
+        magic_short: 0,
+        magic_char: 0,
+    }
+}

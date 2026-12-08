@@ -216,6 +216,43 @@ pub unsafe extern "C" fn reovim_storage_header_name(z: *mut ZeroBlock, b: *mut c
         reovim_storage_add_encoding(z, *super::current());
     }
 }
+/// Typed header update selector for block 0 (`ml_upd_block0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HeaderUpdateKind {
+    HeaderName,
+    DirectoryFlag,
+}
+
+impl HeaderUpdateKind {
+    #[inline]
+    pub(super) const fn from_raw(what: i32) -> Self {
+        if what == 0 {
+            Self::HeaderName
+        } else {
+            Self::DirectoryFlag
+        }
+    }
+}
+
+/// Typed buffer-list sweep action (`ml_open_files` / `ml_close_all` / `ml_close_notmod`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BufferSweepMode {
+    OpenFiles,
+    CloseAll { delete: bool },
+    CloseUnmodified,
+}
+
+impl BufferSweepMode {
+    #[inline]
+    pub(super) const fn from_raw(mode: i32, delete: bool) -> Self {
+        match mode {
+            0 => Self::OpenFiles,
+            1 => Self::CloseAll { delete },
+            _ => Self::CloseUnmodified,
+        }
+    }
+}
+
 /// # Safety
 /// Buffer memfile is initialized; updates retain block lock and dirty ordering.
 pub unsafe extern "C-unwind" fn reovim_storage_update_header(b: *mut c_void, what: i32) {
@@ -231,11 +268,12 @@ pub unsafe extern "C-unwind" fn reovim_storage_update_header(b: *mut c_void, wha
         }
         let z = (*block).data.cast::<ZeroBlock>();
         if !reovim_ml_check_id(z) {
-            super::native::storage_error(3, b);
-        } else if what == 0 {
-            reovim_storage_header_name(z, b);
+            super::native::storage_error(super::native::StorageError::Block0Missing);
         } else {
-            reovim_storage_directory_flag(z, b);
+            match HeaderUpdateKind::from_raw(what) {
+                HeaderUpdateKind::HeaderName => reovim_storage_header_name(z, b),
+                HeaderUpdateKind::DirectoryFlag => reovim_storage_directory_flag(z, b),
+            }
         }
         memfile::reovim_mf_put(m, block, true, false);
     }
@@ -271,7 +309,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
         (*l).flags = 1;
         (*l).count = 1;
         let mut block = memfile::reovim_mf_new(m, false, 1);
-        let mut error = 10;
+        let mut missing_block: u8 = 0;
         let mut failed = (*block).number != 0;
         if !failed {
             let z = (*block).data.cast::<ZeroBlock>();
@@ -297,7 +335,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
             if !buf_mut.read(buf::HELP) && !is_spell {
                 memfile::reovim_mf_sync(m, 0);
             }
-            error = 11;
+            missing_block = 1;
             block = reovim_ml_new_pointer(m);
             assert!(!block.is_null());
             failed = (*block).number != 1;
@@ -311,7 +349,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
                     pages: 1,
                 });
                 memfile::reovim_mf_put(m, block, true, false);
-                error = 12;
+                missing_block = 2;
                 block = reovim_ml_new_data(m, false, 1);
                 failed = (*block).number != 2;
                 if !failed {
@@ -326,7 +364,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
             }
         }
         if failed {
-            super::native::storage_error(error, b);
+            super::native::storage_error(super::native::StorageError::BlockMissing(missing_block));
         }
         memfile::reovim_mf_put(m, block, false, false);
         memfile::reovim_mf_close(m, true);
@@ -381,7 +419,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(b: *mut c_void) {
         if **self::directory() != 0 && (*m).name.is_null() {
             *need_wait() = true;
             *no_wait() += 1;
-            super::native::storage_error(4, b);
+            super::native::storage_error(super::native::StorageError::UnableToOpen(b));
             *no_wait() -= 1;
         }
         buf_mut.write(buf::MAY_SWAP, false);
@@ -390,6 +428,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(b: *mut c_void) {
 /// # Safety
 /// Named buffer memfile and filename allocations remain live through rename/discovery callbacks.
 pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T` owning its memfile on the main thread.
     unsafe {
         let m = (*line_state(b)).file;
         if (*m).fd < 0 {
@@ -431,13 +470,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
             (*m).fd =
                 crate::filesystem::descriptors::reovim_os_open((*m).name, memfile::flags()[2], 0);
             if (*m).fd < 0 {
-                super::native::storage_error(1, b);
+                super::native::storage_error(super::native::StorageError::LostSwapFile);
                 return;
             }
             crate::filesystem::descriptors::os_set_cloexec((*m).fd);
         }
         if !success {
-            super::native::storage_error(2, b);
+            super::native::storage_error(super::native::StorageError::RenameFailed);
         }
     }
 }
@@ -467,19 +506,20 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
 /// # Safety
 /// Native buffer chain is live; callbacks preserve its traversal contract and next is read after each call.
 pub unsafe extern "C-unwind" fn reovim_storage_all(mode: i32, delete: bool) {
+    let sweep = BufferSweepMode::from_raw(mode, delete);
     // SAFETY: Called on the main thread while traversing the live buffer list.
     unsafe {
         let mut cur = LiveBuffer::from_raw(*crate::value::window::host::first_buffer());
         while let Some(buf_ref) = cur {
             let b = buf_ref.as_ptr();
-            match mode {
-                0 => {
+            match sweep {
+                BufferSweepMode::OpenFiles => {
                     if buf_ref.read(buf::READONLY) == 0 || buf_ref.read(buf::CHANGED) != 0 {
                         reovim_storage_open_file(b);
                     }
                 }
-                1 => reovim_storage_close(b, i32::from(delete)),
-                _ => {
+                BufferSweepMode::CloseAll { delete } => reovim_storage_close(b, i32::from(delete)),
+                BufferSweepMode::CloseUnmodified => {
                     if !crate::storage::undo::reovim_undo_buffer_changed(b) {
                         reovim_storage_close(b, 1);
                     }
@@ -487,7 +527,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(mode: i32, delete: bool) {
             };
             cur = LiveBuffer::from_raw(buf_ref.read(buf::NEXT));
         }
-        if mode == 1 {
+        if matches!(sweep, BufferSweepMode::CloseAll { .. }) {
             super::native::spell_delete_wordlist();
             super::native::vim_deltempdir();
         }
@@ -522,12 +562,13 @@ pub(crate) unsafe fn preserve_before_write(b: *mut c_void, fsync: bool) {
 }
 
 unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: bool) {
+    // SAFETY: Caller passes a live `buf_T` with an initialized memline on the main thread.
     unsafe {
         let m = (*line_state(b)).file;
         let saved = *memfile::interrupt();
         if m.is_null() || (*m).name.is_null() {
             if message {
-                super::native::storage_error(5, b);
+                super::native::storage_error(super::native::StorageError::CannotPreserve);
             }
             return;
         }
@@ -597,7 +638,11 @@ unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: boo
         }
         *memfile::interrupt() |= saved;
         if message {
-            super::native::storage_error(if status == 1 { 6 } else { 7 }, b);
+            super::native::storage_error(if status == 1 {
+                super::native::StorageError::FilePreserved
+            } else {
+                super::native::StorageError::PreserveFailed
+            });
         }
     }
 }
@@ -847,6 +892,7 @@ pub unsafe extern "C" fn reovim_storage_process_running(
 /// # Safety
 /// Path is terminated; file callbacks read exactly the fixed header and close every successful open.
 pub unsafe extern "C" fn reovim_storage_swap_unchanged(name: *mut u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated swapfile path on the main thread.
     unsafe {
         if !crate::filesystem::reovim_os_path_exists(name) {
             return false;
@@ -855,17 +901,16 @@ pub unsafe extern "C" fn reovim_storage_swap_unchanged(name: *mut u8) -> bool {
         if fd < 0 {
             return false;
         }
-        let mut zero = mem::MaybeUninit::<ZeroBlock>::uninit();
+        let mut z = super::empty_zero_block();
         if crate::fileio::retired::c_read_eintr(
             fd,
-            zero.as_mut_ptr().cast(),
+            (&raw mut z).cast(),
             mem::size_of::<ZeroBlock>(),
         ) != mem::size_of::<ZeroBlock>() as isize
         {
             crate::ffi::libc_ext::close(fd);
             return false;
         }
-        let mut z = zero.assume_init();
         let mut result = reovim_ml_check_id(&z) && reovim_ml_magic_wrong(&z) == 0;
         if z.filename[899] != 0 {
             result = false;
@@ -965,5 +1010,31 @@ mod tests {
         };
         assert!(stat_matches_recorded(&st, 100, 200, 300));
         assert!(!stat_matches_recorded(&st, 101, 200, 300));
+    }
+
+    #[test]
+    fn typed_header_update_sweep_mode_and_empty_zero_block_invariants() {
+        assert_eq!(HeaderUpdateKind::from_raw(0), HeaderUpdateKind::HeaderName);
+        assert_eq!(
+            HeaderUpdateKind::from_raw(1),
+            HeaderUpdateKind::DirectoryFlag
+        );
+        assert_eq!(
+            BufferSweepMode::from_raw(0, false),
+            BufferSweepMode::OpenFiles
+        );
+        assert_eq!(
+            BufferSweepMode::from_raw(1, true),
+            BufferSweepMode::CloseAll { delete: true }
+        );
+        assert_eq!(
+            BufferSweepMode::from_raw(2, false),
+            BufferSweepMode::CloseUnmodified
+        );
+
+        let z = super::super::empty_zero_block();
+        assert_eq!(z.id, [0, 0]);
+        assert_eq!(z.magic_long, 0);
+        assert_eq!(z.filename[899], 0);
     }
 }

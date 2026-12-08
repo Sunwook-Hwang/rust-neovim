@@ -1,6 +1,6 @@
 //! Swap information and attention report formatting in Safe Rust.
 use super::{native, *};
-use core::{ffi::CStr, fmt::Write as _, mem::MaybeUninit};
+use core::{ffi::CStr, fmt::Write as _};
 
 /// Safe Rust byte buffer builder for swapfile discovery and `E325: ATTENTION` reports.
 pub(super) struct SwapReport<'a> {
@@ -185,11 +185,11 @@ pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
         }
         let fd = native::os_open(name, 0i32, 0);
         if fd >= 0 {
-            let mut block = MaybeUninit::<ZeroBlock>::uninit();
-            if native::read_eintr(fd, block.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
+            let mut block = super::empty_zero_block();
+            if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
                 == mem::size_of::<ZeroBlock>() as isize
             {
-                let z = block.assume_init_ref();
+                let z = &block;
                 let z_ptr = core::ptr::from_ref(z);
                 let summary = if z.version[..7] == *b"VIM 3.0" {
                     ZeroBlockSummary::Vim30

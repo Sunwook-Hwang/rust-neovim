@@ -1,7 +1,10 @@
 //! Unique swap selection owns collision checks and SwapExists choice transitions.
-use super::{discovery, lifecycle, native, report, *};
+use super::{
+    discovery::{self, SwapExistsChoice},
+    lifecycle, native, report, *,
+};
 use crate::allocation;
-use core::{ffi::CStr, mem::MaybeUninit};
+use core::ffi::CStr;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 
 /// `BF_DUMMY`, `BF_RECOVERED`, `B0_SAME_DIR`
@@ -83,38 +86,35 @@ pub unsafe fn select_swap(
                 let fd = native::os_open(name, 0i32, 0);
                 let mut differ = false;
                 if fd >= 0 {
-                    let mut block = MaybeUninit::<ZeroBlock>::uninit();
-                    if native::read_eintr(
-                        fd,
-                        block.as_mut_ptr().cast(),
-                        mem::size_of::<ZeroBlock>(),
-                    ) == mem::size_of::<ZeroBlock>() as isize
+                    let mut block = super::empty_zero_block();
+                    if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
+                        == mem::size_of::<ZeroBlock>() as isize
                     {
-                        let z = block.as_ptr();
+                        let z = &raw const block;
                         native::set_proc_running(lifecycle::reovim_storage_process_running(
                             z, name,
                         ));
                         let full = buf_mut.read(buf::FULL_NAME);
-                        let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
+                        let compare = if block.filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             super::native::path_fnamecmp(
                                 crate::paths::retired::entry_path_tail(full),
-                                crate::paths::retired::entry_path_tail((*z).filename.as_ptr()),
+                                crate::paths::retired::entry_path_tail(block.filename.as_ptr()),
                             ) != 0
                                 || !super::native::same_directory(name, full)
                         } else {
                             true
                         };
                         if compare {
-                            let name_buffer = native::NameBuff.get().cast::<u8>();
+                            let mut expanded = vec![0u8; lifecycle::PATH_CAPACITY];
                             native::expand(
-                                (*z).filename.as_ptr(),
-                                name_buffer,
-                                lifecycle::PATH_CAPACITY,
+                                block.filename.as_ptr(),
+                                expanded.as_mut_ptr(),
+                                expanded.len(),
                             );
                             differ = lifecycle::reovim_storage_compare_inode(
                                 full,
-                                name_buffer,
-                                reovim_ml_bytes_to_long((*z).inode.as_ptr()),
+                                expanded.as_mut_ptr(),
+                                reovim_ml_bytes_to_long(block.inode.as_ptr()),
                             );
                         }
                     }
@@ -133,12 +133,12 @@ pub unsafe fn select_swap(
                     .to_bytes()
                     .contains(&ATTENTION_FLAG)
                 {
-                    let mut choice = 0;
+                    let mut choice = SwapExistsChoice::None;
                     if crate::filesystem::reovim_os_path_exists(
                         buf_mut.read(buf::FNAME).cast_const(),
                     ) && lifecycle::reovim_storage_swap_unchanged(name)
                     {
-                        choice = 4;
+                        choice = SwapExistsChoice::Delete;
                         if *crate::startup::globals_retired::p_verbose
                             .get()
                             .cast_const()
@@ -148,19 +148,19 @@ pub unsafe fn select_swap(
                             native::selection_message(native::SelectionNotice::DeletingUnused);
                         }
                     }
-                    if choice == 0
+                    if choice == SwapExistsChoice::None
                         && reovim_base::editor_globals::swap_exists_action() != ACTIONS[0]
                         && native::has_swap_event(buffer_name, buffer)
                     {
                         choice = discovery::reovim_storage_swap_exists(buffer, name);
                     }
-                    if choice == 0
+                    if choice == SwapExistsChoice::None
                         && reovim_base::editor_globals::swap_exists_action() == ACTIONS[1]
                     {
-                        choice = 1;
+                        choice = SwapExistsChoice::OpenReadOnly;
                     }
                     native::set_proc_running(0);
-                    if choice == 0 {
+                    if choice == SwapExistsChoice::None {
                         *lifecycle::no_wait() += 1;
                         let mut message = Vec::with_capacity(native::IOSIZE);
                         let display = native::home_name(name);
@@ -177,11 +177,9 @@ pub unsafe fn select_swap(
                             };
                             report::append_dialog_tail(&mut message, display_bytes);
                             message.push(0);
-                            choice =
-                                native::swap_dialog(message.as_ptr(), native::proc_running() != 0);
-                            if native::proc_running() != 0 && choice >= 4 {
-                                choice += 1;
-                            }
+                            let running = native::proc_running() != 0;
+                            let raw_choice = native::swap_dialog(message.as_ptr(), running);
+                            choice = SwapExistsChoice::from_dialog_result(raw_choice, running);
                             native::msg_reset_scroll();
                         } else {
                             native::swap_multiline(&message);
@@ -190,27 +188,33 @@ pub unsafe fn select_swap(
                         allocation::reovim_xfree(display.cast());
                     }
                     match choice {
-                        1 => buf_mut.write(buf::READONLY, 1),
-                        3 => reovim_base::editor_globals::set_swap_exists_action(ACTIONS[2]),
-                        4 => {
+                        SwapExistsChoice::OpenReadOnly => buf_mut.write(buf::READONLY, 1),
+                        SwapExistsChoice::EditAnyway => {}
+                        SwapExistsChoice::Recover => {
+                            reovim_base::editor_globals::set_swap_exists_action(ACTIONS[2]);
+                        }
+                        SwapExistsChoice::Delete => {
                             native::os_remove(name);
                         }
-                        5 => reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]),
-                        6 => {
+                        SwapExistsChoice::Quit => {
+                            reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]);
+                        }
+                        SwapExistsChoice::Abort => {
                             reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]);
                             *crate::startup::globals_retired::got_int
                                 .get()
                                 .cast::<bool>() = true;
                         }
-                        0 => {
+                        SwapExistsChoice::None => {
                             native::selection_message(native::SelectionNotice::Newline);
                             if reovim_base::editor_globals::msg_silent() == 0 {
                                 *lifecycle::need_wait() = true;
                             }
                         }
-                        _ => {}
                     }
-                    if choice != 0 && !crate::filesystem::reovim_os_path_exists(name) {
+                    if choice != SwapExistsChoice::None
+                        && !crate::filesystem::reovim_os_path_exists(name)
+                    {
                         break;
                     }
                 }

@@ -340,6 +340,18 @@ fn pat_has_uppercase_bytes(
     false
 }
 
+const fn empty_multi_match() -> crate::regex::MultiMatch {
+    const ZERO_POS: crate::regex::Pos = crate::regex::Pos { line: 0, col: 0 };
+    crate::regex::MultiMatch {
+        prog: ptr::null_mut(),
+        start: [ZERO_POS; 10],
+        end: [ZERO_POS; 10],
+        col: 0,
+        ic: 0,
+        maxcol: 0,
+    }
+}
+
 fn first_submatch_ref(rp: &crate::regex::MultiMatch) -> i32 {
     rp.start
         .iter()
@@ -884,7 +896,7 @@ unsafe fn is_zero_width(
             pattern = (*p).pattern;
             len = (*p).len;
         }
-        let mut matched = core::mem::zeroed::<crate::regex::MultiMatch>();
+        let mut matched = empty_multi_match();
         if search_regcomp(pattern, len, ptr::null_mut(), 0, 0, 0x400, &mut matched) == 0 {
             return -1;
         }
@@ -1720,7 +1732,7 @@ unsafe fn update_search_stat(
             } else {
                 0
             };
-            let mut reusable = core::mem::zeroed::<crate::regex::MultiMatch>();
+            let mut reusable = empty_multi_match();
             let mut indexable =
                 is_indexable_pattern(pat_bytes) && order((*cache).last) == (0, 0, 0);
             let mut collected: Vec<(Position, Position)> = Vec::new();
@@ -1930,7 +1942,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     extra: *mut SearchArgs,
     reusable: *mut crate::regex::MultiMatch,
 ) -> i32 {
-    use crate::regex::{MultiMatch, reovim_vim_regexec_multi};
+    use crate::regex::reovim_vim_regexec_multi;
     // Counting always walks forward once without wrapping, messages or offsets.
     // Specialize the same search logic so these branches disappear at compile time.
     let dir = if COUNT_ONLY { 1 } else { dir };
@@ -1941,18 +1953,16 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     unsafe {
         let lines = || LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
         let errors = reovim_base::editor_globals::called_emsg();
-        let mut local = core::mem::MaybeUninit::<MultiMatch>::uninit();
+        let mut local = empty_multi_match();
         let matched = if COUNT_ONLY && !reusable.is_null() {
             // The internal count loop owns this private stack slot;no caller snapshot is needed.
             &mut *reusable
         } else {
-            if reusable.is_null() {
-                local.write(core::mem::zeroed());
-            } else {
+            if !reusable.is_null() {
                 // Native compiled callers publish their match state only at transaction return.
-                ptr::copy_nonoverlapping(reusable, local.as_mut_ptr(), 1);
+                ptr::copy_nonoverlapping(reusable, &raw mut local, 1);
             }
-            &mut *local.as_mut_ptr()
+            &mut local
         };
         let (stop, tm, timed_out) = if extra.is_null() {
             (0, ptr::null_mut(), ptr::null_mut())
@@ -1982,7 +1992,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 );
             }
             if !COUNT_ONLY && !reusable.is_null() {
-                ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
+                ptr::copy_nonoverlapping(&raw const local, reusable, 1);
             }
             return 0;
         }
@@ -2600,7 +2610,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         if reusable.is_null() {
             crate::regex::entry_vim_regfree(matched.prog);
         } else if !COUNT_ONLY {
-            ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
+            ptr::copy_nonoverlapping(&raw const local, reusable, 1);
         }
         if !found {
             if *crate::value::host::got_int() {
@@ -4236,5 +4246,18 @@ mod tests {
         let mut rtl = b"   cba".to_vec();
         rotate_leading_spaces_to_end(&mut rtl);
         assert_eq!(&rtl, b"cba   ");
+    }
+
+    #[test]
+    fn empty_multi_match_initializes_null_and_zero_positions() {
+        let m = super::empty_multi_match();
+        assert!(m.prog.is_null());
+        assert_eq!(m.col, 0);
+        assert_eq!(m.ic, 0);
+        assert_eq!(m.maxcol, 0);
+        for i in 0..10 {
+            assert_eq!((m.start[i].line, m.start[i].col), (0, 0));
+            assert_eq!((m.end[i].line, m.end[i].col), (0, 0));
+        }
     }
 }
