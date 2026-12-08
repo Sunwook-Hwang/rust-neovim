@@ -151,38 +151,24 @@ fn stat_matches_recorded(
     st.seconds == mtime_read && st.nanos == mtime_read_ns && st.size == orig_size
 }
 
-/// # Safety
-/// ZeroBlock is writable and buffer encoding is terminated; the metadata trailer remains intact.
-pub unsafe extern "C" fn reovim_storage_add_encoding(z: *mut ZeroBlock, b: *mut c_void) {
-    // SAFETY: Caller passes writable `ZeroBlock` and live `buf_T`.
-    let (zero, buf_ref) = unsafe { (&mut *z, LiveBuffer::from_raw(b).expect("live buffer")) };
+pub(super) fn reovim_storage_add_encoding(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
     set_encoding_trailer(
         &mut zero.filename,
         buf_ref.read_cstr_bytes(buf::FILEENCODING),
     );
 }
-/// # Safety
-/// The buffer owns a memfile and live original-file name; directory comparison retains Native semantics.
-pub unsafe extern "C" fn reovim_storage_directory_flag(z: *mut ZeroBlock, b: *mut c_void) {
-    // SAFETY: Caller passes writable `ZeroBlock` and live `buf_T` owning a memfile.
-    let (zero, same_dir) = unsafe {
-        let buf_ref = LiveBuffer::from_raw(b).expect("live buffer");
-        let m = (*line_state(b)).file;
-        (
-            &mut *z,
-            super::native::same_directory((*m).name, buf_ref.read(buf::FULL_NAME)),
-        )
+pub(super) fn reovim_storage_directory_flag(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
+    // SAFETY: `LiveBuffer` guarantees a live `buf_T` owning an initialized memfile.
+    let same_dir = unsafe {
+        let m = (*line_state(buf_ref.as_ptr())).file;
+        super::native::same_directory((*m).name, buf_ref.read(buf::FULL_NAME))
     };
     set_directory_flag(&mut zero.filename, same_dir);
 }
-/// # Safety
-/// Header and buffer fields are writable; Native path/stat callbacks do not retain borrowed arrays.
-pub unsafe extern "C" fn reovim_storage_header_name(z: *mut ZeroBlock, b: *mut c_void) {
-    // SAFETY: Caller passes writable `ZeroBlock` and live `buf_T` on the main thread.
+pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut LiveBufferMut<'_>) {
+    // SAFETY: `LiveBufferMut` guarantees a live writable `buf_T` on the main thread.
     unsafe {
-        let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
         let full = buf_mut.read(buf::FULL_NAME);
-        let zero = &mut *z;
         let name = zero.filename.as_mut_ptr();
         if full.is_null() {
             zero.filename[0] = 0;
@@ -213,7 +199,8 @@ pub unsafe extern "C" fn reovim_storage_header_name(z: *mut ZeroBlock, b: *mut c
             buf_mut.write(buf::ORIG_MODE, st.mode);
         }
         // Native deliberately uses curbuf here, even when updating another buffer.
-        reovim_storage_add_encoding(z, *super::current());
+        let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+        reovim_storage_add_encoding(zero, cur_buf);
     }
 }
 /// Typed header update selector for block 0 (`ml_upd_block0`).
@@ -270,9 +257,16 @@ pub unsafe extern "C-unwind" fn reovim_storage_update_header(b: *mut c_void, wha
         if !reovim_ml_check_id(z) {
             super::native::storage_error(super::native::StorageError::Block0Missing);
         } else {
+            let zero = &mut *z;
             match HeaderUpdateKind::from_raw(what) {
-                HeaderUpdateKind::HeaderName => reovim_storage_header_name(z, b),
-                HeaderUpdateKind::DirectoryFlag => reovim_storage_directory_flag(z, b),
+                HeaderUpdateKind::HeaderName => {
+                    let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
+                    reovim_storage_header_name(zero, &mut buf_mut);
+                }
+                HeaderUpdateKind::DirectoryFlag => {
+                    let buf_ref = LiveBuffer::from_raw(b).expect("live buffer");
+                    reovim_storage_directory_flag(zero, buf_ref);
+                }
             }
         }
         memfile::reovim_mf_put(m, block, true, false);
@@ -324,7 +318,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
                     crate::options::option_retired::c_get_fileformat(b),
                     false,
                 );
-                reovim_storage_header_name(z, b);
+                reovim_storage_header_name(&mut *z, &mut buf_mut);
                 super::native::os_get_username((*z).user.as_mut_ptr(), 40);
                 (*z).user[39] = 0;
                 super::native::os_get_hostname((*z).hostname.as_mut_ptr(), 40);
@@ -419,7 +413,9 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(b: *mut c_void) {
         if **self::directory() != 0 && (*m).name.is_null() {
             *need_wait() = true;
             *no_wait() += 1;
-            super::native::storage_error(super::native::StorageError::UnableToOpen(b));
+            super::native::storage_error(super::native::StorageError::UnableToOpen(
+                buf_mut.as_ref(),
+            ));
             *no_wait() -= 1;
         }
         buf_mut.write(buf::MAY_SWAP, false);
@@ -503,9 +499,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
         buf_mut.write(buf::FLAGS, flags & !1);
     }
 }
-/// # Safety
-/// Native buffer chain is live; callbacks preserve its traversal contract and next is read after each call.
-pub unsafe extern "C-unwind" fn reovim_storage_all(mode: i32, delete: bool) {
+pub fn reovim_storage_all(mode: i32, delete: bool) {
     let sweep = BufferSweepMode::from_raw(mode, delete);
     // SAFETY: Called on the main thread while traversing the live buffer list.
     unsafe {
@@ -533,9 +527,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(mode: i32, delete: bool) {
         }
     }
 }
-/// # Safety
-/// Current-buffer globals and message-silent state remain live across swap dialog callbacks.
-pub unsafe extern "C-unwind" fn reovim_storage_check_swap(newfile: bool) {
+pub fn reovim_storage_check_swap(newfile: bool) {
     // SAFETY: Called on the main thread with a live current buffer.
     unsafe {
         let saved = reovim_base::editor_globals::msg_silent();
@@ -646,12 +638,12 @@ unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: boo
         }
     }
 }
-pub(crate) unsafe fn close_all(delete_files: bool) {
-    unsafe { reovim_storage_all(1, delete_files) }
+pub(crate) fn close_all(delete_files: bool) {
+    reovim_storage_all(1, delete_files);
 }
 
-pub(crate) unsafe fn close_notmod() {
-    unsafe { reovim_storage_all(2, true) }
+pub(crate) fn close_notmod() {
+    reovim_storage_all(2, true);
 }
 
 pub(crate) use reovim_storage_sync_all as sync_all;
@@ -730,14 +722,12 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_flags(b: *mut c_void) {
             crate::options::option_retired::c_get_fileformat(b),
             true,
         );
-        reovim_storage_add_encoding(z, b);
+        reovim_storage_add_encoding(&mut *z, buf_ref);
         (*block).flags |= 1;
         memfile::reovim_mf_sync(m, 8);
     }
 }
-/// # Safety
-/// Current window/buffer cursor contracts hold; cursor callbacks may access the current Native state.
-pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32) {
+pub fn reovim_storage_goto_byte(count: i32) {
     // SAFETY: Called on the main thread with live current buffer and window.
     unsafe {
         let mut offset = count;

@@ -48,7 +48,7 @@ struct Names {
     uses_short: bool,
 }
 impl Names {
-    unsafe fn changed(&self) -> bool {
+    fn changed(&self) -> bool {
         use reovim_base::typed_refs::{LiveBuffer, buf};
         // SAFETY: Called on the editor main thread while `curbuf` is valid.
         unsafe {
@@ -87,7 +87,7 @@ impl Reader {
             );
         }
     }
-    pub(super) unsafe fn end(&self, status: i32) -> i32 {
+    pub(super) fn end(&self, status: i32) -> i32 {
         use reovim_base::typed_refs::{LiveBuffer, buf};
         // SAFETY: Called on the editor main thread while `curbuf` is valid.
         unsafe {
@@ -99,14 +99,14 @@ impl Reader {
             status
         }
     }
-    unsafe fn read_formats(&self) -> Formats {
-        unsafe {
-            let f = CStr::from_ptr(crate::options::host::fileformats().read().cast()).to_bytes();
-            Formats {
-                unix: i32::from(f.contains(&b'x')),
-                dos: i32::from(f.contains(&b'd')),
-                mac: i32::from(f.contains(&b'm')),
-            }
+    fn read_formats(&self) -> Formats {
+        // SAFETY: `'fileformats'` global option string is initialized and NUL-terminated on the main thread.
+        let f =
+            unsafe { CStr::from_ptr(crate::options::host::fileformats().read().cast()).to_bytes() };
+        Formats {
+            unix: i32::from(f.contains(&b'x')),
+            dos: i32::from(f.contains(&b'd')),
+            mac: i32::from(f.contains(&b'm')),
         }
     }
     unsafe fn prepare(&mut self) -> Result<(), i32> {

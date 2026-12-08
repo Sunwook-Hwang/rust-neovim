@@ -91,19 +91,19 @@ pub(super) enum SelectionNotice {
 }
 
 /// Typed storage/swapfile lifecycle error or status notice (replacing magic integer IDs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StorageError {
+#[derive(Clone, Copy)]
+pub(super) enum StorageError<'a> {
     LostSwapFile,
     RenameFailed,
     Block0Missing,
-    UnableToOpen(*mut c_void),
+    UnableToOpen(LiveBuffer<'a>),
     CannotPreserve,
     FilePreserved,
     PreserveFailed,
     BlockMissing(u8),
 }
 
-impl StorageError {
+impl StorageError<'_> {
     /// Returns `(is_internal_error, is_error, message)` for static-message variants.
     #[inline]
     pub(super) const fn static_message(self) -> Option<(bool, bool, &'static core::ffi::CStr)> {
@@ -204,16 +204,14 @@ pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as 
 use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_get_trans_bufname as dn_get_trans_bufname;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-// passb-adapter:get_trans_bufname
 #[inline]
-unsafe fn get_trans_bufname(buf: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { dn_get_trans_bufname(buf as _) }
+fn get_trans_bufname(buf: LiveBuffer<'_>) {
+    // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
+    unsafe { dn_get_trans_bufname(buf.as_ptr() as _) }
 }
-// passb-adapter:set_fileformat
 #[inline]
-unsafe fn set_fileformat(format: i32, flags: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn set_fileformat(format: i32, flags: i32) {
+    // SAFETY: Editor option state is initialized on the main thread.
     unsafe { dn_set_fileformat(format as _, flags as _) }
 }
 
@@ -223,19 +221,27 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as dn_prompt_for
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 
 #[inline]
-unsafe fn prompt_for_input(
-    prompt: *const c_char,
+fn prompt_for_input(
+    prompt: &core::ffi::CStr,
     highlight: i32,
     one_key: bool,
-    mouse: *mut bool,
+    mouse: Option<&mut bool>,
 ) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { dn_prompt_for_input(prompt.cast_mut().cast(), highlight, one_key, mouse) }
+    let mouse_ptr = mouse.map_or(ptr::null_mut(), |m| m as *mut bool);
+    // SAFETY: `prompt` is a valid NUL-terminated CStr; `mouse_ptr` is either null or a live `&mut bool`.
+    unsafe {
+        dn_prompt_for_input(
+            prompt.as_ptr().cast_mut().cast(),
+            highlight,
+            one_key,
+            mouse_ptr,
+        )
+    }
 }
 
 #[inline]
-unsafe fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
+    // SAFETY: Editor option state is initialized on the main thread; caller constructs valid `OptionValue`.
     unsafe { dn_set_option_value_give_err(index, value, flags) }
 }
 
@@ -294,7 +300,7 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
         match kind {
             1 => {
                 if let Some(buf_ref) = LiveBuffer::from_raw(buf) {
-                    get_trans_bufname(buf_ref.as_ptr());
+                    get_trans_bufname(buf_ref);
                     crate::paths::native::shorten_dir(NameBuff.get().cast(), 0);
                     let fnum = buf_ref.number();
                     let name = crate::logging::cstr_lossy(NameBuff.get().cast_const().cast());
@@ -340,8 +346,8 @@ pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat
         true
     }
 }
-pub(super) unsafe fn storage_error(error: StorageError) {
-    // SAFETY: Caller upholds editor main-thread invariants and passes a live `buf_T` for `UnableToOpen`.
+pub(super) fn storage_error(error: StorageError<'_>) {
+    // SAFETY: Runs on the editor main thread; `LiveBuffer` guarantees a live `buf_T` for `UnableToOpen`.
     unsafe {
         if let Some((is_iemsg, is_emsg, text)) = error.static_message() {
             if is_iemsg {
@@ -353,13 +359,10 @@ pub(super) unsafe fn storage_error(error: StorageError) {
             }
             return;
         }
-        if let StorageError::UnableToOpen(buf) = error {
-            let special = buf_spname(buf);
+        if let StorageError::UnableToOpen(buf_ref) = error {
+            let special = buf_spname(buf_ref.as_ptr());
             let name = if special.is_null() {
-                LiveBuffer::from_raw(buf)
-                    .expect("live buffer")
-                    .read(buf::FNAME)
-                    .cast_const()
+                buf_ref.read(buf::FNAME).cast_const()
             } else {
                 special
             };
@@ -404,8 +407,8 @@ pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
         apply_autocmds(EVENT_SWAPEXISTS, name, ptr::null(), false, ptr::null_mut());
     }
 }
-pub(super) unsafe extern "C-unwind" fn recovery_start() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn recovery_start() {
+    // SAFETY: Runs on the editor main thread with initialized message state.
     unsafe {
         msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         msg(c"Swap files found:".as_ptr().cast(), 0);
@@ -454,8 +457,8 @@ pub(super) unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) 
         );
     }
 }
-pub(super) unsafe extern "C-unwind" fn recovery_none() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn recovery_none() {
+    // SAFETY: Runs on the editor main thread with initialized message state.
     unsafe { msg_puts(c"      -- none --\n".as_ptr().cast()) }
 }
 pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
@@ -470,12 +473,12 @@ pub(super) unsafe fn report_stat_pair(name: *const u8) -> Option<(i64, u64)> {
     let info = unsafe { stat_file_info(name) }?;
     Some((info.mtime_seconds, info.uid))
 }
-pub(super) unsafe extern "C" fn report_username(uid: u64, out: *mut u8, len: usize) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { os_get_uname(uid as u32, out, len) }
+pub(super) fn report_username(uid: u64, out: &mut [u8]) -> i32 {
+    // SAFETY: `out` provides `out.len()` writable bytes for `os_get_uname`.
+    unsafe { os_get_uname(uid as u32, out.as_mut_ptr(), out.len()) }
 }
-pub(super) unsafe extern "C-unwind" fn attention_error() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn attention_error() {
+    // SAFETY: Runs on the editor main thread with initialized message state.
     unsafe {
         emsg(c"E325: ATTENTION".as_ptr().cast());
     }
@@ -494,8 +497,8 @@ pub(super) unsafe extern "C" fn home_name(name: *const u8) -> *mut u8 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { home_replace_save(ptr::null_mut(), name) }
 }
-pub(super) unsafe extern "C" fn flush_input() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn flush_input() {
+    // SAFETY: Runs on the editor main thread with initialized input buffers.
     unsafe { flush_buffers(FLUSH_TYPEAHEAD) }
 }
 pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
@@ -517,8 +520,8 @@ pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
         }
     }
 }
-pub(super) unsafe fn selection_message(notice: SelectionNotice) {
-    // SAFETY: Caller upholds editor main-thread invariants.
+pub(super) fn selection_message(notice: SelectionNotice) {
+    // SAFETY: Runs on the editor main thread with initialized message state.
     unsafe {
         match notice {
             SelectionNotice::DeletingUnused => {
@@ -554,7 +557,7 @@ pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: 
         )
     }
 }
-pub(super) unsafe fn swap_multiline(bytes: &[u8]) {
+pub(super) fn swap_multiline(bytes: &[u8]) {
     // SAFETY: Main-thread message subsystem upholds invariants; `bytes` is live for `msg_multiline`.
     unsafe {
         let mut clear = false;
@@ -573,16 +576,13 @@ pub(super) unsafe fn swap_multiline(bytes: &[u8]) {
 }
 
 pub(super) use crate::upcalls_l6_ui::ui_has_messages as recovery_external;
-pub(super) unsafe extern "C-unwind" fn recovery_choose() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        prompt_for_input(
-            c"Enter number of swap file to use (0 to quit): ".as_ptr(),
-            0,
-            false,
-            ptr::null_mut(),
-        )
-    }
+pub(super) fn recovery_choose() -> i32 {
+    prompt_for_input(
+        c"Enter number of swap file to use (0 to quit): ",
+        0,
+        false,
+        None,
+    )
 }
 /// Typed message kind for swapfile recovery output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -662,7 +662,7 @@ pub(super) enum RecoveryMessage {
     TrailingBlankLines,
 }
 
-pub(super) unsafe fn recovery_kind(kind: RecoveryMsgKind) {
+pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
     let label = match kind {
         RecoveryMsgKind::Error => c"emsg",
         RecoveryMsgKind::Warning => c"wmsg",
@@ -696,42 +696,42 @@ pub(super) unsafe extern "C-unwind" fn recovery_read(
         )
     }
 }
-pub(super) unsafe extern "C" fn recovery_format(format: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { set_fileformat(format, OPT_LOCAL) }
+pub(super) fn recovery_format(format: i32) {
+    set_fileformat(format, OPT_LOCAL);
 }
 pub(super) unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        // CSTR_AS_OPTVAL(encoding)
-        let size = core::ffi::CStr::from_ptr(encoding.cast()).count_bytes();
-        let value = OptionValue {
-            kind: OPT_VAL_STRING,
-            data: OptionData {
-                string: OptionString {
-                    data: encoding.cast_mut(),
-                    size,
-                },
+    // SAFETY: Caller passes a valid NUL-terminated encoding C string on the main thread.
+    let size = unsafe { core::ffi::CStr::from_ptr(encoding.cast()).count_bytes() };
+    let value = OptionValue {
+        kind: OPT_VAL_STRING,
+        data: OptionData {
+            string: OptionString {
+                data: encoding.cast_mut(),
+                size,
             },
-        };
-        set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
-    }
+        },
+    };
+    set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
 }
-pub(super) unsafe extern "C" fn recovery_redraw() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn recovery_redraw() {
+    // SAFETY: Runs on the editor main thread with initialized screen state.
     unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
 }
-pub(super) unsafe fn recovery_post(event: RecoveryAutocmd, buffer: *mut c_void) {
+pub(super) fn recovery_post(event: RecoveryAutocmd, buffer: LiveBuffer<'_>) {
     let event_id = match event {
         RecoveryAutocmd::BufReadPost => EVENT_BUFREADPOST,
         RecoveryAutocmd::BufWinEnter => EVENT_BUFWINENTER,
     };
-    // SAFETY: Caller passes a live `buf_T` on the main thread.
+    let name = buffer.read(buf::FNAME);
+    // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
     unsafe {
-        let name = LiveBuffer::from_raw(buffer)
-            .expect("live buffer")
-            .read(buf::FNAME);
-        apply_autocmds(event_id, ptr::null(), name.cast_const(), false, buffer);
+        apply_autocmds(
+            event_id,
+            ptr::null(),
+            name.cast_const(),
+            false,
+            buffer.as_ptr(),
+        );
     }
 }
 
@@ -918,6 +918,15 @@ pub(super) unsafe fn recovery_message(msg_kind: RecoveryMessage) {
     }
 }
 
+/// Defines safe C entry points of the retired memline.c whose Rust kernels are safe.
+macro_rules! safe_entry {
+    ($($c:literal fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $body:expr;)*) => {$(
+        #[unsafe(export_name = $c)]
+        pub extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    )*};
+}
 /// Defines the C entry points of the retired memline.c; each calls the Rust kernel directly.
 macro_rules! entry {
     ($($c:literal fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $body:expr;)*) => {$(
@@ -930,21 +939,22 @@ macro_rules! entry {
         }
     )*};
 }
+safe_entry! {
+    "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false);
+    "check_need_swap" fn check_need_swap(newfile: bool) = reovim_storage_check_swap(newfile);
+    "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file);
+    "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true);
+    "ml_recover" fn ml_recover(checkext: bool) = reovim_storage_recover(checkext);
+    "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt);
+}
 entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
     "ml_setname" fn ml_setname(buf: *mut c_void) = reovim_storage_set_name(buf);
-    "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false);
     "ml_open_file" fn ml_open_file(buf: *mut c_void) = reovim_storage_open_file(buf);
-    "check_need_swap" fn check_need_swap(newfile: bool) =
-        reovim_storage_check_swap(newfile);
     "ml_close" fn ml_close(buf: *mut c_void, del_file: i32) =
         reovim_storage_close(buf, del_file);
-    "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file);
-    "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true);
     "ml_timestamp" fn ml_timestamp(buf: *mut c_void) =
         reovim_storage_update_header(buf, 0);
-    "ml_recover" fn ml_recover(checkext: bool) =
-        reovim_storage_recover(checkext);
     "recover_names" fn recover_names(
         fname: *mut u8,
         do_list: bool,
@@ -1039,7 +1049,6 @@ entry! {
         offp: *mut i32,
         no_ff: bool
     ) -> i32 = reovim_ml_find_offset(buf, lnum, offp, no_ff);
-    "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt);
     "inc" fn inc(lp: *mut Position) -> i32 = reovim_ml_increment(lp);
     "incl" fn incl(lp: *mut Position) -> i32 = reovim_ml_increment_skip(lp);
     "dec" fn dec(lp: *mut Position) -> i32 = reovim_ml_decrement(lp);
@@ -1177,10 +1186,6 @@ mod memline_tests {
         assert_eq!(
             StorageError::Block0Missing.static_message(),
             Some((true, false, c"E304: ml_upd_block0(): Didn't get block 0??"))
-        );
-        assert_eq!(
-            StorageError::UnableToOpen(core::ptr::null_mut()).static_message(),
-            None
         );
         assert_eq!(
             StorageError::CannotPreserve.static_message(),

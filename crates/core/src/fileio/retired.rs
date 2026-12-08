@@ -124,7 +124,7 @@ pub(super) fn stdin_fd() -> i32 {
     reovim_base::editor_globals::stdin_fd()
 }
 #[inline]
-pub(super) unsafe fn recoverymode() -> bool {
+pub(super) fn recoverymode() -> bool {
     // SAFETY: Accessed on the editor main thread where global recovery state is initialized.
     unsafe {
         *globals_retired::recoverymode
@@ -134,7 +134,7 @@ pub(super) unsafe fn recoverymode() -> bool {
     }
 }
 #[inline]
-pub(super) unsafe fn cmdmod() -> i32 {
+pub(super) fn cmdmod() -> i32 {
     // SAFETY: Accessed on the editor main thread where global command modifier state is initialized.
     unsafe { *globals_retired::cmdmod.get().cast_const().cast::<i32>() }
 }
@@ -146,7 +146,7 @@ use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask
 
 use reovim_storage::filesystem_buffered::errno_ptr;
 
-pub(super) unsafe extern "C-unwind" fn read_changed_error() {
+pub(super) fn read_changed_error() {
     // SAFETY: Called on the main thread with a static NUL-terminated error message.
     unsafe {
         emsg(
@@ -229,7 +229,7 @@ impl FileInputKind {
     }
 }
 
-pub(super) unsafe extern "C" fn file_restore_stdin() {
+pub(super) fn file_restore_stdin() {
     #[cfg(unix)]
     // SAFETY: Duplicates stderr (fd 2) to restore a closed stdin descriptor after reading stdin.
     unsafe {
@@ -504,7 +504,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
     }
 }
 
-pub(super) unsafe fn undo_limit() -> i64 {
+pub(super) fn undo_limit() -> i64 {
     // SAFETY: Accessed on the editor main thread where global option `p_ur` is initialized.
     unsafe { *globals_retired::p_ur.get().cast_const().cast::<i64>() }
 }

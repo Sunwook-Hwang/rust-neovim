@@ -167,7 +167,7 @@ pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
     unsafe {
         if let Some((stamp, uid)) = native::report_stat_pair(name) {
             let mut user = [0u8; 40];
-            let owner = if cfg!(unix) && native::report_username(uid, user.as_mut_ptr(), 40) == 1 {
+            let owner = if cfg!(unix) && native::report_username(uid, &mut user) == 1 {
                 Some(nul_terminated_prefix(&user))
             } else {
                 None

@@ -122,18 +122,17 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
     }
 }
 // Return the selected reload and whether an error was displayed.
-unsafe fn warning(
-    b: *mut c_void,
+fn warning(
+    live_b: reovim_base::typed_refs::LiveBuffer<'_>,
     msg: retired::TimestampMsg,
     help: Option<retired::TimestampMsg>,
     can_reload: bool,
 ) -> (Reload, bool) {
-    use reovim_base::typed_refs::{LiveBuffer, buf};
-    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
+    use reovim_base::typed_refs::buf;
+    let is_help = live_b.read(buf::HELP);
+    let fname = live_b.read(buf::FNAME);
+    // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
     unsafe {
-        let (is_help, fname) = LiveBuffer::from_raw(b).map_or((false, ptr::null_mut()), |lb| {
-            (lb.read(buf::HELP), lb.read(buf::FNAME))
-        });
         let name = reovim_home_replace_save(is_help, fname);
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         let msg_bytes = msg.as_cstr().to_bytes();
@@ -359,7 +358,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             warn = Some((retired::TimestampMsg::CreatedAfter, None, true));
         }
         if let Some((id, help, ask)) = warn {
-            let (choice, error) = warning(b, id, help, ask);
+            let (choice, error) = warning(live_b.as_ref(), id, help, ask);
             reload_kind = choice;
             if error {
                 result = 2;

@@ -127,7 +127,7 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
     }
 }
 
-pub(super) unsafe fn format(eol: i32) -> bool {
+pub(super) fn format(eol: i32) -> bool {
     if !should_add_fileformat(eol, cfg!(windows)) {
         return false;
     }
@@ -142,7 +142,7 @@ pub(super) unsafe fn format(eol: i32) -> bool {
     true
 }
 
-pub(super) unsafe fn count(insert: i32, lines: i32, bytes: i64) {
+pub(super) fn count(insert: i32, lines: i32, bytes: i64) {
     // SAFETY: Called on the main thread where `'shortmess'` and the global I/O buffer are initialized.
     let (short_l, io_buf) = unsafe {
         (

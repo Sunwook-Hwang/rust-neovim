@@ -32,7 +32,7 @@ fn is_direct_swap_extension(name: &[u8]) -> bool {
         && tail[3].is_ascii_alphabetic()
 }
 
-unsafe fn missing(line: &mut i32, marker: RecoveryMarker) {
+fn missing(line: &mut i32, marker: RecoveryMarker) {
     // SAFETY: Appends a static NUL-terminated recovery placeholder line to the current buffer.
     unsafe {
         let n = *line;
@@ -40,16 +40,14 @@ unsafe fn missing(line: &mut i32, marker: RecoveryMarker) {
         reovim_ml_append_current(n, marker.as_cstr().as_ptr().cast_mut().cast(), 0, 1);
     }
 }
-unsafe fn changed() {
+fn changed() {
     // SAFETY: Marks the live current buffer changed and increments its changedtick on the main thread.
     unsafe {
         change::reovim_change_internal(*super::current());
         buffer::reovim_buffer_increment_tick(*super::current());
     }
 }
-/// # Safety
-/// Host provides the pinned Native buffer layout and storage/UI/file primitives.
-pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
+pub(crate) fn reovim_storage_recover(check_extension: bool) {
     // SAFETY: Runs on the main thread with a live current buffer and Neovim memline/memfile invariants.
     unsafe {
         let mut temporary_buf: Option<Box<[u64; 12752 / 8]>> = None;
@@ -553,8 +551,10 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
         if serious && called_main {
             lifecycle::reovim_storage_close(*super::current(), 1);
         } else {
-            native::recovery_post(RecoveryAutocmd::BufReadPost, *super::current());
-            native::recovery_post(RecoveryAutocmd::BufWinEnter, *super::current());
+            let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+            native::recovery_post(RecoveryAutocmd::BufReadPost, cur_buf);
+            let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+            native::recovery_post(RecoveryAutocmd::BufWinEnter, cur_buf);
         }
     }
 }
