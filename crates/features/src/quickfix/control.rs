@@ -202,7 +202,8 @@ pub unsafe extern "C" fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> 
         1
     }
 }
-unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
+fn window_stack(w: *mut c_void) -> *mut Stack {
+    // SAFETY: `w` is a live `win_T*` on the editor main thread.
     unsafe {
         let buffer = *w
             .add(crate::value::window::WIN_BUFFER)

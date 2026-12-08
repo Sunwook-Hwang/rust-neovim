@@ -74,7 +74,8 @@ fn parse_delcommand_arg(arg: &[u8]) -> DelCommandArg<'_> {
         }
     }
 }
-unsafe fn entry(array: *mut GArray, index: i32) -> *mut Command {
+fn entry(array: *mut GArray, index: i32) -> *mut Command {
+    // SAFETY: `array` is a valid `garray_T*` and `index` is within `0..array.len`.
     unsafe { (*array).data.cast::<Command>().offset(index as isize) }
 }
 #[inline]

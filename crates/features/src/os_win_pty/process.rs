@@ -324,7 +324,7 @@ pub unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
         status
     }
 }
-pub unsafe extern "C" fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
+pub(crate) fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
     c"?".as_ptr().cast()
 }
 pub unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
@@ -332,9 +332,9 @@ pub unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
         reovim_os_conpty_set_size(read(p, reovim_win_pty.conpty), w, h);
     }
 }
-pub unsafe extern "C" fn reovim_pty_proc_resume(_p: Handle) {}
+pub(crate) fn reovim_pty_proc_resume(_p: Handle) {}
 pub unsafe extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
-pub unsafe extern "C" fn reovim_pty_proc_close_master(_p: Handle) {}
+pub(crate) fn reovim_pty_proc_close_master(_p: Handle) {}
 pub unsafe extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
 pub unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
     unsafe {

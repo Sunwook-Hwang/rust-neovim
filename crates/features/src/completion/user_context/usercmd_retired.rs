@@ -547,21 +547,18 @@ const _: () = assert!(size_of::<Command>() == 88);
 
 // C entry points of the retired file. Each forwards to its Rust implementation.
 
-unsafe fn load<T: Copy>(base: *const c_void, offset: usize) -> T {
+fn load<T: Copy>(base: *const c_void, offset: usize) -> T {
     // SAFETY: Caller guarantees `base + offset` is valid and properly aligned for `T`.
     unsafe { base.cast::<u8>().add(offset).cast::<T>().read() }
 }
 
 /// `ReovimCommandModifiers` built from `cmod->cmod_{flags,split,tab,verbose}`.
-unsafe fn modifiers(cmod: *const c_void) -> CommandModifiers {
-    // SAFETY: Caller passes a valid `cmdmod_T` pointer.
-    unsafe {
-        CommandModifiers {
-            flags: load(cmod, CMOD_FLAGS_AT),
-            split: load(cmod, CMOD_SPLIT_AT),
-            tab: load(cmod, CMOD_TAB_AT),
-            verbose: load(cmod, CMOD_VERBOSE_AT),
-        }
+fn modifiers(cmod: *const c_void) -> CommandModifiers {
+    CommandModifiers {
+        flags: load(cmod, CMOD_FLAGS_AT),
+        split: load(cmod, CMOD_SPLIT_AT),
+        tab: load(cmod, CMOD_TAB_AT),
+        verbose: load(cmod, CMOD_VERBOSE_AT),
     }
 }
 
@@ -591,13 +588,9 @@ pub extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
 }
 
 /// `void ex_command(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a valid `exarg_T`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_command(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_command(load(eap, EA_ARG), load::<i32>(eap, EA_FORCEIT) != 0) }
+pub extern "C-unwind" fn ex_command(eap: *mut c_void) {
+    reovim_ex_command(load(eap, EA_ARG), load::<i32>(eap, EA_FORCEIT) != 0)
 }
 
 /// `void ex_comclear(exarg_T *eap)`
@@ -607,13 +600,9 @@ pub extern "C-unwind" fn ex_comclear(_eap: *mut c_void) {
 }
 
 /// `void ex_delcommand(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a valid `exarg_T`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_delcommand(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_delcommand(load(eap, EA_ARG)) }
+pub extern "C-unwind" fn ex_delcommand(eap: *mut c_void) {
+    reovim_ex_delcommand(load(eap, EA_ARG))
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`
@@ -622,14 +611,12 @@ pub(crate) extern "C" fn add_win_cmd_modifiers(
     cmod: *const c_void,
     multi_mods: *mut bool,
 ) -> usize {
-    // SAFETY: Caller passes a valid `cmdmod_T` pointer.
-    let state = unsafe { modifiers(cmod) };
+    let state = modifiers(cmod);
     reovim_add_win_cmd_modifiers(buf, &state, multi_mods)
 }
 
 /// `size_t uc_mods(char *buf, const cmdmod_T *cmod, bool quote)`
 pub(crate) extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize {
-    // SAFETY: Caller passes a valid `cmdmod_T` pointer.
-    let state = unsafe { modifiers(cmod) };
+    let state = modifiers(cmod);
     reovim_uc_mods(buf, &state, quote)
 }

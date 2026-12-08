@@ -35,7 +35,7 @@ fn format_quoted_command(dst: &mut [u8], shq: &[u8], command: &[u8]) -> usize {
     pos
 }
 
-unsafe fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
+fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
     // SAFETY: Caller passes valid NUL-terminated command and errorfile C strings on the main thread.
     unsafe {
         let shq = core::ffi::CStr::from_ptr((*retired::p_shq_ptr()).cast()).to_bytes();

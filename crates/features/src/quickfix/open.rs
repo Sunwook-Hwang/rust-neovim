@@ -329,7 +329,7 @@ fn set_options() {
     }
     option(3, Some(b"manual\0"));
 }
-unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
+fn open_new(s: *mut Stack, height: i32) -> i32 {
     // SAFETY: Caller supplies a live `Stack*` on the editor main thread.
     unsafe {
         let mut old = *crate::value::window::host::current_win();

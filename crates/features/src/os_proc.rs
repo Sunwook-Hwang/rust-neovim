@@ -146,9 +146,7 @@ fn children(_: i32) -> Result<Vec<i32>, i32> {
     Ok(Vec::new())
 }
 
-/// # Safety
-/// `out` and `count` are valid writable pointers per Neovim's `os_proc_children` contract.
-pub unsafe extern "C" fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
+pub(crate) fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
     if pid < 0 {
         return 2;
     }

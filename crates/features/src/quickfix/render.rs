@@ -91,10 +91,7 @@ pub(crate) fn append_collapsed_qf_text(out: &mut Vec<u8>, input: &[u8]) {
 }
 
 /// Appends a C-string's collapsed quickfix text into `out`.
-///
-/// # Safety
-/// If `text` is non-null, it must point to a valid NUL-terminated C string.
-pub(super) unsafe fn append_collapsed_cstr(out: &mut Vec<u8>, text: *const u8) {
+pub(super) fn append_collapsed_cstr(out: &mut Vec<u8>, text: *const u8) {
     if text.is_null() {
         return;
     }

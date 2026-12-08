@@ -38,7 +38,7 @@ pub unsafe extern "C" fn reovim_qf_set_location(w: *mut c_void, s: *mut Stack) {
     }
 }
 
-unsafe fn clear_stack(mut w: *mut c_void, s: *mut Stack) {
+fn clear_stack(mut w: *mut c_void, s: *mut Stack) {
     // SAFETY: `s` is a valid quickfix/loclist `Stack` and `w` is null or a live `win_T*`.
     unsafe {
         let qfwin = properties::reovim_qf_find_window(s);

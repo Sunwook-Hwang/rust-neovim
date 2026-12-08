@@ -6,7 +6,8 @@ use crate::{
     value::{ListItem, abi_types::AutoCommandSave, mbyte::Position},
 };
 use core::{ffi::c_void, ptr};
-unsafe fn lines(b: *mut c_void) -> *mut Lines {
+fn lines(b: *mut c_void) -> *mut Lines {
+    // SAFETY: `b` is a live `buf_T*` on the editor main thread.
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
 /// # Safety

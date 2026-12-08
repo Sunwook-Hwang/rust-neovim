@@ -4,7 +4,7 @@ use crate::safe_facade::{DictMut, DictRef};
 use crate::value::{self, Dict, DictItem, List as Values, Value, window};
 use core::{ffi::c_void, ptr};
 
-pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
+pub(super) fn ll_window(w: *const c_void) -> bool {
     // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
         let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut());
@@ -18,7 +18,7 @@ pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
     }
 }
 
-unsafe fn stack(w: *const c_void) -> *mut Stack {
+fn stack(w: *const c_void) -> *mut Stack {
     // SAFETY: Caller passes NULL or a valid `win_T*`; global quickfix stack is initialized.
     unsafe {
         if w.is_null() {
@@ -127,7 +127,7 @@ fn buffer_number_val(s: Option<&Stack>) -> i32 {
     }
 }
 
-unsafe fn filewinid_val(w: *const c_void, s: &Stack) -> i32 {
+fn filewinid_val(w: *const c_void, s: &Stack) -> i32 {
     // SAFETY: `w` is a valid main-thread `win_T*` when non-null; `s` is a live `Stack`.
     unsafe {
         if !w.is_null() && ll_window(w) {
@@ -141,7 +141,7 @@ unsafe fn filewinid_val(w: *const c_void, s: &Stack) -> i32 {
     }
 }
 
-unsafe fn entry(ent: &Entry, list: *mut Values) -> i32 {
+fn entry(ent: &Entry, list: *mut Values) -> i32 {
     // SAFETY: `ent` is a valid `qfline_T` and `list` is a valid `list_T*`.
     unsafe {
         let mut n = ent.buffer;
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn reovim_qf_export_errors(
     }
 }
 
-unsafe fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
+fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
     // SAFETY: `di` is a valid `DictItem*` owned by `what`; `p_efm_ptr` is initialized.
     unsafe {
         let di_ref = crate::safe_facade::TypvalRef::from_ref(&(*di).value);

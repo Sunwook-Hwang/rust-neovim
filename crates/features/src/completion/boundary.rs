@@ -32,7 +32,8 @@ macro_rules! safe_boundary {
         }
     };
 }
-pub(super) unsafe fn init_line(first: i32, indent: i32, line: *mut c_void) {
+pub(super) fn init_line(first: i32, indent: i32, line: *mut c_void) {
+    // SAFETY: `line` is a valid `cmdline_info_T*` on the editor main thread.
     unsafe {
         assert!(indent >= 0);
         *command_field::<i32>(line, 9) = 0;
@@ -58,7 +59,9 @@ pub(super) unsafe fn init_line(first: i32, indent: i32, line: *mut c_void) {
         }
     }
 }
-safe_internal_boundary!(reovim_init_ccline,(first:i32,indent:i32)->(), {init_line(first,indent,ccline())});
+pub(crate) fn reovim_init_ccline(first: i32, indent: i32) {
+    init_line(first, indent, ccline());
+}
 safe_internal_boundary!(reovim_cmd_startcol,()->i32, {command_load::<i32>(ccline(),6)+i32::from(command_load::<i32>(ccline(),5)!=0)});
 safe_internal_boundary!(reovim_cmdline_at_end,()->bool, {command_load::<i32>(ccline(),3)>=command_load::<i32>(ccline(),2)});
 safe_internal_boundary!(reovim_cmdline_charsize,(index:i32)->i32, {if reovim_base::editor_globals::cmdline_star()>0 {1} else {crate::options::retired::ptr2cells(command_load::<*const u8>(ccline(),0).offset(index as isize))}});
@@ -89,7 +92,7 @@ safe_internal_boundary!(reovim_is_in_cmdwin,()->bool, {reovim_base::editor_globa
 safe_internal_boundary!(reovim_getcmdline,(first:i32,count:i32,indent:i32)->*mut u8, {reovim_command_line_enter(first,count,indent,true)});
 safe_internal_boundary!(reovim_save_cmdline,(saved:*mut c_void)->(), {ptr::copy_nonoverlapping(ccline().cast::<u8>(),saved.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE);ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE);*command_field::<*mut c_void>(ccline(),19)=saved;*command_field::<*mut u8>(ccline(),0)=ptr::null_mut()});
 safe_internal_boundary!(reovim_restore_cmdline,(saved:*const c_void)->(), {ptr::copy_nonoverlapping(saved.cast::<u8>(),ccline().cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE)});
-pub(super) unsafe fn save_view(window: *mut c_void, state: *mut c_void) {
+pub(super) fn save_view(window: *mut c_void, state: *mut c_void) {
     // SAFETY: Caller passes valid `win_T` and `viewstate_T` pointers on the editor thread.
     unsafe {
         let offsets = crate::completion::ex_getln_retired::c_reovim_search_view_fields();
@@ -98,7 +101,9 @@ pub(super) unsafe fn save_view(window: *mut c_void, state: *mut c_void) {
         }
     }
 }
-safe_internal_boundary!(reovim_save_viewstate,(window:*mut c_void,state:*mut c_void)->(), {save_view(window,state)});
+pub(crate) fn reovim_save_viewstate(window: *mut c_void, state: *mut c_void) {
+    save_view(window, state);
+}
 safe_internal_boundary!(reovim_restore_viewstate,(window:*mut c_void,state:*mut c_void)->(), {let offsets=crate::completion::ex_getln_retired::c_reovim_search_view_fields();for i in 0..7 {field::<i32>(window,*offsets.add(i*2)).write(load(state,*offsets.add(i*2+1)));}});
 safe_internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(), {
     let window=*crate::value::window::host::current_win();let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();let cursor=load::<Position>(window,crate::value::window::host::win_cursor());

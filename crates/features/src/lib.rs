@@ -774,8 +774,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_spawn(
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_tty_name(
     ptyproc: *mut core::ffi::c_void,
 ) -> *const u8 {
-    // SAFETY: Caller passes a live `PtyProc*` on the editor main thread.
-    unsafe { pty_impl::pty_proc_tty_name(ptyproc) }
+    pty_impl::pty_proc_tty_name(ptyproc)
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_resize")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resize(
@@ -790,8 +789,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resize(
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resume(
     ptyproc: *mut core::ffi::c_void,
 ) {
-    // SAFETY: Caller passes a live `PtyProc*` with a valid process group id.
-    unsafe { pty_impl::pty_proc_resume(ptyproc) }
+    pty_impl::pty_proc_resume(ptyproc)
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_flush_master")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_flush_master(
@@ -807,8 +805,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close(ptyproc: *mut 
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close_master(
     ptyproc: *mut core::ffi::c_void,
 ) {
-    // SAFETY: Caller passes a live `PtyProc*` on the editor main thread.
-    unsafe { pty_impl::pty_proc_close_master(ptyproc) }
+    pty_impl::pty_proc_close_master(ptyproc)
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_teardown")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_teardown(
@@ -863,8 +860,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_children(
     out: *mut *mut i32,
     count: *mut usize,
 ) -> i32 {
-    // SAFETY: Caller passes valid writable `out` and `count` pointers.
-    unsafe { crate::os_proc::os_proc_children(pid, out, count) }
+    crate::os_proc::os_proc_children(pid, out, count)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_running")]
 pub extern "C-unwind" fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool {

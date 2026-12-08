@@ -13,7 +13,7 @@ fn borrowed_cstr(value: &core::ffi::CStr) -> ApiString {
 fn borrowed_cstr_object(value: &core::ffi::CStr) -> ApiObject {
     string(borrowed_cstr(value))
 }
-unsafe fn borrowed(value: *const u8) -> ApiString {
+fn borrowed(value: *const u8) -> ApiString {
     // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
         ApiString {
@@ -47,9 +47,8 @@ fn string(value: ApiString) -> ApiObject {
         data: ApiData { string: value },
     }
 }
-unsafe fn borrowed_object(value: *const u8) -> ApiObject {
-    // SAFETY: Caller passes a valid NUL-terminated byte string.
-    unsafe { string(borrowed(value)) }
+fn borrowed_object(value: *const u8) -> ApiObject {
+    string(borrowed(value))
 }
 /// A new reference to a stored `complete`/`preview` Lua function.
 fn function_reference(slot: i32) -> ApiObject {

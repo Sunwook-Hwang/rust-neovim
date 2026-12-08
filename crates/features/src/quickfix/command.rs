@@ -166,7 +166,7 @@ pub(crate) fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
     }
 }
 
-unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
+fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
     // SAFETY: `what` and `ret` are valid `typval_T*` on the editor main thread.
     unsafe {
         if (*what).kind == 0 {
@@ -190,7 +190,7 @@ unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) 
     }
 }
 
-unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
+fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setqflist`/`setloclist` builtin ABI.
     unsafe {
         (*ret).data.number = -1;
@@ -276,7 +276,7 @@ pub(crate) fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) 
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `getqflist` builtin ABI.
-    unsafe { get(true, ptr::null_mut(), args, ret) }
+    get(true, ptr::null_mut(), args, ret)
 }
 
 /// # Safety
@@ -296,7 +296,7 @@ pub(crate) fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) 
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setqflist` builtin ABI.
-    unsafe { set(ptr::null_mut(), args, ret) }
+    set(ptr::null_mut(), args, ret)
 }
 
 /// Asserts that `quickfix_busy` returned to zero on exit.
