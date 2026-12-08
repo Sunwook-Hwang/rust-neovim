@@ -181,6 +181,35 @@ pub fn isprint_with_chartab(c: i32, chartab: &[u8; 256]) -> bool {
     c > 0 && chartab[c as usize] & 0x10 != 0
 }
 
+impl WidthOptions {
+    /// Borrows the raw `chartab` and `intervals` pointers into a Safe Rust [`WidthTable`].
+    ///
+    /// # Safety
+    /// When non-null, `chartab` must be readable for 256 bytes and `intervals` must
+    /// be readable for `count` `CellInterval` entries.
+    #[inline]
+    pub unsafe fn as_table(&self) -> WidthTable<'_> {
+        static EMPTY_CHARTAB: [u8; 256] = [0; 256];
+        // SAFETY: caller guarantees `chartab` has 256 readable bytes and `intervals` has `count` entries when non-null.
+        unsafe {
+            WidthTable {
+                chartab: if self.chartab.is_null() {
+                    &EMPTY_CHARTAB
+                } else {
+                    &*self.chartab.cast::<[u8; 256]>()
+                },
+                intervals: if self.intervals.is_null() || self.count == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(self.intervals, self.count)
+                },
+                ambiguous: self.ambiguous,
+                emoji: self.emoji,
+            }
+        }
+    }
+}
+
 /// # Safety
 /// chartab has 256 readable bytes.
 #[inline(always)]
@@ -188,8 +217,12 @@ pub unsafe fn reovim_isprint(c: i32, chartab: *const u8) -> bool {
     if c >= 256 {
         return printable(c);
     }
-    // SAFETY: `c` is in `..256` and `chartab` has 256 readable bytes.
-    c > 0 && isprint_with_chartab(c, unsafe { &*chartab.cast::<[u8; 256]>() })
+    if c <= 0 {
+        return false;
+    }
+    // SAFETY: `c` is in `1..=255` and `chartab` has 256 readable bytes.
+    let table = unsafe { &*chartab.cast::<[u8; 256]>() };
+    isprint_with_chartab(c, table)
 }
 
 #[inline(always)]
@@ -240,37 +273,6 @@ pub fn cells_info_with<const SELECTOR: bool>(
     (width, prop)
 }
 
-// Return both width and property flags, sharing the property lookup with VS-16 handling.
-#[inline]
-pub unsafe fn cells_info<const SELECTOR: bool>(
-    c: i32,
-    options: &WidthOptions,
-    property: Property,
-) -> (i32, u32) {
-    static EMPTY_CHARTAB: [u8; 256] = [0; 256];
-    if c < 128 {
-        return (1, 0);
-    }
-    // SAFETY: caller supplies readable `options` tables (256-byte `chartab`, `count` `intervals`) and a valid `property` callback.
-    unsafe {
-        let table = WidthTable {
-            chartab: if options.chartab.is_null() {
-                &EMPTY_CHARTAB
-            } else {
-                &*options.chartab.cast::<[u8; 256]>()
-            },
-            intervals: if options.intervals.is_null() || options.count == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(options.intervals, options.count)
-            },
-            ambiguous: options.ambiguous,
-            emoji: options.emoji,
-        };
-        cells_info_with::<SELECTOR>(c, &table, |ch| property(ch))
-    }
-}
-
 /// # Safety
 /// options' pointers are readable; property returns host charwidth/ambiguous/emoji flags.
 pub unsafe fn reovim_utf_char2cells(
@@ -278,8 +280,14 @@ pub unsafe fn reovim_utf_char2cells(
     options: *const WidthOptions,
     property: Property,
 ) -> i32 {
+    if c < 128 {
+        return 1;
+    }
     // SAFETY: caller supplies a valid option snapshot and property callback.
-    unsafe { cells_info::<false>(c, &*options, property).0 }
+    unsafe {
+        let table = (&*options).as_table();
+        cells_info_with::<false>(c, &table, |ch| property(ch)).0
+    }
 }
 
 /// Safe pure word-class classification for a decoded codepoint.
@@ -306,16 +314,18 @@ pub fn utf_class_with(c: i32, chartab: &[u64; 4], mut property: impl FnMut(i32) 
 }
 
 /// # Safety
-/// chartab has four readable u64 keyword bitsets. property obeys the above contract.
-extern "C" fn unicode_property_bits_c(c: i32) -> u32 {
-    crate::utf8proc::unicode_property_bits(c)
-}
-
-/// # Safety
 /// `chartab` is null or points to the active buffer's 4-word `b_chartab` table.
 pub unsafe fn utf_class_with_chartab(c: i32, chartab: *const u64) -> i32 {
+    static EMPTY: [u64; 4] = [0; 4];
     // SAFETY: Caller guarantees `chartab` is null or readable for 4 `u64` words.
-    unsafe { reovim_utf_class(c, chartab, unicode_property_bits_c) }
+    let table = unsafe {
+        if chartab.is_null() {
+            &EMPTY
+        } else {
+            &*chartab.cast::<[u64; 4]>()
+        }
+    };
+    utf_class_with(c, table, crate::utf8proc::unicode_property_bits)
 }
 
 /// Pure Safe Rust check whether codepoint `c` is a keyword character under `chartab`.
@@ -326,6 +336,9 @@ pub fn iswordc_tab(c: i32, chartab: &[u64; 4]) -> bool {
     isword_with(c, chartab, crate::utf8proc::unicode_property_bits)
 }
 
+/// # Safety
+/// `chartab` is null or points to 4 readable `u64` keyword bitsets; `property`
+/// implements the host Unicode property contract.
 pub unsafe fn reovim_utf_class(c: i32, chartab: *const u64, property: Property) -> i32 {
     static EMPTY: [u64; 4] = [0; 4];
     // SAFETY: when `chartab` is non-null it has four readable `u64` keyword bitsets.
@@ -439,9 +452,37 @@ pub fn char2bytes_slice(c: i32, buf: &mut [u8]) -> usize {
 pub unsafe fn reovim_utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
     let needed = char_encoded_len(c);
     // SAFETY: caller supplies `needed` writable bytes at `buf`.
-    char2bytes_slice(c, unsafe { core::slice::from_raw_parts_mut(buf, needed) }) as i32
+    let slice = unsafe { core::slice::from_raw_parts_mut(buf, needed) };
+    char2bytes_slice(c, slice) as i32
 }
 
+/// Safe pure display-width calculation for an already-decoded codepoint `c`.
+///
+/// `has_vs16` is queried only when `c` is a 1-cell emoji candidate under `table.emoji`.
+#[inline]
+pub fn decoded_cells_with(
+    c: i32,
+    table: &WidthTable<'_>,
+    property: impl FnMut(i32) -> u32,
+    has_vs16: impl FnOnce() -> bool,
+) -> i32 {
+    if c <= 0 {
+        return 4;
+    }
+    if c < 128 {
+        return i32::from(table.chartab[c as usize] & 7);
+    }
+    let (cells, prop) = cells_info_with::<true>(c, table, property);
+    if cells == 1 && table.emoji && prop & 8 != 0 && has_vs16() {
+        2
+    } else {
+        cells
+    }
+}
+
+/// # Safety
+/// `p` is terminated through the optional variation selector; `o` tables and
+/// `property` obey the host width contract.
 #[inline]
 pub unsafe fn decoded_cells(
     p: *const u8,
@@ -452,22 +493,13 @@ pub unsafe fn decoded_cells(
 ) -> i32 {
     // SAFETY: p is terminated through the optional variation selector; tables are readable.
     unsafe {
-        if c <= 0 {
-            return 4;
-        }
-        if c < 128 {
-            return i32::from(*o.chartab.add(c as usize) & 7);
-        }
-        let (cells, prop) = cells_info::<true>(c, o, property);
-        if cells == 1
-            && o.emoji
-            && prop & 8 != 0
-            && crate::utf8::reovim_utf_ptr2char(p.add(len as usize)) == 0xfe0f
-        {
-            2
-        } else {
-            cells
-        }
+        let table = o.as_table();
+        decoded_cells_with(
+            c,
+            &table,
+            |ch| property(ch),
+            || crate::utf8::reovim_utf_ptr2char(p.add(len as usize)) == 0xfe0f,
+        )
     }
 }
 
@@ -489,6 +521,64 @@ pub unsafe fn reovim_unicode_ptr2cells(
     }
 }
 
+/// Safe pure bounded display-width lookup for a decoded prefix with optional unbounded fallback.
+#[inline]
+fn bounded_cells_with(
+    first_byte: u8,
+    size: usize,
+    table: &WidthTable<'_>,
+    property: impl FnMut(i32) -> u32,
+    first: Option<(usize, i32)>,
+    unbounded_first: impl FnOnce() -> (usize, i32),
+    has_vs16: impl FnOnce(usize) -> bool,
+) -> i32 {
+    if size == 0 || first_byte < 128 {
+        return 1;
+    }
+    let lead = lead_length(first_byte);
+    let (len, c) = match first {
+        Some((len, _)) if len < lead => return 1,
+        Some(value) => value,
+        None => unbounded_first(),
+    };
+    if len == 1 {
+        return 4;
+    }
+    decoded_cells_with(c, table, property, || size > len && has_vs16(len))
+}
+
+/// Safe pure bounded display-width lookup for the first character in `bytes`.
+#[inline]
+pub fn bounded_cells_slice(
+    bytes: &[u8],
+    table: &WidthTable<'_>,
+    property: impl FnMut(i32) -> u32,
+) -> i32 {
+    let Some(&first_byte) = bytes.first() else {
+        return 1;
+    };
+    if first_byte < 128 {
+        return 1;
+    }
+    let first = crate::utf8::decode_bounded_slice(bytes);
+    bounded_cells_with(
+        first_byte,
+        bytes.len(),
+        table,
+        property,
+        first,
+        || (1, i32::from(first_byte)),
+        |len| {
+            let rest = &bytes[len..];
+            let next_lead = lead_length(rest[0]);
+            matches!(
+                crate::utf8::decode_bounded_slice(rest),
+                Some((n, 0xfe0f)) if n >= next_lead
+            )
+        },
+    )
+}
+
 /// # Safety
 /// p meets C's utf_ptr2cells_len contract (decoding can exceed size). o's tables
 /// are readable; property obeys the host contract. size <= 0 reads no bytes.
@@ -498,60 +588,36 @@ pub unsafe fn reovim_unicode_ptr2cells_len(
     o: *const WidthOptions,
     property: Property,
 ) -> i32 {
+    if size <= 0 {
+        return 1;
+    }
+    let size = size as usize;
     // SAFETY: caller supplies the terminated decoding boundary and option tables.
     unsafe {
-        if size <= 0 || *p < 128 {
+        let first_byte = *p;
+        if first_byte < 128 {
             return 1;
         }
-        bounded_cells(
-            p,
+        let table = (&*o).as_table();
+        let first = crate::render::decode_bounded(p, size);
+        bounded_cells_with(
+            first_byte,
             size,
-            &*o,
-            property,
-            crate::render::decode_bounded(p, size as usize),
+            &table,
+            |ch| property(ch),
+            first,
+            || crate::render::decode_bounded(p, usize::MAX).unwrap(),
+            |len| {
+                let next = p.add(len);
+                let next_lead = lead_length(*next);
+                let decoded = match crate::render::decode_bounded(next, size - len) {
+                    Some((n, _)) if n < next_lead => None,
+                    Some(value) => Some(value),
+                    None => crate::render::decode_bounded(next, usize::MAX),
+                };
+                matches!(decoded, Some((_, 0xfe0f)))
+            },
         )
-    }
-}
-
-#[inline]
-unsafe fn bounded_cells(
-    p: *const u8,
-    size: i32,
-    o: &WidthOptions,
-    property: Property,
-    first: Option<(usize, i32)>,
-) -> i32 {
-    // SAFETY: caller supplies C's terminated decoding boundary and valid options.
-    unsafe {
-        if size <= 0 || *p < 128 {
-            return 1;
-        }
-        let lead = lead_length(*p);
-        let (len, c) = match first {
-            Some((len, _)) if len < lead => return 1,
-            Some(value) => value,
-            None => crate::render::decode_bounded(p, usize::MAX).unwrap(),
-        };
-        if len == 1 || c == 0 {
-            return 4;
-        }
-        if c < 128 {
-            return i32::from(*o.chartab.add(c as usize) & 7);
-        }
-        let (cells, prop) = cells_info::<true>(c, o, property);
-        if cells == 1 && o.emoji && size as usize > len && prop & 8 != 0 {
-            let next = p.add(len);
-            let lead = lead_length(*next);
-            let decoded = match crate::render::decode_bounded(next, size as usize - len) {
-                Some((n, _)) if n < lead => None,
-                Some(value) => Some(value),
-                None => crate::render::decode_bounded(next, usize::MAX),
-            };
-            if let Some((_, 0xfe0f)) = decoded {
-                return 2;
-            }
-        }
-        cells
     }
 }
 
@@ -604,21 +670,116 @@ pub unsafe fn reovim_isword(c: i32, chartab: *const u64, property: Property) -> 
 /// p is terminated through its first decoding boundary; chartab and property
 /// obey reovim_isword's contract.
 pub unsafe fn reovim_mb_class(p: *const u8, chartab: *const u64, property: Property) -> i32 {
+    static EMPTY: [u64; 4] = [0; 4];
     // SAFETY: caller provides readable input, keyword table and property callback.
     unsafe {
+        let table = if chartab.is_null() {
+            &EMPTY
+        } else {
+            &*chartab.cast::<[u64; 4]>()
+        };
         let first = *p;
         if lead_length(first) == 1 {
             if matches!(first, 0 | 9 | 32) {
                 return 0;
             }
-            return if reovim_isword(first.into(), chartab, property) {
+            return if isword_with(first.into(), table, |ch| property(ch)) {
                 2
             } else {
                 1
             };
         }
-        reovim_utf_class(crate::utf8::reovim_utf_ptr2char(p), chartab, property)
+        utf_class_with(crate::utf8::reovim_utf_ptr2char(p), table, |ch| {
+            property(ch)
+        })
     }
+}
+
+#[inline]
+fn string_cells_with<const BOUNDED: bool>(
+    bytes: &[u8],
+    table: &WidthTable<'_>,
+    mut property: impl FnMut(i32) -> u32,
+    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+    arabic: bool,
+    unbounded_decode: impl Fn(usize) -> Option<(usize, i32)>,
+) -> usize {
+    let mut total = 0usize;
+    let mut offset = 0usize;
+    while offset < bytes.len() && bytes[offset] != 0 {
+        // ASCII still starts a cluster with following non-ASCII combining marks.
+        while offset < bytes.len()
+            && bytes[offset] > 0
+            && bytes[offset] < 128
+            && bytes.get(offset + 1).is_none_or(|&next| next < 128)
+        {
+            total = total.wrapping_add(1);
+            offset += 1;
+        }
+        if offset >= bytes.len() || bytes[offset] == 0 {
+            break;
+        }
+        let tail = &bytes[offset..];
+        let first_byte = tail[0];
+        let first = if BOUNDED {
+            crate::utf8::decode_bounded_slice(tail)
+        } else {
+            Some(crate::utf8::decode_with_length_slice(tail))
+        };
+        let cells = if BOUNDED {
+            bounded_cells_with(
+                first_byte,
+                tail.len(),
+                table,
+                &mut property,
+                first,
+                || unbounded_decode(offset).unwrap_or((1, i32::from(first_byte))),
+                |len| {
+                    let rest = &tail[len..];
+                    let next_lead = lead_length(rest[0]);
+                    let decoded = match crate::utf8::decode_bounded_slice(rest) {
+                        Some((n, _)) if n < next_lead => None,
+                        Some(value) => Some(value),
+                        None => unbounded_decode(offset + len),
+                    };
+                    matches!(decoded, Some((_, 0xfe0f)))
+                },
+            )
+        } else if first_byte < 128 {
+            1
+        } else {
+            let (len, c) = first.unwrap();
+            if len == 1 {
+                4
+            } else {
+                decoded_cells_with(c, table, &mut property, || {
+                    tail.get(len..)
+                        .is_some_and(|rest| crate::utf8::decode_with_length_slice(rest).1 == 0xfe0f)
+                })
+            }
+        };
+        total = total.wrapping_add(cells as usize);
+        let len = match first {
+            Some(_) => crate::grapheme::cluster_len_slice::<BOUNDED>(tail, arabic, &mut breaks),
+            None => 1,
+        };
+        offset += len;
+    }
+    total
+}
+
+/// Safe pure display-width sum for a byte slice, grouping grapheme clusters.
+///
+/// When `BOUNDED` is true, incomplete trailing sequences stop at `bytes.len()`.
+/// When `BOUNDED` is false, end-of-slice is treated like a NUL terminator.
+pub fn string_cells_slice<const BOUNDED: bool>(
+    bytes: &[u8],
+    table: &WidthTable<'_>,
+    property: impl FnMut(i32) -> u32,
+    breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+    arabic: bool,
+) -> usize {
+    string_cells_with::<BOUNDED>(bytes, table, property, breaks, arabic, |_| None)
 }
 
 /// # Safety
@@ -634,64 +795,39 @@ pub unsafe fn reovim_string_cells(
     breaks: crate::grapheme::Break,
     arabic: bool,
 ) -> usize {
+    if bounded && size == 0 {
+        return 0;
+    }
     // SAFETY: caller supplies terminated input, bounds, option tables and callbacks.
     unsafe {
-        if bounded {
-            string_cells::<true>(p, size, &*o, property, breaks, arabic)
-        } else {
-            string_cells::<false>(p, usize::MAX, &*o, property, breaks, arabic)
+        let table = (&*o).as_table();
+        if !bounded {
+            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            return string_cells_slice::<false>(
+                bytes,
+                &table,
+                |ch| property(ch),
+                |a, b, state| breaks(a, b, state),
+                arabic,
+            );
         }
-    }
-}
-
-unsafe fn string_cells<const BOUNDED: bool>(
-    mut p: *const u8,
-    mut remaining: usize,
-    o: &WidthOptions,
-    property: Property,
-    breaks: crate::grapheme::Break,
-    arabic: bool,
-) -> usize {
-    // SAFETY: input stays terminated; bounded cluster reads respect remaining.
-    unsafe {
-        let mut total = 0usize;
-        while remaining > 0 && *p != 0 {
-            // ASCII still starts a cluster with following non-ASCII combining marks.
-            while *p > 0 && *p < 128 && remaining > 0 && *p.add(1) < 128 {
-                total = total.wrapping_add(1);
-                p = p.add(1);
-                remaining -= 1;
-            }
-            if remaining == 0 || *p == 0 {
+        let mut len = 0usize;
+        while len < size {
+            let b = *p.add(len);
+            len += 1;
+            if b == 0 {
                 break;
             }
-            let first = crate::render::decode_bounded(p, remaining);
-            let cells = if BOUNDED {
-                bounded_cells(
-                    p,
-                    remaining.min(i32::MAX as usize) as i32,
-                    o,
-                    property,
-                    first,
-                )
-            } else if *p < 128 {
-                1
-            } else {
-                let (len, c) = first.unwrap();
-                if len == 1 {
-                    4
-                } else {
-                    decoded_cells(p, c, len as i32, o, property)
-                }
-            };
-            total = total.wrapping_add(cells as usize);
-            let len = first.map_or(1, |first| {
-                crate::grapheme::decoded_cluster::<BOUNDED>(p, remaining, first, breaks, arabic)
-            });
-            p = p.add(len);
-            remaining -= len;
         }
-        total
+        let bytes = core::slice::from_raw_parts(p, len);
+        string_cells_with::<true>(
+            bytes,
+            &table,
+            |ch| property(ch),
+            |a, b, state| breaks(a, b, state),
+            arabic,
+            |pos| crate::render::decode_bounded(p.add(pos), usize::MAX),
+        )
     }
 }
 
@@ -741,5 +877,60 @@ mod tests {
         let n = char2bytes_slice(0x1f600, &mut buf);
         assert_eq!(n, char_encoded_len(0x1f600));
         assert_eq!(&buf[..n], "\u{1f600}".as_bytes());
+    }
+
+    #[test]
+    fn safe_decoded_bounded_and_string_cells_slices() {
+        let mut chartab = [0u8; 256];
+        chartab[0x20..=0x7e].fill(0x11); // printable, 1 cell
+        chartab[b'\t' as usize] = 4;
+        chartab[0xa9] = 0x10;
+        let table = WidthTable {
+            chartab: &chartab,
+            intervals: &[],
+            ambiguous: false,
+            emoji: true,
+        };
+        let prop = |c: i32| if matches!(c, 0x00a9 | 0x2600) { 9 } else { 1 };
+        let join_combining = |_: i32, next: i32, _: &mut i32| !matches!(next, 0x0301 | 0xfe0f);
+
+        assert_eq!(decoded_cells_with(0, &table, prop, || false), 4);
+        assert_eq!(decoded_cells_with(b'\t' as i32, &table, prop, || false), 4);
+        assert_eq!(decoded_cells_with(0x00a9, &table, prop, || false), 1);
+        assert_eq!(decoded_cells_with(0x00a9, &table, prop, || true), 2);
+
+        assert_eq!(bounded_cells_slice(b"a", &table, prop), 1);
+        assert_eq!(bounded_cells_slice(b"\x80", &table, prop), 4);
+        assert_eq!(bounded_cells_slice("\u{2600}\u{fe0f}".as_bytes(), &table, prop), 2);
+        assert_eq!(bounded_cells_slice(&"\u{2600}\u{fe0f}".as_bytes()[..5], &table, prop), 1);
+
+        assert_eq!(
+            string_cells_slice::<false>(b"abc", &table, prop, join_combining, false),
+            3
+        );
+        assert_eq!(
+            string_cells_slice::<false>("a\u{0301}b".as_bytes(), &table, prop, join_combining, false),
+            2
+        );
+        assert_eq!(
+            string_cells_slice::<false>("\u{2600}\u{fe0f}".as_bytes(), &table, prop, join_combining, false),
+            2
+        );
+        assert_eq!(
+            string_cells_slice::<false>("\u{0644}\u{0627}".as_bytes(), &table, prop, join_combining, false),
+            2
+        );
+        assert_eq!(
+            string_cells_slice::<false>("\u{0644}\u{0627}".as_bytes(), &table, prop, join_combining, true),
+            1
+        );
+        assert_eq!(
+            string_cells_slice::<true>(b"ab\0cd", &table, prop, join_combining, false),
+            2
+        );
+        assert_eq!(
+            string_cells_slice::<true>(b"a\xe2\x82", &table, prop, join_combining, false),
+            9
+        );
     }
 }

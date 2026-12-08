@@ -2,22 +2,61 @@
 use super::{multiqueue as q, runtime};
 pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
-use crate::{allocation::reovim_xfree, os_time::reovim_os_hrtime};
+use crate::allocation::reovim_xfree;
 use core::{
     ffi::c_void,
     marker::PhantomData,
+    mem::{MaybeUninit, offset_of},
     ptr::{self, NonNull},
+    slice,
 };
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     // SAFETY: Caller guarantees `base` is valid and `offset` holds a writable `T`.
     unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
 }
 
+#[repr(C)]
+struct EventLoop {
+    uv: [MaybeUninit<u8>; runtime::LOOP_EVENTS],
+    events: *mut q::Queue,
+    thread_events: *mut q::Queue,
+    fast_events: *mut q::Queue,
+    children_size: usize,
+    children_capacity: usize,
+    children_items: *mut c_void,
+    children_watcher: [MaybeUninit<u8>; runtime::CHILDREN_KILL_TIMER - runtime::CHILDREN_WATCHER],
+    children_kill_timer: [MaybeUninit<u8>; runtime::POLL_TIMER - runtime::CHILDREN_KILL_TIMER],
+    poll_timer: [MaybeUninit<u8>; runtime::EXIT_DELAY_TIMER - runtime::POLL_TIMER],
+    exit_delay_timer: [MaybeUninit<u8>; runtime::ASYNC_HANDLE - runtime::EXIT_DELAY_TIMER],
+    async_handle: [MaybeUninit<u8>; runtime::MUTEX - runtime::ASYNC_HANDLE],
+    mutex: [MaybeUninit<u8>; runtime::RECURSIVE - runtime::MUTEX],
+    recursive: i32,
+    closing: bool,
+}
+
+const _: () = {
+    assert!(offset_of!(EventLoop, events) == runtime::LOOP_EVENTS);
+    assert!(offset_of!(EventLoop, thread_events) == runtime::LOOP_THREAD_EVENTS);
+    assert!(offset_of!(EventLoop, fast_events) == runtime::LOOP_FAST_EVENTS);
+    assert!(offset_of!(EventLoop, children_size) == runtime::CHILDREN_SIZE);
+    assert!(offset_of!(EventLoop, children_capacity) == runtime::CHILDREN_CAPACITY);
+    assert!(offset_of!(EventLoop, children_items) == runtime::CHILDREN_ITEMS);
+    assert!(offset_of!(EventLoop, children_watcher) == runtime::CHILDREN_WATCHER);
+    assert!(offset_of!(EventLoop, children_kill_timer) == runtime::CHILDREN_KILL_TIMER);
+    assert!(offset_of!(EventLoop, poll_timer) == runtime::POLL_TIMER);
+    assert!(offset_of!(EventLoop, exit_delay_timer) == runtime::EXIT_DELAY_TIMER);
+    assert!(offset_of!(EventLoop, async_handle) == runtime::ASYNC_HANDLE);
+    assert!(offset_of!(EventLoop, mutex) == runtime::MUTEX);
+    assert!(offset_of!(EventLoop, recursive) == runtime::RECURSIVE);
+    assert!(offset_of!(EventLoop, closing) == runtime::CLOSING);
+    assert!(core::mem::size_of::<EventLoop>() == 1928);
+};
+
 /// Borrowed typed handle over a live native `Loop` (`event/loop.h`).
 #[derive(Clone, Copy)]
 pub(crate) struct LiveEventLoop<'a> {
-    ptr: NonNull<c_void>,
-    _life: PhantomData<&'a mut c_void>,
+    ptr: NonNull<EventLoop>,
+    _life: PhantomData<&'a mut EventLoop>,
 }
 
 impl<'a> LiveEventLoop<'a> {
@@ -28,31 +67,46 @@ impl<'a> LiveEventLoop<'a> {
     #[inline(always)]
     pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
         NonNull::new(ptr).map(|ptr| Self {
-            ptr,
+            ptr: ptr.cast(),
             _life: PhantomData,
         })
     }
 
     #[inline(always)]
     pub(crate) fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr()
+        self.ptr.as_ptr().cast()
     }
 
     #[inline(always)]
     pub(crate) fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
+        self.ptr.as_ptr().wrapping_byte_add(offset).cast()
+    }
+
+    #[inline(always)]
+    fn mutex_ptr(self) -> *mut c_void {
+        self.field_ptr(runtime::MUTEX)
+    }
+
+    #[inline(always)]
+    fn async_handle_ptr(self) -> *mut c_void {
+        self.field_ptr(runtime::ASYNC_HANDLE)
+    }
+
+    #[inline(always)]
+    fn poll_timer_ptr(self) -> *mut c_void {
+        self.field_ptr(runtime::POLL_TIMER)
     }
 
     #[inline(always)]
     pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
         // SAFETY: `LiveEventLoop<'a>` guarantees `self.ptr` is a live `Loop` with valid field `offset`.
-        unsafe { read(self.ptr.as_ptr(), offset) }
+        unsafe { read(self.ptr.as_ptr().cast(), offset) }
     }
 
     #[inline(always)]
     pub(crate) fn write_field<T>(self, offset: usize, value: T) {
         // SAFETY: `LiveEventLoop<'a>` guarantees `self.ptr` is a live `Loop` with writable field `offset`.
-        unsafe { write(self.ptr.as_ptr(), offset, value) }
+        unsafe { write(self.ptr.as_ptr().cast(), offset, value) }
     }
 
     #[inline(always)]
@@ -103,7 +157,7 @@ pub(crate) unsafe fn handle_loop_wakeup(handle: *mut c_void) {
         let Some(lp) = LiveEventLoop::from_raw(legacy::handle_loop_owner(handle)) else {
             return;
         };
-        let mutex = lp.field_ptr(runtime::MUTEX);
+        let mutex = lp.mutex_ptr();
         os::mutex_lock(mutex);
         q::reovim_multiqueue_move_events(
             lp.queue(runtime::LOOP_FAST_EVENTS),
@@ -116,15 +170,28 @@ thread_local! {
     static POLL_TIMERS: core::cell::RefCell<std::collections::HashMap<usize, bool>> =
         core::cell::RefCell::new(std::collections::HashMap::new());
 }
-pub(crate) unsafe fn handle_loop_poll_timeout(handle: *mut c_void) {
+
+fn mark_poll_timer(key: usize, expired: bool) {
     POLL_TIMERS.with(|timers| {
-        timers.borrow_mut().insert(handle.addr(), true);
+        timers.borrow_mut().insert(key, expired);
     });
 }
-pub(crate) unsafe fn handle_loop_poll_timer_closed(handle: *mut c_void) {
+
+fn is_poll_timer_expired(key: usize) -> bool {
+    POLL_TIMERS.with(|timers| timers.borrow().get(&key).copied().unwrap_or(false))
+}
+
+fn remove_poll_timer(key: usize) {
     POLL_TIMERS.with(|timers| {
-        timers.borrow_mut().remove(&handle.addr());
+        timers.borrow_mut().remove(&key);
     });
+}
+
+pub(crate) unsafe fn handle_loop_poll_timeout(handle: *mut c_void) {
+    mark_poll_timer(handle.addr(), true);
+}
+pub(crate) unsafe fn handle_loop_poll_timer_closed(handle: *mut c_void) {
+    remove_poll_timer(handle.addr());
 }
 pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_void) {
     // SAFETY: Invoked by `uv_walk` during shutdown for each live handle on the loop.
@@ -135,10 +202,14 @@ pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_v
     }
 }
 unsafe extern "C" fn deferred_native(argv: *mut *mut c_void) {
+    if argv.is_null() {
+        return;
+    }
     // SAFETY: Dispatched from `MultiQueue` with `argv[0] = Loop*` and `argv[1] = Box<q::Event>`.
     unsafe {
-        let event = *Box::from_raw((*argv.add(1)).cast::<q::Event>());
-        let Some(lp) = LiveEventLoop::from_raw(*argv) else {
+        let args = slice::from_raw_parts(argv, 2);
+        let event = *Box::from_raw(args[1].cast::<q::Event>());
+        let Some(lp) = LiveEventLoop::from_raw(args[0]) else {
             return;
         };
         q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_EVENTS), event);
@@ -165,8 +236,8 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
             runtime::LOOP_THREAD_EVENTS,
             q::reovim_multiqueue_new(None, ptr::null_mut()),
         );
-        os::mutex_init(lp.field_ptr(runtime::MUTEX));
-        legacy::init_wakeup(uv, lp.field_ptr(runtime::ASYNC_HANDLE), legacy::loop_wakeup);
+        os::mutex_init(lp.mutex_ptr());
+        legacy::init_wakeup(uv, lp.async_handle_ptr(), legacy::loop_wakeup);
         legacy::init_signal(uv, lp.field_ptr(runtime::CHILDREN_WATCHER));
         for offset in [
             runtime::CHILDREN_KILL_TIMER,
@@ -175,13 +246,9 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
         ] {
             legacy::init_timer(uv, lp.field_ptr(offset));
         }
-        POLL_TIMERS.with(|timers| {
-            timers
-                .borrow_mut()
-                .insert(lp.field_ptr(runtime::POLL_TIMER).addr(), false);
-        });
-        crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
     }
+    mark_poll_timer(lp.poll_timer_ptr().addr(), false);
+    crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
 }
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -222,11 +289,9 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
         std::process::abort();
     }
     WAKE_PENDING.store(false, Ordering::Relaxed);
-    let timer = lp.field_ptr(runtime::POLL_TIMER);
+    let timer = lp.poll_timer_ptr();
     let timer_key = timer.addr();
-    POLL_TIMERS.with(|timers| {
-        timers.borrow_mut().insert(timer_key, false);
-    });
+    mark_poll_timer(timer_key, false);
     let mode = poll_run_mode(ms);
     // SAFETY: `lp` is a live initialized `Loop` polled non-recursively on its owner thread.
     unsafe {
@@ -234,13 +299,12 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
             legacy::start_timer(timer, legacy::loop_poll_timeout, ms as u64, ms as u64);
         }
         legacy::run_loop(legacy::raw_loop(lp.as_ptr()), mode);
-        LAST_POLL_NS.store(reovim_os_hrtime(), Ordering::Relaxed);
+        LAST_POLL_NS.store(os::hrtime_ns(), Ordering::Relaxed);
         if ms > 0 {
             legacy::stop_timer(timer);
         }
     }
-    let expired =
-        POLL_TIMERS.with(|timers| timers.borrow().get(&timer_key).copied().unwrap_or(false));
+    let expired = is_poll_timer_expired(timer_key);
     lp.set_recursive(lp.recursive().wrapping_sub(1));
     expired
 }
@@ -253,12 +317,12 @@ pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
 }
 
 fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
-    let mutex = lp.field_ptr(runtime::MUTEX);
+    let mutex = lp.mutex_ptr();
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {
         os::mutex_lock(mutex);
         q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_THREAD_EVENTS), event);
-        legacy::wake_loop(lp.field_ptr(runtime::ASYNC_HANDLE));
+        legacy::wake_loop(lp.async_handle_ptr());
         WAKE_PENDING.store(true, Ordering::Release);
         os::mutex_unlock(mutex);
     }
@@ -288,21 +352,21 @@ fn on_put_live(lp: LiveEventLoop<'_>) {
 fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
     let mut result = true;
     lp.write_field(runtime::CLOSING, true);
+    crate::runtime_rs::uv::close_if_main(lp.as_ptr());
     // SAFETY: Caller owns teardown of a live initialized `Loop` on its owner thread.
     unsafe {
-        crate::runtime_rs::uv::close_if_main(lp.as_ptr());
-        os::mutex_destroy(lp.field_ptr(runtime::MUTEX));
+        os::mutex_destroy(lp.mutex_ptr());
         for offset in [runtime::CHILDREN_WATCHER, runtime::CHILDREN_KILL_TIMER] {
             legacy::close_handle(lp.field_ptr(offset), None);
         }
         legacy::close_handle(
-            lp.field_ptr(runtime::POLL_TIMER),
+            lp.poll_timer_ptr(),
             Some(legacy::loop_poll_timer_closed),
         );
         for offset in [runtime::EXIT_DELAY_TIMER, runtime::ASYNC_HANDLE] {
             legacy::close_handle(lp.field_ptr(offset), None);
         }
-        let start = if wait { reovim_os_hrtime() } else { 0 };
+        let start = if wait { os::hrtime_ns() } else { 0 };
         let mut didstop = false;
         let uv = legacy::raw_loop(lp.as_ptr());
         loop {
@@ -310,7 +374,7 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
             if legacy::close_loop(uv) != runtime::BUSY || !wait {
                 break;
             }
-            if close_timed_out(reovim_os_hrtime(), start) {
+            if close_timed_out(os::hrtime_ns(), start) {
                 result = false;
                 super::libuv_proc::retired::reovim_event_loop_report_hang(uv);
                 break;
@@ -334,7 +398,7 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
 }
 
 fn purge_live(lp: LiveEventLoop<'_>) {
-    let mutex = lp.field_ptr(runtime::MUTEX);
+    let mutex = lp.mutex_ptr();
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards queue purges.
     unsafe {
         os::mutex_lock(mutex);
@@ -346,7 +410,7 @@ fn purge_live(lp: LiveEventLoop<'_>) {
 }
 
 fn size_live(lp: LiveEventLoop<'_>) -> usize {
-    let mutex = lp.field_ptr(runtime::MUTEX);
+    let mutex = lp.mutex_ptr();
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {
         os::mutex_lock(mutex);
@@ -362,13 +426,7 @@ macro_rules! export {
         pub use $entry as $helper;
     };
     (void $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
-        export!(@emit $c_name, $entry, (loop_: *mut c_void $(, $arg: $ty)*) -> (), {
-            // SAFETY: Caller upholds the `# Safety` contract for this event loop entry point.
-            let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
-                return;
-            };
-            $kernel(lp $(, $arg)*);
-        });
+        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> (), ());
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
         export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret, $default);
@@ -429,5 +487,28 @@ mod tests {
         assert_eq!(close_run_mode(true), runtime::RUN_DEFAULT);
         assert!(!close_timed_out(1_999_999_999, 0));
         assert!(close_timed_out(2_000_000_000, 0));
+    }
+
+    #[test]
+    fn event_loop_layout_and_poll_timer_tracking_match_contract() {
+        assert_eq!(core::mem::size_of::<EventLoop>(), 1928);
+        assert_eq!(offset_of!(EventLoop, events), runtime::LOOP_EVENTS);
+        assert_eq!(offset_of!(EventLoop, thread_events), runtime::LOOP_THREAD_EVENTS);
+        assert_eq!(offset_of!(EventLoop, fast_events), runtime::LOOP_FAST_EVENTS);
+        assert_eq!(offset_of!(EventLoop, children_items), runtime::CHILDREN_ITEMS);
+        assert_eq!(offset_of!(EventLoop, poll_timer), runtime::POLL_TIMER);
+        assert_eq!(offset_of!(EventLoop, mutex), runtime::MUTEX);
+        assert_eq!(offset_of!(EventLoop, recursive), runtime::RECURSIVE);
+        assert_eq!(offset_of!(EventLoop, closing), runtime::CLOSING);
+
+        let key = 0x1234_usize;
+        remove_poll_timer(key);
+        assert!(!is_poll_timer_expired(key));
+        mark_poll_timer(key, false);
+        assert!(!is_poll_timer_expired(key));
+        mark_poll_timer(key, true);
+        assert!(is_poll_timer_expired(key));
+        remove_poll_timer(key);
+        assert!(!is_poll_timer_expired(key));
     }
 }

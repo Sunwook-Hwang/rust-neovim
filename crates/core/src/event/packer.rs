@@ -32,6 +32,14 @@ impl Buffer {
     fn room(&self) -> usize {
         self.end.addr().saturating_sub(self.cursor.addr())
     }
+
+    #[inline]
+    fn as_api_string(&self) -> String {
+        String {
+            data: self.start,
+            size: self.len(),
+        }
+    }
 }
 
 pub type Host = u8;
@@ -220,15 +228,6 @@ fn next_doubled_capacity(mut current: usize, required: usize) -> usize {
         current *= 2;
     }
     current
-}
-
-#[inline]
-unsafe fn bytes(out: *mut *mut u8, value: &[u8]) {
-    // SAFETY: Caller guarantees `*out` points to at least `value.len()` writable bytes non-overlapping with `value`.
-    unsafe {
-        ptr::copy_nonoverlapping(value.as_ptr(), *out, value.len());
-        *out = (*out).add(value.len());
-    }
 }
 
 /// Safe Rust writer facade over a C-ABI `Buffer` (`start <= cursor <= end`, `flush` callback).
@@ -478,8 +477,11 @@ fn consume_script_ref(value: &mut Object) {
 pub unsafe fn uint(out: *mut *mut u8, value: u32) {
     let mut buf = [0u8; 9];
     let n = encode_uint(value, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for the encoded uint (`<= 5` bytes).
-    unsafe { bytes(out, &buf[..n]) };
+    // SAFETY: Caller guarantees `*out` has room for the encoded uint (`<= 5` bytes) non-overlapping with `buf`.
+    unsafe {
+        ptr::copy_nonoverlapping(buf.as_ptr(), *out, n);
+        *out = (*out).add(n);
+    }
 }
 
 /// # Safety
@@ -487,8 +489,11 @@ pub unsafe fn uint(out: *mut *mut u8, value: u32) {
 pub unsafe extern "C" fn reovim_rpc_mpack_integer(out: *mut *mut u8, value: i64) {
     let mut buf = [0u8; 9];
     let n = encode_integer(value, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for at least 9 bytes.
-    unsafe { bytes(out, &buf[..n]) };
+    // SAFETY: Caller guarantees `*out` has room for at least 9 bytes non-overlapping with `buf`.
+    unsafe {
+        ptr::copy_nonoverlapping(buf.as_ptr(), *out, n);
+        *out = (*out).add(n);
+    }
 }
 
 /// # Safety
@@ -984,12 +989,8 @@ pub unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
 /// `buffer` was created by `reovim_rpc_packer_string_buffer`.
 pub unsafe extern "C" fn reovim_rpc_packer_take_string(buffer: *mut Buffer) -> String {
     // SAFETY: Caller guarantees `buffer` is valid with `start <= cursor`.
-    unsafe {
-        String {
-            data: (*buffer).start,
-            size: (*buffer).len(),
-        }
-    }
+    let buf = unsafe { &*buffer };
+    buf.as_api_string()
 }
 
 /// # Safety
