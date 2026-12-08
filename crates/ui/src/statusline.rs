@@ -327,28 +327,6 @@ fn number_value(number: i64) -> crate::value::Value {
         data: crate::value::Payload { number },
     }
 }
-const FORMAT_END: crate::value::Value = crate::value::Value {
-    kind: 0,
-    lock: 0,
-    data: crate::value::Payload { number: 0 },
-};
-unsafe fn format_values(
-    output: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    args: &mut [crate::value::Value],
-) -> i32 {
-    // SAFETY: Caller passes writable `output` of `capacity` bytes and valid format/args.
-    unsafe {
-        crate::format::output::reovim_vsnprintf_typval(
-            output,
-            capacity,
-            format,
-            ptr::null_mut(),
-            args.as_mut_ptr(),
-        )
-    }
-}
 fn format_decimal_slice(value: i64, trailing_comma: bool, out: &mut [u8]) -> i32 {
     let mut digits = [0u8; 24];
     let mut len = 0usize;
@@ -396,49 +374,105 @@ unsafe fn format_line(output: *mut u8, capacity: usize, line: i64) -> i32 {
     let out = unsafe { core::slice::from_raw_parts_mut(output, capacity) };
     format_decimal_slice(line, true, out)
 }
-fn format_number_args(
-    width: i32,
-    number: i32,
-    exponent: i32,
-    abbreviated: bool,
-) -> [crate::value::Value; 4] {
-    [
-        number_value(width as i64),
-        number_value(number as i64),
-        if abbreviated {
-            number_value(exponent as i64)
-        } else {
-            FORMAT_END
-        },
-        FORMAT_END,
-    ]
-}
-
-fn clamp_formatted_len(printed: i32, capacity: usize) -> usize {
-    if printed < 0 {
-        0
-    } else {
-        (printed as usize).min(capacity.saturating_sub(1))
+/// Formats a non-negative integer in base 10 or uppercase base 16 into `buf` (at most 16 bytes),
+/// returning the written slice.
+fn format_uint_radix(mut value: u32, base: u32, buf: &mut [u8; 16]) -> &[u8] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = HEX[(value % base) as usize];
+        value /= base;
+        if value == 0 {
+            break;
+        }
     }
+    &buf[pos..]
 }
 
-#[allow(clippy::too_many_arguments)]
-unsafe fn format_number(
-    output: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    width: i32,
+/// Pure Safe Rust formatter for numeric statusline items, replacing the C `printf` format-string
+/// builder and `reovim_vsnprintf_typval` FFI call in `reovim_stl_output_item`.
+///
+/// Writes a NUL-terminated result into `out` (truncating to `out.len() - 1` bytes) and returns
+/// the number of bytes written excluding the NUL terminator.
+fn format_stl_number(
+    out: &mut [u8],
     number: i32,
-    exponent: i32,
-    abbreviated: bool,
+    base: i32,
+    mut minimum: i32,
+    maximum: i32,
+    zero_pad: bool,
+    dash_prefix: bool,
 ) -> usize {
-    // Only the nonnegative numeric status item branch reaches this helper;
-    // its %X argument is within uint32 and does not sign-extend a negative int.
-    let mut args = format_number_args(width, number, exponent, abbreviated);
-    // SAFETY: Caller passes writable `output` of `capacity` bytes and a valid format string;
-    // `args` is properly terminated with `FORMAT_END` for `format_values`.
-    let printed = unsafe { format_values(output, capacity, format, &mut args) };
-    clamp_formatted_len(printed, capacity)
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut pos = 0usize;
+    let push_byte = |out: &mut [u8], pos: &mut usize, b: u8| {
+        if *pos < limit {
+            out[*pos] = b;
+            *pos += 1;
+        }
+    };
+    let push_slice = |out: &mut [u8], pos: &mut usize, bytes: &[u8]| {
+        let avail = limit.saturating_sub(*pos);
+        let n = bytes.len().min(avail);
+        out[*pos..*pos + n].copy_from_slice(&bytes[..n]);
+        *pos += n;
+    };
+
+    if dash_prefix {
+        push_byte(out, &mut pos, b'-');
+        minimum -= 1;
+    }
+
+    let radix = if base == 16 { 16 } else { 10 };
+    let mut digits = 1;
+    let mut n = number;
+    while n >= radix {
+        digits += 1;
+        n /= radix;
+    }
+    if dash_prefix {
+        digits += 1;
+    }
+
+    let mut num_buf = [0u8; 16];
+    if digits > maximum {
+        digits += 2;
+        let exponent = digits - maximum;
+        let mut mantissa = number;
+        while digits > maximum {
+            mantissa /= radix;
+            digits -= 1;
+        }
+        let m_str = format_uint_radix(mantissa as u32, radix as u32, &mut num_buf);
+        push_slice(out, &mut pos, m_str);
+        push_byte(out, &mut pos, b'>');
+        let mut exp_buf = [0u8; 16];
+        let e_str = format_uint_radix(exponent.max(0) as u32, radix as u32, &mut exp_buf);
+        push_slice(out, &mut pos, e_str);
+    } else {
+        let num_str = format_uint_radix(number as u32, radix as u32, &mut num_buf);
+        let width = minimum.unsigned_abs() as usize;
+        let pad = width.saturating_sub(num_str.len());
+        if minimum < 0 {
+            push_slice(out, &mut pos, num_str);
+            for _ in 0..pad {
+                push_byte(out, &mut pos, b' ');
+            }
+        } else {
+            let pad_byte = if zero_pad { b'0' } else { b' ' };
+            for _ in 0..pad {
+                push_byte(out, &mut pos, pad_byte);
+            }
+            push_slice(out, &mut pos, num_str);
+        }
+    }
+
+    out[pos] = 0;
+    pos
 }
 
 use crate::screen::field;
@@ -1521,6 +1555,148 @@ fn find_matching_tab_close_minimum(items: &[StatusItem]) -> Option<i32> {
         .map(|item| item.minimum)
 }
 
+/// Parses a leading run of ASCII decimal digits from `input`, advancing past all digits.
+/// Matches `getdigits_int(..., strict=false, default)`: returns `default` on `i32` overflow.
+fn parse_stl_digits(input: &[u8], default: i32) -> (i32, usize) {
+    let mut i = 0;
+    let mut val: i32 = 0;
+    let mut overflow = false;
+    while i < input.len() && input[i].is_ascii_digit() {
+        let d = i32::from(input[i] - b'0');
+        match val.checked_mul(10).and_then(|v| v.checked_add(d)) {
+            Some(next) => val = next,
+            None => overflow = true,
+        }
+        i += 1;
+    }
+    (if overflow { default } else { val }, i)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ParsedStlPrefix {
+    Highlight {
+        slot: i32,
+    },
+    TabLabel {
+        minimum: i32,
+    },
+    ClickLabel {
+        label_start: usize,
+        label_len: usize,
+        minimum: i32,
+    },
+    GroupStart {
+        minimum: i32,
+        maximum: i32,
+    },
+    EvalEnd,
+    Item,
+    SkipInvalid,
+    EndOfInput,
+}
+
+/// Pure Safe Rust parser for statusline item prefixes (`%[0][-][minwid][*|T|X|@label@|.maxwid|(|}|item]`),
+/// replacing raw `*mut *const u8` `.add(1)` pointer arithmetic in `reovim_stl_item_prefix`.
+/// Returns `(bytes_consumed, parsed_prefix, parsed_action)`.
+fn parse_stl_item_prefix(
+    input: &[u8],
+    prior: &[StatusItem],
+    evaluation_depth: i32,
+    allowed: &[u8],
+) -> (usize, ItemPrefix, ParsedStlPrefix) {
+    let mut prefix = ItemPrefix {
+        minimum: 0,
+        maximum: 9999,
+        zero_pad: false,
+    };
+    let mut i = 0usize;
+    if input.get(i) == Some(&b'0') {
+        prefix.zero_pad = true;
+        i += 1;
+    }
+    let left = input.get(i) == Some(&b'-');
+    if left {
+        i += 1;
+    }
+    if input.get(i).is_some_and(u8::is_ascii_digit) {
+        let (val, used) = parse_stl_digits(&input[i..], 0);
+        prefix.minimum = val;
+        i += used;
+    }
+    match input.get(i).copied() {
+        Some(b'*') => {
+            let slot = resolve_stl_highlight_slot(prefix.minimum);
+            return (i + 1, prefix, ParsedStlPrefix::Highlight { slot });
+        }
+        Some(b @ (b'T' | b'X')) => {
+            if b == b'X' {
+                if prefix.minimum == 0 {
+                    if let Some(found) = find_matching_tab_close_minimum(prior) {
+                        prefix.minimum = found;
+                    }
+                } else {
+                    prefix.minimum = -prefix.minimum;
+                }
+            }
+            let minimum = prefix.minimum;
+            return (i + 1, prefix, ParsedStlPrefix::TabLabel { minimum });
+        }
+        Some(b'@') => {
+            let label_start = i + 1;
+            let tail = &input[label_start..];
+            let Some(label_len) = scan_stl_click_label(tail) else {
+                return (input.len(), prefix, ParsedStlPrefix::EndOfInput);
+            };
+            let minimum = prefix.minimum;
+            return (
+                label_start + label_len + 1,
+                prefix,
+                ParsedStlPrefix::ClickLabel {
+                    label_start,
+                    label_len,
+                    minimum,
+                },
+            );
+        }
+        _ => {}
+    }
+    if input.get(i) == Some(&b'.') {
+        i += 1;
+        if input.get(i).is_some_and(u8::is_ascii_digit) {
+            let (val, used) = parse_stl_digits(&input[i..], 50);
+            prefix.maximum = val;
+            i += used;
+        }
+    }
+    prefix.minimum = clamp_stl_min_width(prefix.minimum, left);
+    match input.get(i).copied() {
+        Some(b'(') => {
+            let minimum = prefix.minimum;
+            let maximum = prefix.maximum;
+            (
+                i + 1,
+                prefix,
+                ParsedStlPrefix::GroupStart { minimum, maximum },
+            )
+        }
+        Some(b'}') if evaluation_depth > 0 => (i + 1, prefix, ParsedStlPrefix::EvalEnd),
+        Some(b) if is_allowed_stl_item(allowed, b) => (i, prefix, ParsedStlPrefix::Item),
+        Some(_) => (i + 1, prefix, ParsedStlPrefix::SkipInvalid),
+        None => (i, prefix, ParsedStlPrefix::EndOfInput),
+    }
+}
+
+/// Pure Safe Rust flag-prefix trimmer for statusline flag items (`%m`, `%r`, `%h`, `%w`, `%y`).
+fn trim_stl_flag_prefix(text: &[u8], previous_item: bool, previous_flag: bool) -> &[u8] {
+    if text.len() >= 2
+        && ((!previous_item && text[0] == b',') || (previous_flag && text[0] == b' '))
+    {
+        &text[1..]
+    } else {
+        text
+    }
+}
+
 /// # Safety
 /// Native format, output, item arrays and group/evaluation state remain valid through parsing.
 /// Returns -1 to stop parsing, 0 to continue with the next format token, or 1 to expand an item.
@@ -1537,105 +1713,69 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
 ) -> i32 {
     // SAFETY: Caller satisfies the statusline prefix-parsing pointer contracts.
     unsafe {
-        (*prefix).minimum = 0;
-        (*prefix).maximum = 9999;
-        (*prefix).zero_pad = **format == b'0';
-        if (*prefix).zero_pad {
-            *format = (*format).add(1);
-        }
-        let left = **format == b'-';
-        if left {
-            *format = (*format).add(1);
-        }
-        if (**format).is_ascii_digit() {
-            (*prefix).minimum =
-                crate::value::expression::text::reovim_getdigits_int(format, false, 0);
-        }
-        if **format == b'*' {
-            let item = items.add(*current as usize);
-            (*item).kind = 4;
-            (*item).start = output;
-            (*item).minimum = resolve_stl_highlight_slot((*prefix).minimum);
-            *format = (*format).add(1);
-            *current += 1;
-            return 0;
-        }
-        if matches!(**format, b'T' | b'X') {
-            if **format == b'X' {
-                if (*prefix).minimum == 0 {
-                    let count = (*current).max(0) as usize;
-                    let prior = core::slice::from_raw_parts(items, count);
-                    if let Some(found) = find_matching_tab_close_minimum(prior) {
-                        (*prefix).minimum = found;
-                    }
-                } else {
-                    (*prefix).minimum = -(*prefix).minimum;
-                }
-            }
-            let item = items.add(*current as usize);
-            (*item).kind = 8;
-            (*item).start = output;
-            (*item).minimum = (*prefix).minimum;
-            *format = (*format).add(1);
-            *current += 1;
-            return 0;
-        }
-        if **format == b'@' {
-            *format = (*format).add(1);
-            let begin = *format;
-            let tail = core::ffi::CStr::from_ptr(begin.cast()).to_bytes();
-            let Some(label_len) = scan_stl_click_label(tail) else {
-                *format = begin.add(tail.len());
-                return -1;
-            };
-            *format = begin.add(label_len);
-            let item = items.add(*current as usize);
-            (*item).kind = 9;
-            (*item).start = output;
-            (*item).command = if capture_clicks {
-                crate::allocation::reovim_xmemdupz(begin.cast(), label_len).cast()
-            } else {
-                ptr::null_mut()
-            };
-            (*item).minimum = (*prefix).minimum;
-            *format = (*format).add(1);
-            *current += 1;
-            return 0;
-        }
-        if **format == b'.' {
-            *format = (*format).add(1);
-            if (**format).is_ascii_digit() {
-                (*prefix).maximum =
-                    crate::value::expression::text::reovim_getdigits_int(format, false, 50);
-            }
-        }
-        (*prefix).minimum = clamp_stl_min_width((*prefix).minimum, left);
-        if **format == b'(' {
-            *groups.add(*depth as usize) = *current;
-            *depth += 1;
-            let item = items.add(*current as usize);
-            (*item).kind = 2;
-            (*item).start = output;
-            (*item).minimum = (*prefix).minimum;
-            (*item).maximum = (*prefix).maximum;
-            *format = (*format).add(1);
-            *current += 1;
-            return 0;
-        }
-        if **format == b'}' && *evaluation_depth > 0 {
-            *format = (*format).add(1);
-            *evaluation_depth -= 1;
-            return 0;
-        }
+        let start_ptr = *format;
+        let input = core::ffi::CStr::from_ptr(start_ptr.cast()).to_bytes();
+        let count = (*current).max(0) as usize;
+        let prior = core::slice::from_raw_parts(items, count);
         let allowed = core::ffi::CStr::from_ptr(status_hf::allowed_items().cast()).to_bytes();
-        if !is_allowed_stl_item(allowed, **format) {
-            if **format == 0 {
-                return -1;
+        let (consumed, parsed_prefix, action) =
+            parse_stl_item_prefix(input, prior, *evaluation_depth, allowed);
+        *prefix = parsed_prefix;
+        *format = start_ptr.add(consumed);
+        match action {
+            ParsedStlPrefix::Highlight { slot } => {
+                let item = items.add(*current as usize);
+                (*item).kind = 4;
+                (*item).start = output;
+                (*item).minimum = slot;
+                *current += 1;
+                0
             }
-            *format = (*format).add(1);
-            return 0;
+            ParsedStlPrefix::TabLabel { minimum } => {
+                let item = items.add(*current as usize);
+                (*item).kind = 8;
+                (*item).start = output;
+                (*item).minimum = minimum;
+                *current += 1;
+                0
+            }
+            ParsedStlPrefix::ClickLabel {
+                label_start,
+                label_len,
+                minimum,
+            } => {
+                let item = items.add(*current as usize);
+                (*item).kind = 9;
+                (*item).start = output;
+                (*item).command = if capture_clicks {
+                    crate::allocation::reovim_xmemdupz(start_ptr.add(label_start).cast(), label_len)
+                        .cast()
+                } else {
+                    ptr::null_mut()
+                };
+                (*item).minimum = minimum;
+                *current += 1;
+                0
+            }
+            ParsedStlPrefix::GroupStart { minimum, maximum } => {
+                *groups.add(*depth as usize) = *current;
+                *depth += 1;
+                let item = items.add(*current as usize);
+                (*item).kind = 2;
+                (*item).start = output;
+                (*item).minimum = minimum;
+                (*item).maximum = maximum;
+                *current += 1;
+                0
+            }
+            ParsedStlPrefix::EvalEnd => {
+                *evaluation_depth -= 1;
+                0
+            }
+            ParsedStlPrefix::Item => 1,
+            ParsedStlPrefix::SkipInvalid => 0,
+            ParsedStlPrefix::EndOfInput => -1,
         }
-        1
     }
 }
 
@@ -1675,16 +1815,12 @@ pub unsafe extern "C" fn reovim_stl_output_item(
         (*item).kind = 0;
         let mut minimum = v.minimum;
         if !v.text.is_null() && *v.text != 0 {
-            let mut text = v.text.cast_const();
+            let mut text_bytes = core::ffi::CStr::from_ptr(v.text.cast()).to_bytes();
             if v.flag {
-                if *text != 0
-                    && *text.add(1) != 0
-                    && ((!*previous_item && *text == b',') || (*previous_flag && *text == b' '))
-                {
-                    text = text.add(1);
-                }
+                text_bytes = trim_stl_flag_prefix(text_bytes, *previous_item, *previous_flag);
                 *previous_flag = true;
             }
+            let mut text = text_bytes.as_ptr();
             let mut width = string_width(text);
             if width > 0 {
                 *previous_item = true;
@@ -1692,10 +1828,12 @@ pub unsafe extern "C" fn reovim_stl_output_item(
             if width > v.maximum {
                 while width >= v.maximum {
                     width -= character_cells(text);
-                    text = text.add(crate::grapheme::reovim_utfc_ptr2len(
+                    let step = crate::grapheme::reovim_utfc_ptr2len(
                         text,
                         crate::value::mbyte::retired::utf_composinglike,
-                    ) as usize);
+                    ) as usize;
+                    text = text.add(step);
+                    text_bytes = &text_bytes[step.min(text_bytes.len())..];
                 }
                 if *output >= output_end {
                     return false;
@@ -1704,8 +1842,9 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                 *output = (*output).add(1);
             }
             if minimum > 0 {
+                let first_is_digit = text_bytes.first().is_some_and(u8::is_ascii_digit);
                 while width < minimum && *output < output_end {
-                    if width + 1 == minimum && fill == b'-' as u32 && (*text).is_ascii_digit() {
+                    if width + 1 == minimum && fill == b'-' as u32 && first_is_digit {
                         **output = b' ';
                         *output = (*output).add(1);
                     } else {
@@ -1725,17 +1864,17 @@ pub unsafe extern "C" fn reovim_stl_output_item(
             } else {
                 minimum = -minimum;
             }
-            while *text != 0 && *output < output_end {
-                if v.fillable
-                    && *text == b' '
-                    && (!(*text.add(1)).is_ascii_digit() || fill != b'-' as u32)
-                {
+            for (i, &byte) in text_bytes.iter().enumerate() {
+                if *output >= output_end {
+                    break;
+                }
+                let next_is_digit = text_bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+                if v.fillable && byte == b' ' && (!next_is_digit || fill != b'-' as u32) {
                     *output = (*output).add(write_cell(*output, fill));
                 } else {
-                    **output = *text;
+                    **output = byte;
                     *output = (*output).add(1);
                 }
-                text = text.add(1);
             }
             if v.fold_sign >= 0 {
                 let item = items.add(*current as usize);
@@ -1752,66 +1891,18 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                 return false;
             }
             *previous_item = true;
-            let mut format = [0u8; 20];
-            let mut length = 0;
-            if v.option == b'V' {
-                format[length] = b'-';
-                length += 1;
-                minimum -= 1;
-            }
-            format[length] = b'%';
-            length += 1;
-            if v.zero_pad {
-                format[length] = b'0';
-                length += 1;
-            }
-            format[length] = b'*';
-            length += 1;
-            let base_character = if v.base == 16 { b'X' } else { b'd' };
-            format[length] = base_character;
-            length += 1;
-            let mut digits = 1;
-            let mut number = v.number;
-            while number >= v.base {
-                digits += 1;
-                number /= v.base;
-            }
-            if v.option == b'V' {
-                digits += 1;
-            }
             debug_assert!(output_end >= *output);
             let capacity = output_end.offset_from(*output) as usize + 1;
-            number = v.number;
-            let written = if digits > v.maximum {
-                digits += 2;
-                let exponent = digits - v.maximum;
-                while digits > v.maximum {
-                    number /= v.base;
-                    digits -= 1;
-                }
-                format[length] = b'>';
-                format[length + 1] = b'%';
-                format[length + 2] = base_character;
-                format_number(
-                    *output,
-                    capacity,
-                    format.as_ptr(),
-                    0,
-                    number,
-                    exponent,
-                    true,
-                )
-            } else {
-                format_number(
-                    *output,
-                    capacity,
-                    format.as_ptr(),
-                    minimum,
-                    number,
-                    0,
-                    false,
-                )
-            };
+            let out_slice = core::slice::from_raw_parts_mut(*output, capacity);
+            let written = format_stl_number(
+                out_slice,
+                v.number,
+                v.base,
+                minimum,
+                v.maximum,
+                v.zero_pad,
+                v.option == b'V',
+            );
             *output = (*output).add(written);
         } else {
             (*item).kind = 1;
@@ -3013,12 +3104,7 @@ mod layout_tests {
     }
 
     #[test]
-    fn stl_format_length_clamping_and_tab_close_lookup() {
-        assert_eq!(clamp_formatted_len(-1, 16), 0);
-        assert_eq!(clamp_formatted_len(5, 16), 5);
-        assert_eq!(clamp_formatted_len(20, 16), 15);
-        assert_eq!(clamp_formatted_len(5, 0), 0);
-
+    fn stl_tab_close_lookup_and_number_formatting() {
         let mk = |kind: i32, minimum: i32| StatusItem {
             start: core::ptr::null_mut(),
             command: core::ptr::null_mut(),
@@ -3030,6 +3116,89 @@ mod layout_tests {
         assert_eq!(find_matching_tab_close_minimum(&items), Some(3));
         assert_eq!(find_matching_tab_close_minimum(&[mk(8, -1)]), None);
         assert_eq!(find_matching_tab_close_minimum(&[]), None);
+
+        let mut buf = [0u8; 32];
+        let n = format_stl_number(&mut buf, 42, 10, 5, 10, false, false);
+        assert_eq!(&buf[..n], b"   42");
+        assert_eq!(buf[n], 0);
+
+        let n = format_stl_number(&mut buf, 42, 10, 5, 10, true, false);
+        assert_eq!(&buf[..n], b"00042");
+
+        let n = format_stl_number(&mut buf, 42, 10, -5, 10, true, false);
+        assert_eq!(&buf[..n], b"42   ");
+
+        let n = format_stl_number(&mut buf, 255, 16, 4, 10, true, false);
+        assert_eq!(&buf[..n], b"00FF");
+
+        let n = format_stl_number(&mut buf, 7, 10, 4, 10, false, true);
+        assert_eq!(&buf[..n], b"-  7");
+
+        // Overflow abbreviation: 123456 with max 4 => digits=6 > 4 => digits=8, exp=4, mantissa=12 => "12>4"
+        let n = format_stl_number(&mut buf, 123456, 10, 0, 4, false, false);
+        assert_eq!(&buf[..n], b"12>4");
+
+        // Small buffer truncation preserves NUL termination.
+        let mut tiny = [0xAAu8; 3];
+        let n = format_stl_number(&mut tiny, 12345, 10, 0, 10, false, false);
+        assert_eq!(n, 2);
+        assert_eq!(&tiny[..3], b"12\0");
+    }
+
+    #[test]
+    fn stl_item_prefix_parser_and_flag_trimming() {
+        assert_eq!(parse_stl_digits(b"123abc", 0), (123, 3));
+        assert_eq!(parse_stl_digits(b"99999999999999x", 50), (50, 14));
+
+        let allowed = b"fFlcV";
+        let (used, pref, act) = parse_stl_item_prefix(b"0-10.20f", &[], 0, allowed);
+        assert_eq!(used, 7);
+        assert!(pref.zero_pad);
+        assert_eq!(pref.minimum, -10);
+        assert_eq!(pref.maximum, 20);
+        assert_eq!(act, ParsedStlPrefix::Item);
+
+        let (used, _, act) = parse_stl_item_prefix(b"3*", &[], 0, allowed);
+        assert_eq!(used, 2);
+        assert_eq!(act, ParsedStlPrefix::Highlight { slot: 3 });
+
+        let (used, _, act) = parse_stl_item_prefix(b"2@click_fn@", &[], 0, allowed);
+        assert_eq!(used, 11);
+        assert_eq!(
+            act,
+            ParsedStlPrefix::ClickLabel {
+                label_start: 2,
+                label_len: 8,
+                minimum: 2,
+            }
+        );
+
+        let (used, _, act) = parse_stl_item_prefix(b"@unterminated", &[], 0, allowed);
+        assert_eq!(used, 13);
+        assert_eq!(act, ParsedStlPrefix::EndOfInput);
+
+        let (used, _, act) = parse_stl_item_prefix(b"12.5(", &[], 0, allowed);
+        assert_eq!(used, 5);
+        assert_eq!(
+            act,
+            ParsedStlPrefix::GroupStart {
+                minimum: 12,
+                maximum: 5,
+            }
+        );
+
+        let (used, _, act) = parse_stl_item_prefix(b"}", &[], 1, allowed);
+        assert_eq!(used, 1);
+        assert_eq!(act, ParsedStlPrefix::EvalEnd);
+
+        let (used, _, act) = parse_stl_item_prefix(b"Z", &[], 0, allowed);
+        assert_eq!(used, 1);
+        assert_eq!(act, ParsedStlPrefix::SkipInvalid);
+
+        assert_eq!(trim_stl_flag_prefix(b",RO", false, false), b"RO");
+        assert_eq!(trim_stl_flag_prefix(b",RO", true, false), b",RO");
+        assert_eq!(trim_stl_flag_prefix(b" [+]", true, true), b"[+]");
+        assert_eq!(trim_stl_flag_prefix(b",", false, false), b",");
     }
 
     #[test]
