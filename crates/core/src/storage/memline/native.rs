@@ -213,8 +213,7 @@ fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
 use message::{
     reovim_msg_end as msg_end, reovim_msg_home_replace as msg_home_replace,
-    reovim_msg_multiline as msg_multiline, reovim_msg_start as msg_start,
-    reovim_set_keep_msg as set_keep_msg, reovim_verb_msg as verb_msg,
+    reovim_msg_multiline as msg_multiline, reovim_msg_start as msg_start, reovim_verb_msg as verb_msg,
 };
 
 // File-scope state of the retired memline.c.
@@ -251,31 +250,40 @@ fn format_ml_error_message(kind: i32, number: i64) -> Option<String> {
     }
 }
 
+fn format_ml_missing_line_message(number: i64, fnum: i32, name: &str) -> String {
+    format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}")
+}
+
+fn emit_iemsg_bytes(bytes: &[u8]) {
+    let mut buf = [0u8; IOSIZE];
+    let text = format_stack_cstr(&mut buf, &[bytes]);
+    message::iemsg_cstr(text);
+}
+
 pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
-    // SAFETY: Called on the main thread; for `kind == 1`, `buf` is a live `buf_T`.
-    unsafe {
-        if let Some(text) = format_ml_error_message(kind, number) {
-            crate::message::siemsg_bytes(text.as_bytes());
-            return;
-        }
-        match kind {
-            1 => {
-                if let Some(buf_ref) = LiveBuffer::from_raw(buf) {
+    if let Some(text) = format_ml_error_message(kind, number) {
+        emit_iemsg_bytes(text.as_bytes());
+        return;
+    }
+    match kind {
+        1 => {
+            // SAFETY: Called on the main thread; `buf` is a live `buf_T` and `get_trans_bufname`
+            // writes a NUL-terminated path into `NameBuff`.
+            let text = unsafe {
+                LiveBuffer::from_raw(buf).map(|buf_ref| {
                     get_trans_bufname(buf_ref);
                     crate::paths::native::shorten_dir(NameBuff.get().cast(), 0);
                     let fnum = buf_ref.number();
                     let name = crate::logging::cstr_lossy(NameBuff.get().cast_const().cast());
-                    let text =
-                        format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}");
-                    crate::message::siemsg_bytes(text.as_bytes());
-                }
+                    format_ml_missing_line_message(number, fnum, &name)
+                })
+            };
+            if let Some(text) = text {
+                emit_iemsg_bytes(text.as_bytes());
             }
-            9 => set_keep_msg(
-                (&raw const crate::startup::globals_retired::no_lines_msg).cast(),
-                0,
-            ),
-            _ => {}
         }
+        9 => message::set_keep_msg_cstr(c"--No lines in buffer--", 0),
+        _ => {}
     }
 }
 pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
@@ -390,6 +398,63 @@ pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
         mode: meta.mode() as i32,
     })
 }
+#[inline]
+fn emit_multiline_bytes(bytes: &[u8]) {
+    let mut clear = false;
+    // SAFETY: Main-thread message subsystem upholds invariants; `bytes` is live for `msg_multiline`.
+    unsafe {
+        msg_multiline(
+            ApiString {
+                data: bytes.as_ptr().cast_mut(),
+                size: bytes.len(),
+            },
+            0,
+            false,
+            false,
+            &mut clear,
+        );
+    }
+}
+
+#[inline]
+fn apply_storage_autocmd(
+    event_id: i32,
+    fname: Option<&core::ffi::CStr>,
+    buffer: Option<LiveBuffer<'_>>,
+) {
+    let fname_ptr = fname.map_or(ptr::null(), |s| s.as_ptr().cast());
+    let (fname_io_ptr, buf_ptr) = match buffer {
+        Some(buf_ref) => (buf_ref.read(buf::FNAME).cast_const(), buf_ref.as_ptr()),
+        None => (ptr::null(), ptr::null_mut()),
+    };
+    // SAFETY: `fname_ptr` is null or a valid CStr; `buf_ptr` and `fname_io_ptr` are null or
+    // come from a live `buf_T` (`LiveBuffer`) on the main thread.
+    unsafe { apply_autocmds(event_id, fname_ptr, fname_io_ptr, false, buf_ptr) };
+}
+
+#[inline]
+fn with_buffer_display_name<R>(
+    buf_ref: LiveBuffer<'_>,
+    f: impl FnOnce(&core::ffi::CStr) -> R,
+) -> R {
+    // SAFETY: `buf_ref` is a live `buf_T` on the main thread; `buf_spname` and `buf::FNAME`
+    // yield null or a NUL-terminated buffer/static name valid across this synchronous call.
+    let name = unsafe {
+        let special = buf_spname(buf_ref.as_ptr());
+        let ptr = if special.is_null() {
+            buf_ref.read(buf::FNAME).cast_const()
+        } else {
+            special
+        };
+        if ptr.is_null() {
+            c"[NULL]"
+        } else {
+            core::ffi::CStr::from_ptr(ptr.cast())
+        }
+    };
+    f(name)
+}
+
 pub(super) fn storage_error(error: StorageError<'_>) {
     if let Some((is_iemsg, is_emsg, text)) = error.static_message() {
         if is_iemsg {
@@ -402,21 +467,13 @@ pub(super) fn storage_error(error: StorageError<'_>) {
         return;
     }
     if let StorageError::UnableToOpen(buf_ref) = error {
-        // SAFETY: Runs on the editor main thread; `LiveBuffer` guarantees a live `buf_T`.
-        unsafe {
-            let special = buf_spname(buf_ref.as_ptr());
-            let name = if special.is_null() {
-                buf_ref.read(buf::FNAME).cast_const()
-            } else {
-                special
-            };
-            crate::message::semsg_fmt(
-                c"E303: Unable to open swap file for \"%s\", recovery impossible"
-                    .as_ptr()
-                    .cast(),
-                &[crate::message::FormatArg::Str(name)],
+        with_buffer_display_name(buf_ref, |name| {
+            emsg_with_arg(
+                b"E303: Unable to open swap file for \"",
+                name,
+                b"\", recovery impossible",
             );
-        }
+        });
     }
 }
 
@@ -441,34 +498,23 @@ pub(super) fn symlink_error(name: &core::ffi::CStr) {
 }
 pub(super) use crate::paths::native::after_separator;
 pub(super) fn swap_event(name: Option<&core::ffi::CStr>) {
-    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `name_ptr` is null or a valid NUL-terminated CStr on the editor main thread.
-    unsafe {
-        apply_autocmds(
-            EVENT_SWAPEXISTS,
-            name_ptr,
-            ptr::null(),
-            false,
-            ptr::null_mut(),
-        );
-    }
+    apply_storage_autocmd(EVENT_SWAPEXISTS, name, None);
 }
 pub(super) fn recovery_start() {
     message::msg_ext_set_kind_cstr(c"list_cmd");
     message::msg_cstr(c"Swap files found:", 0);
     message::msg_puts_hl_bytes(b"\n", 0, false);
 }
+fn recovery_directory_heading(name: &core::ffi::CStr, unnamed: bool) -> Option<&'static [u8]> {
+    (name.to_bytes() == b".").then_some(if unnamed {
+        b"   In current directory:\n"
+    } else {
+        b"   Using specified name:\n"
+    })
+}
 pub(super) fn recovery_directory(name: &core::ffi::CStr, unnamed: bool) {
-    if name.to_bytes() == b"." {
-        message::msg_puts_hl_bytes(
-            if unnamed {
-                b"   In current directory:\n"
-            } else {
-                b"   Using specified name:\n"
-            },
-            0,
-            false,
-        );
+    if let Some(heading) = recovery_directory_heading(name, unnamed) {
+        message::msg_puts_hl_bytes(heading, 0, false);
     } else {
         message::msg_puts_hl_bytes(b"   In directory ", 0, false);
         // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
@@ -487,20 +533,7 @@ pub(super) fn recovery_file(count: i32, name: &core::ffi::CStr) {
         false,
     );
     message::msg_putchar_safe(i32::from(b'\n'));
-    let mut need_clear = false;
-    // SAFETY: `message` is live for the duration of `msg_multiline`, and `need_clear` is a live `&mut bool`.
-    unsafe {
-        msg_multiline(
-            ApiString {
-                data: message.as_mut_ptr(),
-                size: message.len(),
-            },
-            0,
-            false,
-            false,
-            &mut need_clear,
-        );
-    }
+    emit_multiline_bytes(&message);
 }
 pub(super) fn recovery_none() {
     crate::message::msg_puts_hl_bytes(b"      -- none --\n", 0, false);
@@ -597,20 +630,7 @@ pub(super) fn swap_dialog(message: &core::ffi::CStr, running: bool) -> i32 {
 }
 pub(super) fn swap_multiline(bytes: &[u8]) {
     message::msg_ext_set_kind_cstr(c"wmsg");
-    let mut clear = false;
-    // SAFETY: Main-thread message subsystem upholds invariants; `bytes` is live for `msg_multiline`.
-    unsafe {
-        msg_multiline(
-            ApiString {
-                data: bytes.as_ptr().cast_mut(),
-                size: bytes.len(),
-            },
-            0,
-            false,
-            false,
-            &mut clear,
-        );
-    }
+    emit_multiline_bytes(bytes);
 }
 
 pub(super) use crate::upcalls_l6_ui::ui_has_messages as recovery_external;
@@ -765,17 +785,7 @@ pub(super) fn recovery_post(event: RecoveryAutocmd, buffer: LiveBuffer<'_>) {
         RecoveryAutocmd::BufReadPost => EVENT_BUFREADPOST,
         RecoveryAutocmd::BufWinEnter => EVENT_BUFWINENTER,
     };
-    let name = buffer.read(buf::FNAME);
-    // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
-    unsafe {
-        apply_autocmds(
-            event_id,
-            ptr::null(),
-            name.cast_const(),
-            false,
-            buffer.as_ptr(),
-        );
-    }
+    apply_storage_autocmd(event_id, None, Some(buffer));
 }
 
 pub(super) fn recovery_message(msg_kind: RecoveryMessage<'_>) {
@@ -1256,5 +1266,31 @@ mod memline_tests {
         assert_eq!(z.magic_int, 0x2021_2223);
         assert_eq!(z.magic_short, 0x1213);
         assert_eq!(z.magic_char, 0x55);
+    }
+
+    #[test]
+    fn format_ml_missing_line_message_formats_buffer_and_path() {
+        use super::format_ml_missing_line_message;
+
+        assert_eq!(
+            format_ml_missing_line_message(42, 3, "src/main.rs"),
+            "E316: ml_get: Cannot find line 42in buffer 3 src/main.rs"
+        );
+    }
+
+    #[test]
+    fn recovery_directory_heading_handles_dot_and_named_paths() {
+        use super::recovery_directory_heading;
+
+        assert_eq!(
+            recovery_directory_heading(c".", true),
+            Some(b"   In current directory:\n".as_slice())
+        );
+        assert_eq!(
+            recovery_directory_heading(c".", false),
+            Some(b"   Using specified name:\n".as_slice())
+        );
+        assert_eq!(recovery_directory_heading(c"/tmp/swap", true), None);
+        assert_eq!(recovery_directory_heading(c"/tmp/swap", false), None);
     }
 }
