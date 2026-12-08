@@ -4,62 +4,47 @@ use super::{
     ranges::Exarg, substitution::reovim_vimgrep_pattern,
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup},
-    garray::string_len,
-    message::{FormatArg, emsg, semsg_fmt},
+    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz},
+    message::{emsg, emsg_cstr},
     options::strings::free_string_option,
     os_shell::utfc_ptr2len,
-    paths::{full_name_save, path_tail},
-    value::expression::text::reovim_getdigits_int,
+    paths::{full_name_save, native::path_tail_slice},
     value::{
-        Callback, List, Value, reovim_tv_list_copy, reovim_tv_list_find, reovim_tv_list_find_str,
-        reovim_tv_list_free,
+        BOOL, Callback, List, Payload, STRING, Value, reovim_tv_list_copy, reovim_tv_list_find,
+        reovim_tv_list_find_str, reovim_tv_list_free,
     },
 };
-use core::{ffi::c_void, mem, ptr, slice};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr, slice,
+};
+use reovim_base::options_consts::{EXPAND_LINE, EXPAND_PATTERN, EXPAND_PATTERN_LENGTH, OptionSet};
+use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
 pub type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
-pub(super) fn filename_error_text(kind: i32) -> *const u8 {
+pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
     match kind {
-        0 => c"E194: No alternate file name to substitute for '#'"
-            .as_ptr()
-            .cast(),
-        1 => c"E495: No autocommand file name to substitute for \"<afile>\""
-            .as_ptr()
-            .cast(),
-        2 => c"E496: No autocommand buffer number to substitute for \"<abuf>\""
-            .as_ptr()
-            .cast(),
-        3 => c"E497: No autocommand match name to substitute for \"<amatch>\""
-            .as_ptr()
-            .cast(),
-        4 => c"E498: No :source file name to substitute for \"<sfile>\""
-            .as_ptr()
-            .cast(),
-        5 => c"E489: No call stack to substitute for \"<stack>\""
-            .as_ptr()
-            .cast(),
-        6 => c"E1274: No script file name to substitute for \"<script>\""
-            .as_ptr()
-            .cast(),
-        7 => c"E842: No line number to use for \"<slnum>\""
-            .as_ptr()
-            .cast(),
-        8 => c"E961: No line number to use for \"<sflnum>\""
-            .as_ptr()
-            .cast(),
-        9 => c"E81: Using <SID> not in a script context".as_ptr().cast(),
-        10 => c"E499: Empty file name for '%' or '#', only works with \":p:h\""
-            .as_ptr()
-            .cast(),
-        11 => c"E500: Evaluates to an empty string".as_ptr().cast(),
-        12 => c"E1514: 'findfunc' did not return a List type"
-            .as_ptr()
-            .cast(),
-        14 => c"E523: Not allowed here".as_ptr().cast(),
-        15 => c"E192: Recursive use of :normal too deep".as_ptr().cast(),
-        16 => c"E25: Nvim does not have a built-in GUI".as_ptr().cast(),
-        _ => c"E474: Invalid argument".as_ptr().cast(),
+        0 => c"E194: No alternate file name to substitute for '#'",
+        1 => c"E495: No autocommand file name to substitute for \"<afile>\"",
+        2 => c"E496: No autocommand buffer number to substitute for \"<abuf>\"",
+        3 => c"E497: No autocommand match name to substitute for \"<amatch>\"",
+        4 => c"E498: No :source file name to substitute for \"<sfile>\"",
+        5 => c"E489: No call stack to substitute for \"<stack>\"",
+        6 => c"E1274: No script file name to substitute for \"<script>\"",
+        7 => c"E842: No line number to use for \"<slnum>\"",
+        8 => c"E961: No line number to use for \"<sflnum>\"",
+        9 => c"E81: Using <SID> not in a script context",
+        10 => c"E499: Empty file name for '%' or '#', only works with \":p:h\"",
+        11 => c"E500: Evaluates to an empty string",
+        12 => c"E1514: 'findfunc' did not return a List type",
+        14 => c"E523: Not allowed here",
+        15 => c"E192: Recursive use of :normal too deep",
+        16 => c"E25: Nvim does not have a built-in GUI",
+        _ => c"E474: Invalid argument",
     }
+}
+pub(super) fn filename_error_text(kind: i32) -> *const u8 {
+    filename_error_cstr(kind).as_ptr().cast()
 }
 /// Format `value` (or `<SNR>{value}_` when `script` is true) into `out`, NUL-terminating
 /// when `out` is non-empty. Returns the number of bytes written excluding the trailing NUL.
@@ -148,9 +133,7 @@ pub(crate) fn argopt_value_getter_index(before_eq: &[u8]) -> Option<usize> {
     None
 }
 
-use super::ranges::cur_buffer as buf;
 use native::id;
-use reovim_xstrdup as duplicate;
 
 /// Pure Safe Rust filename extension stripper (`:r` / `<` modifier): returns the byte length
 /// before the last `.` at or after `tail_offset`, or `bytes.len()` if none.
@@ -164,12 +147,41 @@ pub(crate) fn strip_extension_len(bytes: &[u8], tail_offset: usize) -> usize {
         bytes.len()
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArgoptAction {
+    None,
+    ValueGetter(usize),
+    FileFormatEquals,
+    DefaultArgopt,
+}
+
+fn classify_argopt(
+    before_pattern: Option<&[u8]>,
+    pat_len: usize,
+    pat_bytes: &[u8],
+) -> ArgoptAction {
+    if let Some(prefix) = before_pattern
+        && let Some(before_eq) = prefix.strip_suffix(b"=")
+    {
+        return match argopt_value_getter_index(before_eq) {
+            Some(index) => ArgoptAction::ValueGetter(index),
+            None => ArgoptAction::None,
+        };
+    }
+    if pat_len == 2 && pat_bytes.starts_with(b"ff") {
+        ArgoptAction::FileFormatEquals
+    } else {
+        ArgoptAction::DefaultArgopt
+    }
+}
+
 /// # Safety
 /// Source is terminated; used points to writable storage and remains unchanged on no match.
 pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usize) -> isize {
     // SAFETY: `src` is a valid NUL-terminated C string and `used` is writable on match.
     unsafe {
-        let bytes = slice::from_raw_parts(src, string_len(src));
+        let bytes = CStr::from_ptr(src.cast()).to_bytes();
         if let Some((idx, len)) = match_cmdline_variable(bytes) {
             *used = len;
             idx as isize
@@ -189,42 +201,45 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
 ) -> i32 {
     // SAFETY: `xp` is a live `expand_T` with valid `pattern >= line` pointers into the command line.
     unsafe {
-        const XP_LINE_OFFSET: usize = 112;
-        const XP_PATTERN_LEN_OFFSET: usize = 16;
-        let pattern = *xp.cast::<*mut u8>();
-        let line = *xp.cast::<u8>().add(XP_LINE_OFFSET).cast::<*mut u8>();
-        if pattern > line && *pattern.sub(1) == b'=' {
-            let end = pattern.sub(1);
-            let len = end.offset_from(line) as usize;
-            let before_eq = slice::from_raw_parts(line, len);
-            let Some(index) = argopt_value_getter_index(before_eq) else {
-                return 0;
-            };
-            let getter = *native::complete_getters().add(index);
-            if getter.is_none() {
-                return 0;
+        let xp_bytes = xp.cast::<u8>();
+        let pattern = xp_bytes.add(EXPAND_PATTERN).cast::<*mut u8>().read();
+        let line = xp_bytes.add(EXPAND_LINE).cast::<*mut u8>().read();
+        let pat_len = xp_bytes.add(EXPAND_PATTERN_LENGTH).cast::<usize>().read();
+        let before_pattern = (pattern > line)
+            .then(|| slice::from_raw_parts(line, pattern.offset_from(line) as usize));
+        let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        match classify_argopt(before_pattern, pat_len, pat_bytes) {
+            ArgoptAction::None => 0,
+            ArgoptAction::ValueGetter(index) => {
+                let getter = *native::complete_getters().add(index);
+                if getter.is_none() {
+                    return 0;
+                }
+                super::ex_docmd_retired::ExpandGeneric(
+                    pat, xp, regex, matches, count, getter, false,
+                );
+                1
             }
-            super::ex_docmd_retired::ExpandGeneric(pat, xp, regex, matches, count, getter, false);
-            return 1;
+            ArgoptAction::FileFormatEquals => {
+                const FILEFORMAT_EQ: &[u8] = b"fileformat=";
+                *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
+                *count = 1;
+                **matches = reovim_xmemdupz(FILEFORMAT_EQ.as_ptr().cast(), FILEFORMAT_EQ.len()).cast();
+                1
+            }
+            ArgoptAction::DefaultArgopt => {
+                super::ex_docmd_retired::ExpandGeneric(
+                    pat,
+                    xp,
+                    regex,
+                    matches,
+                    count,
+                    *native::complete_getters().add(3),
+                    false,
+                );
+                1
+            }
         }
-        if *xp.cast::<u8>().add(XP_PATTERN_LEN_OFFSET).cast::<usize>() == 2
-            && slice::from_raw_parts(pattern, string_len(pattern)).starts_with(b"ff")
-        {
-            *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
-            *count = 1;
-            **matches = duplicate(c"fileformat=".as_ptr().cast());
-            return 1;
-        }
-        super::ex_docmd_retired::ExpandGeneric(
-            pat,
-            xp,
-            regex,
-            matches,
-            count,
-            *native::complete_getters().add(3),
-            false,
-        );
-        1
     }
 }
 fn utf8_char_len(bytes: &[u8]) -> usize {
@@ -300,6 +315,20 @@ pub unsafe extern "C" fn reovim_append_command(cmd: *const u8) {
         append_command_into(io_buf, cmd_bytes);
     }
 }
+#[inline]
+fn adjust_arg_offset(
+    old_offset: isize,
+    replace_offset: usize,
+    source_len: usize,
+    repl_len: usize,
+) -> isize {
+    if replace_offset >= old_offset as usize {
+        old_offset
+    } else {
+        old_offset + repl_len.wrapping_sub(source_len) as isize
+    }
+}
+
 /// # Safety
 /// src and all Exarg pointers refer to cmdline's allocation; replacement may be separately owned or borrowed.
 pub unsafe extern "C" fn reovim_replace_cmdline(
@@ -311,45 +340,70 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
 ) -> *mut u8 {
     // SAFETY: `e` is valid, `src` points inside `*cmdline`, and `replacement` is NUL-terminated.
     unsafe {
-        let len = string_len(replacement);
-        let offset = src.offset_from(*cmdline) as usize;
-        let tail = string_len(src.add(source_len));
-        let next = if (*e).nextcmd.is_null() {
-            0
+        let e = &mut *e;
+        let old_cmdline = *cmdline;
+        let repl_bytes = CStr::from_ptr(replacement.cast()).to_bytes();
+        let len = repl_bytes.len();
+        let offset = src.offset_from(old_cmdline) as usize;
+        let tail_ptr = src.add(source_len);
+        let tail_bytes = CStr::from_ptr(tail_ptr.cast()).to_bytes();
+        let next_bytes = if e.nextcmd.is_null() {
+            None
         } else {
-            string_len((*e).nextcmd)
+            Some(CStr::from_ptr(e.nextcmd.cast()).to_bytes())
         };
-        let new = reovim_xmalloc(offset + tail + len + 3 + next).cast::<u8>();
-        ptr::copy_nonoverlapping(*cmdline, new, offset);
-        ptr::copy_nonoverlapping(replacement, new.add(offset), len);
-        ptr::copy_nonoverlapping(src.add(source_len), new.add(offset + len), tail + 1);
+        let next_len = next_bytes.map_or(0, <[u8]>::len);
+        let total_alloc = offset + tail_bytes.len() + len + 3 + next_len;
+        let new = reovim_xmalloc(total_alloc).cast::<u8>();
+        let next_start = {
+            let new_buf = slice::from_raw_parts_mut(new, total_alloc);
+            new_buf[..offset].copy_from_slice(slice::from_raw_parts(old_cmdline, offset));
+            new_buf[offset..offset + len].copy_from_slice(repl_bytes);
+            let tail_end = offset + len + tail_bytes.len() + 1;
+            new_buf[offset + len..tail_end]
+                .copy_from_slice(slice::from_raw_parts(tail_ptr, tail_bytes.len() + 1));
+            next_bytes.map(|next| {
+                let start = new_buf[..tail_end]
+                    .iter()
+                    .position(|&b| b == 0)
+                    .map_or(tail_end, |i| i + 1);
+                new_buf[start..start + next.len()].copy_from_slice(next);
+                new_buf[start + next.len()] = 0;
+                start
+            })
+        };
         let resume = new.add(offset + len);
-        if !(*e).nextcmd.is_null() {
-            let i = string_len(new) + 1;
-            ptr::copy_nonoverlapping((*e).nextcmd, new.add(i), next + 1);
-            (*e).nextcmd = new.add(i);
+        if let Some(start) = next_start {
+            e.nextcmd = new.add(start);
         }
-        (*e).cmd = new.offset((*e).cmd.offset_from(*cmdline));
-        (*e).arg = new.offset((*e).arg.offset_from(*cmdline));
-        for j in 0..(*e).argc {
-            let arg = (*e).args.add(j);
-            let old = (*arg).offset_from(*cmdline);
-            *arg = new.offset(
-                old + if offset >= old as usize {
-                    0
-                } else {
-                    len.wrapping_sub(source_len) as isize
-                },
-            );
+        e.cmd = new.offset(e.cmd.offset_from(old_cmdline));
+        e.arg = new.offset(e.arg.offset_from(old_cmdline));
+        if e.argc > 0 && !e.args.is_null() {
+            for arg in slice::from_raw_parts_mut(e.args, e.argc) {
+                let old = (*arg).offset_from(old_cmdline);
+                *arg = new.offset(adjust_arg_offset(old, offset, source_len, len));
+            }
         }
-        if !(*e).do_ecmd_cmd.is_null() && (*e).do_ecmd_cmd != native::dollar_command() {
-            (*e).do_ecmd_cmd = new.offset((*e).do_ecmd_cmd.offset_from(*cmdline));
+        if !e.do_ecmd_cmd.is_null() && e.do_ecmd_cmd != native::dollar_command() {
+            e.do_ecmd_cmd = new.offset(e.do_ecmd_cmd.offset_from(old_cmdline));
         }
-        reovim_xfree((*cmdline).cast());
+        reovim_xfree(old_cmdline.cast());
         *cmdline = new;
         resume
     }
 }
+
+fn format_makeprg_command(program: &[u8], arg: &[u8]) -> Vec<u8> {
+    if let Some(replaced) = reovim_base::text::strrep_bytes(program, b"$*", arg) {
+        return replaced;
+    }
+    let mut out = Vec::with_capacity(program.len() + 1 + arg.len());
+    out.extend_from_slice(program);
+    out.push(b' ');
+    out.extend_from_slice(arg);
+    out
+}
+
 /// # Safety
 /// Program options are read before message callbacks; new cmdline owns its terminated command.
 pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
@@ -359,37 +413,29 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
 ) -> *mut u8 {
     // SAFETY: `e`, `arg`, and `*cmdline` are valid NUL-terminated command pointers on the main thread.
     unsafe {
-        let grep = (0..4).any(|i| (*e).cmdidx == id(i));
-        if (grep || (*e).cmdidx == id(4) || (*e).cmdidx == id(5))
-            && native::grep_internal((*e).cmdidx) == 0
-        {
-            let local = *buf()
-                .cast::<u8>()
-                .add(if grep {
-                    crate::value::window::CLEANUP_B_P_GP
-                } else {
-                    crate::value::window::CLEANUP_B_P_MP
-                })
-                .cast::<*mut u8>();
-            let program = if *local == 0 {
-                if grep {
+        let cmdidx = (*e).cmdidx;
+        let grep = (0..4).any(|i| cmdidx == id(i));
+        if (grep || cmdidx == id(4) || cmdidx == id(5)) && native::grep_internal(cmdidx) == 0 {
+            let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+            let local = cur.read_cstr_bytes(FieldOffset::new(if grep {
+                crate::value::window::CLEANUP_B_P_GP
+            } else {
+                crate::value::window::CLEANUP_B_P_MP
+            }));
+            let program = if local.is_empty() {
+                let global_ptr = if grep {
                     *native::grep_program()
                 } else {
                     *native::make_program()
-                }
+                };
+                CStr::from_ptr(global_ptr.cast()).to_bytes()
             } else {
                 local
             };
             arg = crate::text::reovim_text_skipwhite(arg);
-            let mut new = reovim_base::text::strrep_cstr(program, c"$*".as_ptr().cast(), arg);
-            if new.is_null() {
-                let n = string_len(program);
-                let m = string_len(arg);
-                new = reovim_xmalloc(n + m + 2).cast();
-                ptr::copy_nonoverlapping(program, new, n);
-                *new.add(n) = b' ';
-                ptr::copy_nonoverlapping(arg, new.add(n + 1), m + 1);
-            }
+            let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
+            let formatted = format_makeprg_command(program, arg_bytes);
+            let new = reovim_xmemdupz(formatted.as_ptr().cast(), formatted.len()).cast::<u8>();
             super::ex_docmd_retired::msg_make(arg);
             reovim_xfree((*cmdline).cast());
             *cmdline = new;
@@ -398,6 +444,20 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
         arg
     }
 }
+
+/// Parses `#` / `#<` / `#N` / `#<N` filename specifiers.
+/// Returns `(index, used_bytes, is_oldfiles)`.
+fn parse_hash_spec(src: &[u8]) -> (i32, usize, bool) {
+    let is_oldfiles = src.get(1) == Some(&b'<');
+    let start = if is_oldfiles { 2 } else { 1 };
+    let (n, consumed) = reovim_base::text::getdigits_i32_bytes(&src[start..], false, 0);
+    let mut used = start + consumed;
+    if used == 2 && src.get(1) == Some(&b'-') {
+        used = 1;
+    }
+    (n, used, is_oldfiles)
+}
+
 /// # Safety
 /// Current filename/autocommand/script state and returned allocations follow Native modifier contracts.
 pub unsafe extern "C-unwind" fn reovim_eval_filename(
@@ -415,15 +475,15 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         if !escaped.is_null() {
             *escaped = 0;
         }
-        let spec = reovim_cmdline_variable(src, used);
-        if spec < 0 {
+        let src_bytes = CStr::from_ptr(src.cast()).to_bytes();
+        let Some((spec, matched_len)) = match_cmdline_variable(src_bytes) else {
             *used = 1;
             return ptr::null_mut();
-        }
+        };
+        *used = matched_len;
         if src.cast_const() > start && *src.sub(1) == b'\\' {
             *used = 0;
-            let n = string_len(src);
-            ptr::copy(src, src.sub(1), n + 1);
+            ptr::copy(src, src.sub(1), src_bytes.len() + 1);
             return ptr::null_mut();
         }
         let mut result = c"".as_ptr().cast_mut().cast::<u8>();
@@ -450,17 +510,19 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         } else {
             match spec {
                 0 => {
-                    result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
-                        .read(reovim_state::typed_refs::buf::FNAME);
-                    if result.is_null() {
+                    let cur =
+                        crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+                    let fname = cur.read(buf::FNAME);
+                    if fname.is_null() {
                         result = c"".as_ptr().cast_mut().cast();
                         valid = 0;
                     } else {
-                        tilde = *result == b'~' && *result.add(1) == 0;
+                        result = fname;
+                        tilde = cur.read_cstr_bytes(buf::FNAME) == b"~";
                     }
                 }
                 1 => {
-                    if *src.add(1) == b'#' {
+                    if src_bytes.get(1) == Some(&b'#') {
                         result = super::ex_docmd_retired::arg_all();
                         owned = result;
                         *used = 2;
@@ -469,16 +531,9 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         }
                         skip_mod = true;
                     } else {
-                        let mut p = src.add(1);
-                        if *p == b'<' {
-                            p = p.add(1);
-                        }
-                        let n = reovim_getdigits_int(&mut p, false, 0);
-                        if p == src.add(2) && *src.add(1) == b'-' {
-                            p = p.sub(1);
-                        }
-                        *used = p.offset_from(src) as usize;
-                        if *src.add(1) == b'<' && n != 0 {
+                        let (n, parsed_used, is_oldfiles) = parse_hash_spec(src_bytes);
+                        *used = parsed_used;
+                        if is_oldfiles && n != 0 {
                             if *used < 2 {
                                 *used = 1;
                                 return ptr::null_mut();
@@ -493,24 +548,25 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                                 return ptr::null_mut();
                             }
                         } else {
-                            if n == 0 && *src.add(1) == b'<' && *used > 1 {
+                            if n == 0 && is_oldfiles && *used > 1 {
                                 *used = 1;
                             }
-                            let b = super::ex_docmd_retired::buflist_findnr(n);
-                            if b.is_null() {
+                            let Some(live_b) =
+                                LiveBuffer::from_raw(super::ex_docmd_retired::buflist_findnr(n))
+                            else {
                                 *error = filename_error_text(0);
                                 return ptr::null_mut();
-                            }
+                            };
                             if !line.is_null() {
                                 *line = id(10);
                             }
-                            result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                                .read(reovim_state::typed_refs::buf::FNAME);
-                            if result.is_null() {
+                            let fname = live_b.read(buf::FNAME);
+                            if fname.is_null() {
                                 result = c"".as_ptr().cast_mut().cast();
                                 valid = 0;
                             } else {
-                                tilde = *result == b'~' && *result.add(1) == 0;
+                                result = fname;
+                                tilde = live_b.read_cstr_bytes(buf::FNAME) == b"~";
                             }
                         }
                     }
@@ -584,11 +640,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(7);
                         return ptr::null_mut();
                     }
-                    format_number_slice(
-                        &mut number,
-                        super::ex_docmd_retired::reovim_filename_source_line(),
-                        false,
-                    );
+                    format_number_slice(&mut number, l, false);
                     result = number.as_mut_ptr();
                 }
                 13 => {
@@ -598,12 +650,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         *error = filename_error_text(8);
                         return ptr::null_mut();
                     }
-                    format_number_slice(
-                        &mut number,
-                        (*native::context()).line
-                            + super::ex_docmd_retired::reovim_filename_source_line(),
-                        false,
-                    );
+                    format_number_slice(&mut number, l, false);
                     result = number.as_mut_ptr();
                 }
                 14 => {
@@ -618,11 +665,12 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     *error = c"".as_ptr().cast();
                 }
             }
-            length = string_len(result);
+            let result_bytes = CStr::from_ptr(result.cast()).to_bytes();
+            length = result_bytes.len();
             if *src.add(*used) == b'<' {
                 *used += 1;
-                let tail_off = path_tail(result).offset_from(result).max(0) as usize;
-                length = strip_extension_len(slice::from_raw_parts(result, length), tail_off);
+                let tail_off = result_bytes.len() - path_tail_slice(result_bytes).len();
+                length = strip_extension_len(result_bytes, tail_off);
             } else if !skip_mod {
                 valid |= native::modify(src, tilde, used, &mut result, &mut owned, &mut length);
                 if result.is_null() {
@@ -648,18 +696,21 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
 pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
     // SAFETY: `arg` is a NUL-terminated C string on the editor main thread.
     unsafe {
-        let mut result = duplicate(arg);
-        let mut p = result;
-        while *p != 0 {
-            if !slice::from_raw_parts(p, string_len(p)).starts_with(b"<sfile>") {
-                p = p.add(1);
+        let mut buf = CStr::from_ptr(arg.cast()).to_bytes().to_vec();
+        buf.push(0);
+        let mut pos = 0usize;
+        while pos < buf.len() - 1 {
+            if !buf[pos..buf.len() - 1].starts_with(b"<sfile>") {
+                pos += 1;
                 continue;
             }
             let mut used = 0;
             let mut error = ptr::null();
+            let start_ptr = buf.as_ptr();
+            let cur_ptr = buf.as_mut_ptr().add(pos);
             let replacement = reovim_eval_filename(
-                p,
-                result,
+                cur_ptr,
+                start_ptr,
                 &mut used,
                 ptr::null_mut(),
                 &mut error,
@@ -670,97 +721,119 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
                 if *error != 0 {
                     emsg(error);
                 }
-                reovim_xfree(result.cast());
                 return ptr::null_mut();
             }
             if replacement.is_null() {
-                p = p.add(used);
+                if used == 0 {
+                    let new_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len() - 1);
+                    buf.truncate(new_len + 1);
+                } else {
+                    pos += used;
+                }
                 continue;
             }
-            let n = string_len(result) - used + string_len(replacement) + 1;
-            let new = reovim_xmalloc(n).cast::<u8>();
-            let offset = p.offset_from(result) as usize;
-            ptr::copy_nonoverlapping(result, new, offset);
-            let len = string_len(replacement);
-            ptr::copy_nonoverlapping(replacement, new.add(offset), len + 1);
-            let resume = string_len(new);
-            let tail = p.add(used);
-            ptr::copy_nonoverlapping(tail, new.add(resume), string_len(tail) + 1);
+            let repl_bytes = CStr::from_ptr(replacement.cast()).to_bytes();
+            let repl_len = repl_bytes.len();
+            buf.splice(pos..pos + used, repl_bytes.iter().copied());
             reovim_xfree(replacement.cast());
-            reovim_xfree(result.cast());
-            result = new;
-            p = new.add(resume);
+            pos += repl_len;
         }
-        result
+        reovim_xmemdupz(buf.as_ptr().cast(), buf.len() - 1).cast()
     }
 }
-/// # Safety
-/// Exarg's argument is terminated and regex helper returns a pointer into it or NULL.
-pub unsafe extern "C" fn reovim_skip_grep_pattern(e: *mut Exarg) -> *mut u8 {
-    // SAFETY: `e` is a valid `Exarg*` with a NUL-terminated `arg` pointer.
-    unsafe {
-        let mut p = (*e).arg;
-        if *p != 0
-            && ((15..19).any(|i| (*e).cmdidx == id(i)) || native::grep_internal((*e).cmdidx) != 0)
-        {
-            p = reovim_vimgrep_pattern(p, ptr::null_mut(), ptr::null_mut());
-            if p.is_null() {
-                p = (*e).arg;
-            }
+
+fn skip_grep_pattern(e: &Exarg, arg_nonempty: bool) -> *mut u8 {
+    let mut p = e.arg;
+    if arg_nonempty
+        && ((15..19).any(|i| e.cmdidx == id(i)) || native::grep_internal(e.cmdidx) != 0)
+    {
+        p = reovim_vimgrep_pattern(p, ptr::null_mut(), ptr::null_mut());
+        if p.is_null() {
+            p = e.arg;
         }
-        p
     }
+    p
 }
+
+fn is_nextcmd_separator(
+    byte: u8,
+    cmdidx: i32,
+    argt: u32,
+    at_arg_start: bool,
+    at_at_prefix: bool,
+) -> bool {
+    (byte == b'"'
+        && argt & id(21) as u32 == 0
+        && (cmdidx != id(22) || !at_arg_start)
+        && (cmdidx != id(23) || !at_at_prefix))
+        || (byte == b'|' && !(24..27).any(|i| cmdidx == id(i)))
+        || byte == b'\n'
+}
+
 /// # Safety
 /// Argument is writable; expression and character callbacks borrow live Native state synchronously.
 pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
     // SAFETY: `e` is a valid `Exarg*` with a writable NUL-terminated `arg` buffer.
     unsafe {
-        let mut p = reovim_skip_grep_pattern(e);
+        let e_ref = &mut *e;
+        let mut p = skip_grep_pattern(e_ref, !e_ref.arg.is_null() && *e_ref.arg != 0);
         while *p != 0 {
             if *p == 22 {
-                if (*e).argt & (id(19) | id(20)) as u32 != 0 {
+                if e_ref.argt & (id(19) | id(20)) as u32 != 0 {
                     p = p.add(1);
                 } else {
-                    ptr::copy(p.add(1), p, string_len(p.add(1)) + 1);
+                    let tail_len = CStr::from_ptr(p.add(1).cast()).count_bytes();
+                    ptr::copy(p.add(1), p, tail_len + 1);
                 }
                 if *p == 0 {
                     break;
                 }
-            } else if *p == b'`' && *p.add(1) == b'=' && (*e).argt & id(20) as u32 != 0 {
+            } else if *p == b'`' && *p.add(1) == b'=' && e_ref.argt & id(20) as u32 != 0 {
                 p = p.add(2);
                 super::ex_docmd_retired::skip_expr((&raw mut p).cast(), ptr::null_mut());
                 if *p == 0 {
                     break;
                 }
-            } else if (*p == b'"'
-                && (*e).argt & id(21) as u32 == 0
-                && ((*e).cmdidx != id(22) || p != (*e).arg)
-                && ((*e).cmdidx != id(23) || p != (*e).arg.add(1) || *p.sub(1) != b'@'))
-                || (*p == b'|' && !(24..27).any(|i| (*e).cmdidx == id(i)))
-                || *p == b'\n'
-            {
+            } else if is_nextcmd_separator(
+                *p,
+                e_ref.cmdidx,
+                e_ref.argt,
+                p == e_ref.arg,
+                p == e_ref.arg.add(1) && *e_ref.arg == b'@',
+            ) {
                 // The preceding byte belongs to the command prefix even when p equals arg.
-                let cpo = *native::cpoptions();
-                if (!slice::from_raw_parts(cpo, string_len(cpo)).contains(&(id(27) as u8))
-                    || (*e).argt & id(19) as u32 == 0)
+                let cpo = CStr::from_ptr((*native::cpoptions()).cast()).to_bytes();
+                if (!cpo.contains(&(id(27) as u8)) || e_ref.argt & id(19) as u32 == 0)
                     && *p.sub(1) == b'\\'
                 {
-                    ptr::copy(p, p.sub(1), string_len(p) + 1);
+                    let tail_len = CStr::from_ptr(p.cast()).count_bytes();
+                    ptr::copy(p, p.sub(1), tail_len + 1);
                     p = p.sub(1);
                 } else {
-                    (*e).nextcmd = reovim_cmd_check_nextcmd(p);
+                    e_ref.nextcmd = reovim_cmd_check_nextcmd(p);
                     *p = 0;
                     break;
                 }
             }
             p = p.add(utfc_ptr2len(p) as usize);
         }
-        if (*e).argt & id(21) as u32 == 0 {
-            super::ex_docmd_retired::del_trailing_spaces((*e).arg);
+        if e_ref.argt & id(21) as u32 == 0 {
+            super::ex_docmd_retired::del_trailing_spaces(e_ref.arg);
         }
     }
 }
+
+fn should_escape_filename_chars(cmdidx: i32, usefilter: i32, argt: u32, escaped: i32) -> bool {
+    usefilter == 0
+        && escaped == 0
+        && !((0..6).any(|i| cmdidx == id(i)) || cmdidx == id(28) || cmdidx == id(29))
+        && argt & id(30) as u32 == 0
+}
+
+fn should_escape_bang(cmdidx: i32, usefilter: i32) -> bool {
+    usefilter != 0 || cmdidx == id(28) || cmdidx == id(29)
+}
+
 /// # Safety
 /// Wildcard and evaluation callbacks retain original option and command-line mutation order.
 pub unsafe extern "C-unwind" fn reovim_expand_filename(
@@ -770,7 +843,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
 ) -> i32 {
     // SAFETY: `e`, `*cmdline`, and `error` are valid pointers on the editor main thread.
     unsafe {
-        let mut p = reovim_skip_grep_pattern(e);
+        let mut p = skip_grep_pattern(&*e, !(*e).arg.is_null() && *(*e).arg != 0);
         let mut wild = super::ex_docmd_retired::path_has_wildcard(p);
         while *p != 0 {
             if *p == b'`' && *p.add(1) == b'=' {
@@ -803,30 +876,24 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 p = p.add(used);
                 continue;
             }
-            let repl_slice = slice::from_raw_parts(repl, string_len(repl));
+            let repl_slice = CStr::from_ptr(repl.cast()).to_bytes();
             if repl_slice.contains(&b'$') || repl_slice.contains(&b'~') {
                 let old = repl;
                 repl = super::ex_docmd_retired::expand_env_save(repl);
                 reovim_xfree(old.cast());
             }
-            if (*e).usefilter == 0
-                && escaped == 0
-                && !((0..6).any(|i| (*e).cmdidx == id(i))
-                    || (*e).cmdidx == id(28)
-                    || (*e).cmdidx == id(29))
-                && (*e).argt & id(30) as u32 == 0
-            {
+            if should_escape_filename_chars((*e).cmdidx, (*e).usefilter, (*e).argt, escaped) {
                 let esc = *native::escape_chars();
-                let esc_slice = slice::from_raw_parts(esc, string_len(esc));
-                let repl_slice = slice::from_raw_parts(repl, string_len(repl));
+                let esc_slice = CStr::from_ptr(esc.cast()).to_bytes();
+                let repl_slice = CStr::from_ptr(repl.cast()).to_bytes();
                 if repl_slice.iter().any(|b| esc_slice.contains(b)) {
                     let old = repl;
                     repl = super::ex_docmd_retired::vim_strsave_escaped(repl, esc);
                     reovim_xfree(old.cast());
                 }
             }
-            if ((*e).usefilter != 0 || (*e).cmdidx == id(28) || (*e).cmdidx == id(29))
-                && slice::from_raw_parts(repl, string_len(repl)).contains(&b'!')
+            if should_escape_bang((*e).cmdidx, (*e).usefilter)
+                && CStr::from_ptr(repl.cast()).to_bytes().contains(&b'!')
             {
                 let old = repl;
                 repl = super::ex_docmd_retired::vim_strsave_escaped(repl, c"!".as_ptr().cast());
@@ -837,8 +904,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
         }
         if (*e).argt & id(30) as u32 != 0 && (*e).usefilter == 0 {
             if wild {
-                let arg_slice = slice::from_raw_parts((*e).arg, string_len((*e).arg));
-                if arg_slice.contains(&b'$') || arg_slice.contains(&b'~') {
+                let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
+                if arg_bytes.contains(&b'$') || arg_bytes.contains(&b'~') {
                     super::ex_docmd_retired::expand_env_esc(
                         (*e).arg,
                         native::name(),
@@ -853,7 +920,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     p = ptr::null_mut();
                 }
                 if !p.is_null() {
-                    reovim_replace_cmdline(e, (*e).arg, string_len((*e).arg), p, cmdline);
+                    let arg_len = CStr::from_ptr((*e).arg.cast()).count_bytes();
+                    reovim_replace_cmdline(e, (*e).arg, arg_len, p, cmdline);
                 }
             }
             if !cfg!(unix) || !wild {
@@ -875,26 +943,19 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 if p.is_null() {
                     return 0;
                 }
-                reovim_replace_cmdline(e, (*e).arg, string_len((*e).arg), p, cmdline);
+                let arg_len = CStr::from_ptr((*e).arg.cast()).count_bytes();
+                reovim_replace_cmdline(e, (*e).arg, arg_len, p, cmdline);
                 reovim_xfree(p.cast());
             }
         }
         1
     }
 }
-fn list_len(list: Option<&List>) -> i32 {
-    list.map_or(0, |l| l.len)
-}
 /// Selects the buffer-local or global `findfunc` callback slot.
 pub fn reovim_find_callback() -> *mut Callback {
     let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-    if !cur
-        .read_cstr_bytes(reovim_state::typed_refs::buf::FIND_FUNCTION)
-        .is_empty()
-    {
-        cur.field_ptr(reovim_state::typed_refs::FieldOffset::new(
-            crate::value::window::CLEANUP_B_FFU_CB,
-        ))
+    if !cur.read_cstr_bytes(buf::FIND_FUNCTION).is_empty() {
+        cur.field_ptr(FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB))
     } else {
         native::find_callback()
     }
@@ -905,39 +966,53 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
     // SAFETY: `pattern` is NUL-terminated and main-thread findfunc callback state is initialized.
     unsafe {
         let saved = *native::context();
-        let mut args = [super::ex_docmd_retired::empty_value(); 3];
-        args[0].kind = 2;
-        args[0].data.string = pattern;
-        args[1].kind = 7;
-        args[1].data.small = complete;
-        args[2].kind = 0;
+        let mut args = [
+            Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload { string: pattern },
+            },
+            Value {
+                kind: BOOL,
+                lock: 0,
+                data: Payload { small: complete },
+            },
+            Value::unknown(),
+        ];
         *native::textlock() += 1;
         let context = super::ex_docmd_retired::get_option_sctx(id(35));
         if !context.is_null() {
             *native::context() = *context.cast();
         }
         let cb = reovim_find_callback();
-        let mut result = super::ex_docmd_retired::empty_value();
+        let mut result = Value::unknown();
         let status = native::callback_call(cb, 2, args.as_mut_ptr(), &raw mut result);
         *native::context() = saved;
         *native::textlock() -= 1;
         let mut list = ptr::null_mut();
         if status {
-            if result.kind == 4 {
+            if let Some(res_list) = TypvalRef::from_ref(&result).as_list_ptr() {
                 list = reovim_tv_list_copy(
                     ptr::null(),
-                    result.data.list,
+                    res_list,
                     false,
                     super::ex_docmd_retired::get_copyID(),
                 );
             } else {
-                emsg(filename_error_text(12));
+                emsg_cstr(filename_error_cstr(12));
             }
-            super::ex_docmd_retired::tv_clear((&raw mut result).cast());
+            TypvalMut::from_mut(&mut result).clear();
         }
         list
     }
 }
+
+fn collect_list_strings<'a>(list: ListRef<'a>) -> Vec<&'a [u8]> {
+    list.iter()
+        .filter_map(|item| item.as_str_bytes())
+        .collect()
+}
+
 /// # Safety
 /// Output matches own duplicated strings; callback result list is consumed once.
 pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
@@ -950,29 +1025,41 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
         *count = 0;
         *files = ptr::null_mut();
         let list = reovim_call_findfunc(pattern, 1);
-        if list.is_null() {
+        let Some(list_ref) = ListRef::from_ptr(list) else {
             return 0;
-        }
-        let len = list_len(list.as_ref());
-        if len == 0 {
+        };
+        let len = list_ref.len();
+        if len <= 0 {
             reovim_tv_list_free(list);
             return 0;
         }
-        *files = reovim_xmalloc(mem::size_of::<*mut u8>() * len as usize).cast();
-        let mut index = 0;
-        let mut item = (*list).first;
-        while !item.is_null() {
-            if (*item).value.kind == 2 {
-                *(*files).add(index) = duplicate((*item).value.data.string);
-                index += 1;
-            }
-            item = (*item).next;
+        let strings = collect_list_strings(list_ref);
+        let out_ptr = reovim_xmalloc(mem::size_of::<*mut u8>() * len as usize).cast::<*mut u8>();
+        let out_slice = slice::from_raw_parts_mut(out_ptr, len as usize);
+        for (slot, bytes) in out_slice.iter_mut().zip(&strings) {
+            *slot = reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
         }
-        *count = index as i32;
+        *files = out_ptr;
+        *count = strings.len() as i32;
         reovim_tv_list_free(list);
         1
     }
 }
+
+fn format_findfunc_error(more: bool, pattern: &[u8]) -> Option<std::ffi::CString> {
+    let prefix = if more {
+        b"E347: No more file \"".as_slice()
+    } else {
+        b"E345: Can't find file \"".as_slice()
+    };
+    let suffix = b"\" in path";
+    let mut msg = Vec::with_capacity(prefix.len() + pattern.len() + suffix.len());
+    msg.extend_from_slice(prefix);
+    msg.extend_from_slice(pattern);
+    msg.extend_from_slice(suffix);
+    std::ffi::CString::new(msg).ok()
+}
+
 /// # Safety
 /// Pattern storage is writable through the temporary terminator and restored after callback/error processing.
 pub unsafe extern "C-unwind" fn reovim_findfunc_file(
@@ -985,22 +1072,22 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
         let old = *arg.add(len);
         *arg.add(len) = 0;
         let list = reovim_call_findfunc(arg, 0);
-        let n = list_len(list.as_ref());
+        let n = ListRef::from_ptr(list).map_or(0, |l| l.len());
         let mut result = ptr::null_mut();
         if n == 0 {
-            semsg_fmt(
-                c"E345: Can't find file \"%s\" in path".as_ptr().cast(),
-                &[FormatArg::Str(arg)],
-            );
+            if let Some(msg) = format_findfunc_error(false, slice::from_raw_parts(arg, len)) {
+                emsg_cstr(&msg);
+            }
         } else if count > n {
-            semsg_fmt(
-                c"E347: No more file \"%s\" found in path".as_ptr().cast(),
-                &[FormatArg::Str(arg)],
-            );
+            if let Some(msg) = format_findfunc_error(true, slice::from_raw_parts(arg, len)) {
+                emsg_cstr(&msg);
+            }
         } else {
             let item = reovim_tv_list_find(list, count - 1);
-            if !item.is_null() && (*item).value.kind == 2 {
-                result = duplicate((*item).value.data.string);
+            if let Some(item_ref) = item.as_ref()
+                && let Some(bytes) = TypvalRef::from_ref(&item_ref.value).as_str_bytes()
+            {
+                result = reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
             }
         }
         if !list.is_null() {
@@ -1011,28 +1098,16 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
     }
 }
 pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
-    // SAFETY: `args` is a live option-set argument pointer on the editor main thread.
+    // SAFETY: `args` is a live `OptionSet*` on the editor main thread.
     unsafe {
-        const OPTSET_BUF_OFFSET: usize = 80;
-        const OPTSET_FLAGS_OFFSET: usize = 12;
-        let b = *args
-            .cast::<u8>()
-            .add(OPTSET_BUF_OFFSET)
-            .cast::<*mut c_void>();
-        let flags = *args.cast::<u8>().add(OPTSET_FLAGS_OFFSET).cast::<i32>();
-        let cb_slot = b
-            .cast::<u8>()
-            .add(crate::value::window::CLEANUP_B_FFU_CB)
-            .cast::<Callback>();
-        let status = if flags & id(36) != 0 {
-            native::set_callback(
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                    .read(reovim_state::typed_refs::buf::FIND_FUNCTION),
-                cb_slot,
-            )
+        let optset = &mut *args.cast::<OptionSet>();
+        let buf = LiveBuffer::from_raw(optset.buffer).expect("optset buffer is non-null");
+        let cb_slot = buf.field_ptr(FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB));
+        let status = if optset.flags & id(36) != 0 {
+            native::set_callback(buf.read(buf::FIND_FUNCTION), cb_slot)
         } else {
             let status = native::set_callback(*native::find_option(), native::find_callback());
-            if flags & id(37) == 0 {
+            if optset.flags & id(37) == 0 {
                 native::free_callback(cb_slot);
             }
             status
@@ -1040,7 +1115,7 @@ pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
         if status == 0 {
             return filename_error_text(13);
         }
-        let var = (*args.cast::<*mut c_void>()).cast::<*mut u8>();
+        let var = optset.variable.cast::<*mut u8>();
         let name = super::ex_docmd_retired::get_scriptlocal_funcname(*var);
         if !name.is_null() {
             free_string_option(*var);
@@ -1130,5 +1205,141 @@ mod tests {
         assert_eq!(strip_extension_len(b"dir.d/file.txt", 6), 10);
         assert_eq!(strip_extension_len(b"dir.d/file", 6), 10);
         assert_eq!(strip_extension_len(b"a.b.c", 0), 3);
+    }
+
+    #[test]
+    fn classify_argopt_routes_eq_ff_and_default() {
+        assert_eq!(
+            classify_argopt(Some(b"e ++ff="), 0, b""),
+            ArgoptAction::ValueGetter(0)
+        );
+        assert_eq!(
+            classify_argopt(Some(b"e ++encoding="), 3, b"utf"),
+            ArgoptAction::ValueGetter(1)
+        );
+        assert_eq!(
+            classify_argopt(Some(b"e ++unknown="), 0, b""),
+            ArgoptAction::None
+        );
+        assert_eq!(
+            classify_argopt(Some(b"e ++"), 2, b"ff"),
+            ArgoptAction::FileFormatEquals
+        );
+        assert_eq!(
+            classify_argopt(None, 3, b"enc"),
+            ArgoptAction::DefaultArgopt
+        );
+    }
+
+    #[test]
+    fn adjust_arg_offset_shifts_only_after_replacement_point() {
+        assert_eq!(adjust_arg_offset(4, 4, 2, 10), 4);
+        assert_eq!(adjust_arg_offset(2, 4, 2, 10), 2);
+        assert_eq!(adjust_arg_offset(10, 4, 2, 7), 15);
+        assert_eq!(adjust_arg_offset(10, 4, 6, 2), 6);
+    }
+
+    #[test]
+    fn format_makeprg_command_substitutes_dollar_star_or_appends() {
+        assert_eq!(
+            format_makeprg_command(b"rg --vimgrep $* --json", b"needle"),
+            b"rg --vimgrep needle --json"
+        );
+        assert_eq!(
+            format_makeprg_command(b"make", b"-j4"),
+            b"make -j4"
+        );
+    }
+
+    #[test]
+    fn parse_hash_spec_handles_alternate_and_oldfiles() {
+        assert_eq!(parse_hash_spec(b"#"), (0, 1, false));
+        assert_eq!(parse_hash_spec(b"#12x"), (12, 3, false));
+        assert_eq!(parse_hash_spec(b"#<3"), (3, 3, true));
+        assert_eq!(parse_hash_spec(b"#<0"), (0, 3, true));
+        assert_eq!(parse_hash_spec(b"#-4"), (-4, 3, false));
+        assert_eq!(parse_hash_spec(b"#-x"), (0, 1, false));
+    }
+
+    #[test]
+    fn collect_list_strings_filters_non_strings_without_unsafe() {
+        use crate::value::{ListItem, NUMBER};
+        let s1 = b"alpha.rs\0";
+        let s2 = b"beta.rs\0";
+        let mut item4 = ListItem {
+            next: ptr::null_mut(),
+            prev: ptr::null_mut(),
+            value: Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload {
+                    string: ptr::null_mut(),
+                },
+            },
+        };
+        let mut item3 = ListItem {
+            next: &raw mut item4,
+            prev: ptr::null_mut(),
+            value: Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload {
+                    string: s2.as_ptr().cast_mut(),
+                },
+            },
+        };
+        let mut item2 = ListItem {
+            next: &raw mut item3,
+            prev: ptr::null_mut(),
+            value: Value {
+                kind: NUMBER,
+                lock: 0,
+                data: Payload { number: 99 },
+            },
+        };
+        let mut item1 = ListItem {
+            next: &raw mut item2,
+            prev: ptr::null_mut(),
+            value: Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload {
+                    string: s1.as_ptr().cast_mut(),
+                },
+            },
+        };
+        let list = List {
+            first: &raw mut item1,
+            last: &raw mut item4,
+            watch: ptr::null_mut(),
+            idx_item: ptr::null_mut(),
+            copy_list: ptr::null_mut(),
+            used_next: ptr::null_mut(),
+            used_prev: ptr::null_mut(),
+            refs: 1,
+            len: 4,
+            idx: 0,
+            copy_id: 0,
+            lock: 0,
+            lua_ref: 0,
+        };
+        let collected = collect_list_strings(ListRef::from_ref(&list));
+        assert_eq!(
+            collected,
+            vec![b"alpha.rs".as_slice(), b"beta.rs".as_slice(), b"".as_slice()]
+        );
+    }
+
+    #[test]
+    fn format_findfunc_error_formats_and_rejects_interior_nul() {
+        assert_eq!(
+            format_findfunc_error(false, b"foo.rs").as_deref(),
+            Some(c"E345: Can't find file \"foo.rs\" in path")
+        );
+        assert_eq!(
+            format_findfunc_error(true, b"foo.rs").as_deref(),
+            Some(c"E347: No more file \"foo.rs\" in path")
+        );
+        assert!(format_findfunc_error(false, b"foo\0bar").is_none());
     }
 }
