@@ -216,6 +216,40 @@ pub type LiveRegMatch<'a> = LiveRef<'a, RegMatchTag>;
 /// Borrowed live mutable view of a `regmatch_T`.
 pub type LiveRegMatchMut<'a> = LiveRefMut<'a, RegMatchTag>;
 
+/// Marker tag for Neovim `memfile_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemfileTag;
+/// Borrowed live read-only view of a `memfile_T`.
+pub type LiveMemfile<'a> = LiveRef<'a, MemfileTag>;
+/// Borrowed live mutable view of a `memfile_T`.
+pub type LiveMemfileMut<'a> = LiveRefMut<'a, MemfileTag>;
+
+/// Marker tag for Neovim `exarg_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExargTag;
+/// Borrowed live read-only view of an `exarg_T`.
+pub type LiveExarg<'a> = LiveRef<'a, ExargTag>;
+
+/// Typed `memfile_T` field offsets.
+pub mod memfile {
+    use super::{FieldOffset, MemfileTag};
+    use crate::window_consts as window;
+
+    pub const DIRTY: FieldOffset<MemfileTag, i32> = FieldOffset::new(window::MEMFILE_DIRTY);
+}
+
+/// Typed `exarg_T` field offsets.
+pub mod exarg {
+    use super::{ExargTag, FieldOffset};
+    use crate::window_consts as window;
+
+    pub const COMMAND_ID: FieldOffset<ExargTag, i32> = FieldOffset::new(window::EX_COMMAND_ID);
+    pub const COMMAND_NAME: FieldOffset<ExargTag, *mut u8> =
+        FieldOffset::new(window::EX_COMMAND_NAME);
+    pub const COMMAND_FORCE: FieldOffset<ExargTag, i32> =
+        FieldOffset::new(window::EX_COMMAND_FORCE);
+}
+
 /// Typed `wininfo_T` field offsets.
 pub mod wininfo {
     use super::{FieldOffset, WinInfoTag};
@@ -1589,6 +1623,7 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_INFOS_CAPACITY);
     pub const KEYMAP_STATE: FieldOffset<BufferTag, i16> =
         FieldOffset::new(window::BUFFER_KEYMAP_STATE);
+    pub const KEYWORDS: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_KEYWORDS);
     pub const KEYWORDS_IGNORE_CASE: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_KEYWORDS_IGNORE_CASE);
     pub const LANGUAGES: FieldOffset<BufferTag, c_void> =
