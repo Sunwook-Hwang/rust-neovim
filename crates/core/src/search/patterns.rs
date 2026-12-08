@@ -1,5 +1,6 @@
 //! Search-pattern ownership and nested saves operate directly on C-owned slots.
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 #[path = "path.rs"]
 pub(crate) mod path;
 #[path = "retired.rs"]
@@ -34,7 +35,6 @@ pub struct SearchArgs {
     pub wrapped: i32,
 }
 const SEARCHHOST_CHAR_CAPACITY: usize = 33;
-const SEARCHHOST_WIN_RLCMD: usize = 1016;
 const SEARCHHOST_CAP_OPERATOR: usize = 0;
 const SEARCHHOST_CAP_CHAR: usize = 16;
 const SEARCHHOST_CAP_LENGTH: usize = 52;
@@ -42,24 +42,7 @@ const SEARCHHOST_CAP_COMPOSING: usize = 20;
 const SEARCHHOST_CAP_COUNT: usize = 68;
 const SEARCHHOST_CAP_ARG: usize = 72;
 const SEARCHHOST_OP_INCLUSIVE: usize = 17;
-const SEARCHHOST_BUF_MATCHPAIRS: usize = 10568;
-const SEARCHHOST_WIN_SCROLLOFF: usize = 1160;
-const SEARCHHOST_WIN_SIDESCROLLOFF: usize = 1152;
-const SEARCHHOST_WIN_BOTLINE: usize = 608;
-const SEARCHHOST_WIN_VIRTCOL: usize = 596;
 const SEARCHHOST_OP_MOTION: usize = 8;
-/// `offsetof(win_T, w_p_rl)`.
-pub(crate) const WIN_RIGHTLEFT: usize = 1008;
-/// `offsetof(buf_T, b_ml.ml_line_count)`.
-pub const BUF_LINES: usize = 8;
-/// `offsetof(win_T, w_topline)`.
-pub(crate) const WIN_TOPLINE: usize = 364;
-/// `offsetof(win_T, w_p_wrap)`.
-pub(crate) const WIN_WRAP: usize = 1108;
-/// `offsetof(win_T, w_leftcol)`.
-pub(crate) const WIN_LEFTCOL: usize = 384;
-/// `offsetof(win_T, w_width)`.
-pub(crate) const WIN_WIDTH: usize = 504;
 /// `FDO_SEARCH`.
 pub(crate) const FOLD_SEARCH: u32 = 64;
 
@@ -622,10 +605,11 @@ unsafe fn search_regcomp(
         if !used.is_null() {
             *used = pat;
         }
-        let w = (*retired::current_win()).cast::<u8>();
-        let rightleft = ptr::read(w.add(WIN_RIGHTLEFT).cast::<i32>()) != 0;
-        let rlcmd = ptr::read(w.add(SEARCHHOST_WIN_RLCMD).cast::<*mut u8>());
-        let new_pat = if rightleft && *rlcmd == b's' {
+        let (rightleft, rlcmd) = crate::value::window::host::curwin_live()
+            .map_or((false, ptr::null_mut()), |w| {
+                (w.read(win::RIGHTLEFT) != 0, w.read(win::RLCMD))
+            });
+        let new_pat = if rightleft && !rlcmd.is_null() && *rlcmd == b's' {
             reverse(pat)
         } else {
             duplicate(pat, len)
@@ -726,7 +710,7 @@ unsafe fn search_for_exact_line(
     unsafe {
         let mut start = 0;
         let len = crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
-        let lines = || ptr::read(buf.cast::<u8>().add(BUF_LINES).cast::<i32>());
+        let lines = || LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
         if lines() == 0 {
             return 0;
         }
@@ -969,24 +953,20 @@ export!(reovim_is_zero_width,is_zero_width,(pattern:*mut u8,len:usize,move_to:bo
 unsafe fn showmatch(c: i32) {
     // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe {
-        let w = (*retired::current_win()).cast::<u8>();
-        let so = w.add(SEARCHHOST_WIN_SCROLLOFF).cast::<i64>();
+        let Some(cw) = crate::value::window::host::curwin_live_mut() else {
+            return;
+        };
+        let so = cw.field_ptr(win::SCROLLOFF);
         let so = if *so >= 0 { so } else { retired::scrolloff() };
-        let siso = w.add(SEARCHHOST_WIN_SIDESCROLLOFF).cast::<i64>();
+        let siso = cw.field_ptr(win::SIDESCROLLOFF);
         let siso = if *siso >= 0 {
             siso
         } else {
             retired::sidescrolloff()
         };
-        let mut p = ptr::read(
-            (*retired::current_buf())
-                .cast::<u8>()
-                .add(SEARCHHOST_BUF_MATCHPAIRS)
-                .cast::<*mut u8>(),
-        );
+        let mut p = pairs();
         while *p != 0 {
-            let reverse =
-                ptr::read(w.add(WIN_RIGHTLEFT).cast::<i32>()) ^ *retired::reverse_insert();
+            let reverse = cw.read(win::RIGHTLEFT) ^ *retired::reverse_insert();
             if crate::utf8::reovim_utf_ptr2char(p) == c && reverse != 0 {
                 break;
             }
@@ -1017,33 +997,36 @@ unsafe fn showmatch(c: i32) {
             beep_match();
             return;
         }
-        let w = (*retired::current_win()).cast::<u8>();
-        if (*matched).line < ptr::read(w.add(WIN_TOPLINE).cast::<i32>())
-            || (*matched).line >= ptr::read(w.add(SEARCHHOST_WIN_BOTLINE).cast::<i32>())
-        {
+        let Some(cw) = crate::value::window::host::curwin_live() else {
+            return;
+        };
+        if (*matched).line < cw.read(win::TOPLINE) || (*matched).line >= cw.read(win::BOTLINE) {
             return;
         }
-        if ptr::read(w.add(WIN_WRAP).cast::<i32>()) == 0 {
+        if cw.read(win::WRAP) == 0 {
             let col = match_col(matched);
-            let w = (*retired::current_win()).cast::<u8>();
-            let left = ptr::read(w.add(WIN_LEFTCOL).cast::<i32>());
-            let width = ptr::read(w.add(WIN_WIDTH).cast::<i32>());
+            let Some(cw) = crate::value::window::host::curwin_live() else {
+                return;
+            };
+            let left = cw.read(win::LEFTCOL);
+            let width = cw.read(win::WIDTH);
             if col < left || col >= left + width {
                 return;
             }
         }
         let matched = *matched;
-        let position = (*retired::current_win())
+        let Some(cw_mut) = crate::value::window::host::curwin_live_mut() else {
+            return;
+        };
+        let position = cw_mut
+            .as_ptr()
             .cast::<u8>()
             .add(crate::regex::WINDOW_CURSOR)
             .cast::<crate::value::mbyte::Position>();
         let saved = *position;
         let saved_so = *so;
         let saved_siso = *siso;
-        let virtcol = (*retired::current_win())
-            .cast::<u8>()
-            .add(SEARCHHOST_WIN_VIRTCOL)
-            .cast::<i32>();
+        let virtcol = cw_mut.field_ptr(win::VIRTUAL_COLUMN);
         if reovim_base::editor_globals::dollar_vcol() >= 0
             && reovim_base::editor_globals::dollar_vcol() <= *virtcol
         {
@@ -1180,15 +1163,11 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
                         col: 0,
                         extra: 0,
                     };
-                } else {
-                    let buffer = ptr::read(
-                        (*retired::current_win())
-                            .cast::<u8>()
-                            .add(crate::regex::WINDOW_BUFFER)
-                            .cast::<*mut c_void>(),
-                    );
-                    pos.line = ptr::read(buffer.cast::<u8>().add(BUF_LINES).cast::<i32>());
-                    pos.col = crate::regex::reovim_regex_line_len(buffer, pos.line);
+                } else if let Some(buf) =
+                    crate::value::window::host::curwin_live().and_then(LiveWindow::buffer)
+                {
+                    pos.line = buf.line_count();
+                    pos.col = crate::regex::reovim_regex_line_len(buf.as_ptr(), pos.line);
                 }
             }
         }
@@ -1296,9 +1275,10 @@ unsafe fn cmdline_search_stat(
         if stat.current <= 0 {
             return;
         }
-        let w = (*retired::current_win()).cast::<u8>();
-        let reversed = ptr::read(w.add(WIN_RIGHTLEFT).cast::<i32>()) != 0
-            && *ptr::read(w.add(SEARCHHOST_WIN_RLCMD).cast::<*mut u8>()) == b's';
+        let reversed = crate::value::window::host::curwin_live().is_some_and(|w| {
+            let rlcmd = w.read(win::RLCMD);
+            w.read(win::RIGHTLEFT) != 0 && !rlcmd.is_null() && *rlcmd == b's'
+        });
         let label = format_search_stat_label(&stat, maxcount, reversed, wrapped);
         let capacity = message.len().saturating_sub(1);
         write_search_stat_right_aligned(&mut message[..capacity], &label);
@@ -1876,10 +1856,13 @@ unsafe fn show_pat_in_path(
                 *line_number += 1;
             } else {
                 *line_number += 1;
-                let buffer = *retired::current_buf();
-                if *line_number > ptr::read(buffer.cast::<u8>().add(BUF_LINES).cast::<i32>()) {
+                let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+                    break;
+                };
+                if *line_number > live_buf.line_count() {
                     break;
                 }
+                let buffer = live_buf.as_ptr();
                 text = crate::storage::memline::native::ml_get_buf(buffer, *line_number);
                 len = crate::regex::reovim_regex_line_len(buffer, *line_number) as usize;
             }
@@ -1957,7 +1940,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     let extra = if COUNT_ONLY { ptr::null_mut() } else { extra };
     // SAFETY: Caller passes valid buffer, window, position, pattern, and optional `SearchArgs`.
     unsafe {
-        let lines = || ptr::read(buf.cast::<u8>().add(BUF_LINES).cast::<i32>());
+        let lines = || LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::line_count);
         let errors = reovim_base::editor_globals::called_emsg();
         let mut local = core::mem::MaybeUninit::<MultiMatch>::uninit();
         let matched = if COUNT_ONLY && !reusable.is_null() {
@@ -2801,14 +2784,7 @@ unsafe fn do_search(
                 .add(crate::regex::WINDOW_CURSOR)
                 .cast::<Position>()
         };
-        let lines = || {
-            ptr::read(
-                (*retired::current_buf())
-                    .cast::<u8>()
-                    .add(BUF_LINES)
-                    .cast::<i32>(),
-            )
-        };
+        let lines = || crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
         let mut pos = *cursor();
         if dir == 0 {
             dir = i32::from((*slot).offset.dir);
@@ -2964,10 +2940,10 @@ unsafe fn do_search(
                         message = bytes.to_vec();
                         crate::allocation::xfree(truncated.cast());
                     }
-                    let win = (*retired::current_win()).cast::<u8>();
-                    if ptr::read(win.add(WIN_RIGHTLEFT).cast::<i32>()) != 0
-                        && **win.add(SEARCHHOST_WIN_RLCMD).cast::<*mut u8>() == b's'
-                    {
+                    if crate::value::window::host::curwin_live().is_some_and(|w| {
+                        let rlcmd = w.read(win::RLCMD);
+                        w.read(win::RIGHTLEFT) != 0 && !rlcmd.is_null() && *rlcmd == b's'
+                    }) {
                         let reversed = reverse(message.as_mut_ptr());
                         let bytes = core::ffi::CStr::from_ptr(reversed.cast()).to_bytes_with_nul();
                         message = bytes.to_vec();
@@ -3128,14 +3104,7 @@ unsafe fn findmatchlimit(
                 .add(crate::regex::WINDOW_CURSOR)
                 .cast::<Position>()
         };
-        let lines = || {
-            ptr::read(
-                (*retired::current_buf())
-                    .cast::<u8>()
-                    .add(BUF_LINES)
-                    .cast::<i32>(),
-            )
-        };
+        let lines = || crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
         let line =
             |number| crate::storage::memline::native::ml_get_buf(*retired::current_buf(), number);
         let length = |number| crate::regex::reovim_regex_line_len(*retired::current_buf(), number);
@@ -3311,8 +3280,8 @@ unsafe fn findmatchlimit(
                     break 'find false;
                 }
             }
-            let win = (*retired::current_win()).cast::<u8>();
-            if ptr::read(win.add(WIN_RIGHTLEFT).cast::<i32>()) != 0
+            if crate::value::window::host::curwin_live()
+                .is_some_and(|w| w.read(win::RIGHTLEFT) != 0)
                 && (0..128).contains(&init)
                 && b"()[]{}<>".contains(&(init as u8))
             {
@@ -3679,14 +3648,8 @@ unsafe fn magic(pat: *mut u8) -> i32 {
     }
 }
 #[inline]
-unsafe fn pairs() -> *mut u8 {
-    // SAFETY: Called on the main thread with a valid current buffer pointer.
-    unsafe {
-        *(*retired::current_buf())
-            .cast::<u8>()
-            .add(SEARCHHOST_BUF_MATCHPAIRS)
-            .cast::<*mut u8>()
-    }
+fn pairs() -> *mut u8 {
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(buf::MATCHPAIRS))
 }
 pub use crate::options::reovim_magic_isset as magic_set;
 #[inline]

@@ -1857,6 +1857,8 @@ pub mod buf {
     pub const BUFTYPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10152);
     /// `offsetof(buf_T, b_p_inf)` (`int`)
     pub const INFERCASE: FieldOffset<BufferTag, i32> = FieldOffset::new(10440);
+    /// `offsetof(buf_T, b_p_mps)` (`char *`)
+    pub const MATCHPAIRS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10568);
     /// `offsetof(buf_T, b_changed_invalid)` (`bool`)
     pub const CHANGED_INVALID: FieldOffset<BufferTag, bool> = FieldOffset::new(212);
     /// `offsetof(buf_T, changedtick_di.di_tv.vval.v_number)` (`varnumber_T` / `i64`)
@@ -2373,6 +2375,10 @@ pub mod win {
     pub const LHISTORY: FieldOffset<WindowTag, i64> = FieldOffset::new(1000);
     /// `offsetof(win_T, w_onebuf_opt.wo_rl)` (`int`)
     pub const RIGHTLEFT: FieldOffset<WindowTag, i32> = FieldOffset::new(1008);
+    /// `offsetof(win_T, w_onebuf_opt.wo_rlc)` (`char *`)
+    pub const RLCMD: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(1016);
+    /// `offsetof(win_T, w_onebuf_opt.wo_siso)` (`OptInt` / `i64`)
+    pub const SIDESCROLLOFF: FieldOffset<WindowTag, i64> = FieldOffset::new(1152);
     /// `offsetof(win_T, w_onebuf_opt.wo_cocu)` (`char *`)
     pub const CONCEALCURSOR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(1120);
     /// `offsetof(win_T, w_briopt_min)` (`int`)
@@ -3348,6 +3354,9 @@ mod tests {
         assert_aligned(buf::FULL_NAME);
         assert_aligned(buf::BUFTYPE);
         assert_aligned(buf::INFERCASE);
+        assert_aligned(buf::MATCHPAIRS);
+        assert_aligned(win::RLCMD);
+        assert_aligned(win::SIDESCROLLOFF);
         assert_aligned(buf::CHANGED_INVALID);
         assert_aligned(buf::CHANGEDTICK);
         assert_aligned(buf::MOD_SET);
