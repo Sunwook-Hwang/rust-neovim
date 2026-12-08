@@ -423,7 +423,7 @@ pub const B_P_AI: usize = 10108;
 pub const B_P_LISP: usize = 10544;
 pub const B_P_PI: usize = 10600;
 pub const B_P_TS: usize = 10696;
-pub const B_P_VTS_ARRAY: usize = 10784;
+pub const B_P_VTS_ARRAY: usize = reovim_base::window_consts::CLEANUP_B_P_VTS_ARRAY;
 
 pub const BUFFER_CHARTAB: usize = 5592;
 pub const W_VALID_CURSOR: usize = 544;

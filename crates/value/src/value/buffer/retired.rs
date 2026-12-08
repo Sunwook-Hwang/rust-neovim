@@ -52,13 +52,23 @@ const EXTMARK_NO_UNDO: i32 = 2;
 pub(super) const COB_SIZE: usize = 72;
 
 // Static C callbacks of the retired file, ported.
-pub(super) extern "C" fn native_find_nr(n: i32) -> *mut c_void {
-    // SAFETY: Looks up buffer by number on the editor main thread.
-    unsafe { buflist_findnr(n) }
+pub(super) fn did_emsg_count() -> i32 {
+    // SAFETY: `did_emsg` is a main-thread editor global counter.
+    unsafe { *super::did_emsg() }
 }
-pub(super) fn native_find_name(s: &core::ffi::CStr) -> *mut c_void {
+pub(super) fn native_find_nr(n: i32) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
+    // SAFETY: Looks up buffer by number on the editor main thread.
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buflist_findnr(n)) }
+}
+pub(super) fn native_find_name(
+    s: &core::ffi::CStr,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
     // SAFETY: `s` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe { buflist_findname_exp(s.as_ptr().cast_mut().cast()) }
+    unsafe {
+        reovim_base::typed_refs::LiveBuffer::from_raw(buflist_findname_exp(
+            s.as_ptr().cast_mut().cast(),
+        ))
+    }
 }
 pub(super) fn native_url(s: &core::ffi::CStr) -> bool {
     // SAFETY: `s` is a valid NUL-terminated path C string on the editor main thread.
@@ -76,25 +86,41 @@ pub(super) fn native_restore(a: &mut super::CobAco) {
     // SAFETY: `a` is autocmd save storage previously initialized by `native_prep`.
     unsafe { crate::autocmd::context::aucmd_restbuf((a as *mut super::CobAco).cast()) }
 }
-pub(super) fn native_buf_arg(a: super::ValueRef<'_>) -> *mut c_void {
+pub(super) fn native_buf_arg(
+    a: super::ValueRef<'_>,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
     // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { tv_get_buf_from_arg(a.as_ptr()) }
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(tv_get_buf_from_arg(a.as_ptr())) }
 }
-pub(super) fn native_get_buf(a: super::ValueRef<'_>, d: bool) -> *mut c_void {
+pub(super) fn native_get_buf(
+    a: super::ValueRef<'_>,
+    d: bool,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
     // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { tv_get_buf(a.as_ptr(), i32::from(d)) }
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(tv_get_buf(a.as_ptr(), i32::from(d))) }
 }
-pub(super) fn native_get_arg(a: super::ValueRef<'_>) -> *mut c_void {
+pub(super) fn native_get_arg(
+    a: super::ValueRef<'_>,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
     // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { get_buf_arg(a.as_ptr()) }
+    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(get_buf_arg(a.as_ptr())) }
 }
 pub(super) fn native_check_arg(a: super::ValueRef<'_>) -> bool {
     // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
     unsafe { tv_check_str_or_nr(a.as_ptr()) }
 }
-pub(super) fn native_new_buf(s: &core::ffi::CStr) -> *mut c_void {
+pub(super) fn native_new_buf(
+    s: &core::ffi::CStr,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
     // SAFETY: `s` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe { buflist_new(s.as_ptr().cast_mut().cast(), ptr::null_mut(), 1, 0) }
+    unsafe {
+        reovim_base::typed_refs::LiveBuffer::from_raw(buflist_new(
+            s.as_ptr().cast_mut().cast(),
+            ptr::null_mut(),
+            1,
+            0,
+        ))
+    }
 }
 pub(super) fn native_ensure_loaded(b: reovim_base::typed_refs::LiveBuffer<'_>) {
     // SAFETY: `b` is a live `buf_T` on the editor main thread.
@@ -134,6 +160,19 @@ pub(super) fn native_line(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) ->
 pub(super) fn native_line_len(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) -> i32 {
     // SAFETY: `b` is a live `buf_T` and `n` is a 1-based line number on the main thread.
     unsafe { ml_get_buf_len(b.as_ptr(), n) }
+}
+pub(super) fn native_line_bytes<'a>(
+    b: reovim_base::typed_refs::LiveBuffer<'a>,
+    n: i32,
+) -> &'a [u8] {
+    let ptr = native_line(b, n);
+    let len = native_line_len(b, n).max(0) as usize;
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: `ptr` points to `len` readable bytes of line `n` in live buffer `b`.
+        unsafe { core::slice::from_raw_parts(ptr, len) }
+    }
 }
 pub(super) fn native_lnum_buf(
     a: super::ValueRef<'_>,

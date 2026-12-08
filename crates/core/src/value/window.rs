@@ -1,7 +1,7 @@
 //! Window and tab queries traverse borrowed editor objects inside Rust.
 use super::*;
 use core::ffi::CStr;
-pub(crate) const WIN_CURSOR: usize = 136;
+pub(crate) const WIN_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 #[repr(C)]
 pub struct BufferRef {
     pub buffer: *mut c_void,
@@ -1006,7 +1006,7 @@ use crate::ffi::libc_ext::qsort;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
-pub const BUFFER_FULL_NAME: usize = 160;
+pub const BUFFER_FULL_NAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
 
 /// Parsed selector for `winnr([expr])` and `tabpagewinnr(tabnr [, arg])`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
