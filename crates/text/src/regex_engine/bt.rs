@@ -348,7 +348,7 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         }
         // CLASS_TAB is initialized at compile time via `const fn build_class_tab()`.
         regcomp_start(expr, flags);
-        *super::regcode() = ptr::without_provenance_mut(usize::MAX);
+        super::regcode_set(ptr::without_provenance_mut(usize::MAX));
         regc(0o234);
         let mut compiled = 0;
         if reg(0, &mut compiled).is_null() {
@@ -358,7 +358,7 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             .cast::<BtProg>();
         (*prog).in_use = false;
         regcomp_start(expr, flags);
-        *super::regcode() = prog.cast::<u8>().add(super::bt_program_offset());
+        super::regcode_set(prog.cast::<u8>().add(super::bt_program_offset()));
         regc(0o234);
         if reg(0, &mut compiled).is_null() || super::reg_toolong_get() != 0 {
             super::free(prog.cast());
@@ -457,8 +457,8 @@ unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32)
             *super::ext_out() = make_extmatch();
             for i in 0..10 {
                 let (start, len) = if (*r).single.is_null() {
-                    let a = *super::reg_startzpos().add(i);
-                    let b = *super::reg_endzpos().add(i);
+                    let a = super::zsub_get_pos(false, i);
+                    let b = super::zsub_get_pos(true, i);
                     if a.line < 0 || b.line != a.line || b.col < a.col {
                         continue;
                     }
@@ -467,8 +467,8 @@ unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32)
                         (b.col - a.col) as usize,
                     )
                 } else {
-                    let a = *super::reg_startzp().add(i);
-                    let b = *super::reg_endzp().add(i);
+                    let a = super::zsub_get_ptr(false, i);
+                    let b = super::zsub_get_ptr(true, i);
                     if a.is_null() || b.is_null() {
                         continue;
                     }
@@ -493,15 +493,11 @@ pub(super) unsafe fn bt_regexec_both(
     timed_out: *mut i32,
 ) -> i32 {
     unsafe {
-        for (array, size, initial) in [
-            (super::regstack(), 1, 2048),
-            (super::backpos(), super::backpos_size(), 64),
-        ] {
-            if (*array).data.is_null() {
-                garray::reovim_ga_init(array, size, initial);
-                garray::grow(array, initial);
-                garray::reovim_ga_set_growsize(array, initial * 8);
-            }
+        let regstack = super::regstack();
+        if (*regstack).data.is_null() {
+            garray::reovim_ga_init(regstack, 1, 2048);
+            garray::grow(regstack, 2048);
+            garray::reovim_ga_set_growsize(regstack, 2048 * 8);
         }
         let r = super::rex();
         let prog = if (*r).single.is_null() {
@@ -609,11 +605,10 @@ pub(super) unsafe fn bt_regexec_both(
             }
         }
         super::trim_line_copy_buf();
-        for (array, initial) in [(super::regstack(), 2048), (super::backpos(), 64)] {
-            if (*array).maxlen > initial {
-                garray::clear(array);
-            }
+        if (*super::regstack()).maxlen > 2048 {
+            garray::clear(super::regstack());
         }
+        super::backpos_trim();
         if result > 0 {
             if (*r).single.is_null() {
                 let m = (*r).multi;
@@ -1530,7 +1525,8 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                         if ret as usize == usize::MAX {
                             super::regsize_add(5);
                         } else {
-                            *super::regcode() = re_put_uint32(*super::regcode(), number);
+                            let next_code = re_put_uint32(super::regcode_get(), number);
+                            super::regcode_set(next_code);
                             regc(cmp);
                         }
                         return ret;

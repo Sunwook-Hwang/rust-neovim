@@ -150,10 +150,6 @@ pub const fn buffer_visual_mode() -> usize {
 pub const fn buffer_visual_want() -> usize {
     1452
 }
-#[inline(always)]
-pub const fn backpos_size() -> i32 {
-    16
-}
 #[inline]
 pub unsafe fn switch_message(pat: *const u8) {
     // SAFETY: caller supplies NUL-terminated pattern string.
@@ -949,8 +945,12 @@ pub(crate) fn regsize_add(delta: i64) {
     REGSIZE.fetch_add(delta, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn regcode() -> *mut *mut u8 {
-    REGCODE.get()
+pub(crate) fn regcode_get() -> *mut u8 {
+    REGCODE.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn regcode_set(p: *mut u8) {
+    REGCODE.store(p, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn state_ptr_get() -> *mut State {
@@ -995,21 +995,135 @@ pub(crate) fn class_tab_at(b: u8) -> i16 {
 pub(crate) fn class_tab_has(c: i32, flag: i16) -> bool {
     (0..256).contains(&c) && CLASS_TAB[c as usize] & flag != 0
 }
-#[inline(always)]
-pub(crate) fn reg_startzp() -> *mut *mut u8 {
-    REG_STARTZP.get().cast()
+/// Safe Rust storage for `\z(...\)` external submatch capture slots (replaces 4 `SyncCell<[T; 10]>` globals).
+struct ZSubmatches {
+    start_ptr: [*mut u8; 10],
+    end_ptr: [*mut u8; 10],
+    start_pos: [Pos; 10],
+    end_pos: [Pos; 10],
 }
-#[inline(always)]
-pub(crate) fn reg_endzp() -> *mut *mut u8 {
-    REG_ENDZP.get().cast()
+
+impl ZSubmatches {
+    const fn new() -> Self {
+        Self {
+            start_ptr: [ptr::null_mut(); 10],
+            end_ptr: [ptr::null_mut(); 10],
+            start_pos: [Pos { line: 0, col: 0 }; 10],
+            end_pos: [Pos { line: 0, col: 0 }; 10],
+        }
+    }
+
+    fn clear_multi(&mut self) {
+        let unset = Pos { line: -1, col: -1 };
+        self.start_pos.fill(unset);
+        self.end_pos.fill(unset);
+    }
+
+    fn clear_single(&mut self) {
+        self.start_ptr.fill(ptr::null_mut());
+        self.end_ptr.fill(ptr::null_mut());
+    }
+
+    #[inline]
+    fn get_pos(&self, end: bool, idx: usize) -> Pos {
+        if end {
+            self.end_pos[idx]
+        } else {
+            self.start_pos[idx]
+        }
+    }
+
+    #[inline]
+    fn set_pos(&mut self, end: bool, idx: usize, pos: Pos) {
+        if end {
+            self.end_pos[idx] = pos;
+        } else {
+            self.start_pos[idx] = pos;
+        }
+    }
+
+    #[inline]
+    fn swap_pos(&mut self, end: bool, idx: usize, pos: Pos) -> Pos {
+        let slot = if end {
+            &mut self.end_pos[idx]
+        } else {
+            &mut self.start_pos[idx]
+        };
+        core::mem::replace(slot, pos)
+    }
+
+    #[inline]
+    fn get_ptr(&self, end: bool, idx: usize) -> *mut u8 {
+        if end {
+            self.end_ptr[idx]
+        } else {
+            self.start_ptr[idx]
+        }
+    }
+
+    #[inline]
+    fn set_ptr(&mut self, end: bool, idx: usize, ptr: *mut u8) {
+        if end {
+            self.end_ptr[idx] = ptr;
+        } else {
+            self.start_ptr[idx] = ptr;
+        }
+    }
+
+    #[inline]
+    fn swap_ptr(&mut self, end: bool, idx: usize, ptr: *mut u8) -> *mut u8 {
+        let slot = if end {
+            &mut self.end_ptr[idx]
+        } else {
+            &mut self.start_ptr[idx]
+        };
+        core::mem::replace(slot, ptr)
+    }
 }
-#[inline(always)]
-pub(crate) fn reg_startzpos() -> *mut Pos {
-    REG_STARTZPOS.get().cast()
+
+thread_local! {
+    static Z_SUBMATCHES: core::cell::RefCell<ZSubmatches> =
+        const { core::cell::RefCell::new(ZSubmatches::new()) };
 }
-#[inline(always)]
-pub(crate) fn reg_endzpos() -> *mut Pos {
-    REG_ENDZPOS.get().cast()
+
+#[inline]
+pub(crate) fn zsub_clear_multi() {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().clear_multi());
+}
+
+#[inline]
+pub(crate) fn zsub_clear_single() {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().clear_single());
+}
+
+#[inline]
+pub(crate) fn zsub_get_pos(end: bool, idx: usize) -> Pos {
+    Z_SUBMATCHES.with(|z| z.borrow().get_pos(end, idx))
+}
+
+#[inline]
+pub(crate) fn zsub_set_pos(end: bool, idx: usize, pos: Pos) {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().set_pos(end, idx, pos));
+}
+
+#[inline]
+pub(crate) fn zsub_swap_pos(end: bool, idx: usize, pos: Pos) -> Pos {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().swap_pos(end, idx, pos))
+}
+
+#[inline]
+pub(crate) fn zsub_get_ptr(end: bool, idx: usize) -> *mut u8 {
+    Z_SUBMATCHES.with(|z| z.borrow().get_ptr(end, idx))
+}
+
+#[inline]
+pub(crate) fn zsub_set_ptr(end: bool, idx: usize, p: *mut u8) {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().set_ptr(end, idx, p));
+}
+
+#[inline]
+pub(crate) fn zsub_swap_ptr(end: bool, idx: usize, p: *mut u8) -> *mut u8 {
+    Z_SUBMATCHES.with(|z| z.borrow_mut().swap_ptr(end, idx, p))
 }
 struct LineCopyBuffer {
     buf: Vec<u8>,
@@ -1281,9 +1395,109 @@ impl Drop for SubNestingGuard {
         REOVIM_SUB_NESTING.fetch_sub(1, Ordering::Relaxed);
     }
 }
-#[inline(always)]
-pub(crate) fn backpos() -> *mut GArray {
-    BACKPOS.get()
+#[derive(Clone, Copy)]
+pub(crate) struct BackPosition {
+    pub scan: *mut u8,
+    pub saved: Saved,
+}
+
+/// Safe Rust backtracking loop-detection stack (replaces `BACKPOS: SyncCell<GArray>`).
+struct BackposStack {
+    entries: Vec<BackPosition>,
+}
+
+impl BackposStack {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn reset(&mut self) {
+        self.entries.clear();
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.entries = Vec::new();
+    }
+
+    #[inline]
+    fn trim_if_over(&mut self, max_cap: usize) {
+        if self.entries.capacity() > max_cap {
+            self.entries = Vec::new();
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> i32 {
+        self.entries.len() as i32
+    }
+
+    #[inline]
+    fn truncate(&mut self, len: i32) {
+        self.entries.truncate(len.max(0) as usize);
+    }
+
+    #[inline]
+    fn find_saved(&self, scan: *mut u8) -> Option<(usize, Saved)> {
+        self.entries
+            .iter()
+            .position(|e| e.scan == scan)
+            .map(|idx| (idx, self.entries[idx].saved))
+    }
+
+    #[inline]
+    fn set_or_push(&mut self, idx: Option<usize>, scan: *mut u8, saved: Saved) {
+        if let Some(i) = idx {
+            self.entries[i].saved = saved;
+        } else {
+            self.entries.push(BackPosition { scan, saved });
+        }
+    }
+}
+
+thread_local! {
+    static BACKPOS_STACK: core::cell::RefCell<BackposStack> =
+        const { core::cell::RefCell::new(BackposStack::new()) };
+    static BEHIND_POS_CELL: core::cell::Cell<Saved> =
+        const { core::cell::Cell::new(Saved::zeroed()) };
+}
+
+#[inline]
+pub(crate) fn backpos_reset() {
+    BACKPOS_STACK.with(|s| s.borrow_mut().reset());
+}
+
+#[inline]
+pub(crate) fn backpos_clear() {
+    BACKPOS_STACK.with(|s| s.borrow_mut().clear());
+}
+
+#[inline]
+pub(crate) fn backpos_trim() {
+    BACKPOS_STACK.with(|s| s.borrow_mut().trim_if_over(64));
+}
+
+#[inline]
+pub(crate) fn backpos_len() -> i32 {
+    BACKPOS_STACK.with(|s| s.borrow().len())
+}
+
+#[inline]
+pub(crate) fn backpos_truncate(len: i32) {
+    BACKPOS_STACK.with(|s| s.borrow_mut().truncate(len));
+}
+
+#[inline]
+pub(crate) fn backpos_find_saved(scan: *mut u8) -> Option<(usize, Saved)> {
+    BACKPOS_STACK.with(|s| s.borrow().find_saved(scan))
+}
+
+#[inline]
+pub(crate) fn backpos_set_or_push(idx: Option<usize>, scan: *mut u8, saved: Saved) {
+    BACKPOS_STACK.with(|s| s.borrow_mut().set_or_push(idx, scan, saved));
 }
 #[inline(always)]
 pub(crate) fn one_exactly_get() -> i32 {
@@ -1356,8 +1570,12 @@ pub(crate) const fn window_buffer() -> usize {
     WINDOW_BUFFER
 }
 #[inline(always)]
-pub(crate) fn behind_position() -> *mut Saved {
-    BEHIND_POS.get()
+pub(crate) fn behind_pos_get() -> Saved {
+    BEHIND_POS_CELL.with(core::cell::Cell::get)
+}
+#[inline(always)]
+pub(crate) fn behind_pos_set(v: Saved) {
+    BEHIND_POS_CELL.with(|c| c.set(v));
 }
 
 macro_rules! kernel { ($(#[$attr:meta])* $name:ident, ($($a:ident:$t:ty),*) -> $ret:ty, $body:block) => {
@@ -1963,11 +2181,9 @@ kernel!(cleanup_zsubexpr,()->(), {
         return;
     }
     if (*r).single.is_null() {
-        ptr::write_bytes(reg_startzpos(), 255, 10);
-        ptr::write_bytes(reg_endzpos(), 255, 10)
+        zsub_clear_multi();
     } else {
-        ptr::write_bytes(reg_startzp(), 0, 10);
-        ptr::write_bytes(reg_endzp(), 0, 10)
+        zsub_clear_single();
     }
     (*r).clear_z = 0;
 });
@@ -2349,30 +2565,32 @@ kernel!(use_multibytecode,(c:i32)->bool, {
     char_bytes(c) > 1 && (re_multi_type(peekchr()) != 0 || iscomposing(c))
 });
 kernel!(regc,(b:i32)->(), {
-    if *regcode() as usize == usize::MAX {
+    let p = regcode_get();
+    if p as usize == usize::MAX {
         regsize_add(1);
     } else {
-        **regcode() = b as u8;
-        *regcode() = (*regcode()).add(1);
+        *p = b as u8;
+        regcode_set(p.add(1));
     }
 });
 kernel!(regmbc,(c:i32)->(), {
-    if *regcode() as usize == usize::MAX {
+    let p = regcode_get();
+    if p as usize == usize::MAX {
         regsize_add(char_bytes(c) as i64);
     } else {
-        let n = unicode::reovim_utf_char2bytes(c, *regcode());
-        *regcode() = (*regcode()).add(n as usize);
+        let n = unicode::reovim_utf_char2bytes(c, p);
+        regcode_set(p.add(n as usize));
     }
 });
 kernel!(regnode,(op:i32)->*mut u8, {
-    let p = *regcode();
+    let p = regcode_get();
     if p as usize == usize::MAX {
         regsize_add(3);
     } else {
         *p = op as u8;
         *p.add(1) = 0;
         *p.add(2) = 0;
-        *regcode() = p.add(3);
+        regcode_set(p.add(3));
     }
     p
 });
@@ -2426,13 +2644,14 @@ kernel!(regoptail,(p:*mut u8,value:*mut u8)->(), {
 unsafe fn insert(op: i32, p: *mut u8, n: usize) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
-        if *regcode() as usize == usize::MAX {
+        let code = regcode_get();
+        if code as usize == usize::MAX {
             regsize_add(n as i64);
             return false;
         }
-        let count = (*regcode()).offset_from(p) as usize;
+        let count = code.offset_from(p) as usize;
         ptr::copy(p, p.add(n), count);
-        *regcode() = (*regcode()).add(n);
+        regcode_set(code.add(n));
         *p = op as u8;
         *p.add(1) = 0;
         *p.add(2) = 0;
@@ -2493,7 +2712,7 @@ kernel!(coll_get_char,()->i32, {
     }
     n.min(i64::from(i32::MAX)) as i32
 });
-kernel!(reg_save,(s:*mut Saved,array:*mut GArray)->(), {
+kernel!(reg_save,(s:*mut Saved)->(), {
     (*s).location = if (*rex()).single.is_null() {
         Location {
             pos: Pos {
@@ -2506,9 +2725,9 @@ kernel!(reg_save,(s:*mut Saved,array:*mut GArray)->(), {
             ptr: (*rex()).input,
         }
     };
-    (*s).len = (*array).len;
+    (*s).len = backpos_len();
 });
-kernel!(reg_restore,(s:*mut Saved,array:*mut GArray)->(), {
+kernel!(reg_restore,(s:*mut Saved)->(), {
     let r = rex();
     if (*r).single.is_null() {
         if (*r).line_number != (*s).location.pos.line {
@@ -2519,7 +2738,7 @@ kernel!(reg_restore,(s:*mut Saved,array:*mut GArray)->(), {
     } else {
         (*r).input = (*s).location.ptr
     }
-    (*array).len = (*s).len;
+    backpos_truncate((*s).len);
 });
 kernel!(reg_save_equal,(s:*const Saved)->bool, {
     let r = &*rex();
@@ -5375,7 +5594,7 @@ static RC_DID_EMSG: SyncCell<bool> = SyncCell::new(false);
 static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static REGFLAGS: AtomicU32 = AtomicU32::new(0);
 static REGSIZE: AtomicI64 = AtomicI64::new(0);
-static REGCODE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+static REGCODE: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static STATE_PTR: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 static REX: SyncCell<Rex> = SyncCell::new(Rex::zeroed());
 static RSM: SyncCell<SubMatch> = SyncCell::new(SubMatch::zeroed());
@@ -5388,10 +5607,6 @@ static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
 });
 static HAD_ENDBRACE: AtomicU16 = AtomicU16::new(0);
 static CLASS_TAB: [i16; 256] = build_class_tab();
-static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
-static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
-static REG_STARTZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
-static REG_ENDZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
 static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
 static NFA_TIMED_OUT: AtomicPtr<i32> = AtomicPtr::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
@@ -5409,17 +5624,9 @@ static CAN_F_SUBMATCH: AtomicBool = AtomicBool::new(false);
 static PREVIOUS_SUBSTITUTION_REVISION: AtomicU64 = AtomicU64::new(0);
 static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
 static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
-static BACKPOS: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 0,
-    data: ptr::null_mut(),
-});
 static ONE_EXACTLY: AtomicI32 = AtomicI32::new(0);
 static BL_MINVAL: AtomicI64 = AtomicI64::new(0);
 static BL_MAXVAL: AtomicI64 = AtomicI64::new(0);
-static BEHIND_POS: SyncCell<Saved> = SyncCell::new(Saved::zeroed());
 
 static META_FLAGS: [u8; 128] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -6281,5 +6488,65 @@ mod posix_char_class_tests {
         assert_eq!(braces.inc_and_bounds(2), (2, 1, 4));
         braces.dec(2);
         assert_eq!(braces.inc_and_bounds(2), (2, 1, 4));
+    }
+
+    #[test]
+    fn backpos_stack_zsubmatches_and_behind_pos_safe_state() {
+        let mut stack = super::BackposStack::new();
+        assert_eq!(stack.len(), 0);
+        let s1 = super::Saved {
+            location: super::Location {
+                pos: super::Pos { line: 1, col: 2 },
+            },
+            len: 0,
+        };
+        let s2 = super::Saved {
+            location: super::Location {
+                pos: super::Pos { line: 3, col: 4 },
+            },
+            len: 1,
+        };
+        let key1 = core::ptr::without_provenance_mut::<u8>(0x100);
+        let key2 = core::ptr::without_provenance_mut::<u8>(0x200);
+        assert!(stack.find_saved(key1).is_none());
+        stack.set_or_push(None, key1, s1);
+        stack.set_or_push(None, key2, s2);
+        assert_eq!(stack.len(), 2);
+        let (idx, found) = stack.find_saved(key1).expect("key1 present");
+        assert_eq!(idx, 0);
+        assert_eq!(found.len, 0);
+        stack.set_or_push(Some(idx), key1, s2);
+        assert_eq!(stack.find_saved(key1).expect("updated").1.len, 1);
+        stack.truncate(1);
+        assert_eq!(stack.len(), 1);
+        assert!(stack.find_saved(key2).is_none());
+        stack.reset();
+        assert_eq!(stack.len(), 0);
+        stack.clear();
+        assert_eq!(stack.entries.capacity(), 0);
+
+        let mut z = super::ZSubmatches::new();
+        z.clear_multi();
+        assert_eq!(z.get_pos(false, 0).line, -1);
+        assert_eq!(z.get_pos(true, 9).col, -1);
+        let prev = z.swap_pos(false, 2, super::Pos { line: 5, col: 7 });
+        assert_eq!(prev.line, -1);
+        assert_eq!(z.get_pos(false, 2).line, 5);
+        assert_eq!(z.get_pos(false, 2).col, 7);
+        z.set_pos(false, 2, prev);
+        assert_eq!(z.get_pos(false, 2).line, -1);
+        z.clear_single();
+        assert!(z.get_ptr(false, 0).is_null());
+        let old_p = z.swap_ptr(true, 3, key1);
+        assert!(old_p.is_null());
+        assert_eq!(z.get_ptr(true, 3), key1);
+
+        super::behind_pos_set(s2);
+        assert_eq!(super::behind_pos_get().len, 1);
+        super::behind_pos_set(super::Saved::zeroed());
+
+        super::regcode_set(key2);
+        assert_eq!(super::regcode_get(), key2);
+        super::regcode_set(core::ptr::null_mut());
     }
 }

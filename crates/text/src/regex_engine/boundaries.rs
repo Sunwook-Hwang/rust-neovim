@@ -25,7 +25,8 @@ export!(reovim_regex_lower,(dest:*mut i32,character:i32)->(),r,{*dest=super::cas
 export!(reovim_regex_upper,(dest:*mut i32,character:i32)->(),r,{*dest=super::case_upper(character);});
 export!(reovim_regex_free_scratch,()->(),r,{
     super::cache::drain_unreferenced();
-    reovim_base::garray::clear(super::regstack());reovim_base::garray::clear(super::backpos());
+    reovim_base::garray::clear(super::regstack());
+    super::backpos_clear();
     super::clear_line_copy_buf();
     super::clear_previous_sub();
 });
