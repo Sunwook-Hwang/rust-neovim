@@ -76,14 +76,6 @@ pub(super) static uis: SyncCell<[*mut RemoteUi; MAX_UI_COUNT]> =
     SyncCell::new([ptr::null_mut(); MAX_UI_COUNT]);
 pub(super) static ui_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
 pub(super) static ui_count: SyncCell<usize> = SyncCell::new(0);
-pub(crate) static ui_mode_idx: SyncCell<i32> = SyncCell::new(SHAPE_IDX_N);
-pub(crate) static cursor_row: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static cursor_col: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static pending_cursor_update: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static busy: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static pending_mode_info_update: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static pending_mode_update: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static cursor_grid_handle: SyncCell<i32> = SyncCell::new(DEFAULT_GRID_HANDLE);
 pub(crate) static ui_event_cbs: SyncCell<Map> = SyncCell::new(Map {
     set: Set {
         hash: MapHash {
@@ -101,18 +93,6 @@ pub(crate) static ui_event_cbs: SyncCell<Map> = SyncCell::new(Map {
 });
 /// Internalized UI capabilities (`bool ui_cb_ext[kUIExtCount]`, non-static in C).
 pub(crate) static ui_cb_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
-
-pub(crate) static has_mouse: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static pending_has_mouse: SyncCell<i32> = SyncCell::new(-1);
-pub(crate) static pending_default_colors: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static reovim_flush_was_busy: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static reovim_flush_cursor_obscured: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static reovim_beep_count: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static reovim_beep_start: SyncCell<u64> = SyncCell::new(0);
-#[allow(dead_code)]
-pub(crate) static uilog_seen: SyncCell<usize> = SyncCell::new(0);
-#[allow(dead_code)]
-pub(crate) static uilog_last_event: SyncCell<*const u8> = SyncCell::new(ptr::null());
 
 // Static C callbacks of retired `ui.c`.
 pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
