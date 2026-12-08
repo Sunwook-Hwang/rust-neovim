@@ -53,9 +53,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
 pub(super) use super::{
     reovim_lua_std_fold as nlua_foldupdate, reovim_lua_std_iconv as nlua_iconv,
     reovim_lua_std_regex_gc as regex_gc, reovim_lua_std_regex_line as regex_match_line,
-    reovim_lua_std_regex_str as regex_match_str, reovim_lua_std_regex_tostring as regex_tostring,
-    reovim_lua_std_stricmp as nlua_stricmp, reovim_lua_std_utfend as nlua_str_utf_end,
-    reovim_lua_std_utfpos as nlua_str_utf_pos, reovim_lua_std_utfstart as nlua_str_utf_start,
+    reovim_lua_std_regex_str as regex_match_str, reovim_lua_std_stricmp as nlua_stricmp,
     reovim_lua_std_with as nlua_with,
 };
 
@@ -70,16 +68,6 @@ macro_rules! entry {
         }
     };
 }
-entry!(
-    "nlua_str_utfindex",
-    entry_nlua_str_utfindex,
-    reovim_lua_std_utfindex
-);
-entry!(
-    "nlua_str_byteindex",
-    entry_nlua_str_byteindex,
-    reovim_lua_std_byteindex
-);
 entry!("nlua_regex", entry_nlua_regex, reovim_lua_std_regex);
 entry!("nlua_setvar", entry_nlua_setvar, reovim_lua_std_setvar);
 entry!("nlua_getvar", entry_nlua_getvar, reovim_lua_std_getvar);
@@ -97,33 +85,3 @@ pub unsafe extern "C" fn entry_nlua_push_errstr(
     // SAFETY: `state` and `format` satisfy the Lua/printf contract for `reovim_lua_std_push_error_va`.
     unsafe { reovim_lua_std_push_error_va(state, format, (&raw mut args).cast()) }
 }
-
-/// `static struct luaL_Reg regex_meta[]`.
-#[repr(C)]
-pub struct Reg {
-    name: *const u8,
-    function: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
-}
-unsafe impl Sync for Reg {}
-pub static reovim_lua_stdlib_regex_meta: [Reg; 5] = [
-    Reg {
-        name: c"__gc".as_ptr().cast(),
-        function: Some(regex_gc),
-    },
-    Reg {
-        name: c"__tostring".as_ptr().cast(),
-        function: Some(regex_tostring),
-    },
-    Reg {
-        name: c"match_str".as_ptr().cast(),
-        function: Some(regex_match_str),
-    },
-    Reg {
-        name: c"match_line".as_ptr().cast(),
-        function: Some(regex_match_line),
-    },
-    Reg {
-        name: core::ptr::null(),
-        function: None,
-    },
-];

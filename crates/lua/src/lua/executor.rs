@@ -279,9 +279,9 @@ unsafe fn push_values(state: *mut State, args: *mut Value, count: i32, special: 
         for index in 0..count {
             let argument = args.add(index as usize);
             if (*argument).kind == 0 {
-                lua_pushnil(state);
+                LuaStack::from_raw(state).push_nil();
             } else {
-                encode::reovim_lua_push_value(state, argument, i32::from(special));
+                encode::push_value(LuaStack::from_raw(state), argument, i32::from(special));
             }
         }
     }
@@ -1780,7 +1780,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                     lua_pushboolean(state, i32::from(result.data.small == 1))
                 }
                 _ => {
-                    encode::reovim_lua_push_value(state, &mut result, 0);
+                    encode::push_value(LuaStack::from_raw(state), &mut result, 0);
                     crate::value::typval_retired::entry_tv_clear(&mut result);
                 }
             }

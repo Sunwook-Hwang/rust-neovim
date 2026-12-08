@@ -103,7 +103,11 @@ macro_rules! api_read_scalar {
         #[inline(always)]
         unsafe fn $name(state: *mut State, idx: i32, err: *mut ApiError) -> $ret {
             // SAFETY: `state` is a live `lua_State*`, `idx` is in `1..=nargs`, and `err` is valid.
-            unsafe { super::run_conv(state, err, $fallback, |lua| $reader(lua, idx)) }
+            unsafe {
+                super::run_conv(LuaStack::from_raw(state), err, $fallback, |lua| {
+                    $reader(lua, idx)
+                })
+            }
         }
     };
 }
@@ -188,7 +192,7 @@ unsafe fn nlua_api_prologue(
     // SAFETY: Called from generated `nlua_api_*` wrappers on the main editor thread with valid
     // Lua state, `ApiError` pointer, and static NUL-terminated `api_name`.
     unsafe {
-        if lua_gettop(lstate) != nargs {
+        if LuaStack::from_raw(lstate).get_top() != nargs {
             return nlua_api_prologue_wrong_argc(nargs, err);
         }
         if flags != 0 {

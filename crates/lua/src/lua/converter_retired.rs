@@ -1,7 +1,7 @@
 //! Retired `lua/converter.c` (REOVIM_RUST_CORE): its C entry points (`nlua_push_*`,
 //! `nlua_pop_*`, `nlua_init_types`, the keydict converters) and its `static` callbacks live here.
 #![allow(non_upper_case_globals)]
-use super::encode::reovim_lua_push_value;
+use super::encode::push_value;
 use super::*;
 
 pub(super) use crate::message::reovim_internal_error as internal_error;
@@ -59,12 +59,12 @@ macro_rules! entry_conv {
         pub unsafe extern "C-unwind" fn $port(state: *mut State, $($extra: $ety,)* error: *mut ApiError) -> $ret {
             $(let _ = $extra;)*
             // SAFETY: Caller provides a live `lua_State*` and valid `ApiError*`.
-            unsafe { run_conv(state, error, $fallback, $target) }
+            unsafe { run_conv(LuaStack::from_raw(state), error, $fallback, $target) }
         }
     };
 }
 entry!("nlua_pop_typval", entry_nlua_pop_typval, (output: *mut Value) -> bool, reovim_lua_pop_value);
-entry!("nlua_push_typval", entry_nlua_push_typval, (value: *mut Value, flags: i32) -> bool, reovim_lua_push_value);
+entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: *mut Value, flags: i32) -> bool, push_value);
 entry!("nlua_push_String", entry_nlua_push_string, (text: ApiString, flags: i32) -> (), reovim_lua_push_string);
 entry_safe!("nlua_push_Integer", entry_nlua_push_integer, (number: i64, flags: i32) -> (), push_integer);
 entry_safe!("nlua_push_Float", entry_nlua_push_float, (number: f64, flags: i32) -> (), push_float);

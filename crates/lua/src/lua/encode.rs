@@ -443,23 +443,19 @@ unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
     }
 }
 
+/// Push a Native `typval_T` (`*mut Value`) onto `lua` (with optional special-table encoding).
+///
 /// # Safety
-/// State and value belong to Native; callbacks and shared layouts must remain live.
-pub unsafe extern "C-unwind" fn reovim_lua_push_value(
-    state: *mut State,
-    value: *mut Value,
-    flags: i32,
-) -> bool {
+/// `value` and its transitively reachable Vim containers must remain live on the main thread.
+pub(super) fn push_value(lua: LuaStack, value: *mut Value, flags: i32) -> bool {
     let special = flags & 1 != 0;
-    // SAFETY: Caller provides a live `lua_State*` and valid `*mut Value`.
-    let (lua, input) = unsafe { (LuaStack::from_raw(state), *value) };
     let initial = lua.get_top();
     if !lua.check_stack(initial + 2) {
         super::converter_retired::reovim_lua_stack_error(initial + 4);
         return false;
     }
-    // SAFETY: `input` and its reachable Vim containers are live on the main thread.
-    if !unsafe { encode(lua, input, special) } {
+    // SAFETY: Caller guarantees `value` and its reachable Vim containers are live on the main thread.
+    if !unsafe { encode(lua, *value, special) } {
         return false;
     }
     debug_assert_eq!(lua.get_top(), initial + 1);

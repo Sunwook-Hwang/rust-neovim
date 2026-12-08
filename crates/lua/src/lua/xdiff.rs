@@ -267,10 +267,12 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
             lua.push_integer(n as isize);
         }
         if lua.pcall(4, 1, 0) != 0 {
-            crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error(
-                p.error,
-                lua_tolstring(p.state, -1, ptr::null_mut()),
-            );
+            let err_ptr = if lua.is_string(-1) {
+                lua.bytes_at(-1).as_ptr()
+            } else {
+                ptr::null()
+            };
+            crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error(p.error, err_ptr);
             return -1;
         }
         let result = if lua.is_number(-1) {
