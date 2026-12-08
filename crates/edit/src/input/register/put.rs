@@ -102,12 +102,9 @@ unsafe fn is_terminal() -> bool {
         .is_null()
     }
 }
-use super::duplicate;
+use crate::value::operators::XmallocLineBuf;
 unsafe fn free(p: *mut u8) {
     unsafe { crate::input::free(p.cast()) }
-}
-unsafe fn allocate(n: usize) -> *mut u8 {
-    unsafe { crate::input::allocate(n).cast() }
 }
 unsafe fn cluster(p: *const u8) -> i32 {
     unsafe {
@@ -288,6 +285,90 @@ fn compute_adjusted_put_indent(
     }
 }
 
+/// Parameters describing a single line splice for blockwise put (`motion == 2`).
+struct BlockPutSpec<'a> {
+    text_col: usize,
+    deleted: usize,
+    before: usize,
+    after: usize,
+    yank: &'a [u8],
+    count: i32,
+    padding: usize,
+    short: bool,
+}
+
+/// Pure Safe Rust builder for a blockwise-put line (`motion == 2`), returning
+/// `(built_line, inserted_byte_count)` for `ml_replace` and `extmark_splice`.
+fn build_block_put_line(old: &[u8], spec: BlockPutSpec<'_>) -> (XmallocLineBuf, usize) {
+    let tail_start = (spec.text_col + spec.deleted).min(old.len());
+    let tail = &old[tail_start..];
+    let repeat_count = spec.count.max(0) as usize;
+    let mut out = XmallocLineBuf::with_capacity(
+        spec.text_col
+            + spec.before
+            + repeat_count * (spec.yank.len() + spec.padding)
+            + spec.after
+            + tail.len(),
+    );
+    out.push_slice(&old[..spec.text_col]);
+    out.push_repeat(b' ', spec.before);
+    for repeat in 0..repeat_count {
+        out.push_slice(spec.yank);
+        if (repeat + 1 < repeat_count || !spec.short) && spec.padding > 0 {
+            out.push_repeat(b' ', spec.padding);
+        }
+    }
+    out.push_repeat(b' ', spec.after);
+    out.push_slice(tail);
+    let inserted = out.len() - spec.text_col - tail.len();
+    (out, inserted)
+}
+
+/// Pure Safe Rust builder for a single-line charwise put (`motion == 0, size == 1`).
+fn build_charwise_single_put_line(
+    old: &[u8],
+    col: usize,
+    yank: &[u8],
+    count: i32,
+) -> XmallocLineBuf {
+    let split = col.min(old.len());
+    let repeat_count = count.max(0) as usize;
+    let mut out = XmallocLineBuf::with_capacity(old.len() + repeat_count * yank.len());
+    out.push_slice(&old[..split]);
+    for _ in 0..repeat_count {
+        out.push_slice(yank);
+    }
+    out.push_slice(&old[split..]);
+    out
+}
+
+/// Pure Safe Rust builder for the appended tail line of a multi-line charwise put (NUL-terminated).
+fn build_charwise_tail_line(last_yank: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(last_yank.len() + suffix.len() + 1);
+    out.extend_from_slice(last_yank);
+    out.extend_from_slice(suffix);
+    out.push(0);
+    out
+}
+
+/// Pure Safe Rust builder for the replaced head line of a multi-line charwise put.
+fn build_charwise_head_line(old_prefix: &[u8], first_yank: &[u8]) -> XmallocLineBuf {
+    let mut out = XmallocLineBuf::with_capacity(old_prefix.len() + first_yank.len());
+    out.push_slice(old_prefix);
+    out.push_slice(first_yank);
+    out
+}
+
+/// Computes `(last_line_size, total_splice_bytes)` across a multi-line put register slice.
+fn compute_put_splice_bytes(entries: &[ApiString]) -> (i32, isize) {
+    let Some((last, head)) = entries.split_last() else {
+        return (0, 0);
+    };
+    let head_bytes: isize = head.iter().map(|e| e.size as isize + 1).sum();
+    let last_size = last.size as i32;
+    (last_size, head_bytes + last_size as isize)
+}
+
 /// Clamp a post-put cursor column to `line_len`, returning `(col, extra_virtual_col)`.
 fn clamp_put_cursor_col(col: i32, line_len: i32, ve: u32) -> (i32, i32) {
     if col > line_len {
@@ -372,6 +453,7 @@ pub unsafe extern "C" fn reovim_do_put(
         if !is_terminal() && !save((*cursor()).line, (*cursor()).line + 1) {
             return;
         }
+        let mut expr_lines: Vec<ApiString> = Vec::new();
         let mut motion;
         let size;
         let width;
@@ -385,14 +467,15 @@ pub unsafe extern "C" fn reovim_do_put(
                 let (n, expr_motion) = expr_register_line_layout(expr_bytes);
                 motion = expr_motion;
                 size = n;
-                array = allocate(n * core::mem::size_of::<ApiString>()).cast();
                 let segments = split_expr_register_lines(expr_bytes);
-                for (index, (offset, seg_len)) in segments.into_iter().enumerate() {
-                    *array.add(index) = ApiString {
+                expr_lines = segments
+                    .into_iter()
+                    .map(|(offset, seg_len)| ApiString {
                         data: special.data.add(offset),
                         size: seg_len,
-                    };
-                }
+                    })
+                    .collect();
+                array = expr_lines.as_mut_ptr();
             } else {
                 size = 1;
                 array = ptr::addr_of_mut!(special);
@@ -421,19 +504,20 @@ pub unsafe extern "C" fn reovim_do_put(
                         break 'body;
                     }
                     let current = current_text();
-                    let original = current.add((*cursor()).col as usize);
-                    let mut p = original;
-                    let remaining = length((*cursor()).line) - (*cursor()).col;
-                    if direction == 1 && *p != 0 {
-                        p = p.add(cluster(p) as usize);
+                    let cur_len = length((*cursor()).line).max(0) as usize;
+                    let cur_slice = core::slice::from_raw_parts(current, cur_len);
+                    let orig_col = ((*cursor()).col.max(0) as usize).min(cur_len);
+                    let mut split_idx = orig_col;
+                    if direction == 1 && split_idx < cur_len {
+                        split_idx =
+                            (split_idx + cluster(current.add(split_idx)) as usize).min(cur_len);
                     }
-                    split = p.offset_from(current) as i32;
-                    let text =
-                        duplicate(p, (remaining - (p.offset_from(original) as i32)) as usize);
-                    append((*cursor()).line, text, 0);
-                    free(text);
-                    let text = duplicate(current_text(), split as usize);
-                    replace((*cursor()).line, text);
+                    split = split_idx as i32;
+                    let mut tail_buf = build_charwise_tail_line(&[], &cur_slice[split_idx..]);
+                    append((*cursor()).line, tail_buf.as_mut_ptr(), 0);
+                    let head_ptr =
+                        XmallocLineBuf::from_slice(&cur_slice[..split_idx]).into_xmalloc_cstr();
+                    replace((*cursor()).line, head_ptr);
                     added += 1;
                     direction = 1;
                     crate::storage::updates::reovim_update_changes(
@@ -624,33 +708,32 @@ pub unsafe extern "C" fn reovim_do_put(
                         }
                         padding = padding.max(0);
                     }
-                    let Some(next_total) =
+                    let Some(_) =
                         check_block_put_length(count, yank_length, padding, before, after)
                     else {
                         too_long();
                         break;
                     };
-                    total = next_total;
-                    let new = allocate(total + old_length as usize + 1);
-                    ptr::copy(old, new, text_col as usize);
-                    let mut out = new.add(text_col as usize);
-                    ptr::write_bytes(out, 32, before as usize);
-                    out = out.add(before as usize);
-                    for repeat in 0..count {
-                        ptr::copy(bytes.data, out, yank_length as usize);
-                        out = out.add(yank_length as usize);
-                        if (repeat < count - 1 || !short) && padding > 0 {
-                            ptr::write_bytes(out, 32, padding as usize);
-                            out = out.add(padding as usize);
-                        } else {
-                            total -= padding as usize;
-                        }
-                    }
-                    ptr::write_bytes(out, 32, after as usize);
-                    out = out.add(after as usize);
-                    let rest = old_length - text_col - deleted + 1;
-                    debug_assert!(rest >= 0);
-                    ptr::copy(old.add((text_col + deleted) as usize), out, rest as usize);
+                    let yank_slice = if yank_length <= 0 || bytes.data.is_null() {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(bytes.data, yank_length as usize)
+                    };
+                    let (built, inserted) = build_block_put_line(
+                        old_slice,
+                        BlockPutSpec {
+                            text_col: text_col as usize,
+                            deleted: deleted as usize,
+                            before: before as usize,
+                            after: after as usize,
+                            yank: yank_slice,
+                            count,
+                            padding: padding as usize,
+                            short,
+                        },
+                    );
+                    total = inserted;
+                    let new = built.into_xmalloc_cstr();
                     replace((*cursor()).line, new);
                     splice_columns(
                         (*cursor()).line - 1,
@@ -746,16 +829,21 @@ pub unsafe extern "C" fn reovim_do_put(
                                 }
                                 break;
                             }
-                            let new = allocate(total + old_length as usize + 1);
-                            ptr::copy(old, new, col as usize);
-                            let mut out = new.add(col as usize);
-                            for _ in 0..count {
-                                ptr::copy((*array).data, out, yank_length as usize);
-                                out = out.add(yank_length as usize);
-                            }
-                            ptr::copy(old.add(col as usize), out, (old_length - col + 1) as usize);
+                            let old_slice =
+                                core::slice::from_raw_parts(old, old_length.max(0) as usize);
+                            let yank_slice = core::slice::from_raw_parts(
+                                (*array).data,
+                                yank_length.max(0) as usize,
+                            );
+                            let new = build_charwise_single_put_line(
+                                old_slice,
+                                col.max(0) as usize,
+                                yank_slice,
+                                count,
+                            )
+                            .into_xmalloc_cstr();
                             replace(number, new);
-                            head_offset = head(new, out.sub(1));
+                            head_offset = head(new, new.add(col as usize + total - 1));
                             if number == (*cursor()).line {
                                 before_cursor(window());
                                 invalidate_bottom(window());
@@ -793,27 +881,31 @@ pub unsafe extern "C" fn reovim_do_put(
                         let mut index = 0;
                         if motion == 0 {
                             number = new_cursor.line;
-                            let p = line(number).add(col as usize);
-                            let remaining = length(number) - col;
-                            total = (*array.add(size - 1)).size;
-                            let new = allocate(remaining as usize + total + 1);
-                            let suffix = CStr::from_ptr(p.cast()).to_bytes_with_nul();
-                            let last = CStr::from_ptr((*array.add(size - 1)).data.cast())
-                                .to_bytes_with_nul();
-                            ptr::copy(last.as_ptr(), new, last.len());
-                            ptr::copy(suffix.as_ptr(), new.add(total), suffix.len());
-                            append(number, new, 0);
-                            new_line += 1;
-                            free(new);
-                            let old = line(number);
-                            let new = allocate(col as usize + yank_length as usize + 1);
-                            ptr::copy(old, new, col as usize);
-                            ptr::copy(
-                                (*array).data,
-                                new.add(col as usize),
-                                yank_length as usize + 1,
+                            let old_ptr = line(number);
+                            let old_len = length(number).max(0) as usize;
+                            let split_col = (col.max(0) as usize).min(old_len);
+                            let suffix = core::slice::from_raw_parts(
+                                old_ptr.add(split_col),
+                                old_len - split_col,
                             );
-                            replace(number, new);
+                            let last_entry = *array.add(size - 1);
+                            let last_bytes = if last_entry.size == 0 || last_entry.data.is_null() {
+                                &[][..]
+                            } else {
+                                core::slice::from_raw_parts(last_entry.data, last_entry.size)
+                            };
+                            let mut tail_line = build_charwise_tail_line(last_bytes, suffix);
+                            append(number, tail_line.as_mut_ptr(), 0);
+                            new_line += 1;
+                            let old_prefix = core::slice::from_raw_parts(line(number), split_col);
+                            let first_yank = if yank_length <= 0 || (*array).data.is_null() {
+                                &[][..]
+                            } else {
+                                core::slice::from_raw_parts((*array).data, yank_length as usize)
+                            };
+                            let head_ptr = build_charwise_head_line(old_prefix, first_yank)
+                                .into_xmalloc_cstr();
+                            replace(number, head_ptr);
                             (*cursor()).line = number;
                             index = 1;
                         }
@@ -875,15 +967,13 @@ pub unsafe extern "C" fn reovim_do_put(
                             }
                             index += 1;
                         }
-                        let mut bytes = 0isize;
-                        let mut last_size = 0;
-                        if motion == 0 || (motion == 1 && flags & 16 != 0) {
-                            for index in 0..size - 1 {
-                                bytes += (*array.add(index)).size as isize + 1;
-                            }
-                            last_size = (*array.add(size - 1)).size as i32;
-                            bytes += last_size as isize;
-                        }
+                        let (last_size, bytes) = if motion == 0 || (motion == 1 && flags & 16 != 0)
+                        {
+                            let entries = core::slice::from_raw_parts(array, size);
+                            compute_put_splice_bytes(entries)
+                        } else {
+                            (0, 0)
+                        };
                         if motion == 0 {
                             splice(
                                 buffer(),
@@ -1010,9 +1100,7 @@ pub unsafe extern "C" fn reovim_do_put(
         if allocated {
             free(special.data);
         }
-        if name == 61 {
-            free(array.cast());
-        }
+        drop(expr_lines);
         if !is_terminal() {
             *crate::input::buffer::buffer_hf::visual_active() = false;
         }
@@ -1126,5 +1214,67 @@ mod tests {
         assert_eq!(clamp_put_cursor_col(10, 4, 4), (4, 6));
         assert_eq!(clamp_put_cursor_col(10, 4, 0), (4, 0));
         assert_eq!(clamp_put_cursor_col(2, 4, 4), (2, 0));
+    }
+
+    #[test]
+    fn put_line_builders_and_splice_byte_counts() {
+        let (blk, ins) = build_block_put_line(
+            b"abcdef",
+            BlockPutSpec {
+                text_col: 2,
+                deleted: 1,
+                before: 1,
+                after: 2,
+                yank: b"XY",
+                count: 2,
+                padding: 1,
+                short: false,
+            },
+        );
+        assert_eq!(ins, 9);
+        assert_eq!(blk.as_slice(), b"ab XY XY   def");
+
+        // Short target line omits trailing padding on final repeat.
+        let (blk_short, ins_short) = build_block_put_line(
+            b"ab",
+            BlockPutSpec {
+                text_col: 2,
+                deleted: 0,
+                before: 1,
+                after: 0,
+                yank: b"XY",
+                count: 2,
+                padding: 2,
+                short: true,
+            },
+        );
+        assert_eq!(ins_short, 7);
+        assert_eq!(blk_short.as_slice(), b"ab XY  XY");
+
+        let single = build_charwise_single_put_line(b"abef", 2, b"cd", 2);
+        assert_eq!(single.as_slice(), b"abcdcdef");
+
+        assert_eq!(build_charwise_tail_line(b"tail", b"rest"), b"tailrest\0");
+        assert_eq!(
+            build_charwise_head_line(b"pre", b"first").as_slice(),
+            b"prefirst"
+        );
+
+        let entries = [
+            ApiString {
+                data: core::ptr::null_mut(),
+                size: 3,
+            },
+            ApiString {
+                data: core::ptr::null_mut(),
+                size: 5,
+            },
+            ApiString {
+                data: core::ptr::null_mut(),
+                size: 2,
+            },
+        ];
+        assert_eq!(compute_put_splice_bytes(&entries), (2, 12));
+        assert_eq!(compute_put_splice_bytes(&[]), (0, 0));
     }
 }

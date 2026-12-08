@@ -72,7 +72,7 @@ impl XmallocLineBuf {
     }
 
     #[cfg(test)]
-    fn as_slice(&self) -> &[u8] {
+    pub(crate) fn as_slice(&self) -> &[u8] {
         &self.0
     }
 
