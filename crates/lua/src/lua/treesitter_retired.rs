@@ -276,25 +276,17 @@ pub(super) fn reovim_ts_language_remove(name: &[u8]) -> bool {
     }
 }
 
-unsafe extern "C-unwind" fn tslua_remove_lang(state: *mut State) -> i32 {
+extern "C-unwind" fn tslua_remove_lang(lua: crate::lua::stack::LuaStack) -> i32 {
     reaper_drain(false);
-    // SAFETY: `state` is a valid LuaJIT state passed by Lua callback invocation.
-    unsafe { language::reovim_ts_remove_language(state) }
+    language::reovim_ts_remove_language(lua)
 }
 
-unsafe extern "C-unwind" fn tslua_get_language_version(state: *mut State) -> i32 {
-    // SAFETY: `state` is a valid LuaJIT state passed by Lua callback invocation.
-    unsafe { language::reovim_ts_language_version(state, TREE_SITTER_LANGUAGE_VERSION as i32) }
+extern "C-unwind" fn tslua_get_language_version(lua: crate::lua::stack::LuaStack) -> i32 {
+    language::reovim_ts_language_version(lua, TREE_SITTER_LANGUAGE_VERSION as i32)
 }
 
-unsafe extern "C-unwind" fn tslua_get_minimum_language_version(state: *mut State) -> i32 {
-    // SAFETY: `state` is a valid LuaJIT state passed by Lua callback invocation.
-    unsafe {
-        language::reovim_ts_language_version(
-            state,
-            TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION as i32,
-        )
-    }
+extern "C-unwind" fn tslua_get_minimum_language_version(lua: crate::lua::stack::LuaStack) -> i32 {
+    language::reovim_ts_language_version(lua, TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION as i32)
 }
 
 // Lua metatable tables previously in `lua/treesitter.c`.

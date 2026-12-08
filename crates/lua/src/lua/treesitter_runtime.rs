@@ -8,7 +8,7 @@ pub struct Meta {
 #[repr(C)]
 pub struct Registration {
     pub(super) name: *const u8,
-    pub(super) callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
+    pub(super) callback: crate::lua::stack::SafeLuaFn,
 }
 use crate::ffi::{
     luajit::{lua_isstring, luaL_newmetatable, luaL_register},
@@ -28,12 +28,13 @@ pub unsafe extern "C-unwind" fn reovim_ts_load_wasm(
 }
 /// # Safety
 /// The state and retained language map satisfy the original add-language contract.
-pub unsafe extern "C-unwind" fn reovim_ts_add_object(state: *mut State) -> i32 {
-    unsafe { language::reovim_ts_add_language(state, false) }
+pub extern "C-unwind" fn reovim_ts_add_object(lua: LuaStack) -> i32 {
+    // SAFETY: `lua` wraps a live `lua_State*` passed by LuaJIT.
+    unsafe { language::reovim_ts_add_language(lua.as_ptr(), false) }
 }
-/// # Safety
-/// Parser userdata acquires its metatable only after language assignment succeeds.
-pub unsafe extern "C-unwind" fn reovim_ts_push_parser(state: *mut State) -> i32 {
+pub extern "C-unwind" fn reovim_ts_push_parser(lua: LuaStack) -> i32 {
+    let state = lua.as_ptr();
+    // SAFETY: `state` is a live `lua_State*`; parser userdata gets its metatable after language assignment.
     unsafe {
         let lang = language::reovim_ts_language_check(state, 1);
         let userdata = lua_newuserdata(state, size_of::<*mut c_void>()).cast::<*mut c_void>();
@@ -50,7 +51,9 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_parser(state: *mut State) -> i32 
 }
 /// # Safety
 /// Query source is retained on the Lua stack throughout parsing and error formatting.
-pub unsafe extern "C-unwind" fn reovim_ts_parse_query(state: *mut State) -> i32 {
+pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
+    let state = lua.as_ptr();
+    // SAFETY: `state` is a live `lua_State*`; query source stays rooted on the Lua stack.
     unsafe {
         if lua_gettop(state) < 2 || lua_isstring(state, 1) == 0 || lua_isstring(state, 2) == 0 {
             return luaL_error(state, c"string expected".as_ptr().cast());
@@ -118,11 +121,14 @@ pub unsafe extern "C-unwind" fn reovim_ts_initialize(state: *mut State) {
 /// # Safety
 /// Native registrations stay live and operate on the library table atop the Lua stack.
 pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
-    unsafe {
-        reovim_ts_initialize(state);
-        for r in retired::registrations() {
-            lua_pushcclosure(state, r.callback, 0);
-            lua_setfield(state, -2, r.name);
-        }
+    // SAFETY: `state` is a live `lua_State*` with the library table at stack top.
+    let lua = unsafe { LuaStack::from_raw(state) };
+    // SAFETY: `state` is live and `reovim_ts_initialize` initializes static metatables.
+    unsafe { reovim_ts_initialize(state) };
+    for r in retired::registrations() {
+        lua.push_cclosure(r.callback, 0);
+        // SAFETY: `r.name` is a static NUL-terminated C string from `REGISTRATIONS`.
+        let name = unsafe { core::ffi::CStr::from_ptr(r.name.cast()) };
+        lua.set_field(-2, name);
     }
 }

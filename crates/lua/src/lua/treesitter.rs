@@ -1176,54 +1176,58 @@ unsafe fn step_gc_for_large_tree(state: *mut State, tree: *const c_void) {
         lua_gc(state, LUA_GCSTEP, kib);
     }
 }
-binding!(reovim_ts_push_querycursor, (s), {
-    let node = reovim_ts_node_check(s, 1);
-    let query = reovim_ts_query_check(s, 2);
-    let cursor = ts_query_cursor_new();
-    if lua_gettop(s) >= 3 && lua_type(s, 3) != NIL && lua_type(s, 3) != TABLE {
-        luaL_argerror(s, 3, c"table expected".as_ptr().cast());
-    }
-    let mut coordinates = [0; 4];
-    for (i, name) in [c"start_row", c"start_col", c"end_row", c"end_col"]
-        .iter()
-        .enumerate()
-    {
-        lua_getfield(s, 3, name.as_ptr().cast());
-        coordinates[i] = luaL_checkinteger(s, -1) as u32;
+pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
+    let s = lua.as_ptr();
+    // SAFETY: `s` is a live `lua_State*` passed by LuaJIT; node/query userdata are checked.
+    unsafe {
+        let node = reovim_ts_node_check(s, 1);
+        let query = reovim_ts_query_check(s, 2);
+        let cursor = ts_query_cursor_new();
+        if lua_gettop(s) >= 3 && lua_type(s, 3) != NIL && lua_type(s, 3) != TABLE {
+            luaL_argerror(s, 3, c"table expected".as_ptr().cast());
+        }
+        let mut coordinates = [0; 4];
+        for (i, name) in [c"start_row", c"start_col", c"end_row", c"end_col"]
+            .iter()
+            .enumerate()
+        {
+            lua_getfield(s, 3, name.as_ptr().cast());
+            coordinates[i] = luaL_checkinteger(s, -1) as u32;
+            lua_settop(s, -2);
+        }
+        ts_query_cursor_set_point_range(
+            cursor,
+            Point {
+                row: coordinates[0],
+                column: coordinates[1],
+            },
+            Point {
+                row: coordinates[2],
+                column: coordinates[3],
+            },
+        );
+        lua_getfield(s, 3, c"max_start_depth".as_ptr().cast());
+        if lua_type(s, -1) != NIL {
+            let depth = luaL_checkinteger(s, -1) as u32;
+            ts_query_cursor_set_max_start_depth(cursor, depth);
+        }
         lua_settop(s, -2);
+        lua_getfield(s, 3, c"match_limit".as_ptr().cast());
+        if lua_type(s, -1) != NIL {
+            let limit = luaL_checkinteger(s, -1) as u32;
+            ts_query_cursor_set_match_limit(cursor, limit);
+        }
+        lua_settop(s, -2);
+        ts_query_cursor_exec(cursor, query, node);
+        let output = lua_newuserdata(s, size_of::<*mut c_void>()).cast::<*mut c_void>();
+        *output = cursor;
+        push_meta(LuaStack::from_raw(s), TsMeta::QueryCursor);
+        lua_setmetatable(s, -2);
+        lua_getfenv(s, 1);
+        lua_setfenv(s, -2);
+        1
     }
-    ts_query_cursor_set_point_range(
-        cursor,
-        Point {
-            row: coordinates[0],
-            column: coordinates[1],
-        },
-        Point {
-            row: coordinates[2],
-            column: coordinates[3],
-        },
-    );
-    lua_getfield(s, 3, c"max_start_depth".as_ptr().cast());
-    if lua_type(s, -1) != NIL {
-        let depth = luaL_checkinteger(s, -1) as u32;
-        ts_query_cursor_set_max_start_depth(cursor, depth);
-    }
-    lua_settop(s, -2);
-    lua_getfield(s, 3, c"match_limit".as_ptr().cast());
-    if lua_type(s, -1) != NIL {
-        let limit = luaL_checkinteger(s, -1) as u32;
-        ts_query_cursor_set_match_limit(cursor, limit);
-    }
-    lua_settop(s, -2);
-    ts_query_cursor_exec(cursor, query, node);
-    let output = lua_newuserdata(s, size_of::<*mut c_void>()).cast::<*mut c_void>();
-    *output = cursor;
-    push_meta(LuaStack::from_raw(s), TsMeta::QueryCursor);
-    lua_setmetatable(s, -2);
-    lua_getfenv(s, 1);
-    lua_setfenv(s, -2);
-    1
-});
+}
 /// Pure Safe Rust check for Tree-sitter query node identifier bytes (`[A-Za-z0-9_.-]`).
 pub const fn is_ts_node_name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')

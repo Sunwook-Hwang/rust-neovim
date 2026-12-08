@@ -13,17 +13,10 @@ unsafe fn copy_error(error: &CStr) {
 }
 /// # Safety
 /// Borrowed Lua state and Native map services preserve owned language names.
-pub unsafe extern "C-unwind" fn reovim_ts_has_language(state: *mut State) -> i32 {
-    // SAFETY: `state` is a valid LuaJIT state; `luaL_checklstring` returns a valid NUL-terminated string.
-    unsafe {
-        let name = luaL_checklstring(state, 1, ptr::null_mut());
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        lua_pushboolean(
-            state,
-            i32::from(retired::reovim_ts_language_contains(name_bytes)),
-        );
-        1
-    }
+pub extern "C-unwind" fn reovim_ts_has_language(lua: LuaStack) -> i32 {
+    let name_bytes = lua.check_lstring(1);
+    lua.push_bool(retired::reovim_ts_language_contains(name_bytes));
+    1
 }
 /// # Safety
 /// Host map contains language pointers retained by their loaded library.
@@ -145,23 +138,15 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_language(state: *mut State, wasm: 
 }
 /// # Safety
 /// Removal drops the owned Rust map key when the name exists.
-pub unsafe extern "C-unwind" fn reovim_ts_remove_language(state: *mut State) -> i32 {
-    // SAFETY: `state` is a valid LuaJIT state; `luaL_checklstring` returns a valid NUL-terminated string.
-    unsafe {
-        let name = luaL_checklstring(state, 1, ptr::null_mut());
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let present = retired::reovim_ts_language_remove(name_bytes);
-        lua_pushboolean(state, i32::from(present));
-        1
-    }
+pub extern "C-unwind" fn reovim_ts_remove_language(lua: LuaStack) -> i32 {
+    let name_bytes = lua.check_lstring(1);
+    let present = retired::reovim_ts_language_remove(name_bytes);
+    lua.push_bool(present);
+    1
 }
-/// # Safety
-/// Version is the pinned Native Tree-sitter ABI constant.
-pub unsafe extern "C-unwind" fn reovim_ts_language_version(state: *mut State, version: i32) -> i32 {
-    unsafe {
-        lua_pushnumber(state, version as f64);
-        1
-    }
+pub fn reovim_ts_language_version(lua: LuaStack, version: i32) -> i32 {
+    lua.push_number(f64::from(version));
+    1
 }
 
 use crate::ffi::treesitter::{
@@ -171,7 +156,9 @@ use crate::ffi::treesitter::{
 };
 /// # Safety
 /// Language metadata and symbol arrays obey the Tree-sitter API lifetime contract.
-pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(state: *mut State) -> i32 {
+pub extern "C-unwind" fn reovim_ts_inspect_language(lua: LuaStack) -> i32 {
+    let state = lua.as_ptr();
+    // SAFETY: `state` is a live `lua_State*` passed by LuaJIT; language metadata is static.
     unsafe {
         let language = reovim_ts_language_check(state, 1);
         lua_createtable(state, 0, 2);
