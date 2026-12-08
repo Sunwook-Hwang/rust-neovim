@@ -374,7 +374,7 @@ unsafe fn del(id: i64, e: *mut Error) {
 }
 unsafe fn group_del_name(name: String, e: *mut Error) {
     unsafe {
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         augroup_del(name.data, false);
         helpers::reovim_api_try_leave(&saved, e);
@@ -382,7 +382,7 @@ unsafe fn group_del_name(name: String, e: *mut Error) {
 }
 unsafe fn group_del_id(id: i64, e: *mut Error) {
     unsafe {
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let name = if id == 0 {
             ptr::null_mut()

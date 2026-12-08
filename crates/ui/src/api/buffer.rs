@@ -631,7 +631,7 @@ unsafe fn set_lines(
         for i in 0..n {
             *lines.add(i) = copy_line(arena, (*replacement.items.add(i)).data.string);
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
         if reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
@@ -859,7 +859,7 @@ unsafe fn set_text(
             *lines.add(n - 1) = last;
             new_byte += last_item.size as isize + 1;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         if reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .read(reovim_state::typed_refs::buf::MODIFIABLE)
@@ -1115,7 +1115,7 @@ unsafe fn set_name(id: i32, name: String, e: *mut Error, scratch: *mut c_void) {
         if b.is_null() {
             return;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let is_current = b == *crate::value::window::host::current_buf();
         let acd = *crate::value::window::host::acd();
@@ -1294,7 +1294,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
         if b.is_null() {
             return helpers::nil();
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         aucmd_prepbuf(scratch.cast(), b);
         let out = executor::reovim_lua_call_ref(
@@ -1566,8 +1566,7 @@ pub fn buf_call<T>(
 
     let mut guard = BufCallGuard {
         scratch: AcoSave(mem::MaybeUninit::uninit()),
-        // SAFETY: `TryState` is a plain C struct initialized by `reovim_api_try_enter`.
-        saved: unsafe { mem::zeroed() },
+        saved: helpers::TryState::default(),
         restored: false,
     };
     // SAFETY: `saved` and `scratch` are exclusively owned on stack; `b` is a live buffer.

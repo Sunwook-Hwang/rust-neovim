@@ -129,14 +129,11 @@ static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_orig_text: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
-static compl_curr_win: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static compl_curr_buf: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static ofu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static tsrfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 
 static reovim_adjusted_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static reovim_scan_window: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static reovim_completion_match_reference: SyncCell<[u8; 81]> = SyncCell::new([0; 81]);
 static reovim_completion_next_state: SyncCell<NextState> = SyncCell::new(NextState {
     source_copy: ptr::null_mut(),
@@ -311,13 +308,11 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn requested() -> *const i32 {
-        unsafe {
-            &raw const (*crate::startup::globals_retired::pum_want
-                .get()
-                .cast_const()
-                .cast::<PumWant>())
-            .item
-        }
+        crate::startup::globals_retired::pum_want
+            .get()
+            .cast_const()
+            .wrapping_byte_add(offset_of!(PumWant, item))
+            .cast::<i32>()
     }
     #[inline(always)]
     pub fn complete_option_offset() -> usize {
@@ -481,31 +476,19 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn popup_wants_active() -> *const bool {
-        unsafe {
-            &raw const (*crate::startup::globals_retired::pum_want
-                .get()
-                .cast_const()
-                .cast::<PumWant>())
-            .active
-        }
+        crate::startup::globals_retired::pum_want
+            .get()
+            .cast_const()
+            .wrapping_byte_add(offset_of!(PumWant, active))
+            .cast::<bool>()
     }
     #[inline(always)]
     pub fn popup_wants_insert() -> *const bool {
-        unsafe {
-            &raw const (*crate::startup::globals_retired::pum_want
-                .get()
-                .cast_const()
-                .cast::<PumWant>())
-            .insert
-        }
-    }
-    #[inline(always)]
-    pub fn completion_window() -> *mut *mut c_void {
-        compl_curr_win.get()
-    }
-    #[inline(always)]
-    pub fn completion_buffer() -> *mut *mut c_void {
-        compl_curr_buf.get()
+        crate::startup::globals_retired::pum_want
+            .get()
+            .cast_const()
+            .wrapping_byte_add(offset_of!(PumWant, insert))
+            .cast::<bool>()
     }
     #[inline(always)]
     pub fn extra_submode() -> *mut *mut u8 {
@@ -540,10 +523,6 @@ pub mod host_retired {
             .get()
             .cast_const()
             .cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub fn scan_window() -> *mut *mut c_void {
-        reovim_scan_window.get()
     }
     #[inline(always)]
     pub fn buffer_scan_offsets() -> [usize; 5] {

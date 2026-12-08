@@ -32,6 +32,21 @@ pub struct TryState {
     pub rethrow: i32,
     pub emsg: i32,
 }
+
+impl Default for TryState {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            exception: ptr::null_mut(),
+            private_messages: ptr::null_mut(),
+            messages: ptr::null_mut(),
+            interrupted: 0,
+            throwing: false,
+            rethrow: 0,
+            emsg: 0,
+        }
+    }
+}
 #[repr(C)]
 pub struct Key {
     pub name: *const u8,
@@ -2017,5 +2032,17 @@ mod tests {
         let cache = super::ApiMetadataCache::empty();
         assert!(!cache.is_initialized());
         assert_eq!(cache.object.kind, 0);
+    }
+
+    #[test]
+    fn try_state_default_is_zeroed() {
+        let state = super::TryState::default();
+        assert!(state.exception.is_null());
+        assert!(state.private_messages.is_null());
+        assert!(state.messages.is_null());
+        assert_eq!(state.interrupted, 0);
+        assert!(!state.throwing);
+        assert_eq!(state.rethrow, 0);
+        assert_eq!(state.emsg, 0);
     }
 }

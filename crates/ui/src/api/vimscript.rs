@@ -167,7 +167,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
                 .get()
                 .cast::<*mut GArray>() = &mut local;
         }
-        let mut state = mem::zeroed();
+        let mut state = helpers::TryState::default();
         begin(&mut state);
         if output {
             reovim_base::editor_globals::add_msg_silent(1);
@@ -283,7 +283,7 @@ unsafe fn exec(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> Di
 }
 unsafe fn command(cmd: String, e: *mut Error) {
     unsafe {
-        let mut s = mem::zeroed();
+        let mut s = helpers::TryState::default();
         begin(&mut s);
         crate::command::services::reovim_do_cmdline_cmd(cmd.data);
         end(&s, e)
@@ -305,7 +305,7 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
     unsafe {
         let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
         let mut value: Value = mem::zeroed();
-        let mut s = mem::zeroed();
+        let mut s = helpers::TryState::default();
         begin(&mut s);
         let ok = evaluator::reovim_eval0(
             expr.data,
@@ -365,7 +365,7 @@ pub unsafe fn call_function_typvals(
         execution.firstline = line;
         execution.lastline = line;
         execution.selfdict = selfdict;
-        let mut s = mem::zeroed();
+        let mut s = helpers::TryState::default();
         begin(&mut s);
         evaluator::userfunc::reovim_user_call_func(
             name.data,
@@ -431,7 +431,7 @@ unsafe fn call_dict(
         let mustfree = input.kind == 4;
         match input.kind {
             4 => {
-                let mut s = mem::zeroed();
+                let mut s = helpers::TryState::default();
                 begin(&mut s);
                 let ok = evaluator::reovim_eval0(
                     input.data.string.data,

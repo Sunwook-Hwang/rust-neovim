@@ -612,6 +612,7 @@ unsafe fn ga_extend_zeroed<T>(ga: &mut GArray, add: i32) -> usize {
     old_len
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SynPattern {
     kind: u8,
     syncing: bool,
@@ -5959,24 +5960,23 @@ unsafe fn syn_cmd_match(args: *mut c_void, syncing: i32) {
                 let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(id, &mut opt.flags);
-                    let a = ptr::addr_of_mut!((*window_block()).patterns);
-                    garray::grow(a, 1);
-                    let pat = (*a).data.cast::<SynPattern>().add((*a).len as usize);
-                    (*a).len += 1;
-                    ptr::copy_nonoverlapping(&value, pat, 1);
-                    (*pat).syncing = syncing != 0;
-                    (*pat).kind = 1;
-                    (*pat).syn.id = id as i16;
-                    (*pat).syn.inc_tag = syn_hf::current_syn_inc_tag();
-                    (*pat).flags = opt.flags;
-                    (*pat).sync_idx = sync_idx;
-                    (*pat).cont_list = opt.cont_list;
-                    (*pat).syn.cont_in_list = opt.cont_in_list;
-                    (*pat).cchar = conceal;
+                    let patterns = &mut (*window_block()).patterns;
+                    let idx = ga_extend_zeroed::<SynPattern>(patterns, 1);
+                    let pat = &mut ga_slice_mut::<SynPattern>(patterns)[idx];
+                    *pat = value;
+                    pat.syncing = syncing != 0;
+                    pat.kind = 1;
+                    pat.syn.id = id as i16;
+                    pat.syn.inc_tag = syn_hf::current_syn_inc_tag();
+                    pat.flags = opt.flags;
+                    pat.sync_idx = sync_idx;
+                    pat.cont_list = opt.cont_list;
+                    pat.syn.cont_in_list = opt.cont_in_list;
+                    pat.cchar = conceal;
+                    pat.next_list = opt.next_list;
                     if !opt.cont_in_list.is_null() {
                         (*window_block()).containedin = 1;
                     }
-                    (*pat).next_list = opt.next_list;
                     if opt.flags & HL_SYNC != 0 {
                         (*window_block()).sync_flags |= 2;
                     }
@@ -6138,45 +6138,52 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
             if !ends_command(*rest) || command_skipped(args) {
                 rest = ptr::null_mut();
             } else {
-                garray::grow(ptr::addr_of_mut!((*window_block()).patterns), count);
                 let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(id, &mut opt.flags);
-                    let mut idx = (*window_block()).patterns.len;
-                    // Iterate in reverse to preserve LIFO ordering of the original linked list.
-                    for (kind, entries) in lists.iter().enumerate() {
-                        for (entry_group, entry_pattern) in entries.iter().rev() {
-                            let pat = (*window_block())
-                                .patterns
-                                .data
-                                .cast::<SynPattern>()
-                                .add(idx as usize);
-                            ptr::copy_nonoverlapping(entry_pattern.as_ref(), pat, 1);
-                            (*pat).syncing = syncing != 0;
-                            (*pat).kind = match kind {
-                                0 => 2,
-                                1 => 4,
-                                _ => 3,
-                            };
-                            (*pat).flags |= opt.flags;
-                            (*pat).syn.id = id as i16;
-                            (*pat).syn.inc_tag = syn_hf::current_syn_inc_tag();
-                            (*pat).match_id = *entry_group as i16;
-                            (*pat).cchar = conceal;
-                            if kind == 0 {
-                                (*pat).cont_list = opt.cont_list;
-                                (*pat).syn.cont_in_list = opt.cont_in_list;
-                                if !opt.cont_in_list.is_null() {
-                                    (*window_block()).containedin = 1;
+                    let start_idx =
+                        ga_extend_zeroed::<SynPattern>(&mut (*window_block()).patterns, count);
+                    let mut idx = start_idx;
+                    let mut has_containedin = false;
+                    let mut added_folditems = 0i32;
+                    {
+                        let pats = ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns);
+                        // Iterate in reverse to preserve LIFO ordering of the original linked list.
+                        for (kind, entries) in lists.iter().enumerate() {
+                            for (entry_group, entry_pattern) in entries.iter().rev() {
+                                let pat = &mut pats[idx];
+                                *pat = **entry_pattern;
+                                pat.syncing = syncing != 0;
+                                pat.kind = match kind {
+                                    0 => 2,
+                                    1 => 4,
+                                    _ => 3,
+                                };
+                                pat.flags |= opt.flags;
+                                pat.syn.id = id as i16;
+                                pat.syn.inc_tag = syn_hf::current_syn_inc_tag();
+                                pat.match_id = *entry_group as i16;
+                                pat.cchar = conceal;
+                                if kind == 0 {
+                                    pat.cont_list = opt.cont_list;
+                                    pat.syn.cont_in_list = opt.cont_in_list;
+                                    if !opt.cont_in_list.is_null() {
+                                        has_containedin = true;
+                                    }
+                                    pat.next_list = opt.next_list;
                                 }
-                                (*pat).next_list = opt.next_list;
-                            }
-                            (*window_block()).patterns.len += 1;
-                            idx += 1;
-                            if opt.flags & HL_FOLD != 0 {
-                                (*window_block()).folditems += 1;
+                                idx += 1;
+                                if opt.flags & HL_FOLD != 0 {
+                                    added_folditems += 1;
+                                }
                             }
                         }
+                    }
+                    if has_containedin {
+                        (*window_block()).containedin = 1;
+                    }
+                    if added_folditems != 0 {
+                        (*window_block()).folditems += added_folditems;
                     }
                     reovim_syntax_redraw_buffer(35);
                     syn_stack_free_all(window_block());

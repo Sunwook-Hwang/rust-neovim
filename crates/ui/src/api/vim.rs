@@ -1222,7 +1222,7 @@ unsafe fn set_current_buffer(id: i32, err: *mut Error) {
         if b.is_null() {
             return;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         window::reovim_do_buffer_ext(
             BUFFER_ACTION,
@@ -1241,7 +1241,7 @@ unsafe fn set_current_window(id: i32, err: *mut Error) {
         if win.is_null() {
             return;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::BUFFER)
@@ -1261,7 +1261,7 @@ unsafe fn set_current_tab(id: i32, err: *mut Error) {
         if tab.is_null() {
             return;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         window::reovim_goto_tabpage_tp(tab, true, true);
         helpers::reovim_api_try_leave(&saved, err);
@@ -1336,7 +1336,7 @@ unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Err
             arena,
         };
         let flags = vim_hf::runtime_flags()[0] | if all { vim_hf::runtime_flags()[1] } else { 0 };
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         crate::runtime::reovim_do_in_runtimepath(
             if name.size == 0 {
@@ -1369,7 +1369,7 @@ pub unsafe fn for_each_runtime_path(
     // SAFETY: Caller passes valid callback, context, and ApiError pointer on the main thread.
     unsafe {
         let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         crate::runtime::reovim_do_in_runtimepath(
             c"".as_ptr().cast_mut().cast(),
@@ -1438,7 +1438,7 @@ unsafe fn current_dir(dir: String, scratch: *mut u8, err: *mut Error) {
             );
             return;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         crate::command::directories::reovim_cmd_change_directory(buf.as_mut_ptr(), CD_GLOBAL);
         helpers::reovim_api_try_leave(&saved, err);
@@ -1702,7 +1702,7 @@ unsafe fn put_text(
             reg.lines.add(i).write(line);
         }
         register::reovim_finish_yankreg_from_object(&mut reg, false);
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let visual = *crate::value::window::host::visual_active();
         reovim_base::editor_globals::add_msg_silent(1);
@@ -2174,7 +2174,7 @@ export!(reovim_api_vim_complete_set,complete_set,(index:i64,opts:*const Complete
 unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
     unsafe {
         let mut result = 0;
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         'create: {
             crate::value::window::eval_retired::reovim_window_block(true);

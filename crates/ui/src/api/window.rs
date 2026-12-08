@@ -214,7 +214,7 @@ unsafe fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: *mut Error) {
         if p.is_null() {
             return;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         if HEIGHT {
             window::reovim_win_setheight_win(n as i32, p)
@@ -377,7 +377,7 @@ unsafe fn hide(id: i32, e: *mut Error) {
             return;
         }
         let t = window::reovim_win_find_tabpage(p);
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         if crate::value::window::eval_retired::reovim_window_aucmd(p) {
             crate::command::ex_docmd_retired::filename_native::error(
@@ -398,7 +398,7 @@ unsafe fn close(id: i32, force: bool, e: *mut Error) {
             return;
         }
         let t = window::reovim_win_find_tabpage(p);
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         editing::reovim_ex_window_close(
             i32::from(force),
@@ -419,7 +419,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
             return helpers::nil();
         }
         let t = window::reovim_win_find_tabpage(p);
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let mut result = helpers::nil();
         if window::reovim_win_execute_before(scratch, p, t) {
@@ -655,7 +655,7 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
             return;
         }
         if t == *crate::value::window::host::current_tab() {
-            let mut saved = mem::zeroed();
+            let mut saved = helpers::TryState::default();
             helpers::reovim_api_try_enter(&mut saved);
             window::reovim_win_goto(p);
             helpers::reovim_api_try_leave(&saved, e);
@@ -707,7 +707,7 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
             -1
         };
         let mut p = ptr::null_mut();
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let t = window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p);
         helpers::reovim_api_try_leave(&saved, e);
@@ -868,8 +868,7 @@ pub fn win_call<T>(
 
     let mut guard = WinCallGuard {
         scratch: WinExecute(mem::MaybeUninit::uninit()),
-        // SAFETY: `TryState` is a plain C struct initialized by `reovim_api_try_enter`.
-        saved: unsafe { mem::zeroed() },
+        saved: helpers::TryState::default(),
         restored: false,
     };
     // SAFETY: `saved` and `scratch` are exclusively owned on stack; `p` and `t` are live.

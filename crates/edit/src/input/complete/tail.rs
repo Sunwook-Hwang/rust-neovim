@@ -119,7 +119,7 @@ export_c!(reovim_cp_set_prev,(node:*mut c_void,prev:*mut c_void)->(),h,{(*node.c
 export_c!(reovim_ins_compl_pum_key,(c:i32)->bool,h,{host::popup_visible()&&host::navigation_keys().contains(&c)});
 export_c!(reovim_is_first_match,(match_ptr:*const Match)->bool,h,{match_ptr==*host::first()});
 export_c!(reovim_match_at_original_text,(match_ptr:*const Match)->bool,h,{(*match_ptr).flags&1!=0});
-export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(|s| s.started.get())&&window==*host::completion_window()&&field::<*mut c_void>(window,host::window_scan_offsets()[1])==*host::completion_buffer()});
+export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,host::window_scan_offsets()[1]) == s.curr_buf.get())});
 export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).data.number=reovim_ins_compl_add_tv(args,0,false) as i64});
 export_c!(reovim_f_preinserted,(result:*mut Value)->(),h,{if preinsert_effect(){(*result).data.number=1;}});
 export_c!(reovim_thesaurus_func_complete,(kind:i32)->bool,h,{kind==266&&(*local_function(*host::current_buffer(),2)!=0||**host::global_thesaurus()!=0)});

@@ -59,6 +59,9 @@ pub(super) struct CompleteRuntimeState {
     pub(super) popup_active: Cell<bool>,
     pub(super) orig_extmarks: RefCell<Vec<crate::storage::undo::codec::Extmark>>,
     pub(super) cached_cpt_callbacks: RefCell<Vec<Callback>>,
+    pub(super) curr_win: Cell<*mut c_void>,
+    pub(super) curr_buf: Cell<*mut c_void>,
+    pub(super) scan_window: Cell<*mut c_void>,
 }
 
 impl CompleteRuntimeState {
@@ -107,6 +110,9 @@ impl CompleteRuntimeState {
             popup_active: Cell::new(false),
             orig_extmarks: RefCell::new(Vec::new()),
             cached_cpt_callbacks: RefCell::new(Vec::new()),
+            curr_win: Cell::new(ptr::null_mut()),
+            curr_buf: Cell::new(ptr::null_mut()),
+            scan_window: Cell::new(ptr::null_mut()),
         }
     }
 
@@ -2645,7 +2651,10 @@ export!(reovim_ins_compl_use_match,(key:i32)->bool,{
 
 export!(reovim_ins_compl_clear,()->(),{
     compl_state(|s| s.continuation.set(0));compl_state(|s| s.started.set(false));compl_state(|s| {s.matches.set(0);s.selected.set(-1);});compl_state(|s| s.insertion_end.set(0));
-    *host::completion_window()=ptr::null_mut();*host::completion_buffer()=ptr::null_mut();
+    compl_state(|s| {
+        s.curr_win.set(ptr::null_mut());
+        s.curr_buf.set(ptr::null_mut());
+    });
     clear_string(host::pattern());clear_string(host::leader());*host::extra_submode()=ptr::null_mut();
     clear_extmarks();clear_string(host::original());
     compl_state(|s| {s.enter_selects.set(false);s.nonkeyword.set(false);});reovim_cpt_sources_clear();compl_state(|s| s.autocomplete.set(false));compl_state(|s| s.best_count.set(0));
@@ -2726,14 +2735,14 @@ use crate::cursor::load as field;
 export!(reovim_ins_compl_next_buf,(buffer:*mut c_void,flag:i32)->*mut c_void,{
     let mut buffer=buffer;
     if flag==b'w' as i32 {
-        if buffer== *host::current_buffer() || !host::window_valid(*host::scan_window()) {*host::scan_window()= *crate::input::buffer::buffer_hf::current_window();}
-        assert!(!(*host::scan_window()).is_null());
+        if buffer== *host::current_buffer() || !host::window_valid(compl_state(|s| s.scan_window.get())) {compl_state(|s| s.scan_window.set(*crate::input::buffer::buffer_hf::current_window()));}
+        assert!(!compl_state(|s| s.scan_window.get()).is_null());
         loop {
-            let next=field::<*mut c_void>(*host::scan_window(),host::window_scan_offsets()[0]);*host::scan_window()=if next.is_null() {*host::first_window()} else {next};
-            let scanned=field::<bool>(field::<*mut c_void>(*host::scan_window(),host::window_scan_offsets()[1]),host::buffer_scan_offsets()[1]);
-            if *host::scan_window()== *crate::input::buffer::buffer_hf::current_window() || (!scanned && field::<bool>(*host::scan_window(),host::window_scan_offsets()[2])) {break;}
+            let next=field::<*mut c_void>(compl_state(|s| s.scan_window.get()),host::window_scan_offsets()[0]);compl_state(|s| s.scan_window.set(if next.is_null() {*host::first_window()} else {next}));
+            let scanned=field::<bool>(field::<*mut c_void>(compl_state(|s| s.scan_window.get()),host::window_scan_offsets()[1]),host::buffer_scan_offsets()[1]);
+            if compl_state(|s| s.scan_window.get())== *crate::input::buffer::buffer_hf::current_window() || (!scanned && field::<bool>(compl_state(|s| s.scan_window.get()),host::window_scan_offsets()[2])) {break;}
         }
-        buffer=field(*host::scan_window(),host::window_scan_offsets()[1]);
+        buffer=field(compl_state(|s| s.scan_window.get()),host::window_scan_offsets()[1]);
     } else {
         loop {
             let next=field::<*mut c_void>(buffer,host::buffer_scan_offsets()[0]);buffer=if next.is_null() {*host::first_buffer()} else {next};
@@ -3983,7 +3992,7 @@ export!(reovim_set_ctrl_x_mode,(character:i32)->bool,{
 });
 export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->bool,{
     let mut result=result;let window= *crate::input::buffer::buffer_hf::current_window();
-    let active= compl_state(|s| s.started.get()) && window== *host::completion_window() && field::<*mut c_void>(window,host::window_scan_offsets()[1])== *host::completion_buffer();
+    let active= compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,host::window_scan_offsets()[1]) == s.curr_buf.get());
     if preinsert_effect() && active {reovim_ins_compl_delete(false);}
     if !(*host::current()).is_null() || !(*host::leader()).data.is_null() || character==5 {
         let text=if !(*host::current()).is_null() && compl_state(|s| s.used_match.get()) && character!=5 {(**host::current()).text.data} else {ptr::null_mut()};reovim_ins_compl_fixRedoBufForLeader(text);
@@ -4093,7 +4102,7 @@ export!(reovim_ins_complete,(character:i32,enable_popup:bool)->i32,{
     compl_state(|s| s.direction.set(reovim_ins_compl_key2dir(character)));let insert=reovim_ins_compl_use_match(character);
     if !compl_state(|s| s.started.get()) {if reovim_ins_compl_start()==0 {return 0;}} else if insert && crate::input::edit::arrow::reovim_stop_arrow()==0 {return 0;}
     let mut started=0;if compl_state(|s| s.autocomplete.get()) && *host::autocomplete_delay()>0 && !disable_delay {started=host::clock();}
-    let window= *crate::input::buffer::buffer_hf::current_window();*host::completion_window()=window;*host::completion_buffer()=field::<*mut c_void>(window,host::window_scan_offsets()[1]);*host::shown()= *host::current();compl_state(|s| s.shown_direction.set(compl_state(|s| s.direction.get())));compl_state(|s| s.best_count.set(0));
+    let window= *crate::input::buffer::buffer_hf::current_window();let buf = field::<*mut c_void>(window,host::window_scan_offsets()[1]);compl_state(|s| {s.curr_win.set(window);s.curr_buf.set(buf);});*host::shown()= *host::current();compl_state(|s| s.shown_direction.set(compl_state(|s| s.direction.get())));compl_state(|s| s.best_count.set(0));
     let row=field::<i32>(window,host::window_scan_offsets()[3]);let left=field::<i32>(window,host::window_scan_offsets()[4]);
     let count=reovim_ins_compl_next(true,reovim_ins_compl_key2count(character),insert);
     if compl_state(|s| s.autocomplete.get()) {compl_state(|s| s.time_expired.set(false));}
@@ -4108,7 +4117,7 @@ export!(reovim_ins_complete,(character:i32,enable_popup:bool)->i32,{
         crate::input::buffer::host::set_cursor();crate::input::buffer::host::flush_ui();
         loop {
             if super::buffer::reovim_char_avail() {
-                let window= *crate::input::buffer::buffer_hf::current_window();let active= compl_state(|s| s.started.get()) && window== *host::completion_window() && field::<*mut c_void>(window,host::window_scan_offsets()[1])== *host::completion_buffer();
+                let window= *crate::input::buffer::buffer_hf::current_window();let active= compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,host::window_scan_offsets()[1]) == s.curr_buf.get());
                 if preinsert_effect() && active {reovim_ins_compl_delete(false);compl_state(|s| s.insertion_end.set(compl_state(|s| s.column.get())));}
                 reovim_ins_compl_restart();compl_state(|s| s.completion_interrupted.set(true));break;
             } else {host::delay(2,true);}
