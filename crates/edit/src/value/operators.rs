@@ -44,22 +44,30 @@ impl RedoVisualGuard {
 
 /// Safe Rust line builder that assembles edited buffer lines in a `Vec<u8>` and hands off a
 /// NUL-terminated `xmalloc` buffer to `ml_replace` at a single centralized FFI boundary.
-struct XmallocLineBuf(Vec<u8>);
+pub(crate) struct XmallocLineBuf(Vec<u8>);
 
 impl XmallocLineBuf {
-    fn with_capacity(cap: usize) -> Self {
+    pub(crate) fn with_capacity(cap: usize) -> Self {
         Self(Vec::with_capacity(cap))
     }
 
-    fn push_slice(&mut self, bytes: &[u8]) {
+    pub(crate) fn from_slice(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+
+    pub(crate) fn from_vec(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn push_slice(&mut self, bytes: &[u8]) {
         self.0.extend_from_slice(bytes);
     }
 
-    fn push_repeat(&mut self, byte: u8, count: usize) {
+    pub(crate) fn push_repeat(&mut self, byte: u8, count: usize) {
         self.0.resize(self.0.len() + count, byte);
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
 
@@ -69,7 +77,7 @@ impl XmallocLineBuf {
     }
 
     /// Allocates a NUL-terminated `xmalloc` buffer containing the assembled bytes for `ml_replace`.
-    fn into_xmalloc_cstr(self) -> *mut u8 {
+    pub(crate) fn into_xmalloc_cstr(self) -> *mut u8 {
         let len = self.0.len();
         // SAFETY: `xmalloc` returns a freshly allocated, non-overlapping writable buffer of `len + 1` bytes.
         unsafe {

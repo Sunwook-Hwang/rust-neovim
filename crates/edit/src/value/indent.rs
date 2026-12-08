@@ -117,6 +117,8 @@ macro_rules! export {
 use crate::cursor::field;
 use crate::cursor::load;
 use crate::value::cindent::cursor;
+use crate::value::operators::XmallocLineBuf;
+
 fn parse_retab_indentonly(arg: &[u8]) -> Option<usize> {
     let rest = arg.strip_prefix(b"-indentonly")?;
     if !matches!(rest.first(), None | Some(b' ' | b'\t')) {
@@ -127,6 +129,147 @@ fn parse_retab_indentonly(arg: &[u8]) -> Option<usize> {
         .take_while(|&&b| matches!(b, b' ' | b'\t'))
         .count();
     Some(b"-indentonly".len() + ws)
+}
+
+/// Returns the byte length of the leading tabstop specification (`[0-9,]*`) in `:retab`.
+fn parse_retab_ts_len(arg: &[u8]) -> usize {
+    arg.iter()
+        .take_while(|&&b| b.is_ascii_digit() || b == b',')
+        .count()
+}
+
+/// Returns an owned NUL-terminated copy of `bytes[..len.min(bytes.len())]`.
+fn build_nul_prefix(bytes: &[u8], len: usize) -> Vec<u8> {
+    let take = len.min(bytes.len());
+    let mut out = Vec::with_capacity(take + 1);
+    out.extend_from_slice(&bytes[..take]);
+    out.push(0);
+    out
+}
+
+/// Pure Safe Rust check for whether `line` contains only ASCII spaces/tabs.
+fn is_blank_line(line: &[u8]) -> bool {
+    line.iter().all(|&b| matches!(b, b' ' | b'\t'))
+}
+
+/// Pure Safe Rust check for smartindent backward scan: true when the first non-blank byte
+/// exists and is not `#` (preprocessor directive).
+fn is_si_code_line(line: &[u8]) -> bool {
+    line.iter()
+        .find(|&&b| !matches!(b, b' ' | b'\t'))
+        .is_some_and(|&b| b != b'#')
+}
+
+/// Pure Safe Rust backward whitespace skip from `col` for smartindent `}` matching.
+/// Returns `(new_col, is_closing_paren)`.
+fn si_prev_nonwhite_col(line: &[u8], col: i32) -> (i32, bool) {
+    let mut i = col;
+    if i > 0 {
+        loop {
+            i -= 1;
+            if i <= 0 || !matches!(line.get(i as usize), Some(b' ' | b'\t')) {
+                break;
+            }
+        }
+    }
+    let is_rparen = line.get(i as usize) == Some(&b')');
+    (i, is_rparen)
+}
+
+/// Pure Safe Rust comma-separated `'lispwords'` matcher using `copy_option_part_bytes`.
+fn lisp_words_match(line: &[u8], lispwords: &[u8]) -> bool {
+    let mut stack_buf = [0u8; 128];
+    let mut heap_buf = Vec::new();
+    let out: &mut [u8] = if lispwords.len() < stack_buf.len() {
+        &mut stack_buf[..=lispwords.len()]
+    } else {
+        heap_buf.resize(lispwords.len() + 1, 0);
+        &mut heap_buf
+    };
+    let mut rest = lispwords;
+    while !rest.is_empty() {
+        let (len, consumed) = reovim_base::text::copy_option_part_bytes(rest, b",", out);
+        if lisp_word_matches(line, &out[..len]) {
+            return true;
+        }
+        let skip = reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
+        let advance = consumed + skip;
+        if advance == 0 {
+            break;
+        }
+        rest = &rest[advance..];
+    }
+    false
+}
+
+/// Pure Safe Rust Lisp indent calculation from the matching opening `(` or `[` line.
+fn compute_lisp_indent_after_open(
+    line: &[u8],
+    open_col: i32,
+    is_lisp_word: impl Fn(&[u8]) -> bool,
+    mut next_char: impl FnMut(usize) -> (i32, usize),
+    mut char_width: impl FnMut(i32, usize, i32) -> i32,
+) -> i32 {
+    let mut idx = 0usize;
+    let mut col = open_col;
+    let mut amount = 0i32;
+    while idx < line.len() && col > 0 {
+        let (ch, next_idx) = next_char(idx);
+        amount += char_width(amount, idx, ch);
+        idx = next_idx;
+        col -= 1;
+    }
+    if idx < line.len() && matches!(line[idx], b'(' | b'[') && is_lisp_word(&line[idx + 1..]) {
+        return amount + 2;
+    }
+    if idx < line.len() {
+        idx += 1;
+        amount += 1;
+    }
+    let mut firsttry = amount;
+    while idx < line.len() && matches!(line[idx], b' ' | b'\t') {
+        amount += char_width(amount, idx, i32::from(line[idx]));
+        idx += 1;
+    }
+    if idx < line.len() && line[idx] != b';' {
+        if !matches!(line[idx], b'(' | b'[') {
+            firsttry += 1;
+        }
+        let mut parencount = 0i32;
+        let (mut ch, mut next_idx) = next_char(idx);
+        if !matches!(ch, 34 | 39 | 35 | 48..=57) {
+            let mut quote = false;
+            while idx < line.len() && (!matches!(ch, 32 | 9) || quote || parencount != 0) {
+                if ch == 34 {
+                    quote = !quote;
+                }
+                if matches!(ch, 40 | 91) && !quote {
+                    parencount += 1;
+                }
+                if matches!(ch, 41 | 93) && !quote {
+                    parencount -= 1;
+                }
+                if ch == 92 && idx + 1 < line.len() {
+                    amount += char_width(amount, idx, ch);
+                    idx = next_idx;
+                    (ch, next_idx) = next_char(idx);
+                }
+                amount += char_width(amount, idx, ch);
+                idx = next_idx;
+                if idx < line.len() {
+                    (ch, next_idx) = next_char(idx);
+                }
+            }
+        }
+        while idx < line.len() && matches!(line[idx], b' ' | b'\t') {
+            amount += char_width(amount, idx, i32::from(line[idx]));
+            idx += 1;
+        }
+        if idx >= line.len() || line[idx] == b';' {
+            amount = firsttry;
+        }
+    }
+    amount
 }
 fn inindent_bytes(line: &[u8], col: i32, extra: i32) -> bool {
     let indent_bytes = line
@@ -668,24 +811,13 @@ unsafe fn lisp_match(p: *mut u8) -> i32 {
     unsafe {
         let line_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let local = load::<*mut u8>(*host::current_buf(), retired::B_P_LW);
-        let mut word = if *local != 0 {
+        let word = if *local != 0 {
             local
         } else {
             *host::lispwords()
         };
-        let mut buf = [0u8; 512];
-        while *word != 0 {
-            let len = retired::native_edit_option_part(
-                &mut word,
-                buf.as_mut_ptr(),
-                buf.len(),
-                c",".as_ptr().cast(),
-            );
-            if lisp_word_matches(line_bytes, &buf[..len]) {
-                return 1;
-            }
-        }
-        0
+        let words_bytes = core::ffi::CStr::from_ptr(word.cast()).to_bytes();
+        i32::from(lisp_words_match(line_bytes, words_bytes))
     }
 }
 export!(reovim_lisp_match,lisp_match,(p:*mut u8) -> i32);
@@ -775,9 +907,13 @@ unsafe fn get_expr_indent() -> i32 {
         *host::script_context() = load(*host::current_buf(), retired::B_P_SCRIPT_CTX_INDENTEXPR);
         let expr = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
             .read(reovim_state::typed_refs::buf::INDENTEXPR);
-        let copy = duplicate(expr, garray::string_len(expr));
-        let mut indent = retired::eval_to_number(copy, true) as i32;
-        crate::allocation::xfree(copy.cast());
+        let expr_bytes = if expr.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(expr.cast()).to_bytes()
+        };
+        let mut copy = build_nul_prefix(expr_bytes, expr_bytes.len());
+        let mut indent = retired::eval_to_number(copy.as_mut_ptr(), true) as i32;
         if sandbox {
             *host::sandbox() -= 1;
         }
@@ -1012,7 +1148,6 @@ fn plan_and_build_indent(
     let new_offset = out.len() as i32;
     let old_offset = tail_start as i32;
     out.extend_from_slice(&oldline[tail_start..]);
-    out.push(0);
     Some(IndentBuildResult {
         line: out,
         indent_len: new_offset,
@@ -1022,7 +1157,7 @@ fn plan_and_build_indent(
     })
 }
 
-/// Builds a NUL-terminated retabbed line replacing `old_line[start_col..col]` with
+/// Builds a retabbed line replacing `old_line[start_col..col]` with
 /// `tabs` tab bytes followed by `spaces` space bytes.
 fn build_retab_line(
     old_line: &[u8],
@@ -1031,12 +1166,19 @@ fn build_retab_line(
     tabs: usize,
     spaces: usize,
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(start_col + tabs + spaces + (old_line.len() - col) + 1);
+    let mut out = Vec::with_capacity(start_col + tabs + spaces + (old_line.len() - col));
     out.extend_from_slice(&old_line[..start_col]);
     out.resize(out.len() + tabs, b'\t');
     out.resize(out.len() + spaces, b' ');
     out.extend_from_slice(&old_line[col..]);
-    out.push(0);
+    out
+}
+
+/// Pure Safe Rust builder combining a copied indent prefix with an existing line.
+fn build_copied_indent_line(indent: &[u8], line: &[u8]) -> XmallocLineBuf {
+    let mut out = XmallocLineBuf::with_capacity(indent.len() + line.len());
+    out.push_slice(indent);
+    out.push_slice(line);
     out
 }
 
@@ -1052,14 +1194,10 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
         let indent = build_copied_indent(size, src_bytes, et, |col| {
             crate::render::reovim_tabstop_padding(col, ts, vts)
         });
-        let line_len = retired::native_edit_len(b, (*cursor()).line) as usize + 1;
-        let line = crate::allocation::xmalloc(indent.len() + line_len).cast::<u8>();
-        ptr::copy_nonoverlapping(indent.as_ptr(), line, indent.len());
-        ptr::copy_nonoverlapping(
-            retired::native_edit_line(b, (*cursor()).line),
-            line.add(indent.len()),
-            line_len,
-        );
+        let cur_line_ptr = retired::native_edit_line(b, (*cursor()).line);
+        let cur_line_len = retired::native_edit_len(b, (*cursor()).line).max(0) as usize;
+        let cur_line = core::slice::from_raw_parts(cur_line_ptr, cur_line_len);
+        let line = build_copied_indent_line(&indent, cur_line).into_xmalloc_cstr();
         crate::storage::memline::native::ml_replace((*cursor()).line, line, false);
         (*cursor()).col = indent.len() as i32;
         true
@@ -1080,18 +1218,11 @@ unsafe fn ins_try_si(c: i32) {
             if !matched.is_null() {
                 let old = *cursor();
                 let text = retired::native_edit_line(*host::current_buf(), (*matched).line);
-                let mut i = (*matched).col;
-                if i > 0 {
-                    loop {
-                        i -= 1;
-                        if i <= 0 || !matches!(*text.add(i as usize), b' ' | b'\t') {
-                            break;
-                        }
-                    }
-                }
+                let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                let (mut i, is_rparen) = si_prev_nonwhite_col(text_bytes, (*matched).col);
                 (*cursor()).line = (*matched).line;
                 (*cursor()).col = i;
-                if *text.add(i as usize) == b')' {
+                if is_rparen {
                     let pos = retired::native_edit_findmatch(40);
                     if !pos.is_null() {
                         *cursor() = *pos;
@@ -1111,12 +1242,9 @@ unsafe fn ins_try_si(c: i32) {
                     let indent = retired::entry_get_indent_lnum((*cursor()).line);
                     while (*cursor()).line > 1 {
                         (*cursor()).line -= 1;
-                        let mut p =
-                            retired::native_edit_line(*host::current_buf(), (*cursor()).line);
-                        while matches!(*p, b' ' | b'\t') {
-                            p = p.add(1);
-                        }
-                        if *p != b'#' && *p != 0 {
+                        let p = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
+                        let line_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                        if is_si_code_line(line_bytes) {
                             break;
                         }
                     }
@@ -1163,10 +1291,9 @@ unsafe fn set_indent(size: i32, flags: i32) -> bool {
         else {
             return false;
         };
-        assert!(built.line.len() <= i32::MAX as usize);
+        assert!(built.line.len() < i32::MAX as usize);
         let result = if flags & 4 == 0 || retired::u_savesub((*cursor()).line) == 1 {
-            let newline = crate::allocation::xmalloc(built.line.len()).cast::<u8>();
-            ptr::copy_nonoverlapping(built.line.as_ptr(), newline, built.line.len());
+            let newline = XmallocLineBuf::from_vec(built.line).into_xmalloc_cstr();
             crate::storage::memline::native::ml_replace((*cursor()).line, newline, false);
             if flags & 8 == 0 {
                 retired::native_edit_splice(
@@ -1255,85 +1382,28 @@ unsafe fn get_lisp_indent(context: *mut c_void) -> i32 {
             (*cursor()).line = pos.line;
             (*cursor()).col = pos.col;
             let line = retired::native_edit_line(*host::current_buf(), pos.line);
+            let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
             let typ = crate::cursor::init_size(context, *host::current_win(), pos.line, line);
-            let mut sci = crate::render::char_info(line);
-            let mut col = pos.col;
-            amount = 0;
-            while *sci.ptr != 0 && col > 0 {
-                amount +=
-                    crate::cursor::char_size(typ, amount, sci.ptr, sci.chr.value, context).width;
-                sci = next_lisp_char(sci);
-                col -= 1;
-            }
-            let mut that = sci.ptr;
-            if matches!(*that, b'(' | b'[') && lisp_match(that.add(1)) != 0 {
-                amount += 2;
+            let local = load::<*mut u8>(*host::current_buf(), retired::B_P_LW);
+            let lw_ptr = if *local != 0 {
+                local
             } else {
-                if *that != 0 {
-                    that = that.add(1);
-                    amount += 1;
-                }
-                let mut firsttry = amount;
-                while matches!(*that, b' ' | b'\t') {
-                    amount +=
-                        crate::cursor::char_size(typ, amount, that, i32::from(*that), context)
-                            .width;
-                    that = that.add(1);
-                }
-                if *that != 0 && *that != b';' {
-                    if !matches!(*that, b'(' | b'[') {
-                        firsttry += 1;
-                    }
-                    parencount = 0;
-                    let mut ci = crate::render::char_info(that);
-                    if !matches!(ci.chr.value, 34 | 39 | 35 | 48..=57) {
-                        let mut quote = false;
-                        while *ci.ptr != 0
-                            && (!matches!(ci.chr.value, 32 | 9) || quote || parencount != 0)
-                        {
-                            if ci.chr.value == 34 {
-                                quote = !quote;
-                            }
-                            if matches!(ci.chr.value, 40 | 91) && !quote {
-                                parencount += 1;
-                            }
-                            if matches!(ci.chr.value, 41 | 93) && !quote {
-                                parencount -= 1;
-                            }
-                            if ci.chr.value == 92 && *ci.ptr.add(1) != 0 {
-                                amount += crate::cursor::char_size(
-                                    typ,
-                                    amount,
-                                    ci.ptr,
-                                    ci.chr.value,
-                                    context,
-                                )
-                                .width;
-                                ci = next_lisp_char(ci);
-                            }
-                            amount += crate::cursor::char_size(
-                                typ,
-                                amount,
-                                ci.ptr,
-                                ci.chr.value,
-                                context,
-                            )
-                            .width;
-                            ci = next_lisp_char(ci);
-                        }
-                    }
-                    that = ci.ptr;
-                    while matches!(*that, b' ' | b'\t') {
-                        amount +=
-                            crate::cursor::char_size(typ, amount, that, i32::from(*that), context)
-                                .width;
-                        that = that.add(1);
-                    }
-                    if *that == 0 || *that == b';' {
-                        amount = firsttry;
-                    }
-                }
-            }
+                *host::lispwords()
+            };
+            let lw_bytes = core::ffi::CStr::from_ptr(lw_ptr.cast()).to_bytes();
+            amount = compute_lisp_indent_after_open(
+                line_bytes,
+                pos.col,
+                |tail| lisp_words_match(tail, lw_bytes),
+                |idx| {
+                    let ci = crate::render::char_info(line.add(idx));
+                    let next = next_lisp_char(ci);
+                    (ci.chr.value, next.ptr.offset_from(line) as usize)
+                },
+                |cur_amount, idx, ch| {
+                    crate::cursor::char_size(typ, cur_amount, line.add(idx), ch, context).width
+                },
+            );
         }
         *cursor() = realpos;
         amount
@@ -1364,11 +1434,9 @@ unsafe fn op_reindent(op: *mut c_void, how: unsafe extern "C" fn() -> i32, conte
                     (*cursor()).line = line;
                 }
                 if i != count - 1 || count == 1 || !lisp {
-                    let mut p = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
-                    while matches!(*p, b' ' | b'\t') {
-                        p = p.add(1);
-                    }
-                    let amount = if *p == 0 {
+                    let p = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
+                    let line_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                    let amount = if is_blank_line(line_bytes) {
                         0
                     } else if lisp {
                         get_lisp_indent(context)
@@ -1421,10 +1489,11 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
         let mut original: *mut u8 = ptr::null_mut();
         let mut original_col = 0;
         if *host::state() & 0x200 != 0 {
-            original = duplicate(
-                retired::native_edit_line(*host::current_buf(), (*cursor()).line),
-                retired::native_edit_len(*host::current_buf(), (*cursor()).line) as usize,
-            );
+            let cur_ptr = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
+            let cur_len =
+                retired::native_edit_len(*host::current_buf(), (*cursor()).line).max(0) as usize;
+            original = XmallocLineBuf::from_slice(core::slice::from_raw_parts(cur_ptr, cur_len))
+                .into_xmalloc_cstr();
             original_col = (*cursor()).col;
         }
         let list = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
@@ -1532,20 +1601,19 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
             }
         }
         if *host::state() & 0x200 != 0 {
-            let new_line = duplicate(
-                retired::native_edit_line(*host::current_buf(), (*cursor()).line),
-                retired::native_edit_len(*host::current_buf(), (*cursor()).line) as usize,
-            );
-            *new_line.add((*cursor()).col as usize) = 0;
+            let cur_ptr = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
+            let cur_len =
+                retired::native_edit_len(*host::current_buf(), (*cursor()).line).max(0) as usize;
+            let cur_slice = core::slice::from_raw_parts(cur_ptr, cur_len);
             let new_col = (*cursor()).col;
+            let mut new_line = build_nul_prefix(cur_slice, new_col.max(0) as usize);
             crate::storage::memline::native::ml_replace((*cursor()).line, original, false);
             (*cursor()).col = original_col;
             reovim_base::editor_globals::set_curbuf_splice_pending(
                 reovim_base::editor_globals::curbuf_splice_pending() + 1,
             );
             retired::backspace_until_column(0);
-            retired::ins_bytes(new_line);
-            crate::allocation::xfree(new_line.cast());
+            retired::ins_bytes(new_line.as_mut_ptr());
             reovim_base::editor_globals::set_curbuf_splice_pending(
                 reovim_base::editor_globals::curbuf_splice_pending() - 1,
             );
@@ -1577,23 +1645,23 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
             .field(reovim_state::typed_refs::win::LIST) = 0;
         let mut p = load::<*mut u8>(ex, retired::EX_ARG);
         let arg_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        if let Some(advance) = parse_retab_indentonly(arg_bytes) {
+        let after_indentonly = if let Some(advance) = parse_retab_indentonly(arg_bytes) {
             indent_only = true;
             p = p.add(advance);
-        }
-        let mut ts_string = p;
+            &arg_bytes[advance..]
+        } else {
+            arg_bytes
+        };
         if !retired::entry_tabstop_set(p, &mut new_vts) {
             return;
         }
-        while (*p).is_ascii_digit() || *p == b',' {
-            p = p.add(1);
-        }
-        if new_vts.is_null() {
+        let ts_len = parse_retab_ts_len(after_indentonly);
+        let mut ts_string: Option<Vec<u8>> = if new_vts.is_null() {
             new_vts = load(*host::current_buf(), retired::B_P_VTS_ARRAY);
-            ts_string = ptr::null_mut();
+            None
         } else {
-            ts_string = duplicate(ts_string, p.offset_from(ts_string) as usize);
-        }
+            Some(build_nul_prefix(after_indentonly, ts_len))
+        };
         let mut line = load::<i32>(ex, retired::EX_LINE1);
         while !ptr::read_volatile(host::got_int()) && line <= load::<i32>(ex, retired::EX_LINE2) {
             p = retired::native_edit_line(*host::current_buf(), line);
@@ -1602,12 +1670,13 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
             let mut vcol = 0i64;
             let mut undo = false;
             loop {
-                if matches!(*p.add(col as usize), b' ' | b'\t') {
+                let cur_slice = core::slice::from_raw_parts(p, old_len.max(0) as usize);
+                if let Some(&ch @ (b' ' | b'\t')) = cur_slice.get(col as usize) {
                     if !got_tab && spaces == 0 {
                         start_vcol = vcol;
                         start_col = col;
                     }
-                    if *p.add(col as usize) == 32 {
+                    if ch == b' ' {
                         spaces += 1;
                     } else {
                         got_tab = true;
@@ -1654,16 +1723,14 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
                                 retired::native_text_too_long();
                                 break;
                             }
-                            let old_slice = core::slice::from_raw_parts(p, old_len as usize);
                             let built = build_retab_line(
-                                old_slice,
+                                cur_slice,
                                 start_col as usize,
                                 col as usize,
                                 tabs as usize,
                                 spaces as usize,
                             );
-                            new_line = crate::allocation::xmalloc(built.len()).cast();
-                            ptr::copy_nonoverlapping(built.as_ptr(), new_line, built.len());
+                            new_line = XmallocLineBuf::from_vec(built).into_xmalloc_cstr();
                             if crate::storage::memline::native::ml_replace(line, new_line, false)
                                 == 1
                             {
@@ -1723,10 +1790,10 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
         }
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
             .field(reovim_state::typed_refs::win::LIST) = list;
-        if !ts_string.is_null() {
+        if let Some(ref mut ts_buf) = ts_string {
             let old_vts: *mut i32 = load(*host::current_buf(), retired::B_P_VTS_ARRAY);
             if retired::entry_tabstop_count(old_vts) > 0 || new_count > 1 {
-                retired::native_edit_vartabs(ts_string);
+                retired::native_edit_vartabs(ts_buf.as_mut_ptr());
                 *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
                     .field(reovim_state::typed_refs::buf::TABSTOPS) = new_vts;
                 crate::allocation::xfree(old_vts.cast());
@@ -1736,7 +1803,6 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
                     i64::from(retired::entry_tabstop_first(new_vts));
                 crate::allocation::xfree(new_vts.cast());
             }
-            crate::allocation::xfree(ts_string.cast());
         }
         crate::cursor::reovim_coladvance(
             *host::current_win(),
@@ -2020,7 +2086,7 @@ mod tests {
 
         // Replace spaces with tabs when et=false.
         let r = super::plan_and_build_indent(6, b"  foo", false, false, false, fixed_ts).unwrap();
-        assert_eq!(r.line, b"\t  foo\0");
+        assert_eq!(r.line, b"\t  foo");
         assert_eq!(r.indent_len, 3);
         assert_eq!(r.old_offset, 2);
         assert_eq!(r.new_offset, 3);
@@ -2028,14 +2094,14 @@ mod tests {
 
         // Preserve existing tab prefix with et=true.
         let r2 = super::plan_and_build_indent(6, b"\tfoo", true, true, false, fixed_ts).unwrap();
-        assert_eq!(r2.line, b"\t  foo\0");
+        assert_eq!(r2.line, b"\t  foo");
         assert_eq!(r2.indent_len, 3);
         assert_eq!(r2.skipcols, 1);
         assert_eq!(r2.old_offset, 1);
 
         // keep_existing (flags & 2 != 0) prepends indent without stripping original whitespace.
         let r3 = super::plan_and_build_indent(4, b"  foo", true, false, true, fixed_ts).unwrap();
-        assert_eq!(r3.line, b"      foo\0");
+        assert_eq!(r3.line, b"      foo");
         assert_eq!(r3.indent_len, 4);
         assert_eq!(r3.old_offset, 0);
     }
@@ -2044,11 +2110,110 @@ mod tests {
     fn build_retab_line_replaces_whitespace_span_with_tabs_and_spaces() {
         assert_eq!(
             super::build_retab_line(b"foo    bar", 3, 7, 1, 1),
-            b"foo\t bar\0"
+            b"foo\t bar"
         );
         assert_eq!(
             super::build_retab_line(b"    hello", 0, 4, 1, 0),
-            b"\thello\0"
+            b"\thello"
+        );
+    }
+
+    #[test]
+    fn si_blank_retab_and_lisp_words_helpers_are_bounds_safe() {
+        assert_eq!(super::parse_retab_ts_len(b"4,8,12 trailing"), 6);
+        assert_eq!(super::parse_retab_ts_len(b"abc"), 0);
+        assert_eq!(super::build_nul_prefix(b"hello", 3), b"hel\0");
+        assert_eq!(super::build_nul_prefix(b"hi", 10), b"hi\0");
+
+        assert!(super::is_blank_line(b""));
+        assert!(super::is_blank_line(b"  \t  "));
+        assert!(!super::is_blank_line(b"  x"));
+
+        assert!(super::is_si_code_line(b"  if (x)"));
+        assert!(!super::is_si_code_line(b"  #ifdef FOO"));
+        assert!(!super::is_si_code_line(b"   \t"));
+
+        assert_eq!(super::si_prev_nonwhite_col(b"if (a) {", 7), (5, true));
+        assert_eq!(super::si_prev_nonwhite_col(b"foo {", 4), (2, false));
+        assert_eq!(super::si_prev_nonwhite_col(b"   {", 3), (0, false));
+        assert_eq!(super::si_prev_nonwhite_col(b"{", 0), (0, false));
+
+        assert!(super::lisp_words_match(b"defun foo", b"let,defun,lambda"));
+        assert!(super::lisp_words_match(b"lambda", b"let,defun,lambda"));
+        assert!(!super::lisp_words_match(b"defunx foo", b"let,defun,lambda"));
+        assert!(!super::lisp_words_match(b"foo", b""));
+    }
+
+    #[test]
+    fn compute_lisp_indent_after_open_handles_lispwords_tokens_quotes_and_comments() {
+        fn ascii_next(line: &[u8]) -> impl Fn(usize) -> (i32, usize) + '_ {
+            move |idx: usize| (i32::from(line[idx]), idx + 1)
+        }
+        let ascii_width = |_amount: i32, _idx: usize, ch: i32| if ch == 9 { 4 } else { 1 };
+
+        // Lispword `(defun foo` -> open_col + 2
+        let line1 = b"  (defun foo (x)";
+        assert_eq!(
+            super::compute_lisp_indent_after_open(
+                line1,
+                2,
+                |tail| super::lisp_words_match(tail, b"defun,let"),
+                ascii_next(line1),
+                ascii_width,
+            ),
+            4
+        );
+
+        // Non-lispword with argument `(foo bar` -> aligns to `bar` (col 5)
+        let line2 = b"(foo bar";
+        assert_eq!(
+            super::compute_lisp_indent_after_open(
+                line2,
+                0,
+                |_| false,
+                ascii_next(line2),
+                ascii_width,
+            ),
+            5
+        );
+
+        // Non-lispword followed only by comment `(foo ; comment` -> firsttry (open_col + 2)
+        let line3 = b"(foo ; comment";
+        assert_eq!(
+            super::compute_lisp_indent_after_open(
+                line3,
+                0,
+                |_| false,
+                ascii_next(line3),
+                ascii_width,
+            ),
+            2
+        );
+
+        // Nested list immediately after `(`: `((a b) c` -> aligns to `c` (col 7)
+        let line4 = b"((a b) c";
+        assert_eq!(
+            super::compute_lisp_indent_after_open(
+                line4,
+                0,
+                |_| false,
+                ascii_next(line4),
+                ascii_width,
+            ),
+            7
+        );
+
+        // Literal / quoted form `(123 456` -> aligns to `123` (col 1)
+        let line5 = b"(123 456";
+        assert_eq!(
+            super::compute_lisp_indent_after_open(
+                line5,
+                0,
+                |_| false,
+                ascii_next(line5),
+                ascii_width,
+            ),
+            1
         );
     }
 }
