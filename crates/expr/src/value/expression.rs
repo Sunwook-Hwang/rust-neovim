@@ -465,21 +465,18 @@ pub fn vim_num_modulus(a: i64, b: i64) -> i64 {
     if b == 0 { 0 } else { a.wrapping_rem(b) }
 }
 
-/// # Safety
 /// Pure character classification exported with the original C ABI.
-pub unsafe extern "C" fn reovim_eval_isdictc(c: i32) -> bool {
+pub extern "C" fn reovim_eval_isdictc(c: i32) -> bool {
     is_dict_char(c)
 }
 
-/// # Safety
 /// Pure character classification exported with the original C ABI.
-pub unsafe extern "C" fn reovim_eval_isnamec(c: i32) -> bool {
+pub extern "C" fn reovim_eval_isnamec(c: i32) -> bool {
     is_name_char(c)
 }
 
-/// # Safety
 /// Pure character classification exported with the original C ABI.
-pub unsafe extern "C" fn reovim_eval_isnamec1(c: i32) -> bool {
+pub extern "C" fn reovim_eval_isnamec1(c: i32) -> bool {
     is_name_start_char(c)
 }
 

@@ -33,6 +33,11 @@ macro_rules! entry {
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
     };
+    (safe internal $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// Safe internal Rust entry point of the retired `eval.c`.
+        #[allow(clippy::too_many_arguments)]
+        pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
+    };
 }
 
 thread_local! {
@@ -165,9 +170,9 @@ entry!(internal "get_env_len",get_env_len,(arg:*mut c_void)->i32,crate::value::e
 entry!(internal "get_id_len",get_id_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_id_len(arg.cast()));
 entry!(internal "get_name_len",get_name_len,(arg:*mut c_void, alias:*mut c_void, evaluate:bool, verbose:bool)->i32,crate::value::expression::evaluator::reovim_get_name_len(arg.cast(), alias.cast(), evaluate, verbose));
 entry!(internal "find_name_end",find_name_end,(arg:*const c_void, expr_start:*mut c_void, expr_end:*mut c_void, flags:i32)->*const c_void,crate::value::expression::evaluator::reovim_find_name_end(arg.cast(), expr_start.cast(), expr_end.cast(), flags).cast());
-entry!(internal "eval_isnamec",eval_isnamec,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec(c));
-entry!(internal "eval_isnamec1",eval_isnamec1,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec1(c));
-entry!(internal "eval_isdictc",eval_isdictc,(c:i32)->bool,crate::value::expression::reovim_eval_isdictc(c));
+entry!(safe internal "eval_isnamec",eval_isnamec,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec(c));
+entry!(safe internal "eval_isnamec1",eval_isnamec1,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec1(c));
+entry!(safe internal "eval_isdictc",eval_isdictc,(c:i32)->bool,crate::value::expression::reovim_eval_isdictc(c));
 entry!(internal "set_argv_var",set_argv_var,(argv:*mut c_void, count:i32)->(),crate::value::expression::evaluator::lifecycle::reovim_lifecycle_argv(host!(reovim_lifecycle_host), argv.cast(), count));
 entry!(internal "is_luafunc",is_luafunc,(partial:*mut c_void)->bool,crate::value::expression::evaluator::lifecycle::reovim_lifecycle_luafunc(host!(reovim_lifecycle_host), partial.cast()));
 entry!(internal "skip_luafunc_name",skip_luafunc_name,(source:*const c_void)->*const c_void,crate::value::expression::evaluator::parser::reovim_skip_luafunc_name(source.cast()).cast());

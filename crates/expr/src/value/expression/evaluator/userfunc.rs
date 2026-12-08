@@ -1395,13 +1395,12 @@ function!(get_lambda_name,reovim_user_get_lambda_name,()->NativeString,{
     }
 });
 function!(register_luafunc,reovim_user_register_luafunc,(lua:i32)->*mut u8,{
-    // SAFETY: the live host owns the function table and the Lua ref is transferred.
-    unsafe { register_script_ref(crate::script::ScriptEngine::Lua, lua) }
+    register_script_ref(crate::script::ScriptEngine::Lua, lua)
 });
 
-/// # Safety
-/// The user-function host is initialized and this function takes ownership of `id`.
-pub unsafe fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut u8 {
+/// Registers a script-engine function reference in the main-thread user-function table,
+/// taking ownership of `id`.
+pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut u8 {
     // SAFETY: allocation and insertion use the editor thread's live function table.
     unsafe {
         let key = get_lambda_name();
