@@ -704,7 +704,7 @@ pub mod retired {
     pub extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
         index::reovim_arglist_dedupe(state_host());
     }
-    pub use commands::reovim_arglist_argfile as do_argfile;
+    pub(crate) use commands::reovim_arglist_argfile as do_argfile;
     #[unsafe(export_name = "ex_previous")]
     pub extern "C-unwind" fn ex_previous(eap: *mut Exarg) {
         commands::reovim_arglist_previous(eap);
