@@ -144,7 +144,7 @@ fn is_valid_dict_key_str(kind: i32, first_byte: Option<u8>) -> bool {
     kind == STRING && first_byte.is_some_and(|b| b != 0)
 }
 
-unsafe fn allocate_zero_end(size: usize) -> *mut u8 {
+fn allocate_zero_end(size: usize) -> *mut u8 {
     // SAFETY: `xmalloc` returns a valid allocation of `size + 1` bytes; writing the NUL sentinel at `size` is in bounds.
     unsafe {
         let bytes = crate::allocation::xmalloc(size + 1).cast::<u8>();

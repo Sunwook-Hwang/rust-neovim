@@ -40,7 +40,8 @@ pub(super) use crate::filesystem::reovim_os_fileinfo_fd as os_fileinfo_fd;
 
 use crate::options::ids::{K_OPT_PATH, K_OPT_WILDIGNORECASE};
 
-unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
+fn option_var_ptr(opt_idx: i32) -> *mut c_void {
+    // SAFETY: `opt_idx` is a valid option ID on the editor main thread.
     unsafe {
         let opt = crate::options::retired::get_option(opt_idx);
         *(opt
@@ -50,10 +51,10 @@ unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
     }
 }
 
-pub(super) unsafe fn fs_lstat(path: *const u8) -> Option<FileData> {
+pub(super) fn fs_lstat(path: &core::ffi::CStr) -> Option<FileData> {
     let mut info = crate::filesystem::Stat::default();
-    // SAFETY: Caller passes a valid NUL-terminated `path`.
-    unsafe { crate::filesystem::reovim_os_fileinfo_link(path, &mut info) }
+    // SAFETY: `path` is guaranteed NUL-terminated and `info` is writable `Stat` storage.
+    unsafe { crate::filesystem::reovim_os_fileinfo_link(path.as_ptr().cast(), &mut info) }
         .then(|| FileData::from_stat(&info))
 }
 

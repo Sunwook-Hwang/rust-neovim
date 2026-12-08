@@ -76,12 +76,7 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     }
 }
 
-unsafe fn find_buffer(arg: *mut Value) -> *mut c_void {
-    // SAFETY: Caller passes a valid `Value` on the editor main thread.
-    let val = unsafe { ValueRef::from_raw(arg) };
-    find_buffer_live(val).map_or(ptr::null_mut(), |b| b.as_ptr())
-}
-unsafe fn find_win_for_curbuf() {
+fn find_win_for_curbuf() {
     let Some(cur_buf) = crate::value::window::host::curbuf_live() else {
         return;
     };
@@ -101,7 +96,7 @@ unsafe fn find_win_for_curbuf() {
         }
     }
 }
-unsafe fn change_other_buffer_prepare(cob: &mut CobState, target: LiveBuffer<'_>) {
+fn change_other_buffer_prepare(cob: &mut CobState, target: LiveBuffer<'_>) {
     // SAFETY: Runs on the editor main thread with valid `curwin`/`curbuf`/`VIsual_active`.
     unsafe {
         *cob = CobState {
@@ -124,7 +119,7 @@ unsafe fn change_other_buffer_prepare(cob: &mut CobState, target: LiveBuffer<'_>
         }
     }
 }
-unsafe fn change_other_buffer_restore(cob: &mut CobState) {
+fn change_other_buffer_restore(cob: &mut CobState) {
     // SAFETY: Restores state previously saved by `change_other_buffer_prepare`.
     unsafe {
         if cob.using != 0 {
@@ -560,26 +555,23 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 
-unsafe fn set_buffer_lines(
-    buffer: *mut c_void,
+fn set_buffer_lines(
+    live_target: LiveBuffer<'_>,
     number: i32,
     append: bool,
-    lines: *mut Value,
+    lines: ValueRef<'_>,
     result: &mut ValueMut<'_>,
 ) {
-    // SAFETY: Caller passes valid `buf_T`, `Value` args, and return slot on the editor main thread.
+    let mut line_number = number.wrapping_add(i32::from(append));
+    let mut added = 0;
+    let current = crate::value::window::host::curbuf_live() == Some(live_target);
+    if (!current && !live_target.is_loaded()) || line_number < 1 {
+        result.set_number(1);
+        return;
+    }
+    let lines_ptr = lines.as_ptr();
+    // SAFETY: `live_target`, `lines`, and `result` are live editor values on the main thread.
     unsafe {
-        let mut line_number = number.wrapping_add(i32::from(append));
-        let mut added = 0;
-        let Some(live_target) = LiveBuffer::from_raw(buffer) else {
-            result.set_number(1);
-            return;
-        };
-        let current = crate::value::window::host::curbuf_live() == Some(live_target);
-        if (!current && !live_target.is_loaded()) || line_number < 1 {
-            result.set_number(1);
-            return;
-        }
         let mut cob = CobState {
             window: ptr::null_mut(),
             aco: [0; 56],
@@ -600,19 +592,19 @@ unsafe fn set_buffer_lines(
         let mut item = ptr::null_mut::<ListItem>();
         let mut line = ptr::null_mut::<u8>();
         let mut empty = false;
-        if (*lines).kind == LIST {
-            list = (*lines).data.list;
+        if (*lines_ptr).kind == LIST {
+            list = (*lines_ptr).data.list;
             if list.is_null() || (*list).len == 0 {
                 empty = true;
             } else {
                 item = (*list).first;
             }
         } else {
-            line = crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(lines, false);
+            line = crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(lines_ptr, false);
         }
         if !empty {
             loop {
-                if (*lines).kind == LIST {
+                if (*lines_ptr).kind == LIST {
                     if item.is_null() {
                         break;
                     }
@@ -697,14 +689,14 @@ fn buf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append: bo
     // SAFETY: `args` and `result` are valid builtin slots on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let buffer = retired::native_get_buf(arg0.as_ptr(), false);
-        if buffer.is_null() {
+        let Some(live_buf) = LiveBuffer::from_raw(retired::native_get_buf(arg0.as_ptr(), false))
+        else {
             result.set_number(1);
-        } else {
-            let number = retired::native_lnum_buf(arg1.as_ptr(), buffer);
-            if *did_emsg() == before {
-                set_buffer_lines(buffer, number, append, arg2.as_ptr(), result);
-            }
+            return;
+        };
+        let number = retired::native_lnum_buf(arg1.as_ptr(), live_buf.as_ptr());
+        if *did_emsg() == before {
+            set_buffer_lines(live_buf, number, append, arg2, result);
         }
     }
 }
@@ -717,7 +709,11 @@ fn curbuf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append:
         let before = *did_emsg();
         let number = retired::native_lnum(arg0.as_ptr());
         if *did_emsg() == before {
-            set_buffer_lines(*current_buf(), number, append, arg1.as_ptr(), result);
+            if let Some(cur) = crate::value::window::host::curbuf_live() {
+                set_buffer_lines(cur, number, append, arg1, result);
+            } else {
+                result.set_number(1);
+            }
         }
     }
 }
@@ -867,27 +863,25 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
                 (*target).data.string = new;
             }
         }
-        if *did_emsg() == before {
+        if *did_emsg() == before
+            && let Some(live_ro) = LiveBuffer::from_raw(buffer)
+        {
             if concatenated && (*(*lines).data.list).len > 1 {
                 let list = (*lines).data.list;
                 let item = (*list).first;
-                set_buffer_lines(
-                    buffer,
-                    number,
-                    false,
-                    ptr::addr_of_mut!((*item).value),
-                    result,
-                );
+                if let Some(first_val) = ValueRef::from_raw(ptr::addr_of_mut!((*item).value)) {
+                    set_buffer_lines(live_ro, number, false, first_val, result);
+                }
                 if (*result.as_ptr()).data.number == 0 {
                     reovim_tv_list_item_remove(list, item);
-                    set_buffer_lines(buffer, number, true, lines, result);
+                    set_buffer_lines(live_ro, number, true, arg1, result);
                 }
             } else {
                 set_buffer_lines(
-                    buffer,
+                    live_ro,
                     number,
                     live_buf.read(buf::PROMPT_APPEND),
-                    lines,
+                    arg1,
                     result,
                 );
             }

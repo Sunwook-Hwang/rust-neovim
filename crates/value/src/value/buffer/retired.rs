@@ -332,5 +332,6 @@ pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, _dat
 /// Retains `find_buffer()`; same contract as the C function.
 pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
     // SAFETY: `avar` follows the `find_buffer` argument contract.
-    unsafe { super::find_buffer(avar) }
+    let val = unsafe { super::ValueRef::from_raw(avar) };
+    super::find_buffer_live(val).map_or(ptr::null_mut(), |b| b.as_ptr())
 }

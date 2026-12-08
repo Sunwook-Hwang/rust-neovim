@@ -6,8 +6,14 @@ pub(crate) const MP_MAP: i32 = 6;
 pub(crate) const MP_EXT: i32 = 7;
 
 #[inline]
-pub unsafe fn msgpack_type_list(kind: usize) -> *const List {
-    unsafe { (*json::retired::eval_msgpack_type_lists.get())[kind] }
+pub fn msgpack_type_list(kind: usize) -> *const List {
+    // SAFETY: `eval_msgpack_type_lists` is initialized on the main thread before decoding.
+    unsafe {
+        (*json::retired::eval_msgpack_type_lists.get())
+            .get(kind)
+            .copied()
+            .unwrap_or(ptr::null())
+    }
 }
 
 /// # Safety

@@ -198,7 +198,8 @@ filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
         return;
     }
     let from = control::reovim_value_get_string(args);
-    if let Some(data) = retired::fs_lstat(from)
+    if !from.is_null()
+        && let Some(data) = retired::fs_lstat(core::ffi::CStr::from_ptr(from.cast()))
         && (is_mode(data.mode, 1) || is_mode(data.mode, 3))
     {
         (*result).data.number =
@@ -218,21 +219,30 @@ filesystem!(reovim_fs_getfperm,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_getfsize,(h,args:*mut Value,result:*mut Value)->(),{
     let name = control::reovim_value_get_string(args);
     (*result).kind = NUMBER;
-    if let Some(data) = h.stat(name) {
+    if !name.is_null()
+        && let Some(data) = h.stat(core::ffi::CStr::from_ptr(name.cast()))
+    {
         (*result).data.number = file_size_result(crate::filesystem::reovim_os_isdir(name), data.size);
     } else {
         (*result).data.number = -1;
     }
 });
 filesystem!(reovim_fs_getftime,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = h
-        .stat(control::reovim_value_get_string(args))
-        .map_or(-1, |data| data.time);
+    let name = control::reovim_value_get_string(args);
+    (*result).data.number = if name.is_null() {
+        -1
+    } else {
+        h.stat(core::ffi::CStr::from_ptr(name.cast()))
+            .map_or(-1, |data| data.time)
+    };
 });
 filesystem!(reovim_fs_getftype,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     let mut text = ptr::null_mut();
-    if let Some(data) = retired::fs_lstat(control::reovim_value_get_string(args)) {
+    let name = control::reovim_value_get_string(args);
+    if !name.is_null()
+        && let Some(data) = retired::fs_lstat(core::ffi::CStr::from_ptr(name.cast()))
+    {
         let name = file_type_name(data.mode);
         text = crate::allocation::reovim_xstrdup(name.as_ptr().cast());
     }
@@ -330,29 +340,35 @@ fn select_haslocaldir_scope(scope: i32, has_win_dir: bool, has_tab_dir: bool) ->
 }
 
 // Scope parsing retains Native argument narrowing, lookup order and diagnostics.
-unsafe fn directory_scope(
+fn directory_scope(
     h: Fs,
-    args: *mut Value,
+    args: EvalArgs<'_>,
 ) -> Option<(
     i32,
     Option<reovim_base::typed_refs::LiveTabpage<'static>>,
     Option<reovim_base::typed_refs::LiveWindow<'static>>,
 )> {
-    // SAFETY: Caller passes valid `Value` args array on the editor main thread.
-    unsafe {
-        let mut parsed_args = [None; 2];
-        for (i, slot) in parsed_args.iter_mut().enumerate() {
-            let arg = args.add(i);
-            if (*arg).kind == UNKNOWN {
-                break;
-            }
-            if (*arg).kind != NUMBER {
-                (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
-                return None;
-            }
-            *slot = Some((*arg).data.number as i32);
+    let mut parsed_args = [None; 2];
+    let mut bad_type = false;
+    for (i, slot) in parsed_args.iter_mut().enumerate() {
+        let Some(arg) = args.get(i) else {
+            break;
+        };
+        if let Some(crate::value::ScalarSnapshot::Number(n)) = arg.scalar_snapshot() {
+            *slot = Some(n as i32);
+        } else {
+            bad_type = true;
+            break;
         }
-        let req = match parse_dir_scope_args(&parsed_args) {
+    }
+    let req_res = if bad_type {
+        Err(DirScopeError::InvalidArgument)
+    } else {
+        parse_dir_scope_args(&parsed_args)
+    };
+    // SAFETY: Main-thread editor messages and tabpage/window lookups follow Neovim's evaluator invariants.
+    unsafe {
+        let req = match req_res {
             Ok(req) => req,
             Err(DirScopeError::InvalidArgument) => {
                 (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
@@ -382,8 +398,9 @@ unsafe fn directory_scope(
         }
         if req.win_nr > 0 {
             let tab_ptr = tab.map_or(ptr::null_mut(), |t| t.as_ptr());
+            let arg0_ptr = args.get(0).map_or(ptr::null_mut(), |a| a.as_ptr());
             window = reovim_base::typed_refs::LiveWindow::from_raw(
-                crate::value::window::reovim_find_win_by_nr(args, tab_ptr),
+                crate::value::window::reovim_find_win_by_nr(arg0_ptr, tab_ptr),
             );
             if window.is_none() {
                 (crate::value::typval_retired::reovim_value_message)(
@@ -414,7 +431,7 @@ pub unsafe fn getcwd_current(buf: *mut u8, cap: usize) -> (*const u8, usize) {
 filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     (*result).data.string = ptr::null_mut();
-    let Some((scope, tab, window)) = directory_scope(h, args) else {
+    let Some((scope, tab, window)) = directory_scope(h, EvalArgs::from_raw(args)) else {
         return;
     };
     let mut from = ptr::null();
@@ -445,7 +462,7 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_haslocaldir,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = NUMBER;
     (*result).data.number = 0;
-    let Some((scope, tab, window)) = directory_scope(h, args) else {
+    let Some((scope, tab, window)) = directory_scope(h, EvalArgs::from_raw(args)) else {
         return;
     };
     (*result).data.number = i64::from(select_haslocaldir_scope(
@@ -537,7 +554,8 @@ filesystem!(reovim_fs_findfile,(h,args:*mut Value,result:*mut Value)->(),{
 
 #[repr(C, align(16))]
 struct FileStorage([u8; 256]);
-unsafe fn write_error(_h: Fs, error: i32) {
+fn write_error(_h: Fs, error: i32) {
+    // SAFETY: `WRITE_ERROR` is a static NUL-terminated error format string on the main thread.
     unsafe {
         retired::fs_io_error(WRITE_ERROR, error, ptr::null());
     }
@@ -1386,8 +1404,11 @@ filesystem!(reovim_fs_glob2regpat,(h,args:*mut Value,result:*mut Value)->(),{
     };
 });
 
-unsafe fn previous_character(_h: Fs, base: *const u8, text: *mut u8) -> *mut u8 {
-    unsafe { text.sub(crate::value::mbyte::reovim_utf_head_off(base, text.sub(1)) as usize + 1) }
+fn previous_char_offset(bytes: &[u8], pos: usize) -> usize {
+    if pos == 0 {
+        return 0;
+    }
+    pos - (crate::value::mbyte::utf_head_off_slice(bytes, pos - 1) + 1)
 }
 filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut usize,filename:*mut *mut u8,buffer:*mut *mut u8,length:*mut usize)->i32,{
     let mut valid = 0;
@@ -1510,10 +1531,15 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             valid |= 2;
             *used += 2;
             let start = crate::paths::native::past_head(*filename);
-            while tail > start && crate::paths::after_pathsep(start, tail) {
-                tail = previous_character(h, *filename, tail);
+            let start_off = start.offset_from(*filename) as usize;
+            let mut tail_off = tail.offset_from(*filename) as usize;
+            let fname_slice = core::slice::from_raw_parts(*filename, *length);
+            while tail_off > start_off
+                && crate::paths::after_pathsep(start, (*filename).add(tail_off))
+            {
+                tail_off = previous_char_offset(fname_slice, tail_off);
             }
-            *length = tail.offset_from(*filename) as usize;
+            *length = tail_off;
             if *length == 0 {
                 crate::allocation::xfree((*buffer).cast());
                 let saved = crate::allocation::reovim_xstrdup(c".".as_ptr().cast());
@@ -1522,9 +1548,12 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 tail = saved;
                 *length = 1;
             } else {
-                while tail > start && !crate::paths::after_pathsep(start, tail) {
-                    tail = previous_character(h, *filename, tail);
+                while tail_off > start_off
+                    && !crate::paths::after_pathsep(start, (*filename).add(tail_off))
+                {
+                    tail_off = previous_char_offset(fname_slice, tail_off);
                 }
+                tail = (*filename).add(tail_off);
             }
         }
         if *source.add(*used) == b':' && *source.add(*used + 1) == b'8' {
@@ -1760,7 +1789,8 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             probe_z.clear();
             probe_z.extend_from_slice(candidate);
             probe_z.push(0);
-            let n = h.read_link(probe_z.as_ptr(), link_buf.as_mut_ptr(), MAX_PATH);
+            let n = core::ffi::CStr::from_bytes_until_nul(&probe_z)
+                .map_or(-1, |path| h.read_link(path, &mut link_buf[..MAX_PATH]));
             if n <= 0 {
                 None
             } else {
@@ -1816,10 +1846,10 @@ impl Fs {
         })
     }
     #[inline]
-    unsafe fn stat(&self, path: *const u8) -> Option<FileData> {
+    fn stat(&self, path: &core::ffi::CStr) -> Option<FileData> {
         let mut st = crate::filesystem::Stat::default();
-        // SAFETY: `path` is a NUL-terminated path and `st` is writable `Stat` storage.
-        unsafe { crate::filesystem::reovim_os_fileinfo(path, &mut st) }
+        // SAFETY: `path` is guaranteed NUL-terminated and `st` is writable `Stat` storage.
+        unsafe { crate::filesystem::reovim_os_fileinfo(path.as_ptr().cast(), &mut st) }
             .then(|| FileData::from_stat(&st))
     }
     #[inline]
@@ -1850,7 +1880,7 @@ impl Fs {
         })
     }
     #[inline]
-    unsafe fn fsync_option(&self) -> bool {
+    fn fsync_option(&self) -> bool {
         // SAFETY: `p_fs` is a static global integer option flag.
         unsafe {
             *crate::startup::globals_retired::p_fs
@@ -1861,15 +1891,15 @@ impl Fs {
         }
     }
     #[inline]
-    unsafe fn read_link(&self, path: *const u8, buf: *mut u8, cap: usize) -> isize {
+    fn read_link(&self, path: &core::ffi::CStr, buf: &mut [u8]) -> isize {
         #[cfg(unix)]
-        // SAFETY: `path` is a NUL-terminated path and `buf` is writable for `cap` bytes.
+        // SAFETY: `path` is guaranteed NUL-terminated and `buf` is writable for `buf.len()` bytes.
         unsafe {
-            control::readlink(path, buf, cap)
+            control::readlink(path.as_ptr().cast(), buf.as_mut_ptr(), buf.len())
         }
         #[cfg(not(unix))]
         {
-            let _ = (path, buf, cap);
+            let _ = (path, buf);
             -1
         }
     }
@@ -2173,5 +2203,20 @@ mod tests {
         );
         // Zero size yields None
         assert_eq!(resolve_blob_read_range(0, 0, 100, false), None);
+    }
+
+    #[test]
+    fn previous_char_offset_handles_ascii_and_multibyte_utf8() {
+        let s = "/a/한글/b".as_bytes();
+        let mut pos = s.len();
+        pos = previous_char_offset(s, pos);
+        assert_eq!(&s[pos..], "b".as_bytes());
+        pos = previous_char_offset(s, pos);
+        assert_eq!(&s[pos..], "/b".as_bytes());
+        pos = previous_char_offset(s, pos);
+        assert_eq!(&s[pos..], "글/b".as_bytes());
+        pos = previous_char_offset(s, pos);
+        assert_eq!(&s[pos..], "한글/b".as_bytes());
+        assert_eq!(previous_char_offset(s, 0), 0);
     }
 }

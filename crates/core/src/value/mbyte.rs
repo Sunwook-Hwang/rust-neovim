@@ -352,7 +352,7 @@ fn format_utf8_hex_bytes(
 
 /// Slice-based grapheme-cluster head offset for byte index `pos` inside `buf`.
 /// `buf` must contain `0..=pos` and at least up to the end of the UTF-8 character starting at or before `pos` (or NUL).
-fn utf_head_off_slice(buf: &[u8], pos: usize) -> usize {
+pub fn utf_head_off_slice(buf: &[u8], pos: usize) -> usize {
     let Some(&byte_at_pos) = buf.get(pos) else {
         return 0;
     };
