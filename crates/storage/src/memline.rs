@@ -10,7 +10,7 @@ use reovim_base::{
     allocation::{reovim_xfree, reovim_xmemdup, reovim_xmemdupz, reovim_xrealloc},
     garray::string_len,
     text_unicode::reovim_text_utflen,
-    typed_refs::{BufferRef, BufferTag, FieldOffset, buf},
+    typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, buf},
 };
 
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
@@ -536,7 +536,10 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool) -> *mut u8 
                 if (*l).flags & (2 | 16) != 0 {
                     reovim_ml_flush(b, false);
                 }
-                let Some((ptr, len_with_nul)) = crate::large_file::get_line(b, n) else {
+                let Some(live) = LiveBuffer::from_raw(b) else {
+                    return error_line(b, n);
+                };
+                let Some((ptr, len_with_nul)) = crate::large_file::get_line(live, n) else {
                     return error_line(b, n);
                 };
                 (*l).text = ptr;
@@ -899,7 +902,9 @@ pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
                 .len()
         };
         let bytes = core::slice::from_raw_parts((*l).text, len);
-        let _ = crate::large_file::replace_line(b, (*l).number, bytes);
+        if let Some(live) = LiveBuffer::from_raw(b) {
+            let _ = crate::large_file::replace_line(live, (*l).number, bytes);
+        }
         (*l).flags |= 4 | 8;
         (*l).chunk_count = -1;
         if (*l).flags & (2 | 16) != 0 {
@@ -995,7 +1000,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool) {
                         .len()
                 };
                 let bytes = core::slice::from_raw_parts((*l).text, len);
-                let _ = crate::large_file::replace_line(b, (*l).number, bytes);
+                if let Some(live) = LiveBuffer::from_raw(b) {
+                    let _ = crate::large_file::replace_line(live, (*l).number, bytes);
+                }
                 (*l).flags |= 4 | 8;
                 (*l).chunk_count = -1;
                 set_flushing(false);
@@ -1190,7 +1197,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32) {
         if lowest() == 0 || lowest() > n {
             set_lowest(n);
         }
-        if crate::large_file::set_marked(b, n, true) {
+        if LiveBuffer::from_raw(b).is_some_and(|live| crate::large_file::set_marked(live, n, true))
+        {
             (*l).flags |= 4;
             return;
         }
@@ -1216,7 +1224,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked() -> i32 {
         if n <= 0 {
             return 0;
         }
-        if let Some(found) = crate::large_file::pop_first_marked(b, n.max(1)) {
+        if let Some(found) = LiveBuffer::from_raw(b)
+            .and_then(|live| crate::large_file::pop_first_marked(live, n.max(1)))
+        {
             if found > 0 {
                 (*l).flags |= 4;
                 set_lowest(found + 1);
@@ -1258,7 +1268,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked() {
         if n <= 0 {
             return;
         }
-        if crate::large_file::clear_marked(b) {
+        if LiveBuffer::from_raw(b).is_some_and(crate::large_file::clear_marked) {
             (*l).flags |= 4;
             set_lowest(0);
             return;
@@ -1482,11 +1492,14 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
         if crate::large_file::is_active(b) {
             reovim_ml_flush(b, false);
             let slice = core::slice::from_raw_parts(text, len.max(1) as usize);
-            if !crate::large_file::insert_line(b, n, slice) {
+            let Some(live) = LiveBuffer::from_raw(b) else {
+                return 0;
+            };
+            if !crate::large_file::insert_line(live, n, slice) {
                 return 0;
             }
             if flags & 2 != 0 {
-                crate::large_file::set_marked(b, n + 1, true);
+                crate::large_file::set_marked(live, n + 1, true);
             }
             (*l).flags = ((*l).flags & !1) | 4 | 8;
             let buf_ref = BufferRef::from_raw_unchecked(b);
@@ -1829,10 +1842,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(b: *mut c_void, n: i32, fl
         }
         if crate::large_file::is_active(b) {
             reovim_ml_flush(b, false);
-            if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, n) {
+            let Some(live) = LiveBuffer::from_raw(b) else {
+                return 0;
+            };
+            if let Some((old_ptr, old_len)) = crate::large_file::get_line(live, n) {
                 reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize);
             }
-            if !crate::large_file::delete_range(b, n, n) {
+            if !crate::large_file::delete_range(live, n, n) {
                 return 0;
             }
             let buf_ref = BufferRef::from_raw_unchecked(b);
@@ -2172,7 +2188,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
             let buf_ref = BufferRef::from_raw_unchecked(b);
             let no_eol_last = (buf_ref.read(buf::FIXEOL) == 0 || buf_ref.read(buf::BINARY) != 0)
                 && buf_ref.read(buf::EOL) == 0;
-            if let Some(res) = crate::large_file::find_offset(b, n, off, dos, no_eol_last) {
+            if let Some(res) = LiveBuffer::from_raw(b).and_then(|live| {
+                crate::large_file::find_offset(live, n, off.as_mut(), dos, no_eol_last)
+            }) {
                 return res;
             }
         }
@@ -2399,14 +2417,17 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             if k > 0 {
                 let end = first + k - 1;
                 let buf_ref = BufferRef::from_raw_unchecked(b);
+                let Some(live) = LiveBuffer::from_raw(b) else {
+                    return 0;
+                };
                 if reovim_base::editor_globals::inhibit_delete_count() == 0 {
                     for ln in first..=end {
-                        if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, ln) {
+                        if let Some((old_ptr, old_len)) = crate::large_file::get_line(live, ln) {
                             reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize);
                         }
                     }
                 }
-                if crate::large_file::delete_range(b, first, end) {
+                if crate::large_file::delete_range(live, first, end) {
                     if lowest() != 0 && lowest() > first {
                         set_lowest((lowest() - k).max(first));
                     }
@@ -2779,16 +2800,12 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement_skip(p: *mut Position) -> i3
 /// Returns `Some((lines_appended, consumed_bytes))` on success, or `None` if
 /// preconditions do not hold (caller falls back to the streaming reader).
 ///
-/// # Safety
-/// `body` contains valid UTF-8 with no embedded NUL bytes; `hash` is null or a
-/// valid initialized SHA-256 context; `host` points to the live memline host.
-pub unsafe fn ml_append_bulk_current(
+pub fn ml_append_bulk_current(
     body: &[u8],
     is_dos: bool,
-    hash: *mut reovim_base::sha256::Context,
+    mut hash: Option<&mut reovim_base::sha256::Context>,
 ) -> Option<(i32, usize)> {
-    // SAFETY: Caller guarantees `body` is valid NUL-free UTF-8, `hash` is null or an initialized
-    // SHA-256 context, and `host` points to the live memline host on the main thread.
+    // SAFETY: Main-thread current buffer and memline host are live; `body` is a valid byte slice.
     unsafe {
         let b = *current();
         let l = lines(b);
@@ -2882,8 +2899,8 @@ pub unsafe fn ml_append_bulk_current(
                 let dst = d.cast::<u8>().add(d_start as usize);
                 ptr::copy_nonoverlapping(body.as_ptr().add(pos), dst, line_len);
                 *dst.add(line_len) = 0;
-                if !hash.is_null() {
-                    reovim_base::sha256::reovim_sha256_update(hash, dst, len);
+                if let Some(h) = hash.as_deref_mut() {
+                    reovim_base::sha256::reovim_sha256_update(h, dst, len);
                 }
                 d_count += 1;
                 l_count += 1;
@@ -2940,8 +2957,8 @@ pub unsafe fn ml_append_bulk_current(
                 if reovim_ml_append_impl(b, l_count, line_nul_ptr, len as i32, 1) == 0 {
                     return None;
                 }
-                if !hash.is_null() {
-                    reovim_base::sha256::reovim_sha256_update(hash, line_nul_ptr, len);
+                if let Some(h) = hash.as_deref_mut() {
+                    reovim_base::sha256::reovim_sha256_update(h, line_nul_ptr, len);
                 }
                 l_count += 1;
                 chunk_idx = (*l).chunk_count - 1;
@@ -2986,9 +3003,7 @@ pub unsafe fn ml_append_bulk_current(
 /// Matches `ml_append_bulk_current`'s post-condition: `(*l).count = line_count + 1` (including the
 /// trailing empty placeholder line removed by `readfile` after handling any `tail`).
 ///
-/// # Safety
-/// Caller guarantees `host` points to the live memline host on the main editor thread.
-pub unsafe fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Option<i32> {
+pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Option<i32> {
     // SAFETY: Main-thread current buffer and memline host are live.
     unsafe {
         let b = *current();
@@ -2997,7 +3012,8 @@ pub unsafe fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) 
             return None;
         }
         bump_edit_generation();
-        let line_count = crate::large_file::attach(b, idx);
+        let live = LiveBuffer::from_raw(b)?;
+        let line_count = crate::large_file::attach(live, idx);
         (*l).count = line_count + 1;
         (*l).flags = ((*l).flags & !1) | 4;
         (*l).number = 0;

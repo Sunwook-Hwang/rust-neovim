@@ -197,7 +197,7 @@ struct FastPathEncoding {
 
 #[cfg(unix)]
 impl FastPathEncoding {
-    unsafe fn commit(self, stream: &mut Stream<'_>, current: BufferRef) {
+    fn commit(self, stream: &mut Stream<'_>, current: BufferRef) {
         // SAFETY: Caller holds valid `Stream` and live `current` buffer on the main thread.
         unsafe {
             if self.bom_len > 0 && stream.input.set_options {
@@ -303,7 +303,8 @@ impl<'a> Stream<'a> {
             }
         }
     }
-    unsafe fn prepare(&mut self) -> Action {
+    fn prepare(&mut self) -> Action {
+        // SAFETY: `Stream` was constructed on the main thread with a live current buffer and valid `Input`.
         unsafe {
             let curbuf = BufferRef::from_raw_unchecked(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
@@ -422,7 +423,7 @@ impl<'a> Stream<'a> {
             Action::Run
         }
     }
-    unsafe fn fill_from_buffer(&mut self) -> isize {
+    fn fill_from_buffer(&mut self) -> isize {
         // SAFETY: Current buffer memline is live and `self.block.cursor` has `self.block.size` writable bytes.
         unsafe {
             if self.buffer_line > self.input.from {
@@ -464,7 +465,7 @@ impl<'a> Stream<'a> {
             total as isize
         }
     }
-    unsafe fn refill(&mut self, can_retry: bool) -> Action {
+    fn refill(&mut self, can_retry: bool) -> Action {
         // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
         unsafe {
             let curbuf = BufferRef::from_raw_unchecked(
@@ -613,7 +614,8 @@ impl<'a> Stream<'a> {
             }
         }
     }
-    unsafe fn retry_encoding(&mut self) {
+    fn retry_encoding(&mut self) {
+        // SAFETY: Global `p_ccv` pointer is live on the main editor thread.
         unsafe {
             if **reovim_upcall_l2_undo_global_ptr(14).cast::<*mut u8>() != 0
                 && self.state.iconv != NO_ICONV
@@ -627,7 +629,7 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(unix)]
-    unsafe fn probe_fast_path_encoding(
+    fn probe_fast_path_encoding(
         &self,
         current: BufferRef,
         head: &[u8],
@@ -691,7 +693,7 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(unix)]
-    unsafe fn install_tail_buffer(&mut self, tail: &[u8]) {
+    fn install_tail_buffer(&mut self, tail: &[u8]) {
         if tail.is_empty() {
             self.block.linerest = 0;
             return;
@@ -712,7 +714,7 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(unix)]
-    unsafe fn try_mmap_fast_path(&mut self) -> bool {
+    fn try_mmap_fast_path(&mut self) -> bool {
         struct MmapGuard {
             ptr: *mut c_void,
             len: usize,
@@ -829,13 +831,13 @@ impl<'a> Stream<'a> {
                 }
             }
 
-            let hash_ptr = if self.state.read_undo {
-                &mut self.state.hash as *mut Context
+            let hash_opt = if self.state.read_undo {
+                Some(&mut self.state.hash)
             } else {
-                ptr::null_mut()
+                None
             };
             let Some((lines_added, consumed)) =
-                ml_append_bulk_current(body, fmt == read_lines::DOS, hash_ptr)
+                ml_append_bulk_current(body, fmt == read_lines::DOS, hash_opt)
             else {
                 return false;
             };
@@ -855,9 +857,8 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(unix)]
-    unsafe fn try_large_file_fast_path(&mut self, current: BufferRef, file_size: u64) -> bool {
-        // SAFETY: `self.state.fd` is an open seekable fd at offset 0 on the main thread;
-        // `current` is the live current buffer.
+    fn try_large_file_fast_path(&mut self, current: BufferRef, file_size: u64) -> bool {
+        // SAFETY: `self.state.fd` is an open seekable fd at offset 0 on the main thread and `current` is live.
         unsafe {
             let mut probe = [0u8; 65536];
             let probe_len = (file_size as usize).min(probe.len());
@@ -929,7 +930,7 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(not(unix))]
-    unsafe fn try_mmap_fast_path(&mut self) -> bool {
+    fn try_mmap_fast_path(&mut self) -> bool {
         false
     }
 

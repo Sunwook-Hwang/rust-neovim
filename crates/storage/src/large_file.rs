@@ -14,6 +14,7 @@
 //!   file and atomically `rename()`s without truncating its own backing file.
 
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBuffer;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -952,14 +953,14 @@ pub struct IndexedFile {
 ///
 /// Returns `None` if the file contains invalid UTF-8, embedded NUL, exceeds `i32::MAX / 2` lines,
 /// or fails I/O.
-pub unsafe fn index_fd_streaming(
+pub fn index_fd_streaming(
     fd: i32,
     bom_len: usize,
     file_size: u64,
     want_dos: bool,
     allow_unix_fallback: bool,
 ) -> Option<IndexedFile> {
-    // SAFETY: Caller passes a valid open `fd`; `dup` creates an independent fd owned by `File`.
+    // SAFETY: `dup` safely returns `-1` (`EBADF`) if `fd` is not open, or a fresh fd owned by `File`.
     let dup_fd = unsafe { reovim_base::libc_ext::dup(fd) };
     if dup_fd < 0 {
         return None;
@@ -2572,12 +2573,11 @@ pub unsafe fn search_snapshot(
 }
 
 /// Attaches an `IndexedFile` as a `LargeFileStore` for `buf`.
-pub unsafe fn attach(buf: *mut c_void, idx: IndexedFile) -> i32 {
-    // SAFETY: Caller passes a live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+pub fn attach(buf: LiveBuffer<'_>, idx: IndexedFile) -> i32 {
+    let fnum = buf.number();
     let line_count = idx.line_count;
     let store = LargeFileStore::from_indexed(fnum, idx);
-    let was_new = STORES.with_borrow_mut(|reg| reg.insert(buf as usize, store));
+    let was_new = STORES.with_borrow_mut(|reg| reg.insert(buf.as_ptr() as usize, store));
     if was_new {
         ACTIVE_COUNT.fetch_add(1, Ordering::Relaxed);
     }
@@ -2586,14 +2586,13 @@ pub unsafe fn attach(buf: *mut c_void, idx: IndexedFile) -> i32 {
 
 /// Fetches 1-based line `lnum` from `buf`'s `LargeFileStore`.
 #[inline]
-pub unsafe fn get_line(buf: *mut c_void, lnum: i32) -> Option<(*mut u8, usize)> {
-    if !has_active() || buf.is_null() {
+pub fn get_line(buf: LiveBuffer<'_>, lnum: i32) -> Option<(*mut u8, usize)> {
+    if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let s = reg.get_mut(buf as usize, fnum)?;
+        let s = reg.get_mut(buf.as_ptr() as usize, fnum)?;
         Some(s.get_line(lnum))
     })
 }
@@ -2766,14 +2765,13 @@ where
 }
 
 /// Replaces 1-based line `lnum` in `buf`'s `LargeFileStore`.
-pub unsafe fn replace_line(buf: *mut c_void, lnum: i32, bytes_with_nul: &[u8]) -> bool {
-    if !has_active() || buf.is_null() {
+pub fn replace_line(buf: LiveBuffer<'_>, lnum: i32, bytes_with_nul: &[u8]) -> bool {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
+        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
             return false;
         };
         s.replace_line(lnum, bytes_with_nul);
@@ -2782,14 +2780,13 @@ pub unsafe fn replace_line(buf: *mut c_void, lnum: i32, bytes_with_nul: &[u8]) -
 }
 
 /// Inserts a line after `after_lnum` (`0` = before line 1) in `buf`'s `LargeFileStore`.
-pub unsafe fn insert_line(buf: *mut c_void, after_lnum: i32, bytes_with_nul: &[u8]) -> bool {
-    if !has_active() || buf.is_null() {
+pub fn insert_line(buf: LiveBuffer<'_>, after_lnum: i32, bytes_with_nul: &[u8]) -> bool {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
+        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
             return false;
         };
         s.insert_line(after_lnum, bytes_with_nul);
@@ -2798,14 +2795,13 @@ pub unsafe fn insert_line(buf: *mut c_void, after_lnum: i32, bytes_with_nul: &[u
 }
 
 /// Deletes 1-based inclusive range `start..=end` from `buf`'s `LargeFileStore`.
-pub unsafe fn delete_range(buf: *mut c_void, start: i32, end: i32) -> bool {
-    if !has_active() || buf.is_null() {
+pub fn delete_range(buf: LiveBuffer<'_>, start: i32, end: i32) -> bool {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
+        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
             return false;
         };
         s.delete_range(start, end);
@@ -2814,14 +2810,13 @@ pub unsafe fn delete_range(buf: *mut c_void, start: i32, end: i32) -> bool {
 }
 
 /// Marks/queries/clears `:global` line marks on a `LargeFileStore` buffer.
-pub unsafe fn set_marked(buf: *mut c_void, lnum: i32, mark: bool) -> bool {
-    if !has_active() || buf.is_null() {
+pub fn set_marked(buf: LiveBuffer<'_>, lnum: i32, mark: bool) -> bool {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
+        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
             return false;
         };
         if mark {
@@ -2833,38 +2828,35 @@ pub unsafe fn set_marked(buf: *mut c_void, lnum: i32, mark: bool) -> bool {
     })
 }
 
-pub unsafe fn is_marked(buf: *mut c_void, lnum: i32) -> Option<bool> {
-    if !has_active() || buf.is_null() {
+pub fn is_marked(buf: LiveBuffer<'_>, lnum: i32) -> Option<bool> {
+    if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow(|reg| {
-        let s = reg.get(buf as usize, fnum)?;
+        let s = reg.get(buf.as_ptr() as usize, fnum)?;
         Some(s.marked.contains(lnum))
     })
 }
 
-pub unsafe fn pop_first_marked(buf: *mut c_void, min_lnum: i32) -> Option<i32> {
-    if !has_active() || buf.is_null() {
+pub fn pop_first_marked(buf: LiveBuffer<'_>, min_lnum: i32) -> Option<i32> {
+    if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let s = reg.get_mut(buf as usize, fnum)?;
+        let s = reg.get_mut(buf.as_ptr() as usize, fnum)?;
         Some(s.marked.pop_first_ge(min_lnum))
     })
 }
 
-pub unsafe fn clear_marked(buf: *mut c_void) -> bool {
-    if !has_active() || buf.is_null() {
+pub fn clear_marked(buf: LiveBuffer<'_>) -> bool {
+    if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*`.
-    let fnum = unsafe { buf_fnum(buf) };
+    let fnum = buf.number();
     STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
+        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
             return false;
         };
         s.marked.clear();
@@ -2873,24 +2865,20 @@ pub unsafe fn clear_marked(buf: *mut c_void) -> bool {
 }
 
 /// Implements `reovim_ml_find_offset` for a `LargeFileStore`-backed buffer.
-///
-/// # Safety
-/// `buf` must be a live `buf_T*` on the main editor thread; `off` must be null or writable.
-pub unsafe fn find_offset(
-    buf: *mut c_void,
+pub fn find_offset(
+    buf: LiveBuffer<'_>,
     n: i32,
-    off: *mut i32,
+    off: Option<&mut i32>,
     dos: i32,
     no_eol_last: bool,
 ) -> Option<i32> {
-    if !has_active() || buf.is_null() {
+    if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes live `buf_T*` and null or valid writable `off`.
-    let (fnum, off_ref) = unsafe { (buf_fnum(buf), off.as_mut()) };
+    let fnum = buf.number();
     STORES.with_borrow(|reg| {
-        let s = reg.get(buf as usize, fnum)?;
-        Some(s.find_offset(n, off_ref, dos, no_eol_last))
+        let s = reg.get(buf.as_ptr() as usize, fnum)?;
+        Some(s.find_offset(n, off, dos, no_eol_last))
     })
 }
 
