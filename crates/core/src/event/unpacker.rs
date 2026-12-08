@@ -698,26 +698,33 @@ unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
     }
 }
 unsafe extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
-unsafe fn init(p: *mut Unpacker) {
-    // SAFETY: Caller passes writable `Unpacker` storage.
-    unsafe {
-        mpack_parser_init(ptr::addr_of_mut!((*p).parser), 0);
-        (*p).parser.data.pointer = p.cast();
-        mpack_tokbuf_init(ptr::addr_of_mut!((*p).reader));
-        (*p).unpack_error = Error {
-            kind: K_ERROR_TYPE_NONE,
-            message: ptr::null_mut(),
-        };
-        (*p).arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
-        (*p).has_line = false;
-    }
+/// # Safety
+/// Caller passes writable `Unpacker` storage.
+pub unsafe extern "C" fn reovim_unpacker_init(p: *mut Unpacker) {
+    // SAFETY: Caller passes valid writable `Unpacker` storage.
+    let u = unsafe {
+        let u = &mut *p;
+        mpack_parser_init(&mut u.parser, 0);
+        u.parser.data.pointer = p.cast();
+        mpack_tokbuf_init(&mut u.reader);
+        u
+    };
+    u.unpack_error = Error {
+        kind: K_ERROR_TYPE_NONE,
+        message: ptr::null_mut(),
+    };
+    u.arena = Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    };
+    u.has_line = false;
 }
-unsafe fn teardown(p: *mut Unpacker) {
-    // SAFETY: Caller passes an `Unpacker` initialized by `init`.
+
+/// # Safety
+/// Caller passes an `Unpacker` initialized by `reovim_unpacker_init`.
+pub unsafe extern "C" fn reovim_unpacker_teardown(p: *mut Unpacker) {
+    // SAFETY: Caller passes an initialized `Unpacker` being torn down.
     unsafe {
         let memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena));
         reovim_arena_mem_free(memory);
@@ -802,15 +809,15 @@ fn next_redraw_advance_state(state: i32, calls: i32, events: i32) -> (i32, i32) 
 }
 
 #[inline(never)]
-unsafe fn compact_object(data: *const u8, size: usize, arena: *mut Arena) -> Option<Object> {
-    if size == 0 {
-        return None;
+fn compact_object(bytes: &[u8], arena: &mut Arena) -> Option<Object> {
+    let plan = classify_compact(bytes)?;
+    if let CompactPlan::Scalar(value) = plan {
+        return Some(value);
     }
-    // SAFETY: Caller passes valid `data[..size]` readable bytes and a live `Arena`.
+    // SAFETY: `arena` is exclusively borrowed and allocates writable backing storage for the compact object.
     unsafe {
-        let bytes = core::slice::from_raw_parts(data, size);
-        match classify_compact(bytes)? {
-            CompactPlan::Scalar(value) => Some(value),
+        match plan {
+            CompactPlan::Scalar(_) => unreachable!(),
             CompactPlan::Str(src) => {
                 let text = reovim_arena_alloc(arena, src.len() + 1, false).cast::<u8>();
                 ptr::copy_nonoverlapping(src.as_ptr(), text, src.len());
@@ -846,7 +853,9 @@ unsafe fn compact_object(data: *const u8, size: usize, arena: *mut Arena) -> Opt
         }
     }
 }
-unsafe fn unpack(
+/// # Safety
+/// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
+pub unsafe extern "C" fn reovim_unpack(
     mut data: *const u8,
     mut size: usize,
     arena: *mut Arena,
@@ -854,8 +863,11 @@ unsafe fn unpack(
 ) -> Object {
     // SAFETY: Caller passes readable `data[..size]`, live `Arena`, and writable `Error`.
     unsafe {
-        if let Some(value) = compact_object(data, size, arena) {
-            return value;
+        if size != 0 {
+            let bytes = core::slice::from_raw_parts(data, size);
+            if let Some(value) = compact_object(bytes, &mut *arena) {
+                return value;
+            }
         }
         let mut unpacker = Unpacker::default();
         let p = ptr::from_mut(&mut unpacker);
@@ -874,13 +886,12 @@ unsafe fn unpack(
         unpacker.result
     }
 }
-unsafe fn header(p: *mut Unpacker) -> bool {
-    // SAFETY: Caller passes an initialized `Unpacker` with valid input cursor.
+fn header(u: &mut Unpacker) -> bool {
+    assert_eq!(u.unpack_error.kind, K_ERROR_TYPE_NONE);
+    let mut data = u.data;
+    let mut size = u.size;
+    // SAFETY: `u` is an initialized `Unpacker` with a valid input buffer `data[..size]`.
     unsafe {
-        let u = &mut *p;
-        assert_eq!(u.unpack_error.kind, K_ERROR_TYPE_NONE);
-        let mut data = u.data;
-        let mut size = u.size;
         let parsed = InputCursor::with_raw(&mut data, &mut size, |cursor| -> Result<(), i32> {
             let t = cursor.next_token(&mut u.reader)?;
             if t.kind != ARRAY || !(3..=4).contains(&t.len) {
@@ -945,13 +956,12 @@ unsafe fn header(p: *mut Unpacker) -> bool {
         }
     }
 }
-unsafe fn redraw(p: *mut Unpacker) -> bool {
-    // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
+fn redraw(u: &mut Unpacker) -> bool {
+    let mut data = u.data;
+    let mut size = u.size;
+    let g = &mut u.line;
+    // SAFETY: `u` is an initialized `Unpacker` on the main thread with valid input `data[..size]`.
     unsafe {
-        let u = &mut *p;
-        let mut data = u.data;
-        let mut size = u.size;
-        let g = &mut u.line;
         let parsed = InputCursor::with_raw(&mut data, &mut size, |cursor| -> Result<(), i32> {
             if u.state == 10 {
                 u.events = cursor.read_typed(ARRAY)?.len as i32;
@@ -1088,13 +1098,15 @@ unsafe fn redraw(p: *mut Unpacker) -> bool {
         }
     }
 }
-unsafe fn advance(p: *mut Unpacker) -> bool {
+/// # Safety
+/// Caller passes an initialized `Unpacker` on the main thread.
+pub unsafe extern "C" fn reovim_unpacker_advance(p: *mut Unpacker) -> bool {
     // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
     unsafe {
         assert!((*p).state >= 0);
         (*p).has_line = false;
         if (*p).state == 0 {
-            if !header(p) {
+            if !header(&mut *p) {
                 return false;
             }
             if (*p).kind == 2
@@ -1116,7 +1128,7 @@ unsafe fn advance(p: *mut Unpacker) -> bool {
         }
         let mut ready = false;
         if (*p).state >= 10 && (*p).state != 13 {
-            if !redraw(p) {
+            if !redraw(&mut *p) {
                 return false;
             }
             if (*p).state == 16 {
@@ -1173,38 +1185,6 @@ unsafe fn advance(p: *mut Unpacker) -> bool {
             return true;
         }
     }
-}
-unsafe fn string(data: *mut *const u8, size: *mut usize) -> String {
-    // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe { InputCursor::with_raw(data, size, |c| c.read_string()) }
-}
-unsafe fn array(data: *mut *const u8, size: *mut usize) -> isize {
-    // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe { InputCursor::with_raw(data, size, |c| c.read_array_len()) }
-}
-unsafe fn integer_token(t: Token, result: *mut i64) -> bool {
-    if let Some(value) = t.as_i64() {
-        // SAFETY: Caller passes a valid writable `result` pointer.
-        unsafe { *result = value };
-        true
-    } else {
-        false
-    }
-}
-unsafe fn integer(data: *mut *const u8, size: *mut usize, result: *mut i64) -> bool {
-    // SAFETY: Caller passes valid `data`/`size` cursors and writable `result`.
-    unsafe {
-        if let Some(value) = InputCursor::with_raw(data, size, |c| c.read_i64()) {
-            *result = value;
-            true
-        } else {
-            false
-        }
-    }
-}
-unsafe fn skip(data: *mut *const u8, size: *mut usize) -> i32 {
-    // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe { InputCursor::with_raw(data, size, |c| c.skip_value()) }
 }
 fn capacity(mut n: usize) -> usize {
     n = n.wrapping_sub(1);
@@ -1296,19 +1276,9 @@ impl KeyFieldKind {
     }
 }
 
-unsafe fn additional(ad: *mut Bytes, data: *const u8, size: usize) {
-    // SAFETY: Caller passes a valid `Bytes` builder and `data[..size]` readable bytes.
-    let (builder, slice) = unsafe {
-        let slice = if size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(data, size)
-        };
-        (&mut *ad, slice)
-    };
-    builder.push_additional(slice);
-}
-unsafe fn keydict(
+/// # Safety
+/// Caller passes valid keydict struct pointer, hash callback, input cursors, and error out-pointer.
+pub unsafe extern "C" fn reovim_unpack_keydict(
     value: *mut c_void,
     hash: Hash,
     ad: *mut Bytes,
@@ -1413,27 +1383,89 @@ unsafe fn keydict(
         })
     }
 }
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
- pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{
-     // SAFETY: Caller upholds the `# Safety` contract for this exported unpacker entry point.
-     unsafe{$kernel($($arg),*)}
- }
-}}
-export!(reovim_unpack,unpack,(data:*const u8,size:usize,arena:*mut Arena,error:*mut Error)->Object);
-export!(reovim_unpacker_init,init,(p:*mut Unpacker)->());
-export!(reovim_unpacker_teardown,teardown,(p:*mut Unpacker)->());
-export!(reovim_unpacker_parse_header,header,(p:*mut Unpacker)->bool);
-export!(reovim_unpacker_advance,advance,(p:*mut Unpacker)->bool);
-export!(reovim_unpacker_parse_redraw,redraw,(p:*mut Unpacker)->bool);
-export!(reovim_unpack_string,string,(data:*mut *const u8,size:*mut usize)->String);
-export!(reovim_unpack_array,array,(data:*mut *const u8,size:*mut usize)->isize);
-export!(reovim_unpack_integer,integer,(data:*mut *const u8,size:*mut usize,result:*mut i64)->bool);
-export!(reovim_unpack_uint_or_sint,integer_token,(token:Token,result:*mut i64)->bool);
-export!(reovim_unpack_skip,skip,(data:*mut *const u8,size:*mut usize)->i32);
-export!(reovim_unpacker_push_additional_data,additional,(ad:*mut Bytes,data:*const u8,size:usize)->());
-export!(reovim_unpack_keydict,keydict,(value:*mut c_void,hash:Hash,ad:*mut Bytes,data:*mut *const u8,size:*mut usize,error:*mut *mut u8)->bool);
+/// # Safety
+/// Caller passes an initialized `Unpacker` with valid input cursor.
+pub unsafe extern "C" fn reovim_unpacker_parse_header(p: *mut Unpacker) -> bool {
+    // SAFETY: Caller passes an initialized `Unpacker` with valid input cursor.
+    header(unsafe { &mut *p })
+}
+
+/// # Safety
+/// Caller passes an initialized `Unpacker` on the main thread.
+pub unsafe extern "C" fn reovim_unpacker_parse_redraw(p: *mut Unpacker) -> bool {
+    // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
+    redraw(unsafe { &mut *p })
+}
+
+/// # Safety
+/// Caller passes valid `data`/`size` input cursors.
+pub unsafe extern "C" fn reovim_unpack_string(data: *mut *const u8, size: *mut usize) -> String {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
+    unsafe { InputCursor::with_raw(data, size, |c| c.read_string()) }
+}
+
+/// # Safety
+/// Caller passes valid `data`/`size` input cursors.
+pub unsafe extern "C" fn reovim_unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
+    unsafe { InputCursor::with_raw(data, size, |c| c.read_array_len()) }
+}
+
+/// # Safety
+/// Caller passes valid `data`/`size` input cursors and writable `result`.
+pub unsafe extern "C" fn reovim_unpack_integer(
+    data: *mut *const u8,
+    size: *mut usize,
+    result: *mut i64,
+) -> bool {
+    // SAFETY: Caller passes valid `data`/`size` cursors and writable `result`.
+    unsafe {
+        if let Some(value) = InputCursor::with_raw(data, size, |c| c.read_i64()) {
+            *result = value;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// # Safety
+/// Caller passes a valid writable `result` pointer.
+pub unsafe extern "C" fn reovim_unpack_uint_or_sint(token: Token, result: *mut i64) -> bool {
+    if let Some(value) = token.as_i64() {
+        // SAFETY: Caller passes a valid writable `result` pointer.
+        unsafe { *result = value };
+        true
+    } else {
+        false
+    }
+}
+
+/// # Safety
+/// Caller passes valid `data`/`size` input cursors.
+pub unsafe extern "C" fn reovim_unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
+    unsafe { InputCursor::with_raw(data, size, |c| c.skip_value()) }
+}
+
+/// # Safety
+/// Caller passes a valid `Bytes` builder and `data[..size]` readable bytes.
+pub unsafe extern "C" fn reovim_unpacker_push_additional_data(
+    ad: *mut Bytes,
+    data: *const u8,
+    size: usize,
+) {
+    // SAFETY: Caller passes a valid `Bytes` builder and `data[..size]` readable bytes.
+    let (builder, slice) = unsafe {
+        let slice = if size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(data, size)
+        };
+        (&mut *ad, slice)
+    };
+    builder.push_additional(slice);
+}
 
 pub use reovim_unpack_array as unpack_array;
 pub use reovim_unpack_integer as unpack_integer;

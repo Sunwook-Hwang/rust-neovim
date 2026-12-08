@@ -34,7 +34,7 @@ fn resolve_exit_status(
 }
 
 #[inline]
-unsafe fn set_exiting(val: bool) {
+fn set_exiting(val: bool) {
     // SAFETY: Accessed on the editor main thread during process exit.
     unsafe {
         *crate::startup::globals_retired::exiting
@@ -44,7 +44,7 @@ unsafe fn set_exiting(val: bool) {
 }
 
 #[inline]
-unsafe fn ui_client_channel_id() -> u64 {
+fn ui_client_channel_id() -> u64 {
     // SAFETY: Accessed on the editor main thread during process exit.
     unsafe {
         *crate::startup::globals_retired::ui_client_channel_id
