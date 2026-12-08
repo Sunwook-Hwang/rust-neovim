@@ -304,13 +304,19 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
             // SAFETY: Caller passes valid editor pointers per the operators contract.
-            unsafe { $kernel($($arg),*) }
+            unsafe { $body }
         }
+    };
+    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
+    };
+    ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
     };
 }
 use crate::cursor::{field, load};
@@ -1117,7 +1123,7 @@ unsafe fn op_tilde(oap: *mut c_void) {
             while pos.line <= (*end).line {
                 ops_hf::block_prep(oap, &raw mut bd, pos.line, false);
                 pos.col = bd.textcol;
-                let one_change = swapchars(op_type, &raw mut pos, bd.textlen) != 0;
+                let one_change = swapchars(op_type, &mut pos, bd.textlen) != 0;
                 did_change |= one_change;
                 pos.line += 1;
             }
@@ -1147,7 +1153,8 @@ unsafe fn op_tilde(oap: *mut c_void) {
             }
 
             if pos.line == (*end).line {
-                did_change = swapchars(op_type, &raw mut pos, (*end).col - pos.col + 1) != 0;
+                let len = (*end).col - pos.col + 1;
+                did_change = swapchars(op_type, &mut pos, len) != 0;
             } else {
                 loop {
                     let length = if pos.line == (*end).line {
@@ -1155,7 +1162,7 @@ unsafe fn op_tilde(oap: *mut c_void) {
                     } else {
                         ops_hf::pos_len(&raw mut pos)
                     };
-                    did_change |= swapchars(op_type, &raw mut pos, length) != 0;
+                    did_change |= swapchars(op_type, &mut pos, length) != 0;
                     let e = *end;
                     if (e.line, e.col, e.extra) <= (pos.line, pos.col, pos.extra)
                         || ops_hf::inc(&raw mut pos) == -1
@@ -1211,8 +1218,8 @@ export!(reovim_op_tilde,op_tilde,(oap:*mut c_void) -> ());
 /// Also works correctly when the number of bytes changes.
 ///
 /// @return  true if some character was changed.
-unsafe fn swapchars(op_type: i32, pos: *mut Position, length: i32) -> i32 {
-    // SAFETY: caller guarantees `h` and `pos` are valid on the editor main thread.
+fn swapchars(op_type: i32, pos: &mut Position, length: i32) -> i32 {
+    // SAFETY: `pos` is a valid mutable `Position` on the editor main thread.
     unsafe {
         let mut did_change = 0;
 
@@ -1234,7 +1241,6 @@ unsafe fn swapchars(op_type: i32, pos: *mut Position, length: i32) -> i32 {
         did_change
     }
 }
-export!(reovim_swapchars,swapchars,(op_type:i32,pos:*mut Position,length:i32) -> i32);
 
 /// @param op_type
 ///                 == OP_UPPER: make uppercase,
@@ -1243,9 +1249,11 @@ export!(reovim_swapchars,swapchars,(op_type:i32,pos:*mut Position,length:i32) ->
 ///                 else swap case of character at 'pos'
 ///
 /// @return  true when something actually changed.
-unsafe fn swapchar(op_type: i32, pos: *mut Position) -> bool {
+fn swapchar(op_type: i32, pos: &Position) -> bool {
+    let mut pos_copy = *pos;
+    // SAFETY: `pos_copy` is a local `Position` on the editor main thread.
     unsafe {
-        let c = ops_hf::gchar_pos(pos);
+        let c = ops_hf::gchar_pos(&raw mut pos_copy);
 
         // Only do rot13 encoding for ASCII characters.
         if c >= 0x80 && op_type == OP_ROT13 {
@@ -1289,7 +1297,7 @@ unsafe fn swapchar(op_type: i32, pos: *mut Position) -> bool {
         false
     }
 }
-export!(reovim_swapchar,swapchar,(op_type:i32,pos:*mut Position) -> bool);
+export!(reovim_swapchar,(op_type:i32,pos:*mut Position) -> bool => swapchar(op_type, &*pos));
 
 /// When the cursor is on the NUL past the end of the line and it should not be
 /// there move it left.
@@ -1401,7 +1409,8 @@ unsafe fn is_ex_cmdchar(cap: *mut c_void) -> bool {
 export!(reovim_is_ex_cmdchar,is_ex_cmdchar,(cap:*mut c_void) -> bool);
 
 /// Process the 'operatorfunc' option value.
-unsafe fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
+fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
+    // SAFETY: Main-thread editor runtime; `p_opfunc` and `opfunc_cb_ptr` are live globals.
     unsafe {
         if crate::options::option_retired::c_option_set_callback_func(
             *crate::startup::globals_retired::p_opfunc
@@ -1416,7 +1425,7 @@ unsafe fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
         ptr::null()
     }
 }
-export!(reovim_did_set_operatorfunc,did_set_operatorfunc,(args:*mut c_void) -> *const u8);
+export!(safe reovim_did_set_operatorfunc,did_set_operatorfunc,(args:*mut c_void) -> *const u8);
 
 use ops_hf::{opfunc_free as free_operatorfunc_option, opfunc_set_ref as set_ref_in_opfunc};
 export!(safe reovim_free_operatorfunc_option,free_operatorfunc_option,() -> ());
@@ -1427,13 +1436,15 @@ export!(safe reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
 
 /// Compute the byte count of the region from (start_lnum, start_col) to
 /// (end_lnum, end_col).
-unsafe fn get_region_bytecount(
-    buf: *mut c_void,
+fn get_region_bytecount(
+    buf: reovim_state::typed_refs::BufferRef,
     start_lnum: i32,
     end_lnum: i32,
     start_col: i32,
     end_col: i32,
 ) -> i64 {
+    let buf = buf.as_ptr();
+    // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` on the main editor thread.
     unsafe {
         let max_lnum: i32 = load(buf, ops_hf::buf_lines());
         if start_lnum > max_lnum {
@@ -1458,7 +1469,7 @@ unsafe fn get_region_bytecount(
         deleted_bytes + i64::from(end_col)
     }
 }
-export!(reovim_get_region_bytecount,get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64);
+export!(reovim_get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64 => get_region_bytecount(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf),start_lnum,end_lnum,start_col,end_col));
 
 /// Count the number of bytes, characters and "words" in a line.
 ///
@@ -1466,58 +1477,60 @@ export!(reovim_get_region_bytecount,get_region_bytecount,(buf:*mut c_void,start_
 /// space characters.  (it seems to produce results that match 'wc'.)
 ///
 /// @return  the byte count; word count and char count are added to "wc" and "cc".
-unsafe fn line_count_info(
-    line: *mut u8,
-    wc: *mut i64,
-    cc: *mut i64,
+fn line_count_info(
+    line: &core::ffi::CStr,
+    wc: &mut i64,
+    cc: &mut i64,
     limit: i64,
     eol_size: i32,
 ) -> i64 {
-    unsafe {
-        let space = |c: u8| (9..=13).contains(&c) || c == b' ';
-        let mut i = 0i64;
-        let mut words = 0i64;
-        let mut chars = 0i64;
-        let mut is_word = false;
+    let bytes = line.to_bytes();
+    let space = |c: u8| (9..=13).contains(&c) || c == b' ';
+    let mut i = 0i64;
+    let mut words = 0i64;
+    let mut chars = 0i64;
+    let mut is_word = false;
 
-        while i < limit && *line.offset(i as isize) != 0 {
-            let c = *line.offset(i as isize);
-            if is_word {
-                if space(c) {
-                    words += 1;
-                    is_word = false;
-                }
-            } else if !space(c) {
-                is_word = true;
-            }
-            chars += 1;
-            i += i64::from(ops_hf::ptr2len(line.offset(i as isize)));
-        }
-
+    while i < limit && (i as usize) < bytes.len() {
+        let idx = i as usize;
+        let c = bytes[idx];
         if is_word {
-            words += 1;
+            if space(c) {
+                words += 1;
+                is_word = false;
+            }
+        } else if !space(c) {
+            is_word = true;
         }
-        *wc += words;
-
-        // Add eol_size if the end of line was reached before hitting limit.
-        if i < limit && *line.offset(i as isize) == 0 {
-            i += i64::from(eol_size);
-            chars += i64::from(eol_size);
-        }
-        *cc += chars;
-        i
+        chars += 1;
+        // SAFETY: `line` is NUL-terminated and `idx < bytes.len()`, so `line.as_ptr().add(idx)` is valid.
+        let step = unsafe { ops_hf::ptr2len(line.as_ptr().cast::<u8>().add(idx)) };
+        i += i64::from(step);
     }
+
+    if is_word {
+        words += 1;
+    }
+    *wc += words;
+
+    // Add eol_size if the end of line was reached before hitting limit.
+    if i < limit && (i as usize) >= bytes.len() {
+        i += i64::from(eol_size);
+        chars += i64::from(eol_size);
+    }
+    *cc += chars;
+    i
 }
-export!(reovim_line_count_info,line_count_info,(line:*mut u8,wc:*mut i64,cc:*mut i64,limit:i64,eol_size:i32) -> i64);
 
 /// Get block text from "start" to "end"
-unsafe fn charwise_block_prep(
+fn charwise_block_prep(
     mut start: Position,
     mut end: Position,
-    bdp: *mut BlockDef,
+    bdp: &mut BlockDef,
     lnum: i32,
     inclusive: bool,
 ) {
+    // SAFETY: Main-thread editor runtime; current window/buffer and line `lnum` are live.
     unsafe {
         let incl = i32::from(inclusive);
         let mut startcol = 0;
@@ -1527,10 +1540,10 @@ unsafe fn charwise_block_prep(
         let p = ops_hf::line(lnum);
         let plen = ops_hf::line_len(lnum);
 
-        (*bdp).startspaces = 0;
-        (*bdp).endspaces = 0;
-        (*bdp).is_one_char = 0;
-        (*bdp).start_char_vcols = 0;
+        bdp.startspaces = 0;
+        bdp.endspaces = 0;
+        bdp.is_one_char = 0;
+        bdp.start_char_vcols = 0;
 
         if lnum == start.line {
             startcol = start.col;
@@ -1546,8 +1559,8 @@ unsafe fn charwise_block_prep(
                 );
                 if ce != cs && start.extra > 0 {
                     // Part of a tab selected -- but don't double-count it.
-                    (*bdp).start_char_vcols = ce - cs + 1;
-                    (*bdp).startspaces = ((*bdp).start_char_vcols - start.extra).max(0);
+                    bdp.start_char_vcols = ce - cs + 1;
+                    bdp.startspaces = (bdp.start_char_vcols - start.extra).max(0);
                     startcol += 1;
                 }
             }
@@ -1574,11 +1587,11 @@ unsafe fn charwise_block_prep(
                 {
                     if start.line == end.line && start.col == end.col {
                         // Special case: inside a single char
-                        (*bdp).is_one_char = 1;
-                        (*bdp).startspaces = end.extra - start.extra + incl;
+                        bdp.is_one_char = 1;
+                        bdp.startspaces = end.extra - start.extra + incl;
                         endcol = startcol;
                     } else {
-                        (*bdp).endspaces = end.extra + incl;
+                        bdp.endspaces = end.extra + incl;
                         endcol -= incl;
                     }
                 }
@@ -1587,20 +1600,20 @@ unsafe fn charwise_block_prep(
         if endcol == i32::MAX {
             endcol = ops_hf::line_len(lnum);
         }
-        if startcol > endcol || (*bdp).is_one_char != 0 {
-            (*bdp).textlen = 0;
+        if startcol > endcol || bdp.is_one_char != 0 {
+            bdp.textlen = 0;
         } else {
-            (*bdp).textlen = endcol - startcol + incl;
+            bdp.textlen = endcol - startcol + incl;
         }
-        (*bdp).textcol = startcol;
-        (*bdp).textstart = if startcol <= plen {
+        bdp.textcol = startcol;
+        bdp.textstart = if startcol <= plen {
             p.offset(startcol as isize)
         } else {
             p
         };
     }
 }
-export!(reovim_charwise_block_prep,charwise_block_prep,(start:Position,end:Position,bdp:*mut BlockDef,lnum:i32,inclusive:bool) -> ());
+export!(reovim_charwise_block_prep,(start:Position,end:Position,bdp:*mut BlockDef,lnum:i32,inclusive:bool) -> () => charwise_block_prep(start,end,&mut *bdp,lnum,inclusive));
 
 /// Return true if a `'comments'` flag prefix contains `COM_END` (`'e'`) before `':'`.
 fn comment_flags_has_com_end(flags: &[u8]) -> bool {
@@ -3111,9 +3124,9 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
                     }
                     if !s.is_null() {
                         byte_count_cursor += line_count_info(
-                            s,
-                            &raw mut word_count_cursor,
-                            &raw mut char_count_cursor,
+                            core::ffi::CStr::from_ptr(s.cast()),
+                            &mut word_count_cursor,
+                            &mut char_count_cursor,
                             i64::from(len),
                             eol_size,
                         );
@@ -3150,18 +3163,18 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
                     char_count_cursor += char_count;
                     byte_count_cursor = byte_count
                         + line_count_info(
-                            ops_hf::line(lnum),
-                            &raw mut word_count_cursor,
-                            &raw mut char_count_cursor,
+                            core::ffi::CStr::from_ptr(ops_hf::line(lnum).cast()),
+                            &mut word_count_cursor,
+                            &mut char_count_cursor,
                             i64::from((*cur).col) + 1,
                             eol_size,
                         );
                 }
                 // Add to the running totals
                 byte_count += line_count_info(
-                    ops_hf::line(lnum),
-                    &raw mut word_count,
-                    &raw mut char_count,
+                    core::ffi::CStr::from_ptr(ops_hf::line(lnum).cast()),
+                    &mut word_count,
+                    &mut char_count,
                     i64::from(i32::MAX),
                     eol_size,
                 );
@@ -4127,7 +4140,7 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                     );
                     let startpos = *cur; // start position for delete
                     let deleted_bytes = get_region_bytecount(
-                        b,
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),
                         startpos.line,
                         (*oend).line,
                         startpos.col,

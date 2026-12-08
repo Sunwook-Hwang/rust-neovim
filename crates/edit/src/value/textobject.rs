@@ -10,13 +10,19 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         pub(crate) unsafe fn $symbol($($arg:$ty),*) -> $ret {
             // SAFETY: Caller passes valid editor pointers per the textobject contract.
-            unsafe { $kernel($($arg),*) }
+            unsafe { $body }
         }
+    };
+    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
+    };
+    ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
     };
 }
 // The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
@@ -211,7 +217,8 @@ export!(safe reovim_findsent,findsent,(dir:i32,count:i32) -> i32);
 /// Paragraphs are currently supposed to be separated by empty lines.
 /// If "what" is NUL we go to the next paragraph, '{' or '}' the next section.
 /// If "both" is true also stop at '}'.
-unsafe fn findpar(pincl: *mut bool, dir: i32, mut count: i32, what: i32, both: bool) -> bool {
+fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) -> bool {
+    // SAFETY: Main-thread editor runtime; current window/buffer/cursor are live.
     unsafe {
         let mut fold_first: i32 = 0; // first line of a closed fold
         let mut fold_last: i32 = 0; // last line of a closed fold
@@ -285,7 +292,7 @@ unsafe fn findpar(pincl: *mut bool, dir: i32, mut count: i32, what: i32, both: b
         true
     }
 }
-export!(reovim_findpar,findpar,(pincl:*mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool);
+export!(reovim_findpar,(pincl:*mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool => findpar(&mut *pincl,dir,count,what,both));
 
 /// Pure Safe Rust nroff macro matcher for `'sections'` / `'paragraphs'` option pairs.
 /// Each 2-byte pair in `opt` matches the first two bytes of `line`; a space in `opt`

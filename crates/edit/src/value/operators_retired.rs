@@ -1710,9 +1710,8 @@ pub use super::{
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-pub unsafe extern "C" fn did_set_operatorfunc(args: *mut OptionSet) -> *const u8 {
-    // SAFETY: Caller obeys the option-set callback C-ABI contract.
-    unsafe { reovim_did_set_operatorfunc(args.cast()) }
+pub extern "C" fn did_set_operatorfunc(args: *mut OptionSet) -> *const u8 {
+    reovim_did_set_operatorfunc(args.cast())
 }
 
 pub(super) fn encode_ve_state(f: u32) -> u32 {

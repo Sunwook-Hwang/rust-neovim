@@ -73,16 +73,24 @@ use crate::options::OptionSet;
 use crate::value::Value;
 use crate::value::expression::evaluator::funcs_retired::Data;
 macro_rules! table_callback {
-    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
+    (@emit [$($uns:tt)*] $n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C" fn $n($($a: $t),*) $(-> $r)? {
+        pub $($uns)* extern "C" fn $n($($a: $t),*) $(-> $r)? {
+            $body
+        }
+    };
+    (safe $n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
+        table_callback!(@emit [] $n, ($($a: $t),*) $(-> $r)?, $target($($a),*));
+    };
+    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
+        table_callback!(@emit [unsafe] $n, ($($a: $t),*) $(-> $r)?, {
             // SAFETY: Same C contract as the table slot; the arguments pass through unchanged.
             unsafe { $target($($a),*) }
-        }
+        });
     };
 }
 table_callback!(did_set_completefunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_completefunc);
 table_callback!(did_set_omnifunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
 table_callback!(did_set_thesaurusfunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
-table_callback!(did_set_operatorfunc, (args: *mut OptionSet) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
+table_callback!(safe did_set_operatorfunc, (args: *mut OptionSet) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
 table_callback!(f_cindent, (args: *mut Value, ret: *mut Value, data: Data), crate::value::cindent::retired::f_cindent);

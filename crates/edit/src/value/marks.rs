@@ -154,8 +154,8 @@ fn api_string(s: &[u8]) -> ApiString {
         size: s.len(),
     }
 }
-unsafe fn do_markset_autocmd(c: i8, pos: *mut Position, b: *mut c_void) {
-    // SAFETY: Caller ensures `pos` and `b` are valid live editor pointers.
+fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
+    // SAFETY: `BufferRef` guarantees `b` is a live `buf_T` on the main editor thread.
     unsafe {
         if !crate::autocmd::dispatch::reovim_autocmd_has_event(82) {
             return;
@@ -179,7 +179,7 @@ unsafe fn do_markset_autocmd(c: i8, pos: *mut Position, b: *mut c_void) {
                 value: ApiObject {
                     kind: 2,
                     data: ApiData {
-                        integer: i64::from((*pos).line),
+                        integer: i64::from(pos.line),
                     },
                 },
             },
@@ -188,7 +188,7 @@ unsafe fn do_markset_autocmd(c: i8, pos: *mut Position, b: *mut c_void) {
                 value: ApiObject {
                     kind: 2,
                     data: ApiData {
-                        integer: i64::from((*pos).col),
+                        integer: i64::from(pos.col),
                     },
                 },
             },
@@ -208,7 +208,7 @@ unsafe fn do_markset_autocmd(c: i8, pos: *mut Position, b: *mut c_void) {
             name.as_mut_ptr(),
             ptr::null_mut(),
             -3,
-            b,
+            b.as_ptr(),
             ptr::null_mut(),
             (&raw mut obj).cast(),
         );
@@ -284,7 +284,7 @@ pub unsafe fn reovim_setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut 
             }
             _ => return 0,
         }
-        do_markset_autocmd(c as i8, p, b);
+        do_markset_autocmd(c as i8, *p, BufferRef::from_raw_unchecked(b));
         1
     }
 }
@@ -1032,28 +1032,29 @@ pub unsafe fn reovim_getnextmark(start: *mut Position, dir: i32, begin: i32) -> 
     }
 }
 use reovim_getnextmark as getnextmark;
-unsafe fn fmarks_check_one(m: *mut ExtendedMark, name: *mut u8, b: *mut c_void) {
+fn fmarks_check_one(m: &mut ExtendedMark, name: &core::ffi::CStr, b: BufferRef) {
+    // SAFETY: `BufferRef` guarantees `b` is a live `buf_T`, and `name` is NUL-terminated.
     unsafe {
-        if (*m).mark.number == 0
-            && !(*m).name.is_null()
-            && crate::paths::retired::entry_path_fnamecmp(name, (*m).name) == 0
+        if m.mark.number == 0
+            && !m.name.is_null()
+            && crate::paths::retired::entry_path_fnamecmp(name.as_ptr().cast(), m.name) == 0
         {
-            (*m).mark.number = load(b, 0_usize);
-            crate::allocation::xfree((*m).name.cast());
-            (*m).name = ptr::null_mut();
+            m.mark.number = load(b.as_ptr(), 0_usize);
+            crate::allocation::xfree(m.name.cast());
+            m.name = ptr::null_mut();
         }
     }
 }
 pub fn reovim_fmarks_check_names(b: BufferRef) {
-    let b = b.as_ptr();
     // SAFETY: Typed ref arguments and editor globals are live for this call.
     unsafe {
-        let name = load::<*mut u8>(b, 160_usize);
+        let name = load::<*mut u8>(b.as_ptr(), 160_usize);
         if name.is_null() {
             return;
         }
+        let name_cstr = core::ffi::CStr::from_ptr(name.cast());
         for i in 0..36 {
-            fmarks_check_one(host::global_marks().add(i), name, b);
+            fmarks_check_one(&mut *host::global_marks().add(i), name_cstr, b);
         }
         let mut w = *host::first_win();
         while !w.is_null() {
@@ -1063,7 +1064,7 @@ pub fn reovim_fmarks_check_names(b: BufferRef) {
             for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
             {
-                fmarks_check_one(items.add(i as usize), name, b);
+                fmarks_check_one(&mut *items.add(i as usize), name_cstr, b);
             }
             w = load(w, 112_usize);
         }
@@ -1804,7 +1805,7 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
     unsafe {
         let arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
         let force = load::<i32>(eap, MARKHOST_EX_FORCE) != 0;
-        let mut pos = Position {
+        let pos = Position {
             line: 0,
             col: 0,
             extra: 0,
@@ -1816,7 +1817,11 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
                     .line
                     != 0
                 {
-                    do_markset_autocmd((i as u8 + b'a') as i8, &mut pos, *host::current_buf());
+                    do_markset_autocmd(
+                        (i as u8 + b'a') as i8,
+                        pos,
+                        BufferRef::from_raw_unchecked(*host::current_buf()),
+                    );
                 }
             }
             for (key, off) in [
@@ -1827,7 +1832,11 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
                 (b']', 7728_usize),
             ] {
                 if (*field::<Position>(*host::current_buf(), off)).line != 0 {
-                    do_markset_autocmd(key as i8, &mut pos, *host::current_buf());
+                    do_markset_autocmd(
+                        key as i8,
+                        pos,
+                        BufferRef::from_raw_unchecked(*host::current_buf()),
+                    );
                 }
             }
             clrallmarks(
@@ -1860,7 +1869,11 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
                         let m = field::<Mark>(*host::current_buf(), MARKHOST_BUF_NAMED)
                             .add((key - b'a') as usize);
                         if (*m).position.line != 0 {
-                            do_markset_autocmd(key as i8, &mut pos, *host::current_buf());
+                            do_markset_autocmd(
+                                key as i8,
+                                pos,
+                                BufferRef::from_raw_unchecked(*host::current_buf()),
+                            );
                         }
                         (*m).position.line = 0;
                         (*m).timestamp = time;
@@ -1876,8 +1889,12 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
                             let b = crate::value::window::reovim_buflist_findnr((*m).mark.number);
                             do_markset_autocmd(
                                 key as i8,
-                                &mut pos,
-                                if b.is_null() { *host::current_buf() } else { b },
+                                pos,
+                                BufferRef::from_raw_unchecked(if b.is_null() {
+                                    *host::current_buf()
+                                } else {
+                                    b
+                                }),
                             );
                         }
                         (*m).mark.position.line = 0;
@@ -1894,7 +1911,11 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
                 } => {
                     let target = field::<Position>(*host::current_buf(), field_off);
                     if (*target).line != 0 {
-                        do_markset_autocmd(key as i8, &mut pos, *host::current_buf());
+                        do_markset_autocmd(
+                            key as i8,
+                            pos,
+                            BufferRef::from_raw_unchecked(*host::current_buf()),
+                        );
                     }
                     if full {
                         clear_mark(&mut *target.cast(), time);
