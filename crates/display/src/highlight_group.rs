@@ -179,26 +179,28 @@ pub(crate) mod host {
             .cast()
     }
 }
-unsafe fn set_background(dark: bool) {
-    unsafe {
-        let name = if dark { c"dark" } else { c"light" };
-        let value = crate::options::OptionValue {
-            kind: 2,
-            data: crate::options::OptionData {
-                string: crate::options::OptionString {
-                    data: name.as_ptr().cast_mut().cast(),
-                    size: name.to_bytes().len(),
-                },
+fn set_background(dark: bool) {
+    let name = if dark { c"dark" } else { c"light" };
+    let value = crate::options::OptionValue {
+        kind: 2,
+        data: crate::options::OptionData {
+            string: crate::options::OptionString {
+                data: name.as_ptr().cast_mut().cast(),
+                size: name.to_bytes().len(),
             },
-        };
+        },
+    };
+    // SAFETY: `name` is a static NUL-terminated string and `'background'` option is updated on the main thread.
+    unsafe {
         crate::options::reovim_set_option_value_give_err(host::background_index(), value, 0);
     }
 }
-unsafe fn group_error(kind: i32) {
+fn group_error(kind: i32) {
+    if !(0..4).contains(&kind) {
+        std::process::abort();
+    }
+    // SAFETY: `kind` is bounds-checked to `0..4`, matching `host::error_texts()`.
     unsafe {
-        if !(0..4).contains(&kind) {
-            std::process::abort();
-        }
         if kind == 1 {
             crate::message::reovim_msg_source(crate::message::host::warning_highlight());
         }
@@ -206,16 +208,18 @@ unsafe fn group_error(kind: i32) {
         crate::message::reovim_emsg(text);
     }
 }
-unsafe fn command_error(kind: i32, text: *const u8) {
+fn command_error(kind: i32, text: Option<&core::ffi::CStr>) {
+    if !(0..14).contains(&kind) {
+        std::process::abort();
+    }
+    // SAFETY: `kind` is bounds-checked to `0..14`, matching `host::command_error_texts()`.
     unsafe {
-        if !(0..14).contains(&kind) {
-            std::process::abort();
-        }
         let format = *host::command_error_texts().add(kind as usize);
         if matches!(kind, 3 | 5 | 10 | 11) {
             crate::message::reovim_emsg(format);
         } else {
-            crate::message::typed_error(format, text, false);
+            let ptr = text.map_or(ptr::null(), |s| s.as_ptr().cast());
+            crate::message::typed_error(format, ptr, false);
         }
     }
 }
@@ -902,10 +906,14 @@ pub unsafe extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
             || g.rgb_sp_index != -1
             || (check_link && g.set & 8 != 0))
 }
-unsafe fn update_script(context: *mut ScriptContext) {
+fn update_script(context: &mut ScriptContext) {
+    // SAFETY: `host::script_context()` is initialized on the main editor thread and `context` is exclusively borrowed.
     unsafe {
         *context = *host::script_context();
-        let line = context.cast::<u8>().add(host::script_line()).cast::<i32>();
+        let line = core::ptr::from_mut(context)
+            .cast::<u8>()
+            .add(host::script_line())
+            .cast::<i32>();
         *line = (*line).wrapping_add(host::source_line());
         crate::upcalls::reovim_lua_set_sctx(context);
     }
@@ -1056,10 +1064,11 @@ pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
 /// # Safety
 /// Colorscheme name remains a valid native string across synchronous callbacks.
 pub use self::load_colors as reovim_load_colors;
-unsafe fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
+fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
+    let from_bytes = entry.from.to_bytes();
+    let to_bytes = entry.to.to_bytes();
+    // SAFETY: `from_bytes` and `to_bytes` are static UTF-8 slices; highlight tables are main-thread globals.
     unsafe {
-        let from_bytes = entry.from.to_bytes();
-        let to_bytes = entry.to.to_bytes();
         let from_id = check_group(from_bytes.as_ptr(), from_bytes.len());
         let to_id = if to_bytes.is_empty() {
             0
@@ -1098,7 +1107,7 @@ unsafe fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool
     }
 }
 
-unsafe fn apply_init_gui_color(
+fn apply_init_gui_color(
     index: i32,
     init: bool,
     rgb_idx: i16,
@@ -1144,7 +1153,7 @@ unsafe fn apply_init_gui_color(
     *color != old_color || *color_index != old_index
 }
 
-unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
+fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
     // SAFETY: Main-thread highlight initialization with static `InitDef` entries.
     unsafe {
         let name_bytes = entry.name.to_bytes();
@@ -1330,11 +1339,9 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
 }
 
 pub unsafe extern "C-unwind" fn apply_init_cmdline(reset: bool, init: bool) {
-    unsafe {
-        apply_init_def(&init_tables::INIT_CMDLINE_INTERNAL_ERROR, reset, init);
-        for link in &init_tables::INIT_CMDLINE_LINKS {
-            apply_init_link(link, reset, init);
-        }
+    apply_init_def(&init_tables::INIT_CMDLINE_INTERNAL_ERROR, reset, init);
+    for link in &init_tables::INIT_CMDLINE_LINKS {
+        apply_init_link(link, reset, init);
     }
 }
 
@@ -2037,22 +2044,23 @@ fn empty_dict() -> crate::decoration::ApiDict {
         items: ptr::null_mut(),
     }
 }
-unsafe fn put_dict(
+fn put_dict(
     dict: &mut crate::decoration::ApiDict,
-    key: *const u8,
+    key: &core::ffi::CStr,
     value: crate::decoration::ApiObject,
 ) {
+    let size = key.to_bytes().len();
+    // SAFETY: `dict` was allocated with sufficient capacity by `host::make_dict`.
     unsafe {
-        let size = core::ffi::CStr::from_ptr(key.cast()).count_bytes();
         dict.items.add(dict.size).write(crate::decoration::ApiPair {
             key: crate::decoration::ApiString {
-                data: key.cast_mut(),
+                data: key.as_ptr().cast_mut().cast(),
                 size,
             },
             value,
         });
-        dict.size += 1;
     }
+    dict.size += 1;
 }
 pub unsafe extern "C" fn group_dict(
     dict: *mut crate::decoration::ApiDict,
@@ -2084,7 +2092,7 @@ pub unsafe extern "C" fn group_dict(
         if attr.rgb_ae_attr & 0x2000 != 0 {
             put_dict(
                 &mut *dict,
-                c"default".as_ptr().cast(),
+                c"default",
                 crate::decoration::ApiObject {
                     kind: 1,
                     data: crate::decoration::ApiData { boolean: true },
@@ -2097,7 +2105,7 @@ pub unsafe extern "C" fn group_dict(
             let size = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
             put_dict(
                 &mut *dict,
-                c"link".as_ptr().cast(),
+                c"link",
                 crate::decoration::ApiObject {
                     kind: 4,
                     data: crate::decoration::ApiData {
@@ -2112,7 +2120,7 @@ pub unsafe extern "C" fn group_dict(
         if cterm.size != 0 {
             put_dict(
                 &mut *dict,
-                c"cterm".as_ptr().cast(),
+                c"cterm",
                 crate::decoration::ApiObject {
                     kind: 6,
                     data: crate::decoration::ApiData { dict: cterm },
@@ -2190,7 +2198,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
                 let id = if link { i } else { current_final_id(i) };
                 put_dict(
                     &mut result,
-                    host::get_group(id - 1).name,
+                    core::ffi::CStr::from_ptr(host::get_group(id - 1).name.cast()),
                     crate::decoration::ApiObject {
                         kind: 6,
                         data: crate::decoration::ApiData { dict },
@@ -2236,7 +2244,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                     let name_ptr = line.add(name_start);
                     let id = lookup(name_ptr, name_len);
                     if id == 0 {
-                        command_error(0, name_ptr);
+                        command_error(0, Some(core::ffi::CStr::from_ptr(name_ptr.cast())));
                     } else {
                         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
                         reovim_highlight_list_one(id);
@@ -2244,7 +2252,10 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                     return;
                 }
                 HighlightCommandHead::LinkError { kind, from_start } => {
-                    command_error(kind, line.add(from_start));
+                    command_error(
+                        kind,
+                        Some(core::ffi::CStr::from_ptr(line.add(from_start).cast())),
+                    );
                     return;
                 }
                 HighlightCommandHead::Link {
@@ -2271,7 +2282,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                             host::set_group(from_id - 1, g);
                             if to_id > 0 && !force && !init && has_settings(from_id - 1, default) {
                                 if !host::sourcing_named() && !default {
-                                    command_error(3, ptr::null());
+                                    command_error(3, None);
                                 }
                             } else {
                                 let old_sid = g.script_context.id;
@@ -2354,27 +2365,39 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                 let (token, next_pos) = match parsed {
                     Ok(ok) => ok,
                     Err(HighlightArgError::LeadingEquals { key_start }) => {
-                        command_error(4, rest.add(key_start));
+                        command_error(
+                            4,
+                            Some(core::ffi::CStr::from_ptr(rest.add(key_start).cast())),
+                        );
                         error = true;
                         break;
                     }
                     Err(HighlightArgError::TooLong) => {
-                        command_error(5, ptr::null());
+                        command_error(5, None);
                         error = true;
                         break;
                     }
                     Err(HighlightArgError::MissingEquals { key_start }) => {
-                        command_error(6, rest.add(key_start));
+                        command_error(
+                            6,
+                            Some(core::ffi::CStr::from_ptr(rest.add(key_start).cast())),
+                        );
                         error = true;
                         break;
                     }
                     Err(HighlightArgError::MissingClosingQuote { key_start }) => {
-                        command_error(7, rest.add(key_start));
+                        command_error(
+                            7,
+                            Some(core::ffi::CStr::from_ptr(rest.add(key_start).cast())),
+                        );
                         error = true;
                         break;
                     }
                     Err(HighlightArgError::EmptyArgument { key_start }) => {
-                        command_error(8, rest.add(key_start));
+                        command_error(
+                            8,
+                            Some(core::ffi::CStr::from_ptr(rest.add(key_start).cast())),
+                        );
                         error = true;
                         break;
                     }
@@ -2412,7 +2435,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                 match key_bytes {
                     b"TERM" | b"CTERM" | b"GUI" => {
                         let Some(attr) = parse_attr_list(&argument[..argument_length]) else {
-                            command_error(9, arg);
+                            command_error(9, Some(core::ffi::CStr::from_ptr(arg.cast())));
                             error = true;
                             break;
                         };
@@ -2460,7 +2483,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                                             reovim_base::editor_globals::cterm_normal_fg_color()
                                                 - 1;
                                     } else {
-                                        command_error(10, ptr::null());
+                                        command_error(10, None);
                                         error = true;
                                         break;
                                     }
@@ -2471,7 +2494,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                                             reovim_base::editor_globals::cterm_normal_bg_color()
                                                 - 1;
                                     } else {
-                                        command_error(11, ptr::null());
+                                        command_error(11, None);
                                         error = true;
                                         break;
                                     }
@@ -2480,7 +2503,10 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                                     let Some(i) =
                                         find_cterm_color_index(&argument[..argument_length])
                                     else {
-                                        command_error(12, key_start);
+                                        command_error(
+                                            12,
+                                            Some(core::ffi::CStr::from_ptr(key_start.cast())),
+                                        );
                                         error = true;
                                         break;
                                     };
@@ -2570,7 +2596,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                         host::update_group(index, |g| g.blend = blend);
                     }
                     _ => {
-                        command_error(13, key_start);
+                        command_error(13, Some(core::ffi::CStr::from_ptr(key_start.cast())));
                         error = true;
                         break;
                     }

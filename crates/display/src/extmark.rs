@@ -35,12 +35,12 @@ unsafe fn namespaces(b: *mut c_void) -> *mut Map {
 unsafe fn lines(b: *mut c_void) -> *mut memline::Lines {
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
-unsafe fn decor(key: Key) -> InlineDecoration {
-    unsafe {
-        InlineDecoration {
-            ext: key.flags & DECOR_EXT != 0,
-            data: mem::transmute::<marktree::DecorData, decoration::InlineData>(key.decor),
-        }
+fn decor(key: Key) -> InlineDecoration {
+    // SAFETY: `marktree::DecorData` and `decoration::InlineData` have identical repr(C) layout.
+    let data = unsafe { mem::transmute::<marktree::DecorData, decoration::InlineData>(key.decor) };
+    InlineDecoration {
+        ext: key.flags & DECOR_EXT != 0,
+        data,
     }
 }
 fn pair(start: Key, end: Key) -> Pair {
@@ -50,20 +50,16 @@ fn pair(start: Key, end: Key) -> Pair {
         end_right: end.flags & RIGHT != 0,
     }
 }
-unsafe fn push<T>(v: *mut NativeVec<T>, value: T) {
+fn push<T>(v: &mut NativeVec<T>, value: T) {
+    // SAFETY: `v` is an exclusively borrowed `NativeVec<T>` backed by `xrealloc`.
     unsafe {
-        if (*v).size == (*v).capacity {
-            (*v).capacity = if (*v).capacity == 0 {
-                8
-            } else {
-                (*v).capacity * 2
-            };
-            (*v).items =
-                allocation::reovim_xrealloc((*v).items.cast(), (*v).capacity * mem::size_of::<T>())
-                    .cast();
+        if v.size == v.capacity {
+            v.capacity = if v.capacity == 0 { 8 } else { v.capacity * 2 };
+            v.items = allocation::reovim_xrealloc(v.items.cast(), v.capacity * mem::size_of::<T>())
+                .cast();
         }
-        (*v).items.add((*v).size).write(value);
-        (*v).size += 1;
+        v.items.add(v.size).write(value);
+        v.size += 1;
     }
 }
 unsafe fn undo_vector(b: *mut c_void) -> *mut NativeVec<UndoObject> {
@@ -410,10 +406,9 @@ pub unsafe extern "C" fn extmark_clear(
 /// # Safety
 /// Output vector is exclusively owned and mark decoration remains live.
 pub unsafe extern "C" fn push_mark(array: *mut NativeVec<Pair>, ns: u32, filter: i32, mark: Pair) {
-    unsafe {
-        if selected(mark.start, ns, filter) {
-            push(array, mark);
-        }
+    if selected(mark.start, ns, filter) {
+        // SAFETY: Caller guarantees `array` is a live exclusively owned `NativeVec<Pair>`.
+        push(unsafe { &mut *array }, mark);
     }
 }
 fn mark_matches_filter(
@@ -432,7 +427,7 @@ fn mark_matches_filter(
     mark_flags & DECOR_MASK != 0 && decor_type_flags() & filter as u16 != 0
 }
 
-unsafe fn selected(mark: Key, ns: u32, filter: i32) -> bool {
+fn selected(mark: Key, ns: u32, filter: i32) -> bool {
     mark_matches_filter(mark.namespace, mark.flags, ns, filter, || {
         // SAFETY: `mark` carries a valid decoration payload when `DECOR_MASK` bits are set.
         unsafe { decoration::reovim_decor_type_flags(decor(mark)) }
@@ -691,7 +686,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
             }
             if copy && (only_copy || (!uv.is_null() && op == 1 && mark.flags & NO_UNDO == 0)) {
                 push(
-                    uv,
+                    &mut *uv,
                     UndoObject {
                         kind: 3,
                         data: UndoData {
@@ -1002,7 +997,7 @@ pub unsafe extern "C" fn extmark_splice_impl(
         }
         if !merged {
             push(
-                uv,
+                &mut *uv,
                 UndoObject {
                     kind: 0,
                     data: UndoData {
@@ -1101,7 +1096,7 @@ pub unsafe extern "C" fn extmark_move_region(
                 return;
             }
             push(
-                uv,
+                &mut *uv,
                 UndoObject {
                     kind: 1,
                     data: UndoData {

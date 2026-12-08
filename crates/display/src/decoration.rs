@@ -915,16 +915,16 @@ pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
         }
     }
 }
-unsafe fn free_owned_range(range: *mut DecorRange) {
-    // SAFETY: `range` points to a live `DecorRange` whose owned allocations are freed once.
+fn free_owned_range(range: &mut DecorRange) {
+    if !range.owned {
+        return;
+    }
+    // SAFETY: `range` owns its heap-allocated `url` or `virtual_text`, freed exactly once here.
     unsafe {
-        if !(*range).owned {
-            return;
-        }
-        if (*range).kind == 0 && !(*range).data.sign.url.is_null() {
-            crate::allocation::reovim_xfree((*range).data.sign.url.cast_mut().cast());
-        } else if (*range).kind == 2 {
-            let vt = (*range).data.virtual_text;
+        if range.kind == 0 && !range.data.sign.url.is_null() {
+            crate::allocation::reovim_xfree(range.data.sign.url.cast_mut().cast());
+        } else if range.kind == 2 {
+            let vt = range.data.virtual_text;
             reovim_clear_virttext(ptr::addr_of_mut!((*vt).data.text));
             crate::allocation::reovim_xfree(vt.cast());
         }
@@ -1305,7 +1305,8 @@ pub unsafe extern "C" fn reovim_decor_redraw(
         redraw(&Decorations, buffer, row1, row2, col1, decor);
     }
 }
-unsafe fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: bool) {
+fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: bool) {
+    // SAFETY: Walks live tabpage and window chains on the main editor thread.
     unsafe {
         let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
@@ -1673,12 +1674,13 @@ unsafe fn slot_range(state: *mut DecorState, index: i32) -> *mut DecorRange {
 fn virtual_position(range: &DecorRange) -> bool {
     range.kind == 2 || range.kind == 4
 }
-unsafe fn position_kind(range: *const DecorRange) -> i32 {
+fn position_kind(range: &DecorRange) -> i32 {
+    // SAFETY: `range.kind` tags the active union variant (`2` = `virtual_text`, `4` = `watched`).
     unsafe {
-        if (*range).kind == 2 {
-            (*(*range).data.virtual_text).position
-        } else if (*range).kind == 4 {
-            (*range).data.watched.position
+        if range.kind == 2 {
+            (*range.data.virtual_text).position
+        } else if range.kind == 4 {
+            range.data.watched.position
         } else {
             0
         }
@@ -1976,7 +1978,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         ] {
             if let Some(slice) = indices.get(start..end) {
                 for &idx in slice {
-                    free_owned_range(slot_range(state, idx));
+                    free_owned_range(&mut *slot_range(state, idx));
                 }
             }
         }
@@ -2140,7 +2142,7 @@ pub unsafe extern "C" fn init_draw_col(win_col: i32, hidden: bool, range: *mut D
         let vt_hide = (*range).kind == 2
             && !(*range).data.virtual_text.is_null()
             && (*(*range).data.virtual_text).flags & 2 != 0;
-        let pos = position_kind(range);
+        let pos = position_kind(&*range);
         (*range).draw_col = compute_draw_col(win_col, pos, vt_hide, hidden);
     }
 }
@@ -2331,7 +2333,7 @@ unsafe fn redraw_col(
                 *indices.add(new_current as usize) = index;
                 new_current += 1;
             } else {
-                free_owned_range(range);
+                free_owned_range(&mut *range);
                 (*slot).next_free = (*state).free_slot;
                 (*state).free_slot = index;
             }
@@ -2887,12 +2889,8 @@ fn array_object(value: ApiArray) -> ApiObject {
         data: ApiData { array: value },
     }
 }
-unsafe fn put(
-    _h: &Decorations,
-    dict: *mut ApiDict,
-    key: &'static core::ffi::CStr,
-    value: ApiObject,
-) {
+fn put(_h: &Decorations, dict: &mut ApiDict, key: &'static core::ffi::CStr, value: ApiObject) {
+    // SAFETY: `dict` is an exclusively borrowed `ApiDict` with reserved capacity and `key` is a static `CStr`.
     unsafe {
         crate::decoration_retired::put_dict(dict, key.as_ptr().cast(), value);
     }
@@ -3002,6 +3000,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
         } else {
             hl = inline_sign(decor.data.highlight);
         }
+        let dict = &mut *dict;
         if hl.highlight != 0 {
             put(
                 h,
@@ -3023,12 +3022,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
             );
         }
         if hl.flags & 128 != 0 {
-            put(
-                h,
-                dict,
-                c"conceal_lines",
-                string_object(c"".as_ptr().cast()),
-            );
+            put(h, dict, c"conceal_lines", string_object_cstr(c""));
         }
         if hl.flags & 16 != 0 {
             put(h, dict, c"spell", boolean(true));
@@ -3115,11 +3109,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 h,
                 dict,
                 c"virt_lines_overflow",
-                string_object(if flags & 2 != 0 {
-                    c"scroll".as_ptr().cast()
-                } else {
-                    c"trunc".as_ptr().cast()
-                }),
+                string_object_cstr(if flags & 2 != 0 { c"scroll" } else { c"trunc" }),
             );
             priority = (*lines).priority as i32;
         }
