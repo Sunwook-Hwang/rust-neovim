@@ -118,8 +118,7 @@ fn should_skip_stop(status: i32, stopped_time: u64) -> bool {
 
 fn hrtime_if_positive(remaining: i64) -> u64 {
     if remaining > 0 {
-        // SAFETY: Monotonic clock read has no preconditions.
-        unsafe { reovim_os_hrtime() }
+        reovim_base::uv_native::os::uv_hrtime()
     } else {
         0
     }

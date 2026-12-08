@@ -7,7 +7,6 @@ use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     filesystem::{operations::os_remove, os_path_exists},
-    os_time::reovim_os_hrtime,
     paths::path_tail,
 };
 use core::{
@@ -132,8 +131,7 @@ unsafe fn host_end(address: *mut u8) -> *mut u8 {
 fn until(ms: i64, mut done: impl FnMut() -> bool) {
     let mut remaining = ms;
     let mut before = if ms > 0 {
-        // SAFETY: Monotonic clock read has no preconditions.
-        unsafe { reovim_os_hrtime() }
+        reovim_base::uv_native::os::uv_hrtime()
     } else {
         0
     };
@@ -149,8 +147,7 @@ fn until(ms: i64, mut done: impl FnMut() -> bool) {
             break;
         }
         if remaining > 0 {
-            // SAFETY: Monotonic clock read has no preconditions.
-            let now = unsafe { reovim_os_hrtime() };
+            let now = reovim_base::uv_native::os::uv_hrtime();
             remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
             before = now;
             if remaining <= 0 {
