@@ -28,14 +28,6 @@ unsafe extern "C-unwind" fn exit_cb(h: RawHandle, status: i64, signal: i32) {
     }
 }
 
-unsafe extern "C-unwind" fn spawn_failed(h: RawHandle) {
-    // SAFETY: uv_close has finished with the preregistered process after a failed uv_spawn.
-    unsafe {
-        let data = handle::data(h);
-        handle::unref_handle(LuvStack::from_raw((*(*data).ctx).state), &mut *data);
-    }
-}
-
 unsafe fn string_array(
     l: *mut State,
     source: i32,
@@ -229,7 +221,7 @@ fn spawn(s: LuvStack) -> i32 {
         }
         let status = uv::spawn((*ctx).loop_, process, &opts);
         if status < 0 {
-            luv_handle::close(process, spawn_failed);
+            luv_handle::close(process, handle::close_cb);
             return s.push_error(status);
         }
         s.push_integer(uv::pid(process) as isize);
