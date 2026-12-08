@@ -19,62 +19,89 @@ pub struct Encoded {
     pub arena: *mut Arena,
     pub reuse: bool,
 }
+const INLINE_STACK_CAP: usize = 16;
+
+/// Safe Rust small-buffer object stack for iterative `Value -> Object` conversion.
+/// Avoids heap allocation for nesting depths <= 16 and spills to `Vec` beyond that.
+struct SmallObjectStack {
+    inline: [Object; INLINE_STACK_CAP],
+    inline_len: usize,
+    heap: Vec<Object>,
+}
+
+impl SmallObjectStack {
+    fn new() -> Self {
+        Self {
+            inline: [helpers::nil(); INLINE_STACK_CAP],
+            inline_len: 0,
+            heap: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn is_heap(&self) -> bool {
+        !self.heap.is_empty()
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        if self.is_heap() {
+            self.heap.len()
+        } else {
+            self.inline_len
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, value: Object) {
+        if self.is_heap() {
+            self.heap.push(value);
+        } else if self.inline_len < INLINE_STACK_CAP {
+            self.inline[self.inline_len] = value;
+            self.inline_len += 1;
+        } else {
+            self.heap.reserve(INLINE_STACK_CAP * 2);
+            self.heap.extend_from_slice(&self.inline[..self.inline_len]);
+            self.inline_len = 0;
+            self.heap.push(value);
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Object {
+        if self.is_heap() {
+            self.heap.pop().expect("SmallObjectStack underflow")
+        } else {
+            assert!(self.inline_len > 0);
+            self.inline_len -= 1;
+            self.inline[self.inline_len]
+        }
+    }
+
+    #[inline]
+    fn last_mut(&mut self) -> &mut Object {
+        if self.is_heap() {
+            self.heap.last_mut().expect("SmallObjectStack underflow")
+        } else {
+            assert!(self.inline_len > 0);
+            &mut self.inline[self.inline_len - 1]
+        }
+    }
+}
+
 struct Context {
-    encoded: *mut Encoded,
-    inline: *mut Object,
+    stack: SmallObjectStack,
+    arena: *mut Arena,
+    reuse: bool,
 }
-unsafe fn push(e: *mut Encoded, inline: *mut Object, o: Object) {
-    unsafe {
-        let a = ptr::addr_of_mut!((*e).stack);
-        if (*a).size == (*a).capacity {
-            grow(a, inline);
-        }
-        (*a).items.add((*a).size).write(o);
-        (*a).size += 1;
-    }
-}
-// Object-stack growth is rare with the private inline storage.
-#[cold]
-#[inline(never)]
-unsafe fn grow(a: *mut Array, inline: *mut Object) {
-    unsafe {
-        let capacity = if (*a).capacity == 0 {
-            2
-        } else {
-            (*a).capacity * 2
-        };
-        if (*a).items == inline {
-            let p =
-                allocation::reovim_xmalloc(capacity * mem::size_of::<Object>()).cast::<Object>();
-            ptr::copy_nonoverlapping((*a).items, p, (*a).size);
-            (*a).items = p;
-        } else {
-            (*a).items =
-                allocation::reovim_xrealloc((*a).items.cast(), capacity * mem::size_of::<Object>())
-                    .cast();
-        }
-        (*a).capacity = capacity;
-    }
-}
-unsafe fn pop(e: *mut Encoded) -> Object {
-    unsafe {
-        assert!((*e).stack.size > 0);
-        (*e).stack.size -= 1;
-        (*e).stack.items.add((*e).stack.size).read()
-    }
-}
-unsafe fn last(e: *mut Encoded) -> *mut Object {
-    unsafe {
-        assert!((*e).stack.size > 0);
-        (*e).stack.items.add((*e).stack.size - 1)
-    }
-}
-unsafe fn cbuf(e: *mut Encoded, p: *const u8, n: usize) -> Object {
+
+unsafe fn cbuf(ctx: &Context, p: *const u8, n: usize) -> Object {
+    // SAFETY: Caller supplies a readable `p` of `n` bytes and a valid `ctx.arena` when `!ctx.reuse`.
     unsafe {
         Object {
             kind: 4,
             data: ApiData {
-                string: if (*e).reuse {
+                string: if ctx.reuse {
                     String {
                         data: if n == 0 {
                             c"".as_ptr().cast_mut().cast()
@@ -85,7 +112,7 @@ unsafe fn cbuf(e: *mut Encoded, p: *const u8, n: usize) -> Object {
                     }
                 } else {
                     helpers::arena_string(
-                        (*e).arena,
+                        ctx.arena,
                         String {
                             data: p.cast_mut(),
                             size: n,
@@ -96,96 +123,65 @@ unsafe fn cbuf(e: *mut Encoded, p: *const u8, n: usize) -> Object {
         }
     }
 }
-unsafe fn list_start_inline(e: *mut Encoded, n: usize, inline: *mut Object) {
+unsafe fn list_between(ctx: &mut Context) {
+    // SAFETY: Top of `ctx.stack` is a `kind == 5` Array whose `items` has `capacity` slots.
     unsafe {
-        push(
-            e,
-            inline,
-            Object {
-                kind: 5,
-                data: ApiData {
-                    array: helpers::arena_array((*e).arena, n),
-                },
-            },
-        );
+        let child = ctx.stack.pop();
+        let parent = ctx.stack.last_mut();
+        debug_assert_eq!(parent.kind, 5);
+        let a = &mut parent.data.array;
+        assert!(a.size < a.capacity);
+        a.items.add(a.size).write(child);
+        a.size += 1;
     }
 }
-unsafe fn list_between(e: *mut Encoded) {
+unsafe fn after_key(ctx: &mut Context) {
+    // SAFETY: Top of `ctx.stack` is a `kind == 6` Dict whose `items` has `capacity` slots.
     unsafe {
-        let child = pop(e);
-        let parent = last(e);
-        debug_assert_eq!((*parent).kind, 5);
-        let a = ptr::addr_of_mut!((*parent).data.array);
-        assert!((*a).size < (*a).capacity);
-        (*a).items.add((*a).size).write(child);
-        (*a).size += 1;
-    }
-}
-unsafe fn list_end(e: *mut Encoded) {
-    unsafe {
-        list_between(e);
-        let parent = last(e);
-        debug_assert_eq!((*parent).data.array.size, (*parent).data.array.capacity);
-    }
-}
-unsafe fn dict_start_inline(e: *mut Encoded, n: usize, inline: *mut Object) {
-    unsafe {
-        push(
-            e,
-            inline,
-            Object {
-                kind: 6,
-                data: ApiData {
-                    dict: helpers::arena_dict((*e).arena, n),
-                },
-            },
-        );
-    }
-}
-unsafe fn after_key(e: *mut Encoded) {
-    unsafe {
-        let key = pop(e);
-        let parent = last(e);
-        debug_assert_eq!((*parent).kind, 6);
-        let d = ptr::addr_of_mut!((*parent).data.dict);
-        assert!((*d).size < (*d).capacity);
-        (*(*d).items.add((*d).size)).key = if key.kind == 4 {
+        let key = ctx.stack.pop();
+        let parent = ctx.stack.last_mut();
+        debug_assert_eq!(parent.kind, 6);
+        let d = &mut parent.data.dict;
+        assert!(d.size < d.capacity);
+        (*d.items.add(d.size)).key = if key.kind == 4 {
             key.data.string
         } else {
             helpers::borrowed(c"__INVALID_KEY__".as_ptr().cast())
         };
     }
 }
-unsafe fn dict_between(e: *mut Encoded) {
+unsafe fn dict_between(ctx: &mut Context) {
+    // SAFETY: Top of `ctx.stack` is a `kind == 6` Dict whose `items` has `capacity` slots.
     unsafe {
-        let child = pop(e);
-        let parent = last(e);
-        debug_assert_eq!((*parent).kind, 6);
-        let d = ptr::addr_of_mut!((*parent).data.dict);
-        assert!((*d).size < (*d).capacity);
-        (*(*d).items.add((*d).size)).value = child;
-        (*d).size += 1;
-    }
-}
-unsafe fn dict_end(e: *mut Encoded) {
-    unsafe {
-        dict_between(e);
-        let parent = last(e);
-        debug_assert_eq!((*parent).data.dict.size, (*parent).data.dict.capacity);
+        let child = ctx.stack.pop();
+        let parent = ctx.stack.last_mut();
+        debug_assert_eq!(parent.kind, 6);
+        let d = &mut parent.data.dict;
+        assert!(d.size < d.capacity);
+        (*d.items.add(d.size)).value = child;
+        d.size += 1;
     }
 }
 // Container control events carry no value payload or ownership callback.
 #[inline]
 pub(crate) unsafe fn output_control(context: *mut c_void, kind: i32) -> bool {
+    // SAFETY: `context` points to a live `Context` created by `container_to_object`.
     unsafe {
-        let ctx = context.cast::<Context>();
-        let e = (*ctx).encoded;
+        let ctx = &mut *context.cast::<Context>();
         match kind {
-            16 => list_between(e),
-            17 => list_end(e),
-            20 => dict_between(e),
-            21 => after_key(e),
-            22 => dict_end(e),
+            16 => list_between(ctx),
+            17 => {
+                list_between(ctx);
+                let arr = ctx.stack.last_mut().data.array;
+                debug_assert_eq!(arr.size, arr.capacity);
+            }
+            20 => dict_between(ctx),
+            21 => after_key(ctx),
+            22 => {
+                dict_between(ctx);
+                let dict = ctx.stack.last_mut().data.dict;
+                debug_assert_eq!(dict.size, dict.capacity);
+            }
             _ => std::process::abort(),
         }
         true
@@ -193,8 +189,9 @@ pub(crate) unsafe fn output_control(context: *mut c_void, kind: i32) -> bool {
 }
 #[inline]
 pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64) -> bool {
+    // SAFETY: `context` points to a live `Context` created by `container_to_object`.
     unsafe {
-        let ctx = context.cast::<Context>();
+        let ctx = &mut *context.cast::<Context>();
         let object = if kind == 2 {
             Object {
                 kind: 1,
@@ -208,60 +205,48 @@ pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64
                 data: ApiData { integer: number },
             }
         };
-        push((*ctx).encoded, (*ctx).inline, object);
+        ctx.stack.push(object);
         true
     }
 }
 #[inline]
 pub(crate) unsafe fn output_text(context: *mut c_void, bytes: *const u8, length: usize) -> bool {
+    // SAFETY: `context` points to a live `Context` and `bytes` is readable for `length`.
     unsafe {
-        let ctx = context.cast::<Context>();
-        let object = cbuf((*ctx).encoded, bytes, length);
-        push((*ctx).encoded, (*ctx).inline, object);
+        let ctx = &mut *context.cast::<Context>();
+        let object = cbuf(ctx, bytes, length);
+        ctx.stack.push(object);
         true
     }
 }
 pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bool {
+    // SAFETY: `context` points to a live `Context` and `event` satisfies the encoder ABI.
     unsafe {
-        let ctx = context.cast::<Context>();
-        let e = (*ctx).encoded;
-        let inline = (*ctx).inline;
+        let ctx = &mut *context.cast::<Context>();
         match event.kind {
             0 => {}
-            1 | 8 | 23 => push(e, inline, helpers::nil()),
-            2 => push(
-                e,
-                inline,
-                Object {
-                    kind: 1,
-                    data: ApiData {
-                        boolean: event.number != 0,
-                    },
+            1 | 8 | 23 => ctx.stack.push(helpers::nil()),
+            2 => ctx.stack.push(Object {
+                kind: 1,
+                data: ApiData {
+                    boolean: event.number != 0,
                 },
-            ),
-            3 | 4 => push(
-                e,
-                inline,
-                Object {
-                    kind: 2,
-                    data: ApiData {
-                        integer: event.number,
-                    },
+            }),
+            3 | 4 => ctx.stack.push(Object {
+                kind: 2,
+                data: ApiData {
+                    integer: event.number,
                 },
-            ),
-            5 => push(
-                e,
-                inline,
-                Object {
-                    kind: 3,
-                    data: ApiData {
-                        floating: event.floating,
-                    },
+            }),
+            5 => ctx.stack.push(Object {
+                kind: 3,
+                data: ApiData {
+                    floating: event.floating,
                 },
-            ),
+            }),
             6 | 7 => {
-                let o = cbuf(e, event.bytes, event.length);
-                push(e, inline, o);
+                let o = cbuf(ctx, event.bytes, event.length);
+                ctx.stack.push(o);
             }
             9 => {
                 let blob = event.container.cast::<value::Blob>();
@@ -270,8 +255,8 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                 } else {
                     (*blob).array.data
                 };
-                let o = cbuf(e, p, event.length);
-                push(e, inline, o);
+                let o = cbuf(ctx, p, event.length);
+                ctx.stack.push(o);
             }
             10 => {
                 let function = if event.bytes.is_null() {
@@ -280,56 +265,60 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     userfunc::reovim_user_find_func(event.bytes)
                 };
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
-                    push(
-                        e,
-                        inline,
-                        Object {
-                            kind: 7,
-                            data: ApiData {
-                                lua_ref: crate::upcalls::reovim_lua_copy_ref((*function).lua_ref),
-                            },
+                    ctx.stack.push(Object {
+                        kind: 7,
+                        data: ApiData {
+                            lua_ref: crate::upcalls::reovim_lua_copy_ref((*function).lua_ref),
                         },
-                    );
+                    });
                 } else if let Some((engine, id)) = function.as_ref().and_then(|f| f.script_ref()) {
-                    push(
-                        e,
-                        inline,
-                        crate::script::api_object::script_ref_object(
-                            engine,
-                            crate::script::copy_ref(engine, id),
-                        ),
-                    );
+                    ctx.stack.push(crate::script::api_object::script_ref_object(
+                        engine,
+                        crate::script::copy_ref(engine, id),
+                    ));
                 } else {
-                    push(e, inline, helpers::nil());
+                    ctx.stack.push(helpers::nil());
                 }
             }
-            14 => push(
-                e,
-                inline,
-                Object {
+            14 => ctx.stack.push(Object {
+                kind: 5,
+                data: ApiData {
+                    array: helpers::empty_array(),
+                },
+            }),
+            15 => {
+                let array = helpers::arena_array(ctx.arena, event.length);
+                ctx.stack.push(Object {
                     kind: 5,
-                    data: ApiData {
-                        array: helpers::empty_array(),
-                    },
+                    data: ApiData { array },
+                });
+            }
+            16 => list_between(ctx),
+            17 => {
+                list_between(ctx);
+                let arr = ctx.stack.last_mut().data.array;
+                debug_assert_eq!(arr.size, arr.capacity);
+            }
+            18 => ctx.stack.push(Object {
+                kind: 6,
+                data: ApiData {
+                    dict: helpers::empty_dict(),
                 },
-            ),
-            15 => list_start_inline(e, event.length, inline),
-            16 => list_between(e),
-            17 => list_end(e),
-            18 => push(
-                e,
-                inline,
-                Object {
+            }),
+            19 => {
+                let dict = helpers::arena_dict(ctx.arena, event.length);
+                ctx.stack.push(Object {
                     kind: 6,
-                    data: ApiData {
-                        dict: helpers::empty_dict(),
-                    },
-                },
-            ),
-            19 => dict_start_inline(e, event.length, inline),
-            20 => dict_between(e),
-            21 => after_key(e),
-            22 => dict_end(e),
+                    data: ApiData { dict },
+                });
+            }
+            20 => dict_between(ctx),
+            21 => after_key(ctx),
+            22 => {
+                dict_between(ctx);
+                let dict = ctx.stack.last_mut().data.dict;
+                debug_assert_eq!(dict.size, dict.capacity);
+            }
             _ => std::process::abort(),
         }
         true
@@ -415,24 +404,24 @@ unsafe fn leaf_object(tv: *const Value, arena: *mut Arena, reuse: bool) -> Objec
     }
 }
 pub(crate) unsafe fn output_leaf(context: *mut c_void, tv: *const Value) {
+    // SAFETY: `context` points to a live `Context` and `tv` is a valid `Value`.
     unsafe {
-        let ctx = &*context.cast::<Context>();
-        let e = ctx.encoded;
-        let o = leaf_object(tv, (*e).arena, (*e).reuse);
-        push(e, ctx.inline, o);
+        let ctx = &mut *context.cast::<Context>();
+        let o = leaf_object(tv, ctx.arena, ctx.reuse);
+        ctx.stack.push(o);
     }
 }
 pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
+    // SAFETY: `context` points to a live `Context` whose stack top is a `kind == 5` Array.
     unsafe {
-        let ctx = &*context.cast::<Context>();
-        let e = ctx.encoded;
-        let o = leaf_object(tv, (*e).arena, (*e).reuse);
-        let parent = last(e);
-        debug_assert_eq!((*parent).kind, 5);
-        let a = ptr::addr_of_mut!((*parent).data.array);
-        assert!((*a).size < (*a).capacity);
-        (*a).items.add((*a).size).write(o);
-        (*a).size += 1;
+        let ctx = &mut *context.cast::<Context>();
+        let o = leaf_object(tv, ctx.arena, ctx.reuse);
+        let parent = ctx.stack.last_mut();
+        debug_assert_eq!(parent.kind, 5);
+        let a = &mut parent.data.array;
+        assert!(a.size < a.capacity);
+        a.items.add(a.size).write(o);
+        a.size += 1;
     }
 }
 pub unsafe fn vim_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
@@ -447,28 +436,17 @@ pub unsafe fn vim_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> O
 // Do not charge the private container stack frame to primitive return values.
 #[inline(never)]
 unsafe fn container_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
+    // SAFETY: `tv` is a valid `Value` and `arena` is valid when `!reuse`.
     unsafe {
-        let mut edata = mem::MaybeUninit::<Encoded>::uninit();
-        let e = edata.as_mut_ptr();
-        // Private storage avoids changing the public Encoded layout used by C helpers.
-        let mut storage = mem::MaybeUninit::<[Object; 16]>::uninit();
-        let inline = storage.as_mut_ptr().cast::<Object>();
-        ptr::addr_of_mut!((*e).stack).write(Array {
-            size: 0,
-            capacity: 16,
-            items: inline,
-        });
-        ptr::addr_of_mut!((*e).arena).write(arena);
-        ptr::addr_of_mut!((*e).reuse).write(reuse);
-        let mut context = Context { encoded: e, inline };
+        let mut context = Context {
+            stack: SmallObjectStack::new(),
+            arena,
+            reuse,
+        };
         let result = encoding::encode_api_objects(ptr::addr_of_mut!(context).cast(), tv);
         assert_eq!(result, 1);
-        assert_eq!((*e).stack.size, 1);
-        let o = *(*e).stack.items;
-        if (*e).stack.items != inline {
-            allocation::reovim_xfree((*e).stack.items.cast());
-        }
-        o
+        assert_eq!(context.stack.len(), 1);
+        context.stack.pop()
     }
 }
 pub unsafe fn object_to_vim(obj: *mut Object, tv: *mut Value, take: bool, _err: *mut Error) {
@@ -729,5 +707,50 @@ pub(crate) mod direct {
         reuse_strdata: bool,
     ) -> Object {
         unsafe { reovim_api_vim_to_object(tv, arena, reuse_strdata) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn int_obj(n: i64) -> Object {
+        Object {
+            kind: 2,
+            data: ApiData { integer: n },
+        }
+    }
+
+    #[test]
+    fn small_object_stack_inline_push_pop_and_last_mut() {
+        let mut stack = SmallObjectStack::new();
+        assert_eq!(stack.len(), 0);
+        for i in 0..INLINE_STACK_CAP as i64 {
+            stack.push(int_obj(i));
+        }
+        assert_eq!(stack.len(), INLINE_STACK_CAP);
+        assert!(!stack.is_heap());
+        stack.last_mut().kind = 99;
+        assert_eq!(stack.pop().kind, 99);
+        assert_eq!(stack.len(), INLINE_STACK_CAP - 1);
+    }
+
+    #[test]
+    fn small_object_stack_spills_to_heap_preserving_lifo_order() {
+        let mut stack = SmallObjectStack::new();
+        let total = INLINE_STACK_CAP + 8;
+        for i in 0..total as i64 {
+            stack.push(Object {
+                kind: i as i32,
+                data: ApiData { integer: i },
+            });
+        }
+        assert_eq!(stack.len(), total);
+        assert!(stack.is_heap());
+        for i in (0..total as i32).rev() {
+            assert_eq!(stack.last_mut().kind, i);
+            assert_eq!(stack.pop().kind, i);
+        }
+        assert_eq!(stack.len(), 0);
     }
 }
