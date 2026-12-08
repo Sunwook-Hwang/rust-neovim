@@ -1270,7 +1270,7 @@ entry!("simplify_key", entry_simplify_key, (key: i32, modifiers: *mut i32) -> i3
     reovim_simplify_key(key, modifiers));
 entry_safe!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
     handle_x_keys(key));
-entry!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
+entry_safe!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
     reovim_get_special_key_name(c, modifiers));
 entry!("trans_special", entry_trans_special,
     (srcp: *mut *const u8, src_len: usize, dst: *mut u8, flags: i32, escape_ks: bool, did_simplify: *mut bool) -> u32,

@@ -483,7 +483,7 @@ pub unsafe fn reovim_hash_lookup_host(
     unsafe { reovim_hash_lookup(array, mask, key, len, hash, host::removed()) }
 }
 
-pub unsafe fn debug_results() {}
+pub fn debug_results() {}
 
 #[cfg(test)]
 mod inline_compare_tests {

@@ -286,10 +286,9 @@ pub unsafe fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) -> i32 {
     format_uname(u32::from(uid), out)
 }
 
-/// # Safety
-/// Retains Neovim's `free_users` C entry point contract.
+/// Releases the cached OS user list.
 #[allow(dead_code)]
-pub unsafe fn entry_free_users() {
+pub fn entry_free_users() {
     reovim_free_users();
 }
 

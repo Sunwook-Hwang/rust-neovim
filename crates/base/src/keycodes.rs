@@ -299,9 +299,7 @@ unsafe fn number(p: *const u8, out: *mut u64) -> i32 {
     len
 }
 
-/// # Safety
-/// The borrowed table and arguments obey the corresponding pinned C contract.
-pub unsafe fn reovim_name_to_mod_mask(c: i32) -> i32 {
+pub fn reovim_name_to_mod_mask(c: i32) -> i32 {
     name_to_mod_mask(c)
 }
 
@@ -312,9 +310,7 @@ pub unsafe fn reovim_simplify_key(c: i32, mods: *mut i32) -> i32 {
     simplify_key_safe(c, unsafe { &mut *mods })
 }
 
-/// # Safety
-/// The borrowed table and arguments obey the corresponding pinned C contract.
-pub unsafe fn reovim_find_special_key_in_table(c: i32) -> i32 {
+pub fn reovim_find_special_key_in_table(c: i32) -> i32 {
     find_special_key_in_table(c)
 }
 
@@ -358,9 +354,8 @@ pub unsafe fn reovim_special_to_buf(c: i32, mods: i32, escape: bool, dst: *mut u
     n as u32
 }
 
-/// # Safety
 /// Returns a pointer to thread-local static storage valid until the next call on this thread.
-pub unsafe fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
+pub fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
     let out = retired::host::output();
     // SAFETY: `out` points to this thread's 33-byte `KEY_OUTPUT` buffer; host callbacks obey their contracts.
     unsafe {
