@@ -2429,7 +2429,7 @@ pub extern "C-unwind" fn reovim_msg_check() {
     check()
 }
 
-fn clear_eos() {
+pub(crate) fn clear_eos() {
     if host::ui_ext_messages() {
         return;
     }
@@ -5436,7 +5436,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn set_message_row(value: i32) {
+    pub(crate) fn set_message_row(value: i32) {
         write_global(message_row(), value);
     }
 
@@ -5716,7 +5716,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn ui_flush() {
+    pub(crate) fn ui_flush() {
         // SAFETY: Main-thread UI flush upcall.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() };
     }

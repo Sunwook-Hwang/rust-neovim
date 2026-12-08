@@ -555,10 +555,7 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn write_interrupt_message() {
         crate::message::msg_cstr(c"Interrupted", 0);
-        // SAFETY: Flushes UI output on the editor main thread.
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        }
+        crate::message::host::ui_flush();
     }
     #[inline]
     pub(crate) fn write_message_success() -> *mut u8 {
@@ -1356,8 +1353,7 @@ pub mod host_fns {
         };
         if api_err.kind == -1 {
             api_err.kind = 0; // kErrorTypeException
-            // SAFETY: `text` is a static NUL-terminated C string; `xstrdup` allocates on the main thread.
-            api_err.message = unsafe { crate::allocation::xstrdup(text.as_ptr().cast()) };
+            api_err.message = crate::value::duplicate_bytes(text.to_bytes());
         }
     }
     #[inline]
@@ -1668,13 +1664,10 @@ pub mod host_fns {
     pub(crate) fn split_clear_message() {
         let rows = super::host::rows_val();
         reovim_base::editor_globals::set_msg_col(reovim_base::editor_globals::sc_col());
-        // SAFETY: Updates `msg_row` and clears the message area on the editor main thread.
-        unsafe {
-            *crate::message::host::message_row() = rows - 1;
-            crate::message::reovim_msg_clr_eos_force();
-            crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
-            *crate::message::host::message_row() = rows - 1;
-        }
+        crate::message::host::set_message_row(rows - 1);
+        crate::message::clear_eos();
+        super::host::comp_col();
+        crate::message::host::set_message_row(rows - 1);
         reovim_base::editor_globals::set_msg_col(0);
     }
     #[inline]
