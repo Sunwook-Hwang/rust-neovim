@@ -835,9 +835,92 @@ unsafe fn printable_ascii(text: *const u8) -> *mut u8 {
         })
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PumItemField {
+    Text,
+    Kind,
+    Extra,
+}
+
+impl PumItemField {
+    #[inline]
+    const fn from_raw(kind: i32) -> Option<Self> {
+        match kind {
+            0 => Some(Self::Text),
+            1 => Some(Self::Kind),
+            2 => Some(Self::Extra),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PumMatchAttrs {
+    kind: i32,
+    normal: i32,
+    normal_match: i32,
+    selected_match: i32,
+}
+
+#[inline]
+fn compute_match_attr(
+    is_matched: bool,
+    is_selected: bool,
+    palette: PumMatchAttrs,
+    user: i32,
+    combine_fn: impl Fn(i32, i32) -> i32,
+) -> i32 {
+    let mut attr = palette.kind;
+    if is_matched {
+        attr = if is_selected {
+            palette.selected_match
+        } else {
+            palette.normal_match
+        };
+        attr = combine_fn(palette.normal_match, attr);
+        attr = combine_fn(palette.kind, attr);
+    }
+    attr = combine_fn(palette.normal, attr);
+    if user > 0 {
+        attr = combine_fn(attr, user);
+    }
+    attr
+}
+
+#[inline]
+fn cell_attr_index(col: i32, start: i32, cells: i32, rightleft: bool) -> isize {
+    if rightleft {
+        (start + cells - col - 1) as isize
+    } else {
+        (col - start) as isize
+    }
+}
+
+fn step_menu_selection(current: i32, is_non_empty: &[bool], delta: i32) -> i32 {
+    let mut idx = current;
+    if delta < 0 {
+        while idx > 0 {
+            idx -= 1;
+            if is_non_empty[idx as usize] {
+                break;
+            }
+        }
+    } else if delta > 0 {
+        let max = is_non_empty.len() as i32 - 1;
+        while idx < max {
+            idx += 1;
+            if is_non_empty[idx as usize] {
+                break;
+            }
+        }
+    }
+    idx
+}
+
 /// Fills `ROW_ATTRS` with the attribute of each cell of `text` and returns a pointer
 /// to it, valid until the next call; null when the row has no match highlight.
 unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
+    // SAFETY: `text` is a NUL-terminated string live for the call; highlight/completion globals are live.
     unsafe {
         let [selected, normal, selected_match, normal_match] = TEXT_HIGHLIGHTS;
         if *text == 0
@@ -856,11 +939,7 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
         if leader.is_null() || *leader == 0 {
             return ptr::null_mut();
         }
-        let attrs = ROW_ATTRS.with_borrow_mut(|row| {
-            row.clear();
-            row.resize(string_width(text) as usize, 0);
-            row.as_mut_ptr()
-        });
+        let width = string_width(text) as usize;
         let in_fuzzy =
             if *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0 {
                 crate::completion::boundary::reovim_cmdline_compl_is_fuzzy()
@@ -872,80 +951,70 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
         if in_fuzzy && !fuzzy_positions(text, leader) {
             return ptr::null_mut();
         }
-        let positions = ROW_POSITIONS.with_borrow(|row| row.as_ptr());
-        let position_count = if in_fuzzy {
-            ROW_POSITIONS.with_borrow(Vec::len)
-        } else {
-            0
-        };
-        let mut position = text.cast_const();
-        let mut cell_index = 0;
-        let mut character_position = 0u32;
         let is_selected = kind == selected;
-        while *position != 0 {
-            let mut attr = window_attribute(kind);
-            if in_fuzzy {
-                for i in 0..position_count {
-                    if character_position == *positions.add(i) {
-                        attr = window_attribute(if is_selected {
-                            selected_match
-                        } else {
-                            normal_match
-                        });
-                        attr = combine(window_attribute(normal_match), attr);
-                        attr = combine(window_attribute(kind), attr);
-                        break;
-                    }
-                }
-            } else {
-                if matched_length < 0
-                    && crate::text_unicode::reovim_text_utf_compare(
-                        position,
-                        leader,
-                        leader_length,
-                        leader_length,
-                        CASE_FOLD,
-                        crate::text_unicode::reovim_utf8proc_decompose_casefold,
-                    ) == 0
-                {
-                    matched_length = leader_length as i32;
-                }
-                if matched_length > 0 {
-                    attr = window_attribute(if is_selected {
-                        selected_match
+        let palette = PumMatchAttrs {
+            kind: window_attribute(kind),
+            normal: window_attribute(normal),
+            normal_match: window_attribute(normal_match),
+            selected_match: window_attribute(selected_match),
+        };
+        ROW_ATTRS.with_borrow_mut(|attrs_row| {
+            attrs_row.clear();
+            attrs_row.resize(width, 0);
+            ROW_POSITIONS.with_borrow(|positions| {
+                let mut position = text.cast_const();
+                let mut cell_index = 0usize;
+                let mut character_position = 0u32;
+                while *position != 0 {
+                    let is_matched = if in_fuzzy {
+                        positions.contains(&character_position)
                     } else {
-                        normal_match
-                    });
-                    attr = combine(window_attribute(normal_match), attr);
-                    attr = combine(window_attribute(kind), attr);
-                    matched_length -= 1;
+                        if matched_length < 0
+                            && crate::text_unicode::reovim_text_utf_compare(
+                                position,
+                                leader,
+                                leader_length,
+                                leader_length,
+                                CASE_FOLD,
+                                crate::text_unicode::reovim_utf8proc_decompose_casefold,
+                            ) == 0
+                        {
+                            matched_length = leader_length as i32;
+                        }
+                        if matched_length > 0 {
+                            matched_length -= 1;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    let attr =
+                        compute_match_attr(is_matched, is_selected, palette, user, |a, b| {
+                            combine(a, b)
+                        });
+                    let grid = &*grid_host();
+                    let widths = crate::value::mbyte::retired::reovim_width_options();
+                    let cells = crate::unicode::reovim_unicode_ptr2cells(
+                        position,
+                        &widths,
+                        crate::options::host::unicode_property(),
+                    )
+                    .max(0) as usize;
+                    let end = (cell_index + cells).min(attrs_row.len());
+                    attrs_row[cell_index..end].fill(attr);
+                    cell_index += cells;
+                    position = position.add(crate::grapheme::reovim_cluster_len(
+                        position,
+                        0,
+                        false,
+                        crate::grapheme::utf8proc_grapheme_break_stateful,
+                        *grid.arabic() != 0 && *grid.bidi() == 0,
+                    ) as usize);
+                    character_position = character_position.wrapping_add(1);
                 }
-            }
-            attr = combine(window_attribute(normal), attr);
-            if user > 0 {
-                attr = combine(attr, user);
-            }
-            let grid = &*grid_host();
-            let widths = crate::value::mbyte::retired::reovim_width_options();
-            let cells = crate::unicode::reovim_unicode_ptr2cells(
-                position,
-                &widths,
-                crate::options::host::unicode_property(),
-            );
-            for i in 0..cells {
-                *attrs.add((cell_index + i) as usize) = attr;
-            }
-            cell_index += cells;
-            position = position.add(crate::grapheme::reovim_cluster_len(
-                position,
-                0,
-                false,
-                crate::grapheme::utf8proc_grapheme_break_stateful,
-                *grid.arabic() != 0 && *grid.bidi() == 0,
-            ) as usize);
-            character_position = character_position.wrapping_add(1);
-        }
-        attrs
+            });
+            attrs_row.as_mut_ptr()
+        })
     }
 }
 /// Rows whose fuzzy match positions were computed for `leader`. Moving the selection
@@ -1024,16 +1093,12 @@ unsafe fn grid_puts_with_attrs(
                 crate::grapheme::utf8proc_grapheme_break_stateful,
                 *grid.arabic() != 0 && *grid.bidi() == 0,
             );
-            let index = if pum_state(|s| s.rightleft.get()) {
-                start + cells - col - 1
-            } else {
-                col - start
-            };
+            let index = cell_attr_index(col, start, cells, pum_state(|s| s.rightleft.get()));
             crate::grid::controller::abi::reovim_grid_grid_line_puts(
                 col,
                 position,
                 length,
-                *attrs.offset(index as isize),
+                *attrs.offset(index),
             );
             let widths = crate::value::mbyte::retired::reovim_width_options();
             col += crate::unicode::reovim_unicode_ptr2cells(
@@ -1054,21 +1119,27 @@ unsafe fn align_order(order: *mut i32) {
     }
 }
 unsafe fn get_item(index: i32, kind: i32) -> *mut u8 {
+    // SAFETY: `index` is within `0..state.size` and `state.array` is live for the call.
     unsafe {
-        if !(0..=2).contains(&kind) {
+        let Some(field) = PumItemField::from_raw(kind) else {
             return ptr::null_mut();
-        }
-        let item = &*pum_state(|s| s.array.get()).add(index as usize);
-        match kind {
-            0 => item.text,
-            1 => item.kind,
-            _ => item.extra,
+        };
+        let (ptr, len) = pum_state(|s| (s.array.get(), s.size.get().max(0) as usize));
+        let items = core::slice::from_raw_parts(ptr, len);
+        let item = &items[index as usize];
+        match field {
+            PumItemField::Text => item.text,
+            PumItemField::Kind => item.kind,
+            PumItemField::Extra => item.extra,
         }
     }
 }
 unsafe fn user_attribute(index: i32, kind: i32, attr: i32) -> i32 {
+    // SAFETY: `index` is within `0..state.size` and `state.array` is live for the call.
     unsafe {
-        let item = &*pum_state(|s| s.array.get()).add(index as usize);
+        let (ptr, len) = pum_state(|s| (s.array.get(), s.size.get().max(0) as usize));
+        let items = core::slice::from_raw_parts(ptr, len);
+        let item = &items[index as usize];
         let attrs = [item.abbreviation_highlight, item.kind_highlight];
         let user = attrs[kind as usize];
         if user > 0 {
@@ -1335,42 +1406,49 @@ unsafe fn execute_menu(
 }
 unsafe fn show_external(array: *mut PopupItem, size: i32, selected: i32, row: i32, col: i32) {
     use crate::decoration::{ApiData, ApiObject, ApiString};
+    // SAFETY: `array` has `size` initialized `PopupItem`s and `cmdline_arena_array` zero-initializes slots.
     unsafe {
         let mut arena = crate::ui::Arena {
             current_block: ptr::null_mut(),
             position: 0,
             size: 0,
         };
-        let mut items = crate::options::host::cmdline_arena_array(&mut arena, size as usize);
-        for i in 0..size {
-            let entry = &*array.add(i as usize);
-            let mut fields = crate::options::host::cmdline_arena_array(&mut arena, 4);
-            for (j, text) in [entry.text, entry.kind, entry.extra, entry.info]
-                .into_iter()
-                .enumerate()
-            {
-                let length = if text.is_null() {
-                    0
-                } else {
-                    core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()
-                };
-                fields.items.add(j).write(ApiObject {
-                    kind: 4,
-                    data: ApiData {
-                        string: ApiString {
-                            data: text.cast(),
-                            size: length,
+        let count = size.max(0) as usize;
+        let mut items = crate::options::host::cmdline_arena_array(&mut arena, count);
+        if count > 0 {
+            let entries = core::slice::from_raw_parts(array, count);
+            let dst_items = core::slice::from_raw_parts_mut(items.items, count);
+            for (dst, entry) in dst_items.iter_mut().zip(entries.iter()) {
+                let mut fields = crate::options::host::cmdline_arena_array(&mut arena, 4);
+                let dst_fields = core::slice::from_raw_parts_mut(fields.items, 4);
+                for (slot, text) in
+                    dst_fields
+                        .iter_mut()
+                        .zip([entry.text, entry.kind, entry.extra, entry.info])
+                {
+                    let length = if text.is_null() {
+                        0
+                    } else {
+                        core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()
+                    };
+                    *slot = ApiObject {
+                        kind: 4,
+                        data: ApiData {
+                            string: ApiString {
+                                data: text.cast(),
+                                size: length,
+                            },
                         },
-                    },
-                });
+                    };
+                }
+                fields.size = 4;
+                *dst = ApiObject {
+                    kind: 5,
+                    data: ApiData { array: fields },
+                };
             }
-            fields.size = 4;
-            items.items.add(i as usize).write(ApiObject {
-                kind: 5,
-                data: ApiData { array: fields },
-            });
+            items.size = count;
         }
-        items.size = size as usize;
         crate::ui::retired::ui_call_popupmenu_show(
             items,
             selected as i64,
@@ -1833,12 +1911,10 @@ unsafe fn show_menu(
                 crate::menu::retired::reovim_menu_native_tree_error(1, ptr::null());
                 return;
             }
-            let array = reovim_base::allocation::ops::calloc(
-                state.size.get() as usize,
-                core::mem::size_of::<PopupItem>(),
-            )
-            .cast::<PopupItem>();
-            let mut index = 0;
+            let count = state.size.get() as usize;
+            let mut texts: Vec<Box<[u8]>> = Vec::with_capacity(count);
+            let mut is_non_empty: Vec<bool> = Vec::with_capacity(count);
+            let mut items: Vec<PopupItem> = Vec::with_capacity(count);
             entry = (*menu).children;
             while !entry.is_null() {
                 let text = if crate::menu::reovim_menu_is_separator((*entry).displayed) {
@@ -1849,12 +1925,25 @@ unsafe fn show_menu(
                     ptr::null_mut()
                 };
                 if !text.is_null() {
-                    (*array.add(index)).text = crate::allocation::reovim_xstrdup(text);
-                    index += 1;
+                    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes_with_nul();
+                    let non_empty = bytes.first().copied().unwrap_or(0) != 0;
+                    let mut owned: Box<[u8]> = bytes.into();
+                    let text_ptr = owned.as_mut_ptr();
+                    texts.push(owned);
+                    is_non_empty.push(non_empty);
+                    items.push(PopupItem {
+                        text: text_ptr,
+                        kind: ptr::null_mut(),
+                        extra: ptr::null_mut(),
+                        info: ptr::null_mut(),
+                        source_index: 0,
+                        abbreviation_highlight: 0,
+                        kind_highlight: 0,
+                    });
                 }
                 entry = (*entry).next;
             }
-            state.array.set(array);
+            state.array.set(items.as_mut_ptr());
             compute_size_cached(true);
             state.scrollbar.set(0);
             state.height.set(state.size.get());
@@ -1889,19 +1978,15 @@ unsafe fn show_menu(
                     break;
                 }
                 if key == b'k' as i32 || key == KEYS[0] || key == KEYS[1] {
-                    while state.selected.get() > 0 {
-                        state.selected.set(state.selected.get() - 1);
-                        if *(*array.add(state.selected.get() as usize)).text != 0 {
-                            break;
-                        }
-                    }
+                    state.selected.set(step_menu_selection(
+                        state.selected.get(),
+                        &is_non_empty,
+                        -1,
+                    ));
                 } else if key == b'j' as i32 || key == KEYS[2] || key == KEYS[3] {
-                    while state.selected.get() < state.size.get() - 1 {
-                        state.selected.set(state.selected.get() + 1);
-                        if *(*array.add(state.selected.get() as usize)).text != 0 {
-                            break;
-                        }
-                    }
+                    state
+                        .selected
+                        .set(step_menu_selection(state.selected.get(), &is_non_empty, 1));
                 } else if key == KEYS[4] {
                     crate::input::buffer::reovim_vungetc(key);
                     break;
@@ -1918,11 +2003,9 @@ unsafe fn show_menu(
                     }
                 }
             }
-            for i in 0..state.size.get() {
-                reovim_base::allocation::ops::free((*array.add(i as usize)).text.cast());
-            }
-            reovim_base::allocation::ops::free(array.cast());
             undisplay(true);
+            drop(items);
+            drop(texts);
             if *globals_retired::p_mousemev.get().cast_const().cast::<i32>() == 0 {
                 mouse_event_option(false);
             }
@@ -3495,5 +3578,43 @@ mod tests {
 
         s.invalidate();
         assert!(s.invalid.get());
+    }
+
+    #[test]
+    fn pum_item_field_cell_index_match_attr_and_menu_stepping() {
+        assert_eq!(PumItemField::from_raw(0), Some(PumItemField::Text));
+        assert_eq!(PumItemField::from_raw(1), Some(PumItemField::Kind));
+        assert_eq!(PumItemField::from_raw(2), Some(PumItemField::Extra));
+        assert_eq!(PumItemField::from_raw(3), None);
+
+        assert_eq!(cell_attr_index(5, 2, 10, false), 3);
+        assert_eq!(cell_attr_index(5, 2, 10, true), 6);
+
+        let palette_a = PumMatchAttrs {
+            kind: 10,
+            normal: 20,
+            normal_match: 30,
+            selected_match: 40,
+        };
+        let unmatched = compute_match_attr(false, false, palette_a, 0, |a, b| a | b);
+        assert_eq!(unmatched, 10 | 20);
+        let palette_b = PumMatchAttrs {
+            kind: 1,
+            normal: 2,
+            normal_match: 4,
+            selected_match: 8,
+        };
+        let matched_sel = compute_match_attr(true, true, palette_b, 16, |a, b| a | b);
+        assert_eq!(matched_sel, 1 | 2 | 4 | 8 | 16);
+
+        // Menu stepping skips separator (false) entries in both directions.
+        let non_empty = [true, false, true, false, true];
+        assert_eq!(step_menu_selection(-1, &non_empty, 1), 0);
+        assert_eq!(step_menu_selection(0, &non_empty, 1), 2);
+        assert_eq!(step_menu_selection(2, &non_empty, 1), 4);
+        assert_eq!(step_menu_selection(4, &non_empty, 1), 4);
+        assert_eq!(step_menu_selection(4, &non_empty, -1), 2);
+        assert_eq!(step_menu_selection(2, &non_empty, -1), 0);
+        assert_eq!(step_menu_selection(0, &non_empty, -1), 0);
     }
 }
