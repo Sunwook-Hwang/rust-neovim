@@ -2899,6 +2899,7 @@ mod consts;
 mod direct;
 pub mod eval_retired;
 pub mod frame;
+pub mod frame_store;
 pub mod retired;
 pub use consts::*;
 mod refs;
