@@ -355,8 +355,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 start = reovim_base::text::reovim_text_skipwhite(p);
                                 hit = super::compare_prefix(
                                     *retired::ignorecase() != 0,
-                                    start,
-                                    pattern,
+                                    core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
+                                    core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
                                     len,
                                 ) == 0;
                                 if hit
@@ -379,8 +379,14 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     if (*line != b'#'
                                         || super::compare_prefix(
                                             false,
-                                            reovim_base::text::reovim_text_skipwhite(line.add(1)),
-                                            c"define".as_ptr().cast(),
+                                            core::ffi::CStr::from_ptr(
+                                                reovim_base::text::reovim_text_skipwhite(
+                                                    line.add(1),
+                                                )
+                                                .cast(),
+                                            )
+                                            .to_bytes(),
+                                            b"define",
                                             6,
                                         ) != 0)
                                         && crate::storage::change::retired::get_leader_len(
