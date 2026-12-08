@@ -62,19 +62,7 @@ fn translation_cluster(bytes: &[u8]) -> (usize, i32) {
     let Some(first) = crate::render::decode_bounded_slice(bytes) else {
         return (1, i32::from(bytes[0]));
     };
-    // SAFETY: `p_arshape` and `p_tbidi` are live editor globals on the main thread.
-    let arabic = unsafe {
-        *crate::startup::globals_retired::p_arshape
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
-            && *crate::startup::globals_retired::p_tbidi
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                == 0
-    };
+    let arabic = crate::value::mbyte::arabic_shaping();
     let len = crate::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
         crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
     });
@@ -95,13 +83,7 @@ fn step_slice(bytes: &[u8], combining: bool) -> usize {
 
 #[inline]
 fn alloc_nul_terminated(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is a valid readable slice; allocates `bytes.len() + 1` bytes via `xmalloc`.
-    unsafe {
-        let out = crate::allocation::xmalloc(bytes.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
-        *out.add(bytes.len()) = 0;
-        out
-    }
+    crate::value::duplicate_bytes(bytes)
 }
 
 /// Pure Safe Rust encoded byte length of a Vim/UTF-8 codepoint (`utf_char2len`).
@@ -198,10 +180,34 @@ pub fn reovim_tv_float(args: &[Value], index: &mut i32) -> f64 {
     }
 }
 
+const FMT_TYPE_NAMES: [&core::ffi::CStr; 14] = [
+    c"unknown",
+    c"int",
+    c"long int",
+    c"long long int",
+    c"signed size_t",
+    c"unsigned int",
+    c"unsigned long int",
+    c"unsigned long long int",
+    c"size_t",
+    c"pointer",
+    c"percent",
+    c"char",
+    c"string",
+    c"float",
+];
+
 fn format_typename(kind: i32) -> *mut u8 {
-    let idx = usize::try_from(kind + 1).unwrap_or(0).min(13);
-    // SAFETY: `idx` is bounded to `0..=13` within the 14-entry static `TYPE_NAMES` table.
-    unsafe { retired::text_gettext(*retired::TYPE_NAMES.as_ptr().cast::<*const u8>().add(idx)) }
+    let idx = usize::try_from(kind + 1)
+        .unwrap_or(0)
+        .min(FMT_TYPE_NAMES.len() - 1);
+    // SAFETY: `FMT_TYPE_NAMES[idx]` is a static NUL-terminated CStr.
+    unsafe { retired::text_gettext(FMT_TYPE_NAMES[idx].as_ptr().cast()) }
+}
+
+#[inline]
+fn leading_ascii_digits(bytes: &[u8]) -> usize {
+    bytes.iter().take_while(|b| b.is_ascii_digit()).count()
 }
 
 /// # Safety
@@ -210,7 +216,7 @@ pub unsafe extern "C" fn reovim_format_overflow_error(start: *const u8) {
     // SAFETY: `start` is a valid NUL-terminated format substring.
     unsafe {
         let slice = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
-        let digits = slice.iter().take_while(|b| b.is_ascii_digit()).count();
+        let digits = leading_ascii_digits(slice);
         retired::text_format_error(3, digits as i32, start, ptr::null());
     }
 }
@@ -1438,34 +1444,114 @@ fn init_global_chartab(chartab: &mut [u8; 256], uhex: bool) {
     }
 }
 
+fn parse_isopt_entries_default(slice: &[u8]) -> Option<Vec<IsOptEntry>> {
+    parse_isopt_bytes(slice, |rest| {
+        (
+            crate::utf8::decode_with_length_slice(rest).1,
+            step_slice(rest, true),
+        )
+    })
+}
+
+struct ChartabInitOpts<'a> {
+    lisp: bool,
+    global: bool,
+    uhex: bool,
+    global_opts: [&'a [u8]; 3],
+    buf_isk: &'a [u8],
+}
+
+fn init_chartab_tables(
+    chartab: &mut [u8; 256],
+    keyword: &mut [u64; 4],
+    opts: &ChartabInitOpts<'_>,
+    is_alpha: impl Fn(i32) -> bool,
+) -> bool {
+    if opts.global {
+        init_global_chartab(chartab, opts.uhex);
+    }
+    *keyword = [0; 4];
+    if opts.lisp {
+        keyword[0] |= 1u64 << 45;
+    }
+    let targets = [
+        (IsOptTarget::Ident, opts.global_opts[0]),
+        (IsOptTarget::Print, opts.global_opts[1]),
+        (IsOptTarget::Fname, opts.global_opts[2]),
+        (IsOptTarget::Keyword, opts.buf_isk),
+    ];
+    let start = if opts.global { 0 } else { 3 };
+    for &(target, opt_bytes) in &targets[start..] {
+        let Some(entries) = parse_isopt_entries_default(opt_bytes) else {
+            return false;
+        };
+        let kw = (target == IsOptTarget::Keyword).then_some(&mut *keyword);
+        apply_isopt_entries(&entries, target, chartab, kw, opts.uhex, &is_alpha);
+    }
+    true
+}
+
+fn init_buf_chartab(
+    live_buf: &mut crate::typed_refs::LiveBufferMut<'_>,
+    global: bool,
+    chartab: &mut [u8; 256],
+    initialized: &mut bool,
+    uhex: bool,
+    global_opts: [&[u8]; 3],
+) -> bool {
+    use crate::typed_refs::buf;
+    if global {
+        crate::unicode::bump_chartab_generation();
+    }
+    let lisp = live_buf.read(buf::LISP) != 0;
+    let mut keyword = live_buf.read(buf::CHARTAB);
+    let ok = {
+        let buf_isk = live_buf.read_cstr_bytes(buf::KEYWORD_OPTION);
+        let opts = ChartabInitOpts {
+            lisp,
+            global,
+            uhex,
+            global_opts,
+            buf_isk,
+        };
+        init_chartab_tables(chartab, &mut keyword, &opts, |c| {
+            retired::mb_islower(c) || retired::mb_isupper(c)
+        })
+    };
+    live_buf.write(buf::CHARTAB, keyword);
+    if ok {
+        *initialized = true;
+    }
+    ok
+}
+
 /// # Safety
 /// `buffer` must be a valid buffer pointer on the editor main thread.
 pub unsafe extern "C" fn reovim_buf_init_chartab(buffer: *mut c_void, global: bool) -> i32 {
-    // SAFETY: `buffer`, `G_CHARTAB`, and `CHARTAB_INITIALIZED` obey main-thread buffer invariants.
-    unsafe {
-        if global {
-            crate::unicode::bump_chartab_generation();
-            let chartab = &mut *host::chartab().cast::<[u8; 256]>();
-            init_global_chartab(chartab, retired::text_uhex());
-        }
-        let table = &mut *retired::text_buffer_table(buffer).cast::<[u64; 4]>();
-        *table = [0; 4];
-        if retired::text_buffer_lisp(buffer) {
-            table[0] |= 1u64 << 45;
-        }
-        for i in if global { 0 } else { 3 }..=3 {
-            let option = if i == 3 {
-                retired::text_buffer_keyword(buffer)
-            } else {
-                retired::text_option(i)
-            };
-            if reovim_parse_isopt(option, buffer, false) == 0 {
-                return 0;
-            }
-        }
-        *host::initialized() = true;
-        1
-    }
+    let uhex = retired::text_uhex();
+    // SAFETY: `buffer`, `G_CHARTAB`, `CHARTAB_INITIALIZED`, and global option strings obey main-thread invariants.
+    let (Some(mut live_buf), chartab, initialized, global_opts) = (unsafe {
+        (
+            crate::typed_refs::LiveBufferMut::from_raw(buffer),
+            &mut *host::chartab().cast::<[u8; 256]>(),
+            &mut *host::initialized(),
+            [
+                core::ffi::CStr::from_ptr(retired::text_option(0).cast()).to_bytes(),
+                core::ffi::CStr::from_ptr(retired::text_option(1).cast()).to_bytes(),
+                core::ffi::CStr::from_ptr(retired::text_option(2).cast()).to_bytes(),
+            ],
+        )
+    }) else {
+        return 0;
+    };
+    i32::from(init_buf_chartab(
+        &mut live_buf,
+        global,
+        chartab,
+        initialized,
+        uhex,
+        global_opts,
+    ))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct IsOptEntry {
@@ -1605,6 +1691,30 @@ fn apply_isopt_entries(
     }
 }
 
+fn apply_isopt_to_host(
+    target: IsOptTarget,
+    entries: &[IsOptEntry],
+    chartab: &mut [u8; 256],
+    live_buf: Option<&mut crate::typed_refs::LiveBufferMut<'_>>,
+    uhex: bool,
+) {
+    use crate::typed_refs::buf;
+    match live_buf {
+        Some(buf_mut) if target == IsOptTarget::Keyword => {
+            let mut keyword = buf_mut.read(buf::CHARTAB);
+            apply_isopt_entries(entries, target, chartab, Some(&mut keyword), uhex, |c| {
+                retired::mb_islower(c) || retired::mb_isupper(c)
+            });
+            buf_mut.write(buf::CHARTAB, keyword);
+        }
+        _ => {
+            apply_isopt_entries(entries, target, chartab, None, uhex, |c| {
+                retired::mb_islower(c) || retired::mb_isupper(c)
+            });
+        }
+    }
+}
+
 /// # Safety
 /// `option` must be a valid NUL-terminated string; when `check_only` is false for `'iskeyword'`, `buffer` must be valid.
 pub unsafe extern "C" fn reovim_parse_isopt(
@@ -1614,12 +1724,7 @@ pub unsafe extern "C" fn reovim_parse_isopt(
 ) -> i32 {
     // SAFETY: `option` is a valid NUL-terminated string.
     let slice = unsafe { core::ffi::CStr::from_ptr(option.cast()).to_bytes() };
-    let Some(entries) = parse_isopt_bytes(slice, |rest| {
-        (
-            crate::utf8::decode_with_length_slice(rest).1,
-            step_slice(rest, true),
-        )
-    }) else {
+    let Some(entries) = parse_isopt_entries_default(slice) else {
         return 0;
     };
     if check_only {
@@ -1636,17 +1741,15 @@ pub unsafe extern "C" fn reovim_parse_isopt(
     };
     let uhex = retired::text_uhex();
     // SAFETY: `G_CHARTAB` is a 256-byte main-thread table and `buffer` is valid when `target == Keyword`.
-    unsafe {
-        let chartab = &mut *host::chartab().cast::<[u8; 256]>();
-        let keyword = if target == IsOptTarget::Keyword {
-            Some(&mut *retired::text_buffer_table(buffer).cast::<[u64; 4]>())
-        } else {
-            None
-        };
-        apply_isopt_entries(&entries, target, chartab, keyword, uhex, |c| {
-            retired::mb_islower(c) || retired::mb_isupper(c)
-        });
-    }
+    let (chartab, mut live_buf) = unsafe {
+        (
+            &mut *host::chartab().cast::<[u8; 256]>(),
+            (target == IsOptTarget::Keyword)
+                .then(|| crate::typed_refs::LiveBufferMut::from_raw(buffer))
+                .flatten(),
+        )
+    };
+    apply_isopt_to_host(target, &entries, chartab, live_buf.as_mut(), uhex);
     1
 }
 
@@ -1682,16 +1785,10 @@ fn trans_characters_slice(
     }
 }
 
-/// # Safety
-/// `buffer` must point to a writable NUL-terminated buffer of `size` bytes.
-pub unsafe extern "C" fn reovim_trans_characters(buffer: *mut u8, size: i32) {
-    if size <= 0 {
-        return;
-    }
-    // SAFETY: `buffer` is a NUL-terminated writable buffer of `size` bytes.
-    unsafe {
-        let slen = garray::string_len(buffer);
-        let buf = core::slice::from_raw_parts_mut(buffer, size as usize);
+fn trans_characters_host(buf: &mut [u8]) {
+    let slen = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let uhex = retired::text_uhex();
+    host::with_chartab_state(|chartab, initialized| {
         trans_characters_slice(
             buf,
             slen,
@@ -1699,15 +1796,20 @@ pub unsafe extern "C" fn reovim_trans_characters(buffer: *mut u8, size: i32) {
                 let nul = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
                 step_slice(&rest[..nul], true)
             },
-            |byte, out| {
-                let translated = reovim_transchar_byte_buf(ptr::null(), i32::from(byte));
-                let t = core::ffi::CStr::from_ptr(translated.cast()).to_bytes();
-                let n = t.len().min(out.len());
-                out[..n].copy_from_slice(&t[..n]);
-                n
-            },
+            |byte, out| translate_byte_pure(byte, chartab, initialized, uhex, out),
         );
+    });
+}
+
+/// # Safety
+/// `buffer` must point to a writable NUL-terminated buffer of `size` bytes.
+pub unsafe extern "C" fn reovim_trans_characters(buffer: *mut u8, size: i32) {
+    if size <= 0 || buffer.is_null() {
+        return;
     }
+    // SAFETY: `buffer` is a NUL-terminated writable buffer of `size` bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(buffer, size as usize) };
+    trans_characters_host(buf);
 }
 
 #[inline]
@@ -1774,11 +1876,7 @@ fn transstr_len_bytes(
     len
 }
 
-/// # Safety
-/// `source` must be a valid NUL-terminated string.
-pub unsafe extern "C" fn reovim_transstr_len(source: *const u8, untab: bool) -> usize {
-    // SAFETY: `source` is a valid NUL-terminated string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+fn transstr_len_host(bytes: &[u8], untab: bool) -> usize {
     host::with_chartab_state(|chartab, _| {
         transstr_len_bytes(
             bytes,
@@ -1790,6 +1888,14 @@ pub unsafe extern "C" fn reovim_transstr_len(source: *const u8, untab: bool) -> 
     })
 }
 
+/// # Safety
+/// `source` must be a valid NUL-terminated string.
+pub unsafe extern "C" fn reovim_transstr_len(source: *const u8, untab: bool) -> usize {
+    // SAFETY: `source` is a valid NUL-terminated string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+    transstr_len_host(bytes, untab)
+}
+
 #[inline]
 fn translate_byte_pure(
     byte: u8,
@@ -1799,8 +1905,9 @@ fn translate_byte_pure(
     out: &mut [u8; 11],
 ) -> usize {
     let c = i32::from(byte);
-    let printable = (!initialized && (32..=126).contains(&c))
-        || (byte > 0 && chartab[byte as usize] & 0x10 != 0);
+    let printable = byte < 128
+        && ((!initialized && (32..=126).contains(&c))
+            || (byte > 0 && chartab[byte as usize] & 0x10 != 0));
     if printable {
         out[0] = byte;
         1
@@ -1907,6 +2014,21 @@ fn transstr_buf_bytes(
     used
 }
 
+fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], untab: bool) -> usize {
+    let uhex = retired::text_uhex();
+    host::with_chartab_state(|chartab, initialized| {
+        transstr_buf_bytes(
+            bytes,
+            limit,
+            out,
+            untab,
+            |c| crate::unicode::isprint_with_chartab(c, chartab),
+            translation_step,
+            |byte, buf| translate_byte_pure(byte, chartab, initialized, uhex, buf),
+        )
+    })
+}
+
 /// # Safety
 /// `source` must be NUL-terminated and `buffer` must have `capacity` writable bytes.
 pub unsafe extern "C" fn reovim_transstr_buf(
@@ -1917,45 +2039,13 @@ pub unsafe extern "C" fn reovim_transstr_buf(
     untab: bool,
 ) -> usize {
     // SAFETY: `source` is NUL-terminated and `buffer` is writable for `capacity` bytes.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        let out = core::slice::from_raw_parts_mut(buffer, capacity);
-        let chartab = &*host::chartab().cast::<[u8; 256]>();
-        let limit = usize::try_from(limit).ok();
-        transstr_buf_bytes(
-            bytes,
-            limit,
-            out,
-            untab,
-            |c| crate::unicode::isprint_with_chartab(c, chartab),
-            translation_step,
-            |byte, buf| {
-                if byte >= 128 {
-                    retired::entry_transchar_nonprint(
-                        ptr::null(),
-                        host::translate_buf(),
-                        i32::from(byte),
-                    );
-                    let t = core::ffi::CStr::from_ptr(host::translate_buf().cast()).to_bytes();
-                    let n = t.len().min(buf.len());
-                    buf[..n].copy_from_slice(&t[..n]);
-                    n
-                } else if *host::initialized() && chartab[byte as usize] & 16 != 0 {
-                    // Preserve transchar_buf's shared buffer and printable output.
-                    *host::translate_buf() = byte;
-                    *host::translate_buf().add(1) = 0;
-                    buf[0] = byte;
-                    1
-                } else {
-                    let translated = retired::entry_transchar_buf(ptr::null(), i32::from(byte));
-                    let t = core::ffi::CStr::from_ptr(translated.cast()).to_bytes();
-                    let n = t.len().min(buf.len());
-                    buf[..n].copy_from_slice(&t[..n]);
-                    n
-                }
-            },
+    let (bytes, out) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(source.cast()).to_bytes(),
+            core::slice::from_raw_parts_mut(buffer, capacity),
         )
-    }
+    };
+    transstr_buf_host(bytes, usize::try_from(limit).ok(), out, untab)
 }
 
 /// # Safety
@@ -1989,25 +2079,22 @@ pub unsafe extern "C" fn reovim_kv_transstr(
     }
     // SAFETY: `builder` and `source` obey the `StringBuilder` ABI contract.
     unsafe {
-        let len = reovim_transstr_len(source, untab);
-        let required = (*builder).size + len + 1;
-        if (*builder).capacity < required {
+        let bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        let len = transstr_len_host(bytes, untab);
+        let builder = &mut *builder;
+        let required = builder.size + len + 1;
+        if builder.capacity < required {
             let capacity = next_pow2_capacity(required);
-            (*builder).capacity = capacity;
-            (*builder).items = crate::value::expression::evaluator::retired::hosts::xrealloc(
-                (*builder).items.cast(),
+            builder.capacity = capacity;
+            builder.items = crate::value::expression::evaluator::retired::hosts::xrealloc(
+                builder.items.cast(),
                 capacity,
             )
             .cast();
         }
-        reovim_transstr_buf(
-            source,
-            -1,
-            (*builder).items.add((*builder).size),
-            len + 1,
-            untab,
-        );
-        (*builder).size += len;
+        let out = core::slice::from_raw_parts_mut(builder.items.add(builder.size), len + 1);
+        transstr_buf_host(bytes, None, out, untab);
+        builder.size += len;
         len
     }
 }
@@ -2142,33 +2229,49 @@ pub unsafe extern "C" fn reovim_ptr2cells(p: *const u8) -> i32 {
     }
 }
 
+fn isword_in_buf(c: i32, live_buf: Option<crate::typed_refs::LiveBuffer<'_>>) -> bool {
+    let table = live_buf.map_or([0; 4], |b| b.read(crate::typed_refs::buf::CHARTAB));
+    crate::unicode::iswordc_tab(c, &table)
+}
+
 /// # Safety
 /// `p` must be readable through its first UTF-8 character and `buffer` must be a valid buffer pointer.
 pub unsafe extern "C" fn reovim_vim_iswordp_buf(p: *const u8, buffer: *mut c_void) -> bool {
     // SAFETY: `p` is readable through its first UTF-8 character and `buffer` is valid.
-    unsafe {
+    let (c, live_buf) = unsafe {
         let c = if crate::utf8::lead_length(*p) > 1 {
             code(p)
         } else {
             i32::from(*p)
         };
-        retired::entry_vim_iswordc_buf(c, buffer)
-    }
+        (c, crate::typed_refs::LiveBuffer::from_raw(buffer))
+    };
+    isword_in_buf(c, live_buf)
 }
 
 pub extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
     if host::with_chartab_state(|chartab, _| chartab_has_flag(c, chartab, 64, true)) || c == 93 {
         return true;
     }
-    let b = [c as u8, 0];
-    // SAFETY: `b` is a 2-byte NUL-terminated array passed to `path_has_wildcard`.
-    unsafe { retired::path_has_wildcard(b.as_ptr()) }
+    let byte = c as u8;
+    let slice = if byte == 0 {
+        &[][..]
+    } else {
+        core::slice::from_ref(&byte)
+    };
+    crate::paths::wild_bytes(slice, crate::paths::HOST_PATH_FLAGS, 0)
 }
 
 /// Pure Safe Rust signed base-10 integer parser matching `strtoimax(..., 10)` overflow
 /// and full-digit-run consumption rules. Returns `None` when no digits are present after
 /// optional sign.
 pub use reovim_base::text::parse_decimal_i64;
+
+fn try_getdigits_parsed(raw: &[u8], is_ws: impl Fn(u8) -> bool) -> Option<(i64, usize, bool)> {
+    let ws = raw.iter().position(|&b| !is_ws(b)).unwrap_or(raw.len());
+    let (val, consumed, overflow) = parse_decimal_i64(&raw[ws..])?;
+    Some((val, ws + consumed, overflow))
+}
 
 /// # Safety
 /// `cursor` must point to a valid mutable pointer into a NUL-terminated string, and `number` must be writable.
@@ -2179,17 +2282,15 @@ pub unsafe extern "C" fn reovim_try_getdigits(cursor: *mut *mut u8, number: *mut
         *errno = 0;
         let original = *cursor;
         let raw = core::ffi::CStr::from_ptr(original.cast()).to_bytes();
-        let ws = raw
-            .iter()
-            .position(|&b| retired::isspace(i32::from(b)) == 0)
-            .unwrap_or(raw.len());
-        let Some((val, consumed, overflow)) = parse_decimal_i64(&raw[ws..]) else {
+        let Some((val, total_consumed, overflow)) =
+            try_getdigits_parsed(raw, |b| retired::isspace(i32::from(b)) != 0)
+        else {
             // Native libc differs across platforms on no-conversion errno
             // (Darwin sets EINVAL). Preserve that original C side effect.
             *number = strtoimax(original.cast(), cursor.cast(), 10);
             return true;
         };
-        *cursor = original.add(ws + consumed);
+        *cursor = original.add(total_consumed);
         *number = val;
         if overflow {
             *errno = retired::ERANGE_VAL;
@@ -2860,12 +2961,13 @@ mod text_safe_tests {
     use super::{
         FmtValidateError, IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
         apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
-        charidx_bytes, chartab_has_flag, foldcase_bytes, format_spec_kind, next_pow2_capacity,
-        parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes, parse_printf_uint,
-        rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes,
-        strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
+        charidx_bytes, chartab_has_flag, foldcase_bytes, format_spec_kind, init_chartab_tables,
+        leading_ascii_digits, next_pow2_capacity, parse_decimal_i64, parse_isopt_bytes,
+        parse_printf_format_bytes, parse_printf_uint, rem_backslash_bytes,
+        scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes, strcase_bytes,
+        strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
         translate_byte_pure, translate_bytes, transstr_buf_bytes, transstr_len_bytes, trim_bytes,
-        utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
+        try_getdigits_parsed, utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
     };
 
     #[test]
@@ -3461,7 +3563,62 @@ mod text_safe_tests {
             4
         );
         assert_eq!(&out[..4], b"<80>");
+        chartab[0xa0] = 81;
+        assert_eq!(
+            translate_byte_pure(0xa0, &chartab, true, false, &mut out),
+            4
+        );
+        assert_eq!(&out[..4], b"<a0>");
         assert_eq!(next_pow2_capacity(1), 1);
         assert_eq!(next_pow2_capacity(5), 8);
+    }
+
+    #[test]
+    fn init_chartab_tables_and_try_getdigits_parsed_work_safely() {
+        let mut chartab = [0u8; 256];
+        let mut keyword = [u64::MAX; 4];
+        assert!(init_chartab_tables(
+            &mut chartab,
+            &mut keyword,
+            &super::ChartabInitOpts {
+                lisp: true,
+                global: true,
+                uhex: false,
+                global_opts: [b"a-z".as_slice(), b"160".as_slice(), b"48-57".as_slice()],
+                buf_isk: b"@,48-57,_",
+            },
+            |c| (c as u8).is_ascii_lowercase(),
+        ));
+        assert_ne!(chartab[b'a' as usize] & 32, 0);
+        assert_ne!(chartab[160] & 16, 0);
+        assert_ne!(chartab[b'0' as usize] & 64, 0);
+        // Lisp mode sets bit 45 (`-`) in keyword table.
+        assert_ne!(keyword[0] & (1u64 << 45), 0);
+        assert_ne!(keyword[(b'_' as usize) >> 6] & (1u64 << (b'_' & 63)), 0);
+
+        // Invalid local `iskeyword` aborts and returns false.
+        assert!(!init_chartab_tables(
+            &mut chartab,
+            &mut keyword,
+            &super::ChartabInitOpts {
+                lisp: false,
+                global: false,
+                uhex: false,
+                global_opts: [b"".as_slice(), b"".as_slice(), b"".as_slice()],
+                buf_isk: b"57-48",
+            },
+            |_| false,
+        ));
+        assert_eq!(keyword, [0; 4]);
+
+        assert_eq!(
+            try_getdigits_parsed(b"  -123xyz", |b| b.is_ascii_whitespace()),
+            Some((-123, 6, false))
+        );
+        assert_eq!(
+            try_getdigits_parsed(b"  abc", |b| b.is_ascii_whitespace()),
+            None
+        );
+        assert_eq!(leading_ascii_digits(b"12345abc"), 5);
     }
 }
