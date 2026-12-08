@@ -124,7 +124,8 @@ export!(reovim_get_history_arg, (expansion:*mut c_void, index:i32) -> *mut u8, {
         *buffer.add(1) = 0;
         buffer
     } else if index < 11 {
-        *input_hf::history_names().add((index - 6) as usize)
+        input_hf::history_name((index - 6) as usize)
+            .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
     } else if index == 11 {
         c"all".as_ptr().cast_mut().cast()
     } else {
@@ -155,7 +156,7 @@ unsafe fn initialize() {
     unsafe {
         debug_assert!((0..=i32::MAX as i64).contains(&*input_hf::option_length()));
         let new_length = *input_hf::option_length() as i32;
-        let old_length = *input_hf::length();
+        let old_length = input_hf::length();
         if new_length == old_length {
             return;
         }
@@ -203,7 +204,7 @@ unsafe fn initialize() {
             crate::allocation::reovim_xfree(table.cast());
             *input_hf::history().add(kind) = output;
         }
-        *input_hf::length() = new_length;
+        input_hf::set_length(new_length);
     }
 }
 export!(reovim_init_history, () -> (), { initialize(); });
@@ -249,8 +250,7 @@ fn filter_insert(kind: i32, key: u64) {
 /// `table` is the live ring of `kind`, `input_hf::length()` entries long.
 unsafe fn filter_may_contain(kind: i32, key: u64, table: *const HistoryEntry) -> bool {
     FILTER.with_borrow_mut(|filter| {
-        // SAFETY: `input_hf::length()` points at the live 'history' length global.
-        let length = unsafe { *input_hf::length() } as usize;
+        let length = input_hf::length() as usize;
         let slot = &mut filter.kinds[kind as usize];
         // Stale hashes pile up as old entries rotate out; past twice the ring size
         // the set is rebuilt so it stays bounded by 'history'.
@@ -311,7 +311,7 @@ unsafe fn contains(kind: i32, string: *const u8, move_to_front: i32, separator: 
                 let mut previous = index;
                 while index != newest {
                     index += 1;
-                    if index >= *input_hf::length() {
+                    if index >= input_hf::length() {
                         index = 0;
                     }
                     *table.add(previous as usize) = *table.add(index as usize);
@@ -331,7 +331,7 @@ unsafe fn contains(kind: i32, string: *const u8, move_to_front: i32, separator: 
             }
             index -= 1;
             if index < 0 {
-                index = *input_hf::length() - 1;
+                index = input_hf::length() - 1;
             }
             if index == newest {
                 return 0;
@@ -380,24 +380,25 @@ export!(reovim_get_histtype, (name:*const u8,length:usize,return_default:bool) -
 });
 
 export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mapping:bool,separator:i32) -> (), {
-    if *input_hf::length() == 0 || kind == -1 { return; }
+    let hist_len = input_hf::length();
+    if hist_len == 0 || kind == -1 { return; }
     debug_assert_ne!(kind, -2);
     if *input_hf::command_flags() & 0x1000 != 0 && kind == 1 { return; }
     let index = input_hf::indices().add(kind as usize);
     let number = input_hf::numbers().add(kind as usize);
     let table = *input_hf::history().add(kind as usize);
     if kind == 1 && in_mapping {
-        if reovim_base::editor_globals::maptick() == *input_hf::last_mapping_tick() && *index >= 0 {
+        if reovim_base::editor_globals::maptick() == input_hf::last_mapping_tick() && *index >= 0 {
             free_entry(table.add(*index as usize));
             *number -= 1;
             *index -= 1;
-            if *index < 0 { *index = *input_hf::length() - 1; }
+            if *index < 0 { *index = hist_len - 1; }
         }
-        *input_hf::last_mapping_tick() = -1;
+        input_hf::set_last_mapping_tick(-1);
     }
     if contains(kind,string,1,separator) != 0 { return; }
     *index += 1;
-    if *index == *input_hf::length() { *index = 0; }
+    if *index == hist_len { *index = 0; }
     let entry = table.add(*index as usize);
     free_entry(entry);
     (*entry).string = crate::allocation::reovim_xstrnsave(string,length+2);
@@ -407,12 +408,12 @@ export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mappin
     *number += 1;
     (*entry).number = *number;
     filter_insert(kind, filter_key(kind, CStr::from_ptr((*entry).string.cast()).to_bytes(), separator));
-    if kind == 1 && in_mapping { *input_hf::last_mapping_tick() = reovim_base::editor_globals::maptick(); }
+    if kind == 1 && in_mapping { input_hf::set_last_mapping_tick(reovim_base::editor_globals::maptick()); }
 });
 
 unsafe fn newest_number(kind: i32) -> i32 {
     unsafe {
-        if *input_hf::length() == 0 || !(0..5).contains(&kind) {
+        if input_hf::length() == 0 || !(0..5).contains(&kind) {
             return -1;
         }
         let index = *input_hf::indices().add(kind as usize);
@@ -426,7 +427,8 @@ export!(reovim_get_history_idx, (kind:i32) -> i32, { newest_number(kind) });
 
 unsafe fn calculate_index(kind: i32, number: i32) -> i32 {
     unsafe {
-        if *input_hf::length() == 0 || !(0..5).contains(&kind) || number == 0 {
+        let hist_len = input_hf::length();
+        if hist_len == 0 || !(0..5).contains(&kind) || number == 0 {
             return -1;
         }
         let mut index = *input_hf::indices().add(kind as usize);
@@ -442,7 +444,7 @@ unsafe fn calculate_index(kind: i32, number: i32) -> i32 {
                     if wrapped {
                         break;
                     }
-                    index += *input_hf::length();
+                    index += hist_len;
                     wrapped = true;
                 }
             }
@@ -452,10 +454,10 @@ unsafe fn calculate_index(kind: i32, number: i32) -> i32 {
             {
                 return index;
             }
-        } else if -(number as i64) <= *input_hf::length() as i64 {
+        } else if -(number as i64) <= hist_len as i64 {
             index += number + 1;
             if index < 0 {
-                index += *input_hf::length();
+                index += hist_len;
             }
             if !(*table.add(index as usize)).string.is_null() {
                 return index;
@@ -467,9 +469,10 @@ unsafe fn calculate_index(kind: i32, number: i32) -> i32 {
 export!(reovim_calc_hist_idx, (kind:i32,number:i32) -> i32, { calculate_index(kind,number) });
 
 export!(reovim_clr_history, (kind:i32) -> i32, {
-    if *input_hf::length() == 0 || !(0..5).contains(&kind) { return 0; }
+    let hist_len = input_hf::length();
+    if hist_len == 0 || !(0..5).contains(&kind) { return 0; }
     let table = *input_hf::history().add(kind as usize);
-    for index in 0..*input_hf::length() { free_entry(table.add(index as usize)); }
+    for index in 0..hist_len { free_entry(table.add(index as usize)); }
     *input_hf::indices().add(kind as usize) = -1;
     *input_hf::numbers().add(kind as usize) = 0;
     filter_reset(kind, Some(HashSet::new()));
@@ -477,7 +480,8 @@ export!(reovim_clr_history, (kind:i32) -> i32, {
 });
 
 export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, {
-    if *input_hf::length() == 0 || !(0..5).contains(&kind) || *pattern == 0 || *input_hf::indices().add(kind as usize) < 0 { return 0; }
+    let hist_len = input_hf::length();
+    if hist_len == 0 || !(0..5).contains(&kind) || *pattern == 0 || *input_hf::indices().add(kind as usize) < 0 { return 0; }
     let original = *input_hf::indices().add(kind as usize);
     let mut matched:Match = core::mem::zeroed();
     matched.prog = crate::regex::reovim_vim_regcomp(pattern,3);
@@ -498,10 +502,10 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, {
                 clear_entry(entry);
             }
             last -= 1;
-            if last < 0 { last += *input_hf::length(); }
+            if last < 0 { last += hist_len; }
         }
         index -= 1;
-        if index < 0 { index += *input_hf::length(); }
+        if index < 0 { index += hist_len; }
         if index == original { break; }
     }
     if (*table.add(original as usize)).string.is_null() { *input_hf::indices().add(kind as usize) = -1; }
@@ -512,18 +516,19 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, {
 export!(reovim_del_history_idx, (kind:i32,number:i32) -> i32, {
     let mut index = calculate_index(kind,number);
     if index < 0 { return 0; }
+    let hist_len = input_hf::length();
     let newest = *input_hf::indices().add(kind as usize);
     let table = *input_hf::history().add(kind as usize);
     free_entry(table.add(index as usize));
-    if kind == 1 && reovim_base::editor_globals::maptick() == *input_hf::last_mapping_tick() && index == newest { *input_hf::last_mapping_tick() = -1; }
+    if kind == 1 && reovim_base::editor_globals::maptick() == input_hf::last_mapping_tick() && index == newest { input_hf::set_last_mapping_tick(-1); }
     while index != newest {
-        let next = (index+1) % *input_hf::length();
+        let next = (index+1) % hist_len;
         *table.add(index as usize) = *table.add(next as usize);
         index = next;
     }
     clear_entry(table.add(newest as usize));
     index -= 1;
-    if index < 0 { index += *input_hf::length(); }
+    if index < 0 { index += hist_len; }
     *input_hf::indices().add(kind as usize) = index;
     1
 });
@@ -534,7 +539,7 @@ export!(reovim_hist_iter, (iterator:*const c_void,kind:u8,zero:bool,output:*mut 
     if newest == -1 { return ptr::null(); }
     let table = *input_hf::history().add(kind as usize);
     let last = table.add(newest as usize);
-    let end = table.add((*input_hf::length()-1) as usize);
+    let end = table.add((input_hf::length()-1) as usize);
     let mut cursor = if iterator.is_null() {
         let mut first = last;
         loop {
@@ -634,7 +639,8 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), {
     let text = *argument.cast::<u8>().add(EX_ARGUMENT).cast::<*mut u8>();
     let mut end = text;
     set_message_kind(c"list_cmd".as_ptr().cast());
-    if *input_hf::length() == 0 {
+    let hist_len = input_hf::length();
+    if hist_len == 0 {
         message(input_hf::zero_history_message(),0);
         return;
     }
@@ -660,25 +666,27 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), {
         return;
     }
     while !*input_hf::interrupted() && kind_first <= kind_last {
-        history_title(*input_hf::history_names().add(kind_first as usize));
+        if let Some(name) = input_hf::history_name(kind_first as usize) {
+            history_title(name.as_ptr().cast_mut().cast());
+        }
         let newest = *input_hf::indices().add(kind_first as usize);
         let table = *input_hf::history().add(kind_first as usize);
         let mut first = number_first;
         let mut last = number_last;
         if first < 0 {
-            first = if -(first as i64) > *input_hf::length() as i64 { 0 } else {
-                (*table.add(((*input_hf::length()+first+newest+1)%*input_hf::length()) as usize)).number
+            first = if -(first as i64) > hist_len as i64 { 0 } else {
+                (*table.add(((hist_len+first+newest+1)%hist_len) as usize)).number
             };
         }
         if last < 0 {
-            last = if -(last as i64) > *input_hf::length() as i64 { 0 } else {
-                (*table.add(((*input_hf::length()+last+newest+1)%*input_hf::length()) as usize)).number
+            last = if -(last as i64) > hist_len as i64 { 0 } else {
+                (*table.add(((hist_len+last+newest+1)%hist_len) as usize)).number
             };
         }
         if newest >= 0 && first <= last {
             let mut index = newest+1;
             while !*input_hf::interrupted() {
-                if index == *input_hf::length() { index = 0; }
+                if index == hist_len { index = 0; }
                 let entry = table.add(index as usize);
                 if !(*entry).string.is_null() && (*entry).number >= first && (*entry).number <= last
                     && !filtered((*entry).string) {
@@ -707,7 +715,7 @@ pub mod word_index;
 
 pub mod clipboard;
 
-export!(reovim_history_length, () -> i32, { *input_hf::length() });
+export!(reovim_history_length, () -> i32, { input_hf::length() });
 export!(reovim_history_table, (kind:i32) -> *mut HistoryEntry, { *input_hf::history().offset(kind as isize) });
 export!(reovim_history_set_table, (kind:i32,entry:*mut HistoryEntry) -> (), { filter_reset(kind, None); *input_hf::history().offset(kind as isize)=entry; });
 export!(reovim_history_index_pointer, (kind:i32) -> *mut i32, { input_hf::indices().offset(kind as isize) });

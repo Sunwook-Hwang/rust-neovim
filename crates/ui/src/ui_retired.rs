@@ -299,6 +299,37 @@ const fn api_tab(handle: i32) -> ApiObject {
     }
 }
 
+/// Strongly-typed scalar UI event argument carrying no raw pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiEventScalar {
+    Bool(bool),
+    Int(i64),
+    Window(i32),
+}
+
+impl UiEventScalar {
+    #[inline]
+    const fn to_api_object(self) -> ApiObject {
+        match self {
+            Self::Bool(b) => api_bool(b),
+            Self::Int(i) => api_int(i),
+            Self::Window(w) => api_win(w),
+        }
+    }
+}
+
+/// Dispatches a non-reentrant UI event whose arguments are pure scalars (no raw pointers).
+fn dispatch_scalar_ui_event<const N: usize>(
+    slot: UiEventSlot,
+    name: &core::ffi::CStr,
+    args: [UiEventScalar; N],
+) {
+    let mut items = args.map(UiEventScalar::to_api_object);
+    // SAFETY: `UiEventScalar` encodes only scalar `ApiObject` values (Bool, Int, Window)
+    // with no borrowed raw pointers, and `name` is a valid static NUL-terminated C string.
+    unsafe { dispatch_ui_event(slot, name, &mut items) }
+}
+
 /// Dispatches a non-reentrant UI event with `items` to `ui_call_event`.
 ///
 /// # Safety
@@ -830,9 +861,11 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
 }
 
 pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
-    let mut items = [api_int(grid)];
-    // SAFETY: Caller upholds the `ui_call_grid_destroy` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::GridDestroy, c"grid_destroy", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::GridDestroy,
+        c"grid_destroy",
+        [UiEventScalar::Int(grid)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_raw_line(
@@ -922,16 +955,18 @@ pub unsafe extern "C" fn ui_call_win_pos(
     width: i64,
     height: i64,
 ) {
-    let mut items = [
-        api_int(grid),
-        api_win(win),
-        api_int(startrow),
-        api_int(startcol),
-        api_int(width),
-        api_int(height),
-    ];
-    // SAFETY: Caller upholds the `ui_call_win_pos` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::WinPos, c"win_pos", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinPos,
+        c"win_pos",
+        [
+            UiEventScalar::Int(grid),
+            UiEventScalar::Window(win),
+            UiEventScalar::Int(startrow),
+            UiEventScalar::Int(startcol),
+            UiEventScalar::Int(width),
+            UiEventScalar::Int(height),
+        ],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_win_float_pos(
@@ -965,21 +1000,27 @@ pub unsafe extern "C" fn ui_call_win_float_pos(
 }
 
 pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
-    let mut items = [api_int(grid), api_win(win)];
-    // SAFETY: Caller upholds the `ui_call_win_external_pos` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::WinExternalPos, c"win_external_pos", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinExternalPos,
+        c"win_external_pos",
+        [UiEventScalar::Int(grid), UiEventScalar::Window(win)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
-    let mut items = [api_int(grid)];
-    // SAFETY: Caller upholds the `ui_call_win_hide` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::WinHide, c"win_hide", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinHide,
+        c"win_hide",
+        [UiEventScalar::Int(grid)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
-    let mut items = [api_int(grid)];
-    // SAFETY: Caller upholds the `ui_call_win_close` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::WinClose, c"win_close", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinClose,
+        c"win_close",
+        [UiEventScalar::Int(grid)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_msg_set_pos(
@@ -1075,16 +1116,18 @@ pub unsafe extern "C" fn ui_call_win_extmark(
     row: i64,
     col: i64,
 ) {
-    let mut items = [
-        api_int(grid),
-        api_win(win),
-        api_int(ns_id),
-        api_int(mark_id),
-        api_int(row),
-        api_int(col),
-    ];
-    // SAFETY: Caller upholds the `ui_call_win_extmark` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::WinExtmark, c"win_extmark", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinExtmark,
+        c"win_extmark",
+        [
+            UiEventScalar::Int(grid),
+            UiEventScalar::Window(win),
+            UiEventScalar::Int(ns_id),
+            UiEventScalar::Int(mark_id),
+            UiEventScalar::Int(row),
+            UiEventScalar::Int(col),
+        ],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_show(
@@ -1106,20 +1149,15 @@ pub unsafe extern "C" fn ui_call_popupmenu_show(
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_hide() {
-    // SAFETY: Caller upholds the `ui_call_popupmenu_hide` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::PopupmenuHide, c"popupmenu_hide", &mut []) }
+    dispatch_scalar_ui_event(UiEventSlot::PopupmenuHide, c"popupmenu_hide", []);
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
-    let mut items = [api_int(selected)];
-    // SAFETY: Caller upholds the `ui_call_popupmenu_select` C-ABI contract for `ui_call_event`.
-    unsafe {
-        dispatch_ui_event(
-            UiEventSlot::PopupmenuSelect,
-            c"popupmenu_select",
-            &mut items,
-        )
-    }
+    dispatch_scalar_ui_event(
+        UiEventSlot::PopupmenuSelect,
+        c"popupmenu_select",
+        [UiEventScalar::Int(selected)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_tabline_update(
@@ -1161,9 +1199,11 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
-    let mut items = [api_int(pos), api_int(level)];
-    // SAFETY: Caller upholds the `ui_call_cmdline_pos` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::CmdlinePos, c"cmdline_pos", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::CmdlinePos,
+        c"cmdline_pos",
+        [UiEventScalar::Int(pos), UiEventScalar::Int(level)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
@@ -1179,9 +1219,11 @@ pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool,
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
-    let mut items = [api_int(level), api_bool(abort)];
-    // SAFETY: Caller upholds the `ui_call_cmdline_hide` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::CmdlineHide, c"cmdline_hide", &mut items) }
+    dispatch_scalar_ui_event(
+        UiEventSlot::CmdlineHide,
+        c"cmdline_hide",
+        [UiEventScalar::Int(level), UiEventScalar::Bool(abort)],
+    );
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_show(lines: ApiArray) {
@@ -1209,14 +1251,7 @@ pub unsafe extern "C" fn ui_call_cmdline_block_append(lines: ApiArray) {
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
-    // SAFETY: Caller upholds the `ui_call_cmdline_block_hide` C-ABI contract for `ui_call_event`.
-    unsafe {
-        dispatch_ui_event(
-            UiEventSlot::CmdlineBlockHide,
-            c"cmdline_block_hide",
-            &mut [],
-        )
-    }
+    dispatch_scalar_ui_event(UiEventSlot::CmdlineBlockHide, c"cmdline_block_hide", []);
 }
 
 pub unsafe extern "C" fn ui_call_msg_show(
@@ -1242,8 +1277,7 @@ pub unsafe extern "C" fn ui_call_msg_show(
 }
 
 pub unsafe extern "C" fn ui_call_msg_clear() {
-    // SAFETY: Caller upholds the `ui_call_msg_clear` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::MsgClear, c"msg_clear", &mut []) }
+    dispatch_scalar_ui_event(UiEventSlot::MsgClear, c"msg_clear", []);
 }
 
 pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
@@ -1345,5 +1379,12 @@ mod tests {
         assert_eq!(api_buf(7).kind, 8);
         assert_eq!(api_win(1000).kind, 9);
         assert_eq!(api_tab(1).kind, 10);
+    }
+
+    #[test]
+    fn ui_event_scalar_encodes_expected_api_objects() {
+        assert_eq!(UiEventScalar::Bool(true).to_api_object().kind, 1);
+        assert_eq!(UiEventScalar::Int(-7).to_api_object().kind, 2);
+        assert_eq!(UiEventScalar::Window(1001).to_api_object().kind, 9);
     }
 }

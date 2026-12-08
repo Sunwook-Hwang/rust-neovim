@@ -11,7 +11,8 @@ use crate::input::{
     reovim_history_set_table, reovim_history_table, reovim_init_history,
 };
 use crate::value::Value;
-use core::ffi::c_void;
+use core::cell::Cell;
+use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_base::SyncCell;
 
@@ -31,19 +32,16 @@ static history: SyncCell<[*mut HistoryEntry; HIST_COUNT]> =
 static hisidx: SyncCell<[i32; HIST_COUNT]> = SyncCell::new([-1; HIST_COUNT]);
 /// `static int hisnum[HIST_COUNT]`: identifying number of the newest entry.
 static hisnum: SyncCell<[i32; HIST_COUNT]> = SyncCell::new([0; HIST_COUNT]);
-/// `static int hislen`: actual length of the history tables.
-static hislen: SyncCell<i32> = SyncCell::new(0);
-/// `static int last_maptick`: last seen maptick.
-static last_maptick: SyncCell<i32> = SyncCell::new(-1);
-/// `static char *(history_names[])`: names used by `:history` and the hist...() functions.
-static history_names: SyncCell<[*mut u8; 6]> = SyncCell::new([
-    c"cmd".as_ptr().cast_mut().cast(),
-    c"search".as_ptr().cast_mut().cast(),
-    c"expr".as_ptr().cast_mut().cast(),
-    c"input".as_ptr().cast_mut().cast(),
-    c"debug".as_ptr().cast_mut().cast(),
-    ptr::null_mut(),
-]);
+
+thread_local! {
+    /// Actual length of the history tables (`hislen`).
+    static HISTORY_LENGTH: Cell<i32> = const { Cell::new(0) };
+    /// Last seen maptick (`last_maptick`).
+    static LAST_MAPTICK: Cell<i32> = const { Cell::new(-1) };
+}
+
+/// Immutable history kind names used by `:history` and `hist*()` builtins.
+const HISTORY_NAMES: [&CStr; HIST_COUNT] = [c"cmd", c"search", c"expr", c"input", c"debug"];
 
 /// Pure Safe Rust formatter for `reovim_input_history_row` (`"%c%6d  "`).
 fn format_history_row_into(out: &mut [u8], marker: u8, number: i32) -> usize {
@@ -94,6 +92,22 @@ mod cmdhist_retired_safe_tests {
         assert_eq!(n3, 4);
         assert_eq!(&tiny[..5], b">   \0");
     }
+
+    #[test]
+    fn safe_history_state_accessors_roundtrip() {
+        let prev_len = super::input_hf::length();
+        let prev_tick = super::input_hf::last_mapping_tick();
+        super::input_hf::set_length(42);
+        super::input_hf::set_last_mapping_tick(99);
+        assert_eq!(super::input_hf::length(), 42);
+        assert_eq!(super::input_hf::last_mapping_tick(), 99);
+        super::input_hf::set_length(prev_len);
+        super::input_hf::set_last_mapping_tick(prev_tick);
+
+        assert_eq!(super::input_hf::history_name(0), Some(c"cmd"));
+        assert_eq!(super::input_hf::history_name(4), Some(c"debug"));
+        assert_eq!(super::input_hf::history_name(5), None);
+    }
 }
 
 #[allow(unused_unsafe, dead_code)]
@@ -112,24 +126,32 @@ pub mod input_hf {
         hisnum.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn length() -> *mut i32 {
-        hislen.get()
+    pub(crate) fn length() -> i32 {
+        HISTORY_LENGTH.with(Cell::get)
+    }
+    #[inline(always)]
+    pub(crate) fn set_length(len: i32) {
+        HISTORY_LENGTH.with(|cell| cell.set(len));
     }
     #[inline(always)]
     pub(crate) fn option_length() -> *const i64 {
         p_hi.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn last_mapping_tick() -> *mut i32 {
-        last_maptick.get()
+    pub(crate) fn last_mapping_tick() -> i32 {
+        LAST_MAPTICK.with(Cell::get)
+    }
+    #[inline(always)]
+    pub(crate) fn set_last_mapping_tick(tick: i32) {
+        LAST_MAPTICK.with(|cell| cell.set(tick));
     }
     #[inline(always)]
     pub(crate) fn command_flags() -> *const i32 {
         cmdmod.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn history_names() -> *const *mut u8 {
-        super::history_names.get().cast_const().cast()
+    pub(crate) fn history_name(index: usize) -> Option<&'static CStr> {
+        HISTORY_NAMES.get(index).copied()
     }
     #[inline(always)]
     pub(crate) fn interrupted() -> *const bool {
