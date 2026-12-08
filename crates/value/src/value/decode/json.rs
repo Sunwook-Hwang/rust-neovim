@@ -22,68 +22,31 @@ pub struct NativeVec<T> {
     capacity: usize,
     items: *mut T,
 }
-impl<T: Copy> NativeVec<T> {
-    unsafe fn push(&mut self, item: T) {
-        unsafe {
-            if self.size == self.capacity {
-                self.capacity = if self.capacity == 0 {
-                    8
-                } else {
-                    self.capacity * 2
-                };
-                self.items =
-                    retired::xrealloc(self.items.cast(), self.capacity * core::mem::size_of::<T>())
-                        .cast();
-            }
-            self.items.add(self.size).write(item);
-            self.size += 1;
-        }
-    }
-    unsafe fn pop(&mut self) -> T {
-        unsafe {
-            self.size -= 1;
-            self.items.add(self.size).read()
-        }
-    }
-    unsafe fn last(&self) -> T {
-        unsafe { self.items.add(self.size - 1).read() }
-    }
-}
-unsafe fn dictionary_len(dict: *const Dict) -> usize {
-    unsafe {
-        if dict.is_null() {
-            0
-        } else {
-            (*dict).table.used
-        }
-    }
-}
-/// # Safety
-/// Native stacks and output cursor satisfy the decoder's container ownership contract.
+
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_json_pop(
+unsafe fn json_pop(
     mut object: JsonValue,
-    stack: *mut NativeVec<JsonValue>,
-    containers: *mut NativeVec<Container>,
-    cursor: *mut *const u8,
-    next: *mut bool,
-    comma: *mut bool,
-    colon: *mut bool,
+    stack: &mut Vec<JsonValue>,
+    containers: &mut Vec<Container>,
+    cursor: &mut *const u8,
+    next: &mut bool,
+    comma: &mut bool,
+    colon: &mut bool,
 ) -> i32 {
-    // SAFETY: `stack`, `containers`, `cursor`, `next`, `comma`, and `colon` are valid writable pointers per the JSON decoder contract.
+    // SAFETY: `object`, `stack`, `containers`, and `cursor` uphold the JSON decoder's container ownership contract.
     unsafe {
-        if (*containers).size == 0 {
-            (*stack).push(object);
+        if containers.is_empty() {
+            stack.push(object);
             return 1;
         }
-        let mut container = (*containers).last();
+        let mut container = *containers.last().unwrap();
         let mut location = *cursor;
         if object.value.kind == container.value.kind
             && object.value.data.pointer == container.value.data.pointer
         {
-            (*containers).pop();
+            containers.pop();
             location = container.start;
-            container = (*containers).last();
+            container = *containers.last().unwrap();
         }
         if container.value.kind == LIST {
             let list = container.value.data.list;
@@ -97,7 +60,7 @@ pub unsafe extern "C" fn reovim_json_pop(
             }
             assert!(container.special.is_null());
             reovim_tv_list_append_owned_tv(list, object.value);
-        } else if container.index == (*stack).size.wrapping_sub(2) {
+        } else if container.index == stack.len().wrapping_sub(2) {
             if !object.colon {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     c"E474: Expected colon before dictionary value: %s"
@@ -108,7 +71,7 @@ pub unsafe extern "C" fn reovim_json_pop(
                 crate::value::typval_retired::entry_tv_clear(&mut object.value);
                 return 0;
             }
-            let mut key = (*stack).pop();
+            let mut key = stack.pop().unwrap();
             if container.special.is_null() {
                 assert!(!key.special && !key.value.data.string.is_null());
                 let text = key.value.data.string;
@@ -134,7 +97,12 @@ pub unsafe extern "C" fn reovim_json_pop(
                 return 0;
             } else if !object.comma
                 && container.special.is_null()
-                && dictionary_len(container.value.data.dict) != 0
+                && container
+                    .value
+                    .data
+                    .dict
+                    .as_ref()
+                    .is_some_and(|d| d.table.used != 0)
             {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     c"E474: Expected comma before dictionary key: %s"
@@ -156,10 +124,10 @@ pub unsafe extern "C" fn reovim_json_pop(
                     .is_null())
             {
                 crate::value::typval_retired::entry_tv_clear(&mut object.value);
-                (*containers).pop();
-                let previous = *(*stack).items.add(container.index);
-                while (*stack).size > container.index {
-                    let mut discarded = (*stack).pop();
+                containers.pop();
+                let previous = stack[container.index];
+                while stack.len() > container.index {
+                    let mut discarded = stack.pop().unwrap();
                     crate::value::typval_retired::entry_tv_clear(&mut discarded.value);
                 }
                 *cursor = container.start;
@@ -168,7 +136,7 @@ pub unsafe extern "C" fn reovim_json_pop(
                 *next = true;
                 return 1;
             }
-            (*stack).push(object);
+            stack.push(object);
         }
         1
     }
@@ -283,17 +251,17 @@ fn scan_json_number(bytes: &[u8]) -> Result<JsonNumberSpan, (&'static core::ffi:
 /// # Safety
 /// Buffer bounds and Native parser stacks follow the JSON number contract.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_json_number(
+unsafe fn json_number(
     buffer: *const u8,
     length: usize,
-    cursor: *mut *const u8,
-    stack: *mut NativeVec<JsonValue>,
-    containers: *mut NativeVec<Container>,
-    next: *mut bool,
-    comma: *mut bool,
-    colon: *mut bool,
+    cursor: &mut *const u8,
+    stack: &mut Vec<JsonValue>,
+    containers: &mut Vec<Container>,
+    next: &mut bool,
+    comma: &mut bool,
+    colon: &mut bool,
 ) -> i32 {
-    // SAFETY: `buffer[..length]` is readable, `*cursor` lies within it, and parser state pointers are valid.
+    // SAFETY: `buffer[..length]` is readable and `*cursor` lies within it.
     unsafe {
         let end = buffer.add(length);
         let start = *cursor;
@@ -348,7 +316,7 @@ pub unsafe extern "C" fn reovim_json_number(
                         );
                     }
                 }
-                let status = reovim_json_pop(
+                let status = json_pop(
                     JsonValue {
                         special: false,
                         comma: *comma,
@@ -404,14 +372,84 @@ fn combine_surrogate_pair(high: i32, low: i32) -> i32 {
     (low - 0xdc00) + ((high - 0xd800) << 10) + 0x10000
 }
 
-unsafe fn flush_surrogate(pending: &mut i32, out: &mut *mut u8) {
-    // SAFETY: Caller guarantees `*out` has room for up to 4 UTF-8 bytes.
-    unsafe {
-        if *pending != 0 {
-            *out = (*out).add(crate::unicode::reovim_utf_char2bytes(*pending, *out) as usize);
-            *pending = 0;
-        }
+/// Pure Safe Rust UTF-8 / WTF-8 encoder for JSON `\uXXXX` scalars and unpaired surrogates,
+/// matching Neovim's `utf_char2bytes`.
+#[inline]
+fn encode_json_codepoint_into(cp: i32, dst: &mut [u8], pos: &mut usize) {
+    let c = cp as u32;
+    if c < 0x80 {
+        dst[*pos] = c as u8;
+        *pos += 1;
+    } else if c < 0x800 {
+        dst[*pos] = (0xC0 | (c >> 6)) as u8;
+        dst[*pos + 1] = (0x80 | (c & 0x3F)) as u8;
+        *pos += 2;
+    } else if c < 0x10000 {
+        dst[*pos] = (0xE0 | (c >> 12)) as u8;
+        dst[*pos + 1] = (0x80 | ((c >> 6) & 0x3F)) as u8;
+        dst[*pos + 2] = (0x80 | (c & 0x3F)) as u8;
+        *pos += 3;
+    } else {
+        dst[*pos] = (0xF0 | (c >> 18)) as u8;
+        dst[*pos + 1] = (0x80 | ((c >> 12) & 0x3F)) as u8;
+        dst[*pos + 2] = (0x80 | ((c >> 6) & 0x3F)) as u8;
+        dst[*pos + 3] = (0x80 | (c & 0x3F)) as u8;
+        *pos += 4;
     }
+}
+
+#[inline]
+fn flush_surrogate_into(pending: &mut i32, dst: &mut [u8], pos: &mut usize) {
+    if *pending != 0 {
+        encode_json_codepoint_into(*pending, dst, pos);
+        *pending = 0;
+    }
+}
+
+/// Pure Safe Rust decoder for a pre-validated escaped JSON string body `src` into `dst`.
+fn decode_escaped_json_bytes(src: &[u8], dst: &mut [u8]) -> usize {
+    let mut pos = 0usize;
+    let mut pending = 0i32;
+    let mut i = 0usize;
+    if src.len() >= 16 && src[0] != b'\\' {
+        let prefix = src.iter().position(|&b| b == b'\\').unwrap_or(src.len());
+        dst[..prefix].copy_from_slice(&src[..prefix]);
+        pos = prefix;
+        i = prefix;
+    }
+    while i < src.len() {
+        if src[i] != b'\\' || src.get(i + 1) != Some(&b'u') {
+            flush_surrogate_into(&mut pending, dst, &mut pos);
+        }
+        if src[i] == b'\\' {
+            i += 1;
+            if src[i] == b'u' {
+                let hex: [u8; 4] = src[i + 1..i + 5].try_into().unwrap();
+                let ch = parse_hex4(&hex).unwrap_or_else(|| std::process::abort());
+                i += 4;
+                if (0xd800..=0xdbff).contains(&ch) {
+                    flush_surrogate_into(&mut pending, dst, &mut pos);
+                    pending = ch;
+                } else if (0xdc00..=0xdfff).contains(&ch) && pending != 0 {
+                    let full = combine_surrogate_pair(pending, ch);
+                    encode_json_codepoint_into(full, dst, &mut pos);
+                    pending = 0;
+                } else {
+                    flush_surrogate_into(&mut pending, dst, &mut pos);
+                    encode_json_codepoint_into(ch, dst, &mut pos);
+                }
+            } else {
+                dst[pos] = decode_json_escape(src[i]).unwrap_or_else(|| std::process::abort());
+                pos += 1;
+            }
+        } else {
+            dst[pos] = src[i];
+            pos += 1;
+        }
+        i += 1;
+    }
+    flush_surrogate_into(&mut pending, dst, &mut pos);
+    pos
 }
 #[inline]
 fn plain_ascii_span(bytes: &[u8]) -> usize {
@@ -441,20 +479,18 @@ fn plain_ascii_span(bytes: &[u8]) -> usize {
     n
 }
 
-/// # Safety
-/// Bounds, terminated backing storage and parser stacks obey the Native JSON string contract.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_json_string(
+unsafe fn json_string(
     buffer: *const u8,
     length: usize,
-    cursor: *mut *const u8,
-    stack: *mut NativeVec<JsonValue>,
-    containers: *mut NativeVec<Container>,
-    next: *mut bool,
-    comma: *mut bool,
-    colon: *mut bool,
+    cursor: &mut *const u8,
+    stack: &mut Vec<JsonValue>,
+    containers: &mut Vec<Container>,
+    next: &mut bool,
+    comma: &mut bool,
+    colon: &mut bool,
 ) -> i32 {
-    // SAFETY: `buffer[..length]` is readable, `*cursor` points to the opening quote within it, and parser state pointers are valid.
+    // SAFETY: `buffer[..length]` is readable and `*cursor` points to the opening quote within it.
     unsafe {
         let end = buffer.add(length);
         let mut p = (*cursor).add(1);
@@ -576,67 +612,20 @@ pub unsafe extern "C" fn reovim_json_string(
                 break 'parse;
             }
             let text = crate::allocation::xmalloc(size + 1).cast::<u8>();
-            let mut output = text;
-            let mut pending = 0;
-            let mut t = start;
-            if !escaped {
+            let raw_len = p.offset_from(start) as usize;
+            let written = if !escaped {
                 // Validation and sizing already completed; plain bytes need no
                 // surrogate/escape dispatch and keep the same owned allocation.
-                let length = p.offset_from(start) as usize;
-                ptr::copy_nonoverlapping(start, output, length);
-                output = output.add(length);
+                ptr::copy_nonoverlapping(start, text, raw_len);
+                raw_len
             } else {
-                let length = p.offset_from(start) as usize;
-                if length >= 16 && *start != b'\\' {
-                    let first = crate::text::reovim_text_memscan(start, b'\\' as _, length);
-                    let prefix = first.offset_from(start) as usize;
-                    ptr::copy_nonoverlapping(start, output, prefix);
-                    output = output.add(prefix);
-                    t = first;
-                }
-                while t < p {
-                    if *t != b'\\' || *t.add(1) != b'u' {
-                        flush_surrogate(&mut pending, &mut output);
-                    }
-                    if *t == b'\\' {
-                        t = t.add(1);
-                        if *t == b'u' {
-                            let hex = core::slice::from_raw_parts(t.add(1), 4);
-                            let ch = parse_hex4(hex.try_into().unwrap())
-                                .unwrap_or_else(|| std::process::abort());
-                            t = t.add(4);
-                            if (0xd800..=0xdbff).contains(&ch) {
-                                flush_surrogate(&mut pending, &mut output);
-                                pending = ch;
-                            } else if (0xdc00..=0xdfff).contains(&ch) && pending != 0 {
-                                let full = combine_surrogate_pair(pending, ch);
-                                output = output
-                                    .add(crate::unicode::reovim_utf_char2bytes(full, output)
-                                        as usize);
-                                pending = 0;
-                            } else {
-                                flush_surrogate(&mut pending, &mut output);
-                                output =
-                                    output
-                                        .add(crate::unicode::reovim_utf_char2bytes(ch, output)
-                                            as usize);
-                            }
-                        } else {
-                            *output =
-                                decode_json_escape(*t).unwrap_or_else(|| std::process::abort());
-                            output = output.add(1);
-                        }
-                    } else {
-                        *output = *t;
-                        output = output.add(1);
-                    }
-                    t = t.add(1);
-                }
-                flush_surrogate(&mut pending, &mut output);
-            }
-            *output = 0;
-            let value = reovim_decode_string(text, output.offset_from(text) as usize, false, true);
-            status = reovim_json_pop(
+                let src = core::slice::from_raw_parts(start, raw_len);
+                let dst = core::slice::from_raw_parts_mut(text, size);
+                decode_escaped_json_bytes(src, dst)
+            };
+            *text.add(written) = 0;
+            let value = reovim_decode_string(text, written, false, true);
+            status = json_pop(
                 JsonValue {
                     special: value.kind != STRING,
                     comma: *comma,
@@ -654,10 +643,6 @@ pub unsafe extern "C" fn reovim_json_string(
         *cursor = p;
         status
     }
-}
-unsafe fn list_len(list: *const List) -> i32 {
-    // SAFETY: Caller passes either null or a valid `List` pointer.
-    unsafe { if list.is_null() { 0 } else { (*list).len } }
 }
 #[inline]
 fn skip_json_whitespace(bytes: &[u8]) -> usize {
@@ -690,16 +675,8 @@ pub unsafe extern "C" fn reovim_json_decode(
             );
             return 0;
         }
-        let mut stack = NativeVec::<JsonValue> {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        let mut containers = NativeVec::<Container> {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
+        let mut stack = Vec::<JsonValue>::new();
+        let mut containers = Vec::<Container>::new();
         (*result).kind = UNKNOWN;
         let mut comma = false;
         let mut colon = false;
@@ -710,7 +687,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                 assert!(*p == b'{' || !next);
                 match *p {
                     b'}' | b']' => {
-                        if containers.size == 0 {
+                        if containers.is_empty() {
                             error_slice(
                                 c"E474: No container to close: %.*s".as_ptr().cast(),
                                 p,
@@ -719,7 +696,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                             status = 0;
                             break 'decode;
                         }
-                        let last = containers.last();
+                        let last = *containers.last().unwrap();
                         let error = if *p == b'}' && last.value.kind != DICT {
                             Some(c"E474: Closing list with curly bracket: %.*s")
                         } else if *p == b']' && last.value.kind != LIST {
@@ -728,7 +705,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                             Some(c"E474: Trailing comma: %.*s")
                         } else if colon {
                             Some(c"E474: Expected value after colon: %.*s")
-                        } else if last.index != stack.size - 1 {
+                        } else if last.index != stack.len() - 1 {
                             Some(c"E474: Expected value: %.*s")
                         } else {
                             None
@@ -738,13 +715,13 @@ pub unsafe extern "C" fn reovim_json_decode(
                             status = 0;
                             break 'decode;
                         }
-                        if stack.size == 1 {
+                        if stack.len() == 1 {
                             p = p.add(1);
                             containers.pop();
                             break 'cycle;
                         }
-                        let value = stack.pop();
-                        if reovim_json_pop(
+                        let value = stack.pop().unwrap();
+                        if json_pop(
                             value,
                             &mut stack,
                             &mut containers,
@@ -760,7 +737,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                         assert!(!next);
                     }
                     b',' => {
-                        if containers.size == 0 {
+                        if containers.is_empty() {
                             error_slice(
                                 c"E474: Comma not inside container: %.*s".as_ptr().cast(),
                                 p,
@@ -769,21 +746,25 @@ pub unsafe extern "C" fn reovim_json_decode(
                             status = 0;
                             break 'decode;
                         }
-                        let last = containers.last();
+                        let last = *containers.last().unwrap();
                         let empty = if last.special.is_null() {
                             if last.value.kind == DICT {
-                                dictionary_len(last.value.data.dict) == 0
+                                last.value
+                                    .data
+                                    .dict
+                                    .as_ref()
+                                    .is_none_or(|d| d.table.used == 0)
                             } else {
-                                list_len(last.value.data.list) == 0
+                                last.value.data.list.as_ref().is_none_or(|l| l.len == 0)
                             }
                         } else {
-                            list_len(last.special) == 0
+                            last.special.as_ref().is_none_or(|l| l.len == 0)
                         };
                         let error = if comma {
                             Some(c"E474: Duplicate comma: %.*s")
                         } else if colon {
                             Some(c"E474: Comma after colon: %.*s")
-                        } else if last.value.kind == DICT && last.index != stack.size - 1 {
+                        } else if last.value.kind == DICT && last.index != stack.len() - 1 {
                             Some(c"E474: Using comma in place of colon: %.*s")
                         } else if empty {
                             Some(c"E474: Leading comma: %.*s")
@@ -800,7 +781,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                         continue;
                     }
                     b':' => {
-                        if containers.size == 0 {
+                        if containers.is_empty() {
                             error_slice(
                                 c"E474: Colon not inside container: %.*s".as_ptr().cast(),
                                 p,
@@ -809,10 +790,10 @@ pub unsafe extern "C" fn reovim_json_decode(
                             status = 0;
                             break 'decode;
                         }
-                        let last = containers.last();
+                        let last = *containers.last().unwrap();
                         let error = if last.value.kind != DICT {
                             Some(c"E474: Using colon not in dictionary: %.*s")
-                        } else if last.index != stack.size.wrapping_sub(2) {
+                        } else if last.index != stack.len().wrapping_sub(2) {
                             Some(c"E474: Unexpected colon: %.*s")
                         } else if comma {
                             Some(c"E474: Colon after comma: %.*s")
@@ -857,7 +838,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                             lock: 0,
                             data: Payload { small },
                         };
-                        if reovim_json_pop(
+                        if json_pop(
                             JsonValue {
                                 special: false,
                                 comma,
@@ -880,7 +861,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                         }
                     }
                     b'"' => {
-                        if reovim_json_string(
+                        if json_string(
                             buffer,
                             length,
                             &mut p,
@@ -899,7 +880,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                         }
                     }
                     b'-' | b'0'..=b'9' => {
-                        if reovim_json_number(
+                        if json_number(
                             buffer,
                             length,
                             &mut p,
@@ -926,7 +907,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                             data: Payload { list },
                         };
                         containers.push(Container {
-                            index: stack.size,
+                            index: stack.len(),
                             special: ptr::null_mut(),
                             start: p,
                             value,
@@ -959,7 +940,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                             special = ptr::null_mut();
                         }
                         containers.push(Container {
-                            index: stack.size,
+                            index: stack.len(),
                             special,
                             start: p,
                             value,
@@ -980,7 +961,7 @@ pub unsafe extern "C" fn reovim_json_decode(
                 comma = false;
                 colon = false;
                 p = p.add(1);
-                if containers.size == 0 {
+                if containers.is_empty() {
                     break 'cycle;
                 }
             }
@@ -993,8 +974,8 @@ pub unsafe extern "C" fn reovim_json_decode(
                 status = 0;
                 break 'decode;
             }
-            if stack.size == 1 && containers.size == 0 {
-                *result = stack.pop().value;
+            if stack.len() == 1 && containers.is_empty() {
+                *result = stack.pop().unwrap().value;
                 status = 1;
                 break 'decode;
             }
@@ -1006,13 +987,10 @@ pub unsafe extern "C" fn reovim_json_decode(
             status = 0;
         }
         if status == 0 {
-            while stack.size != 0 {
-                let mut discarded = stack.pop();
+            while let Some(mut discarded) = stack.pop() {
                 crate::value::typval_retired::entry_tv_clear(&mut discarded.value);
             }
         }
-        crate::allocation::xfree(stack.items.cast());
-        crate::allocation::xfree(containers.items.cast());
         status
     }
 }
@@ -1123,5 +1101,24 @@ mod tests {
             [1, 3, 0x7fffffff, 0x7fffffff]
         );
         assert_eq!(split_u64_mp_integer((i64::MAX as u64) + 1), [1, 2, 0, 0]);
+    }
+
+    #[test]
+    fn decode_escaped_json_bytes_handles_escapes_surrogates_and_prefix() {
+        let mut out = [0u8; 64];
+        let n = decode_escaped_json_bytes(b"0123456789abcdef\\n\\t\\\"\\\\", &mut out);
+        assert_eq!(&out[..n], b"0123456789abcdef\n\t\"\\");
+
+        // Surrogate pair U+1F600 (\uD83D\uDE00) -> 4-byte UTF-8 F0 9F 98 80
+        let n = decode_escaped_json_bytes(b"\\uD83D\\uDE00", &mut out);
+        assert_eq!(&out[..n], "😀".as_bytes());
+
+        // Unpaired high surrogate \uD83D followed by ASCII -> 3-byte WTF-8 ED A0 BD + 'a'
+        let n = decode_escaped_json_bytes(b"\\uD83Da", &mut out);
+        assert_eq!(&out[..n], &[0xED, 0xA0, 0xBD, b'a']);
+
+        // 2-byte and 3-byte BMP escapes (\u00E9 = é, \uD55C = 한)
+        let n = decode_escaped_json_bytes(b"\\u00E9\\uD55C", &mut out);
+        assert_eq!(&out[..n], "é한".as_bytes());
     }
 }
