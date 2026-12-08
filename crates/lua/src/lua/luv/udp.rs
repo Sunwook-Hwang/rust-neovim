@@ -530,13 +530,14 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_recv_start(s: LuvStack) -> i32 {
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 2);
-        libuv::uv_udp_recv_start(raw, udp_alloc_cb, udp_recv_cb)
-    };
-    s.push_result(status)
+    handle::start_handle_arg2(
+        s,
+        HandleKind::Udp,
+        2,
+        udp_alloc_cb as unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
+        udp_recv_cb as unsafe extern "C" fn(*mut c_void, isize, *const c_void, *const c_void, u32),
+        libuv::uv_udp_recv_start,
+    )
 }
 
 fn luv_udp_recv_stop(s: LuvStack) -> i32 {

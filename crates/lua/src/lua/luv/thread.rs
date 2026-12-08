@@ -190,10 +190,16 @@ fn check_thread_tid(s: LuvStack, index: i32) -> usize {
 /// `join`, `detach`, and the exit notification clear `tid` to 0. Passing that 0 (or the
 /// stale ID) to `pthread_join`/`pthread_detach`/`pthread_*sched*`/`pthread_*affinity_np` is
 /// undefined: macOS returns `ESRCH`, glibc dereferences the descriptor and faults.
-fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
-    if check_thread_tid(s, index) == 0 {
+fn check_live_thread_tid(s: LuvStack, index: i32) -> Result<usize, i32> {
+    let tid = check_thread_tid(s, index);
+    if tid == 0 {
         return Err(s.push_error(-libc::ESRCH));
     }
+    Ok(tid)
+}
+
+fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
+    let _ = check_live_thread_tid(s, index)?;
     Ok(check_thread(s, index))
 }
 
@@ -339,12 +345,10 @@ fn luv_thread_self(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_equal(s: LuvStack) -> i32 {
-    // SAFETY: Both argument types are checked before native_thread reads the native IDs.
-    let eq = unsafe {
-        let left = &raw const (*check_thread(s, 1)).tid;
-        let right = &raw const (*check_thread(s, 2)).tid;
-        native_thread::uv_thread_equal(left, right) != 0
-    };
+    let left = check_thread_tid(s, 1);
+    let right = check_thread_tid(s, 2);
+    // SAFETY: Both arguments were validated as `uv_thread` userdata and copied by value.
+    let eq = unsafe { native_thread::uv_thread_equal(&left, &right) != 0 };
     s.push_bool(eq);
     1
 }
@@ -380,13 +384,13 @@ fn luv_thread_detach(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getpriority(s: LuvStack) -> i32 {
-    let th = match check_live_thread(s, 1) {
-        Ok(th) => th,
+    let tid = match check_live_thread_tid(s, 1) {
+        Ok(tid) => tid,
         Err(ret) => return ret,
     };
     let mut prio = 0i32;
-    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` userdata.
-    let ret = unsafe { native_thread::uv_thread_getpriority((*th).tid, &mut prio) };
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
+    let ret = unsafe { native_thread::uv_thread_getpriority(tid, &mut prio) };
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -396,12 +400,12 @@ fn luv_thread_getpriority(s: LuvStack) -> i32 {
 
 fn luv_thread_setpriority(s: LuvStack) -> i32 {
     let prio = s.check_integer(2) as i32;
-    let th = match check_live_thread(s, 1) {
-        Ok(th) => th,
+    let tid = match check_live_thread_tid(s, 1) {
+        Ok(tid) => tid,
         Err(ret) => return ret,
     };
-    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` userdata.
-    let ret = unsafe { native_thread::uv_thread_setpriority((*th).tid, prio) };
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
+    let ret = unsafe { native_thread::uv_thread_setpriority(tid, prio) };
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -504,15 +508,14 @@ fn luv_thread_getcpu(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getname(s: LuvStack) -> i32 {
-    let th = match check_live_thread(s, 1) {
-        Ok(th) => th,
+    let mut tid = match check_live_thread_tid(s, 1) {
+        Ok(tid) => tid,
         Err(ret) => return ret,
     };
     let mut buf = [0u8; 64];
-    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` userdata.
-    let ret = unsafe {
-        native_thread::uv_thread_getname(&raw mut (*th).tid, buf.as_mut_ptr().cast(), buf.len())
-    };
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
+    let ret =
+        unsafe { native_thread::uv_thread_getname(&mut tid, buf.as_mut_ptr().cast(), buf.len()) };
     if ret < 0 {
         return s.push_error(ret);
     }

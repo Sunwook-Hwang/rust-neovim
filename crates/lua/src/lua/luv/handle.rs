@@ -562,18 +562,42 @@ pub(super) fn start_simple_handle(
     s.push_result(status)
 }
 
+/// Start a handle with callback at `cb_idx` and two start arguments (`poll_start`, `udp_recv_start`).
+pub(super) fn start_handle_arg2<A, B>(
+    s: LuvStack,
+    kind: HandleKind,
+    cb_idx: i32,
+    a: A,
+    b: B,
+    start: unsafe extern "C" fn(*mut c_void, A, B) -> i32,
+) -> i32 {
+    // SAFETY: `check_kind` validates the live handle before anchoring its callback and starting it.
+    let status = unsafe {
+        let raw = check_kind(s, 1, kind);
+        set_callback(s, &mut *data(raw), CallbackSlot::Event, cb_idx);
+        start(raw, a, b)
+    };
+    s.push_result(status)
+}
+
 /// Invoke a 1-argument libuv status operation on a validated handle (`stop`, `again`, etc.).
 pub(super) fn run_handle_op(
     s: LuvStack,
     kind: HandleKind,
     op: unsafe extern "C" fn(*mut c_void) -> i32,
 ) -> i32 {
+    s.push_result(query_mut(s, kind, op))
+}
+
+/// Invoke a 1-argument libuv operation taking `(*mut c_void, A) -> R` on a validated handle.
+pub(super) fn call_handle_arg<A, R>(
+    s: LuvStack,
+    kind: HandleKind,
+    arg: A,
+    op: unsafe extern "C" fn(*mut c_void, A) -> R,
+) -> R {
     // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    let status = unsafe {
-        let raw = check_kind(s, 1, kind);
-        op(raw)
-    };
-    s.push_result(status)
+    unsafe { op(check_kind(s, 1, kind), arg) }
 }
 
 /// Invoke a libuv handle operation taking a NUL-terminated string argument (`pipe_bind`, `udp_set_multicast_interface`).
@@ -583,11 +607,9 @@ pub(super) fn run_handle_cstr_op(
     arg_idx: i32,
     op: unsafe extern "C" fn(*mut c_void, *const core::ffi::c_char) -> i32,
 ) -> i32 {
-    let raw = check_kind(s, 1, kind);
+    let _ = check_kind(s, 1, kind);
     let arg = s.check_cstr_ptr(arg_idx);
-    // SAFETY: `check_kind` validates `raw` and `check_cstr_ptr` returns a NUL-terminated Lua string.
-    let status = unsafe { op(raw, arg.cast()) };
-    s.push_result(status)
+    s.push_result(call_handle_arg(s, kind, arg.cast(), op))
 }
 
 /// Invoke a libuv handle operation taking an `i32` parameter (`open`, `nodelay`, `set_ttl`, etc.).
@@ -597,9 +619,7 @@ pub(super) fn run_handle_op_i32(
     arg: i32,
     op: unsafe extern "C" fn(*mut c_void, i32) -> i32,
 ) -> i32 {
-    // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    let status = unsafe { op(check_kind(s, 1, kind), arg) };
-    s.push_result(status)
+    s.push_result(call_handle_arg(s, kind, arg, op))
 }
 
 /// Invoke a libuv handle operation taking `(i32, u32)` parameters (`tcp_keepalive`, `udp_open_ex`).
@@ -683,8 +703,7 @@ pub(super) fn run_handle_void_op_arg<T>(
     arg: T,
     op: unsafe extern "C" fn(*mut c_void, T),
 ) -> i32 {
-    // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    unsafe { op(check_kind(s, 1, kind), arg) };
+    call_handle_arg(s, kind, arg, op);
     0
 }
 

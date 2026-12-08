@@ -11,7 +11,6 @@ use std::ffi::{CString, OsStr};
 use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::ffi::luajit;
 use crate::runtime_rs::uv::os;
 
 #[cfg(unix)]
@@ -758,20 +757,25 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
         5 => 0u32,
         _ => s.arg_error(2, c"expected nil, integer, or table"),
     };
-    let l = s.raw();
-    // SAFETY: `l` is a valid Lua state; `luv_random` roots `buf` and `raw_req` for async requests.
+    let cb_ref = super::req::continuation(s, 3);
+    let buf = s.inner().new_userdata(buflen.max(1));
+    // SAFETY: `buf` is a freshly allocated Lua userdata of at least `buflen` bytes rooted on stack;
+    // async requests root `buf` and `raw_req` via `req::root_data`.
     unsafe {
-        let ctx = super::context(s);
-        let cb_ref = super::req::continuation(s, 3);
-        let buf = luajit::lua_newuserdata(l, buflen.max(1));
         if cb_ref == super::NOREF {
             let ret = crate::runtime_rs::uv::native::helpers::uv_random_sync(buf, buflen, flags);
             if ret < 0 {
                 return s.push_uv_error(ret, None);
             }
-            luajit::lua_pushlstring(l, buf.cast(), buflen);
+            let slice = if buflen == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(buf.cast::<u8>(), buflen)
+            };
+            s.push_bytes(slice);
             return 1;
         }
+        let ctx = super::context(s);
         let buf_idx = s.get_top();
         let raw_req = super::req::alloc(s, super::ReqKind::Random, cb_ref);
         super::req::root_data(s, &mut *super::req::data(raw_req), buf_idx);

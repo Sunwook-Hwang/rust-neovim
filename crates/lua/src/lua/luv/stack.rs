@@ -6,7 +6,6 @@
 use core::ffi::CStr;
 
 use super::{REGISTRY, SafeMethod};
-use crate::ffi::luajit as lua;
 use crate::lua::converter::State;
 use crate::lua::stack::LuaStack;
 use crate::runtime_rs::uv::error::UvError;
@@ -298,9 +297,36 @@ impl LuvStack {
 
     #[inline]
     pub(super) fn check_option(self, idx: i32, options: &[&CStr]) -> i32 {
-        let mut ptrs: Vec<*const u8> = options.iter().map(|s| s.as_ptr().cast()).collect();
-        ptrs.push(core::ptr::null());
-        // SAFETY: `self.raw()` is a live `lua_State*` and `ptrs` is NULL-terminated.
-        unsafe { lua::luaL_checkoption(self.raw(), idx, core::ptr::null(), ptrs.as_ptr()) }
+        let name = self.check_lstring(idx);
+        if let Some(pos) = find_option_index(name, options) {
+            return pos;
+        }
+        let display = String::from_utf8_lossy(name);
+        let msg = std::ffi::CString::new(format!("invalid option '{display}'"))
+            .unwrap_or_else(|_| std::ffi::CString::new("invalid option").unwrap());
+        self.arg_error(idx, &msg)
+    }
+}
+
+/// Pure Safe Rust option lookup matching `luaL_checkoption` semantics.
+pub(super) fn find_option_index(name: &[u8], options: &[&CStr]) -> Option<i32> {
+    options
+        .iter()
+        .position(|opt| opt.to_bytes() == name)
+        .map(|pos| pos as i32)
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::find_option_index;
+
+    #[test]
+    fn find_option_index_matches_exact_bytes() {
+        let opts = &[c"default", c"once", c"nowait"];
+        assert_eq!(find_option_index(b"default", opts), Some(0));
+        assert_eq!(find_option_index(b"once", opts), Some(1));
+        assert_eq!(find_option_index(b"nowait", opts), Some(2));
+        assert_eq!(find_option_index(b"unknown", opts), None);
+        assert_eq!(find_option_index(b"", opts), None);
     }
 }

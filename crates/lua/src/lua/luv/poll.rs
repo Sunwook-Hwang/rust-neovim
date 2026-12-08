@@ -94,13 +94,14 @@ fn luv_poll_start(s: LuvStack) -> i32 {
             None => s.arg_error(2, c"invalid poll event option"),
         }
     };
-    // SAFETY: `handle::check_kind` validates `uv_poll` before setting its callback and starting it.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Poll);
-        handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 3);
-        libuv::uv_poll_start(raw, events, poll_cb)
-    };
-    s.push_result(status)
+    handle::start_handle_arg2(
+        s,
+        HandleKind::Poll,
+        3,
+        events,
+        poll_cb as unsafe extern "C" fn(*mut c_void, i32, i32),
+        libuv::uv_poll_start,
+    )
 }
 
 fn luv_poll_stop(s: LuvStack) -> i32 {
