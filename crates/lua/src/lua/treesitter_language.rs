@@ -9,18 +9,19 @@ pub extern "C-unwind" fn reovim_ts_has_language(lua: LuaStack) -> i32 {
     1
 }
 
-/// Validates that argument `index` names a registered Tree-sitter language and returns its pointer.
-pub(super) fn reovim_ts_language_check(lua: LuaStack, index: i32) -> *mut c_void {
+/// Validates that argument `index` names a registered Tree-sitter language and returns its handle.
+pub(super) fn reovim_ts_language_check(lua: LuaStack, index: i32) -> TsLanguageRef {
     let name_bytes = lua.check_lstring(index);
     let language = retired::reovim_ts_language_lookup(name_bytes);
     if language.is_null() {
         let msg = format!("no such language: {}", String::from_utf8_lossy(name_bytes));
         lua.raise_error(&msg);
     }
-    language
+    // SAFETY: `reovim_ts_language_lookup` only returns non-null validated `TSLanguage*` pointers.
+    unsafe { TsLanguageRef::from_raw(language) }
 }
 
-fn load_language_object(lua: LuaStack, path: &[u8], name: &[u8], symbol: &[u8]) -> *const c_void {
+fn load_language_object(lua: LuaStack, path: &[u8], name: &[u8], symbol: &[u8]) -> TsLanguageRef {
     let path_cstr = std::ffi::CString::new(path).unwrap_or_else(|_| {
         let msg = format!(
             "Failed to load parser for language '{}': invalid path",
@@ -72,7 +73,7 @@ fn load_language_object(lua: LuaStack, path: &[u8], name: &[u8], symbol: &[u8]) 
             lua.raise_error(&msg);
         }
         library.keep_loaded();
-        language
+        TsLanguageRef::from_raw(language)
     }
 }
 
@@ -93,8 +94,7 @@ pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
     } else {
         load_language_object(lua, &path, &name, &symbol)
     };
-    // SAFETY: `language` is a non-null `TSLanguage*` returned by `load_language_object`.
-    let version = unsafe { ts_language_abi_version(language) };
+    let version = language.abi_version();
     if !(retired::TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION
         ..=retired::TREE_SITTER_LANGUAGE_VERSION)
         .contains(&version)
@@ -108,7 +108,7 @@ pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
         );
         lua.raise_error(&msg);
     }
-    retired::reovim_ts_language_insert(&name, language.cast_mut());
+    retired::reovim_ts_language_insert(&name, language.as_ptr().cast_mut());
     lua.push_bool(true);
     1
 }
@@ -133,7 +133,7 @@ use crate::ffi::treesitter::{
 /// # Safety
 /// Language metadata and symbol arrays obey the Tree-sitter API lifetime contract.
 pub extern "C-unwind" fn reovim_ts_inspect_language(lua: LuaStack) -> i32 {
-    let language = reovim_ts_language_check(lua, 1);
+    let language = reovim_ts_language_check(lua, 1).as_ptr();
     // SAFETY: `language` is a valid `TSLanguage*` whose symbol/field/metadata pointers are static.
     unsafe {
         lua.create_table(0, 2);

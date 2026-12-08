@@ -77,7 +77,7 @@ const LUA_REG_END: LuaLReg = LuaLReg {
 static LANGS: std::sync::Mutex<Vec<(Vec<u8>, usize)>> = std::sync::Mutex::new(Vec::new());
 
 struct ReaperState {
-    queue: Vec<usize>,
+    queue: Vec<super::OwnedTsTree>,
     in_flight: usize,
     started: bool,
     shutdown: bool,
@@ -112,7 +112,7 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
         .name("ts-tree-reaper".into())
         .stack_size(256 * 1024)
         .spawn(|| {
-            let mut batch: Vec<usize> = Vec::with_capacity(64);
+            let mut batch: Vec<super::OwnedTsTree> = Vec::with_capacity(64);
             loop {
                 {
                     let mut guard = match TREE_REAPER.state.lock() {
@@ -131,11 +131,7 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
                     core::mem::swap(&mut guard.queue, &mut batch);
                     guard.in_flight = batch.len();
                 }
-                for raw in batch.drain(..) {
-                    unsafe {
-                        crate::ffi::treesitter::ts_tree_delete(raw as *mut c_void);
-                    }
-                }
+                batch.clear();
                 {
                     let mut guard = match TREE_REAPER.state.lock() {
                         Ok(g) => g,
@@ -161,7 +157,7 @@ fn ensure_reaper_started(guard: &mut ReaperState) -> bool {
 /// Lua GC ahead (`reovim_ts_parser_parse`).
 pub(super) const SYNC_DELETE_MIN_NODES: u32 = 100_000;
 
-pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
+pub(super) fn reaper_delete_tree(tree: super::OwnedTsTree) {
     if tree.is_null() {
         return;
     }
@@ -172,11 +168,7 @@ pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
         // the parse that follows on the main thread and the footprint keeps growing
         // (perf v3 `open_large`). Shared copies (`tree:edit()`, `tree:copy()`) count every
         // node but only drop references, so they stay cheap.
-        let large = unsafe {
-            crate::ffi::treesitter::ts_node_descendant_count(
-                crate::ffi::treesitter::ts_tree_root_node(tree),
-            ) >= SYNC_DELETE_MIN_NODES
-        };
+        let large = tree.descendant_count() >= SYNC_DELETE_MIN_NODES;
         #[cfg(feature = "alloc-hooks")]
         let uses_default_free = unsafe {
             ptr::eq(
@@ -193,7 +185,7 @@ pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
             };
             if !guard.shutdown && ensure_reaper_started(&mut guard) {
                 let was_empty = guard.queue.is_empty();
-                guard.queue.push(tree as usize);
+                guard.queue.push(tree);
                 if was_empty {
                     TREE_REAPER.worker_cv.notify_one();
                 }
@@ -201,9 +193,7 @@ pub(super) unsafe fn reaper_delete_tree(tree: *mut c_void) {
             }
         }
     }
-    unsafe {
-        crate::ffi::treesitter::ts_tree_delete(tree);
-    }
+    drop(tree);
 }
 
 pub(super) fn reaper_drain(shutdown: bool) {

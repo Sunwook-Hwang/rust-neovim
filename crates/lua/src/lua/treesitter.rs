@@ -500,9 +500,118 @@ binding!(reovim_ts_tree_copy, (s), {
     reovim_ts_push_tree(lua, copy);
     1
 });
+/// Validated handle to a static immutable `TSLanguage*` (registered or freshly dlopen'd).
+#[derive(Clone, Copy)]
+pub(super) struct TsLanguageRef(*const c_void);
+
+// SAFETY: `TSLanguage*` is a static immutable descriptor table safe to share across threads.
+unsafe impl Send for TsLanguageRef {}
+
+impl TsLanguageRef {
+    /// # Safety
+    /// `ptr` must be a valid non-null `TSLanguage*` with static lifetime.
+    pub(super) const unsafe fn from_raw(ptr: *const c_void) -> Self {
+        Self(ptr)
+    }
+
+    pub(super) const fn as_ptr(self) -> *const c_void {
+        self.0
+    }
+
+    pub(super) fn abi_version(self) -> u32 {
+        // SAFETY: `self.0` is a validated non-null `TSLanguage*`.
+        unsafe { crate::ffi::treesitter::ts_language_abi_version(self.0) }
+    }
+}
+
+/// RAII owner of an exclusively owned `TSTree*`, movable across threads (async parse + reaper).
+pub(super) struct OwnedTsTree(*mut c_void);
+
+// SAFETY: Exclusively owned `TSTree*` may move across threads.
+unsafe impl Send for OwnedTsTree {}
+
+impl OwnedTsTree {
+    pub(super) const fn empty() -> Self {
+        Self(ptr::null_mut())
+    }
+
+    /// # Safety
+    /// `ptr` must be null or an exclusively owned `TSTree*` allocated by tree-sitter.
+    pub(super) const unsafe fn from_raw(ptr: *mut c_void) -> Self {
+        Self(ptr)
+    }
+
+    pub(super) fn is_null(&self) -> bool {
+        self.0.is_null()
+    }
+
+    pub(super) fn as_ptr(&self) -> *const c_void {
+        self.0.cast_const()
+    }
+
+    pub(super) fn into_raw(mut self) -> *mut c_void {
+        core::mem::replace(&mut self.0, ptr::null_mut())
+    }
+
+    pub(super) fn descendant_count(&self) -> u32 {
+        if self.0.is_null() {
+            return 0;
+        }
+        // SAFETY: `self.0` is a live owned `TSTree*`.
+        unsafe { crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(self.0)) }
+    }
+}
+
+impl Drop for OwnedTsTree {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` is an exclusively owned `TSTree*`.
+            unsafe { crate::ffi::treesitter::ts_tree_delete(self.0) };
+            self.0 = ptr::null_mut();
+        }
+    }
+}
+
+/// RAII owner of an exclusively owned `TSParser*` with automatic cleanup on early return/error.
+pub(super) struct OwnedTsParser(*mut c_void);
+
+impl OwnedTsParser {
+    /// Allocates a new `TSParser*` and binds `lang`, freeing the parser if binding fails.
+    pub(super) fn new_with_language(lang: TsLanguageRef) -> Option<Self> {
+        // SAFETY: `ts_parser_new` allocates a fresh parser and `lang` is a validated `TSLanguage*`.
+        unsafe {
+            let parser = Self(crate::ffi::treesitter::ts_parser_new());
+            if parser.0.is_null()
+                || !crate::ffi::treesitter::ts_parser_set_language(parser.0, lang.as_ptr())
+            {
+                return None;
+            }
+            Some(parser)
+        }
+    }
+
+    pub(super) fn as_ptr(&self) -> *mut c_void {
+        self.0
+    }
+
+    pub(super) fn into_raw(mut self) -> *mut c_void {
+        core::mem::replace(&mut self.0, ptr::null_mut())
+    }
+}
+
+impl Drop for OwnedTsParser {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by `ts_parser_new` and is uniquely owned here.
+            unsafe { ts_parser_delete(self.0) };
+            self.0 = ptr::null_mut();
+        }
+    }
+}
+
 binding!(reovim_ts_tree_gc, (s), {
     let t = tree(LuaStack::from_raw(s));
-    retired::reaper_delete_tree(t.cast_mut());
+    retired::reaper_delete_tree(OwnedTsTree::from_raw(t.cast_mut()));
     0
 });
 binding!(reovim_ts_tree_tostring, (s), {
@@ -1074,13 +1183,19 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
             }
             return 0;
         }
+        let owned_tree = OwnedTsTree::from_raw(new_tree);
+        let fresh_gc_kib = if old_tree.is_null() {
+            large_tree_gc_step_kib(owned_tree.descendant_count())
+        } else {
+            None
+        };
         let mut length = 0;
         let changed = if old_tree.is_null() {
-            ts_tree_included_ranges(new_tree, &mut length)
+            ts_tree_included_ranges(owned_tree.as_ptr(), &mut length)
         } else {
-            ts_tree_get_changed_ranges(old_tree, new_tree, &mut length)
+            ts_tree_get_changed_ranges(old_tree, owned_tree.as_ptr(), &mut length)
         };
-        reovim_ts_push_tree(lua, new_tree);
+        reovim_ts_push_tree(lua, owned_tree.into_raw());
         let slice = if changed.is_null() || length == 0 {
             &[]
         } else {
@@ -1088,8 +1203,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
         };
         push_ranges(lua, slice, bytes);
         xfree(changed.cast());
-        if old_tree.is_null() {
-            step_gc_for_large_tree(lua, new_tree);
+        if let Some(kib) = fresh_gc_kib {
+            lua.gc_step(kib);
         }
         2
     }
@@ -1120,14 +1235,6 @@ pub(super) const fn large_tree_gc_step_kib(nodes: u32) -> Option<i32> {
     Some(capped as i32)
 }
 
-unsafe fn step_gc_for_large_tree(lua: LuaStack, tree: *const c_void) {
-    // SAFETY: `tree` is a valid newly parsed `TSTree*`.
-    let nodes =
-        unsafe { crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(tree)) };
-    if let Some(kib) = large_tree_gc_step_kib(nodes) {
-        lua.gc_step(kib);
-    }
-}
 pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
     let node = node_check(lua, 1);
     let query = reovim_ts_query_check(lua, 2);

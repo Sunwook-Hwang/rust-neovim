@@ -11,7 +11,7 @@ pub struct Registration {
 }
 use crate::ffi::{
     luajit::{luaL_newmetatable, luaL_register},
-    treesitter::{ts_parser_new, ts_parser_set_language, ts_query_new, ts_set_allocator},
+    treesitter::{ts_query_new, ts_set_allocator},
 };
 pub fn reovim_ts_load_wasm(lua: LuaStack) -> ! {
     lua.raise_error("Not supported")
@@ -21,21 +21,11 @@ pub extern "C-unwind" fn reovim_ts_add_object(lua: LuaStack) -> i32 {
 }
 pub extern "C-unwind" fn reovim_ts_push_parser(lua: LuaStack) -> i32 {
     let lang = language::reovim_ts_language_check(lua, 1);
-    // SAFETY: `lang` is a valid `TSLanguage*` returned by `reovim_ts_language_check`.
-    let parser = unsafe {
-        let p = ts_parser_new();
-        if ts_parser_set_language(p, lang) {
-            p
-        } else {
-            ts_parser_delete(p);
-            ptr::null_mut()
-        }
-    };
-    if parser.is_null() {
+    let Some(parser) = OwnedTsParser::new_with_language(lang) else {
         let name = String::from_utf8_lossy(lua.check_lstring(1)).into_owned();
         lua.raise_error(&format!("Failed to load language : {name}"));
-    }
-    push_ts_ptr(lua, parser, TsMeta::Parser);
+    };
+    push_ts_ptr(lua, parser.into_raw(), TsMeta::Parser);
     1
 }
 /// # Safety
@@ -52,7 +42,7 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
     // SAFETY: `lang` is a valid `TSLanguage*`; `source` is rooted on the Lua stack for this call.
     let query = unsafe {
         ts_query_new(
-            lang,
+            lang.as_ptr(),
             source.as_ptr(),
             source.len() as u32,
             &mut offset,

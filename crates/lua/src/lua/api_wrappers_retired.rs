@@ -25,9 +25,7 @@ use super::{
     },
 };
 use crate::ffi::luajit::{
-    lua_concat, lua_createtable, lua_error, lua_gettop, lua_pushboolean, lua_pushcclosure,
-    lua_pushlstring, lua_pushnumber, lua_pushstring, lua_setfield, lua_settop, lua_toboolean,
-    lua_tolstring, lua_tonumber, lua_type, luaL_error, luaL_where,
+    lua_createtable, lua_gettop, lua_pushcclosure, lua_setfield, lua_settop, luaL_error,
 };
 use crate::lua::converter::executor::retired::active_lstate;
 use crate::{
@@ -126,7 +124,7 @@ api_read_scalar!(
 #[inline(always)]
 unsafe fn nlua_read_Boolean(state: *mut State, idx: i32) -> bool {
     // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
-    unsafe { lua_toboolean(state, idx) != 0 }
+    unsafe { LuaStack::from_raw(state).to_bool(idx) }
 }
 
 #[cold]
@@ -359,18 +357,16 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             present: 0,
             clear: false,
         };
-        if lua_type(lstate, 1) == LUA_TSTRING
-            && try_parse_augroup_opts(LuaStack::from_raw(lstate), 2, &mut opts)
-        {
-            let mut len = 0usize;
-            let ptr = lua_tolstring(lstate, 1, &mut len);
+        let lua = LuaStack::from_raw(lstate);
+        if lua.type_at(1) == LUA_TSTRING && try_parse_augroup_opts(lua, 2, &mut opts) {
+            let name_bytes = lua.bytes_at(1);
             let save_active_lstate = *active_lstate.get();
             *active_lstate.get() = lstate;
             let ret = reovim_ui::api::autocmd::entry_nvim_create_augroup(
                 LUA_INTERNAL_CALL,
                 ApiString {
-                    data: ptr.cast_mut(),
-                    size: len,
+                    data: name_bytes.as_ptr().cast_mut(),
+                    size: name_bytes.len(),
                 },
                 &opts,
                 &mut err,
@@ -379,7 +375,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             if err.kind != -1 {
                 return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
             }
-            lua_pushnumber(lstate, ret as f64);
+            lua.push_number(ret as f64);
             return 1;
         }
         let mut arena = Arena {
@@ -414,7 +410,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
                 (&raw const arg2).cast(),
                 &mut err,
             );
-            lua_pushnumber(lstate, ret as f64);
+            lua.push_number(ret as f64);
             *active_lstate.get() = save_active_lstate;
         }
         nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
@@ -524,7 +520,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_add_highlight(lstate: *mut State) 
         if err.kind != -1 {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
-        lua_pushnumber(lstate, ret as f64);
+        LuaStack::from_raw(lstate).push_number(ret as f64);
         1
     }
 }
@@ -622,39 +618,37 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
                         ok = false;
                         break;
                     }
-                    crate::ffi::luajit::lua_rawgeti(lstate, -1, 1);
-                    if lua_type(lstate, -1) != LUA_TSTRING {
+                    lua.raw_geti(-1, 1);
+                    if lua.type_at(-1) != LUA_TSTRING {
                         ok = false;
                         break;
                     }
-                    let mut l0 = 0usize;
-                    let p0 = lua_tolstring(lstate, -1, &mut l0);
+                    let b0 = lua.bytes_at(-1);
                     pairs[i][0] = ApiObject {
                         kind: 4,
                         data: crate::decoration::ApiData {
                             string: ApiString {
-                                data: p0.cast_mut(),
-                                size: l0,
+                                data: b0.as_ptr().cast_mut(),
+                                size: b0.len(),
                             },
                         },
                     };
                     if plen == 2 {
-                        crate::ffi::luajit::lua_rawgeti(lstate, -2, 2);
-                        let t1 = lua_type(lstate, -1);
+                        lua.raw_geti(-2, 2);
+                        let t1 = lua.type_at(-1);
                         if t1 == LUA_TSTRING {
-                            let mut l1 = 0usize;
-                            let p1 = lua_tolstring(lstate, -1, &mut l1);
+                            let b1 = lua.bytes_at(-1);
                             pairs[i][1] = ApiObject {
                                 kind: 4,
                                 data: crate::decoration::ApiData {
                                     string: ApiString {
-                                        data: p1.cast_mut(),
-                                        size: l1,
+                                        data: b1.as_ptr().cast_mut(),
+                                        size: b1.len(),
                                     },
                                 },
                             };
                         } else if t1 == LUA_TNUMBER {
-                            let v = lua_tonumber(lstate, -1);
+                            let v = lua.to_number(-1);
                             if (v as i64) as f64 == v {
                                 pairs[i][1] = ApiObject {
                                     kind: 2,
@@ -679,11 +673,11 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
                             },
                         },
                     };
-                    lua_settop(lstate, 3);
+                    lua.set_top(3);
                 }
-                lua_settop(lstate, 3);
+                lua.set_top(3);
                 if ok {
-                    let history = lua_toboolean(lstate, 2) != 0;
+                    let history = lua.to_bool(2);
                     let chunks_arr = ApiArray {
                         size: nchunks,
                         capacity: 8,
@@ -698,8 +692,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
                         return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
                     }
                     match ret.kind {
-                        0 => crate::ffi::luajit::lua_pushnil(lstate),
-                        2 => lua_pushnumber(lstate, ret.data.integer as f64),
+                        0 => lua.push_nil(),
+                        2 => lua.push_number(ret.data.integer as f64),
                         _ => nlua_push_Object(lstate, &mut ret, 3),
                     }
                     return 1;
@@ -763,10 +757,11 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
         ) {
             return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
         }
-        crate::ffi::luajit::lua_checkstack(lstate, 32);
-        let base = lua_gettop(lstate);
-        // Pin outer table at `base + 1` so we can simply `lua_settop(lstate, base + 1)` at exit.
-        lua_createtable(lstate, 0, reovim_options::options::OPTION_INFO_COUNT as i32);
+        let lua = LuaStack::from_raw(lstate);
+        lua.check_stack(32);
+        let base = lua.get_top();
+        // Pin outer table at `base + 1` so we can simply `lua.set_top(base + 1)` at exit.
+        lua.create_table(0, reovim_options::options::OPTION_INFO_COUNT as i32);
         let outer_idx = base + 1;
 
         const KEYS: [&[u8]; 13] = [
@@ -788,100 +783,92 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
         const TYPES: [&[u8]; 4] = [b"nil", b"boolean", b"number", b"string"];
         let k_base = base + 2;
         for k in KEYS {
-            lua_pushlstring(lstate, k.as_ptr(), k.len());
+            lua.push_bytes(k);
         }
         let s_base = k_base + 13;
         for s in SCOPES {
-            lua_pushlstring(lstate, s.as_ptr(), s.len());
+            lua.push_bytes(s);
         }
         let t_base = s_base + 3;
         for t in TYPES {
-            lua_pushlstring(lstate, t.as_ptr(), t.len());
+            lua.push_bytes(t);
         }
         let empty_idx = t_base + 4;
-        lua_pushlstring(lstate, c"".as_ptr().cast(), 0);
+        lua.push_bytes(b"");
 
         reovim_options::options::for_each_option_info(|v| {
-            let nlen = if v.name.is_null() {
-                0
+            let name_bytes = if v.name.is_null() {
+                &[][..]
             } else {
-                core::ffi::CStr::from_ptr(v.name.cast()).count_bytes()
+                core::ffi::CStr::from_ptr(v.name.cast()).to_bytes()
             };
-            if nlen == 0 {
-                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            if name_bytes.is_empty() {
+                lua.push_value(empty_idx);
             } else {
-                lua_pushlstring(lstate, v.name, nlen);
+                lua.push_bytes(name_bytes);
             }
-            let name_slot = lua_gettop(lstate);
-            lua_createtable(lstate, 0, 13);
+            let name_slot = lua.get_top();
+            lua.create_table(0, 13);
 
             // name (reuses outer key string!)
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base);
-            crate::ffi::luajit::lua_pushvalue(lstate, name_slot);
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.push_value(k_base);
+            lua.push_value(name_slot);
+            lua.raw_set(-3);
 
             // shortname
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 1);
+            lua.push_value(k_base + 1);
             if v.shortname.is_null() || *v.shortname == 0 {
-                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+                lua.push_value(empty_idx);
             } else {
-                let slen = core::ffi::CStr::from_ptr(v.shortname.cast()).count_bytes();
-                lua_pushlstring(lstate, v.shortname, slen);
+                lua.push_cstr(core::ffi::CStr::from_ptr(v.shortname.cast()));
             }
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.raw_set(-3);
 
             // scope
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 2);
-            crate::ffi::luajit::lua_pushvalue(lstate, s_base + i32::from(v.scope_idx));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.push_value(k_base + 2);
+            lua.push_value(s_base + i32::from(v.scope_idx));
+            lua.raw_set(-3);
 
             // global_local, commalist, flaglist, was_set
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 3);
-            lua_pushboolean(lstate, i32::from(v.global_local));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 4);
-            lua_pushboolean(lstate, i32::from(v.commalist));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 5);
-            lua_pushboolean(lstate, i32::from(v.flaglist));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 6);
-            lua_pushboolean(lstate, i32::from(v.was_set));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            for (slot, val) in [
+                (3, v.global_local),
+                (4, v.commalist),
+                (5, v.flaglist),
+                (6, v.was_set),
+            ] {
+                lua.push_value(k_base + slot);
+                lua.push_bool(val);
+                lua.raw_set(-3);
+            }
 
             // last_set_sid, last_set_linenr, last_set_chan
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 7);
-            lua_pushnumber(lstate, v.last_set_sid as f64);
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 8);
-            lua_pushnumber(lstate, v.last_set_linenr as f64);
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 9);
-            lua_pushnumber(lstate, v.last_set_chan as f64);
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            for (slot, val) in [
+                (7, v.last_set_sid as f64),
+                (8, v.last_set_linenr as f64),
+                (9, v.last_set_chan as f64),
+            ] {
+                lua.push_value(k_base + slot);
+                lua.push_number(val);
+                lua.raw_set(-3);
+            }
 
             // type
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 10);
-            crate::ffi::luajit::lua_pushvalue(lstate, t_base + i32::from(v.type_idx));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.push_value(k_base + 10);
+            lua.push_value(t_base + i32::from(v.type_idx));
+            lua.raw_set(-3);
 
             // default
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 11);
+            lua.push_value(k_base + 11);
             match v.default.kind {
-                0 => crate::ffi::luajit::lua_pushnil(lstate),
-                1 => lua_pushboolean(lstate, i32::from(v.default.data.boolean)),
-                2 => lua_pushnumber(lstate, v.default.data.integer as f64),
+                0 => lua.push_nil(),
+                1 => lua.push_bool(v.default.data.boolean),
+                2 => lua.push_number(v.default.data.integer as f64),
                 4 => {
                     let s = v.default.data.string;
                     if s.size == 0 || s.data.is_null() {
-                        crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+                        lua.push_value(empty_idx);
                     } else {
-                        lua_pushlstring(lstate, s.data, s.size);
+                        lua.push_bytes(core::slice::from_raw_parts(s.data, s.size));
                     }
                 }
                 _ => {
@@ -889,18 +876,18 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
                     nlua_push_Object(lstate, &mut def, 3);
                 }
             }
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.raw_set(-3);
 
             // allows_duplicates
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 12);
-            lua_pushboolean(lstate, i32::from(v.allows_duplicates));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.push_value(k_base + 12);
+            lua.push_bool(v.allows_duplicates);
+            lua.raw_set(-3);
 
             // outer[name] = inner
-            crate::ffi::luajit::lua_rawset(lstate, outer_idx);
+            lua.raw_set(outer_idx);
         });
 
-        lua_settop(lstate, outer_idx);
+        lua.set_top(outer_idx);
         1
     }
 }
@@ -935,13 +922,14 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
     // SAFETY: Caller verified `lstate` is valid and `buffer` is null or a valid `buf_T*`.
     // Pushes one Lua table onto `lstate` using 15 stack-pinned field keys and `lua_rawset`.
     unsafe {
-        crate::ffi::luajit::lua_checkstack(lstate, 32);
-        let base = lua_gettop(lstate);
+        let lua = LuaStack::from_raw(lstate);
+        lua.check_stack(32);
+        let base = lua.get_top();
         let count = reovim_features::completion::metadata::commands_count(buffer);
-        lua_createtable(lstate, 0, count as i32);
+        lua.create_table(0, count as i32);
         let outer_idx = base + 1;
         if count == 0 {
-            set_empty_dict_metatable(LuaStack::from_raw(lstate));
+            set_empty_dict_metatable(lua);
             return;
         }
         const KEYS: [&[u8]; 15] = [
@@ -963,74 +951,63 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
         ];
         let k_base = base + 2;
         for k in KEYS {
-            lua_pushlstring(lstate, k.as_ptr(), k.len());
+            lua.push_bytes(k);
         }
         let empty_idx = k_base + 15;
-        lua_pushlstring(lstate, c"".as_ptr().cast(), 0);
+        lua.push_bytes(b"");
         let zero_idx = empty_idx + 1;
-        lua_pushlstring(lstate, b"0".as_ptr(), 1);
+        lua.push_bytes(b"0");
         let pct_idx = zero_idx + 1;
-        lua_pushlstring(lstate, b"%".as_ptr(), 1);
+        lua.push_bytes(b"%");
         let dot_idx = pct_idx + 1;
-        lua_pushlstring(lstate, b".".as_ptr(), 1);
+        lua.push_bytes(b".");
 
         let mut num_buf = [0u8; 24];
         reovim_features::completion::metadata::for_each_command(buffer, |v| {
-            let nlen = if v.name.is_null() {
-                0
+            let name_bytes = if v.name.is_null() {
+                &[][..]
             } else {
-                core::ffi::CStr::from_ptr(v.name.cast()).count_bytes()
+                core::ffi::CStr::from_ptr(v.name.cast()).to_bytes()
             };
-            if nlen == 0 {
-                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            if name_bytes.is_empty() {
+                lua.push_value(empty_idx);
             } else {
-                lua_pushlstring(lstate, v.name, nlen);
+                lua.push_bytes(name_bytes);
             }
-            let name_slot = lua_gettop(lstate);
-            lua_createtable(lstate, 0, 15);
+            let name_slot = lua.get_top();
+            lua.create_table(0, 15);
 
             // name
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base);
-            crate::ffi::luajit::lua_pushvalue(lstate, name_slot);
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.push_value(k_base);
+            lua.push_value(name_slot);
+            lua.raw_set(-3);
 
             // definition
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 1);
+            lua.push_value(k_base + 1);
             if v.definition.is_null() || *v.definition == 0 {
-                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+                lua.push_value(empty_idx);
             } else {
-                let dlen = core::ffi::CStr::from_ptr(v.definition.cast()).count_bytes();
-                lua_pushlstring(lstate, v.definition, dlen);
+                lua.push_cstr(core::ffi::CStr::from_ptr(v.definition.cast()));
             }
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.raw_set(-3);
 
             // script_id
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 2);
-            lua_pushnumber(lstate, v.script_id as f64);
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.push_value(k_base + 2);
+            lua.push_number(v.script_id as f64);
+            lua.raw_set(-3);
 
             // bang, bar, register, keepscript
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 3);
-            lua_pushboolean(lstate, i32::from(v.bang));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 4);
-            lua_pushboolean(lstate, i32::from(v.bar));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 5);
-            lua_pushboolean(lstate, i32::from(v.register));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
-
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 6);
-            lua_pushboolean(lstate, i32::from(v.keepscript));
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            for (slot, val) in [(3, v.bang), (4, v.bar), (5, v.register), (6, v.keepscript)] {
+                lua.push_value(k_base + slot);
+                lua.push_bool(val);
+                lua.raw_set(-3);
+            }
 
             // preview
             if v.preview_ref != -2 {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 7);
+                lua.push_value(k_base + 7);
                 super::executor::retired::nlua_pushref(lstate, v.preview_ref);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.raw_set(-3);
             }
 
             // callback
@@ -1038,87 +1015,79 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
                 let engine = crate::script::ScriptEngine::Native;
                 let copied = crate::script::copy_ref(engine, v.native_ref);
                 let mut obj = crate::script::api_object::script_ref_object(engine, copied);
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 8);
+                lua.push_value(k_base + 8);
                 nlua_push_Object(lstate, &mut obj, 3);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.raw_set(-3);
                 api_luarefs_free_object(obj);
             } else if v.lua_ref != -2 {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 8);
+                lua.push_value(k_base + 8);
                 super::executor::retired::nlua_pushref(lstate, v.lua_ref);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.raw_set(-3);
             }
 
             // nargs
-            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 9);
+            lua.push_value(k_base + 9);
             if v.nargs == 0 {
-                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+                lua.push_value(empty_idx);
             } else if v.nargs == b'0' {
-                crate::ffi::luajit::lua_pushvalue(lstate, zero_idx);
+                lua.push_value(zero_idx);
             } else {
-                let byte = v.nargs;
-                lua_pushlstring(lstate, &byte, 1);
+                lua.push_bytes(&[v.nargs]);
             }
-            crate::ffi::luajit::lua_rawset(lstate, -3);
+            lua.raw_set(-3);
 
             // complete
             if v.completion_ref != -2 {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 10);
+                lua.push_value(k_base + 10);
                 super::executor::retired::nlua_pushref(lstate, v.completion_ref);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.raw_set(-3);
             } else if !v.complete_name.is_null() {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 10);
-                let clen = core::ffi::CStr::from_ptr(v.complete_name.cast()).count_bytes();
-                lua_pushlstring(lstate, v.complete_name, clen);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.push_value(k_base + 10);
+                lua.push_cstr(core::ffi::CStr::from_ptr(v.complete_name.cast()));
+                lua.raw_set(-3);
             }
 
             // complete_arg
             if !v.complete_arg.is_null() {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 11);
-                let alen = core::ffi::CStr::from_ptr(v.complete_arg.cast()).count_bytes();
-                lua_pushlstring(lstate, v.complete_arg, alen);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.push_value(k_base + 11);
+                lua.push_cstr(core::ffi::CStr::from_ptr(v.complete_arg.cast()));
+                lua.raw_set(-3);
             }
 
             // count
             if let Some(c) = v.count {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 12);
+                lua.push_value(k_base + 12);
                 if c < 0 {
-                    crate::ffi::luajit::lua_pushvalue(lstate, zero_idx);
+                    lua.push_value(zero_idx);
                 } else {
-                    let s = format_u64_stack(c as u64, &mut num_buf);
-                    lua_pushlstring(lstate, s.as_ptr(), s.len());
+                    lua.push_bytes(format_u64_stack(c as u64, &mut num_buf));
                 }
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.raw_set(-3);
             }
 
             // range
             if v.range_kind != 0 {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 13);
+                lua.push_value(k_base + 13);
                 match v.range_kind {
-                    1 => crate::ffi::luajit::lua_pushvalue(lstate, pct_idx),
-                    2 => crate::ffi::luajit::lua_pushvalue(lstate, dot_idx),
-                    _ => {
-                        let s = format_u64_stack(v.range_num as u64, &mut num_buf);
-                        lua_pushlstring(lstate, s.as_ptr(), s.len());
-                    }
+                    1 => lua.push_value(pct_idx),
+                    2 => lua.push_value(dot_idx),
+                    _ => lua.push_bytes(format_u64_stack(v.range_num as u64, &mut num_buf)),
                 }
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.raw_set(-3);
             }
 
             // addr
             if !v.addr.is_null() {
-                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 14);
-                let alen = core::ffi::CStr::from_ptr(v.addr.cast()).count_bytes();
-                lua_pushlstring(lstate, v.addr, alen);
-                crate::ffi::luajit::lua_rawset(lstate, -3);
+                lua.push_value(k_base + 14);
+                lua.push_cstr(core::ffi::CStr::from_ptr(v.addr.cast()));
+                lua.raw_set(-3);
             }
 
             // outer[name] = inner
-            crate::ffi::luajit::lua_rawset(lstate, outer_idx);
+            lua.raw_set(outer_idx);
         });
 
-        lua_settop(lstate, outer_idx);
+        lua.set_top(outer_idx);
     }
 }
 
@@ -1203,7 +1172,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
         let lua = LuaStack::from_raw(lstate);
         let mut builtin = false;
         if lua.type_at(1) == LUA_TNUMBER && try_parse_get_commands_opts(lua, 2, &mut builtin) {
-            let num = lua_tonumber(lstate, 1);
+            let num = lua.to_number(1);
             if (num as i32) as f64 == num {
                 let handle = num as i32;
                 if handle == -1 {
