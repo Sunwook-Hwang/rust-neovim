@@ -36,15 +36,54 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
         }
     }
 }
-environment!(f_environ,reovim_f_environ,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{
-  let _=args;crate::value::reovim_tv_dict_alloc_ret(ret);let size=funcs_retired::native::os_get_fullenv_size();let env=crate::allocation::xmalloc(core::mem::size_of::<*mut u8>()*(size+1)).cast::<*mut u8>();*env.add(size)=ptr::null_mut();funcs_retired::native::os_copy_fullenv(env,size);
-  for i in (0..size).rev(){let text=*env.add(i);let mut end=text.add(usize::from(*text==b'='));while *end!=0 && *end!=b'='{end=end.add(1);}assert_eq!(*end,b'=');let len=end.offset_from(text);assert!(len>0);let value=end.add(1);let saved=*end;*end=0;
-   let key=if MICROSOFT{environment_funcs_retired::reovim_environment_uppercase(text)}else{duplicate(text,len as usize)};*end=saved;
-   if !crate::value::reovim_tv_dict_find((*ret).data.dict,key,len).is_null(){crate::allocation::xfree(key.cast());continue;}
-   crate::value::reovim_tv_dict_add_str_len((*ret).data.dict,key,len as usize,value,-1);crate::allocation::xfree(key.cast());
-  }funcs_retired::native::os_free_fullenv(env);
- }
+/// Pure Safe Rust split of a `KEY=VALUE` environment string into `(key, value)` slices.
+/// Preserves leading `=` on Windows drive-current-directory entries (e.g. `=C:=C:\`).
+pub fn split_env_entry_bytes(entry: &[u8]) -> Option<(&[u8], &[u8])> {
+    let search_start = usize::from(entry.first() == Some(&b'='));
+    let rel = entry.get(search_start..)?.iter().position(|&b| b == b'=')?;
+    let eq = search_start + rel;
+    if eq == 0 {
+        return None;
+    }
+    Some((&entry[..eq], &entry[eq + 1..]))
+}
+
+environment!(f_environ, reovim_f_environ, (args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: Caller passes valid `ret`; `os_copy_fullenv` populates `size` NUL-terminated entries.
+    unsafe {
+        let _ = args;
+        crate::value::reovim_tv_dict_alloc_ret(ret);
+        let size = funcs_retired::native::os_get_fullenv_size();
+        let env = crate::allocation::xmalloc(core::mem::size_of::<*mut u8>() * (size + 1))
+            .cast::<*mut u8>();
+        *env.add(size) = ptr::null_mut();
+        funcs_retired::native::os_copy_fullenv(env, size);
+        for i in (0..size).rev() {
+            let text = *env.add(i);
+            let entry = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+            let Some((key_bytes, val_bytes)) = split_env_entry_bytes(entry) else {
+                continue;
+            };
+            let len = key_bytes.len();
+            let value = text.add(len + 1);
+            let saved = *text.add(len);
+            *text.add(len) = 0;
+            let key = if MICROSOFT {
+                environment_funcs_retired::reovim_environment_uppercase(text)
+            } else {
+                duplicate(text, len)
+            };
+            *text.add(len) = saved;
+            if !crate::value::reovim_tv_dict_find((*ret).data.dict, key, len as isize).is_null() {
+                crate::allocation::xfree(key.cast());
+                continue;
+            }
+            let _ = val_bytes;
+            crate::value::reovim_tv_dict_add_str_len((*ret).data.dict, key, len, value, -1);
+            crate::allocation::xfree(key.cast());
+        }
+        funcs_retired::native::os_free_fullenv(env);
+    }
 });
 environment!(f_getenv,reovim_f_getenv,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -123,3 +162,26 @@ environment!(f_reltimefloat,reovim_f_reltimefloat,(args:*mut Value,ret:*mut Valu
 
 #[path = "environment_funcs_retired.rs"]
 pub(crate) mod environment_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_env_entry_handles_plain_and_windows_drive_keys() {
+        assert_eq!(
+            split_env_entry_bytes(b"HOME=/Users/dev"),
+            Some((b"HOME".as_slice(), b"/Users/dev".as_slice()))
+        );
+        assert_eq!(
+            split_env_entry_bytes(b"EMPTY="),
+            Some((b"EMPTY".as_slice(), b"".as_slice()))
+        );
+        assert_eq!(
+            split_env_entry_bytes(b"=C:=C:\\work"),
+            Some((b"=C:".as_slice(), b"C:\\work".as_slice()))
+        );
+        assert_eq!(split_env_entry_bytes(b"NOEQUALS"), None);
+        assert_eq!(split_env_entry_bytes(b"="), None);
+    }
+}

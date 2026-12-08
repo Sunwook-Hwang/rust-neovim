@@ -3,6 +3,7 @@
 use self::registers_funcs_retired::*;
 use super::*;
 use crate::value::expression::text;
+use reovim_features::safe_facade::{DictMut, DictRef};
 const VIM_REGISTER: i32 = 32;
 const FLAGS: [i32; 2] = [2, 4];
 const MOTIONS: [i32; 4] = [0, 1, 2, -1];
@@ -16,15 +17,13 @@ macro_rules! register{
  };
 }
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string.
     unsafe {
         let size = garray::string_len(p) + 1;
         let out = crate::allocation::xmalloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(p, out, size);
         out
     }
-}
-unsafe fn dictionary_string(d: *mut Dict, key: *const u8, buf: *mut u8) -> *mut u8 {
-    unsafe { crate::value::reovim_tv_dict_get_string(d, key, false, buf) }
 }
 register!(getreg_get_regname,reovim_getreg_get_regname,(args:*mut Value)->i32,{
  unsafe{let mut buf=[0u8;65];let name=if (*args).kind!=UNKNOWN{let p=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());if p.is_null(){return 0;}p}else{let p=crate::value::reovim_tv_get_string_buf_chk(ptr::addr_of_mut!((*crate::value::expression::evaluator::eval_host::variable_slot(VIM_REGISTER)).value),buf.as_mut_ptr());if p.is_null(){crate::value::host::empty()}else{p}};if *name==0{i32::from(b'"')}else{i32::from(*name)}}
@@ -85,14 +84,42 @@ pub fn format_regtype_bytes(kind: i32, width: i32, out: &mut [u8; 67]) -> Option
     }
 }
 
-register!(f_getreginfo,reovim_f_getreginfo,(args:*mut Value,ret:*mut Value)->(),{
- // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{let mut name=getreg_get_regname(args);if name==0{return;}
-if name==i32::from(b'@'){name=i32::from(b'"');}crate::value::reovim_tv_dict_alloc_ret(ret);let dict=(*ret).data.dict;let list=funcs_retired::native::get_reg_contents(name,FLAGS[0]|FLAGS[1]).cast::<List>();if list.is_null(){return;}crate::value::reovim_tv_dict_add_list(dict,c"regcontents".as_ptr().cast(),11,list);
-  let mut buf=[0u8;67];let mut width=0;let kind=funcs_retired::native::get_reg_type(name,&mut width);
-  if format_regtype_bytes(kind,width,&mut buf).is_none(){std::process::abort();}
-  crate::value::reovim_tv_dict_add_str_len(dict,c"regtype".as_ptr().cast(),7,buf.as_ptr(),-1);buf[0]=registers_funcs_retired::reovim_register_unnamed_name() as u8;buf[1]=0;if name==i32::from(b'"'){crate::value::reovim_tv_dict_add_str_len(dict,c"points_to".as_ptr().cast(),9,buf.as_ptr(),-1);}else{crate::value::reovim_tv_dict_add_bool(dict,c"isunnamed".as_ptr().cast(),9,i32::from(name==i32::from(buf[0])));}
- }
+register!(f_getreginfo, reovim_f_getreginfo, (args: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: Caller passes valid `args` and `ret` typval pointers on the editor main thread.
+    unsafe {
+        let mut name = getreg_get_regname(args);
+        if name == 0 {
+            return;
+        }
+        if name == i32::from(b'@') {
+            name = i32::from(b'"');
+        }
+        crate::value::reovim_tv_dict_alloc_ret(ret);
+        let mut dict = DictMut::from_mut_ptr((*ret).data.dict).expect("dict_alloc_ret non-null");
+        let list = funcs_retired::native::get_reg_contents(name, FLAGS[0] | FLAGS[1]).cast::<List>();
+        if list.is_null() {
+            return;
+        }
+        dict.add_list_ptr("regcontents", list);
+        let mut buf = [0u8; 67];
+        let mut width = 0;
+        let kind = funcs_retired::native::get_reg_type(name, &mut width);
+        if format_regtype_bytes(kind, width, &mut buf).is_none() {
+            std::process::abort();
+        }
+        dict.add_cstr_ptr("regtype", buf.as_ptr());
+        let unnamed = registers_funcs_retired::reovim_register_unnamed_name() as u8;
+        if name == i32::from(b'"') {
+            dict.add_single_byte_str("points_to", unnamed);
+        } else {
+            crate::value::reovim_tv_dict_add_bool(
+                dict.as_mut_ptr(),
+                c"isunnamed".as_ptr().cast(),
+                9,
+                i32::from(name == i32::from(unnamed)),
+            );
+        }
+    }
 });
 register!(return_register,reovim_return_register,(name:i32,ret:*mut Value)->(),{
  unsafe{let buf=[name as u8,0];(*ret).kind=STRING;(*ret).data.string=duplicate(buf.as_ptr());}
@@ -116,11 +143,46 @@ register!(f_setreg,reovim_f_setreg,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{
   let mut append=false;let mut width=-1;let mut kind=MOTIONS[3];(*ret).data.number=1;let mut namebuf=[0u8;65];let nameptr=crate::value::reovim_tv_get_string_buf_chk(args,namebuf.as_mut_ptr());if nameptr.is_null(){return;}let mut name=*nameptr as i8;if name==0 || name==b'@' as i8{name=b'"' as i8;}
   let mut contents=ptr::null();let mut point=0i8;let mut regtype_buf=[0u8;65];let mut pointbuf=[0u8;65];
-  if (*args.add(1)).kind==DICT{let d=(*args.add(1)).data.dict;if d.is_null() || (*d).table.used==0{let mut lines=[ptr::null_mut();2];funcs_retired::native::write_reg_contents_lst(i32::from(name),lines.as_mut_ptr(),false,MOTIONS[3],-1);return;}
-   let item=crate::value::reovim_tv_dict_find(d,c"regcontents".as_ptr().cast(),-1);if !item.is_null(){contents=ptr::addr_of!((*item).value);}
-   let mut option=dictionary_string(d,c"regtype".as_ptr().cast(),regtype_buf.as_mut_ptr());if !option.is_null(){let ok=get_yank_type(&mut option,&mut kind,&mut width);if ok==0 || *option.add(1)!=0{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid value for argument %s".as_ptr().cast(),c"value".as_ptr().cast());return;}}
-   if name==b'"' as i8{option=dictionary_string(d,c"points_to".as_ptr().cast(),pointbuf.as_mut_ptr());if !option.is_null(){point=*option as i8;name=point;}}else if crate::value::reovim_tv_dict_get_number_def(d,c"isunnamed".as_ptr().cast(),0)!=0{point=name;}
-  }else{contents=args.add(1);}
+        if (*args.add(1)).kind == DICT {
+            let d_ptr = (*args.add(1)).data.dict;
+            if d_ptr.is_null() || (*d_ptr).table.used == 0 {
+                let mut lines = [ptr::null_mut(); 2];
+                funcs_retired::native::write_reg_contents_lst(
+                    i32::from(name),
+                    lines.as_mut_ptr(),
+                    false,
+                    MOTIONS[3],
+                    -1,
+                );
+                return;
+            }
+            let d = DictRef::from_ptr(d_ptr).expect("checked non-null dict");
+            if let Some(val) = d.find("regcontents") {
+                contents = val.as_raw();
+            }
+            let mut option = d.get_string_raw(c"regtype", false, regtype_buf.as_mut_ptr());
+            if !option.is_null() {
+                let ok = get_yank_type(&mut option, &mut kind, &mut width);
+                if ok == 0 || *option.add(1) != 0 {
+                    (crate::value::typval_retired::reovim_value_string_error)(
+                        c"E475: Invalid value for argument %s".as_ptr().cast(),
+                        c"value".as_ptr().cast(),
+                    );
+                    return;
+                }
+            }
+            if name == b'"' as i8 {
+                option = d.get_string_raw(c"points_to", false, pointbuf.as_mut_ptr());
+                if !option.is_null() {
+                    point = *option as i8;
+                    name = point;
+                }
+            } else if d.get_number_def(c"isunnamed", 0) != 0 {
+                point = name;
+            }
+        } else {
+            contents = args.add(1);
+        }
   let mut set_unnamed=false;if (*args.add(2)).kind!=UNKNOWN{if kind!=MOTIONS[3]{(crate::value::typval_retired::reovim_value_string_error)(c"E118: Too many arguments for function: %s".as_ptr().cast(),c"setreg".as_ptr().cast());return;}let mut optionbuf=[0u8;65];let mut option=crate::value::reovim_tv_get_string_buf_chk(args.add(2),optionbuf.as_mut_ptr()).cast_mut();if option.is_null(){return;}while *option!=0{match *option{b'a'|b'A'=>append=true,b'u'|b'"'=>set_unnamed=true,_=>{get_yank_type(&mut option,&mut kind,&mut width);}}option=option.add(1);}}
   if !contents.is_null() && (*contents).kind==LIST{let list=(*contents).data.list;let len=if list.is_null(){0}else{(*list).len} as usize;let lines=crate::allocation::xmalloc(core::mem::size_of::<*mut u8>()*((len+1)*2)).cast::<*mut u8>();let mut output=lines;let allocated=lines.add(len+2);let mut next_allocated=allocated;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};let mut failed=false;
    while !item.is_null(){let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(ptr::addr_of!((*item).value),buf.as_mut_ptr());*output=text.cast_mut();if text.is_null(){failed=true;break;}

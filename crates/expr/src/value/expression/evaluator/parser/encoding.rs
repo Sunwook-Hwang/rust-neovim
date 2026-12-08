@@ -13,109 +13,104 @@ struct Walker<const FORMAT: i32> {
     copy_id: i32,
 }
 impl<const FORMAT: i32> Walker<FORMAT> {
-    unsafe fn event(&self, event: Event) -> bool {
-        unsafe { self.output_event(&event) }
+    fn event(&self, event: Event) -> bool {
+        self.output_event(&event)
     }
-    unsafe fn simple(&self, kind: i32, value: *mut Value) -> bool {
-        unsafe {
-            if FORMAT == 3 {
-                match kind {
-                    0 => self.pack_check(),
-                    1 => self.packed(&[0xc0]),
-                    14 => self.pack_count(0, false),
-                    18 => self.pack_count(0, true),
-                    16 | 17 | 20..=22 => {}
-                    _ => return self.event(Event::new(kind, value)),
-                }
+    fn simple(&self, kind: i32, value: *mut Value) -> bool {
+        if FORMAT == 3 {
+            match kind {
+                0 => self.pack_check(),
+                1 => self.packed(&[0xc0]),
+                14 => self.pack_count(0, false),
+                18 => self.pack_count(0, true),
+                16 | 17 | 20..=22 => {}
+                _ => return self.event(Event::new(kind, value)),
+            }
+            return true;
+        }
+        if FORMAT == 4 {
+            if kind == 0 {
                 return true;
             }
-            if FORMAT == 4 {
-                if kind == 0 {
-                    return true;
-                }
-                if matches!(kind, 16 | 17 | 20..=22) {
-                    return crate::upcalls_l6_api::reovim_upcall_l6a_output_control(
-                        self.output,
-                        kind,
-                    );
-                }
+            if matches!(kind, 16 | 17 | 20..=22) {
+                // SAFETY: `self.output` is a valid API output sink for the lifetime of `Walker<4>`.
+                return unsafe {
+                    crate::upcalls_l6_api::reovim_upcall_l6a_output_control(self.output, kind)
+                };
             }
-            self.event(Event::new(kind, value))
         }
+        self.event(Event::new(kind, value))
     }
-    unsafe fn sized(&self, kind: i32, value: *mut Value, length: usize) -> bool {
-        unsafe {
-            if FORMAT == 3 && matches!(kind, 15 | 19) {
-                self.pack_count(length, kind == 19);
-                return true;
-            }
-            let mut event = Event::new(kind, value);
-            event.length = length;
-            self.event(event)
+    fn sized(&self, kind: i32, value: *mut Value, length: usize) -> bool {
+        if FORMAT == 3 && matches!(kind, 15 | 19) {
+            self.pack_count(length, kind == 19);
+            return true;
         }
+        let mut event = Event::new(kind, value);
+        event.length = length;
+        self.event(event)
     }
-    unsafe fn numeric(&self, kind: i32, value: *mut Value, number: i64) -> bool {
-        unsafe {
-            // one() already performs the pack-capacity check. Integer output
-            // has no error/frame callback and needs no general Event payload.
-            if FORMAT == 3 {
-                match kind {
-                    2 => self.packed(&[0xc2 | u8::from(number != 0)]),
-                    3 => self.pack_integer(number),
-                    _ => {
-                        let mut event = Event::new(kind, value);
-                        event.number = number;
-                        return self.event(event);
-                    }
+    fn numeric(&self, kind: i32, value: *mut Value, number: i64) -> bool {
+        // one() already performs the pack-capacity check. Integer output
+        // has no error/frame callback and needs no general Event payload.
+        if FORMAT == 3 {
+            match kind {
+                2 => self.packed(&[0xc2 | u8::from(number != 0)]),
+                3 => self.pack_integer(number),
+                _ => {
+                    let mut event = Event::new(kind, value);
+                    event.number = number;
+                    return self.event(event);
                 }
-                return true;
             }
-            if FORMAT == 4 && matches!(kind, 2..=4) {
-                return crate::upcalls_l6_api::reovim_upcall_l6a_output_numeric(
-                    self.output,
-                    kind,
-                    number,
-                );
-            }
-            let mut event = Event::new(kind, value);
-            event.number = number;
-            self.event(event)
+            return true;
         }
+        if FORMAT == 4 && matches!(kind, 2..=4) {
+            // SAFETY: `self.output` is a valid API output sink for the lifetime of `Walker<4>`.
+            return unsafe {
+                crate::upcalls_l6_api::reovim_upcall_l6a_output_numeric(self.output, kind, number)
+            };
+        }
+        let mut event = Event::new(kind, value);
+        event.number = number;
+        self.event(event)
     }
     unsafe fn text(&self, kind: i32, value: *mut Value, bytes: *const u8, length: usize) -> bool {
-        unsafe {
-            if FORMAT == 3 && matches!(kind, 6 | 7) {
-                self.pack_string(bytes, length, kind == 7);
-                return true;
-            }
-            if FORMAT == 4 && matches!(kind, 6 | 7) {
-                return crate::upcalls_l6_api::reovim_upcall_l6a_output_text(
-                    self.output,
-                    bytes,
-                    length,
-                );
-            }
-            let mut event = Event::new(kind, value);
-            event.bytes = bytes;
-            event.length = length;
-            self.event(event)
+        if FORMAT == 3 && matches!(kind, 6 | 7) {
+            let slice = if bytes.is_null() || length == 0 {
+                &[]
+            } else {
+                // SAFETY: Caller passes a valid `bytes` pointer of `length` bytes.
+                unsafe { core::slice::from_raw_parts(bytes, length) }
+            };
+            self.pack_string_slice(slice, kind == 7);
+            return true;
         }
+        if FORMAT == 4 && matches!(kind, 6 | 7) {
+            // SAFETY: `self.output` is valid for `Walker<4>` and `bytes` has `length` bytes.
+            return unsafe {
+                crate::upcalls_l6_api::reovim_upcall_l6a_output_text(self.output, bytes, length)
+            };
+        }
+        let mut event = Event::new(kind, value);
+        event.bytes = bytes;
+        event.length = length;
+        self.event(event)
     }
-    unsafe fn push(&self, value: ConversionValue) {
+    fn push(&self, value: ConversionValue) {
+        // SAFETY: `self.stack` is a valid `Stack` owned by `walk` for the lifetime of `Walker`.
         unsafe { viml::push(self.stack, value) }
     }
     // Native NOTDONE=2, successful recursion=1, failure=0.
-    unsafe fn reference(&self, container: *const c_void, id: *mut i32, kind: i32) -> i32 {
-        unsafe {
-            if *id == self.copy_id {
-                let mut event = Event::new(23, ptr::null_mut());
-                event.container = container;
-                event.container_kind = kind;
-                i32::from(self.event(event))
-            } else {
-                *id = self.copy_id;
-                2
-            }
+    fn reference(&self, container: *const c_void, id: &mut i32, kind: i32) -> i32 {
+        if *id == self.copy_id {
+            let mut event = Event::new(23, ptr::null_mut());
+            event.container = container;
+            event.container_kind = kind;
+            i32::from(self.event(event))
+        } else {
+            *id = self.copy_id;
+            2
         }
     }
     unsafe fn list(&self, value: *mut Value, list: *mut List, kind: i32) -> bool {
@@ -124,7 +119,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                 return self.simple(if kind == 2 { 18 } else { 14 }, value);
             }
             let saved = (*list).copy_id;
-            match self.reference(list.cast(), ptr::addr_of_mut!((*list).copy_id), kind) {
+            match self.reference(list.cast(), &mut (*list).copy_id, kind) {
                 0 => return false,
                 1 => return true,
                 _ => {}
@@ -205,7 +200,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         unsafe {
             let dict = *location;
             let saved = (*dict).copy_id;
-            match self.reference(dict.cast(), ptr::addr_of_mut!((*dict).copy_id), 0) {
+            match self.reference(dict.cast(), &mut (*dict).copy_id, 0) {
                 0 => return false,
                 1 => return true,
                 _ => {}
@@ -685,7 +680,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             },
         }
     }
-    unsafe fn write(&self, bytes: &[u8]) {
+    fn write(&self, bytes: &[u8]) {
+        // SAFETY: `self.output` is a valid `GArray` sink for text formats in `Walker`.
         unsafe {
             append(
                 &self.frame(),
@@ -695,54 +691,24 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             )
         }
     }
-    unsafe fn span(&self, bytes: *const u8, length: usize) {
-        unsafe { append(&self.frame(), self.output.cast(), bytes, length) }
+    fn decimal(&self, number: u64, negative: bool) {
+        let mut buf = [0u8; 21];
+        self.write(format_decimal_bytes(number, negative, &mut buf));
     }
-    unsafe fn decimal(&self, mut number: u64, negative: bool) {
-        unsafe {
-            let mut buf = [0u8; 21];
-            let mut index = buf.len();
-            loop {
-                index -= 1;
-                buf[index] = b'0' + (number % 10) as u8;
-                number /= 10;
-                if number == 0 {
-                    break;
-                }
-            }
-            if negative {
-                index -= 1;
-                buf[index] = b'-';
-            }
-            self.write(&buf[index..]);
-        }
-    }
-    unsafe fn error(&self, message: &'static core::ffi::CStr) -> bool {
+    fn error(&self, message: &'static core::ffi::CStr) -> bool {
+        // SAFETY: `message` is a static NUL-terminated format literal.
         unsafe {
             (crate::value::typval_retired::reovim_value_message)(
                 crate::value::typval_retired::reovim_value_translate(message.as_ptr().cast()),
             );
-            false
         }
+        false
     }
-    unsafe fn quoted(&self, bytes: *const u8, length: usize) {
-        unsafe {
-            self.write(b"'");
-            if !bytes.is_null() {
-                let mut start = 0;
-                for i in 0..length {
-                    if *bytes.add(i) == b'\'' {
-                        self.span(bytes.add(start), i - start + 1);
-                        self.write(b"'");
-                        start = i + 1;
-                    }
-                }
-                self.span(bytes.add(start), length - start);
-            }
-            self.write(b"'");
-        }
+    fn quoted_slice(&self, bytes: &[u8]) {
+        write_vim_quoted_bytes(bytes, |chunk| self.write(chunk));
     }
-    unsafe fn pack_check(&self) {
+    fn pack_check(&self) {
+        // SAFETY: `self.output` is a valid `PackerBuffer` for `Walker<3>`.
         unsafe {
             let p = self.output.cast::<PackerBuffer>();
             if (*p).end.offset_from((*p).position) < 18 {
@@ -750,14 +716,17 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             }
         }
     }
-    unsafe fn packed(&self, bytes: &[u8]) {
+    fn packed(&self, bytes: &[u8]) {
+        // SAFETY: `self.output` is a valid `PackerBuffer` with reserved capacity for `bytes`.
         unsafe {
             let p = self.output.cast::<PackerBuffer>();
             ptr::copy_nonoverlapping(bytes.as_ptr(), (*p).position, bytes.len());
             (*p).position = (*p).position.add(bytes.len());
         }
     }
-    unsafe fn pack_raw(&self, bytes: *const u8, length: usize) {
+    fn pack_raw_slice(&self, bytes: &[u8]) {
+        let length = bytes.len();
+        // SAFETY: `self.output` is a valid `PackerBuffer` for `Walker<3>` and `bytes` is a valid slice.
         unsafe {
             let p = self.output.cast::<PackerBuffer>();
             if length > (*p).end.offset_from((*p).position) as usize {
@@ -767,40 +736,35 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             while offset < length {
                 let remaining = (*p).end.offset_from((*p).position) as usize;
                 let n = (length - offset).min(remaining);
-                ptr::copy_nonoverlapping(bytes.add(offset), (*p).position, n);
+                ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), (*p).position, n);
                 (*p).position = (*p).position.add(n);
                 offset += n;
                 if offset < length {
                     ((*p).flush)(p);
                 }
             }
-            self.pack_check();
         }
+        self.pack_check();
     }
-    unsafe fn pack_uint(&self, number: u64) {
+    fn pack_uint(&self, number: u64) {
         let (buf, len) = encode_msgpack_uint(number);
-        // SAFETY: `buf[..len]` is an initialized stack header slice.
-        unsafe { self.packed(&buf[..len]) };
+        self.packed(&buf[..len]);
     }
-    unsafe fn pack_integer(&self, number: i64) {
+    fn pack_integer(&self, number: i64) {
         let (buf, len) = encode_msgpack_int(number);
-        // SAFETY: `buf[..len]` is an initialized stack header slice.
-        unsafe { self.packed(&buf[..len]) };
+        self.packed(&buf[..len]);
     }
-    unsafe fn pack_count(&self, count: usize, map: bool) {
+    fn pack_count(&self, count: usize, map: bool) {
         let (buf, len) = encode_msgpack_count(count, map);
-        // SAFETY: `buf[..len]` is an initialized stack header slice.
-        unsafe { self.packed(&buf[..len]) };
+        self.packed(&buf[..len]);
     }
-    unsafe fn pack_string(&self, bytes: *const u8, length: usize, string: bool) {
-        let (buf, len) = encode_msgpack_str_header(length, string);
-        // SAFETY: `buf[..len]` is an initialized stack header slice and `bytes` has `length` bytes.
-        unsafe {
-            self.packed(&buf[..len]);
-            self.pack_raw(bytes, length);
-        }
+    fn pack_string_slice(&self, bytes: &[u8], string: bool) {
+        let (buf, len) = encode_msgpack_str_header(bytes.len(), string);
+        self.packed(&buf[..len]);
+        self.pack_raw_slice(bytes);
     }
-    unsafe fn output_event(&self, event: &Event) -> bool {
+    fn output_event(&self, event: &Event) -> bool {
+        // SAFETY: `Walker` owns valid `output`/`stack` sinks and `event` fields match its active tag.
         unsafe {
             if FORMAT == 4 {
                 return crate::upcalls_l6_api::reovim_upcall_l6a_output(self.output, event);
@@ -823,7 +787,14 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         self.packed(&[0xcb]);
                         self.packed(&event.floating.to_bits().to_be_bytes());
                     }
-                    6 | 7 => self.pack_string(event.bytes, event.length, event.kind == 7),
+                    6 | 7 => {
+                        let slice = if event.bytes.is_null() || event.length == 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(event.bytes, event.length)
+                        };
+                        self.pack_string_slice(slice, event.kind == 7);
+                    }
                     8 => {
                         let len = event.length;
                         if len == 1 {
@@ -842,19 +813,24 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                             std::process::abort();
                         }
                         self.packed(&[event.number as u8]);
-                        self.pack_raw(event.bytes, len);
+                        let ext_slice = if event.bytes.is_null() || len == 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(event.bytes, len)
+                        };
+                        self.pack_raw_slice(ext_slice);
                     }
                     9 => {
                         let blob = event.container.cast::<Blob>();
-                        self.pack_string(
-                            if blob.is_null() {
-                                ptr::null()
-                            } else {
-                                (*blob).array.data
-                            },
-                            event.length,
-                            false,
-                        );
+                        let slice = if blob.is_null()
+                            || (*blob).array.data.is_null()
+                            || event.length == 0
+                        {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts((*blob).array.data, event.length)
+                        };
+                        self.pack_string_slice(slice, false);
                     }
                     10 => {
                         return conv_error(
@@ -928,7 +904,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                             buf.as_mut_ptr(),
                             number,
                         );
-                        self.span(buf.as_ptr(), garray::string_len(buf.as_ptr()));
+                        let formatted_len = garray::string_len(buf.as_ptr());
+                        self.write(&buf[..formatted_len]);
                     }
                 }
                 6 | 7 => {
@@ -943,7 +920,12 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                             return false;
                         }
                     } else {
-                        self.quoted(event.bytes, event.length);
+                        let slice = if event.bytes.is_null() || event.length == 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(event.bytes, event.length)
+                        };
+                        self.quoted_slice(slice);
                     }
                 }
                 8 => {
@@ -1016,8 +998,16 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         let array = self.output.cast::<GArray>();
                         let offset = (*array).len as usize;
                         let prefix_len = garray::string_len(event.prefix);
-                        self.span(event.prefix, prefix_len);
-                        self.quoted(event.bytes, garray::string_len(event.bytes));
+                        if prefix_len > 0 {
+                            self.write(core::slice::from_raw_parts(event.prefix, prefix_len));
+                        }
+                        let name_len = garray::string_len(event.bytes);
+                        let name_slice = if name_len == 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(event.bytes, name_len)
+                        };
+                        self.quoted_slice(name_slice);
                         *(*array).data.add(offset) = b'\'';
                         ptr::copy(event.prefix, (*array).data.add(offset + 1), prefix_len);
                     }
@@ -1130,6 +1120,39 @@ pub unsafe fn encode_api_objects(output: *mut c_void, root: *mut Value) -> i32 {
             c"vim_to_object argument".as_ptr().cast(),
         )
     }
+}
+
+/// Formats an unsigned integer (with optional leading `-`) into `buf`, returning the used slice.
+fn format_decimal_bytes(mut number: u64, negative: bool, buf: &mut [u8; 21]) -> &[u8] {
+    let mut index = buf.len();
+    loop {
+        index -= 1;
+        buf[index] = b'0' + (number % 10) as u8;
+        number /= 10;
+        if number == 0 {
+            break;
+        }
+    }
+    if negative {
+        index -= 1;
+        buf[index] = b'-';
+    }
+    &buf[index..]
+}
+
+/// Emits a Vimscript single-quoted string (`'` doubled) in slices to `sink`.
+fn write_vim_quoted_bytes(bytes: &[u8], mut sink: impl FnMut(&[u8])) {
+    sink(b"'");
+    let mut start = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\'' {
+            sink(&bytes[start..=i]);
+            sink(b"'");
+            start = i + 1;
+        }
+    }
+    sink(&bytes[start..]);
+    sink(b"'");
 }
 
 #[inline]
@@ -1270,5 +1293,25 @@ mod msgpack_header_tests {
         assert_eq!(&b[..n], &[0xc4, 0x03]);
         let (b, n) = encode_msgpack_str_header(300, true);
         assert_eq!(&b[..n], &[0xda, 0x01, 0x2c]);
+    }
+
+    #[test]
+    fn formats_decimal_and_vim_quoted_bytes() {
+        let mut buf = [0u8; 21];
+        assert_eq!(format_decimal_bytes(0, false, &mut buf), b"0");
+        assert_eq!(format_decimal_bytes(42, false, &mut buf), b"42");
+        assert_eq!(format_decimal_bytes(42, true, &mut buf), b"-42");
+        assert_eq!(
+            format_decimal_bytes(u64::MAX, false, &mut buf),
+            b"18446744073709551615"
+        );
+
+        let mut out = Vec::new();
+        write_vim_quoted_bytes(b"a'b''c", |chunk| out.extend_from_slice(chunk));
+        assert_eq!(out, b"'a''b''''c'");
+
+        out.clear();
+        write_vim_quoted_bytes(b"", |chunk| out.extend_from_slice(chunk));
+        assert_eq!(out, b"''");
     }
 }
