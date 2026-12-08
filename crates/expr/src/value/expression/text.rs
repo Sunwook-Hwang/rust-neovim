@@ -28,8 +28,14 @@ pub mod host {
         retired::transchar_charbuf_ptr()
     }
     #[inline]
-    pub(crate) unsafe fn display_width(a0: i32, a1: *const u8) -> i32 {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1.cast_mut()) }
+    pub(crate) fn display_width(a0: i32, a1: &core::ffi::CStr) -> i32 {
+        // SAFETY: `a1` is a valid NUL-terminated C string on the editor main thread.
+        unsafe {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(
+                a0,
+                a1.as_ptr().cast_mut().cast(),
+            )
+        }
     }
 }
 
@@ -38,26 +44,27 @@ struct TextFrame {
 }
 impl TextFrame {
     #[inline(always)]
-    unsafe fn translation_step(&self, p: *const u8) -> (usize, i32) {
-        // The caller supplies a nonempty terminated string. Reuse the first
-        // decode for cluster traversal and the subsequent printability test.
-        unsafe {
-            if *p < 128 && *p.add(1) < 128 && !(*p == b'\r' && *p.add(1) == b'\n') {
-                return (1, i32::from(*p));
+    fn translation_step(&self, bytes: &[u8]) -> (usize, i32) {
+        let first = bytes[0];
+        if first < 128 {
+            if bytes.len() == 1 || (bytes[1] < 128 && !(first == b'\r' && bytes[1] == b'\n')) {
+                return (1, i32::from(first));
             }
-            if *p >= 128 && !(0xc0..=0xfd).contains(&*p) {
-                return (1, i32::from(*p));
-            }
-            self.translation_cluster(p)
+        } else if !(0xc0..=0xfd).contains(&first) {
+            return (1, i32::from(first));
         }
+        self.translation_cluster(bytes)
     }
     #[inline(never)]
-    unsafe fn translation_cluster(&self, p: *const u8) -> (usize, i32) {
+    fn translation_cluster(&self, bytes: &[u8]) -> (usize, i32) {
+        let p = bytes.as_ptr();
+        let cap = bytes.len();
+        // SAFETY: `bytes` is a non-empty valid byte slice and `p_arshape`/`p_tbidi` are live editor globals.
         unsafe {
-            let first = crate::render::decode_bounded(p, usize::MAX).unwrap();
+            let first = crate::render::decode_bounded(p, cap).unwrap();
             let len = crate::grapheme::decoded_cluster::<false>(
                 p,
-                usize::MAX,
+                cap,
                 first,
                 crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
                 *crate::startup::globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0
@@ -580,14 +587,14 @@ fn ascii_leading_count_bytes<const UTF16: bool, const COMBINING: bool>(
 text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> (), {
     // SAFETY: `args` and `ret` obey Vim builtin Value ABI contracts.
     unsafe {
-        let mut p = retired::tv_get_string(args);
+        let p = retired::tv_get_string(args);
         if *p == 0 || (*p < 128 && *p.add(1) < 128) {
             let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
             let fast = if skipcc {
                 ascii_leading_count_bytes::<false, true>(
                     bytes,
                     |rest| crate::text_unicode::ascii_run(rest.as_ptr(), rest.len()),
-                    |rest| e.translation_step(rest.as_ptr()),
+                    |rest| e.translation_step(rest),
                 )
             } else {
                 ascii_leading_count_bytes::<false, false>(
@@ -603,8 +610,9 @@ text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> ()
         }
         let mut count = 0i64;
         if skipcc {
-            while *p != 0 {
-                p = p.add(e.translation_step(p).0);
+            let mut rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            while !rest.is_empty() {
+                rest = &rest[e.translation_step(rest).0..];
                 count += 1;
             }
         } else {
@@ -661,7 +669,7 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
                 ascii_leading_count_bytes::<true, true>(
                     bytes,
                     |rest| crate::text_unicode::ascii_run(rest.as_ptr(), rest.len()),
-                    |rest| e.translation_step(rest.as_ptr()),
+                    |rest| e.translation_step(rest),
                 )
             };
             if let Some(count) = fast {
@@ -683,10 +691,11 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
                 p = p.add(n);
             }
         } else {
-            while *p != 0 {
-                let (n, c) = e.translation_step(p);
+            let mut rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            while !rest.is_empty() {
+                let (n, c) = e.translation_step(rest);
                 count += if c > 0xffff { 2 } else { 1 };
-                p = p.add(n);
+                rest = &rest[n..];
             }
         }
         (*ret).data.number = count;
@@ -700,7 +709,9 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
         } else {
             0
         };
-        (*ret).data.number = i64::from(host::display_width(col, s).wrapping_sub(col));
+        (*ret).data.number = i64::from(
+            host::display_width(col, core::ffi::CStr::from_ptr(s.cast())).wrapping_sub(col),
+        );
     }
 });
 /// Pure Safe Rust bounded character or byte slicing for `strcharpart`/`strpart` fast paths.
@@ -1007,7 +1018,7 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
             let (n, c) = if countcc {
                 crate::render::decode_bounded(p, usize::MAX).unwrap()
             } else {
-                e.translation_step(p)
+                e.translation_step(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
             };
             if c > 0xffff {
                 len += 1;
@@ -1555,7 +1566,7 @@ text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
         let mut p = source;
         let mut len = 0;
         while *p != 0 {
-            let (n, first) = e.translation_step(p);
+            let (n, first) = e.translation_step(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
             if n > 1 {
                 if retired::entry_vim_isprintc(first) {
                     len += n;
@@ -1587,7 +1598,7 @@ text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capaci
         let mut used = 0;
         let end = capacity - 1;
         while (limit < 0 || p.offset_from(source) < limit) && *p != 0 && used < end {
-            let (n, first) = e.translation_step(p);
+            let (n, first) = e.translation_step(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
             if n > 1 {
                 if used + n > end {
                     break;

@@ -329,7 +329,7 @@ pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
                     name: suffix,
                 });
                 retired::debug_breakpoint_name_set(ptr::null_mut());
-                reovim_debug_loop(command.command);
+                reovim_debug_loop(CStr::from_ptr(command.command.cast()));
             } else {
                 retired::debug_skipped_set(true);
                 retired::debug_skipped_name_set(name);
@@ -339,7 +339,7 @@ pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
             <= reovim_base::editor_globals::debug_break_level()
         {
             if command.skip == 0 {
-                reovim_debug_loop(command.command);
+                reovim_debug_loop(CStr::from_ptr(command.command.cast()));
             } else {
                 retired::debug_skipped_set(true);
                 retired::debug_skipped_name_set(ptr::null_mut());
@@ -540,30 +540,28 @@ fn find_in_table(
     best_line
 }
 
-/// # Safety
-/// Function/file name is a valid NUL-terminated C string.
-pub(crate) unsafe fn reovim_debug_find_breakpoint(
-    file: bool,
-    filename: *mut u8,
-    after: i32,
-) -> i32 {
+pub(crate) fn reovim_debug_find_breakpoint(file: bool, filename: &CStr, after: i32) -> i32 {
     find_in_table(
         file,
-        filename,
+        filename.as_ptr().cast_mut().cast(),
         after,
         BreakTable::Breakpoints,
         ptr::null_mut(),
     )
 }
 
-/// # Safety
-/// Function/file name is a valid NUL-terminated C string and `force` is null or writable.
-pub(crate) unsafe fn reovim_debug_has_profiling(
+pub(crate) fn reovim_debug_has_profiling(
     file: bool,
-    filename: *mut u8,
-    force: *mut bool,
+    filename: &CStr,
+    force: Option<&mut bool>,
 ) -> bool {
-    find_in_table(file, filename, 0, BreakTable::Profiling, force) != 0
+    find_in_table(
+        file,
+        filename.as_ptr().cast_mut().cast(),
+        0,
+        BreakTable::Profiling,
+        force.map_or(ptr::null_mut(), ptr::from_mut),
+    ) != 0
 }
 
 #[inline]
@@ -955,12 +953,9 @@ pub fn parse_debug_prompt_cmd(line: &[u8], prev_cmd: i32) -> (DebugPromptAction,
     (action, last_cmd)
 }
 
-/// # Safety
-/// State pointers, prompt ownership and typeahead storage obey the Native debugger loop.
-pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
-    // SAFETY: Debugger loop runs on the main editor thread with live editor globals and `command`.
+pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
+    // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
     unsafe {
-        let cmd_cstr = CStr::from_ptr(command.cast());
         let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let saved_state = *retired::State();
         let saved_error = *retired::did_emsg();

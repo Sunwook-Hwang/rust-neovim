@@ -580,7 +580,7 @@ macro_rules! entry {
         }
     };
 }
-entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(cmd));
+entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(core::ffi::CStr::from_ptr(cmd.cast())));
 entry!("ex_debug",entry_ex_debug,(eap:*mut ExCommand)->(),reovim_debug_command(&*eap));
 entry!(internal "dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
     reovim_debug_check_breakpoint(&*eap));
@@ -591,9 +591,9 @@ entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_deb
 entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_delete(&*eap));
 entry!(safe "ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
 entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
-    reovim_debug_find_breakpoint(file,fname,after));
+    reovim_debug_find_breakpoint(file,core::ffi::CStr::from_ptr(fname.cast()),after));
 entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
-    reovim_debug_has_profiling(file,fname,fp));
+    reovim_debug_has_profiling(file,core::ffi::CStr::from_ptr(fname.cast()),fp.as_mut()));
 pub fn entry_dbg_breakpoint(name: *mut u8, lnum: i32) {
     reovim_debug_breakpoint(name, lnum);
 }

@@ -2309,20 +2309,20 @@ expression!(filter_map_blob, reovim_filter_map_blob, (e, b: *mut Blob, mode: i32
     } }
 });
 #[inline]
-unsafe fn filter_map_string_mode<const MODE: i32>(
+fn filter_map_string_mode<const MODE: i32>(
     e: &ExpressionFrame,
-    string: *const u8,
-    expr: *mut Value,
-    ret: *mut Value,
+    string: &core::ffi::CStr,
+    expr: &mut Value,
+    ret: &mut Value,
 ) {
     // SAFETY: each temporary owns its cluster; callbacks and failure branches release the same values as C.
     unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
+        ret.kind = STRING;
+        ret.data.string = ptr::null_mut();
         let key = e.variable(0);
         (*key).kind = NUMBER;
         let mut ga = empty_byte_garray(80);
-        let mut p = string;
+        let mut p = string.as_ptr().cast::<u8>();
         let mut index = 0i32;
         while *p != 0 {
             let len = cluster(e, p);
@@ -2378,18 +2378,21 @@ unsafe fn filter_map_string_mode<const MODE: i32>(
             p = p.add(len);
         }
         garray::reovim_ga_append(&mut ga, 0);
-        (*ret).data.string = ga.data;
+        ret.data.string = ga.data;
     }
 }
 expression!(filter_map_string, reovim_filter_map_string, (e, string: *const u8, mode: i32, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: select the Native mode once, preserving callback/ownership order.
-    unsafe { match mode {
-        0 => filter_map_string_mode::<0>(e, string, expr, ret),
-        1 => filter_map_string_mode::<1>(e, string, expr, ret),
-        2 => filter_map_string_mode::<2>(e, string, expr, ret),
-        3 => filter_map_string_mode::<3>(e, string, expr, ret),
-        _ => unreachable!(),
-    } }
+    unsafe {
+        let s = core::ffi::CStr::from_ptr(string.cast());
+        match mode {
+            0 => filter_map_string_mode::<0>(e, s, &mut *expr, &mut *ret),
+            1 => filter_map_string_mode::<1>(e, s, &mut *expr, &mut *ret),
+            2 => filter_map_string_mode::<2>(e, s, &mut *expr, &mut *ret),
+            3 => filter_map_string_mode::<3>(e, s, &mut *expr, &mut *ret),
+            _ => unreachable!(),
+        }
+    }
 });
 expression!(filter_map, reovim_filter_map, (e, args: *mut Value, ret: *mut Value, mode: i32) -> (), {
     // SAFETY: save/restore v:key and v:val around all callbacks and merge the preexisting error state.
