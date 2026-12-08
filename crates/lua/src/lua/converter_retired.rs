@@ -59,15 +59,7 @@ macro_rules! entry_conv {
         pub unsafe extern "C-unwind" fn $port(state: *mut State, $($extra: $ety,)* error: *mut ApiError) -> $ret {
             $(let _ = $extra;)*
             // SAFETY: Caller provides a live `lua_State*` and valid `ApiError*`.
-            let lua = unsafe { LuaStack::from_raw(state) };
-            match $target(lua) {
-                Ok(val) => val,
-                Err(err) => {
-                    // SAFETY: Caller provides a valid `ApiError*` for conversion error reporting.
-                    unsafe { write_conv_error(error, err) };
-                    $fallback
-                }
-            }
+            unsafe { run_conv(state, error, $fallback, $target) }
         }
     };
 }

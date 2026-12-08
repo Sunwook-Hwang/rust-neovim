@@ -87,9 +87,12 @@ fn listen(s: LuvStack) -> i32 {
 }
 
 fn run_stream_op_arg<A>(s: LuvStack, arg: A, op: unsafe extern "C" fn(RawHandle, A) -> i32) -> i32 {
-    // SAFETY: `check` validates the live stream handle on this stack before invoking `op`.
-    let status = unsafe { op(check(s, 1), arg) };
-    s.push_result(status)
+    s.push_result(handle::call_target_arg(
+        s,
+        handle::HandleTarget::Stream,
+        arg,
+        op,
+    ))
 }
 
 fn accept(s: LuvStack) -> i32 {
@@ -139,8 +142,7 @@ fn read_start(s: LuvStack) -> i32 {
 }
 
 fn read_stop(s: LuvStack) -> i32 {
-    // SAFETY: the validated stream belongs to this Lua VM.
-    let status = unsafe { uv::stop_read(check(s, 1)) };
+    let status = handle::query_target_mut(s, handle::HandleTarget::Stream, uv::stop_read);
     s.push_result(status)
 }
 
@@ -297,8 +299,7 @@ fn try_write2(s: LuvStack) -> i32 {
 }
 
 fn query_stream_const<R>(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> R) -> R {
-    // SAFETY: `check` validates the live stream handle before invoking `op`.
-    unsafe { op(check(s, 1)) }
+    handle::query_target_const(s, handle::HandleTarget::Stream, op)
 }
 
 fn stream_bool_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {

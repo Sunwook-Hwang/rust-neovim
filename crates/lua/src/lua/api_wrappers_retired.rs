@@ -104,16 +104,8 @@ macro_rules! api_read_scalar {
     ($name:ident, $ret:ty, $fallback:expr, $reader:path) => {
         #[inline(always)]
         unsafe fn $name(state: *mut State, idx: i32, err: *mut ApiError) -> $ret {
-            // SAFETY: `state` is a live `lua_State*` and `idx` is a valid argument slot `1..=nargs`.
-            let lua = unsafe { LuaStack::from_raw(state) };
-            match $reader(lua, idx) {
-                Ok(val) => val,
-                Err(conv_err) => {
-                    // SAFETY: `err` is a valid `ApiError*` for conversion error reporting.
-                    unsafe { super::write_conv_error(err, conv_err) };
-                    $fallback
-                }
-            }
+            // SAFETY: `state` is a live `lua_State*`, `idx` is in `1..=nargs`, and `err` is valid.
+            unsafe { super::run_conv(state, err, $fallback, |lua| $reader(lua, idx)) }
         }
     };
 }

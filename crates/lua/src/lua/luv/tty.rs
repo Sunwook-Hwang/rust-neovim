@@ -84,8 +84,7 @@ fn reset_mode(s: LuvStack) -> i32 {
 }
 
 fn get_winsize(s: LuvStack) -> i32 {
-    // SAFETY: The concrete TTY handle is validated before the native query.
-    match unsafe { uv::tty_winsize(handle::check_kind(s, 1, KIND)) } {
+    match handle::query_rust_mut(s, handle::HandleTarget::Kind(KIND), uv::tty_winsize) {
         Ok((width, height)) => {
             s.push_integer(width as isize);
             s.push_integer(height as isize);

@@ -95,6 +95,30 @@ impl ConvError {
     }
 }
 
+/// FFI boundary helper running a Safe Rust `LuaStack` conversion and writing any `ConvError`
+/// into a caller-supplied `*mut ApiError` while returning `fallback`.
+///
+/// # Safety
+/// `state` must be a live `lua_State*` and `error` must be a valid `*mut ApiError`.
+#[inline(always)]
+pub(super) unsafe fn run_conv<T>(
+    state: *mut State,
+    error: *mut ApiError,
+    fallback: T,
+    f: impl FnOnce(LuaStack) -> Result<T, ConvError>,
+) -> T {
+    // SAFETY: Caller guarantees `state` is a live `lua_State*` and `error` is a valid `ApiError*`.
+    let lua = unsafe { LuaStack::from_raw(state) };
+    match f(lua) {
+        Ok(val) => val,
+        Err(err) => {
+            // SAFETY: Caller guarantees `error` is a valid `ApiError*` for conversion reporting.
+            unsafe { write_conv_error(error, err) };
+            fallback
+        }
+    }
+}
+
 /// FFI boundary helper writing a `ConvError` into a caller-supplied `*mut ApiError`.
 ///
 /// # Safety

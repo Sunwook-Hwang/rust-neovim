@@ -758,23 +758,22 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
         _ => s.arg_error(2, c"expected nil, integer, or table"),
     };
     let cb_ref = super::req::continuation(s, 3);
+    if cb_ref == super::NOREF {
+        if flags != 0 {
+            return s.push_uv_error(-libc::EINVAL, None);
+        }
+        return match os::random(buflen) {
+            Ok(bytes) => {
+                s.push_bytes(&bytes);
+                1
+            }
+            Err(err) => s.push_uv_err(err, None),
+        };
+    }
     let buf = s.inner().new_userdata(buflen.max(1));
     // SAFETY: `buf` is a freshly allocated Lua userdata of at least `buflen` bytes rooted on stack;
     // async requests root `buf` and `raw_req` via `req::root_data`.
     unsafe {
-        if cb_ref == super::NOREF {
-            let ret = crate::runtime_rs::uv::native::helpers::uv_random_sync(buf, buflen, flags);
-            if ret < 0 {
-                return s.push_uv_error(ret, None);
-            }
-            let slice = if buflen == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(buf.cast::<u8>(), buflen)
-            };
-            s.push_bytes(slice);
-            return 1;
-        }
         let ctx = super::context(s);
         let buf_idx = s.get_top();
         let raw_req = super::req::alloc(s, super::ReqKind::Random, cb_ref);
@@ -788,10 +787,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
             random_cb as *mut core::ffi::c_void,
         );
         if ret < 0 {
-            let data = super::req::detach(raw_req);
-            super::req::cleanup(s, data);
-            s.pop(1);
-            return s.push_uv_error(ret, None);
+            return super::req::finish_submit(s, raw_req, ret);
         }
         s.push_result(ret)
     }

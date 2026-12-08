@@ -13,7 +13,6 @@ use core::{
 const DIRECTORY: &CStr = c"uv_dir";
 const SCANDIR: &CStr = c"uv_fs_scandir";
 
-#[repr(C)]
 struct Directory {
     handle: *mut c_void,
     entries_ref: i32,
@@ -93,10 +92,20 @@ unsafe fn release_request(s: LuvStack, raw: RawReq, data: &mut req::ReqData, kin
         req::detach(raw);
         if kind == uv::kind::READDIR {
             s.raw_geti(REGISTRY, data.single_ref());
-            let dir = &mut *s.inner().to_userdata(-1).cast::<Directory>();
-            dir.reading = false;
-            if dir.close_on_read {
-                uv::close_directory((*data.ctx).loop_, take_directory(s, dir));
+            let close_handle = s
+                .inner()
+                .with_boxed_mut::<Directory, _>(-1, DIRECTORY, |dir| {
+                    dir.reading = false;
+                    if dir.close_on_read {
+                        Some(take_directory(s, dir))
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
+            if let Some(handle) = close_handle {
+                uv::close_directory((*data.ctx).loop_, handle);
+                drop(s.inner().take_boxed::<Directory>(-1, DIRECTORY));
             }
             s.pop(1);
             data.unref_payload(s);
@@ -270,28 +279,26 @@ unsafe fn push_directory(s: LuvStack, raw: RawReq, data: &mut req::ReqData) {
     let count = s.to_integer(-1) as usize;
     s.pop(1);
     data.unref_payload(s);
-    let dir = s
-        .inner()
-        .new_userdata(size_of::<Directory>())
-        .cast::<Directory>();
-    s.get_registry_field(DIRECTORY);
-    s.set_metatable(-2);
     // C passes the size_t product to Lua after opening the directory. Lua reports
     // userdata length overflow for an out-of-range count on a successful open.
     let entries = s.inner().new_userdata(uv::DIRENT_SIZE.wrapping_mul(count));
     let entries_ref = s.ref_registry();
     // SAFETY: a successful opendir transfers the native directory to this Lua userdata.
     // The count is the argument previously validated in opendir.
-    unsafe {
+    let handle = unsafe {
         let handle = uv::output(raw);
-        dir.write(Directory {
+        uv::directory_entries(handle, entries, count);
+        handle
+    };
+    s.inner().push_boxed(
+        Directory {
             handle,
             entries_ref,
             reading: false,
             close_on_read: false,
-        });
-        uv::directory_entries(handle, entries, count);
-    }
+        },
+        DIRECTORY,
+    );
 }
 
 /// Pure Safe Rust mapping from libuv dirent type integer to `luv` entry type name.
@@ -706,43 +713,45 @@ pub(super) fn scandir_gc(s: LuvStack) -> i32 {
     0
 }
 
-fn directory(s: LuvStack) -> *mut Directory {
-    let dir = s.inner().check_udata(1, DIRECTORY).cast::<Directory>();
-    if s.obj_len(1) != size_of::<Directory>() {
-        s.arg_error(1, c"Expected uv_dir_t");
-    }
-    dir
+fn with_directory_mut<R>(s: LuvStack, f: impl FnOnce(&mut Directory) -> R) -> R {
+    s.inner()
+        .with_boxed_mut::<Directory, R>(1, DIRECTORY, f)
+        .unwrap_or_else(|| s.arg_error(1, c"Expected uv_dir_t"))
 }
 
 fn readdir(s: LuvStack) -> i32 {
-    let dir = directory(s);
+    let handle = with_directory_mut(s, |dir| if dir.reading { None } else { Some(dir.handle) });
     validate_callback(s, 2);
+    let Some(handle) = handle else {
+        return s.push_error(UvError::BUSY.0);
+    };
+    with_directory_mut(s, |dir| dir.reading = true);
     // SAFETY: the request roots the open directory through native cleanup. Another read or
     // close cannot race with libuv's use of the dirent storage.
     unsafe {
-        if (*dir).reading {
-            return s.push_error(UvError::BUSY.0);
-        }
         let raw = allocate(s, 2);
         req::root_data(s, &mut *req::data(raw), 1);
-        (*dir).reading = true;
-        submit(s, raw, |loop_, raw, cb| {
-            uv::readdir(loop_, raw, (*dir).handle, cb)
-        })
+        submit(s, raw, |loop_, raw, cb| uv::readdir(loop_, raw, handle, cb))
     }
 }
 
 fn closedir(s: LuvStack) -> i32 {
-    let dir = directory(s);
+    let _ = s.inner().check_udata(1, DIRECTORY);
     validate_callback(s, 2);
+    let handle = with_directory_mut(s, |dir| {
+        if dir.reading {
+            None
+        } else {
+            Some(take_directory(s, dir))
+        }
+    });
+    let Some(handle) = handle else {
+        return s.push_error(UvError::BUSY.0);
+    };
     // SAFETY: the initialized directory owns the open native handle. libuv takes ownership
     // after submission and no pending readdir can still use its entry storage.
     unsafe {
-        if (*dir).reading {
-            return s.push_error(UvError::BUSY.0);
-        }
         let raw = allocate(s, 2);
-        let handle = take_directory(s, &mut *dir);
         submit(s, raw, |loop_, raw, cb| {
             uv::closedir(loop_, raw, handle, cb)
         })
@@ -758,22 +767,36 @@ fn take_directory(s: LuvStack, dir: &mut Directory) -> *mut c_void {
 }
 
 fn directory_tostring(s: LuvStack) -> i32 {
-    let dir = directory(s);
+    let dir = s.inner().check_udata(1, DIRECTORY);
     let formatted = format!("uv_dir_t: {dir:p}");
     s.push_bytes(formatted.as_bytes());
     1
 }
 
 fn directory_gc(s: LuvStack) -> i32 {
-    let dir = directory(s);
-    // SAFETY: a pending read retains the directory. A previously closed directory no
-    // longer owns native state, and explicit repeated calls to __gc do nothing.
-    unsafe {
-        if (*dir).reading {
-            (*dir).close_on_read = true;
-        } else if !(*dir).handle.is_null() {
-            uv::close_directory((*context(s)).loop_, take_directory(s, &mut *dir));
-        }
+    let close_handle = s
+        .inner()
+        .with_boxed_mut::<Directory, _>(1, DIRECTORY, |dir| {
+            if dir.reading {
+                dir.close_on_read = true;
+                None
+            } else if !dir.handle.is_null() {
+                Some(take_directory(s, dir))
+            } else {
+                None
+            }
+        })
+        .flatten();
+    if let Some(handle) = close_handle {
+        // SAFETY: no pending read uses `handle`, and `take_directory` prevents double-close.
+        unsafe { uv::close_directory((*context(s)).loop_, handle) };
+    }
+    let reading = s
+        .inner()
+        .with_boxed_ref::<Directory, _>(1, DIRECTORY, |dir| dir.reading)
+        .unwrap_or(false);
+    if !reading {
+        drop(s.inner().take_boxed::<Directory>(1, DIRECTORY));
     }
     0
 }

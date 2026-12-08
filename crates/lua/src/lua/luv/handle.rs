@@ -117,6 +117,22 @@ pub(super) unsafe fn data(h: RawHandle) -> *mut HandleData {
     unsafe { uv::handle_data(h).cast() }
 }
 
+/// Validated handle-selection target for `luv` handle, stream, and concrete-kind operations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HandleTarget {
+    Any,
+    Stream,
+    Kind(HandleKind),
+}
+
+fn is_live_handle(h: RawHandle, expected_kind: Option<HandleKind>) -> bool {
+    if h.is_null() {
+        return false;
+    }
+    // SAFETY: Caller validated `h` came from a registered `uv_handle` / concrete handle userdata.
+    unsafe { !data(h).is_null() && expected_kind.is_none_or(|k| uv::kind(h) == k as i32) }
+}
+
 #[inline(never)]
 pub(super) fn check_member(s: LuvStack, index: i32, registry: &CStr, message: &CStr) -> RawHandle {
     let top = s.get_top();
@@ -128,8 +144,7 @@ pub(super) fn check_member(s: LuvStack, index: i32, registry: &CStr, message: &C
             if s.to_bool(-1) {
                 s.set_top(top);
                 if let Some(h) = s.inner().read_copy_userdata::<RawHandle>(absolute)
-                    // SAFETY: Membership in `registry` confirms `h` is a `RawHandle` userdata.
-                    && !h.is_null() && unsafe { !data(h).is_null() }
+                    && is_live_handle(h, None)
                 {
                     return h;
                 }
@@ -149,14 +164,21 @@ pub(super) fn check_kind(s: LuvStack, index: i32, kind: HandleKind) -> RawHandle
     let name = kind.metatable();
     let _ = s.inner().check_udata(index, name);
     if let Some(h) = s.inner().read_copy_userdata::<RawHandle>(index)
-        // SAFETY: `check_udata` validated the concrete metatable before inspecting `h`.
-        && !h.is_null() && unsafe { uv::kind(h) == kind as i32 && !data(h).is_null() }
+        && is_live_handle(h, Some(kind))
     {
         return h;
     }
     let msg = std::ffi::CString::new(format!("Expected {}_t", name.to_string_lossy()))
         .unwrap_or_else(|_| std::ffi::CString::new("Expected uv handle").unwrap());
     s.arg_error(index, &msg);
+}
+
+pub(super) fn check_target(s: LuvStack, index: i32, target: HandleTarget) -> RawHandle {
+    match target {
+        HandleTarget::Any => check(s, index),
+        HandleTarget::Stream => super::stream::check(s, index),
+        HandleTarget::Kind(kind) => check_kind(s, index, kind),
+    }
 }
 
 #[inline(never)]
@@ -274,7 +296,7 @@ fn gc(s: LuvStack) -> i32 {
 
 fn kind_of(s: LuvStack) -> (RawHandle, i32) {
     let h = check(s, 1);
-    let kind = query_handle_const(s, None, uv::kind);
+    let kind = query_target_const(s, HandleTarget::Any, uv::kind);
     (h, kind)
 }
 
@@ -305,7 +327,7 @@ fn close(s: LuvStack) -> i32 {
 }
 
 fn handle_predicate(s: LuvStack, query: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
-    let status = query_handle_const(s, None, query);
+    let status = query_target_const(s, HandleTarget::Any, query);
     if status < 0 {
         return s.push_error(status);
     }
@@ -326,7 +348,7 @@ fn has_ref(s: LuvStack) -> i32 {
 }
 
 fn handle_void_op(s: LuvStack, op: unsafe extern "C" fn(RawHandle)) -> i32 {
-    query_handle_mut(s, None, op);
+    query_target_mut(s, HandleTarget::Any, op);
     0
 }
 
@@ -364,8 +386,7 @@ fn recv_buffer_size(s: LuvStack) -> i32 {
 }
 
 fn fileno(s: LuvStack) -> i32 {
-    // SAFETY: a checked handle remains rooted while libuv resolves its descriptor.
-    match unsafe { uv::fileno(check(s, 1)) } {
+    match query_rust_mut(s, HandleTarget::Any, uv::fileno) {
         Ok(fd) => {
             s.push_integer(fd);
             1
@@ -565,6 +586,17 @@ pub(super) fn run_handle_op(
     s.push_result(query_mut(s, kind, op))
 }
 
+/// Invoke a 1-argument libuv operation taking `(*mut c_void, A) -> R` on a validated handle target.
+pub(super) fn call_target_arg<A, R>(
+    s: LuvStack,
+    target: HandleTarget,
+    arg: A,
+    op: unsafe extern "C" fn(*mut c_void, A) -> R,
+) -> R {
+    // SAFETY: `check_target` validates the live handle before invoking `op`.
+    unsafe { op(check_target(s, 1, target), arg) }
+}
+
 /// Invoke a 1-argument libuv operation taking `(*mut c_void, A) -> R` on a validated handle.
 pub(super) fn call_handle_arg<A, R>(
     s: LuvStack,
@@ -572,8 +604,7 @@ pub(super) fn call_handle_arg<A, R>(
     arg: A,
     op: unsafe extern "C" fn(*mut c_void, A) -> R,
 ) -> R {
-    // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    unsafe { op(check_kind(s, 1, kind), arg) }
+    call_target_arg(s, HandleTarget::Kind(kind), arg, op)
 }
 
 /// Invoke a libuv handle operation taking a NUL-terminated string argument (`pipe_bind`, `udp_set_multicast_interface`).
@@ -630,29 +661,36 @@ pub(super) fn start_path_watcher<Cb>(
     s.push_result(status)
 }
 
-fn query_handle_const<T>(
+/// Query a scalar value from a validated libuv handle target (`*const c_void` ABI).
+pub(super) fn query_target_const<T>(
     s: LuvStack,
-    kind: Option<HandleKind>,
+    target: HandleTarget,
     op: unsafe extern "C" fn(*const c_void) -> T,
 ) -> T {
-    let raw = match kind {
-        Some(k) => check_kind(s, 1, k),
-        None => check(s, 1),
-    };
-    // SAFETY: `check` / `check_kind` validates the live handle before invoking `op`.
+    let raw = check_target(s, 1, target);
+    // SAFETY: `check_target` validates the live handle before invoking `op`.
     unsafe { op(raw) }
 }
 
-fn query_handle_mut<T>(
+/// Query a scalar value from a validated libuv handle target (`*mut c_void` ABI).
+pub(super) fn query_target_mut<T>(
     s: LuvStack,
-    kind: Option<HandleKind>,
+    target: HandleTarget,
     op: unsafe extern "C" fn(*mut c_void) -> T,
 ) -> T {
-    let raw = match kind {
-        Some(k) => check_kind(s, 1, k),
-        None => check(s, 1),
-    };
-    // SAFETY: `check` / `check_kind` validates the live handle before invoking `op`.
+    let raw = check_target(s, 1, target);
+    // SAFETY: `check_target` validates the live handle before invoking `op`.
+    unsafe { op(raw) }
+}
+
+/// Invoke a Rust `unsafe fn(RawHandle) -> T` operation on a validated handle target.
+pub(super) fn query_rust_mut<T>(
+    s: LuvStack,
+    target: HandleTarget,
+    op: unsafe fn(RawHandle) -> T,
+) -> T {
+    let raw = check_target(s, 1, target);
+    // SAFETY: `check_target` validates the live handle before invoking `op`.
     unsafe { op(raw) }
 }
 
@@ -662,7 +700,7 @@ pub(super) fn query_const<T>(
     kind: HandleKind,
     op: unsafe extern "C" fn(*const c_void) -> T,
 ) -> T {
-    query_handle_const(s, Some(kind), op)
+    query_target_const(s, HandleTarget::Kind(kind), op)
 }
 
 /// Query a scalar value from a validated libuv handle (`*mut c_void` ABI).
@@ -671,7 +709,7 @@ pub(super) fn query_mut<T>(
     kind: HandleKind,
     op: unsafe extern "C" fn(*mut c_void) -> T,
 ) -> T {
-    query_handle_mut(s, Some(kind), op)
+    query_target_mut(s, HandleTarget::Kind(kind), op)
 }
 
 /// Query an integer metric from a validated libuv handle (`*const c_void`) and push it to Lua.
