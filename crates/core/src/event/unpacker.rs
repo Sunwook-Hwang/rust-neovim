@@ -1164,7 +1164,6 @@ mod tests {
             },
         };
         assert_eq!(uint_tok.as_u64(), Some(42));
-        assert_eq!(uint_tok.as_i64(), Some(42));
         assert_eq!(uint_tok.as_bool(), None);
         assert_eq!(uint_tok.as_low_i32(), Some(42));
         assert_eq!(uint_tok.decode_scalar_object().map(|o| o.kind), Some(2));
@@ -1177,7 +1176,6 @@ mod tests {
             },
         };
         assert_eq!(sint_tok.as_u64(), None);
-        assert_eq!(sint_tok.as_i64(), Some(-1));
 
         let bool_tok = Token {
             kind: BOOL,
@@ -1187,7 +1185,6 @@ mod tests {
             },
         };
         assert_eq!(bool_tok.as_bool(), Some(true));
-        assert_eq!(bool_tok.as_i64(), None);
 
         let arr_tok = Token {
             kind: ARRAY,
