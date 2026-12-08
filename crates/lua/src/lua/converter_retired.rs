@@ -10,23 +10,21 @@ pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_
 use crate::text::strings_retired::reovim_text_gettext;
 
 // `static` C callbacks of the retired file, ported one to one.
-pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
+fn report_stack_error(fmt: &core::ffi::CStr, size: i32) {
+    // SAFETY: `fmt` is a static NUL-terminated format string with one `%i` argument.
     unsafe {
         crate::message::semsg_fmt(
-            reovim_text_gettext(c"E5102: Lua failed to grow stack to %i".as_ptr().cast())
-                .cast_const(),
+            reovim_text_gettext(fmt.as_ptr().cast()).cast_const(),
             &[crate::message::FormatArg::Signed(i64::from(size))],
         );
     }
 }
+
+pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
+    report_stack_error(c"E5102: Lua failed to grow stack to %i", size);
+}
 pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
-    unsafe {
-        crate::message::semsg_fmt(
-            reovim_text_gettext(c"E1502: Lua failed to grow stack to %i".as_ptr().cast())
-                .cast_const(),
-            &[crate::message::FormatArg::Signed(i64::from(size))],
-        );
-    }
+    report_stack_error(c"E1502: Lua failed to grow stack to %i", size);
 }
 
 // Exported C entry points of the retired file.

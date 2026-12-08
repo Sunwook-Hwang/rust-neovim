@@ -227,40 +227,47 @@ unsafe fn scope(state: *mut State) -> *mut Dict {
         dict
     }
 }
-stdlib!(reovim_lua_std_utfindex,(state:*mut State)->i32,{
-    let mut len = 0;
-    let text = luaL_checklstring(state, 1, &mut len);
-    let kind = lua_type(state, 2);
-    let index = if kind <= 0 {
-        len as isize
+pub(super) fn utfindex_safe(lua: LuaStack) -> i32 {
+    let text = lua.check_lstring(1);
+    let len = text.len();
+    let index = if lua.type_at(2) <= 0 {
+        len
     } else {
-        let index = luaL_checkinteger(state, 2);
-        if index < 0 || index > len as isize {
-            lua_pushnil(state);
-            lua_pushnil(state);
+        let idx = lua.check_integer(2);
+        if idx < 0 || idx > len as isize {
+            lua.push_nil();
+            lua.push_nil();
             return 2;
         }
-        index
+        idx as usize
     };
-    let (mut points, mut units) = (0, 0);
-    crate::text_unicode::reovim_text_utflen(text, index as usize, &mut points, &mut units);
-    lua_pushinteger(state, points as isize);
-    lua_pushinteger(state, units as isize);
+    let (points, units) = crate::text_unicode::utflen_slice(&text[..index]);
+    lua.push_integer(points as isize);
+    lua.push_integer(units as isize);
     2
+}
+
+stdlib!(reovim_lua_std_utfindex,(state:*mut State)->i32,{
+    utfindex_safe(LuaStack::from_raw(state))
 });
-stdlib!(reovim_lua_std_utfpos,(state:*mut State)->i32,{
-    let mut len = 0;
-    let text = luaL_checklstring(state, 1, &mut len);
-    lua_createtable(state, 0, 0);
-    let (mut index, mut position) = (0, 1);
-    while index < len && *text.add(index) != 0 {
-        let size = crate::utf8::reovim_utf_ptr2len_len(text.add(index), (len - index) as i32);
-        lua_pushinteger(state, index as isize + 1);
-        lua_rawseti(state, -2, position);
+
+pub(super) fn utfpos_safe(lua: LuaStack) -> i32 {
+    let text = lua.check_lstring(1);
+    let len = text.len();
+    lua.create_table(0, 0);
+    let (mut index, mut position) = (0usize, 1i32);
+    while index < len && text[index] != 0 {
+        let size = crate::utf8::byte_length_slice(&text[index..]);
+        lua.push_integer(index as isize + 1);
+        lua.raw_seti(-2, position);
         position += 1;
-        index += size as usize;
+        index += size;
     }
     1
+}
+
+stdlib!(reovim_lua_std_utfpos,(state:*mut State)->i32,{
+    utfpos_safe(LuaStack::from_raw(state))
 });
 unsafe fn bounds(state: *mut State, end: bool) -> i32 {
     unsafe {
@@ -290,22 +297,23 @@ stdlib!(reovim_lua_std_utfstart,(state:*mut State)->i32,{
 stdlib!(reovim_lua_std_utfend,(state:*mut State)->i32,{
     bounds(state, true)
 });
-stdlib!(reovim_lua_std_byteindex,(state:*mut State)->i32,{
-    let mut len = 0;
-    let text = luaL_checklstring(state, 1, &mut len);
-    let index = luaL_checkinteger(state, 2);
+pub(super) fn byteindex_safe(lua: LuaStack) -> i32 {
+    let text = lua.check_lstring(1);
+    let index = lua.check_integer(2);
     if index < 0 {
-        lua_pushnil(state);
+        lua.push_nil();
         return 1;
     }
-    let utf16 = lua_gettop(state) >= 3 && lua_toboolean(state, 3) != 0;
-    let index = crate::text_unicode::reovim_text_utf_index(text, len, index as usize, utf16);
-    if index == -1 {
-        lua_pushnil(state);
-    } else {
-        lua_pushinteger(state, index);
+    let utf16 = lua.get_top() >= 3 && lua.to_bool(3);
+    match crate::text_unicode::utf_index_slice(text, index as usize, utf16) {
+        None => lua.push_nil(),
+        Some(byte_idx) => lua.push_integer(byte_idx as isize),
     }
     1
+}
+
+stdlib!(reovim_lua_std_byteindex,(state:*mut State)->i32,{
+    byteindex_safe(LuaStack::from_raw(state))
 });
 /// Step outcome after `strcasecmp` returns 0 on the current NUL-terminated segment of `vim.stricmp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
