@@ -2,9 +2,51 @@
 #[path = "operators_retired.rs"]
 pub mod retired;
 use crate::value::mbyte::Position;
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use retired::ops_hf;
+
+const EMPTY_REDO_VISUAL: RedoVisual = RedoVisual {
+    rv_mode: 0,
+    rv_line_count: 0,
+    rv_vcol: 0,
+    rv_count: 0,
+    rv_arg: 0,
+};
+
+std::thread_local! {
+    /// Safe Rust thread-local state for redoing Visual-mode operators, replacing the
+    /// `reovim_redo_VIsual` `SyncCell<RedoVisual>` global.
+    static REDO_VISUAL: Cell<RedoVisual> = const { Cell::new(EMPTY_REDO_VISUAL) };
+}
+
+fn redo_visual_get() -> RedoVisual {
+    REDO_VISUAL.with(Cell::get)
+}
+
+fn redo_visual_set(rv: RedoVisual) {
+    REDO_VISUAL.with(|cell| cell.set(rv));
+}
+
+/// Unwind-safe RAII guard that snapshots and restores `REDO_VISUAL` around `'operatorfunc'`.
+struct RedoVisualGuard {
+    saved: RedoVisual,
+}
+
+impl RedoVisualGuard {
+    fn save() -> Self {
+        Self {
+            saved: redo_visual_get(),
+        }
+    }
+}
+
+impl Drop for RedoVisualGuard {
+    fn drop(&mut self) {
+        redo_visual_set(self.saved);
+    }
+}
 
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
@@ -4102,7 +4144,6 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
         let c_count0 = field::<i32>(cap, ops_hf::cap_count0());
         let c_count1 = field::<i32>(cap, ops_hf::cap_count1());
         let c_retval = field::<i32>(cap, ops_hf::cap_retval());
-        let rv = ops_hf::redo_visual();
 
         let lbr_saved = load::<i32>(*ops_hf::current_win(), ops_hf::win_lbr()) != 0;
 
@@ -4179,16 +4220,16 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
             if reovim_base::editor_globals::redo_visual_busy() != 0 {
                 // Redo of an operation on a Visual area. Use the same size from
                 // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
+                let rv = redo_visual_get();
                 *o_start = *cur();
-                (*cur()).line += (*rv).rv_line_count - 1;
+                (*cur()).line += rv.rv_line_count - 1;
                 (*cur()).line = (*cur()).line.min(lines());
-                reovim_base::editor_globals::set_visual_mode((*rv).rv_mode);
-                if (*rv).rv_vcol == i32::MAX
-                    || reovim_base::editor_globals::visual_mode() == ch(b'v')
+                reovim_base::editor_globals::set_visual_mode(rv.rv_mode);
+                if rv.rv_vcol == i32::MAX || reovim_base::editor_globals::visual_mode() == ch(b'v')
                 {
                     let curswant = field::<i32>(*ops_hf::current_win(), ops_hf::win_curswant());
                     if reovim_base::editor_globals::visual_mode() == ch(b'v') {
-                        if (*rv).rv_line_count <= 1 {
+                        if rv.rv_line_count <= 1 {
                             {
                                 crate::cursor::viewport::retired::entry_validate_virtcol(
                                     *crate::startup::globals_retired::curwin
@@ -4202,11 +4243,11 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                                             .cast::<*mut c_void>(),
                                     )
                                     .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
-                                        + (*rv).rv_vcol
+                                        + rv.rv_vcol
                                         - 1;
                             }
                         } else {
-                            *curswant = (*rv).rv_vcol;
+                            *curswant = rv.rv_vcol;
                         }
                     } else {
                         *curswant = i32::MAX;
@@ -4218,7 +4259,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         *curswant,
                     );
                 }
-                *c_count0 = (*rv).rv_count;
+                *c_count0 = rv.rv_count;
                 *c_count1 = if *c_count0 == 0 { 1 } else { *c_count0 };
             } else if *ops_hf::visual_active() {
                 if !gui_yank {
@@ -4345,7 +4386,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
             ));
 
             if *ops_hf::visual_active() || reovim_base::editor_globals::redo_visual_busy() != 0 {
-                get_op_vcol(oap, (*rv).rv_vcol, true);
+                get_op_vcol(oap, redo_visual_get().rv_vcol, true);
 
                 if reovim_base::editor_globals::redo_visual_busy() == 0 && !gui_yank {
                     // Prepare to reselect and redo Visual: this is based on the
@@ -4421,12 +4462,13 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         }
                     }
                     if reovim_base::editor_globals::redo_visual_busy() == 0 {
-                        (*rv).rv_mode = reovim_base::editor_globals::resel_visual_mode();
-                        (*rv).rv_vcol = reovim_base::editor_globals::resel_visual_vcol();
-                        (*rv).rv_line_count =
-                            reovim_base::editor_globals::resel_visual_line_count();
-                        (*rv).rv_count = *c_count0;
-                        (*rv).rv_arg = load(cap, ops_hf::cap_arg());
+                        redo_visual_set(RedoVisual {
+                            rv_mode: reovim_base::editor_globals::resel_visual_mode(),
+                            rv_vcol: reovim_base::editor_globals::resel_visual_vcol(),
+                            rv_line_count: reovim_base::editor_globals::resel_visual_line_count(),
+                            rv_count: *c_count0,
+                            rv_arg: load(cap, ops_hf::cap_arg()),
+                        });
                     }
                 }
 
@@ -4728,13 +4770,12 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 OP_FORMAT2 => ops_hf::op_format(oap, true), // use internal function
 
                 OP_FUNCTION => {
-                    let save_redo_visual = *rv;
+                    let _save_redo_visual = RedoVisualGuard::save();
 
                     // Restore linebreak, so that when the user edits it looks as before.
                     restore_lbr(lbr_saved);
                     // call 'operatorfunc'
                     op_function(oap);
-                    *rv = save_redo_visual;
                 }
 
                 OP_INSERT | OP_APPEND => {
@@ -4835,7 +4876,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     } else {
                         *ops_hf::visual_active() = true;
                         restore_lbr(lbr_saved);
-                        op_addsub(oap, *c_count1, (*rv).rv_arg != 0);
+                        op_addsub(oap, *c_count1, redo_visual_get().rv_arg != 0);
                         *ops_hf::visual_active() = false;
                     }
                     crate::cursor::retired::entry_check_cursor_col(
@@ -5093,5 +5134,36 @@ mod tests {
             }),
             b"010"
         );
+    }
+
+    #[test]
+    fn redo_visual_guard_saves_and_restores_state() {
+        let initial = RedoVisual {
+            rv_mode: i32::from(b'V'),
+            rv_line_count: 3,
+            rv_vcol: 12,
+            rv_count: 2,
+            rv_arg: 1,
+        };
+        redo_visual_set(initial);
+        {
+            let _guard = RedoVisualGuard::save();
+            redo_visual_set(RedoVisual {
+                rv_mode: i32::from(b'v'),
+                rv_line_count: 9,
+                rv_vcol: 4,
+                rv_count: 5,
+                rv_arg: 0,
+            });
+            assert_eq!(redo_visual_get().rv_mode, i32::from(b'v'));
+            assert_eq!(redo_visual_get().rv_line_count, 9);
+        }
+        let restored = redo_visual_get();
+        assert_eq!(restored.rv_mode, initial.rv_mode);
+        assert_eq!(restored.rv_line_count, initial.rv_line_count);
+        assert_eq!(restored.rv_vcol, initial.rv_vcol);
+        assert_eq!(restored.rv_count, initial.rv_count);
+        assert_eq!(restored.rv_arg, initial.rv_arg);
+        redo_visual_set(EMPTY_REDO_VISUAL);
     }
 }

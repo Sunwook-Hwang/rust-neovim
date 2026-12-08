@@ -5,20 +5,65 @@ pub mod retired;
 use crate::decoration::ApiString;
 pub use crate::value::abi_types::{BlockDefinition, YankRegister};
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
 
 const MAX_EXPR_EVAL_DEPTH: i32 = 10;
 
-/// Safe Rust runtime state for register execution, macro recording, expression recursion, and
-/// `TextYankPost` re-entrancy — replacing 4 `SyncCell` globals in `register/retired.rs`.
+/// Owned NUL-terminated expression register (`"=`) buffer, replacing the raw `expr_line`
+/// `SyncCell<*mut u8>` global and its manual `xrealloc`/`xfree` management.
+struct ExprLineBuffer {
+    bytes: Option<Vec<u8>>,
+}
+
+impl ExprLineBuffer {
+    const fn new() -> Self {
+        Self { bytes: None }
+    }
+
+    fn set(&mut self, content: Option<&[u8]>) {
+        self.bytes = content.map(|s| {
+            let mut v = Vec::with_capacity(s.len() + 1);
+            v.extend_from_slice(s);
+            v.push(0);
+            v
+        });
+    }
+
+    fn write(&mut self, text: &[u8], append: bool) {
+        if append && let Some(buf) = self.bytes.as_mut() {
+            if buf.last() == Some(&0) {
+                buf.pop();
+            }
+            buf.extend_from_slice(text);
+            buf.push(0);
+            return;
+        }
+        self.set(Some(text));
+    }
+
+    fn as_bytes(&self) -> Option<&[u8]> {
+        self.bytes
+            .as_deref()
+            .map(|b| &b[..b.len().saturating_sub(1)])
+    }
+
+    fn as_cstr_ptr(&self) -> *const u8 {
+        self.bytes.as_deref().map_or(ptr::null(), <[u8]>::as_ptr)
+    }
+}
+
+/// Safe Rust runtime state for register execution, macro recording, expression recursion,
+/// last-written yank register, expression register buffer, and `TextYankPost` re-entrancy.
 struct RegisterRuntimeState {
     last_executed: Cell<i32>,
     recording_name: Cell<i32>,
     expr_depth: Cell<i32>,
     yank_post_active: Cell<bool>,
+    previous_reg: Cell<*mut YankRegister>,
+    expr_line: RefCell<ExprLineBuffer>,
 }
 
 impl RegisterRuntimeState {
@@ -28,8 +73,26 @@ impl RegisterRuntimeState {
             recording_name: Cell::new(0),
             expr_depth: Cell::new(0),
             yank_post_active: Cell::new(false),
+            previous_reg: Cell::new(ptr::null_mut()),
+            expr_line: RefCell::new(ExprLineBuffer::new()),
         }
     }
+}
+
+pub(super) fn previous_reg_get() -> *mut YankRegister {
+    REG_STATE.with(|s| s.previous_reg.get())
+}
+
+pub(super) fn previous_reg_set(reg: *mut YankRegister) {
+    REG_STATE.with(|s| s.previous_reg.set(reg));
+}
+
+pub(super) fn with_expr_line_cstr<R>(f: impl FnOnce(Option<*const u8>) -> R) -> R {
+    REG_STATE.with(|s| {
+        let guard = s.expr_line.borrow();
+        let ptr = guard.as_cstr_ptr();
+        f((!ptr.is_null()).then_some(ptr))
+    })
 }
 
 std::thread_local! {
@@ -91,16 +154,8 @@ pub mod reg_hf {
         retired::y_regs.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn previous() -> *mut *mut YankRegister {
-        retired::y_previous.get()
-    }
-    #[inline(always)]
     pub(crate) fn empty() -> *mut YankRegister {
         retired::reovim_empty_register.get()
-    }
-    #[inline(always)]
-    pub(crate) fn expression() -> *mut *mut u8 {
-        retired::expr_line.get()
     }
     #[inline(always)]
     pub(crate) fn clipboard() -> *const c_void {
@@ -467,10 +522,14 @@ unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
         result
     }
 }
-export!(reovim_get_unname_register,()->i32,h,{if (*reg_hf::previous()).is_null() {-1} else {(*reg_hf::previous()).offset_from(reg_hf::registers()) as i32}});
+export!(reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
 export!(reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
-export!(reovim_get_y_previous,()->*mut YankRegister,h,{*reg_hf::previous()});
-export!(reovim_set_expr_line,(line:*mut u8)->(),h,{crate::input::free((*reg_hf::expression()).cast());*reg_hf::expression()=line;});
+export!(reovim_get_y_previous,()->*mut YankRegister,h,{previous_reg_get()});
+export!(reovim_set_expr_line,(line:*mut u8)->(),h,{
+    let content=if line.is_null() {None} else {Some(CStr::from_ptr(line.cast()).to_bytes())};
+    REG_STATE.with(|s| s.expr_line.borrow_mut().set(content));
+    crate::input::free(line.cast());
+});
 export!(reovim_get_expr_register,()->i32,h,{
     let line=host::command_line(61,0,0,true);
     if line.is_null() {return 0;}
@@ -478,14 +537,20 @@ export!(reovim_get_expr_register,()->i32,h,{
     61
 });
 export!(reovim_get_expr_line,()->*mut u8,h,{
-    let expression= *reg_hf::expression();if expression.is_null() {return ptr::null_mut();}
-    let copy=duplicate(expression,CStr::from_ptr(expression.cast()).count_bytes());
+    let copy=REG_STATE.with(|s| {
+        let guard=s.expr_line.borrow();
+        guard.as_bytes().map(|b| duplicate(b.as_ptr(),b.len()))
+    });
+    let Some(copy)=copy else {return ptr::null_mut();};
     let Some(_guard)=ExprDepthGuard::try_enter() else {return copy;};
     let result=host::evaluate(copy,true,false);
     crate::input::free(copy.cast());result
 });
 export!(reovim_get_expr_line_src,()->*mut u8,h,{
-    if (*reg_hf::expression()).is_null() {ptr::null_mut()} else {duplicate(*reg_hf::expression(),CStr::from_ptr((*reg_hf::expression()).cast()).count_bytes())}
+    REG_STATE.with(|s| {
+        let guard=s.expr_line.borrow();
+        guard.as_bytes().map_or(ptr::null_mut(),|b| duplicate(b.as_ptr(),b.len()))
+    })
 });
 /// Classify whether `register` is a valid yank register name for reading or writing.
 fn is_valid_yank_register(register: i32, writing: bool) -> bool {
@@ -565,7 +630,7 @@ export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister
     let mut current=if iterator.is_null() {registers} else {iterator.cast::<YankRegister>()};
     while current.offset_from(registers)<37 && empty(current) {current=current.add(1);}
     if current.offset_from(registers)==37 || empty(current) {return ptr::null();}
-    *output_name=name(current.offset_from(registers) as i32);*output= *current;*unnamed=current== *reg_hf::previous();
+    *output_name=name(current.offset_from(registers) as i32);*output= *current;*unnamed=current==previous_reg_get();
     current=current.add(1);
     while current.offset_from(registers)<37 {if !empty(current) {return current.cast();}current=current.add(1);}
     ptr::null()
@@ -577,13 +642,13 @@ export!(reovim_op_reg_amount,()->usize,h,{(0..37).filter(|&index|!empty(reg_hf::
 export!(reovim_op_reg_set,(name:i8,value:YankRegister,unnamed:bool)->bool,h,{
     let index=index(name as i32);if index== -1 {return false;}
     let target=reg_hf::registers().add(index as usize);reovim_free_register(target);*target=value;
-    if unnamed {*reg_hf::previous()=target;}true
+    if unnamed {previous_reg_set(target);}true
 });
 export!(reovim_op_reg_get,(name:i8)->*const YankRegister,h,{
     let index=index(name as i32);if index== -1 {ptr::null()} else {reg_hf::registers().add(index as usize)}
 });
 export!(reovim_op_reg_set_previous,(name:i8)->bool,h,{
-    let index=index(name as i32);if index== -1 {return false;}*reg_hf::previous()=reg_hf::registers().add(index as usize);true
+    let index=index(name as i32);if index== -1 {return false;}previous_reg_set(reg_hf::registers().add(index as usize));true
 });
 export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
     if (*register).motion==2 {
@@ -596,9 +661,10 @@ export!(reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
     let mut result=ptr::null_mut();
     if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false) {return result;}
     if mode==2 && matches!(name,42|43) {return reg_hf::empty();}
-    if mode!=1 && matches!(name,0|34|42|43) && !(*reg_hf::previous()).is_null() {return *reg_hf::previous();}
+    let prev=previous_reg_get();
+    if mode!=1 && matches!(name,0|34|42|43) && !prev.is_null() {return prev;}
     let index=index(name).max(0);result=reg_hf::registers().add(index as usize);
-    if mode==1 {*reg_hf::previous()=result;}result
+    if mode==1 {previous_reg_set(result);}result
 });
 export!(reovim_yank_register_mline,(name:i32,register:*mut *mut YankRegister)->bool,h,{
     *register=ptr::null_mut();if (name!=0 && !reovim_valid_yank_reg(name,false)) || name==95 {return false;}
@@ -620,7 +686,7 @@ export!(reovim_copy_register,(name:i32)->*mut YankRegister,h,{
 export!(reovim_shift_delete_registers,(append:bool)->(),h,{
     reovim_free_register(reg_hf::registers().add(9));
     ptr::copy(reg_hf::registers().add(1),reg_hf::registers().add(2),8);
-    if !append {*reg_hf::previous()=reg_hf::registers().add(1);}(*reg_hf::registers().add(1)).lines=ptr::null_mut();
+    if !append {previous_reg_set(reg_hf::registers().add(1));}(*reg_hf::registers().add(1)).lines=ptr::null_mut();
 });
 export!(reovim_clear_registers,()->(),h,{for index in 0..39 {reovim_free_register(reg_hf::registers().add(index));}});
 export!(reovim_free_register,(register:*mut YankRegister)->(),h,{
@@ -676,13 +742,13 @@ export!(reovim_stuff_yank,(name:i32,text:*mut u8)->i32,h,{
 });
 export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:bool)->*mut YankRegister,h,{
     if !reovim_valid_yank_reg(name,true) {host::invalid_register(name);return ptr::null_mut();}
-    *previous= *reg_hf::previous();
+    *previous=previous_reg_get();
     let register=reovim_get_yank_register(name,1);
     if !matches!(name,65..=90) && !append {reovim_free_register(register);}
     register
 });
 export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*mut YankRegister)->(),h,{
-    super::clipboard::reovim_clipboard_set(name,register);if name!=34 {*reg_hf::previous()=previous;}
+    super::clipboard::reovim_clipboard_set(name,register);if name!=34 {previous_reg_set(previous);}
 });
 export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
     if (*register).lines.is_null() {(*register).count=0;}
@@ -755,10 +821,8 @@ export!(reovim_write_reg_contents_ex,(name:i32,text:*const u8,length:isize,appen
         return;
     }
     if name==61 {
-        let offset=if append && !(*reg_hf::expression()).is_null() {CStr::from_ptr((*reg_hf::expression()).cast()).count_bytes()} else {0};
-        let total=length+offset;
-        *reg_hf::expression()=host::reallocate((*reg_hf::expression()).cast(),total+1).cast();
-        ptr::copy_nonoverlapping(text,(*reg_hf::expression()).add(offset),length);*(*reg_hf::expression()).add(total)=0;
+        let slice=if length==0 {&[][..]} else {core::slice::from_raw_parts(text,length)};
+        REG_STATE.with(|s| s.expr_line.borrow_mut().write(slice,append));
         return;
     }
     if name==95 {return;}
@@ -970,8 +1034,8 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     *reg_hf::recorded()= reovim_base::editor_globals::reg_recording();reovim_base::editor_globals::set_reg_recording(0);
     if *reg_hf::command_height()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
     if text.is_null() {return 0;}
-    let previous= *reg_hf::previous();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),text);
-    *reg_hf::previous()=previous;result
+    let previous=previous_reg_get();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),text);
+    previous_reg_set(previous);result
 });
 
 export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,error:bool)->bool,h,{
@@ -1225,5 +1289,26 @@ mod tests {
         assert!(YankPostGuard::try_enter().is_none());
         drop(yp);
         assert!(YankPostGuard::try_enter().is_some());
+    }
+
+    #[test]
+    fn expr_line_buffer_sets_appends_and_clears_with_nul() {
+        let mut buf = ExprLineBuffer::new();
+        assert_eq!(buf.as_bytes(), None);
+        assert!(buf.as_cstr_ptr().is_null());
+
+        buf.write(b"1 + ", false);
+        assert_eq!(buf.as_bytes(), Some(&b"1 + "[..]));
+        assert!(!buf.as_cstr_ptr().is_null());
+
+        buf.write(b"2", true);
+        assert_eq!(buf.as_bytes(), Some(&b"1 + 2"[..]));
+
+        buf.write(b"42", false);
+        assert_eq!(buf.as_bytes(), Some(&b"42"[..]));
+
+        buf.set(None);
+        assert_eq!(buf.as_bytes(), None);
+        assert!(buf.as_cstr_ptr().is_null());
     }
 }

@@ -780,9 +780,10 @@ unsafe fn mark_move_to(mut m: *mut Mark, flags: i32) -> i32 {
             return 2;
         }
         let mut result = 1;
+        let mut moved_copy: Mark;
         if (*m).number != load::<i32>(*host::current_buf(), 0_usize) {
-            ptr::copy_nonoverlapping(m, host::move_copy(), 1);
-            m = host::move_copy();
+            moved_copy = *m;
+            m = &raw mut moved_copy;
             result |= switch_to_mark_buf(m, flags & 16 == 0);
             if result & 2 != 0 {
                 return result;
@@ -1353,6 +1354,20 @@ unsafe fn mark_line(p: *mut Position, lead: i32) -> *mut u8 {
     }
 }
 export!(reovim_mark_line,mark_line,(p:*mut Position,lead:i32) -> *mut u8);
+std::thread_local! {
+    /// Tracks whether `:marks` has already printed its header row during the current listing.
+    static MARK_DID_TITLE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Pure Safe Rust transition for `:marks` title header tracking.
+fn mark_title_take() -> bool {
+    MARK_DID_TITLE.with(|c| c.replace(false))
+}
+
+fn mark_title_ensure_printed() -> bool {
+    MARK_DID_TITLE.with(|c| !c.replace(true))
+}
+
 fn contains_byte(bytes: &[u8], c: i32) -> bool {
     u8::try_from(c).is_ok_and(|b| bytes.contains(&b))
 }
@@ -1360,9 +1375,7 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {
         if c == -1 {
-            if *host::did_title() {
-                *host::did_title() = false;
-            } else {
+            if !mark_title_take() {
                 self::retired::reovim_mark_ui_error(if arg.is_null() { 0 } else { 1 }, arg);
             }
             return;
@@ -1377,11 +1390,10 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
         let mustfree = name_arg.is_null() && current != 0;
         let name = if mustfree { mark_line(p, 15) } else { name_arg };
         if !crate::message::reovim_message_filtered(name) {
-            if !*host::did_title() {
+            if mark_title_ensure_printed() {
                 crate::message::reovim_msg_puts_title(
                     c"\nmark line  col file/text".as_ptr().cast(),
                 );
-                *host::did_title() = true;
             }
             crate::message::reovim_msg_putchar(10);
             if !*crate::value::host::got_int() {
@@ -2479,5 +2491,15 @@ mod tests {
             "가나".as_bytes()
         );
         assert_eq!(mark_line_preview_slice(b"abc", 10, 15, |_| 1, |_| 1), b"");
+    }
+
+    #[test]
+    fn mark_title_state_transitions_and_resets() {
+        let _ = mark_title_take();
+        assert!(!mark_title_take());
+        assert!(mark_title_ensure_printed());
+        assert!(!mark_title_ensure_printed());
+        assert!(mark_title_take());
+        assert!(!mark_title_take());
     }
 }

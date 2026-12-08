@@ -480,15 +480,15 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
                 0 => b'c',
                 _ => b'b',
             };
-            let mut reg = if index == -1 && !(*super::reg_hf::previous()).is_null() {
-                *super::reg_hf::previous()
+            let prev = super::previous_reg_get();
+            let mut reg = if index == -1 && !prev.is_null() {
+                prev
             } else {
                 super::reg_hf::registers().add(index.max(0) as usize)
             };
             super::super::clipboard::reovim_clipboard_get(name, &mut reg, true);
             if name == value::mbyte::reovim_mb_tolower(reovim_base::editor_globals::redir_reg())
-                || (reovim_base::editor_globals::redir_reg() == 34
-                    && reg == *super::reg_hf::previous())
+                || (reovim_base::editor_globals::redir_reg() == 34 && reg == prev)
             {
                 continue;
             }
@@ -588,15 +588,16 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
             put_string(c"\n  c  \"/   ".as_ptr().cast());
             super::reovim_dis_msg(super::retired::last_search_pat(), false);
         }
-        let expression = *super::reg_hf::expression();
-        if !expression.is_null()
-            && (argument.is_null() || contains(argument, b'='))
-            && !*crate::input::input_hf::interrupted()
-            && !filter(expression)
-        {
-            put_string(c"\n  c  \"=   ".as_ptr().cast());
-            super::reovim_dis_msg(expression, false);
-        }
+        super::with_expr_line_cstr(|expr| {
+            if let Some(expression) = expr
+                && (argument.is_null() || contains(argument, b'='))
+                && !*crate::input::input_hf::interrupted()
+                && !filter(expression)
+            {
+                put_string(c"\n  c  \"=   ".as_ptr().cast());
+                super::reovim_dis_msg(expression, false);
+            }
+        });
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);
     }
 }

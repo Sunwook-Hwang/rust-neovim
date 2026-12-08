@@ -73,10 +73,6 @@ const EMPTY: YankRegister = YankRegister {
 /// `static yankreg_T y_regs[NUM_REGISTERS]`
 pub(super) static y_regs: SyncCell<[YankRegister; NUM_REGISTERS]> =
     SyncCell::new([EMPTY; NUM_REGISTERS]);
-/// Last written yank register.
-pub(super) static y_previous: SyncCell<*mut YankRegister> = SyncCell::new(ptr::null_mut());
-/// Last expression line, for repeating.
-pub(super) static expr_line: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 pub(super) static reovim_empty_register: SyncCell<YankRegister> = SyncCell::new(EMPTY);
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).

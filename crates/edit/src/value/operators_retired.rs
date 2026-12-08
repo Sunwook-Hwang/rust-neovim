@@ -7,7 +7,7 @@
     clippy::too_many_arguments
 )]
 
-use super::{BlockDef, RedoVisual, reovim_did_set_operatorfunc};
+use super::{BlockDef, reovim_did_set_operatorfunc};
 use crate::options::OptionSet;
 use crate::value::{Callback, CallbackPayload, mbyte::Position};
 use core::{
@@ -402,14 +402,6 @@ pub(super) static opfunc_cb: SyncCell<Callback> = SyncCell::new(Callback {
         pointer: ptr::null_mut(),
     },
     kind: 0,
-});
-
-static reovim_redo_VIsual: SyncCell<RedoVisual> = SyncCell::new(RedoVisual {
-    rv_mode: 0,
-    rv_line_count: 0,
-    rv_vcol: 0,
-    rv_count: 0,
-    rv_arg: 0,
 });
 
 // Static callbacks previously owned by `ops.c`.
@@ -1458,10 +1450,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn cap_retval() -> usize {
         CAP_RETVAL
-    }
-    #[inline(always)]
-    pub(crate) fn redo_visual() -> *mut RedoVisual {
-        reovim_redo_VIsual.get()
     }
     #[inline(always)]
     pub(crate) fn finish_op() -> *const bool {

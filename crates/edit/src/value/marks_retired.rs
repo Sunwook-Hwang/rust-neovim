@@ -11,22 +11,7 @@ use crate::message::retired::msg::msg_outtrans;
 const IOSIZE: usize = 1025;
 pub(crate) const MAXPATHL: usize = 4096;
 
-static reovim_mark_did_title: SyncCell<bool> = SyncCell::new(false);
 static reovim_position_mark: SyncCell<Mark> = SyncCell::new(Mark {
-    position: Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    },
-    number: 0,
-    timestamp: 0,
-    view: View {
-        top_offset: 0x7fff_ffff,
-        skipcol: 0,
-    },
-    additional: ptr::null_mut(),
-});
-static reovim_move_mark: SyncCell<Mark> = SyncCell::new(Mark {
     position: Position {
         line: 0,
         col: 0,
@@ -265,10 +250,6 @@ pub mod host_retired {
         reovim_position_mark.get()
     }
     #[inline(always)]
-    pub fn move_copy() -> *mut Mark {
-        reovim_move_mark.get()
-    }
-    #[inline(always)]
     pub fn command_flags() -> *const i32 {
         globals::cmdmod.get().cast_const().cast()
     }
@@ -295,10 +276,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn name_buffer() -> *mut u8 {
         globals::NameBuff.get().cast()
-    }
-    #[inline(always)]
-    pub fn did_title() -> *mut bool {
-        reovim_mark_did_title.get()
     }
 }
 
