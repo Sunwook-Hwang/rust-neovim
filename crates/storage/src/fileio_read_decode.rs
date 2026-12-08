@@ -147,7 +147,7 @@ impl Decoder {
         count_line_number(self.lines_before, bytes, self.current_line_count)
     }
 
-    unsafe fn with_iconv(&self, block: &mut Block, fd: *mut c_void) -> bool {
+    fn with_iconv(&self, block: &mut Block, fd: *mut c_void) -> bool {
         // SAFETY: Caller provides a valid `Block` buffer with `cursor..cursor + capacity` writable and live `iconv` handle `fd`.
         unsafe {
             let mut input = block.cursor.cast_const();

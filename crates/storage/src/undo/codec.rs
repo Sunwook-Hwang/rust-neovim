@@ -156,30 +156,21 @@ pub fn serialize_buffer(b: &mut BufferInfo, hash: &[u8; 32]) -> bool {
     true
 }
 
-/// # Safety
-/// Entry owns its initialized line array; stream is writable.
-unsafe fn serialize_entry(b: &mut BufferInfo, e: *const Entry) -> bool {
-    // SAFETY: Caller guarantees `e` is a valid `Entry` owning `e.size` NUL-terminated line
-    // pointers in `e.lines` (when `e.size > 0`).
-    unsafe {
-        for n in [(*e).top, (*e).bottom, (*e).line_count, (*e).size] {
-            b.write_i64(i64::from(n), 4);
-        }
-        let count = (*e).size.max(0) as usize;
-        let lines = if count == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts((*e).lines, count)
-        };
-        for &line in lines {
-            let len = string_len(line);
-            let bytes = core::slice::from_raw_parts(line, len);
-            if !b.write_i64(len as i64, 4) || (!bytes.is_empty() && !b.write_bytes(bytes)) {
-                return false;
-            }
-        }
-        true
+fn serialize_entry(b: &mut BufferInfo, e: &Entry) -> bool {
+    for n in [e.top, e.bottom, e.line_count, e.size] {
+        b.write_i64(i64::from(n), 4);
     }
+    for &line in e.lines_slice() {
+        // SAFETY: Each entry in `e.lines_slice()` is an owned NUL-terminated Native line buffer.
+        let bytes = unsafe {
+            let len = string_len(line);
+            core::slice::from_raw_parts(line, len)
+        };
+        if !b.write_i64(bytes.len() as i64, 4) || (!bytes.is_empty() && !b.write_bytes(bytes)) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Reads one entry record from `b` into a fresh Native allocation; `name` labels corruption
@@ -222,21 +213,13 @@ fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: &CStr) -> *mut 
     }
 }
 
-/// # Safety
-/// Header and linked entry/extmark arrays are initialized; stream is writable.
-pub unsafe fn serialize_header(b: &mut BufferInfo, e: *const Header) -> bool {
+pub(crate) fn serialize_header(b: &mut BufferInfo, e: &Header) -> bool {
     if !b.write_i64(i64::from(HEADER_MAGIC), 2) {
         return false;
     }
-    // SAFETY: Caller guarantees `e` is a valid `Header` with valid link pointers, entry chain,
-    // and extmark vector.
+    // SAFETY: `e` is a live `Header` with valid link pointers, entry chain, and extmark vector.
     unsafe {
-        for link in [
-            (*e).next,
-            (*e).previous,
-            (*e).alternate,
-            (*e).alternate_previous,
-        ] {
+        for link in [e.next, e.previous, e.alternate, e.alternate_previous] {
             let seq = if link.pointer.is_null() {
                 None
             } else {
@@ -244,29 +227,29 @@ pub unsafe fn serialize_header(b: &mut BufferInfo, e: *const Header) -> bool {
             };
             b.write_header_sequence(seq);
         }
-        b.write_i64(i64::from((*e).sequence), 4);
-        b.serialize_position((*e).cursor);
-        b.write_i64(i64::from((*e).cursor_column), 4);
-        b.write_i64(i64::from((*e).flags), 2);
-        for mark in &(*e).marks {
+        b.write_i64(i64::from(e.sequence), 4);
+        b.serialize_position(e.cursor);
+        b.write_i64(i64::from(e.cursor_column), 4);
+        b.write_i64(i64::from(e.flags), 2);
+        for mark in &e.marks {
             b.serialize_position(mark.position);
         }
-        b.serialize_visual((*e).visual);
-        b.write_i64((*e).time, 8);
+        b.serialize_visual(e.visual);
+        b.write_i64(e.time, 8);
         b.write_i64(4, 1);
         b.write_i64(1, 1);
-        b.write_i64(i64::from((*e).save_number), 4);
+        b.write_i64(i64::from(e.save_number), 4);
         b.write_i64(0, 1);
-        let mut entry = (*e).entry;
+        let mut entry = e.entry;
         while !entry.is_null() {
             b.write_i64(i64::from(ENTRY_MAGIC), 2);
-            if !serialize_entry(b, entry) {
+            if !serialize_entry(b, &*entry) {
                 return false;
             }
             entry = (*entry).next;
         }
         b.write_i64(i64::from(ENTRY_END_MAGIC), 2);
-        let v = &*ptr::addr_of!((*e).extmarks).cast::<Vector<Extmark>>();
+        let v = &*ptr::addr_of!(e.extmarks).cast::<Vector<Extmark>>();
         let extmarks = if v.size == 0 {
             &[][..]
         } else {

@@ -237,7 +237,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 while !header.is_null() {
                     if (*header).walk != mark {
                         (*header).walk = mark;
-                        if !codec::serialize_header(&mut info, header) {
+                        if !codec::serialize_header(&mut info, &*header) {
                             break 'encode;
                         }
                     }

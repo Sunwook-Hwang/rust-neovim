@@ -8,7 +8,7 @@ use reovim_base::{
     Mark, Position, Vector,
     allocation::{self},
     garray::string_len,
-    typed_refs::{BufferRef, LiveBuffer, WindowIter, WindowRef, buf, win},
+    typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, WindowIter, WindowRef, buf, win},
 };
 
 pub(super) const UPDATE_INVALID: i32 = 40;
@@ -30,6 +30,19 @@ pub struct Entry {
     pub lines: *mut *mut u8,
     pub size: i32,
 }
+impl Entry {
+    /// Returns the initialized line-pointer slice for this undo entry.
+    pub(crate) fn lines_slice(&self) -> &[*mut u8] {
+        let count = self.size.max(0) as usize;
+        if count == 0 || self.lines.is_null() {
+            &[]
+        } else {
+            // SAFETY: A live `Entry` owns `size` initialized line pointers in `lines`.
+            unsafe { core::slice::from_raw_parts(self.lines, count) }
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union Link {
@@ -236,13 +249,13 @@ pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void) -> bool {
     }
 }
 
-/// # Safety
-/// Entry owns n initialized line pointers and the array; freeing follows Native reverse order.
-pub unsafe extern "C" fn reovim_undo_free_entry(entry: *mut Entry, n: i32) {
-    // SAFETY: Caller guarantees `entry` is a Native-allocated `Entry` owning `n` initialized line
-    // pointers in `(*entry).lines` (when `n > 0`).
+pub(crate) fn reovim_undo_free_entry(entry: *mut Entry, n: i32) {
+    if entry.is_null() {
+        return;
+    }
+    // SAFETY: Caller transfers ownership of `entry` with `n` initialized line pointers in `entry.lines`.
     unsafe {
-        if n > 0 {
+        if n > 0 && !(*entry).lines.is_null() {
             let lines = core::slice::from_raw_parts((*entry).lines, n as usize);
             for &line in lines.iter().rev() {
                 allocation::reovim_xfree(line.cast());
@@ -253,9 +266,10 @@ pub unsafe extern "C" fn reovim_undo_free_entry(entry: *mut Entry, n: i32) {
     }
 }
 
-/// # Safety
-/// Header owns its serialized entry chain; this deserialization cleanup deliberately does not free its extmark vector.
-pub unsafe extern "C" fn reovim_undo_free_header_data(header: *mut Header) {
+pub(crate) fn reovim_undo_free_header_data(header: *mut Header) {
+    if header.is_null() {
+        return;
+    }
     // SAFETY: Caller transfers exclusive ownership of `header` and its linked entry chain.
     unsafe {
         let mut entry = (*header).entry;
@@ -268,26 +282,27 @@ pub unsafe extern "C" fn reovim_undo_free_header_data(header: *mut Header) {
     }
 }
 
-/// # Safety
-/// Header and optional reference belong to buffer's undo tree; entries/extmarks are exclusively owned.
-pub unsafe extern "C" fn reovim_undo_free_entries(
-    b: *mut c_void,
+pub(crate) fn reovim_undo_free_entries(
+    buf: &mut LiveBufferMut<'_>,
     header: *mut Header,
-    reference: *mut *mut Header,
+    reference: Option<&mut *mut Header>,
 ) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`, `header` is exclusively owned, and
-    // `reference` is null or writable.
+    if header.is_null() {
+        return;
+    }
+    if buf.as_ref().read(buf::U_CURHEAD).cast::<Header>() == header {
+        buf.write(buf::U_CURHEAD, ptr::null_mut());
+    }
+    if buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>() == header {
+        buf.write(buf::U_NEWHEAD, ptr::null_mut());
+    }
+    if let Some(reference) = reference
+        && *reference == header
+    {
+        *reference = ptr::null_mut();
+    }
+    // SAFETY: Caller transfers ownership of `header`, its entry chain, and its extmark vector.
     unsafe {
-        let buf = BufferRef::from_raw_unchecked(b);
-        if buf.read(buf::U_CURHEAD).cast::<Header>() == header {
-            buf.write(buf::U_CURHEAD, ptr::null_mut());
-        }
-        if buf.read(buf::U_NEWHEAD).cast::<Header>() == header {
-            buf.write(buf::U_NEWHEAD, ptr::null_mut());
-        }
-        if !reference.is_null() && *reference == header {
-            *reference = ptr::null_mut();
-        }
         let mut entry = (*header).entry;
         while !entry.is_null() {
             let next = (*entry).next;
@@ -301,22 +316,23 @@ pub unsafe extern "C" fn reovim_undo_free_entries(
             items: ptr::null_mut(),
         };
         allocation::reovim_xfree(header.cast());
-        *buf.field(buf::U_NUMHEAD) -= 1;
     }
+    let numhead = buf.as_ref().read(buf::U_NUMHEAD);
+    buf.write(buf::U_NUMHEAD, numhead - 1);
 }
 
-/// # Safety
-/// Header links form a valid Native undo branch; recursive alternate branches are disjoint owned chains.
-pub unsafe extern "C" fn reovim_undo_free_header(
-    b: *mut c_void,
+pub(crate) fn reovim_undo_free_header(
+    buf: &mut LiveBufferMut<'_>,
     header: *mut Header,
-    reference: *mut *mut Header,
+    mut reference: Option<&mut *mut Header>,
 ) {
-    // SAFETY: Caller guarantees `b` and `header` satisfy Native undo-tree link invariants.
+    if header.is_null() {
+        return;
+    }
+    // SAFETY: `header` and its links satisfy Native undo-tree invariants on `buf`.
     unsafe {
-        let buf = BufferRef::from_raw_unchecked(b);
         if !(*header).alternate.pointer.is_null() {
-            reovim_undo_free_branch(b, (*header).alternate.pointer, reference);
+            reovim_undo_free_branch(buf, (*header).alternate.pointer, reference.as_deref_mut());
         }
         if !(*header).alternate_previous.pointer.is_null() {
             (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
@@ -335,26 +351,27 @@ pub unsafe extern "C" fn reovim_undo_free_header(
                 alternate = (*alternate).alternate.pointer;
             }
         }
-        reovim_undo_free_entries(b, header, reference);
     }
+    reovim_undo_free_entries(buf, header, reference);
 }
 
-/// # Safety
-/// Alternate branch and buffer's main branch satisfy Native link/ownership invariants.
-pub unsafe extern "C" fn reovim_undo_free_branch(
-    b: *mut c_void,
+pub(crate) fn reovim_undo_free_branch(
+    buf: &mut LiveBufferMut<'_>,
     header: *mut Header,
-    reference: *mut *mut Header,
+    mut reference: Option<&mut *mut Header>,
 ) {
-    // SAFETY: Caller guarantees `b` and `header` satisfy Native undo-branch ownership invariants.
-    unsafe {
-        let buf = BufferRef::from_raw_unchecked(b);
-        if header == buf.read(buf::U_OLDHEAD).cast::<Header>() {
-            while !buf.read(buf::U_OLDHEAD).is_null() {
-                reovim_undo_free_header(b, buf.read(buf::U_OLDHEAD).cast(), reference);
-            }
-            return;
+    if header.is_null() {
+        return;
+    }
+    if header == buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() {
+        while !buf.as_ref().read(buf::U_OLDHEAD).is_null() {
+            let oldest = buf.as_ref().read(buf::U_OLDHEAD).cast();
+            reovim_undo_free_header(buf, oldest, reference.as_deref_mut());
         }
+        return;
+    }
+    // SAFETY: `header` heads an owned alternate branch whose links satisfy Native undo invariants.
+    unsafe {
         if !(*header).alternate_previous.pointer.is_null() {
             (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
         }
@@ -362,10 +379,10 @@ pub unsafe extern "C" fn reovim_undo_free_branch(
         while !next.is_null() {
             let old = next;
             if !(*old).alternate.pointer.is_null() {
-                reovim_undo_free_branch(b, (*old).alternate.pointer, reference);
+                reovim_undo_free_branch(buf, (*old).alternate.pointer, reference.as_deref_mut());
             }
             next = (*old).previous.pointer;
-            reovim_undo_free_entries(b, old, reference);
+            reovim_undo_free_entries(buf, old, reference.as_deref_mut());
         }
     }
 }
@@ -392,10 +409,11 @@ pub unsafe extern "C" fn reovim_undo_block_free(b: *mut c_void) {
     // SAFETY: Caller guarantees `b` is a live `buf_T*` exclusively owning its undo tree and U-line.
     unsafe {
         let buf = BufferRef::from_raw_unchecked(b);
-        while !buf.read(buf::U_OLDHEAD).is_null() {
-            let previous = buf.read(buf::U_OLDHEAD).cast::<Header>();
-            reovim_undo_free_header(b, previous, ptr::null_mut());
-            debug_assert!(buf.read(buf::U_OLDHEAD).cast::<Header>() != previous);
+        let mut live_buf = buf.as_live_mut();
+        while !live_buf.as_ref().read(buf::U_OLDHEAD).is_null() {
+            let previous = live_buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>();
+            reovim_undo_free_header(&mut live_buf, previous, None);
+            debug_assert!(live_buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() != previous);
         }
         allocation::reovim_xfree(buf.read(buf::U_LINE_PTR).cast());
     }
@@ -635,10 +653,8 @@ pub unsafe extern "C" fn reovim_undo_save_number(b: *mut c_void) {
     }
 }
 
-/// # Safety
-/// Alternate links form a valid acyclic Native undo tree.
-pub unsafe extern "C" fn reovim_undo_unchanged_branch(mut header: *mut Header) {
-    // SAFETY: Caller guarantees `header` is null or the root of a valid acyclic undo branch.
+pub(crate) fn reovim_undo_unchanged_branch(mut header: *mut Header) {
+    // SAFETY: Caller passes null or the root of a valid acyclic Native undo branch.
     unsafe {
         while !header.is_null() {
             (*header).flags |= 1;
@@ -653,12 +669,12 @@ pub unsafe extern "C" fn reovim_undo_unchanged_branch(mut header: *mut Header) {
 /// # Safety
 /// Buffer undo tree and warning flag are initialized.
 pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` with a valid undo tree.
-    unsafe {
-        let buf = BufferRef::from_raw_unchecked(b);
-        reovim_undo_unchanged_branch(buf.read(buf::U_OLDHEAD).cast());
-        buf.write(buf::WARNED, false);
-    }
+    // SAFETY: Caller passes a live `buf_T*` with an initialized undo tree.
+    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+        return;
+    };
+    reovim_undo_unchanged_branch(buf.as_ref().read(buf::U_OLDHEAD).cast());
+    buf.write(buf::WARNED, false);
 }
 
 /// Frees and clears each named mark's owned `additional` allocation.

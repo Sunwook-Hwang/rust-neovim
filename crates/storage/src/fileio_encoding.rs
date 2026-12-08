@@ -84,14 +84,11 @@ pub unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8) -> bool 
     conversion_needed(enc_flags, flags)
 }
 
-pub unsafe extern "C" fn reovim_fileio_next_encoding(
-    cursor: *mut *mut u8,
-    owned: *mut bool,
-) -> *mut u8 {
-    // SAFETY: Caller provides valid `cursor` pointing to a NUL-terminated comma-separated list and writable `owned`.
+pub(crate) fn reovim_fileio_next_encoding(cursor: &mut *mut u8, owned: &mut bool) -> *mut u8 {
+    *owned = false;
+    let start = *cursor;
+    // SAFETY: Caller passes a non-null `cursor` pointing into a NUL-terminated comma-separated encoding list.
     unsafe {
-        *owned = false;
-        let start = *cursor;
         if *start == 0 {
             *cursor = ptr::null_mut();
             return c"".as_ptr().cast_mut().cast();

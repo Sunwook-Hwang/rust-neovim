@@ -109,14 +109,11 @@ impl BufferInfo {
     /// Reads a fixed-width big-endian integer from the stream, returning `-1` on EOF.
     #[inline]
     pub fn read_number(&mut self, width: NumberWidth) -> i64 {
-        // SAFETY: `self.stream` is a live readable `FILE*` (invariant of `BufferInfo::new`).
-        unsafe {
-            match width {
-                NumberWidth::U32 => i64::from(retired::read_number_stream(self.stream, 4) as i32),
-                NumberWidth::U16 => i64::from(retired::read_number_stream(self.stream, 2) as i32),
-                NumberWidth::U8 => i64::from(retired::getc(self.stream)),
-                NumberWidth::I64Time => retired::read_number_stream(self.stream, 8),
-            }
+        match width {
+            NumberWidth::U32 => i64::from(retired::read_number_stream(self.stream, 4) as i32),
+            NumberWidth::U16 => i64::from(retired::read_number_stream(self.stream, 2) as i32),
+            NumberWidth::U8 => retired::read_number_stream(self.stream, 1),
+            NumberWidth::I64Time => retired::read_number_stream(self.stream, 8),
         }
     }
 

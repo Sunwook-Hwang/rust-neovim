@@ -89,20 +89,22 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 && !buf.read(buf::U_OLDHEAD).is_null()
             {
                 let mut remove = buf.read(buf::U_OLDHEAD).cast::<Header>();
+                let mut live_buf = buf.as_live_mut();
                 if remove == old {
-                    reovim_undo_free_branch(b, remove, &raw mut old);
+                    reovim_undo_free_branch(&mut live_buf, remove, Some(&mut old));
                 } else if (*remove).alternate.pointer.is_null() {
-                    reovim_undo_free_header(b, remove, &raw mut old);
+                    reovim_undo_free_header(&mut live_buf, remove, Some(&mut old));
                 } else {
                     while !(*remove).alternate.pointer.is_null() {
                         remove = (*remove).alternate.pointer;
                     }
-                    reovim_undo_free_branch(b, remove, &raw mut old);
+                    reovim_undo_free_branch(&mut live_buf, remove, Some(&mut old));
                 }
             }
             if header.is_null() {
                 if !old.is_null() {
-                    reovim_undo_free_branch(b, old, ptr::null_mut());
+                    let mut live_buf = buf.as_live_mut();
+                    reovim_undo_free_branch(&mut live_buf, old, None);
                 }
                 buf.write(buf::UNDO_SYNCED, false);
                 return 1;

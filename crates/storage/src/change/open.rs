@@ -639,7 +639,7 @@ unsafe fn comment(
     }
 }
 
-unsafe fn save_line(line: i32) -> *mut u8 {
+fn save_line(line: i32) -> *mut u8 {
     // SAFETY: Caller guarantees `line` is a valid 1-based line in the current buffer.
     unsafe {
         let text = memline::reovim_ml_get(line);

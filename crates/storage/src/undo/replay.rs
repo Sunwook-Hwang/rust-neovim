@@ -138,7 +138,8 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
         if buf.read(buf::U_SEQ_LAST) == (*forget).sequence {
             *buf.field(buf::U_SEQ_LAST) -= 1;
         }
-        reovim_undo_free_branch(b, forget, ptr::null_mut());
+        let mut live_buf = buf.as_live_mut();
+        reovim_undo_free_branch(&mut live_buf, forget, None);
         true
     }
 }

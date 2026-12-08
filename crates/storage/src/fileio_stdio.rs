@@ -19,7 +19,7 @@ pub unsafe fn vim_fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
     unsafe { reovim_fileio_fgets(buf, size, stream, errno_ptr(), EINTR) }
 }
 
-pub unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
+pub(crate) fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
     let mut value = 0u64;
     for _ in 0..width {
         // SAFETY: Caller passes a valid readable `FILE*` stream.
