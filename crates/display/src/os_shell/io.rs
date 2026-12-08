@@ -1,6 +1,5 @@
 //! Shell input from buffer ranges, captured byte streams and line-ending handling.
 use crate::{
-    allocation::xrealloc,
     decoration::NativeVec,
     event::stream,
     format::output::reovim_vsnprintf_typval,
@@ -12,30 +11,34 @@ use core::{ffi::c_void, ptr};
 
 use crate::runtime_rs::uv::error::UvError;
 
-pub(super) unsafe extern "C" fn reovim_system_data_cb(
-    buf: *const u8,
-    count: usize,
-    out: *mut NativeVec<u8>,
-) -> usize {
-    unsafe {
-        if count == 0 {
-            return 0;
-        }
-        let out = &mut *out;
-        let size = out.size + count;
-        if size > out.capacity {
-            // kvec rounds capacity with five shifts, even on 64-bit targets.
-            let mut n = size - 1;
-            for shift in [1, 2, 4, 8, 16] {
-                n |= n >> shift;
+/// Splits `data` in place into NUL-terminated lines for buffer insertion, replacing embedded NULs
+/// with `\n` and handling `\r`, `\n`, and `\r\n` (respecting `binary` mode for `\r`).
+/// Returns `(line_spans, consumed_bytes)` where each span is `(start, len_with_nul)`.
+fn split_output_lines(data: &mut [u8], binary: bool) -> (Vec<(usize, usize)>, usize) {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    while at < data.len() {
+        let c = data[at];
+        let cr = c == b'\r' && !binary;
+        if cr || c == b'\n' {
+            let skip = if cr && data.get(at + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            data[at] = 0;
+            lines.push((start, at - start + 1));
+            at += skip;
+            start = at;
+        } else {
+            if c == 0 {
+                data[at] = b'\n';
             }
-            out.capacity = n + 1;
-            out.items = xrealloc(out.items.cast(), out.capacity).cast();
+            at += 1;
         }
-        ptr::copy_nonoverlapping(buf, out.items.add(out.size), count);
-        out.size = size;
-        count
     }
+    (lines, start)
 }
 pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     unsafe {
@@ -75,35 +78,19 @@ pub(super) unsafe extern "C" fn reovim_write_output(
     size: usize,
     eof: bool,
 ) -> usize {
+    // SAFETY: Caller provides `data` writable for `size` bytes (or null) on the main thread.
     unsafe {
         if data.is_null() {
             return 0;
         }
         let current = crate::value::window::host::current_buf();
-        let mut start = 0;
-        let mut at = 0;
-        while at < size {
-            let c = *data.add(at);
-            let cr = c == b'\r'
-                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
-                    .read(reovim_state::typed_refs::buf::BINARY)
-                    == 0;
-            if cr || c == b'\n' {
-                let skip = if cr && at + 1 < size && *data.add(at + 1) == b'\n' {
-                    2
-                } else {
-                    1
-                };
-                *data.add(at) = 0;
-                append(data.add(start), (at - start + 1) as i32);
-                at += skip;
-                start = at;
-            } else {
-                if c == 0 {
-                    *data.add(at) = b'\n';
-                }
-                at += 1;
-            }
+        let binary = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
+            .read(reovim_state::typed_refs::buf::BINARY)
+            != 0;
+        let (lines, mut start) =
+            split_output_lines(core::slice::from_raw_parts_mut(data, size), binary);
+        for (line_start, line_len) in lines {
+            append(data.add(line_start), line_len as i32);
         }
         if eof {
             let lnum = if start < size {
@@ -151,5 +138,28 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
             reovim_msg_schedule_semsg();
         }
         stream::reovim_event_stream_stream_may_close(stream);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_output_lines;
+
+    #[test]
+    fn split_output_lines_handles_lf_crlf_cr_embedded_nul_and_binary() {
+        let mut text = b"a\0b\r\nc\rd\ntail".to_vec();
+        let (lines, consumed) = split_output_lines(&mut text, false);
+        assert_eq!(lines, vec![(0, 4), (5, 2), (7, 2)]);
+        assert_eq!(consumed, 9);
+        assert_eq!(&text[0..4], b"a\nb\0");
+        assert_eq!(&text[5..7], b"c\0");
+        assert_eq!(&text[7..9], b"d\0");
+        assert_eq!(&text[consumed..], b"tail");
+
+        let mut bin = b"x\ry\n".to_vec();
+        let (bin_lines, bin_consumed) = split_output_lines(&mut bin, true);
+        assert_eq!(bin_lines, vec![(0, 4)]);
+        assert_eq!(bin_consumed, 4);
+        assert_eq!(&bin[0..4], b"x\ry\0");
     }
 }

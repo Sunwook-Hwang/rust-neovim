@@ -62,27 +62,12 @@ unsafe extern "C" fn reovim_save_patterns(
         *num = count;
     }
 }
-unsafe extern "C" fn reovim_have_wildcard(count: i32, list: *mut *mut u8) -> bool {
-    unsafe {
-        patterns(count, list)
-            .iter()
-            .any(|&p| reovim_path_wild(p, crate::paths::HOST_PATH_FLAGS, 0))
-    }
-}
 fn has_dollar_in_patterns(pats: &[&[u8]]) -> bool {
     pats.iter().any(|p| p.contains(&b'$'))
 }
 
 fn check_sandbox_or_backtick_secure(sandbox: i32, secure: i32, pats: &[&[u8]]) -> bool {
     sandbox != 0 || (secure != 0 && pats.iter().any(|p| p.contains(&b'`')))
-}
-
-unsafe extern "C" fn reovim_have_dollars(count: i32, list: *mut *mut u8) -> bool {
-    // SAFETY: Caller passes `count` valid NUL-terminated strings in `list`.
-    unsafe {
-        let pats: Vec<&[u8]> = patterns(count, list).iter().map(|&p| bytes(p)).collect();
-        has_dollar_in_patterns(&pats)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -456,11 +441,14 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
     unsafe {
         *num = 0;
         *out = ptr::null_mut();
-        if !reovim_have_wildcard(count, list) {
+        let pats = patterns(count, list);
+        if !pats
+            .iter()
+            .any(|&p| reovim_path_wild(p, crate::paths::HOST_PATH_FLAGS, 0))
+        {
             reovim_save_patterns(count, list, num, out);
             return 1;
         }
-        let pats = patterns(count, list);
         let pat_slices: Vec<&[u8]> = pats.iter().map(|&p| bytes(p)).collect();
         let sandbox_val = *crate::startup::globals_retired::sandbox
             .get()

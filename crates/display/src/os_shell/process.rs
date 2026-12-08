@@ -1,11 +1,10 @@
 //! Synchronous libuv process lifetime and stream collection for shell commands.
 use super::{
-    command::{MAXPATHL, free, reovim_text_gettext},
+    command::{MAXPATHL, reovim_text_gettext},
     display, io,
 };
 use crate::{
-    allocation::xrealloc,
-    decoration::NativeVec,
+    allocation::xmemdupz,
     event::{
         libuv_proc, libuv_proc_host, loop_state, multiqueue as q, proc as child, proc_host,
         rstream, runtime, wstream,
@@ -13,7 +12,7 @@ use crate::{
     message as msg,
     text::reovim_text_strlcpy,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, ptr};
 
 struct Request {
     argv: *mut *mut u8,
@@ -33,7 +32,15 @@ unsafe extern "C" fn collect(
     buf: *mut c_void,
     _: bool,
 ) -> usize {
-    unsafe { io::reovim_system_data_cb(data, count, buf.cast()) }
+    if count == 0 {
+        return 0;
+    }
+    // SAFETY: `buf` points to the live `Vec<u8>` owned by `run`, and `data` has `count` readable bytes.
+    unsafe {
+        let out = &mut *buf.cast::<Vec<u8>>();
+        out.extend_from_slice(core::slice::from_raw_parts(data, count));
+    }
+    count
 }
 unsafe extern "C" fn forward(
     stream: *mut c_void,
@@ -58,7 +65,7 @@ unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32
 unsafe fn start_streams(
     proc: *mut c_void,
     r: &Request,
-    buf: *mut NativeVec<u8>,
+    buf: *mut Vec<u8>,
     has_input: bool,
 ) -> bool {
     unsafe {
@@ -96,7 +103,7 @@ unsafe fn start_streams(
     }
 }
 
-unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
+unsafe fn wait(proc: *mut c_void, r: &Request, buf: *const Vec<u8>) -> i32 {
     unsafe {
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
@@ -131,17 +138,12 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
         if !r.output.is_null() {
-            *r.nread = buf.size;
-            if buf.size == 0 {
+            let captured = &*buf;
+            *r.nread = captured.len();
+            if captured.is_empty() {
                 *r.output = ptr::null_mut();
-                free(buf.items);
             } else {
-                if buf.size == buf.capacity {
-                    buf.capacity *= 2;
-                    buf.items = xrealloc(buf.items.cast(), buf.capacity).cast();
-                }
-                *buf.items.add(buf.size) = 0;
-                *r.output = buf.items;
+                *r.output = xmemdupz(captured.as_ptr().cast(), captured.len()).cast();
             }
         }
         code
@@ -153,7 +155,7 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
         let _h = proc_host::native_host();
         let _runtime = runtime::native_host();
         let has_input = !r.input.is_null() && r.len > 0;
-        let mut buf: NativeVec<u8> = mem::zeroed();
+        let mut buf: Vec<u8> = Vec::new();
         let mut program = vec![0u8; MAXPATHL];
         reovim_text_strlcpy(program.as_mut_ptr(), *r.argv, MAXPATHL);
         libuv_proc::reovim_event_libuv_proc_init(
@@ -184,10 +186,10 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
                 msg::reovim_msg_putchar(10);
             }
             -1
-        } else if !start_streams(proc, r, &mut buf, has_input) {
+        } else if !start_streams(proc, r, &raw mut buf, has_input) {
             -1
         } else {
-            let code = wait(proc, r, &mut buf);
+            let code = wait(proc, r, &raw const buf);
             debug_assert!(q::reovim_multiqueue_empty(events));
             code
         };
