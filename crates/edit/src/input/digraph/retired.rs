@@ -4,7 +4,7 @@
 //! the original C initializer and every pointer names the same object or function
 //! (checked by `tests/misc2_retired_digraph_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{Digraph, Header};
+use super::Header;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
 use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
@@ -66,16 +66,6 @@ pub(super) const B_P_KEYMAP: usize = 10792;
 pub(super) const B_P_IMINSERT: usize = 7840;
 pub(super) const W_BUFFER: usize = 8;
 
-/// `static garray_T user_digraphs = { 0, 0, (int)sizeof(digr_T), 10, NULL };`
-pub(super) static user_digraphs: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<Digraph>() as i32,
-    growsize: 10,
-    data: ptr::null_mut(),
-});
-pub(super) static reovim_digraph_backspaced: SyncCell<i32> = SyncCell::new(0);
-pub(super) static reovim_digraph_last_character: SyncCell<i32> = SyncCell::new(0);
 pub(super) static reovim_digraph_result: SyncCell<[u8; 3]> = SyncCell::new([0; 3]);
 
 // `DG_START_*` of the retired file.
