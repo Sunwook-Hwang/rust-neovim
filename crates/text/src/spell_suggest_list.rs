@@ -235,7 +235,11 @@ fn sal_score(stp: &Suggest, ctx: SalContext<'_>, slang: &Slang, badsound: &[u8])
         // soundfold the bad word with more characters following
         let extended_len = (stp.orglen.max(0) as usize).min(ctx.badline.len());
         let extended = &ctx.badline[..extended_len];
-        let after = ctx.badline.get(badlen.max(0) as usize).copied().unwrap_or(0);
+        let after = ctx
+            .badline
+            .get(badlen.max(0) as usize)
+            .copied()
+            .unwrap_or(0);
         characters::casefold_curwin(extended, &mut fword);
         // When joining two words the sound often changes a lot. E.g., "t he" sounds like
         // "t h" while "the" sounds like "@". Avoid that by removing the space. Don't do

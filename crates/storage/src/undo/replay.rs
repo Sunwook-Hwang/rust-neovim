@@ -20,13 +20,11 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
             return;
         }
         retired::set_u_newcount(0);
-        retired::set_u_oldcount(
-            if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
-                -1
-            } else {
-                0
-            },
-        );
+        retired::set_u_oldcount(if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
+            -1
+        } else {
+            0
+        });
         retired::msg_ext_set_kind(c"undo".as_ptr().cast());
         let mut left = count;
         while left != 0 {
@@ -41,7 +39,8 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                 } else if undo_level(buf.as_ref()) > 0 {
                     buf.write(buf::U_CURHEAD, (*current_header).next.pointer.cast());
                 }
-                if buf.as_ref().read(buf::U_NUMHEAD) == 0 || buf.as_ref().read(buf::U_CURHEAD).is_null()
+                if buf.as_ref().read(buf::U_NUMHEAD) == 0
+                    || buf.as_ref().read(buf::U_CURHEAD).is_null()
                 {
                     let oldest = buf.as_ref().read(buf::U_OLDHEAD);
                     buf.write(buf::U_CURHEAD, oldest);

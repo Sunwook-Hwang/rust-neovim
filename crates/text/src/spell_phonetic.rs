@@ -289,7 +289,13 @@ pub fn sal(slang: &Slang, input: &[u8], res: &mut [u8; 254]) {
         wordlen += 1;
     }
     wide[wordlen] = 0;
-    sal_wide(slang, &mut wide, wordlen, res, characters::is_word_wide_curwin);
+    sal_wide(
+        slang,
+        &mut wide,
+        wordlen,
+        res,
+        characters::is_word_wide_curwin,
+    );
 }
 
 /// Safe phonetic soundfolding (`SOFO` or `SAL`) from `input` into NUL-terminated `res`.

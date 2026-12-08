@@ -79,13 +79,11 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             undo_sync(true);
         }
         retired::set_u_newcount(0);
-        retired::set_u_oldcount(
-            if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
-                -1
-            } else {
-                0
-            },
-        );
+        retired::set_u_oldcount(if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
+            -1
+        } else {
+            0
+        });
         let mut header: *mut Header = ptr::null_mut();
         let mut above = false;
         let mut did_undo = true;
@@ -144,9 +142,15 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             for round in 1..=2 {
                 mark = retired::next_lastmark();
                 no_mark = retired::next_lastmark();
-                header = current_live_mut().as_ref().read(buf::U_CURHEAD).cast::<Header>();
+                header = current_live_mut()
+                    .as_ref()
+                    .read(buf::U_CURHEAD)
+                    .cast::<Header>();
                 if header.is_null() {
-                    header = current_live_mut().as_ref().read(buf::U_NEWHEAD).cast::<Header>();
+                    header = current_live_mut()
+                        .as_ref()
+                        .read(buf::U_NEWHEAD)
+                        .cast::<Header>();
                 }
                 while !header.is_null() {
                     (*header).walk = mark;
@@ -185,7 +189,11 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     } else if (*header).alternate_previous.pointer.is_null()
                         && unseen((*header).next.pointer.as_ref(), mark, no_mark)
                     {
-                        if header == current_live_mut().as_ref().read(buf::U_CURHEAD).cast::<Header>()
+                        if header
+                            == current_live_mut()
+                                .as_ref()
+                                .read(buf::U_CURHEAD)
+                                .cast::<Header>()
                         {
                             (*header).walk = no_mark;
                         }
@@ -249,7 +257,10 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             if target > 0 {
                 while !*crate::memfile::interrupt() {
                     super::retired::change_warning(current(), 0);
-                    header = current_live_mut().as_ref().read(buf::U_CURHEAD).cast::<Header>();
+                    header = current_live_mut()
+                        .as_ref()
+                        .read(buf::U_CURHEAD)
+                        .cast::<Header>();
                     if header.is_null() {
                         break;
                     }

@@ -216,15 +216,15 @@ pub(super) fn attribute(w: WindowRef, index: i32) -> i32 {
     // SAFETY: `w` is a live `WindowRef` and `idx` is within highlight table bounds on the main thread.
     unsafe {
         let local = w.as_live().read(win_fields::NS_HL_ATTR);
-        let attrs =
-            if !local.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0 {
-                local
-            } else {
-                *globals::hl_attr_active
-                    .get()
-                    .cast_const()
-                    .cast::<*mut i32>()
-            };
+        let attrs = if !local.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0
+        {
+            local
+        } else {
+            *globals::hl_attr_active
+                .get()
+                .cast_const()
+                .cast::<*mut i32>()
+        };
         core::slice::from_raw_parts(attrs, idx + 1)[idx]
     }
 }
@@ -245,7 +245,8 @@ pub(super) fn reovim_winline_visual(
         let current_win = WindowRef::from_raw_unchecked(current).as_live();
         let current_cursor = current_win.read(win_fields::CURSOR);
         let visual_active = *globals::VIsual_active.get().cast_const().cast::<bool>();
-        if visual_active && live_win.read(win_fields::BUFFER) == current_win.read(win_fields::BUFFER)
+        if visual_active
+            && live_win.read(win_fields::BUFFER) == current_win.read(win_fields::BUFFER)
         {
             let visual = *globals::VIsual.get().cast_const().cast::<Position>();
             let (mut top_pos, mut bottom_pos) = order_positions(current_cursor, visual);
@@ -328,11 +329,13 @@ pub(super) fn reovim_winline_visual(
                     line.from_column = 0;
                 }
                 // getvcol may update Native state. Re-read the current cursor at the original boundary.
-                let updated_win = WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                );
+                let updated_win =
+                    WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
                 let updated_line = updated_win.as_live().read(win_fields::CURSOR).line;
-                let match_endcol = *globals::search_match_endcol.get().cast_const().cast::<i32>();
+                let match_endcol = *globals::search_match_endcol
+                    .get()
+                    .cast_const()
+                    .cast::<i32>();
                 if n == updated_line + match_lines {
                     let mut p = Position {
                         line: n,
@@ -590,14 +593,7 @@ pub(super) fn reovim_winline_finish_row(
         } else if line.filler_todo <= 0 {
             super::reovim_draw_virt_text(win, buf_ref, win_offset, &mut draw, line.row);
         }
-        super::reovim_wlv_put_linebuf(
-            win,
-            line,
-            draw,
-            true,
-            bg,
-            if wrap { WRAP_FLAG } else { 0 },
-        );
+        super::reovim_wlv_put_linebuf(win, line, draw, true, bg, if wrap { WRAP_FLAG } else { 0 });
         if wrap {
             let mut row = line.row;
             let mut col = 0;
@@ -770,10 +766,8 @@ pub(super) unsafe fn reovim_winline_viewport(
             }
             line.virtual_column = column;
             out.position = ci.ptr;
-            let current_win = WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .as_live();
+            let current_win =
+                WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live();
             let visual_active = *globals::VIsual_active.get().cast_const().cast::<bool>();
             if column < start
                 && (live_win.read(win_fields::CURSORCOLUMN) != 0
@@ -907,7 +901,10 @@ pub(super) fn reovim_winline_highlights(
         }
         let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());
         let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
-        if !live_win.read_cstr_bytes(win_fields::STATUSCOLUMN).is_empty() {
+        if !live_win
+            .read_cstr_bytes(win_fields::STATUSCOLUMN)
+            .is_empty()
+        {
             status.draw = true;
             status.signs = line.sign_attributes.as_mut_ptr();
             status.line = n;
@@ -1423,8 +1420,8 @@ pub(super) unsafe fn kernel_area(
             {
                 out.active = false;
             }
-            let selected = out.active
-                || (area_highlighting && no_invert && line.virtual_column == win_vcol);
+            let selected =
+                out.active || (area_highlighting && no_invert && line.virtual_column == win_vcol);
             if out.recheck {
                 if !inline {
                     crate::decoration::reovim_decor_recheck_draw_col(

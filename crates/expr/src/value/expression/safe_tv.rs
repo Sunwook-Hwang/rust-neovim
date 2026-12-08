@@ -837,7 +837,11 @@ mod tests {
     fn format_error_cstr_formats_strings_numbers_escapes_and_truncates() {
         let mut buf = [0u8; 1025];
         assert_eq!(
-            format_error_cstr(&mut buf, b"E475: Invalid argument: %s", ErrorArg::String(b"foo")),
+            format_error_cstr(
+                &mut buf,
+                b"E475: Invalid argument: %s",
+                ErrorArg::String(b"foo")
+            ),
             c"E475: Invalid argument: foo"
         );
         assert_eq!(
@@ -845,7 +849,11 @@ mod tests {
             c"100% of -42 items (%d)"
         );
         assert_eq!(
-            format_error_cstr(&mut buf, b"E1210: Number required for argument %d", ErrorArg::Signed(3)),
+            format_error_cstr(
+                &mut buf,
+                b"E1210: Number required for argument %d",
+                ErrorArg::Signed(3)
+            ),
             c"E1210: Number required for argument 3"
         );
         let long_arg = [b'x'; 1100];

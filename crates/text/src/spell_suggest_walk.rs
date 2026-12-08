@@ -1605,13 +1605,7 @@ fn trie_walk(
 }
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
-pub(crate) fn walk(
-    su: &mut SugInfo,
-    lp: &LangP,
-    fword: *mut u8,
-    soundfold: bool,
-    profiled: bool,
-) {
+pub(crate) fn walk(su: &mut SugInfo, lp: &LangP, fword: *mut u8, soundfold: bool, profiled: bool) {
     if profiled {
         let mut profile = SuggestProfile::new();
         trie_walk(su, lp, fword, soundfold, |state| profile.store(state));

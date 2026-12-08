@@ -281,7 +281,10 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
     unsafe {
         let filename = if name.is_null() {
             metadata::file_name(
-                current_live_mut().as_ref().read(buf::FULL_NAME).cast_const(),
+                current_live_mut()
+                    .as_ref()
+                    .read(buf::FULL_NAME)
+                    .cast_const(),
                 true,
             )
         } else {

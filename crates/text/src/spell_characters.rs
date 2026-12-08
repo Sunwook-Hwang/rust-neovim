@@ -8,9 +8,7 @@ use reovim_base::SyncCell;
 use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
 use reovim_base::unicode::utf_class_with_chartab as utf_class;
 use reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
-use reovim_base::{
-    garray::GArray, grapheme, render, text_unicode, unicode, utf8, utf8proc,
-};
+use reovim_base::{garray::GArray, grapheme, render, text_unicode, unicode, utf8, utf8proc};
 
 const MAXWLEN: usize = 254;
 

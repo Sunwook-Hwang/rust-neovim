@@ -150,14 +150,13 @@ pub(crate) fn save_common(
             (*header).bottom_entry = ptr::null_mut();
             (*header).cursor = *cursor();
             let curwin = current_window_mut().map_or(ptr::null_mut(), |w| w.as_ptr());
-            (*header).cursor_column =
-                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
-                    && (*cursor()).extra > 0
-                {
-                    crate::upcalls::reovim_upcall_l5c_getviscol()
-                } else {
-                    -1
-                };
+            (*header).cursor_column = if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
+                && (*cursor()).extra > 0
+            {
+                crate::upcalls::reovim_upcall_l5c_getviscol()
+            } else {
+                -1
+            };
             (*header).flags = i32::from(buf.as_ref().read(buf::CHANGED) != 0)
                 + if buf.as_ref().read(buf::MLFLAGS) & 1 != 0 {
                     2
@@ -207,8 +206,8 @@ pub(crate) fn save_common(
                                 (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
                             }
                             if set_bottom(&mut *e, buf.as_ref().line_count(), bottom, new_bottom) {
-                                (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry =
-                                    e;
+                                (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>())
+                                    .bottom_entry = e;
                             }
                             return 1;
                         }

@@ -41,10 +41,7 @@ fn format_error_prefix_slice<'a, const N: usize>(
     if pos < buf.len().saturating_sub(1) {
         let avail = buf.len() - 1 - pos;
         let bound = slice.len().min(avail);
-        let end = slice[..bound]
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(bound);
+        let end = slice[..bound].iter().position(|&b| b == 0).unwrap_or(bound);
         buf[pos..pos + end].copy_from_slice(&slice[..end]);
         pos += end;
         buf[pos] = 0;
@@ -439,11 +436,7 @@ fn parse_json_int(bytes: &[u8]) -> i64 {
         }
     }
     if value > i64::MAX as u64 {
-        if negative {
-            i64::MIN
-        } else {
-            i64::MAX
-        }
+        if negative { i64::MIN } else { i64::MAX }
     } else if negative {
         -(value as i64)
     } else {

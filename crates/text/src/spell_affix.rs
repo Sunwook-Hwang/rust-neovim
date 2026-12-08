@@ -447,11 +447,7 @@ fn message(kind: i32, fname: Option<&CStr>, lnum: i32, text: Option<&CStr>) {
             );
         }
         M_MAP_COUNT => {
-            smsg_fmt(
-                0,
-                b"Expected MAP count in %s line %d",
-                &[s(fname), u(lnum)],
-            );
+            smsg_fmt(0, b"Expected MAP count in %s line %d", &[s(fname), u(lnum)]);
         }
         M_MAP_DUPLICATE => {
             smsg_fmt(

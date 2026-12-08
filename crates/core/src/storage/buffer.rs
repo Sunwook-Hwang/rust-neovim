@@ -100,11 +100,7 @@ pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32) -> bool {
     unsafe { LiveBuffer::from_raw(b) }.is_some_and(|buf| buffer_type_live(buf, kind))
 }
 
-fn write_buffer_reference(
-    reference: &mut Reference,
-    buf: Option<LiveBuffer<'_>>,
-    free_count: i32,
-) {
+fn write_buffer_reference(reference: &mut Reference, buf: Option<LiveBuffer<'_>>, free_count: i32) {
     reference.buffer = buf.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
     reference.number = buf.map_or(0, LiveBuffer::number);
     reference.free_count = free_count;
@@ -251,10 +247,12 @@ pub extern "C" fn reovim_buffer_highest_number() -> i32 {
 }
 
 fn buffer_no_write_live(buf: Option<LiveBuffer<'_>>, bang: bool) {
-    let running = buf.and_then(LiveBuffer::terminal_channel).is_some_and(|ch| {
-        // SAFETY: `ch` is a live channel ID owned by `buf`'s terminal on the main thread.
-        unsafe { crate::event::channel::reovim_channel_job_running_native(ch) }
-    });
+    let running = buf
+        .and_then(LiveBuffer::terminal_channel)
+        .is_some_and(|ch| {
+            // SAFETY: `ch` is a live channel ID owned by `buf`'s terminal on the main thread.
+            unsafe { crate::event::channel::reovim_channel_job_running_native(ch) }
+        });
     super::buffer_retired::storage_no_write_error(no_write_error_code(running, bang));
 }
 

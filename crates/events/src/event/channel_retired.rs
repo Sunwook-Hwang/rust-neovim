@@ -86,9 +86,8 @@ pub(super) enum ChannelError<'a> {
 
 pub(super) fn channel_error(err: ChannelError<'_>) {
     use crate::message::{FormatArg, semsg_fmt};
-    let cstr_ptr = |s: Option<&CStr>| -> *const u8 {
-        s.map_or(c"".as_ptr().cast(), |c| c.as_ptr().cast())
-    };
+    let cstr_ptr =
+        |s: Option<&CStr>| -> *const u8 { s.map_or(c"".as_ptr().cast(), |c| c.as_ptr().cast()) };
     // SAFETY: Format globals are static C strings and any `CStr` pointer is NUL-terminated.
     unsafe {
         match err {

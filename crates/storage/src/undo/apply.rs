@@ -170,14 +170,7 @@ pub fn undo_apply(undo: bool, event: bool) {
                 }
             }
             if old_size > 0 || new_size > 0 {
-                retired::change_lines(
-                    buf.as_ptr(),
-                    top + 1,
-                    0,
-                    bottom,
-                    new_size - old_size,
-                    event,
-                );
+                retired::change_lines(buf.as_ptr(), top + 1, 0, bottom, new_size - old_size, event);
                 if crate::upcalls::reovim_upcall_l3_spell_check_window(curwin)
                     && bottom <= buf.as_ref().line_count()
                 {

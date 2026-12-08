@@ -200,8 +200,7 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
         if h.capacity.saturating_sub(pos) > 128 {
             // Expansion may mutate the parameter set before running out of space.
             let mut copy = *params;
-            let dst =
-                core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+            let dst = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
             let range = dst[pos..].as_mut_ptr_range();
             let n = terminfo_fmt(range.start, range.end, text, &mut copy);
             if n != 0 {
@@ -257,8 +256,7 @@ pub(super) unsafe extern "C" fn reovim_tui_out(tui: Tui, data: *const u8, len: u
         let pos = read::<usize>(tui, h.pos);
         if len != 0 {
             let src = core::slice::from_raw_parts(data, len);
-            let buf =
-                core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+            let buf = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
             buf[pos..pos + len].copy_from_slice(src);
         }
         write(tui, h.pos, pos + len);
@@ -445,8 +443,7 @@ pub(super) unsafe fn spaces(tui: Tui, mut left: usize) {
         loop {
             let pos = read::<usize>(tui, h.pos);
             let copied = left.min(h.capacity.saturating_sub(pos));
-            let buf =
-                core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
+            let buf = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
             buf[pos..pos + copied].fill(b' ');
             write(tui, h.pos, pos + copied);
             left -= copied;

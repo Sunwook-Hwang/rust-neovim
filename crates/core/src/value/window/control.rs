@@ -139,7 +139,9 @@ control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::reov
 pub fn reovim_win_locked(window: *mut c_void) -> i32 {
     WindowRef::from_raw(window)
         .and_then(find_live_window)
-        .map_or(0, |w| i32::from(w.read(reovim_base::typed_refs::win::LOCKED)))
+        .map_or(0, |w| {
+            i32::from(w.read(reovim_base::typed_refs::win::LOCKED))
+        })
 }
 control!(reovim_win_setheight,(height:i32)->(),{super::frame::reovim_win_setheight_win(height,curwin_ptr())});
 control!(reovim_win_setwidth,(width:i32)->(),{super::frame::reovim_win_setwidth_win(width,curwin_ptr())});

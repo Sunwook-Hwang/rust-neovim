@@ -165,7 +165,10 @@ pub unsafe fn undo_list() {
         let mark = retired::next_lastmark();
         let no_mark = retired::next_lastmark();
         let mut entries: Vec<Vec<u8>> = Vec::with_capacity(20);
-        let mut header = current_live_mut().as_ref().read(buf::U_OLDHEAD).cast::<Header>();
+        let mut header = current_live_mut()
+            .as_ref()
+            .read(buf::U_OLDHEAD)
+            .cast::<Header>();
         while !header.is_null() {
             if (*header).previous.pointer.is_null()
                 && (*header).walk != mark

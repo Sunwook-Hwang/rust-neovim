@@ -1037,7 +1037,11 @@ mod tests {
         assert_eq!(restored.timestamp, 42);
         assert_eq!(restored.offset.dir, b'?');
         assert_eq!(restored.offset.amount, 3);
-        assert!(take_saved_pattern_slot(PatternSlot::Search).pattern.is_none());
+        assert!(
+            take_saved_pattern_slot(PatternSlot::Search)
+                .pattern
+                .is_none()
+        );
 
         set_saved_last_pattern(SavedPattern {
             pattern: Some(b"last".to_vec().into_boxed_slice()),

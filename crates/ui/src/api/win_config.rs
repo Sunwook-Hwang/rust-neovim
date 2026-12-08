@@ -848,13 +848,7 @@ fn apply_border_preset(text: &[u8], c: &mut Config, e: &mut Error) {
         }
     }
 }
-fn set_border_cell(
-    c: &mut Config,
-    idx: usize,
-    s: &String,
-    hl: i32,
-    e: &mut Error,
-) -> bool {
+fn set_border_cell(c: &mut Config, idx: usize, s: &String, hl: i32, e: &mut Error) -> bool {
     if s.size > 0 && cells(s, true) > 1 {
         expect_bytes(e, c"border", c"only one-cell chars", None);
         return false;
