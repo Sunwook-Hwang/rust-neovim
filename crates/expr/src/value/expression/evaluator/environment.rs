@@ -251,16 +251,12 @@ fn list_to_proftime(arg: &Value) -> Option<u64> {
 
 pub(crate) fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
     let result = match args {
-        [] => {
-            // SAFETY: `profile_start` reads the monotonic clock with no pointer arguments.
-            unsafe { funcs_retired::native::profile_start() }
-        }
+        [] => funcs_retired::native::profile_start(),
         [start] => {
             let Some(start) = list_to_proftime(start) else {
                 return;
             };
-            // SAFETY: `profile_end` computes elapsed monotonic time from `start`.
-            unsafe { funcs_retired::native::profile_end(start) }
+            funcs_retired::native::profile_end(start)
         }
         [start, end, ..] => {
             let (Some(start), Some(end)) = (list_to_proftime(start), list_to_proftime(end)) else {
