@@ -135,14 +135,18 @@ movement!(reovim_ins_right, (), _h, {
     let end_change = super::with_edit_state(|s| s.undo_sync.should_sync_undo());
     prepare();
     if crate::input::edit::lifecycle::cursor_character() != 0
-        || super::lifecycle::virtual_active(window().cast())
+        || super::lifecycle::virtual_active(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),
+        )
     {
         arrow::reovim_start_arrow_with_change(cursor(), end_change);
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(RIGHT_KEY);
         }
         *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
-        if super::lifecycle::virtual_active(window().cast()) {
+        if super::lifecycle::virtual_active(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),
+        ) {
             super::motion::reovim_oneright();
         } else {
             (*cursor()).col += crate::grapheme::reovim_utfc_ptr2len(

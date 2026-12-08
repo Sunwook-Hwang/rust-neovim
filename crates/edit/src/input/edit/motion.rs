@@ -59,7 +59,7 @@ motion!(reovim_beginline,(flags:i32)->(),_h,{
  }adjust_skip();
 });
 motion!(reovim_oneright,()->i32,_h,{
- if super::lifecycle::virtual_active(window().cast()){
+ if super::lifecycle::virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast())){
   let saved= *cursor();let p=super::lifecycle::cursor_text();let width=if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),crate::value::expression::text::chartab()){crate::value::expression::text::reovim_ptr2cells(p)}else{1};
   crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),crate::input::edit::lifecycle::visual_column()+width);*window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
   return i32::from(saved.col!=(*cursor()).col||saved.extra!=(*cursor()).extra);
@@ -71,7 +71,7 @@ motion!(reovim_oneright,()->i32,_h,{
  (*cursor()).col+=length;*win.add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;crate::cursor::viewport::reovim_adjust_skipcol();1
 });
 motion!(reovim_oneleft,()->i32,_h,{
- if super::lifecycle::virtual_active(window().cast()){
+ if super::lifecycle::virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast())){
   let v=crate::input::edit::lifecycle::visual_column();if v==0{return 0;}let mut width=1;
   loop{crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),v-width);if crate::input::edit::lifecycle::visual_column()<v{break;}width+=1;}
   if (*cursor()).extra==1{let p=super::lifecycle::cursor_text();if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),crate::value::expression::text::chartab())&&crate::value::expression::text::reovim_ptr2cells(p)>1{(*cursor()).extra=0;}}

@@ -802,7 +802,7 @@ export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:b
     register
 });
 export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*mut YankRegister)->(),h,{
-    super::clipboard::reovim_clipboard_set(name,register);if name!=34 {previous_reg_set(previous);}
+    super::clipboard::reovim_clipboard_set(name, &*register);if name!=34 {previous_reg_set(previous);}
 });
 export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
     if (*register).lines.is_null() {(*register).count=0;}
@@ -1198,7 +1198,7 @@ export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     let register=reovim_get_yank_register(name,1);
     controller::reovim_op_yank_reg(operator.cast(),message,register,matches!(name,65..=90));
     let name= *operator.cast::<u8>().add(OPERATOR_REGISTER_OFFSET).cast::<i32>();
-    super::clipboard::reovim_clipboard_set(name,register);controller::reovim_do_autocmd_textyankpost(operator.cast(),register);true
+    super::clipboard::reovim_clipboard_set(name, &*register);controller::reovim_do_autocmd_textyankpost(operator.cast(),register);true
 });
 
 pub(crate) use reovim_get_default_register_name as get_default_register_name;

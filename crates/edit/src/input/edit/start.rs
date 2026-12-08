@@ -250,7 +250,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
         }
         reovim_base::editor_globals::set_old_indent(0);
         loop {
-            crate::input::state::reovim_state_enter(core::ptr::addr_of_mut!((*s).state));
+            crate::input::state::reovim_state_enter(&mut (*s).state);
             if super::escape::reovim_ins_esc(
                 core::ptr::addr_of_mut!((*s).count),
                 (*s).command_character,

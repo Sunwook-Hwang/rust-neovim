@@ -253,7 +253,9 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o() {
             73
         });
         reovim_base::editor_globals::set_ins_at_eol(
-            if virtual_active(*crate::input::buffer::buffer_hf::current_window()) {
+            if virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::input::buffer::buffer_hf::current_window(),
+            )) {
                 false
             } else {
                 cursor_character() == 0
@@ -277,8 +279,9 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
         if mode & 0x100 != 0 && mode & 0x200 == 0 {
             super::reovim_replace_push_nul();
         }
-        if virtual_active(*crate::input::buffer::buffer_hf::current_window())
-            && (*cursor()).extra > 0
+        if virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::input::buffer::buffer_hf::current_window(),
+        )) && (*cursor()).extra > 0
         {
             advance(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(

@@ -847,7 +847,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) ->
                 if reg.is_null() {
                     std::process::abort();
                 }
-                set_clipboard(regname, reg);
+                set_clipboard(regname, &*reg);
                 do_autocmd_textyankpost(p.cast(), reg);
             }
         }

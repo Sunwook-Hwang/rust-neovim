@@ -972,7 +972,7 @@ unsafe fn insert_type(
     unsafe {
         initialize_type();
         change_type();
-        reovim_state_no_longer_safe(c"ins_typebuf()".as_ptr().cast());
+        reovim_state_no_longer_safe(Some(c"ins_typebuf()"));
         let inserted = CStr::from_ptr(string.cast()).to_bytes();
         let added = inserted.len() as i32;
         let buffer = buffer_hf::type_buffer();
@@ -1737,7 +1737,7 @@ export!(reovim_vgetc,()->i32,h,{
         character=buffer_hf::ignored_keys()[0];
     }
     retired::on_key_reset_with(on_key_cstr);
-    if character!=buffer_hf::ignored_keys()[0] {reovim_state_no_longer_safe(c"key typed".as_ptr().cast());}
+    if character!=buffer_hf::ignored_keys()[0] {reovim_state_no_longer_safe(Some(c"key typed"));}
     character
 });
 

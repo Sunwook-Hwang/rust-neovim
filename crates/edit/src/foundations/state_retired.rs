@@ -93,19 +93,31 @@ pub(crate) mod state_hf {
     }
 }
 
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `state.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
-entry!("state_enter",entry_state_enter,(s:*mut VimState)->(),reovim_state_enter(s));
-entry!("state_handle_k_event",entry_state_handle_k_event,()->(),reovim_state_handle_k_event());
-entry!("virtual_active",entry_virtual_active,(wp:*mut c_void)->bool,reovim_virtual_active(wp));
-entry!("get_real_state",entry_get_real_state,()->i32,reovim_get_real_state());
-entry!("get_mode",entry_get_mode,(buf:*mut u8)->(),reovim_get_mode(buf));
-entry!("may_trigger_modechanged",entry_may_trigger_modechanged,()->(),reovim_may_trigger_modechanged());
-entry!("may_trigger_safestate",entry_may_trigger_safestate,(safe:bool)->(),
-    reovim_may_trigger_safestate(safe));
-entry!("state_no_longer_safe",entry_state_no_longer_safe,(reason:*const u8)->(),
-    reovim_state_no_longer_safe(reason));
-entry!("get_was_safe_state",entry_get_was_safe_state,()->bool,reovim_get_was_safe_state());
+macro_rules! entry {
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
+        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, $body);
+    };
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, {
+            // SAFETY: Caller upholds the C entry-point contract of the retired `state.c`.
+            unsafe { $body }
+        });
+    };
+    (@emit $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `state.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+}
+entry!("state_enter", entry_state_enter, (s: *mut VimState) -> (), reovim_state_enter(&mut *s));
+entry!("state_handle_k_event", entry_state_handle_k_event, () -> (), safe reovim_state_handle_k_event());
+entry!("virtual_active", entry_virtual_active, (wp: *mut c_void) -> bool, reovim_virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)));
+entry!("get_real_state", entry_get_real_state, () -> i32, safe reovim_get_real_state());
+entry!("get_mode", entry_get_mode, (buf: *mut u8) -> (), reovim_get_mode(buf));
+entry!("may_trigger_modechanged", entry_may_trigger_modechanged, () -> (), safe reovim_may_trigger_modechanged());
+entry!("may_trigger_safestate", entry_may_trigger_safestate, (safe: bool) -> (), safe reovim_may_trigger_safestate(safe));
+entry!("state_no_longer_safe", entry_state_no_longer_safe, (reason: *const u8) -> (), reovim_state_no_longer_safe(if reason.is_null() { None } else { Some(core::ffi::CStr::from_ptr(reason.cast())) }));
+entry!("get_was_safe_state", entry_get_was_safe_state, () -> bool, safe reovim_get_was_safe_state());

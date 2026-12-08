@@ -92,12 +92,8 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
     storage.cmdwin = cmdwin;
     storage.noexmode = noexmode;
     storage.toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
-    // SAFETY: Single-threaded editor runtime; `storage` outlives `reovim_state_enter` and
-    // `_oap_guard` pops the pointer on return or unwind.
-    unsafe {
-        let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.oa).cast());
-        crate::input::state::reovim_state_enter(&raw mut storage.state);
-    }
+    let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.oa).cast());
+    crate::input::state::reovim_state_enter(&mut storage.state);
 }
 
 fn normal_prepare(s: &mut NormalState) {
@@ -309,12 +305,9 @@ fn normal_check_interrupt(s: &mut NormalState) {
 }
 
 fn normal_check_safe_state() {
-    // SAFETY: Single-threaded editor runtime; triggers SafeState autocommand if safe.
-    unsafe {
-        crate::input::state::reovim_may_trigger_safestate(
-            !op_pending() && reovim_base::editor_globals::restart_edit() == 0,
-        );
-    }
+    crate::input::state::reovim_may_trigger_safestate(
+        !op_pending() && reovim_base::editor_globals::restart_edit() == 0,
+    );
 }
 
 fn normal_check_folds() {
@@ -544,7 +537,7 @@ pub unsafe fn reovim_normal_check(state: *mut VimState) -> i32 {
             reovim_base::editor_globals::set_msg_scroll(0);
         }
         *crate::message::host::quit_more() = false;
-        crate::input::state::reovim_state_no_longer_safe(ptr::null());
+        crate::input::state::reovim_state_no_longer_safe(None);
         if reovim_base::editor_globals::skip_redraw()
             || reovim_base::editor_globals::exmode_active()
         {

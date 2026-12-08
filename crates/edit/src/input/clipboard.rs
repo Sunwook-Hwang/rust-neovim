@@ -9,16 +9,7 @@ use crate::{
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use core::{ffi::CStr, ptr};
-// passb-adapter:eval_call_provider
-#[inline]
-unsafe fn eval_call_provider(
-    name: *const u8,
-    method: *const u8,
-    args: *mut core::ffi::c_void,
-    discard: bool,
-) -> Value {
-    unsafe { dn_eval_call_provider(name as _, method as _, args as _, discard as _) as _ }
-}
+
 static BATCH_CHANGE_COUNT: AtomicI32 = AtomicI32::new(0);
 static CLIPBOARD_DELAY_UPDATE: AtomicBool = AtomicBool::new(false);
 static CLIPBOARD_NEEDS_UPDATE: AtomicBool = AtomicBool::new(false);
@@ -34,26 +25,38 @@ const MOTION_BLOCK: i32 = 2;
 use crate::message::reovim_msg as msg;
 use crate::message::reovim_redirecting as redirecting;
 
-unsafe fn clipboard_message(kind: i32) {
+#[derive(Clone, Copy)]
+enum ClipboardMessage {
+    NoProvider,
+    InvalidData,
+}
+
+fn clipboard_message(kind: ClipboardMessage) {
+    // SAFETY: Single-threaded editor runtime; string literals are static NUL-terminated C strings.
     unsafe {
-        if kind == 0 {
-            msg(
-                c"clipboard: No provider. Try \":checkhealth\" or \":h clipboard\"."
-                    .as_ptr()
-                    .cast(),
-                0,
-            );
-        } else {
-            crate::message::emsg(c"clipboard: provider returned invalid data".as_ptr().cast());
+        match kind {
+            ClipboardMessage::NoProvider => {
+                msg(
+                    c"clipboard: No provider. Try \":checkhealth\" or \":h clipboard\"."
+                        .as_ptr()
+                        .cast(),
+                    0,
+                );
+            }
+            ClipboardMessage::InvalidData => {
+                crate::message::emsg(c"clipboard: provider returned invalid data".as_ptr().cast());
+            }
         }
     }
 }
+
 unsafe fn clipboard_provider(setting: bool, args: *mut List) -> Value {
     let method = if setting { c"set" } else { c"get" };
+    // SAFETY: Caller passes a valid `List` pointer; `"clipboard"` and `method` are static C strings.
     unsafe {
-        eval_call_provider(
-            c"clipboard".as_ptr().cast(),
-            method.as_ptr().cast(),
+        dn_eval_call_provider(
+            c"clipboard".as_ptr().cast_mut().cast(),
+            method.as_ptr().cast_mut().cast(),
             args.cast(),
             setting,
         )
@@ -64,7 +67,8 @@ unsafe fn clipboard_provider(setting: bool, args: *mut List) -> Value {
 pub static reovim_clipboard_host: u8 = 0;
 
 #[inline]
-unsafe fn cb_flags() -> u32 {
+fn cb_flags() -> u32 {
+    // SAFETY: Single-threaded editor runtime; `cb_flags` is a live `u32` global.
     unsafe {
         *crate::startup::globals_retired::cb_flags
             .get()
@@ -73,76 +77,73 @@ unsafe fn cb_flags() -> u32 {
     }
 }
 
-pub(crate) unsafe fn unnamed_clipboard_active() -> bool {
-    unsafe { cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0 }
+pub(crate) fn unnamed_clipboard_active() -> bool {
+    cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0
 }
 
-/// # Safety
-/// Native register globals and provider callbacks are live; provider reentry may update batch flags.
-pub unsafe fn reovim_clipboard_adjust(
-    name: *mut i32,
-    quiet: bool,
-    writing: bool,
-) -> *mut YankRegister {
-    unsafe {
-        let explicit = matches!(*name, 42 | 43);
-        let implicit = *name == 0 && cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0;
-        if !explicit && !implicit {
-            return ptr::null_mut();
+pub fn reovim_clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> *mut YankRegister {
+    let explicit = matches!(*name, 42 | 43);
+    let flags = cb_flags();
+    let implicit = *name == 0 && flags & (UNNAMED | UNNAMED_PLUS) != 0;
+    if !explicit && !implicit {
+        return ptr::null_mut();
+    }
+    // SAFETY: Single-threaded editor runtime; `"clipboard"` is a static NUL-terminated C string.
+    let has_provider = unsafe { dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) };
+    if !has_provider {
+        let is_redirecting = redirecting() != 0;
+        if BATCH_CHANGE_COUNT.load(Ordering::Relaxed) <= 1
+            && !quiet
+            && (!CLIPBOARD_DIDWARN.load(Ordering::Relaxed) || (explicit && !is_redirecting))
+        {
+            CLIPBOARD_DIDWARN.store(true, Ordering::Relaxed);
+            clipboard_message(ClipboardMessage::NoProvider);
         }
-        if !dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) {
-            if BATCH_CHANGE_COUNT.load(Ordering::Relaxed) <= 1
-                && !quiet
-                && (!CLIPBOARD_DIDWARN.load(Ordering::Relaxed) || (explicit && redirecting() == 0))
-            {
-                CLIPBOARD_DIDWARN.store(true, Ordering::Relaxed);
-                clipboard_message(0);
-            }
-            return ptr::null_mut();
+        return ptr::null_mut();
+    }
+    if explicit {
+        let star = *name == 42;
+        // SAFETY: Register indices 37 (`*`) and 38 (`+`) are valid static yank register slots.
+        let target = unsafe { register::reovim_get_y_register(if star { 37 } else { 38 }) };
+        if writing && flags & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
+            CLIPBOARD_NEEDS_UPDATE.store(false, Ordering::Relaxed);
         }
-        if explicit {
-            let star = *name == 42;
-            let target = register::reovim_get_y_register(if star { 37 } else { 38 });
-            if writing && cb_flags() & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
-                CLIPBOARD_NEEDS_UPDATE.store(false, Ordering::Relaxed);
-            }
-            return target;
-        }
-        if writing && CLIPBOARD_DELAY_UPDATE.load(Ordering::Relaxed) {
-            CLIPBOARD_NEEDS_UPDATE.store(true, Ordering::Relaxed);
-            return ptr::null_mut();
-        }
-        if !writing && CLIPBOARD_NEEDS_UPDATE.load(Ordering::Relaxed) {
-            return ptr::null_mut();
-        }
-        if cb_flags() & UNNAMED_PLUS != 0 {
-            *name = if cb_flags() & UNNAMED != 0 && writing {
-                34
-            } else {
-                43
-            };
-            register::reovim_get_y_register(38)
+        return target;
+    }
+    if writing && CLIPBOARD_DELAY_UPDATE.load(Ordering::Relaxed) {
+        CLIPBOARD_NEEDS_UPDATE.store(true, Ordering::Relaxed);
+        return ptr::null_mut();
+    }
+    if !writing && CLIPBOARD_NEEDS_UPDATE.load(Ordering::Relaxed) {
+        return ptr::null_mut();
+    }
+    if flags & UNNAMED_PLUS != 0 {
+        *name = if flags & UNNAMED != 0 && writing {
+            34
         } else {
-            *name = 42;
-            register::reovim_get_y_register(37)
-        }
+            43
+        };
+        // SAFETY: Register index 38 (`+`) is a valid static yank register slot.
+        unsafe { register::reovim_get_y_register(38) }
+    } else {
+        *name = 42;
+        // SAFETY: Register index 37 (`*`) is a valid static yank register slot.
+        unsafe { register::reovim_get_y_register(37) }
     }
 }
-unsafe fn length(list: *mut List) -> i32 {
-    unsafe { if list.is_null() { 0 } else { (*list).len } }
-}
-/// # Safety
-/// Provider values retain their Native lifetime; target receives Native-owned strings and storage.
-pub(crate) unsafe fn reovim_clipboard_get(
+
+pub(crate) fn reovim_clipboard_get(
     mut name: i32,
-    target: *mut *mut YankRegister,
+    target: &mut *mut YankRegister,
     quiet: bool,
 ) -> bool {
+    let reg = reovim_clipboard_adjust(&mut name, quiet, false);
+    if reg.is_null() {
+        return false;
+    }
+    // SAFETY: `reg` is a live yank register returned by `reovim_clipboard_adjust`; provider values
+    // and allocated lines follow Neovim's single-threaded register ownership contract.
     unsafe {
-        let reg = reovim_clipboard_adjust(&mut name, quiet, false);
-        if reg.is_null() {
-            return false;
-        }
         register::reovim_free_register(reg);
         let args = value::reovim_tv_list_alloc(1);
         let byte = name as u8;
@@ -157,8 +158,9 @@ pub(crate) unsafe fn reovim_clipboard_get(
                 break 'convert false;
             }
             let list = result.data.list;
+            let list_len = if list.is_null() { 0 } else { (*list).len };
             let lines;
-            if length(list) == 2 && (*(*list).first).value.kind == 4 {
+            if list_len == 2 && (*(*list).first).value.kind == 4 {
                 lines = (*(*list).first).value.data.list;
                 let kind = &(*(*list).last).value;
                 if kind.kind != 2 {
@@ -179,7 +181,7 @@ pub(crate) unsafe fn reovim_clipboard_get(
                 lines = list;
                 (*reg).motion = MOTION_UNKNOWN;
             }
-            let count = length(lines) as usize;
+            let count = if lines.is_null() { 0 } else { (*lines).len } as usize;
             (*reg).lines =
                 allocation::reovim_xcalloc(count, core::mem::size_of::<ApiString>()).cast();
             (*reg).count = count;
@@ -241,33 +243,33 @@ pub(crate) unsafe fn reovim_clipboard_get(
             (*reg).additional = ptr::null_mut();
             (*reg).timestamp = 0;
             if show_error {
-                clipboard_message(1);
+                clipboard_message(ClipboardMessage::InvalidData);
             }
         }
         *target = reg;
         success
     }
 }
-/// # Safety
-/// Register contents remain valid through list construction; provider owns its original argument lifecycle.
-pub unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister) {
+
+pub fn reovim_clipboard_set(mut name: i32, reg: &YankRegister) {
+    if reovim_clipboard_adjust(&mut name, false, true).is_null() {
+        return;
+    }
+    // SAFETY: `reg` is a valid `YankRegister` whose `lines` has `reg.count` initialized entries.
     unsafe {
-        if reovim_clipboard_adjust(&mut name, false, true).is_null() {
-            return;
-        }
         let lines = value::reovim_tv_list_alloc(
-            (*reg).count as isize + isize::from((*reg).motion != MOTION_CHAR),
+            reg.count as isize + isize::from(reg.motion != MOTION_CHAR),
         );
-        for index in 0..(*reg).count {
-            let line = &*(*reg).lines.add(index);
+        for index in 0..reg.count {
+            let line = &*reg.lines.add(index);
             value::reovim_tv_list_append_string(lines, line.data, line.size as i32 as isize);
         }
-        let kind = if (*reg).motion == MOTION_LINE {
+        let kind = if reg.motion == MOTION_LINE {
             value::reovim_tv_list_append_string(lines, ptr::null(), 0);
             b'V'
-        } else if (*reg).motion == MOTION_CHAR {
+        } else if reg.motion == MOTION_CHAR {
             b'v'
-        } else if (*reg).motion == MOTION_BLOCK {
+        } else if reg.motion == MOTION_BLOCK {
             value::reovim_tv_list_append_string(lines, ptr::null(), 0);
             b'b'
         } else {
@@ -288,27 +290,25 @@ pub fn reovim_clipboard_start() {
         CLIPBOARD_DELAY_UPDATE.store(true, Ordering::Relaxed);
     }
 }
-/// # Safety
-/// Globals preserve Native nesting; needs_update is cleared before provider reentry.
-pub unsafe fn reovim_clipboard_end() {
+pub fn reovim_clipboard_end() {
     let count = BATCH_CHANGE_COUNT.fetch_sub(1, Ordering::Relaxed) - 1;
     if count > 0 {
         return;
     }
     CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
     if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
-        // SAFETY: Caller guarantees main-thread clipboard provider and register invariants.
-        unsafe { reovim_clipboard_set(0, register::reovim_get_y_previous()) };
+        // SAFETY: Single-threaded editor runtime; `reovim_get_y_previous` returns a live register.
+        let prev = unsafe { &*register::reovim_get_y_previous() };
+        reovim_clipboard_set(0, prev);
     }
 }
-/// # Safety
-/// Temporarily resets batch state and may call a reentrant clipboard provider.
-pub unsafe fn reovim_clipboard_save() -> i32 {
+pub fn reovim_clipboard_save() -> i32 {
     let saved = BATCH_CHANGE_COUNT.swap(0, Ordering::Relaxed);
     CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
     if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
-        // SAFETY: Caller guarantees main-thread clipboard provider and register invariants.
-        unsafe { reovim_clipboard_set(0, register::reovim_get_y_previous()) };
+        // SAFETY: Single-threaded editor runtime; `reovim_get_y_previous` returns a live register.
+        let prev = unsafe { &*register::reovim_get_y_previous() };
+        reovim_clipboard_set(0, prev);
     }
     saved
 }
@@ -321,36 +321,6 @@ pub fn reovim_clipboard_restore(saved: i32) {
     }
 }
 
-/// # Safety
-/// Direct C entry point for `adjust_clipboard_name`.
-pub use reovim_clipboard_adjust as adjust_clipboard_name;
-
-/// # Safety
-/// Direct C entry point for `get_clipboard`.
-pub unsafe extern "C-unwind" fn get_clipboard(
-    name: i32,
-    target: *mut *mut YankRegister,
-    quiet: bool,
-) -> bool {
-    unsafe { reovim_clipboard_get(name, target, quiet) }
-}
-
-/// # Safety
-/// Direct C entry point for `set_clipboard`.
-pub use reovim_clipboard_set as set_clipboard;
-
-/// # Safety
-/// Direct C entry point for `start_batch_changes`.
-pub use reovim_clipboard_start as start_batch_changes;
-
-/// # Safety
-/// Direct C entry point for `end_batch_changes`.
 pub use reovim_clipboard_end as end_batch_changes;
-
-/// # Safety
-/// Direct C entry point for `save_batch_count`.
-pub use reovim_clipboard_save as save_batch_count;
-
-/// # Safety
-/// Direct C entry point for `restore_batch_count`.
-pub use reovim_clipboard_restore as restore_batch_count;
+pub use reovim_clipboard_set as set_clipboard;
+pub use reovim_clipboard_start as start_batch_changes;
