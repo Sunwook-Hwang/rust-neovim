@@ -129,11 +129,8 @@ static compl_old_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_best_matches: SyncCell<*mut *mut Match> = SyncCell::new(ptr::null_mut());
 static compl_num_bests: SyncCell<i32> = SyncCell::new(0);
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_get_longest: SyncCell<bool> = SyncCell::new(false);
-static compl_interrupted: SyncCell<bool> = SyncCell::new(false);
 static compl_started: SyncCell<bool> = SyncCell::new(false);
 static ctrl_x_mode: SyncCell<i32> = SyncCell::new(0);
-static compl_matches: SyncCell<i32> = SyncCell::new(0);
 static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_direction: SyncCell<i32> = SyncCell::new(1);
@@ -150,20 +147,15 @@ static compl_orig_extmarks: SyncCell<Vector<Extmark>> = SyncCell::new(Vector {
     capacity: 0,
     items: ptr::null_mut(),
 });
-static compl_cont_mode: SyncCell<i32> = SyncCell::new(0);
 static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
 static compl_curr_win: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_curr_buf: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_autocomplete: SyncCell<bool> = SyncCell::new(false);
 static compl_cont_status: SyncCell<i32> = SyncCell::new(0);
-static spell_bad_len: SyncCell<usize> = SyncCell::new(0);
-static compl_selected_item: SyncCell<i32> = SyncCell::new(-1);
 static compl_fuzzy_scores: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static cpt_sources_array: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static cpt_sources_count: SyncCell<i32> = SyncCell::new(0);
 static cpt_sources_index: SyncCell<i32> = SyncCell::new(-1);
 static compl_match_array: SyncCell<*mut PopupItem> = SyncCell::new(ptr::null_mut());
-static compl_match_arraysize: SyncCell<i32> = SyncCell::new(0);
 static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static ofu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static tsrfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
@@ -361,10 +353,6 @@ pub mod host_retired {
         compl_col.get().cast_const()
     }
     #[inline(always)]
-    pub fn selected() -> *const i32 {
-        compl_selected_item.get().cast_const()
-    }
-    #[inline(always)]
     pub fn requested() -> *const i32 {
         unsafe {
             &raw const (*crate::startup::globals_retired::pum_want
@@ -539,10 +527,6 @@ pub mod host_retired {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub fn longest() -> *const bool {
-        compl_get_longest.get().cast_const()
-    }
-    #[inline(always)]
     pub fn source_index() -> *const i32 {
         cpt_sources_index.get().cast_const()
     }
@@ -565,10 +549,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn buffer_infer_case_offset() -> usize {
         10440
-    }
-    #[inline(always)]
-    pub fn source_count() -> *mut i32 {
-        cpt_sources_count.get()
     }
     #[inline(always)]
     pub fn navigation_keys() -> [i32; 8] {
@@ -599,10 +579,6 @@ pub mod host_retired {
         compl_started.get()
     }
     #[inline(always)]
-    pub fn matches() -> *mut i32 {
-        compl_matches.get()
-    }
-    #[inline(always)]
     pub fn insertion_end() -> *mut i32 {
         compl_ins_end_col.get()
     }
@@ -623,10 +599,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn best_count() -> *mut i32 {
         compl_num_bests.get()
-    }
-    #[inline(always)]
-    pub fn continuation_mode() -> *mut i32 {
-        compl_cont_mode.get()
     }
     #[inline(always)]
     pub fn completion_line() -> *const i32 {
@@ -681,10 +653,6 @@ pub mod host_retired {
         compl_length.get()
     }
     #[inline(always)]
-    pub fn spell_bad_length() -> *const usize {
-        spell_bad_len.get().cast_const()
-    }
-    #[inline(always)]
     pub fn source_pattern() -> *mut ApiString {
         cpt_compl_pattern.get()
     }
@@ -697,10 +665,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn popup_array() -> *mut *mut PopupItem {
         compl_match_array.get()
-    }
-    #[inline(always)]
-    pub fn popup_count() -> *mut i32 {
-        compl_match_arraysize.get()
     }
     #[inline(always)]
     pub fn popup_flags() -> [u32; 4] {
@@ -731,10 +695,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn list_required() -> *const u8 {
         s(c"E714: List required")
-    }
-    #[inline(always)]
-    pub fn completion_interrupted() -> *const bool {
-        compl_interrupted.get().cast_const()
     }
     #[inline(always)]
     pub fn dictionary_capacity() -> i32 {
