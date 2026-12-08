@@ -16,6 +16,7 @@ use crate::ffi::libc_ext::fprintf;
 use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
 pub(super) unsafe fn print_mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) {
+    // SAFETY: Caller passes valid NUL-terminated C strings (`arg`/`detail` may be NULL).
     unsafe {
         let stderr = host::c_stderr();
         let name = path_tail(host::argv0().cast());
@@ -32,13 +33,15 @@ pub(super) unsafe fn print_mainerr(msg: *const c_char, arg: *const c_char, detai
 }
 
 pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) -> ! {
+    // SAFETY: Caller passes valid NUL-terminated C strings (`arg`/`detail` may be NULL).
     unsafe {
         print_mainerr(msg, arg, detail);
         host::os_exit(1)
     }
 }
 
-pub(super) unsafe fn version() {
+pub(super) fn version() {
+    // SAFETY: Main-thread `--version` initialization and output before exiting.
     unsafe {
         nlua_init(ptr::null_mut(), 0, -1);
         reovim_base::editor_globals::set_info_message(true);
@@ -48,7 +51,8 @@ pub(super) unsafe fn version() {
     }
 }
 
-pub(super) unsafe fn do_exrc_initialization() {
+pub(super) fn do_exrc_initialization() {
+    // SAFETY: Main-thread Lua state is initialized before sourcing local exrc.
     unsafe {
         let state = host::get_global_lstate().cast::<crate::ffi::luajit::State>();
         debug_assert!(!state.is_null());
@@ -74,7 +78,8 @@ fn asan_default_options() -> &'static core::ffi::CStr {
     c"handle_abort=1,handle_sigill=1"
 }
 
-pub(super) unsafe fn usage() {
+pub(super) fn usage() {
+    // SAFETY: Writes static NUL-terminated help strings to C `stdout` before exiting.
     unsafe {
         let stdout = host::c_stdout();
         signal_stop();

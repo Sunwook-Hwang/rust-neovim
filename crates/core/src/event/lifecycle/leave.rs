@@ -21,17 +21,16 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_char, c_void},
+    ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
+use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
 
 type Handle = *mut c_void;
 
 use crate::startup::main_retired::{
-    os_exit, reovim_exit_buffer_event, reovim_exit_buffer_has_swap, reovim_exit_buffer_loaded,
-    reovim_exit_changedtick, reovim_exit_first_window, reovim_exit_next_buffer,
-    reovim_exit_next_tab, reovim_exit_next_window, reovim_exit_reason_empty,
-    reovim_exit_restore_title, reovim_exit_set_quit_reason, reovim_exit_set_status,
-    reovim_exit_shada_enabled, reovim_exit_stderr, reovim_exit_vimleave, reovim_exit_window_buffer,
+    exit_buffer_event, exit_buffer_has_swap, exit_reason_empty, exit_restore_title,
+    exit_set_quit_reason, exit_set_status, exit_shada_enabled, exit_stderr, exit_vimleave, os_exit,
 };
 
 use crate::ffi::libc_ext::exit;
@@ -40,7 +39,16 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_dump as profile_dump;
 
 use reovim_wait_return as wait_return;
 
+fn tab_first_window(tp: LiveTabpage<'_>) -> Handle {
+    if crate::value::window::host::curtab_live() == Some(tp) {
+        crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
+    } else {
+        tp.read(tab::FIRST)
+    }
+}
+
 pub unsafe fn getout(exitval: i32) -> ! {
+    // SAFETY: Runs main-thread `reovim_getout` sequence and terminates via `os_exit`.
     unsafe {
         debug_assert!(super::ui_client_channel_id() == 0);
         let exitval = reovim_getout(exitval);
@@ -53,19 +61,23 @@ pub unsafe fn getout(exitval: i32) -> ! {
     }
 }
 
-unsafe fn leave_buffers() {
+fn leave_buffers() {
+    // SAFETY: Walks live tabpage/window/buffer lists on the main thread during editor exit,
+    // re-sampling `first_tabpage` whenever a `BufWinLeave` autocmd may have mutated layout.
     unsafe {
-        let mut tab = *crate::startup::globals_retired::first_tabpage
+        let mut tab_ptr = *crate::startup::globals_retired::first_tabpage
             .get()
             .cast::<Handle>();
-        while !tab.is_null() {
-            let mut next = reovim_exit_next_tab(tab);
-            let mut win = reovim_exit_first_window(tab);
-            while !win.is_null() {
-                let buf = reovim_exit_window_buffer(win);
-                if !buf.is_null() && buf_valid(buf) && reovim_exit_changedtick(buf) != -1 {
-                    if reovim_exit_buffer_event(buf, false) {
-                        buf_set_changedtick(buf, -1);
+        while let Some(tp) = LiveTabpage::from_raw(tab_ptr) {
+            let mut next = tp.read(tab::NEXT);
+            let mut win_ptr = tab_first_window(tp);
+            while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
+                if let Some(buf_ref) = LiveBuffer::from_raw(win_ref.read(win::BUFFER))
+                    && buf_valid(buf_ref.as_ptr())
+                    && buf_ref.changedtick() != -1
+                {
+                    if exit_buffer_event(buf_ref, false) {
+                        buf_set_changedtick(buf_ref.as_ptr(), -1);
                     }
                     // Any window or tab can disappear inside BufWinLeave.
                     next = *crate::startup::globals_retired::first_tabpage
@@ -73,47 +85,51 @@ unsafe fn leave_buffers() {
                         .cast::<Handle>();
                     break;
                 }
-                win = reovim_exit_next_window(win);
+                win_ptr = win_ref.read(win::NEXT);
             }
-            tab = next;
+            tab_ptr = next;
         }
-        let mut buf = *crate::startup::globals_retired::firstbuf
+        let mut buf_ptr = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<Handle>();
-        while !buf.is_null() {
-            if reovim_exit_buffer_loaded(buf) && !reovim_exit_buffer_event(buf, true) {
+        while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
+            if buf_ref.is_loaded() && !exit_buffer_event(buf_ref, true) {
                 break;
             }
-            buf = reovim_exit_next_buffer(buf);
+            buf_ptr = buf_ref.read(buf::NEXT);
         }
     }
 }
 
-unsafe fn vim_leave(pre: bool) {
-    unsafe {
+fn vim_leave(pre: bool) {
+    // SAFETY: Queries and temporarily unblocks autocmds on the main thread so `VimLeave[Pre]` can run.
+    let blocked = unsafe {
         let blocked = is_autocmd_blocked();
         if blocked {
             crate::autocmd::unblock_autocmds();
         }
-        reovim_exit_vimleave(pre);
-        if blocked {
-            crate::autocmd::block_autocmds();
-        }
+        blocked
+    };
+    exit_vimleave(pre);
+    if blocked {
+        // SAFETY: Restores previous autocmd-blocked state on the main thread.
+        unsafe { crate::autocmd::block_autocmds() };
     }
 }
 
 /// # Safety
 /// The editor owns the process, option strings and all native callbacks throughout exit.
 pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
+    // SAFETY: Main-thread process exit sequence with exclusive editor global ownership.
     unsafe {
         super::set_exiting(true);
         time_finish();
         if reovim_base::editor_globals::exmode_active() {
             status = status.wrapping_add(reovim_base::editor_globals::ex_exitval());
         }
-        reovim_exit_set_status(status);
-        if reovim_exit_reason_empty() {
-            reovim_exit_set_quit_reason();
+        exit_set_status(status);
+        if exit_reason_empty() {
+            exit_set_quit_reason();
         }
         invoke_all_defer();
         hash_debug_results();
@@ -121,7 +137,7 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
             leave_buffers();
             vim_leave(true);
         }
-        if reovim_exit_shada_enabled() {
+        if exit_shada_enabled() {
             shada_write_file(core::ptr::null(), false);
         }
         if reovim_base::editor_globals::v_dying() <= 1 {
@@ -144,7 +160,7 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
                 .cast::<*const c_char>()
                 != 0
         {
-            reovim_exit_restore_title();
+            exit_restore_title();
         }
         if *crate::startup::globals_retired::garbage_collect_at_exit
             .get()
@@ -161,6 +177,7 @@ static PRESERVING: AtomicBool = AtomicBool::new(false);
 /// # Safety
 /// The optional message is NUL-terminated. This is the editor's fatal-exit path.
 pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
+    // SAFETY: Fatal-exit path on the main thread; `message` is NULL or a valid NUL-terminated C string.
     unsafe {
         if PRESERVING.swap(true, Ordering::Relaxed) {
             if super::used_stdin() {
@@ -173,11 +190,12 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
             super::ui_client_stop();
         }
         if !message.is_null() {
-            let bytes = CStr::from_ptr(message).to_bytes();
+            let msg_cstr = CStr::from_ptr(message);
+            let bytes = msg_cstr.to_bytes();
             if !bytes.is_empty() {
-                reovim_exit_stderr(message);
+                exit_stderr(msg_cstr);
                 if bytes.last() != Some(&b'\n') {
-                    reovim_exit_stderr(c"\n".as_ptr());
+                    exit_stderr(c"\n");
                 }
             }
         }
@@ -185,22 +203,22 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
             os_exit(1);
         }
         reovim_upcall_l2s_ml_close_notmod();
-        let mut buf = *crate::startup::globals_retired::firstbuf
+        let mut buf_ptr = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<Handle>();
-        while !buf.is_null() {
-            if reovim_exit_buffer_has_swap(buf) {
+        while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
+            if exit_buffer_has_swap(buf_ref) {
                 if !message.is_null() {
-                    reovim_exit_stderr(c"Nvim: preserving files...\n".as_ptr());
+                    exit_stderr(c"Nvim: preserving files...\n");
                 }
                 reovim_upcall_l2s_ml_sync_all(0, 0, true);
                 break;
             }
-            buf = reovim_exit_next_buffer(buf);
+            buf_ptr = buf_ref.read(buf::NEXT);
         }
         reovim_upcall_l2s_ml_close_all(false);
         if !message.is_null() {
-            reovim_exit_stderr(c"Nvim: Finished.\n".as_ptr());
+            exit_stderr(c"Nvim: Finished.\n");
         }
         getout(1)
     }

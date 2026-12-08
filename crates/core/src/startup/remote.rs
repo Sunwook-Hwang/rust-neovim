@@ -48,22 +48,16 @@ impl RemoteReplyKey {
     }
 }
 
-unsafe fn server_connect(address: *mut c_char, errmsg: *mut *const c_char) -> u64 {
-    // SAFETY: `address` is NULL or a valid NUL-terminated C string; `errmsg` is writable.
+unsafe fn server_connect(address: *mut c_char) -> Result<u64, *const c_char> {
+    // SAFETY: `address` is NULL or a valid NUL-terminated C string.
     unsafe {
         if address.is_null() {
-            *errmsg = c"no address specified".as_ptr();
-            return 0;
+            return Err(c"no address specified".as_ptr());
         }
         let tcp = !socket_address_tcp_host_end(address.cast()).is_null();
         let mut error = ptr::null();
         let id = host::startup_connect(tcp, address, true, 500, &mut error);
-        if error.is_null() {
-            id
-        } else {
-            *errmsg = error;
-            0
-        }
+        if error.is_null() { Ok(id) } else { Err(error) }
     }
 }
 
@@ -117,14 +111,14 @@ unsafe fn remote_lua(
 }
 
 pub(super) unsafe fn remote_request(
-    params: *mut StartupParams,
+    params: &mut StartupParams,
     index: i32,
     address: *mut c_char,
     argc: i32,
     argv: *mut *mut c_char,
     ui_only: bool,
 ) {
-    // SAFETY: `params` is valid and `argv[index..argc]` are valid NUL-terminated OS arguments.
+    // SAFETY: `argv[index..argc]` are valid NUL-terminated OS arguments and `address` is NULL or a C string.
     unsafe {
         let stdout = host::c_stdout();
         let stderr = host::c_stderr();
@@ -133,8 +127,10 @@ pub(super) unsafe fn remote_request(
         if ui_only && !ui {
             return;
         }
-        let mut error = ptr::null();
-        let id = server_connect(address, &mut error);
+        let (id, error) = match server_connect(address) {
+            Ok(id) => (id, ptr::null()),
+            Err(err) => (0, err),
+        };
         if ui {
             if id == 0 {
                 fprintf(
@@ -222,8 +218,8 @@ pub(super) unsafe fn remote_request(
             host::os_exit(0);
         }
         if tabbed {
-            (*params).window_count = argc - index - 1;
-            (*params).window_layout = 3;
+            params.window_count = argc - index - 1;
+            params.window_layout = 3;
         }
     }
 }

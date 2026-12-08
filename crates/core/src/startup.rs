@@ -17,7 +17,7 @@ mod windows;
 
 pub(crate) use crate::event::lifecycle::leave::getout;
 
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{c_char, c_int};
 use core::slice;
 
 fn parse_number_arg(bytes: &[u8], index: &mut usize, default: c_int) -> c_int {
@@ -36,17 +36,6 @@ fn parse_number_arg(bytes: &[u8], index: &mut usize, default: c_int) -> c_int {
     }
     *index = end;
     val.clamp(i64::from(c_int::MIN), i64::from(c_int::MAX)) as c_int
-}
-
-unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {
-    // SAFETY: Caller passes a valid NUL-terminated C string and writable `index`.
-    unsafe {
-        let bytes = CStr::from_ptr(text).to_bytes();
-        let mut idx = (*index).max(0) as usize;
-        let value = parse_number_arg(bytes, &mut idx, default);
-        *index = idx as c_int;
-        value
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -70,24 +59,21 @@ fn edit_stdin(
             && scriptin.is_null())
 }
 
-unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
-    unsafe {
-        let p = &*parmp;
-        edit_stdin(
-            p.had_stdin_file,
-            reovim_base::editor_globals::headless_mode(),
-            reovim_base::editor_globals::embedded_mode(),
-            reovim_base::editor_globals::stdin_fd(),
-            reovim_base::editor_globals::exmode_active(),
-            p.input_istext,
-            reovim_base::editor_globals::stdin_isatty(),
-            p.edit_type,
-            p.scriptin,
-        )
-    }
+fn edit_stdin_params(p: &params::StartupParams) -> bool {
+    edit_stdin(
+        p.had_stdin_file,
+        reovim_base::editor_globals::headless_mode(),
+        reovim_base::editor_globals::embedded_mode(),
+        reovim_base::editor_globals::stdin_fd(),
+        reovim_base::editor_globals::exmode_active(),
+        p.input_istext,
+        reovim_base::editor_globals::stdin_isatty(),
+        p.edit_type,
+        p.scriptin,
+    )
 }
 
-unsafe fn set_window_layout(diff: bool, layout: c_int) -> c_int {
+fn set_window_layout(diff: bool, layout: c_int) -> c_int {
     if diff && layout == 0 {
         if main_retired::diffopt_horizontal() {
             1
@@ -103,34 +89,40 @@ unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
     if argc < 3 {
         return;
     }
+    // SAFETY: Caller passes valid OS `argv[0..argc]` NUL-terminated C strings.
     unsafe {
         let args = slice::from_raw_parts(argv.add(1), argc as usize - 1);
         // Both upstream scans omit the final argument, even for --embed.
         let mut options = args.windows(2);
-        let embedded = options
-            .clone()
-            .any(|pair| main_retired::startup_stricmp(pair[0], c"--embed".as_ptr()) == 0);
-        if let Some(pair) = options
-            .find(|pair| main_retired::startup_stricmp(pair[0], c"--startuptime".as_ptr()) == 0)
-        {
+        let embedded = options.clone().any(|pair| {
+            core::ffi::CStr::from_ptr(pair[0])
+                .to_bytes()
+                .eq_ignore_ascii_case(b"--embed")
+        });
+        if let Some(pair) = options.find(|pair| {
+            core::ffi::CStr::from_ptr(pair[0])
+                .to_bytes()
+                .eq_ignore_ascii_case(b"--startuptime")
+        }) {
             let role = if embedded {
                 c"Embedded"
             } else {
                 c"Primary (or UI client)"
             };
             main_retired::time_init(pair[1], role.as_ptr());
-            main_retired::time_start(c"--- NVIM STARTING ---".as_ptr());
+            main_retired::time_start(c"--- NVIM STARTING ---");
         }
     }
 }
 
-unsafe fn check_and_set_isatty() {
+fn check_and_set_isatty() {
+    // SAFETY: Queries standard fds 0/1/2 and updates main-thread startup TTY flags.
     unsafe {
         reovim_base::editor_globals::set_stdin_isatty(main_retired::os_isatty(0));
         reovim_base::editor_globals::set_stdout_isatty(main_retired::os_isatty(1));
         *globals_retired::stderr_isatty.get().cast::<bool>() = main_retired::os_isatty(2);
-        main_retired::startup_time_msg(c"window checked".as_ptr());
     }
+    main_retired::startup_time_msg(c"window checked");
 }
 
 #[cfg(test)]

@@ -2,8 +2,10 @@
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 use super::{
-    diagnostics, edit_stdin_params, get_number_arg, globals_retired, main_retired as host,
+    diagnostics, edit_stdin_params, globals_retired,
+    main_retired::{self as host, ScanError},
     params::StartupParams,
+    parse_number_arg,
 };
 use crate::{
     allocation::{xfree, xmalloc},
@@ -20,29 +22,72 @@ const EDIT_STDIN: i32 = 2;
 const EDIT_TAG: i32 = 3;
 const EDIT_QF: i32 = 4;
 
-#[repr(i32)]
-enum Error {
-    Missing,
-    Garbage,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LongOption {
+    Help,
+    Version,
+    ApiInfo,
+    Headless,
+    Embed,
+    Operand(usize),
+    Literal,
+    Remote,
+    NoPlugin,
+    Clean,
+    LuaModDev,
+    EndOfOptions,
     Unknown,
-    TooManyFiles,
-    ExtraCommand,
-    EmbedConflict,
-    DuplicateScript,
 }
 
-unsafe fn number(arg: Arg, cursor: &mut usize, default: i32) -> i32 {
-    let mut index = *cursor as i32;
-    let value = unsafe { get_number_arg(arg, &mut index, default) };
-    *cursor = index as usize;
-    value
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack.len() >= prefix.len() && haystack[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
-unsafe fn fail(kind: Error, opt: Str) -> ! {
-    unsafe { host::scan_error(kind as c_int, opt, ptr::null()) }
+impl LongOption {
+    fn parse(long: &[u8]) -> Self {
+        if long.is_empty() {
+            return Self::EndOfOptions;
+        }
+        if long.eq_ignore_ascii_case(b"help") {
+            Self::Help
+        } else if long.eq_ignore_ascii_case(b"version") {
+            Self::Version
+        } else if long.eq_ignore_ascii_case(b"api-info") {
+            Self::ApiInfo
+        } else if long.eq_ignore_ascii_case(b"headless") {
+            Self::Headless
+        } else if long.eq_ignore_ascii_case(b"embed") {
+            Self::Embed
+        } else if let Some(name) = [b"listen".as_slice(), b"server", b"cmd", b"startuptime"]
+            .into_iter()
+            .find(|prefix| starts_with_ignore_ascii_case(long, prefix))
+        {
+            Self::Operand(name.len())
+        } else if starts_with_ignore_ascii_case(long, b"literal") {
+            Self::Literal
+        } else if starts_with_ignore_ascii_case(long, b"remote") {
+            Self::Remote
+        } else if starts_with_ignore_ascii_case(long, b"noplugin") {
+            Self::NoPlugin
+        } else if starts_with_ignore_ascii_case(long, b"clean") {
+            Self::Clean
+        } else if starts_with_ignore_ascii_case(long, b"luamod-de") {
+            // The native option accepts a nine-byte prefix of "luamod-dev".
+            Self::LuaModDev
+        } else {
+            Self::Unknown
+        }
+    }
 }
 
-unsafe fn default_shada() {
+unsafe fn fail(kind: ScanError, opt: Str) -> ! {
+    // SAFETY: Caller passes null or a valid NUL-terminated CLI option string.
+    unsafe { host::scan_error(kind, opt, ptr::null()) }
+}
+
+fn default_shada() {
+    // SAFETY: Main-thread startup access to `p_shadafile` option pointer.
     unsafe {
         let p_shadafile = *globals_retired::p_shadafile
             .get()
@@ -56,7 +101,8 @@ unsafe fn default_shada() {
 
 // Session commands and argument-list names outlive this call. Allocate
 // their NUL-terminated strings with the editor's allocator.
-unsafe fn owned(first: &[u8], second: &[u8]) -> Arg {
+fn owned(first: &[u8], second: &[u8]) -> Arg {
+    // SAFETY: `xmalloc(len + 1)` returns a writable buffer of `len + 1` bytes.
     unsafe {
         let len = first.len() + second.len();
         let result = xmalloc(len + 1).cast::<u8>();
@@ -68,9 +114,10 @@ unsafe fn owned(first: &[u8], second: &[u8]) -> Arg {
 }
 
 unsafe fn file(params: &mut StartupParams, arg: Arg) {
+    // SAFETY: Caller passes a live `StartupParams` and NUL-terminated CLI filename `arg`.
     unsafe {
         if params.edit_type > EDIT_STDIN {
-            fail(Error::TooManyFiles, arg);
+            fail(ScanError::TooManyFiles, arg);
         }
         params.edit_type = EDIT_FILE;
         host::scan_reserve_argument();
@@ -90,10 +137,11 @@ unsafe fn file(params: &mut StartupParams, arg: Arg) {
     }
 }
 
-unsafe fn command(p: &mut StartupParams, value: Arg, is_owned: bool) {
+fn command(p: &mut StartupParams, value: Arg, is_owned: bool) {
     let slot = p.n_commands as usize;
     if slot >= p.commands.len() {
-        unsafe { fail(Error::ExtraCommand, ptr::null()) }
+        // SAFETY: `fail` reports static error message and exits.
+        unsafe { fail(ScanError::ExtraCommand, ptr::null()) }
     }
     p.commands[slot] = value;
     if is_owned {
@@ -102,9 +150,9 @@ unsafe fn command(p: &mut StartupParams, value: Arg, is_owned: bool) {
     p.n_commands += 1;
 }
 
-pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
+pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
+    // SAFETY: Caller passes a `StartupParams` with valid `argv[0..argc]` NUL-terminated C strings.
     unsafe {
-        let p = &mut *params;
         let args = slice::from_raw_parts(p.argv, p.argc as usize);
         let mut literal = false;
         let mut index = 1;
@@ -136,57 +184,61 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                                 p.no_swap_file = 1;
                             } else {
                                 if p.edit_type > EDIT_STDIN {
-                                    fail(Error::TooManyFiles, arg);
+                                    fail(ScanError::TooManyFiles, arg);
                                 }
                                 p.had_stdin_file = true;
                                 p.edit_type = EDIT_STDIN;
                             }
                         }
                         b'-' => {
-                            let long = arg.add(cursor);
-                            let exact = |name: &CStr| {
-                                host::scan_compare(long, name.as_ptr(), name.count_bytes() + 1) == 0
-                            };
-                            let prefix = |name: &CStr| {
-                                host::scan_compare(long, name.as_ptr(), name.count_bytes()) == 0
-                            };
-                            if exact(c"help") {
-                                diagnostics::usage();
-                                host::os_exit(0);
-                            } else if exact(c"version") {
-                                diagnostics::version();
-                                host::os_exit(0);
-                            } else if exact(c"api-info") {
-                                host::scan_api_info();
-                                host::os_exit(0);
-                            } else if exact(c"headless") {
-                                reovim_base::editor_globals::set_headless_mode(true);
-                            } else if exact(c"embed") {
-                                reovim_base::editor_globals::set_embedded_mode(true);
-                            } else if let Some(name) =
-                                [c"listen", c"server", c"cmd", c"startuptime"]
-                                    .into_iter()
-                                    .find(|n| prefix(n))
-                            {
-                                operand = true;
-                                cursor += name.count_bytes();
-                            } else if prefix(c"literal") {
-                                // All filename arguments are already literal.
-                            } else if prefix(c"remote") {
-                                p.remote = index as i32;
-                            } else if prefix(c"noplugin") {
-                                *globals_retired::p_lpl.get().cast::<c_int>() = 0;
-                            } else if prefix(c"clean") {
-                                p.use_vimrc = NONE;
-                                p.clean = true;
-                                host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
-                            } else if prefix(c"luamod-de") {
-                                // The native option accepts a nine-byte prefix of "luamod-dev".
-                                *globals_retired::nlua_disable_preload.get().cast::<bool>() = true;
-                            } else if *long == 0 {
-                                literal = true;
-                            } else {
-                                fail(Error::Unknown, arg);
+                            let long = bytes.get(cursor..).unwrap_or(&[]);
+                            match LongOption::parse(long) {
+                                LongOption::Help => {
+                                    diagnostics::usage();
+                                    host::os_exit(0);
+                                }
+                                LongOption::Version => {
+                                    diagnostics::version();
+                                    host::os_exit(0);
+                                }
+                                LongOption::ApiInfo => {
+                                    host::scan_api_info();
+                                    host::os_exit(0);
+                                }
+                                LongOption::Headless => {
+                                    reovim_base::editor_globals::set_headless_mode(true);
+                                }
+                                LongOption::Embed => {
+                                    reovim_base::editor_globals::set_embedded_mode(true);
+                                }
+                                LongOption::Operand(len) => {
+                                    operand = true;
+                                    cursor += len;
+                                }
+                                LongOption::Literal => {
+                                    // All filename arguments are already literal.
+                                }
+                                LongOption::Remote => {
+                                    p.remote = index as i32;
+                                }
+                                LongOption::NoPlugin => {
+                                    *globals_retired::p_lpl.get().cast::<c_int>() = 0;
+                                }
+                                LongOption::Clean => {
+                                    p.use_vimrc = NONE;
+                                    p.clean = true;
+                                    host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
+                                }
+                                LongOption::LuaModDev => {
+                                    *globals_retired::nlua_disable_preload.get().cast::<bool>() =
+                                        true;
+                                }
+                                LongOption::EndOfOptions => {
+                                    literal = true;
+                                }
+                                LongOption::Unknown => {
+                                    fail(ScanError::Unknown, arg);
+                                }
                             }
                             if !operand {
                                 break;
@@ -219,7 +271,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         }
                         b'n' => p.no_swap_file = 1,
                         b'p' | b'o' | b'O' => {
-                            p.window_count = number(arg, &mut cursor, 0);
+                            p.window_count = parse_number_arg(bytes, &mut cursor, 0);
                             p.window_layout = match letter {
                                 b'o' => 1,
                                 b'O' => 2,
@@ -228,7 +280,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         }
                         b'q' | b't' => {
                             if p.edit_type != 0 {
-                                fail(Error::TooManyFiles, arg);
+                                fail(ScanError::TooManyFiles, arg);
                             }
                             p.edit_type = if letter == b'q' { EDIT_QF } else { EDIT_TAG };
                             if cursor < bytes.len() {
@@ -260,14 +312,14 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         }
                         b'V' => {
                             *globals_retired::p_verbose.get().cast::<i64>() =
-                                i64::from(number(arg, &mut cursor, 10));
+                                i64::from(parse_number_arg(bytes, &mut cursor, 10));
                             if cursor < bytes.len() {
                                 host::scan_set_string(host::K_OPT_VERBOSEFILE, arg.add(cursor));
                             }
                             break;
                         }
                         b'w' if bytes.get(cursor).is_some_and(u8::is_ascii_digit) => {
-                            host::scan_set_height(number(arg, &mut cursor, 10));
+                            host::scan_set_height(parse_number_arg(bytes, &mut cursor, 10));
                         }
                         b'c' if cursor < bytes.len() => {
                             command(p, arg.add(cursor), false);
@@ -276,16 +328,16 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                         b'c' | b'S' | b'i' | b'l' | b's' | b'u' | b'U' | b'w' | b'W' => {
                             operand = true
                         }
-                        _ => fail(Error::Unknown, arg),
+                        _ => fail(ScanError::Unknown, arg),
                     }
                     if operand {
                         if cursor != bytes.len() {
-                            fail(Error::Garbage, arg);
+                            fail(ScanError::Garbage, arg);
                         }
                         let next = args.get(index + 1).copied();
                         if letter == b'S' {
                             if p.n_commands as usize >= p.commands.len() {
-                                fail(Error::ExtraCommand, ptr::null());
+                                fail(ScanError::ExtraCommand, ptr::null());
                             }
                             let file = if let Some(value) = next.filter(|v| **v as u8 != b'-') {
                                 index += 1;
@@ -297,14 +349,14 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             command(p, cmd, true);
                             break;
                         }
-                        let value = next.unwrap_or_else(|| fail(Error::Missing, arg));
+                        let value = next.unwrap_or_else(|| fail(ScanError::Missing, arg));
                         index += 1;
                         match letter {
                             b'c' => command(p, value, false),
                             b'-' => match bytes {
                                 b"--cmd" => {
                                     if p.n_pre_commands as usize >= p.pre_commands.len() {
-                                        fail(Error::ExtraCommand, ptr::null());
+                                        fail(ScanError::ExtraCommand, ptr::null());
                                     }
                                     p.pre_commands[p.n_pre_commands as usize] = value;
                                     p.n_pre_commands += 1;
@@ -331,7 +383,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             }
                             b's' => {
                                 if !p.scriptin.is_null() {
-                                    host::scan_error(Error::DuplicateScript as c_int, arg, value);
+                                    host::scan_error(ScanError::DuplicateScript, arg, value);
                                 }
                                 p.scriptin = value;
                             }
@@ -339,11 +391,16 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             b'U' => (),
                             b'w' if (*value as u8).is_ascii_digit() => {
                                 let mut start = 0;
-                                host::scan_set_height(number(value, &mut start, 10));
+                                let value_bytes = CStr::from_ptr(value).to_bytes();
+                                host::scan_set_height(parse_number_arg(
+                                    value_bytes,
+                                    &mut start,
+                                    10,
+                                ));
                             }
                             b'w' | b'W' => {
                                 if !p.scriptout.is_null() {
-                                    host::scan_error(Error::DuplicateScript as c_int, arg, value);
+                                    host::scan_error(ScanError::DuplicateScript, arg, value);
                                 }
                                 p.scriptout = value;
                                 p.scriptout_append = letter == b'w';
@@ -362,7 +419,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
         if reovim_base::editor_globals::embedded_mode()
             && (reovim_base::editor_globals::silent_mode() || !p.luaf.is_null())
         {
-            fail(Error::EmbedConflict, ptr::null());
+            fail(ScanError::EmbedConflict, ptr::null());
         }
         if p.n_commands > 0 {
             let mut swap = vec![b':'];
@@ -370,6 +427,35 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
             swap.extend_from_slice(b"\r\0");
             host::scan_swapcommand(swap.as_ptr().cast(), (swap.len() - 1) as isize);
         }
-        host::startup_time_msg(c"parsing arguments".as_ptr());
+        host::startup_time_msg(c"parsing arguments");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LongOption;
+
+    #[test]
+    fn long_option_parser_matches_case_insensitively_and_by_prefix() {
+        assert_eq!(LongOption::parse(b""), LongOption::EndOfOptions);
+        assert_eq!(LongOption::parse(b"help"), LongOption::Help);
+        assert_eq!(LongOption::parse(b"HELP"), LongOption::Help);
+        assert_eq!(LongOption::parse(b"version"), LongOption::Version);
+        assert_eq!(LongOption::parse(b"api-info"), LongOption::ApiInfo);
+        assert_eq!(LongOption::parse(b"headless"), LongOption::Headless);
+        assert_eq!(LongOption::parse(b"embed"), LongOption::Embed);
+        assert_eq!(LongOption::parse(b"listen"), LongOption::Operand(6));
+        assert_eq!(LongOption::parse(b"server"), LongOption::Operand(6));
+        assert_eq!(LongOption::parse(b"cmd"), LongOption::Operand(3));
+        assert_eq!(LongOption::parse(b"startuptime"), LongOption::Operand(11));
+        assert_eq!(LongOption::parse(b"literal"), LongOption::Literal);
+        assert_eq!(LongOption::parse(b"remote-send"), LongOption::Remote);
+        assert_eq!(LongOption::parse(b"NoPlugin"), LongOption::NoPlugin);
+        assert_eq!(LongOption::parse(b"CLEAN"), LongOption::Clean);
+        assert_eq!(LongOption::parse(b"luamod-dev"), LongOption::LuaModDev);
+        assert_eq!(LongOption::parse(b"luamod-de"), LongOption::LuaModDev);
+        assert_eq!(LongOption::parse(b"luamod-d"), LongOption::Unknown);
+        assert_eq!(LongOption::parse(b"help-extra"), LongOption::Unknown);
+        assert_eq!(LongOption::parse(b"unknown"), LongOption::Unknown);
     }
 }

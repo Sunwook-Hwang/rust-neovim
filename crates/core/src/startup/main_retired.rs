@@ -15,10 +15,10 @@ use crate::event::lifecycle::{
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
 use crate::value::abi_types::CallbackReader;
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
-use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
+use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
 // Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
 const LOOP_EVENTS_OFFSET: usize = 1072;
@@ -121,13 +121,13 @@ fn callback_reader_init() -> CallbackReader {
 }
 
 #[inline]
-pub(super) unsafe fn c_stdout() -> *mut c_void {
+pub(super) fn c_stdout() -> *mut c_void {
     // SAFETY: Reading C `stdout` global pointer is valid on the main thread.
     unsafe { stdout }
 }
 
 #[inline]
-pub(super) unsafe fn c_stderr() -> *mut c_void {
+pub(super) fn c_stderr() -> *mut c_void {
     // SAFETY: Reading C `stderr` global pointer is valid on the main thread.
     unsafe { stderr }
 }
@@ -143,9 +143,9 @@ pub(super) unsafe fn time_init(fname: *const c_char, proc_name: *const c_char) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_init(fname.cast(), proc_name.cast()) }
 }
 
-pub(super) unsafe fn time_start(mesg: *const c_char) {
-    // SAFETY: Caller passes a valid NUL-terminated C string for `time_start`.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.cast()) }
+pub(super) fn time_start(mesg: &CStr) {
+    // SAFETY: `mesg` is a valid NUL-terminated C string for `time_start`.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.as_ptr().cast()) }
 }
 
 pub(super) unsafe fn path_tail(fname: *const c_char) -> *mut c_char {
@@ -171,7 +171,7 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffch
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcdrain;
-use crate::ffi::libc_ext::{fprintf, fputs, setbuf, stderr, stdout, strcasecmp, strncasecmp};
+use crate::ffi::libc_ext::{fprintf, fputs, setbuf, stderr, stdout};
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
 use crate::options::option_retired::{
     c_set_option_direct as set_option_direct,
@@ -188,7 +188,7 @@ use crate::upcalls_l4_eval::{
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
-pub(super) unsafe fn get_global_lstate() -> *mut c_void {
+pub(super) fn get_global_lstate() -> *mut c_void {
     // SAFETY: Main thread access to global Lua state.
     unsafe { crate::upcalls::reovim_lua_get_global().cast() }
 }
@@ -232,18 +232,27 @@ unsafe fn optval_cstr(value: *const c_char) -> OptVal {
     }
 }
 
-fn scan_error_message(kind: c_int) -> Option<&'static core::ffi::CStr> {
-    const MESSAGES: [&core::ffi::CStr; 6] = [
-        ERR_ARG_MISSING,
-        ERR_OPT_GARBAGE,
-        ERR_OPT_UNKNOWN,
-        ERR_TOO_MANY_ARGS,
-        ERR_EXTRA_CMD,
-        ERR_EMBED_CONFLICT,
-    ];
-    usize::try_from(kind)
-        .ok()
-        .and_then(|idx| MESSAGES.get(idx).copied())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScanError {
+    Missing,
+    Garbage,
+    Unknown,
+    TooManyFiles,
+    ExtraCommand,
+    EmbedConflict,
+    DuplicateScript,
+}
+
+fn scan_error_message(kind: ScanError) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        ScanError::Missing => Some(ERR_ARG_MISSING),
+        ScanError::Garbage => Some(ERR_OPT_GARBAGE),
+        ScanError::Unknown => Some(ERR_OPT_UNKNOWN),
+        ScanError::TooManyFiles => Some(ERR_TOO_MANY_ARGS),
+        ScanError::ExtraCommand => Some(ERR_EXTRA_CMD),
+        ScanError::EmbedConflict => Some(ERR_EMBED_CONFLICT),
+        ScanError::DuplicateScript => None,
+    }
 }
 
 #[inline]
@@ -284,7 +293,7 @@ fn exit_vimleave_event_id(pre: bool) -> c_int {
     }
 }
 
-pub(super) unsafe fn startup_time_msg(message: *const c_char) {
+pub(super) fn startup_time_msg(message: &CStr) {
     // SAFETY: Reading `time_fd` on main thread; `message` is a valid NUL-terminated C string.
     unsafe {
         if !(*globals_retired::time_fd
@@ -293,17 +302,15 @@ pub(super) unsafe fn startup_time_msg(message: *const c_char) {
             .cast::<*mut c_void>())
         .is_null()
         {
-            crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message.cast(), ptr::null());
+            crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
+                message.as_ptr().cast(),
+                ptr::null(),
+            );
         }
     }
 }
 
-pub(super) unsafe fn startup_stricmp(left: *const c_char, right: *const c_char) -> c_int {
-    // SAFETY: Caller passes valid NUL-terminated C strings.
-    unsafe { strcasecmp(left.cast(), right.cast()) }
-}
-
-pub(super) unsafe fn startup_config_dirs() -> *mut c_char {
+pub(super) fn startup_config_dirs() -> *mut c_char {
     // SAFETY: `K_XDG_CONFIG_DIRS` is a valid XDG variable index.
     unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_CONFIG_DIRS).cast() }
 }
@@ -343,10 +350,16 @@ pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
     }
 }
 
-pub(super) fn startup_cursor() -> *mut c_int {
-    crate::value::window::host::curwin_live_mut().map_or(ptr::null_mut(), |w| {
-        w.field_ptr(win::CURSOR).cast::<c_int>()
-    })
+pub(super) fn startup_cursor_lnum() -> c_int {
+    crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
+}
+
+pub(super) fn set_startup_cursor_lnum(lnum: c_int) {
+    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+        let mut cursor = w.read(win::CURSOR);
+        cursor.line = lnum;
+        w.write(win::CURSOR, cursor);
+    }
 }
 
 pub(super) unsafe fn startup_set_errorfile(name: *mut c_char) {
@@ -412,12 +425,7 @@ unsafe extern "C" fn reovim_exit_drain_output() {
     }
 }
 
-pub(super) unsafe fn scan_compare(s: *const c_char, name: *const c_char, size: usize) -> c_int {
-    // SAFETY: Caller passes valid NUL-terminated C strings for `strncasecmp`.
-    unsafe { strncasecmp(s.cast(), name.cast(), size) }
-}
-
-pub(super) unsafe fn scan_set_bool(option: c_int, value: bool) {
+pub(super) fn scan_set_bool(option: c_int, value: bool) {
     // SAFETY: Caller passes a valid boolean option ID.
     unsafe {
         set_option_value_give_err(option, OptionScalar::Bool(value).into_optval(), 0);
@@ -431,7 +439,7 @@ pub(super) unsafe fn scan_set_string(option: c_int, value: *const c_char) {
     }
 }
 
-pub(super) unsafe fn scan_set_height(height: c_int) {
+pub(super) fn scan_set_height(height: c_int) {
     // SAFETY: `K_OPT_WINDOW` is a valid numeric option ID.
     unsafe {
         set_option_value_give_err(
@@ -442,7 +450,7 @@ pub(super) unsafe fn scan_set_height(height: c_int) {
     }
 }
 
-pub(super) unsafe fn scan_binary() {
+pub(super) fn scan_binary() {
     let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() else {
         return;
     };
@@ -460,7 +468,7 @@ pub(super) fn scan_buffer_readonly() {
     }
 }
 
-pub(super) unsafe fn scan_api_info() {
+pub(super) fn scan_api_info() {
     // SAFETY: Writes immutable API metadata bytes to stdout fd 1 and reports any OS write error.
     unsafe {
         let data = crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_metadata_raw();
@@ -476,10 +484,10 @@ pub(super) unsafe fn scan_api_info() {
     }
 }
 
-pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_char) -> ! {
+pub(super) unsafe fn scan_error(kind: ScanError, opt: *const c_char, arg: *const c_char) -> ! {
     // SAFETY: `opt` and `arg` are valid NUL-terminated C strings; `IObuff` has capacity `IOSIZE`.
     unsafe {
-        if kind == 6 {
+        if kind == ScanError::DuplicateScript {
             crate::message::format_to_buf(
                 globals_retired::IObuff.get().cast(),
                 IOSIZE,
@@ -503,28 +511,22 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
     }
 }
 
-pub(super) unsafe fn scan_reserve_argument() {
+pub(super) fn scan_reserve_argument() {
     // SAFETY: `global_alist` is a valid global `garray_T` on the main thread.
     unsafe {
         crate::garray::ga_grow(globals_retired::global_alist.get().cast(), 1);
     }
 }
 
-pub(super) unsafe fn scan_first_argument() -> *const c_char {
-    // SAFETY: `global_alist` is a valid global `garray_T`; when `len > 0`, `data` at offset 16 points to entries.
+pub(super) fn scan_first_argument() -> *const c_char {
+    // SAFETY: `global_alist` is a valid global `GArray` on the main thread; when `len > 0`, `data` holds entries.
     unsafe {
-        let len = *(globals_retired::global_alist
+        let ga = &*globals_retired::global_alist
             .get()
             .cast_const()
-            .cast::<c_int>());
-        if len > 0 {
-            let data = *(globals_retired::global_alist
-                .get()
-                .cast_const()
-                .cast::<u8>()
-                .add(16)
-                .cast::<*mut u8>());
-            alist_name(data.cast()).cast()
+            .cast::<crate::garray::GArray>();
+        if ga.len > 0 && !ga.data.is_null() {
+            alist_name(ga.data.cast()).cast()
         } else {
             ptr::null()
         }
@@ -549,11 +551,6 @@ pub(super) unsafe fn scan_swapcommand(command: *const c_char, len: isize) {
     }
 }
 
-pub(super) unsafe fn entry_equal_arg(a: *const c_char, b: *const c_char) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated C strings.
-    unsafe { strcasecmp(a.cast(), b.cast()) == 0 }
-}
-
 pub(super) unsafe fn entry_missing_lua_arg(arg: *mut c_char) {
     // SAFETY: `arg` is a valid NUL-terminated C string.
     unsafe {
@@ -561,14 +558,14 @@ pub(super) unsafe fn entry_missing_lua_arg(arg: *mut c_char) {
     }
 }
 
-pub(super) unsafe fn entry_stderr_text(message: *const c_char) {
+pub(super) fn entry_stderr_text(message: &CStr) {
     // SAFETY: `message` is a valid NUL-terminated C string.
     unsafe {
-        fputs(message.cast(), c_stderr());
+        fputs(message.as_ptr().cast(), c_stderr());
     }
 }
 
-pub(super) unsafe fn entry_stdio_channel() -> bool {
+pub(super) fn entry_stdio_channel() -> bool {
     // SAFETY: Opens the stdio channel on the main thread with an initialized `CallbackReader`.
     unsafe {
         let mut error: *const u8 = ptr::null();
@@ -577,18 +574,18 @@ pub(super) unsafe fn entry_stdio_channel() -> bool {
     }
 }
 
-pub(super) unsafe fn entry_has_files() -> bool {
-    // SAFETY: `global_alist` starts with its `ga_len: c_int` field.
+pub(super) fn entry_has_files() -> bool {
+    // SAFETY: `global_alist` is a valid global `GArray` on the main thread.
     unsafe {
-        *(globals_retired::global_alist
+        (*globals_retired::global_alist
             .get()
             .cast_const()
-            .cast::<c_int>())
-            > 0
+            .cast::<crate::garray::GArray>())
+        .len > 0
     }
 }
 
-pub(super) unsafe fn entry_has_terminal() -> bool {
+pub(super) fn entry_has_terminal() -> bool {
     // SAFETY: Reading TTY flags initialized during startup on the main thread.
     unsafe {
         reovim_base::editor_globals::stdin_isatty()
@@ -600,12 +597,12 @@ pub(super) unsafe fn entry_has_terminal() -> bool {
     }
 }
 
-pub(super) unsafe fn entry_program_path() -> *const c_char {
+pub(super) fn entry_program_path() -> *const c_char {
     // SAFETY: `VV_PROGPATH` is a valid string vim variable index.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH).cast() }
 }
 
-pub(super) unsafe fn entry_server_error() {
+pub(super) fn entry_server_error() {
     // SAFETY: `IObuff` contains a NUL-terminated error message prepared by the caller.
     unsafe {
         diagnostics::mainerr(
@@ -616,14 +613,14 @@ pub(super) unsafe fn entry_server_error() {
     }
 }
 
-pub(super) unsafe fn entry_unbuffer_stdout() {
+pub(super) fn entry_unbuffer_stdout() {
     // SAFETY: Disabling buffering on `stdout` before output is valid on the main thread.
     unsafe {
         setbuf(c_stdout(), ptr::null_mut());
     }
 }
 
-pub(super) unsafe fn entry_set_message_row() {
+pub(super) fn entry_set_message_row() {
     // SAFETY: `Rows`, `p_ch`, `cmdline_row`, and `msg_row` are main-thread startup globals.
     unsafe {
         let rows = *globals_retired::Rows.get().cast_const().cast::<c_int>();
@@ -664,14 +661,14 @@ pub(super) unsafe fn entry_script_output_error(path: *mut c_char) {
     }
 }
 
-pub(super) unsafe fn entry_mark_init() {
+pub(super) fn entry_mark_init() {
     // SAFETY: `VV_VIM_DID_INIT` is a valid numeric vim variable index.
     unsafe {
         set_vim_var_nr(VV_VIM_DID_INIT, 1);
     }
 }
 
-pub(super) unsafe fn entry_list_swap_files() {
+pub(super) fn entry_list_swap_files() {
     // SAFETY: `recover_names` accepts NULL pointers when listing swap files with `list=true`.
     unsafe {
         crate::upcalls_l2_storage::reovim_upcall_l2s_recover_names(
@@ -706,19 +703,19 @@ unsafe fn init_oldfiles_list() {
 }
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 
-pub(super) unsafe fn entry_oldfiles_missing() -> bool {
+pub(super) fn entry_oldfiles_missing() -> bool {
     // SAFETY: `VV_OLDFILES` is a valid list vim variable index.
     unsafe { get_vim_var_list(VV_OLDFILES).is_null() }
 }
 
-pub(super) unsafe fn entry_init_oldfiles() {
+pub(super) fn entry_init_oldfiles() {
     // SAFETY: Main-thread initialization of `v:oldfiles`.
     unsafe {
         init_oldfiles_list();
     }
 }
 
-pub(super) unsafe fn entry_redraw_window() {
+pub(super) fn entry_redraw_window() {
     let Some(curwin) = crate::value::window::host::curwin_live() else {
         return;
     };
@@ -728,7 +725,7 @@ pub(super) unsafe fn entry_redraw_window() {
     }
 }
 
-pub(super) unsafe fn entry_clear_swap_command() {
+pub(super) fn entry_clear_swap_command() {
     // SAFETY: Clearing `v:swapcommand` with NULL and `-1` is supported by `set_vim_var_string`.
     unsafe {
         set_vim_var_string(VV_SWAPCOMMAND, ptr::null(), -1);
@@ -746,7 +743,7 @@ pub(super) fn entry_last_line() {
     }
 }
 
-pub(super) unsafe fn entry_buf_enter() {
+pub(super) fn entry_buf_enter() {
     let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: `curbuf` is an initialized `buf_T*` (or NULL) on the main thread.
     unsafe {
@@ -754,14 +751,14 @@ pub(super) unsafe fn entry_buf_enter() {
     }
 }
 
-pub(super) unsafe fn entry_first_error() {
+pub(super) fn entry_first_error() {
     // SAFETY: Jumping to the first quickfix error with NULL `qi` uses the global quickfix list.
     unsafe {
         crate::upcalls_features::reovim_upcall_feat_qf_jump(ptr::null_mut(), 0, 0, 0);
     }
 }
 
-pub(super) unsafe fn entry_diff_first_window() {
+pub(super) fn entry_diff_first_window() {
     let Some(firstwin) = crate::value::window::host::firstwin_live() else {
         return;
     };
@@ -771,24 +768,14 @@ pub(super) unsafe fn entry_diff_first_window() {
     }
 }
 
-pub(super) unsafe fn entry_diff_window_valid(window: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live `win_T*` (or NULL, which is treated as invalid).
-    unsafe { LiveWindow::from_raw(window) }.is_some_and(|w| w.read(win::ARG_IDX_INVALID) == 0)
-}
-
-pub(super) unsafe fn entry_next_window(window: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `win_T*` (or NULL).
-    unsafe { LiveWindow::from_raw(window) }.map_or(ptr::null_mut(), |w| w.read(win::NEXT))
-}
-
-pub(super) unsafe fn entry_redraw_all() {
+pub(super) fn entry_redraw_all() {
     // SAFETY: Marking all windows for redraw on the main thread.
     unsafe {
         redraw_all_later(UPD_NOT_VALID);
     }
 }
 
-pub(super) unsafe fn entry_vim_enter() {
+pub(super) fn entry_vim_enter() {
     let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: `curbuf` is initialized and `VV_VIM_DID_ENTER` is a valid numeric vim variable index.
     unsafe {
@@ -802,14 +789,14 @@ pub(super) fn entry_scrollbound_diff() -> bool {
         .is_some_and(|w| w.read(win::DIFF) != 0 && w.read(win::SCROLLBIND) != 0)
 }
 
-pub(super) unsafe fn entry_stuff_nop() {
+pub(super) fn entry_stuff_nop() {
     // SAFETY: Stuffing `K_NOP` into the read buffer on the main thread.
     unsafe {
         stuffcharReadbuff(K_NOP);
     }
 }
 
-pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
+pub(super) fn entry_unnamed_clipboard() -> bool {
     // SAFETY: Reading `cb_flags` global on the main thread.
     unsafe {
         has_unnamed_clipboard_flag(*globals_retired::cb_flags.get().cast_const().cast::<u32>())
@@ -817,10 +804,10 @@ pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
 }
 
 // ============================================================================
-// Exported C ABI functions (22/22 from neovim/src/nvim/main.c)
+// Startup entry points & exit helpers
 // ============================================================================
 
-pub unsafe extern "C" fn event_init() {
+pub(super) fn event_init() {
     // SAFETY: `main_loop` and `resize_events` are static globals initialized on the main thread.
     unsafe {
         let events_ptr = globals_retired::main_loop
@@ -834,18 +821,16 @@ pub unsafe extern "C" fn event_init() {
             events_ptr,
             globals_retired::resize_events.get().cast(),
         );
-        startup_time_msg(c"event init".as_ptr());
     }
+    startup_time_msg(c"event init");
 }
 
-pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
-    // SAFETY: `paramp` is either NULL or points to a valid `StartupParams`; `argv0_storage` is main-thread global.
+pub(super) fn early_init(params: Option<&StartupParams>) {
+    crate::key_trace::init();
+    let clean = params.is_some_and(|p| p.clean);
+    // SAFETY: `argv0_storage` holds the OS `argv[0]` C string (or NULL) on the main thread.
     unsafe {
-        crate::key_trace::init();
-        early::early_init(
-            !paramp.is_null() && (*paramp).clean,
-            argv0_storage.load(Ordering::Relaxed),
-        );
+        early::early_init(clean, argv0_storage.load(Ordering::Relaxed));
     }
 }
 
@@ -857,7 +842,7 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
         argv0_storage.store(*argv, Ordering::Relaxed);
         let mut params = StartupParams::default();
         entry::main_entry(argc, argv, &mut params);
-        startup_time_msg(c"before starting main loop".as_ptr());
+        startup_time_msg(c"before starting main loop");
         normal_enter(false, false);
         0
     }
@@ -893,7 +878,7 @@ pub unsafe extern "C" fn preserve_exit(errmsg: *const c_char) -> ! {
     unsafe { reovim_preserve_exit(errmsg) }
 }
 
-pub unsafe extern "C" fn reovim_exit_set_status(status: c_int) {
+pub(crate) fn exit_set_status(status: c_int) {
     // SAFETY: `VV_EXITING` is a valid numeric vim variable index.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_type(VV_EXITING, VAR_NUMBER);
@@ -901,77 +886,27 @@ pub unsafe extern "C" fn reovim_exit_set_status(status: c_int) {
     }
 }
 
-pub unsafe extern "C" fn reovim_exit_reason_empty() -> bool {
+pub(crate) fn exit_reason_empty() -> bool {
     // SAFETY: `v_get_str(VV_EXITREASON)` returns a non-null NUL-terminated string.
     unsafe { *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_EXITREASON) == 0 }
 }
 
-pub unsafe extern "C" fn reovim_exit_set_quit_reason() {
+pub(crate) fn exit_set_quit_reason() {
     // SAFETY: `c"quit"` has length 4 and `VV_EXITREASON` is a valid string vim variable index.
     unsafe {
         set_vim_var_string(VV_EXITREASON, c"quit".as_ptr(), 4);
     }
 }
 
-pub unsafe extern "C" fn reovim_exit_next_tab(handle: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `tabpage_T*` (or NULL).
-    unsafe { LiveTabpage::from_raw(handle) }.map_or(ptr::null_mut(), |tp| tp.read(tab::NEXT))
+pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {
+    let mfp = buf_ref.read(buf::MEMFILE).cast::<u8>();
+    // SAFETY: When `b_ml.ml_mfp` is non-null on a live buffer, `mf_fname` at offset 0 is readable.
+    unsafe { !mfp.is_null() && !(*mfp.add(MEMFILE_MF_FNAME).cast::<*mut c_char>()).is_null() }
 }
 
-pub unsafe extern "C" fn reovim_exit_first_window(handle: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `tabpage_T*` (or NULL).
-    let Some(tp) = (unsafe { LiveTabpage::from_raw(handle) }) else {
-        return ptr::null_mut();
-    };
-    if crate::value::window::host::curtab_live() == Some(tp) {
-        crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
-    } else {
-        tp.read(tab::FIRST)
-    }
-}
-
-pub unsafe extern "C" fn reovim_exit_next_window(window: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `win_T*` (or NULL).
-    unsafe { LiveWindow::from_raw(window) }.map_or(ptr::null_mut(), |w| w.read(win::NEXT))
-}
-
-pub unsafe extern "C" fn reovim_exit_window_buffer(window: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `win_T*` (or NULL).
-    unsafe { LiveWindow::from_raw(window) }.map_or(ptr::null_mut(), |w| w.read(win::BUFFER))
-}
-
-pub unsafe extern "C" fn reovim_exit_next_buffer(buffer: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `buf_T*` (or NULL).
-    unsafe { LiveBuffer::from_raw(buffer) }.map_or(ptr::null_mut(), |b| b.read(buf::NEXT))
-}
-
-pub unsafe extern "C" fn reovim_exit_buffer_loaded(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live `buf_T*` (or NULL).
-    unsafe { LiveBuffer::from_raw(buffer) }.is_some_and(LiveBuffer::is_loaded)
-}
-
-pub unsafe extern "C" fn reovim_exit_buffer_has_swap(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live `buf_T*` (or NULL); when `b_ml.ml_mfp` is non-null, `mf_fname` is readable.
+pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {
+    // SAFETY: `buf_ref` is a live `buf_T*`; `bufref` holds the 16-byte `bufref_T` struct.
     unsafe {
-        let Some(buf_ref) = LiveBuffer::from_raw(buffer) else {
-            return false;
-        };
-        let mfp = buf_ref.read(buf::MEMFILE).cast::<u8>();
-        !mfp.is_null() && !(*mfp.add(MEMFILE_MF_FNAME).cast::<*mut c_char>()).is_null()
-    }
-}
-
-pub unsafe extern "C" fn reovim_exit_changedtick(buffer: *mut c_void) -> i64 {
-    // SAFETY: Caller passes a live `buf_T*` (or NULL).
-    unsafe { LiveBuffer::from_raw(buffer) }.map_or(-1, LiveBuffer::changedtick)
-}
-
-pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: bool) -> bool {
-    // SAFETY: Caller passes a live `buf_T*`; `bufref` holds the 16-byte `bufref_T` struct.
-    unsafe {
-        let Some(buf_ref) = LiveBuffer::from_raw(buffer) else {
-            return false;
-        };
         let mut bufref = [0u64; 2];
         set_bufref(bufref.as_mut_ptr().cast(), buf_ref.as_ptr());
         let fname = buf_ref.read(buf::FNAME);
@@ -986,7 +921,7 @@ pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: b
     }
 }
 
-pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
+pub(crate) fn exit_vimleave(pre: bool) {
     let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: `curbuf` is initialized (or NULL) on the main thread.
     unsafe {
@@ -1000,7 +935,7 @@ pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
     }
 }
 
-pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
+pub(crate) fn exit_shada_enabled() -> bool {
     // SAFETY: `p_shada` is a main-thread global string option pointer.
     unsafe {
         let p_shada = *globals_retired::p_shada
@@ -1011,7 +946,7 @@ pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
     }
 }
 
-pub unsafe extern "C" fn reovim_exit_restore_title() {
+pub(crate) fn exit_restore_title() {
     // SAFETY: `p_titleold` is a main-thread global string option pointer.
     unsafe {
         let p_titleold = *globals_retired::p_titleold
@@ -1024,10 +959,10 @@ pub unsafe extern "C" fn reovim_exit_restore_title() {
     }
 }
 
-pub unsafe extern "C" fn reovim_exit_stderr(message: *const c_char) {
-    // SAFETY: Caller passes a valid NUL-terminated C string.
+pub(crate) fn exit_stderr(message: &CStr) {
+    // SAFETY: `message` is a valid NUL-terminated C string.
     unsafe {
-        fputs(message.cast(), c_stderr());
+        fputs(message.as_ptr().cast(), c_stderr());
     }
 }
 
@@ -1062,10 +997,15 @@ mod tests {
         let num = OptionScalar::Number(42).into_optval();
         assert_eq!(num.kind, OPT_VAL_NUMBER);
 
-        assert_eq!(scan_error_message(0), Some(ERR_ARG_MISSING));
-        assert_eq!(scan_error_message(5), Some(ERR_EMBED_CONFLICT));
-        assert_eq!(scan_error_message(-1), None);
-        assert_eq!(scan_error_message(6), None);
+        assert_eq!(
+            scan_error_message(ScanError::Missing),
+            Some(ERR_ARG_MISSING)
+        );
+        assert_eq!(
+            scan_error_message(ScanError::EmbedConflict),
+            Some(ERR_EMBED_CONFLICT)
+        );
+        assert_eq!(scan_error_message(ScanError::DuplicateScript), None);
     }
 
     #[test]

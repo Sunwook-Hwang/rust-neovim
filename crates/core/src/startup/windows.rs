@@ -35,7 +35,7 @@ pub(super) fn format_shortmess_with_f(current: &[u8]) -> [u8; 100] {
     out
 }
 
-unsafe fn rewind(tabs: bool) {
+fn rewind(tabs: bool) {
     // SAFETY: Runs on the editor main thread during startup window initialization.
     unsafe {
         if tabs {
@@ -48,7 +48,7 @@ unsafe fn rewind(tabs: bool) {
         }
     }
 }
-unsafe fn interrupted() -> bool {
+fn interrupted() -> bool {
     // SAFETY: Polls `got_int` and consumes pending interrupt key on the main thread.
     unsafe {
         os_breakcheck();
@@ -60,7 +60,7 @@ unsafe fn interrupted() -> bool {
         }
     }
 }
-unsafe fn quit_if_last() {
+fn quit_if_last() {
     // SAFETY: Checks `got_int`/`only_one_window` and exits editor on the main thread if fatal.
     unsafe {
         if *globals_retired::got_int.get().cast_const().cast::<bool>() || only_one_window() {
@@ -71,10 +71,9 @@ unsafe fn quit_if_last() {
     }
 }
 
-pub(super) unsafe fn create_windows(params: *mut StartupParams) {
-    // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
+pub(super) fn create_windows(p: &mut StartupParams) {
+    // SAFETY: Called on the editor main thread during startup with exclusive window/buffer ownership.
     unsafe {
-        let p = &mut *params;
         match p.window_count {
             -1 => p.window_count = 1,
             0 => p.window_count = global_alist().entries.len,
@@ -86,7 +85,7 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
             }
             if p.window_layout == 3 {
                 p.window_count = make_tabpages(p.window_count);
-                host::startup_time_msg(c"making tab pages".as_ptr());
+                host::startup_time_msg(c"making tab pages");
             } else {
                 use reovim_base::typed_refs::{LiveWindow, win as wf};
                 let firstwin = *globals_retired::firstwin
@@ -96,7 +95,7 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
                 let next = LiveWindow::from_raw(firstwin).and_then(LiveWindow::next);
                 if next.is_none_or(|w| w.read(wf::FLOATING_WIN)) {
                     p.window_count = make_windows(p.window_count, p.window_layout == 2);
-                    host::startup_time_msg(c"making windows".as_ptr());
+                    host::startup_time_msg(c"making windows");
                 } else {
                     p.window_count = win_count();
                 }
@@ -213,13 +212,12 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
     }
 }
 
-pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
+pub(super) fn edit_buffers(p: &StartupParams) {
     use reovim_base::typed_refs::{
         LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, tab as tb, win as wf,
     };
     // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
     unsafe {
-        let p = &*params;
         let tabs = p.window_layout == 3;
         let mut advance = true;
         let mut saved_shortmess: Option<Vec<u8>> = None;
@@ -361,7 +359,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
         }
         win_enter(win, false);
         reovim_base::editor_globals::add_autocmd_no_leave(-1);
-        host::startup_time_msg(c"editing files in windows".as_ptr());
+        host::startup_time_msg(c"editing files in windows");
         if p.window_count > 1 && !tabs {
             let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
             win_equal(curwin.cast(), false, i32::from(b'b'));

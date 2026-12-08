@@ -62,17 +62,17 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
         init_normal_cmds();
         runtime_init();
         highlight_init();
-        host::startup_time_msg(c"early init".as_ptr());
+        host::startup_time_msg(c"early init");
         init_locale();
         set_init_tablocal();
         win_alloc_first();
-        host::startup_time_msg(c"init first window".as_ptr());
+        host::startup_time_msg(c"init first window");
         alist_init(globals_retired::global_alist.get().cast());
         global_alist_mut().id = 0;
         init_homedir();
         set_init_1(clean);
         log_init();
-        host::startup_time_msg(c"inits 1".as_ptr());
+        host::startup_time_msg(c"inits 1");
         set_lang_var();
         qf_init_stack();
     }
@@ -112,7 +112,7 @@ unsafe fn init_path(exename: *const c_char) {
     }
 }
 
-pub(super) unsafe fn get_fname() -> *mut c_char {
+pub(super) fn get_fname() -> *mut c_char {
     // SAFETY: `global_alist` is initialized on the main thread; `entries()` returns valid `ArgEntry` records.
     unsafe {
         let first = global_alist()
@@ -125,7 +125,7 @@ pub(super) unsafe fn get_fname() -> *mut c_char {
     }
 }
 
-pub(super) unsafe fn set_argf_var() {
+pub(super) fn set_argf_var() {
     // SAFETY: `global_alist` and `NameBuff` are valid main-thread globals during startup.
     unsafe {
         let namebuf = globals_retired::NameBuff.get().cast::<c_char>();
@@ -142,9 +142,6 @@ pub(super) unsafe fn set_argf_var() {
     }
 }
 
-pub(super) unsafe fn init_params(params: *mut StartupParams, argc: c_int, argv: *mut *mut c_char) {
-    // SAFETY: Caller passes a valid writable `StartupParams` pointer.
-    unsafe {
-        *params = StartupParams::for_argv(argc, argv);
-    }
+pub(super) fn init_params(params: &mut StartupParams, argc: c_int, argv: *mut *mut c_char) {
+    *params = StartupParams::for_argv(argc, argv);
 }

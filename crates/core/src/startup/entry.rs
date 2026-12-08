@@ -49,6 +49,7 @@ use crate::{
 };
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
+use reovim_base::typed_refs::{LiveWindow, win};
 
 type Argv = *mut *mut c_char;
 type Window = *mut c_void;
@@ -128,18 +129,19 @@ fn can_prespawn_tui_server(args: &[&[u8]]) -> bool {
     true
 }
 
-unsafe fn prespawn_tui_server(params: *mut Params) -> bool {
+unsafe fn prespawn_tui_server(params: &Params) -> bool {
+    // SAFETY: Caller passes `params` with valid OS `argv[0..argc]` C strings on the main thread.
     unsafe {
         if !host::entry_has_terminal() {
             return false;
         }
-        let argc = (*params).argc as usize;
-        if argc == 0 || (*params).argv.is_null() {
+        let argc = params.argc as usize;
+        if argc == 0 || params.argv.is_null() {
             return false;
         }
         let mut arg_slices: Vec<&[u8]> = Vec::with_capacity(argc.saturating_sub(1));
         for idx in 1..argc {
-            let p = *(*params).argv.add(idx);
+            let p = *params.argv.add(idx);
             if p.is_null() {
                 return false;
             }
@@ -148,7 +150,7 @@ unsafe fn prespawn_tui_server(params: *mut Params) -> bool {
         if !can_prespawn_tui_server(&arg_slices) {
             return false;
         }
-        let argv0 = *(*params).argv;
+        let argv0 = *params.argv;
         let exename = if argv0.is_null() {
             c"nvim".as_ptr()
         } else {
@@ -159,23 +161,28 @@ unsafe fn prespawn_tui_server(params: *mut Params) -> bool {
         *globals_retired::ui_client_forward_stdin
             .get()
             .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
-        let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, (*params).argv.cast());
+        let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, params.argv.cast());
         if channel == 0 {
             return false;
         }
         *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
-        host::startup_time_msg(c"ui client server spawned".as_ptr());
+        host::startup_time_msg(c"ui client server spawned");
         true
     }
 }
 
-unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
+unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
+    // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
     unsafe {
         if !appname_is_valid() {
-            host::entry_stderr_text(c"$NVIM_APPNAME must be a name or relative path.\n".as_ptr());
+            host::entry_stderr_text(c"$NVIM_APPNAME must be a name or relative path.\n");
             std::process::exit(1);
         }
-        if argc > 1 && host::entry_equal_arg(*argv.add(1), c"-ll".as_ptr()) {
+        if argc > 1
+            && CStr::from_ptr(*argv.add(1))
+                .to_bytes()
+                .eq_ignore_ascii_case(b"-ll")
+        {
             if argc == 2 {
                 host::entry_missing_lua_arg(*argv.add(1));
                 std::process::exit(1);
@@ -183,28 +190,32 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
             nlua_run_script(argv.cast(), argc, 3);
         }
         early::init_params(params, argc, argv);
-        super::init_startuptime((*params).argc, (*params).argv.cast());
-        for i in 1..(*params).argc {
-            if host::entry_equal_arg(*(*params).argv.add(i as usize), c"--clean".as_ptr()) {
-                (*params).clean = true;
+        super::init_startuptime(params.argc, params.argv.cast());
+        for i in 1..params.argc {
+            if CStr::from_ptr(*params.argv.add(i as usize))
+                .to_bytes()
+                .eq_ignore_ascii_case(b"--clean")
+            {
+                params.clean = true;
                 break;
             }
         }
         host::event_init();
         super::check_and_set_isatty();
         let prespawned = prespawn_tui_server(params);
-        host::early_init(params);
+        host::early_init(Some(params));
         set_argv_var(argv.cast(), argc);
         scan::command_line_scan(params);
         early::set_argf_var();
         if !prespawned {
-            nlua_init(argv.cast(), argc, (*params).lua_arg0);
-            host::startup_time_msg(c"init lua interpreter".as_ptr());
+            nlua_init(argv.cast(), argc, params.lua_arg0);
+            host::startup_time_msg(c"init lua interpreter");
         }
     }
 }
 
-unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
+unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
+    // SAFETY: Caller passes valid OS `argc`/`argv` and scanned `StartupParams` on the main thread.
     unsafe {
         if reovim_base::editor_globals::embedded_mode() && !host::entry_stdio_channel() {
             std::process::abort();
@@ -226,15 +237,10 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
             && !reovim_base::editor_globals::headless_mode()
             && !reovim_base::editor_globals::embedded_mode()
             && !reovim_base::editor_globals::silent_mode();
-        if (*params).remote != 0 {
-            remote::remote_request(
-                params,
-                (*params).remote,
-                (*params).server_addr,
-                argc,
-                argv,
-                builtin,
-            );
+        if params.remote != 0 {
+            let remote_idx = params.remote;
+            let server_addr = params.server_addr;
+            remote::remote_request(params, remote_idx, server_addr, argc, argv, builtin);
         }
         if builtin
             && *globals_retired::ui_client_channel_id
@@ -248,11 +254,11 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
                 .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
             let channel = ui_client_start_server(
                 host::entry_program_path().cast(),
-                (*params).argc as usize,
-                (*params).argv.cast(),
+                params.argc as usize,
+                params.argv.cast(),
             );
             if channel == 0 {
-                host::entry_stderr_text(c"Failed to start Nvim server!\n".as_ptr());
+                host::entry_stderr_text(c"Failed to start Nvim server!\n");
                 host::os_exit(1);
             }
             *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
@@ -273,38 +279,39 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
                 == 0
                 && !builtin
         );
-        if !server_init((*params).listen_addr.cast()) {
+        if !server_init(params.listen_addr.cast()) {
             host::entry_server_error();
         }
-        host::startup_time_msg(c"expanding arguments".as_ptr());
+        host::startup_time_msg(c"expanding arguments");
         fname
     }
 }
 
-unsafe fn prepare_screen(params: *mut Params) -> bool {
+fn prepare_screen(params: &mut Params) -> bool {
+    // SAFETY: Runs on the editor main thread during startup screen initialization.
     unsafe {
-        if (*params).diff_mode != 0 && (*params).window_count == -1 {
-            (*params).window_count = 0;
+        if params.diff_mode != 0 && params.window_count == -1 {
+            params.window_count = 0;
         }
         *globals_retired::RedrawingDisabled.get().cast::<i32>() += 1;
         host::entry_unbuffer_stdout();
         reovim_base::editor_globals::set_full_screen(!reovim_base::editor_globals::silent_mode());
         win_init_size();
-        if (*params).diff_mode != 0 {
+        if params.diff_mode != 0 {
             host::entry_diff_first_window();
         }
         host::entry_set_message_row();
         default_grid_alloc();
         set_init_2(reovim_base::editor_globals::headless_mode());
-        host::startup_time_msg(c"inits 2".as_ptr());
+        host::startup_time_msg(c"inits 2");
         reovim_base::editor_globals::set_msg_scroll(1);
         *globals_retired::no_wait_return.get().cast::<i32>() = 1;
         init_highlight(true, false);
         ui_comp_syn_init();
-        host::startup_time_msg(c"init highlight".as_ptr());
-        reovim_base::editor_globals::set_debug_break_level((*params).use_debug_break_level);
+        host::startup_time_msg(c"init highlight");
+        reovim_base::editor_globals::set_debug_break_level(params.use_debug_break_level);
         if !reovim_base::editor_globals::stdin_isatty()
-            && !(*params).input_istext
+            && !params.input_istext
             && reovim_base::editor_globals::silent_mode()
             && reovim_base::editor_globals::exmode_active()
         {
@@ -313,52 +320,53 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         let remote = reovim_base::editor_globals::embedded_mode()
             && !reovim_base::editor_globals::headless_mode();
         if remote {
-            host::startup_time_msg(c"waiting for UI".as_ptr());
+            host::startup_time_msg(c"waiting for UI");
             remote_ui_wait_for_attach();
-            host::startup_time_msg(c"done waiting for UI".as_ptr());
+            host::startup_time_msg(c"done waiting for UI");
             host::entry_save_window_height();
         }
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
         screenclear();
         win_new_screensize();
-        host::startup_time_msg(c"clear screen".as_ptr());
+        host::startup_time_msg(c"clear screen");
         remote
     }
 }
 
-unsafe fn configure(params: *mut Params, fname: *mut c_char) {
+unsafe fn configure(params: &mut Params, fname: *mut c_char) {
+    // SAFETY: Caller passes scanned `StartupParams` and optional first filename on the main thread.
     unsafe {
         if super::edit_stdin_params(params) {
-            (*params).edit_type = EDIT_STDIN;
+            params.edit_type = EDIT_STDIN;
         }
-        if !(*params).scriptin.is_null() && !open_scriptin((*params).scriptin.cast()) {
+        if !params.scriptin.is_null() && !open_scriptin(params.scriptin.cast()) {
             host::os_exit(2);
         }
-        if !(*params).scriptout.is_null()
-            && !host::entry_open_script_output((*params).scriptout, (*params).scriptout_append)
+        if !params.scriptout.is_null()
+            && !host::entry_open_script_output(params.scriptout, params.scriptout_append)
         {
-            host::entry_script_output_error((*params).scriptout);
+            host::entry_script_output_error(params.scriptout);
             host::os_exit(2);
         }
         nlua_init_defaults();
-        host::startup_time_msg(c"init default mappings & autocommands".as_ptr());
-        let none = !(*params).use_vimrc.is_null() && CStr::from_ptr((*params).use_vimrc) == c"NONE";
+        host::startup_time_msg(c"init default mappings & autocommands");
+        let none = !params.use_vimrc.is_null() && CStr::from_ptr(params.use_vimrc) == c"NONE";
         if none {
-            *globals_retired::p_lpl.get().cast::<i32>() = i32::from((*params).clean);
+            *globals_retired::p_lpl.get().cast::<i32>() = i32::from(params.clean);
         }
         commands::exe_pre_commands(params);
-        if !none || (*params).clean {
+        if !none || params.clean {
             filetype_plugin_enable();
         }
         config::source_startup_scripts(params);
-        if !none || (*params).clean {
+        if !none || params.clean {
             filetype_maybe_enable();
             syn_maybe_enable();
         }
         host::entry_mark_init();
         load_plugins();
-        (*params).window_layout =
-            super::set_window_layout((*params).diff_mode != 0, (*params).window_layout);
+        params.window_layout =
+            super::set_window_layout(params.diff_mode != 0, params.window_layout);
         if *globals_retired::recoverymode
             .get()
             .cast_const()
@@ -369,8 +377,8 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
             host::os_exit(0);
         }
         set_init_3();
-        host::startup_time_msg(c"inits 3".as_ptr());
-        if (*params).no_swap_file != 0 {
+        host::startup_time_msg(c"inits 3");
+        if params.no_swap_file != 0 {
             *globals_retired::p_uc.get().cast::<i64>() = 0;
         }
         if reovim_base::editor_globals::silent_mode() {
@@ -382,23 +390,24 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
             .cast::<*const c_char>();
         if *p_shada != 0 {
             shada_read_everything(ptr::null(), false, true);
-            host::startup_time_msg(c"reading ShaDa".as_ptr());
+            host::startup_time_msg(c"reading ShaDa");
         }
         if host::entry_oldfiles_missing() {
             host::entry_init_oldfiles();
         }
-        buffers::handle_quickfix((*params).edit_type, (*params).use_ef);
+        buffers::handle_quickfix(params.edit_type, params.use_ef);
     }
 }
 
-unsafe fn open_buffers(params: *mut Params) {
+unsafe fn open_buffers(params: &mut Params) {
+    // SAFETY: Caller passes scanned `StartupParams` on the main thread during startup buffer open.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
         if !reovim_base::editor_globals::exmode_active() {
             reovim_base::editor_globals::set_msg_scroll(0);
         }
-        if (*params).edit_type == EDIT_STDIN
+        if params.edit_type == EDIT_STDIN
             && !*globals_retired::recoverymode
                 .get()
                 .cast_const()
@@ -410,40 +419,41 @@ unsafe fn open_buffers(params: *mut Params) {
         host::entry_redraw_window();
         *globals_retired::no_wait_return.get().cast::<i32>() = 1;
         windows::create_windows(params);
-        host::startup_time_msg(c"opening buffers".as_ptr());
+        host::startup_time_msg(c"opening buffers");
         host::entry_clear_swap_command();
         if reovim_base::editor_globals::exmode_active() {
             host::entry_last_line();
         }
         host::entry_buf_enter();
-        host::startup_time_msg(c"BufEnter autocommands".as_ptr());
+        host::startup_time_msg(c"BufEnter autocommands");
         setpcmark();
-        if (*params).edit_type == EDIT_QF {
+        if params.edit_type == EDIT_QF {
             host::entry_first_error();
-            host::startup_time_msg(c"jump to first error".as_ptr());
+            host::startup_time_msg(c"jump to first error");
         }
         windows::edit_buffers(params);
-        if (*params).diff_mode != 0 {
-            let mut win = *globals_retired::firstwin
+        if params.diff_mode != 0 {
+            let mut win_ptr = *globals_retired::firstwin
                 .get()
                 .cast_const()
                 .cast::<Window>();
-            while !win.is_null() {
-                if host::entry_diff_window_valid(win) {
-                    diff_win_options(win, true);
+            while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
+                if win_ref.read(win::ARG_IDX_INVALID) == 0 {
+                    diff_win_options(win_ref.as_ptr(), true);
                 }
-                win = host::entry_next_window(win);
+                win_ptr = win_ref.read(win::NEXT);
             }
         }
         shorten_fnames(0);
-        buffers::handle_tag((*params).tagname);
-        if (*params).n_commands > 0 {
+        buffers::handle_tag(params.tagname);
+        if params.n_commands > 0 {
             commands::exe_commands(params);
         }
     }
 }
 
-unsafe fn enter(params: *mut Params, remote: bool) {
+unsafe fn enter(params: &Params, remote: bool) {
+    // SAFETY: Caller passes scanned `StartupParams` on the main thread entering the main loop.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = 0;
         *globals_retired::RedrawingDisabled.get().cast::<i32>() = 0;
@@ -451,17 +461,17 @@ unsafe fn enter(params: *mut Params, remote: bool) {
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
         do_autochdir();
         host::entry_vim_enter();
-        host::startup_time_msg(c"VimEnter autocommands".as_ptr());
+        host::startup_time_msg(c"VimEnter autocommands");
         crate::allocation::release_startup_heap();
         if remote {
             do_autocmd_uienter_all();
-            host::startup_time_msg(c"UIEnter autocommands".as_ptr());
+            host::startup_time_msg(c"UIEnter autocommands");
         }
         set_reg_var(get_default_register_name());
         if host::entry_scrollbound_diff() {
             update_topline(*globals_retired::curwin.get().cast_const().cast::<Window>());
             check_scrollbind(0, 0);
-            host::startup_time_msg(c"diff scrollbinding".as_ptr());
+            host::startup_time_msg(c"diff scrollbinding");
         }
         if reovim_base::editor_globals::restart_edit() != 0 {
             host::entry_stuff_nop();
@@ -469,10 +479,10 @@ unsafe fn enter(params: *mut Params, remote: bool) {
         if host::entry_unnamed_clipboard() {
             eval_has_provider(c"clipboard".as_ptr().cast(), false);
         }
-        if !(*params).luaf.is_null() {
+        if !params.luaf.is_null() {
             reovim_base::editor_globals::set_msg_scroll(1);
-            let ok = nlua_exec_file((*params).luaf.cast());
-            host::startup_time_msg(c"executing Lua -l script".as_ptr());
+            let ok = nlua_exec_file(params.luaf.cast());
+            host::startup_time_msg(c"executing Lua -l script");
             if reovim_base::editor_globals::msg_didout() {
                 crate::message::msg_putchar(i32::from(b'\n'));
                 reovim_base::editor_globals::set_msg_didout(false);
@@ -482,9 +492,10 @@ unsafe fn enter(params: *mut Params, remote: bool) {
     }
 }
 
-pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: *mut Params) {
+pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: &mut Params) {
+    crate::allocation::configure_startup_allocator();
+    // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
     unsafe {
-        crate::allocation::configure_startup_allocator();
         initialize(argc, argv, params);
         let fname = connect(argc, argv, params);
         let remote = prepare_screen(params);
