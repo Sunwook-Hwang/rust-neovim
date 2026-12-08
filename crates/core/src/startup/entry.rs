@@ -129,46 +129,54 @@ fn can_prespawn_tui_server(args: &[&[u8]]) -> bool {
     true
 }
 
-unsafe fn prespawn_tui_server(params: &Params) -> bool {
+fn prespawn_tui_server(params: &Params) -> bool {
+    if !host::entry_has_terminal() {
+        return false;
+    }
+    let argc = params.argc as usize;
+    if argc == 0 || params.argv.is_null() {
+        return false;
+    }
     // SAFETY: Caller passes `params` with valid OS `argv[0..argc]` C strings on the main thread.
+    let argv_slice = unsafe { core::slice::from_raw_parts(params.argv, argc) };
+    let mut arg_slices: Vec<&[u8]> = Vec::with_capacity(argc.saturating_sub(1));
+    for &p in &argv_slice[1..] {
+        if p.is_null() {
+            return false;
+        }
+        // SAFETY: Non-null `argv` entry is a valid NUL-terminated C string.
+        arg_slices.push(unsafe { CStr::from_ptr(p) }.to_bytes());
+    }
+    if !can_prespawn_tui_server(&arg_slices) {
+        return false;
+    }
+    let argv0 = argv_slice[0];
+    let exename = if argv0.is_null() {
+        c"nvim".as_ptr()
+    } else {
+        argv0.cast_const()
+    };
+    let mut exepath = [0 as c_char; host::MAXPATHL];
+    // SAFETY: `exename` is a valid NUL-terminated C string and `exepath` is writable.
+    unsafe { early::resolve_exepath(exename, &mut exepath, true) };
+    // SAFETY: Main-thread write to global `ui_client_forward_stdin`.
     unsafe {
-        if !host::entry_has_terminal() {
-            return false;
-        }
-        let argc = params.argc as usize;
-        if argc == 0 || params.argv.is_null() {
-            return false;
-        }
-        let mut arg_slices: Vec<&[u8]> = Vec::with_capacity(argc.saturating_sub(1));
-        for idx in 1..argc {
-            let p = *params.argv.add(idx);
-            if p.is_null() {
-                return false;
-            }
-            arg_slices.push(CStr::from_ptr(p).to_bytes());
-        }
-        if !can_prespawn_tui_server(&arg_slices) {
-            return false;
-        }
-        let argv0 = *params.argv;
-        let exename = if argv0.is_null() {
-            c"nvim".as_ptr()
-        } else {
-            argv0.cast_const()
-        };
-        let mut exepath = [0 as c_char; host::MAXPATHL];
-        early::resolve_exepath(exename, &mut exepath, true);
         *globals_retired::ui_client_forward_stdin
             .get()
             .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
-        let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, params.argv.cast());
-        if channel == 0 {
-            return false;
-        }
-        *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
-        host::startup_time_msg(c"ui client server spawned");
-        true
     }
+    // SAFETY: `exepath` is NUL-terminated and `params.argv[0..argc]` is valid.
+    let channel =
+        unsafe { ui_client_start_server(exepath.as_ptr().cast(), argc, params.argv.cast()) };
+    if channel == 0 {
+        return false;
+    }
+    // SAFETY: Main-thread write to global `ui_client_channel_id`.
+    unsafe {
+        *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
+    }
+    host::startup_time_msg(c"ui client server spawned");
+    true
 }
 
 unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
@@ -333,109 +341,139 @@ fn prepare_screen(params: &mut Params) -> bool {
     }
 }
 
-unsafe fn configure(params: &mut Params, fname: *mut c_char) {
-    // SAFETY: Caller passes scanned `StartupParams` and optional first filename on the main thread.
-    unsafe {
-        if super::edit_stdin_params(params) {
-            params.edit_type = EDIT_STDIN;
+fn configure(params: &mut Params, has_fname: bool) {
+    if super::edit_stdin_params(params) {
+        params.edit_type = EDIT_STDIN;
+    }
+    if !params.scriptin.is_null() {
+        // SAFETY: Non-null `params.scriptin` is a valid NUL-terminated path from CLI scan.
+        if !unsafe { open_scriptin(params.scriptin.cast()) } {
+            // SAFETY: Terminates the process on unreadable `-s` script input.
+            unsafe { host::os_exit(2) };
         }
-        if !params.scriptin.is_null() && !open_scriptin(params.scriptin.cast()) {
-            host::os_exit(2);
+    }
+    if !params.scriptout.is_null() {
+        // SAFETY: Non-null `params.scriptout` is a valid NUL-terminated path from CLI scan.
+        if !unsafe { host::entry_open_script_output(params.scriptout, params.scriptout_append) } {
+            // SAFETY: Non-null `params.scriptout` is a valid NUL-terminated path from CLI scan.
+            unsafe { host::entry_script_output_error(params.scriptout) };
+            // SAFETY: Terminates the process on unwritable `-w`/`-W` script output.
+            unsafe { host::os_exit(2) };
         }
-        if !params.scriptout.is_null()
-            && !host::entry_open_script_output(params.scriptout, params.scriptout_append)
-        {
-            host::entry_script_output_error(params.scriptout);
-            host::os_exit(2);
-        }
-        nlua_init_defaults();
-        host::startup_time_msg(c"init default mappings & autocommands");
-        let none = !params.use_vimrc.is_null() && CStr::from_ptr(params.use_vimrc) == c"NONE";
-        if none {
-            *globals_retired::p_lpl.get().cast::<i32>() = i32::from(params.clean);
-        }
-        commands::exe_pre_commands(params);
-        if !none || params.clean {
-            filetype_plugin_enable();
-        }
-        config::source_startup_scripts(params);
-        if !none || params.clean {
+    }
+    // SAFETY: Main-thread startup initialization of default Lua mappings and autocommands.
+    unsafe { nlua_init_defaults() };
+    host::startup_time_msg(c"init default mappings & autocommands");
+    // SAFETY: Non-null `params.use_vimrc` is a valid NUL-terminated C string from CLI scan.
+    let none =
+        !params.use_vimrc.is_null() && unsafe { CStr::from_ptr(params.use_vimrc) } == c"NONE";
+    if none {
+        // SAFETY: Main-thread write to global `p_lpl` option.
+        unsafe { *globals_retired::p_lpl.get().cast::<i32>() = i32::from(params.clean) };
+    }
+    commands::exe_pre_commands(params);
+    if !none || params.clean {
+        // SAFETY: Main-thread startup enable of filetype plugins.
+        unsafe { filetype_plugin_enable() };
+    }
+    config::source_startup_scripts(params);
+    if !none || params.clean {
+        // SAFETY: Main-thread startup enable of filetype and syntax highlighting.
+        unsafe {
             filetype_maybe_enable();
             syn_maybe_enable();
         }
-        host::entry_mark_init();
-        load_plugins();
-        params.window_layout =
-            super::set_window_layout(params.diff_mode != 0, params.window_layout);
-        if *globals_retired::recoverymode
+    }
+    host::entry_mark_init();
+    // SAFETY: Main-thread startup plugin loading.
+    unsafe { load_plugins() };
+    params.window_layout = super::set_window_layout(params.diff_mode != 0, params.window_layout);
+    // SAFETY: Main-thread read of global `recoverymode`.
+    let recovery = unsafe {
+        *globals_retired::recoverymode
             .get()
             .cast_const()
             .cast::<bool>()
-            && fname.is_null()
-        {
-            host::entry_list_swap_files();
-            host::os_exit(0);
-        }
-        set_init_3();
-        host::startup_time_msg(c"inits 3");
-        if params.no_swap_file != 0 {
-            *globals_retired::p_uc.get().cast::<i64>() = 0;
-        }
-        if reovim_base::editor_globals::silent_mode() {
-            *globals_retired::p_ut.get().cast::<i64>() = 1;
-        }
+    };
+    if recovery && !has_fname {
+        host::entry_list_swap_files();
+        // SAFETY: Terminates the process after listing swap files in recovery mode.
+        unsafe { host::os_exit(0) };
+    }
+    // SAFETY: Main-thread startup phase 3 initialization.
+    unsafe { set_init_3() };
+    host::startup_time_msg(c"inits 3");
+    if params.no_swap_file != 0 {
+        // SAFETY: Main-thread write to global `p_uc` option.
+        unsafe { *globals_retired::p_uc.get().cast::<i64>() = 0 };
+    }
+    if reovim_base::editor_globals::silent_mode() {
+        // SAFETY: Main-thread write to global `p_ut` option.
+        unsafe { *globals_retired::p_ut.get().cast::<i64>() = 1 };
+    }
+    // SAFETY: Main-thread read of global `p_shada` C string option.
+    let read_shada = unsafe {
         let p_shada = *globals_retired::p_shada
             .get()
             .cast_const()
             .cast::<*const c_char>();
-        if *p_shada != 0 {
-            shada_read_everything(ptr::null(), false, true);
-            host::startup_time_msg(c"reading ShaDa");
-        }
-        if host::entry_oldfiles_missing() {
-            host::entry_init_oldfiles();
-        }
-        buffers::handle_quickfix(
-            params.edit_type,
-            (!params.use_ef.is_null()).then(|| CStr::from_ptr(params.use_ef)),
-        );
+        *p_shada != 0
+    };
+    if read_shada {
+        // SAFETY: Main-thread startup ShaDa read.
+        unsafe { shada_read_everything(ptr::null(), false, true) };
+        host::startup_time_msg(c"reading ShaDa");
     }
+    if host::entry_oldfiles_missing() {
+        host::entry_init_oldfiles();
+    }
+    // SAFETY: Non-null `params.use_ef` is a valid NUL-terminated C string from CLI scan.
+    let use_ef = (!params.use_ef.is_null()).then(|| unsafe { CStr::from_ptr(params.use_ef) });
+    buffers::handle_quickfix(params.edit_type, use_ef);
 }
 
-unsafe fn open_buffers(params: &mut Params) {
-    // SAFETY: Caller passes scanned `StartupParams` on the main thread during startup buffer open.
+fn open_buffers(params: &mut Params) {
+    // SAFETY: Main-thread writes to startup globals `starting` and `no_wait_return`.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
-        if !reovim_base::editor_globals::exmode_active() {
-            reovim_base::editor_globals::set_msg_scroll(0);
-        }
-        if params.edit_type == EDIT_STDIN
-            && !*globals_retired::recoverymode
-                .get()
-                .cast_const()
-                .cast::<bool>()
-        {
-            buffers::read_stdin();
-        }
-        setmouse();
-        host::entry_redraw_window();
-        *globals_retired::no_wait_return.get().cast::<i32>() = 1;
-        windows::create_windows(params);
-        host::startup_time_msg(c"opening buffers");
-        host::entry_clear_swap_command();
-        if reovim_base::editor_globals::exmode_active() {
-            host::entry_last_line();
-        }
-        host::entry_buf_enter();
-        host::startup_time_msg(c"BufEnter autocommands");
-        setpcmark();
-        if params.edit_type == EDIT_QF {
-            host::entry_first_error();
-            host::startup_time_msg(c"jump to first error");
-        }
-        windows::edit_buffers(params);
-        if params.diff_mode != 0 {
+    }
+    if !reovim_base::editor_globals::exmode_active() {
+        reovim_base::editor_globals::set_msg_scroll(0);
+    }
+    // SAFETY: Main-thread read of global `recoverymode`.
+    let recovery = unsafe {
+        *globals_retired::recoverymode
+            .get()
+            .cast_const()
+            .cast::<bool>()
+    };
+    if params.edit_type == EDIT_STDIN && !recovery {
+        buffers::read_stdin();
+    }
+    // SAFETY: Main-thread startup mouse initialization.
+    unsafe { setmouse() };
+    host::entry_redraw_window();
+    // SAFETY: Main-thread write to global `no_wait_return`.
+    unsafe { *globals_retired::no_wait_return.get().cast::<i32>() = 1 };
+    windows::create_windows(params);
+    host::startup_time_msg(c"opening buffers");
+    host::entry_clear_swap_command();
+    if reovim_base::editor_globals::exmode_active() {
+        host::entry_last_line();
+    }
+    host::entry_buf_enter();
+    host::startup_time_msg(c"BufEnter autocommands");
+    // SAFETY: Main-thread startup mark initialization.
+    unsafe { setpcmark() };
+    if params.edit_type == EDIT_QF {
+        host::entry_first_error();
+        host::startup_time_msg(c"jump to first error");
+    }
+    windows::edit_buffers(params);
+    if params.diff_mode != 0 {
+        // SAFETY: Main-thread traversal of live `firstwin` window list.
+        unsafe {
             let mut win_ptr = *globals_retired::firstwin
                 .get()
                 .cast_const()
@@ -447,65 +485,80 @@ unsafe fn open_buffers(params: &mut Params) {
                 win_ptr = win_ref.read(win::NEXT);
             }
         }
-        shorten_fnames(0);
-        buffers::handle_tag((!params.tagname.is_null()).then(|| CStr::from_ptr(params.tagname)));
-        if params.n_commands > 0 {
-            commands::exe_commands(params);
-        }
+    }
+    // SAFETY: Main-thread startup buffer filename shortening.
+    unsafe { shorten_fnames(0) };
+    // SAFETY: Non-null `params.tagname` is a valid NUL-terminated C string from CLI scan.
+    let tagname = (!params.tagname.is_null()).then(|| unsafe { CStr::from_ptr(params.tagname) });
+    buffers::handle_tag(tagname);
+    if params.n_commands > 0 {
+        commands::exe_commands(params);
     }
 }
 
-unsafe fn enter(params: &Params, remote: bool) {
-    // SAFETY: Caller passes scanned `StartupParams` on the main thread entering the main loop.
+fn enter(params: &Params, remote: bool) {
+    // SAFETY: Main-thread writes to startup globals `starting` and `RedrawingDisabled`.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = 0;
         *globals_retired::RedrawingDisabled.get().cast::<i32>() = 0;
-        host::entry_redraw_all();
+    }
+    host::entry_redraw_all();
+    // SAFETY: Main-thread write to global `no_wait_return` and autochdir hook.
+    unsafe {
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
         do_autochdir();
-        host::entry_vim_enter();
-        host::startup_time_msg(c"VimEnter autocommands");
-        crate::allocation::release_startup_heap();
-        if remote {
-            do_autocmd_uienter_all();
-            host::startup_time_msg(c"UIEnter autocommands");
-        }
-        set_reg_var(get_default_register_name());
-        if host::entry_scrollbound_diff() {
+    }
+    host::entry_vim_enter();
+    host::startup_time_msg(c"VimEnter autocommands");
+    crate::allocation::release_startup_heap();
+    if remote {
+        // SAFETY: Main-thread UIEnter autocommand dispatch.
+        unsafe { do_autocmd_uienter_all() };
+        host::startup_time_msg(c"UIEnter autocommands");
+    }
+    // SAFETY: Main-thread default register variable setup.
+    unsafe { set_reg_var(get_default_register_name()) };
+    if host::entry_scrollbound_diff() {
+        // SAFETY: Main-thread scrollbind update on live `curwin`.
+        unsafe {
             update_topline(*globals_retired::curwin.get().cast_const().cast::<Window>());
             check_scrollbind(0, 0);
-            host::startup_time_msg(c"diff scrollbinding");
         }
-        if reovim_base::editor_globals::restart_edit() != 0 {
-            host::entry_stuff_nop();
+        host::startup_time_msg(c"diff scrollbinding");
+    }
+    if reovim_base::editor_globals::restart_edit() != 0 {
+        host::entry_stuff_nop();
+    }
+    if host::entry_unnamed_clipboard() {
+        // SAFETY: Static NUL-terminated provider name on the main thread.
+        unsafe { eval_has_provider(c"clipboard".as_ptr().cast(), false) };
+    }
+    if !params.luaf.is_null() {
+        reovim_base::editor_globals::set_msg_scroll(1);
+        // SAFETY: Non-null `params.luaf` is a valid NUL-terminated path from CLI scan.
+        let ok = unsafe { nlua_exec_file(params.luaf.cast()) };
+        host::startup_time_msg(c"executing Lua -l script");
+        if reovim_base::editor_globals::msg_didout() {
+            // SAFETY: Main-thread newline flush after `-l` Lua script output.
+            unsafe { crate::message::msg_putchar(i32::from(b'\n')) };
+            reovim_base::editor_globals::set_msg_didout(false);
         }
-        if host::entry_unnamed_clipboard() {
-            eval_has_provider(c"clipboard".as_ptr().cast(), false);
-        }
-        if !params.luaf.is_null() {
-            reovim_base::editor_globals::set_msg_scroll(1);
-            let ok = nlua_exec_file(params.luaf.cast());
-            host::startup_time_msg(c"executing Lua -l script");
-            if reovim_base::editor_globals::msg_didout() {
-                crate::message::msg_putchar(i32::from(b'\n'));
-                reovim_base::editor_globals::set_msg_didout(false);
-            }
-            super::getout(i32::from(!ok));
-        }
+        // SAFETY: Main-thread exit with `-l` Lua script status.
+        unsafe { super::getout(i32::from(!ok)) };
     }
 }
 
 pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: &mut Params) {
     crate::allocation::configure_startup_allocator();
     // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
-    unsafe {
+    let fname = unsafe {
         initialize(argc, argv, params);
-        let fname = connect(argc, argv, params);
-        let remote = prepare_screen(params);
-        configure(params, fname);
-        open_buffers(params);
-        enter(params, remote);
-    }
+        connect(argc, argv, params)
+    };
+    let remote = prepare_screen(params);
+    configure(params, !fname.is_null());
+    open_buffers(params);
+    enter(params, remote);
 }
 
 #[cfg(test)]
