@@ -1,8 +1,7 @@
 //! Menu string allocation, translations and alias-aware destruction.
-use super::retired;
+use super::{retired, translation};
 use crate::allocation::{reovim_xmallocz, reovim_xmemdupz, reovim_xstrdup};
 use crate::options::bytes;
-use crate::text::case_compare::{strcasecmp, strncasecmp};
 use core::ptr;
 #[repr(C)]
 pub struct Menu {
@@ -21,12 +20,6 @@ pub struct Menu {
     pub children: *mut Menu,
     pub parent: *mut Menu,
     pub next: *mut Menu,
-}
-#[repr(C)]
-pub struct Translation {
-    pub from: *mut u8,
-    pub without_ampersand: *mut u8,
-    pub to: *mut u8,
 }
 unsafe fn cluster_length(p: *const u8) -> i32 {
     unsafe {
@@ -127,32 +120,22 @@ pub(crate) unsafe fn reovim_popup_mode_name(name: *const u8, index: i32) -> *mut
     }
 }
 /// # Safety
-/// Name has a writable byte at length; translations retain original Native ownership.
+/// Name has a writable byte at length; translations stay alive until `:menutranslate clear`.
 pub(crate) unsafe fn reovim_menutrans_lookup(name: *mut u8, length: i32) -> *mut u8 {
+    // SAFETY: Caller passes a valid `name` buffer readable/writable through `length`.
     unsafe {
-        let array = retired::menutrans_ga.get().cast_const();
-        let entries = (*array).data.cast::<Translation>();
-        for i in 0..(*array).len {
-            let item = entries.offset(i as isize);
-            if strncasecmp(name, (*item).from, length as usize) == 0
-                && *(*item).from.offset(length as isize) == 0
-            {
-                return (*item).to;
-            }
+        let len = length.max(0) as usize;
+        let slice = core::slice::from_raw_parts(name, len);
+        if let Some(to) = translation::lookup_translation_from(slice) {
+            return to.cast_mut();
         }
-        let saved = *name.offset(length as isize);
-        *name.offset(length as isize) = 0;
+        let saved = *name.add(len);
+        *name.add(len) = 0;
         let displayed = reovim_menu_text(name, ptr::null_mut(), ptr::null_mut());
-        *name.offset(length as isize) = saved;
-        for i in 0..(*array).len {
-            let item = entries.offset(i as isize);
-            if strcasecmp(displayed, (*item).without_ampersand) == 0 {
-                reovim_base::allocation::ops::free(displayed.cast());
-                return (*item).to;
-            }
-        }
+        *name.add(len) = saved;
+        let found = translation::lookup_translation_without_ampersand(bytes(displayed));
         reovim_base::allocation::ops::free(displayed.cast());
-        ptr::null_mut()
+        found.map_or(ptr::null_mut(), |p| p.cast_mut())
     }
 }
 /// # Safety

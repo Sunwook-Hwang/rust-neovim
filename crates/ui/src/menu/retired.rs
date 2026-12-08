@@ -22,7 +22,6 @@ pub use super::{
     reovim_menu_is_popup as menu_is_popup, reovim_menu_is_separator as menu_is_separator,
     reovim_menu_is_toolbar as menu_is_toolbar,
 };
-use crate::garray::GArray;
 use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::startup::globals_retired;
 use crate::value::Value;
@@ -106,14 +105,6 @@ pub(super) static menu_mode_chars: ModeChars = ModeChars([
     c"tl".as_ptr().cast(),
     c"t".as_ptr().cast(),
 ]);
-/// `static garray_T menutrans_ga = GA_EMPTY_INIT_VALUE;` (`{ 0, 0, 0, 1, NULL }`).
-pub(super) static menutrans_ga: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 1,
-    data: ptr::null_mut(),
-});
 /// `static vimmenu_T *expand_menu = NULL;`, `static int expand_modes = 0x0;`,
 /// `static int expand_emenu;`
 pub(super) static expand_menu: SyncCell<*mut Menu> = SyncCell::new(ptr::null_mut());
@@ -373,13 +364,8 @@ pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
 /// `eap` is a live Ex command argument.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ex_menutranslate(eap: *const c_void) {
-    unsafe {
-        ex_menutranslate_impl(
-            field(eap, EA_ARG),
-            menutrans_ga.get(),
-            reovim_menu_native_translation_error,
-        )
-    }
+    // SAFETY: `eap` is a live Ex command argument.
+    unsafe { ex_menutranslate_impl(field(eap, EA_ARG), reovim_menu_native_translation_error) }
 }
 /// `void f_menu_info(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
 ///
