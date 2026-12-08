@@ -2200,15 +2200,12 @@ fn unuse_tabpage_opt(tab_mut: Option<LiveTabpageMut<'_>>) {
 export!(live_tab_mut reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
 
 pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
-    // SAFETY: Main-thread editor globals are updated from `live_tp`'s frame and window list pointers.
-    unsafe {
-        *host::current_tab() = live_tp.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
-        if let Some(tp) = live_tp {
-            *host::topframe() = tp.read(tab::FRAME);
-            *host::first_win() = tp.read(tab::FIRST);
-            *host::last_win() = tp.read(tab::LAST);
-            *host::current_win() = tp.read(tab::CURRENT);
-        }
+    host::set_current_tab(live_tp.map_or(ptr::null_mut(), LiveTabpage::as_ptr));
+    if let Some(tp) = live_tp {
+        host::set_topframe(tp.read(tab::FRAME));
+        host::set_first_win(tp.read(tab::FIRST));
+        host::set_last_win(tp.read(tab::LAST));
+        host::set_current_win(tp.read(tab::CURRENT));
     }
 }
 
@@ -3476,6 +3473,31 @@ pub mod host {
     }
 
     #[inline]
+    pub(crate) fn set_current_tab(ptr: *mut c_void) {
+        write_global(current_tab(), ptr);
+    }
+
+    #[inline]
+    pub(crate) fn set_topframe(ptr: *mut c_void) {
+        write_global(topframe(), ptr);
+    }
+
+    #[inline]
+    pub(crate) fn set_first_win(ptr: *mut c_void) {
+        write_global(first_win(), ptr);
+    }
+
+    #[inline]
+    pub(crate) fn set_last_win(ptr: *mut c_void) {
+        write_global(last_win(), ptr);
+    }
+
+    #[inline]
+    pub(crate) fn set_current_win(ptr: *mut c_void) {
+        write_global(current_win(), ptr);
+    }
+
+    #[inline]
     pub(crate) fn cmdline_row_val() -> i32 {
         read_global(cmdline_row())
     }
@@ -3493,6 +3515,16 @@ pub mod host {
     #[inline]
     pub(crate) fn equal_direction_byte() -> u8 {
         read_global(read_global(super::EQUAL_DIRECTION).cast_const())
+    }
+
+    #[inline]
+    pub(crate) fn split_keep_byte() -> u8 {
+        read_global(read_global(super::SPLIT_KEEP).cast_const())
+    }
+
+    #[inline]
+    pub(crate) fn msg_scrolled_val() -> i32 {
+        read_global(msg_scrolled())
     }
 
     #[inline]

@@ -1686,6 +1686,17 @@ fn find_tabpage_move_target<'a>(
     Some((target, prev))
 }
 
+fn set_tabpage_next_in_list(target: reovim_base::typed_refs::TabpageRef, next_ptr: *mut c_void) {
+    let mut cur = super::host::firsttab_live_mut();
+    while let Some(mut tp) = cur {
+        if tp.raw() == target {
+            tp.write(reovim_base::typed_refs::tab::NEXT, next_ptr);
+            return;
+        }
+        cur = tp.into_next();
+    }
+}
+
 fn tabpage_move(nr: i32) {
     use reovim_base::typed_refs::{LiveTabpage, tab};
     let Some(first) = super::host::firsttab_live() else {
@@ -1700,23 +1711,27 @@ fn tabpage_move(nr: i32) {
     let Some((target, prev)) = find_tabpage_move_target(first, cur, nr) else {
         return;
     };
+    let cur_raw = cur.raw();
+    let target_raw = target.raw();
+    let prev_raw = prev.map(LiveTabpage::raw);
     let cur_next_ptr = cur.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
     let target_next_ptr = target.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
-    // SAFETY: Reorders live tabpages on the editor main thread.
-    unsafe {
-        if let Some(prev_tp) = prev {
-            prev_tp.raw().as_live_mut().write(tab::NEXT, cur_next_ptr);
-        } else {
-            *super::host::first_tab() = cur_next_ptr;
+    if let Some(p_raw) = prev_raw {
+        set_tabpage_next_in_list(p_raw, cur_next_ptr);
+    } else {
+        super::host::set_first_tab(cur_next_ptr);
+    }
+    if nr <= 0 {
+        let head_ptr = super::host::firsttab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+        if let Some(mut cur_mut) = super::host::curtab_live_mut() {
+            cur_mut.write(tab::NEXT, head_ptr);
         }
-        let mut cur_mut = cur.raw().as_live_mut();
-        if nr <= 0 {
-            cur_mut.write(tab::NEXT, *super::host::first_tab());
-            *super::host::first_tab() = cur.as_ptr();
-        } else {
+        super::host::set_first_tab(cur_raw.as_ptr());
+    } else {
+        if let Some(mut cur_mut) = super::host::curtab_live_mut() {
             cur_mut.write(tab::NEXT, target_next_ptr);
-            target.raw().as_live_mut().write(tab::NEXT, cur.as_ptr());
         }
+        set_tabpage_next_in_list(target_raw, cur_raw.as_ptr());
     }
     reovim_base::editor_globals::set_redraw_tabline(true);
 }
@@ -2286,51 +2301,48 @@ fn win_fix_cursor(normal: bool) {
         return;
     }
     w.write(win::FIX_CURSOR_PENDING, false);
-    // SAFETY: `w` is the live `curwin` on the editor main thread with valid cursor/buffer state.
-    unsafe {
-        let scrolloff = i64::from(height / 2).min(super::host::scrolloff(w.as_ptr())) as i32;
-        let saved_cursor = w.read(win::CURSOR);
-        let line = saved_cursor.line;
-        let mut probe = saved_cursor;
-        probe.line = w.read(win::TOPLINE);
-        w.write(win::CURSOR, probe);
-        super::host::cursor_down(w.as_ref(), scrolloff);
-        let top = w.read(win::CURSOR).line;
-        probe.line = w.read(win::BOTLINE) - 1;
-        w.write(win::CURSOR, probe);
-        super::host::cursor_up(w.as_ref(), scrolloff);
-        let bottom = w.read(win::CURSOR).line;
-        w.write(win::CURSOR, saved_cursor);
-        let target = compute_fix_cursor_target(
-            line,
-            top,
-            bottom,
-            w.read(win::BOTLINE),
-            buf_lines,
-            w.read(win::TOPLINE),
-            scrolloff,
-            height,
-        );
-        if target != 0 {
-            if normal {
-                super::host::set_jumpmark();
-                let mut next_cursor = w.read(win::CURSOR);
-                next_cursor.line = target;
-                w.write(win::CURSOR, next_cursor);
-            } else {
-                w.write(
-                    win::FRACTION,
-                    if target == bottom {
-                        super::FRACTION_MULT
-                    } else {
-                        0
-                    },
-                );
-                let prev_height = w.read(win::PREV_HEIGHT);
-                scroll_to_fraction_live(&mut w, prev_height);
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(
-                    *super::host::current_win(),
-                );
+    let scrolloff = i64::from(height / 2).min(super::host::scrolloff_live(w.as_ref())) as i32;
+    let saved_cursor = w.read(win::CURSOR);
+    let line = saved_cursor.line;
+    let mut probe = saved_cursor;
+    probe.line = w.read(win::TOPLINE);
+    w.write(win::CURSOR, probe);
+    super::host::cursor_down(w.as_ref(), scrolloff);
+    let top = w.read(win::CURSOR).line;
+    probe.line = w.read(win::BOTLINE) - 1;
+    w.write(win::CURSOR, probe);
+    super::host::cursor_up(w.as_ref(), scrolloff);
+    let bottom = w.read(win::CURSOR).line;
+    w.write(win::CURSOR, saved_cursor);
+    let target = compute_fix_cursor_target(
+        line,
+        top,
+        bottom,
+        w.read(win::BOTLINE),
+        buf_lines,
+        w.read(win::TOPLINE),
+        scrolloff,
+        height,
+    );
+    if target != 0 {
+        if normal {
+            super::host::set_jumpmark();
+            let mut next_cursor = w.read(win::CURSOR);
+            next_cursor.line = target;
+            w.write(win::CURSOR, next_cursor);
+        } else {
+            w.write(
+                win::FRACTION,
+                if target == bottom {
+                    super::FRACTION_MULT
+                } else {
+                    0
+                },
+            );
+            let prev_height = w.read(win::PREV_HEIGHT);
+            scroll_to_fraction_live(&mut w, prev_height);
+            if let Some(cur_w) = super::host::curwin_live() {
+                super::host::validate_botline_win_live(cur_w);
             }
         }
     }
@@ -2338,62 +2350,58 @@ fn win_fix_cursor(normal: bool) {
 export!(safe reovim_win_fix_cursor,win_fix_cursor,(normal:bool)->());
 fn win_fix_scroll(resize: bool) {
     use reovim_base::typed_refs::win;
-    // SAFETY: Main-thread window scroll adjustment across the live window list.
-    unsafe {
-        if **super::SPLIT_KEEP == b'c' {
-            return;
-        }
-        reovim_base::editor_globals::set_skip_update_topline(true);
-        let split_keep_screen = **super::SPLIT_KEEP == b's';
-        let cur_win = super::host::curwin_live().map(LiveWindow::raw);
-        let mut cur = super::host::firstwin_live_mut();
-        while let Some(mut w) = cur {
-            let height = w.read(win::HEIGHT);
-            let previous_height = w.read(win::PREV_HEIGHT);
-            if !w.read(win::FLOATING) && height != previous_height {
-                w.write(win::FIX_CURSOR_PENDING, true);
-                let row = w.read(win::ROW);
-                let previous_row = w.read(win::PREV_ROW);
-                let buf_lines = w
-                    .as_ref()
-                    .buffer()
-                    .map_or(0, reovim_base::typed_refs::LiveBuffer::line_count);
-                if split_keep_screen && row != previous_row && w.read(win::BOTLINE) - 1 <= buf_lines
-                {
-                    let difference = (row - previous_row) + (height - previous_height);
-                    let saved = w.read(win::CURSOR);
-                    let mut probe = saved;
-                    probe.line = w.read(win::BOTLINE) - 1;
-                    w.write(win::CURSOR, probe);
-                    if difference > 0 {
-                        super::host::cursor_down(w.as_ref(), difference);
-                    } else {
-                        super::host::cursor_up(w.as_ref(), -difference);
-                    }
-                    w.write(win::FRACTION, super::FRACTION_MULT);
-                    scroll_to_fraction_live(&mut w, previous_height);
-                    w.write(win::CURSOR, saved);
-                    let valid = w.read(win::VALID);
-                    w.write(win::VALID, valid & !super::VALID_WCOL);
-                } else if Some(w.raw()) == cur_win {
-                    let valid = w.read(win::VALID);
-                    w.write(win::VALID, valid & !super::VALID_CROW);
+    if super::host::split_keep_byte() == b'c' {
+        return;
+    }
+    reovim_base::editor_globals::set_skip_update_topline(true);
+    let split_keep_screen = super::host::split_keep_byte() == b's';
+    let cur_win = super::host::curwin_live().map(LiveWindow::raw);
+    let mut cur = super::host::firstwin_live_mut();
+    while let Some(mut w) = cur {
+        let height = w.read(win::HEIGHT);
+        let previous_height = w.read(win::PREV_HEIGHT);
+        if !w.read(win::FLOATING) && height != previous_height {
+            w.write(win::FIX_CURSOR_PENDING, true);
+            let row = w.read(win::ROW);
+            let previous_row = w.read(win::PREV_ROW);
+            let buf_lines = w
+                .as_ref()
+                .buffer()
+                .map_or(0, reovim_base::typed_refs::LiveBuffer::line_count);
+            if split_keep_screen && row != previous_row && w.read(win::BOTLINE) - 1 <= buf_lines {
+                let difference = (row - previous_row) + (height - previous_height);
+                let saved = w.read(win::CURSOR);
+                let mut probe = saved;
+                probe.line = w.read(win::BOTLINE) - 1;
+                w.write(win::CURSOR, probe);
+                if difference > 0 {
+                    super::host::cursor_down(w.as_ref(), difference);
+                } else {
+                    super::host::cursor_up(w.as_ref(), -difference);
                 }
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(w.as_ptr());
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(w.as_ptr());
+                w.write(win::FRACTION, super::FRACTION_MULT);
+                scroll_to_fraction_live(&mut w, previous_height);
+                w.write(win::CURSOR, saved);
+                let valid = w.read(win::VALID);
+                w.write(win::VALID, valid & !super::VALID_WCOL);
+            } else if Some(w.raw()) == cur_win {
+                let valid = w.read(win::VALID);
+                w.write(win::VALID, valid & !super::VALID_CROW);
             }
-            let h = w.read(win::HEIGHT);
-            let r = w.read(win::ROW);
-            w.write(win::PREV_HEIGHT, h);
-            w.write(win::PREV_ROW, r);
-            cur = w.into_next();
+            super::host::invalidate_botline_win_live(w.as_ref());
+            super::host::validate_botline_win_live(w.as_ref());
         }
-        reovim_base::editor_globals::set_skip_update_topline(false);
-        if super::host::real_state() & super::NORMAL_MODES == 0 {
-            win_fix_cursor(false);
-        } else if resize {
-            win_fix_cursor(true);
-        }
+        let h = w.read(win::HEIGHT);
+        let r = w.read(win::ROW);
+        w.write(win::PREV_HEIGHT, h);
+        w.write(win::PREV_ROW, r);
+        cur = w.into_next();
+    }
+    reovim_base::editor_globals::set_skip_update_topline(false);
+    if super::host::real_state() & super::NORMAL_MODES == 0 {
+        win_fix_cursor(false);
+    } else if resize {
+        win_fix_cursor(true);
     }
 }
 export!(safe reovim_win_fix_scroll,win_fix_scroll,(resize:bool)->());
@@ -2496,30 +2504,26 @@ pub(super) fn goto_tabpage_tp(live_tab: Option<LiveTabpage<'_>>, enter: bool, le
 }
 export!(live_tab reovim_goto_tabpage_tp,goto_tabpage_tp,(enter:bool,leave:bool)->());
 fn goto_tabpage(count: i32) {
-    // SAFETY: Checks text lock and plays beep on invalid tabpage navigation on the main thread.
-    unsafe {
-        if super::host::text_locked() {
-            eval_retired::text_locked_msg();
-            return;
-        }
-        let Some(first) = super::host::firsttab_live() else {
-            return;
-        };
-        if first.next().is_none() {
-            if count > 1 {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
-            }
-            return;
-        }
-        let Some(cur) = super::host::curtab_live() else {
-            return;
-        };
-        let Some(target) = resolve_goto_tabpage(first, cur, count) else {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
-            return;
-        };
-        goto_tabpage_tp(Some(target), true, true);
+    if super::host::check_text_locked_msg() {
+        return;
     }
+    let Some(first) = super::host::firsttab_live() else {
+        return;
+    };
+    if first.next().is_none() {
+        if count > 1 {
+            super::host::buf_beep_flush();
+        }
+        return;
+    }
+    let Some(cur) = super::host::curtab_live() else {
+        return;
+    };
+    let Some(target) = resolve_goto_tabpage(first, cur, count) else {
+        super::host::buf_beep_flush();
+        return;
+    };
+    goto_tabpage_tp(Some(target), true, true);
 }
 export!(safe reovim_goto_tabpage,goto_tabpage,(count:i32)->());
 fn goto_tabpage_lastused() -> bool {
@@ -2551,48 +2555,44 @@ fn goto_tabpage_win(live_tab: Option<LiveTabpage<'_>>, window: *mut c_void) {
 export!(live_tab reovim_goto_tabpage_win,goto_tabpage_win,(window:*mut c_void)->());
 pub(super) fn win_goto(live_win: Option<LiveWindow<'_>>) {
     use reovim_base::typed_refs::win;
-    let window = live_win.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    // SAFETY: `live_win` is a live `win_T` on the editor main thread.
-    unsafe {
-        let previous = *super::host::current_win();
-        if super::host::locked() {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
-            return;
-        }
-        if let Some(live_win) = live_win {
-            if live_win.read(win::BUFFER) != *super::host::current_buf() {
-                crate::value::window::eval_retired::reset_VIsual_and_resel();
-            } else if *super::host::visual_active()
-                && let Some(live_prev) = LiveWindow::from_raw(previous)
-            {
-                let mut live_win_mut = live_win.raw().as_live_mut();
-                live_win_mut.write(win::CURSOR, live_prev.read(win::CURSOR));
-            }
-        }
-        if !tabpage_win_valid(*super::host::current_tab(), window) {
-            return;
-        }
-        enter_window(LiveWindow::from_raw(window), true);
-        if tabpage_win_valid(*super::host::current_tab(), previous)
-            && let Some(live_prev) = LiveWindow::from_raw(previous)
-            && live_prev.read(win::CONCEAL) > 0
-            && *super::host::msg_scrolled() == 0
+    let prev_ref = super::host::curwin_live().map(LiveWindow::raw);
+    if super::host::locked() {
+        super::host::buf_beep_flush();
+        return;
+    }
+    if let Some(target) = live_win {
+        let cur_buf_ptr = super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+        if target.read(win::BUFFER) != cur_buf_ptr {
+            super::host::reset_visual_and_resel();
+        } else if super::host::visual_active_val()
+            && let Some(prev_cursor) = super::host::curwin_live().map(|w| w.read(win::CURSOR))
+            && let Some(mut cur_tab) = super::host::curtab_live_mut()
+            && let Some(mut target_mut) =
+                super::find_tabpage_win_live_mut(&mut cur_tab, target.raw())
         {
-            crate::value::window::eval_retired::reovim_window_redraw_line(
-                previous,
-                live_prev.read(win::CURSOR).line,
-            );
+            target_mut.write(win::CURSOR, prev_cursor);
         }
-        let current = *super::host::current_win();
-        if let Some(live_cur) = LiveWindow::from_raw(current)
-            && live_cur.read(win::CONCEAL) > 0
-            && *super::host::msg_scrolled() == 0
-        {
-            crate::value::window::eval_retired::reovim_window_redraw_line(
-                current,
-                live_cur.read(win::CURSOR).line,
-            );
-        }
+    }
+    let Some(cur_tab) = super::host::curtab_live() else {
+        return;
+    };
+    let Some(target) = live_win.filter(|w| super::tabpage_win_valid_live(cur_tab, w.raw())) else {
+        return;
+    };
+    enter_window(Some(target), true);
+    if let Some(prev_raw) = prev_ref
+        && let Some(cur_tab) = super::host::curtab_live()
+        && let Some(live_prev) = super::find_tabpage_win_live(cur_tab, prev_raw)
+        && live_prev.read(win::CONCEAL) > 0
+        && super::host::msg_scrolled_val() == 0
+    {
+        super::host::window_redraw_line_live(live_prev, live_prev.read(win::CURSOR).line);
+    }
+    if let Some(live_cur) = super::host::curwin_live()
+        && live_cur.read(win::CONCEAL) > 0
+        && super::host::msg_scrolled_val() == 0
+    {
+        super::host::window_redraw_line_live(live_cur, live_cur.read(win::CURSOR).line);
     }
 }
 export!(live_win reovim_win_goto,win_goto,()->());

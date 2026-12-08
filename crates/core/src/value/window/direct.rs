@@ -1002,6 +1002,47 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_cmp_curbuf_locked as current_buffer_locked;
     pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked as text_locked;
     #[inline]
+    pub(crate) fn check_text_locked_msg() -> bool {
+        // SAFETY: Queries global textlock state and emits the standard textlock error on the main thread.
+        unsafe {
+            if crate::upcalls_features::reovim_upcall_feat_cmp_text_locked() {
+                super::eval_retired::text_locked_msg();
+                return true;
+            }
+        }
+        false
+    }
+    #[inline]
+    pub(crate) fn buf_beep_flush() {
+        // SAFETY: Beeps and flushes typeahead on the editor main thread.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush() };
+    }
+    #[inline]
+    pub(crate) fn reset_visual_and_resel() {
+        // SAFETY: Resets Visual mode and reselection state on the editor main thread.
+        unsafe { super::eval_retired::reset_VIsual_and_resel() };
+    }
+    #[inline]
+    pub(crate) fn window_redraw_line_live(win: reovim_base::typed_refs::LiveWindow<'_>, lnum: i32) {
+        // SAFETY: `win` is a live `win_T` on the editor main thread.
+        unsafe { super::eval_retired::reovim_window_redraw_line(win.as_ptr(), lnum) };
+    }
+    #[inline]
+    pub(crate) fn validate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
+        // SAFETY: `win` is a live `win_T` on the editor main thread.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(win.as_ptr()) };
+    }
+    #[inline]
+    pub(crate) fn invalidate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
+        // SAFETY: `win` is a live `win_T` on the editor main thread.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(win.as_ptr()) };
+    }
+    #[inline]
+    pub(crate) fn scrolloff_live(win: reovim_base::typed_refs::LiveWindow<'_>) -> i64 {
+        // SAFETY: `win` is a live `win_T` on the editor main thread.
+        unsafe { scrolloff(win.as_ptr()) }
+    }
+    #[inline]
     pub(crate) fn locked() -> bool {
         // SAFETY: Queries global textlock/buffer-lock state on the editor main thread.
         unsafe { crate::upcalls_features::reovim_upcall_feat_cmp_text_or_buf_locked() }
@@ -1031,7 +1072,11 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as buffer_read_key;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd as show_command_key;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as list_poll;
-    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as real_state;
+    #[inline]
+    pub(crate) fn real_state() -> i32 {
+        // SAFETY: Queries current editor mode state on the main thread.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state() }
+    }
     #[inline]
     pub(crate) fn cursor_down(w: reovim_base::typed_refs::LiveWindow<'_>, n: i32) {
         // SAFETY: `w` is a live `win_T` on the editor main thread.
