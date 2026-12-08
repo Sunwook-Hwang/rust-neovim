@@ -107,13 +107,19 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
             // SAFETY: Caller passes valid editor pointers per the indent contract.
-            unsafe { $kernel($($arg),*) }
+            unsafe { $body }
         }
+    };
+    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
+    };
+    ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
     };
 }
 use crate::cursor::field;
@@ -298,14 +304,12 @@ fn indent_size_no_ts_bytes(bytes: &[u8], tab: i32) -> i32 {
     }
     col
 }
-unsafe fn indent_size_no_ts(s: *const u8) -> i32 {
-    // SAFETY: caller passes a valid NUL-terminated line pointer.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        indent_size_no_ts_bytes(bytes, retired::byte2cells(9))
-    }
+fn indent_size_no_ts(bytes: &[u8]) -> i32 {
+    // SAFETY: Main-thread editor runtime; byte2cells table is live.
+    let tab_cells = unsafe { retired::byte2cells(9) };
+    indent_size_no_ts_bytes(bytes, tab_cells)
 }
-export!(reovim_indent_size_no_ts,indent_size_no_ts,(s:*const u8) -> i32);
+export!(reovim_indent_size_no_ts,(s:*const u8) -> i32 => indent_size_no_ts(core::ffi::CStr::from_ptr(s.cast()).to_bytes()));
 fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
     let mut col = 0;
     let width;
@@ -520,37 +524,34 @@ fn parse_briopt_bytes(mut bytes: &[u8]) -> Option<BreakindentOptions> {
     Some(opts)
 }
 
-unsafe fn briopt_check(briopt: *mut u8, w: *mut c_void) -> bool {
-    // SAFETY: `briopt` (or `w->w_p_briopt` when `briopt` is null) is a NUL-terminated string,
-    // and `w` is either null or a valid window pointer.
+fn briopt_check(briopt: Option<&[u8]>, win: Option<reovim_state::typed_refs::WindowRef>) -> bool {
+    // SAFETY: `win` (when present) is a live `WindowRef` whose `W_P_BRIOPT` is NUL-terminated.
     unsafe {
-        let p = if !briopt.is_null() {
-            briopt
-        } else if !w.is_null() {
-            load(w, retired::W_P_BRIOPT)
+        let bytes = if let Some(b) = briopt {
+            b
+        } else if let Some(w) = win {
+            let p: *mut u8 = load(w.as_ptr(), retired::W_P_BRIOPT);
+            core::ffi::CStr::from_ptr(p.cast()).to_bytes()
         } else {
-            crate::value::host::empty().cast_mut()
+            &[]
         };
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let Some(opts) = parse_briopt_bytes(bytes) else {
             return false;
         };
-        if !w.is_null() {
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_SHIFT) = opts.shift;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_MIN) = opts.min;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_SBR) = opts.sbr;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_LIST) = opts.list;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BRIOPT_VCOL) = opts.vcol;
+        if let Some(w) = win {
+            *w.field(reovim_state::typed_refs::win::BRIOPT_SHIFT) = opts.shift;
+            *w.field(reovim_state::typed_refs::win::BRIOPT_MIN) = opts.min;
+            *w.field(reovim_state::typed_refs::win::BRIOPT_SBR) = opts.sbr;
+            *w.field(reovim_state::typed_refs::win::BRIOPT_LIST) = opts.list;
+            *w.field(reovim_state::typed_refs::win::BRIOPT_VCOL) = opts.vcol;
         }
         true
     }
 }
-export!(reovim_briopt_check,briopt_check,(briopt:*mut u8,w:*mut c_void) -> bool);
+export!(reovim_briopt_check,(briopt:*mut u8,w:*mut c_void) -> bool => briopt_check(
+    if briopt.is_null() { None } else { Some(core::ffi::CStr::from_ptr(briopt.cast()).to_bytes()) },
+    if w.is_null() { None } else { Some(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)) },
+));
 static BRI_FLP_COMPILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Dump the breakindent 'formatlistpattern' compile count if `RVI_BRI_STATS_PATH` is set.
@@ -581,11 +582,11 @@ thread_local! {
     };
 }
 
-unsafe fn breakindent_flp_prog(flp: *mut u8) -> *mut crate::regex::Prog {
-    // SAFETY: redraw runs on the editor thread with initialized options; `flp` is live
-    // and NUL-terminated, and the cached program is owned here.
+fn breakindent_flp_prog(flp: &core::ffi::CStr) -> *mut crate::regex::Prog {
+    let key = flp.to_bytes();
+    // SAFETY: redraw runs on the editor thread with initialized options; `flp` is NUL-terminated,
+    // and the cached program is owned here.
     unsafe {
-        let key = core::ffi::CStr::from_ptr(flp.cast()).to_bytes();
         let options = crate::regex::compile_options_key();
         BRI_FLP_PROG.with(|c| {
             let mut c = c.borrow_mut();
@@ -602,7 +603,7 @@ unsafe fn breakindent_flp_prog(flp: *mut u8) -> *mut crate::regex::Prog {
                 c.substitution_revision = key
                     .contains(&b'~')
                     .then(crate::regex::previous_substitution_revision);
-                c.prog = retired::vim_regcomp(flp, 15);
+                c.prog = retired::vim_regcomp(flp.as_ptr().cast_mut().cast(), 15);
                 BRI_FLP_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 c.bytes.clear();
                 c.bytes.extend_from_slice(key);
@@ -670,19 +671,19 @@ thread_local! {
         std::cell::RefCell::new(BreakindentCache::default());
 }
 
-unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
-    // SAFETY: the current window, its buffer, and the NUL-terminated text and options are live.
+fn get_breakindent_win(
+    win: reovim_state::typed_refs::WindowRef,
+    line_cstr: &core::ffi::CStr,
+) -> i32 {
+    let w = win.as_ptr();
+    let line = line_cstr.as_ptr().cast_mut().cast::<u8>();
+    // SAFETY: `WindowRef` guarantees `w` and its buffer are live; `line_cstr` is NUL-terminated.
     unsafe {
-        let b = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::BUFFER);
-        let effective = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-            - host::col_off(w)
+        let b = win.read(reovim_state::typed_refs::win::BUFFER);
+        let effective = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - host::col_off(w)
             + host::col_off2(w);
-        let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::BRIOPT_VCOL);
-        let listopt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::BRIOPT_LIST);
+        let column = win.read(reovim_state::typed_refs::win::BRIOPT_VCOL);
+        let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
         let flp = retired::native_edit_flp(b);
         let wopts = crate::value::mbyte::retired::reovim_width_options();
         let uhex = (*crate::startup::globals_retired::dy_flags
@@ -710,14 +711,13 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
                 .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
             vartabstop,
             listopt,
-            no_tabstop: reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::LIST)
-                != 0
+            no_tabstop: win.read(reovim_state::typed_refs::win::LIST) != 0
                 && load::<u32>(w, retired::W_LCS_TAB) == 0,
             display_width,
         };
-        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes_with_nul();
-        let flp_bytes = core::ffi::CStr::from_ptr(flp.cast()).to_bytes_with_nul();
+        let line_bytes = line_cstr.to_bytes_with_nul();
+        let flp_cstr = core::ffi::CStr::from_ptr(flp.cast());
+        let flp_bytes = flp_cstr.to_bytes_with_nul();
         let (indent, list) = BRI_CACHE.with(|slot| {
             let mut cache = slot.borrow_mut();
             // Match the upstream line cache. Regex options only affect compilation
@@ -725,7 +725,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
             if !cache.matches(&key, line_bytes, flp_bytes) {
                 if column == 0 {
                     cache.indent = if key.no_tabstop {
-                        indent_size_no_ts(line)
+                        indent_size_no_ts(line_cstr.to_bytes())
                     } else {
                         indent_size_ts(line, key.tabstop, vts)
                     };
@@ -734,7 +734,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
 
                 if listopt != 0 && column == 0 {
                     drop(cache);
-                    let prog = breakindent_flp_prog(flp);
+                    let prog = breakindent_flp_prog(flp_cstr);
                     if !prog.is_null() {
                         let mut reg = crate::input::empty_regex_match(prog);
                         if retired::vim_regexec(&mut reg, line, 0) {
@@ -794,7 +794,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
         }
     }
 }
-export!(reovim_get_breakindent_win,get_breakindent_win,(w:*mut c_void,line:*mut u8) -> i32);
+export!(reovim_get_breakindent_win,(w:*mut c_void,line:*mut u8) -> i32 => get_breakindent_win(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w), core::ffi::CStr::from_ptr(line.cast())));
 fn inindent(extra: i32) -> bool {
     // SAFETY: Caller upholds the enclosing unsafe fn and `curwin`/`curbuf` are initialized.
     unsafe {
@@ -805,10 +805,9 @@ fn inindent(extra: i32) -> bool {
     }
 }
 export!(safe reovim_inindent,inindent,(extra:i32) -> bool);
-unsafe fn lisp_match(p: *mut u8) -> i32 {
-    // SAFETY: `p` is a valid NUL-terminated line and `curbuf`/options are initialized.
+fn lisp_match(line_bytes: &[u8]) -> i32 {
+    // SAFETY: Main-thread editor runtime; `curbuf` and `'lispwords'` options are initialized.
     unsafe {
-        let line_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         let local = load::<*mut u8>(*host::current_buf(), retired::B_P_LW);
         let word = if *local != 0 {
             local
@@ -819,7 +818,7 @@ unsafe fn lisp_match(p: *mut u8) -> i32 {
         i32::from(lisp_words_match(line_bytes, words_bytes))
     }
 }
-export!(reovim_lisp_match,lisp_match,(p:*mut u8) -> i32);
+export!(reovim_lisp_match,(p:*mut u8) -> i32 => lisp_match(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));
 unsafe fn fixthisline(get: unsafe extern "C" fn() -> i32) {
     unsafe {
         let amount = get();
@@ -1183,15 +1182,14 @@ fn build_copied_indent_line(indent: &[u8], line: &[u8]) -> XmallocLineBuf {
     out
 }
 
-unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
-    // SAFETY: Current buffer, cursor, and NUL-terminated `src` obey the editor indent contract.
+fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
+    // SAFETY: Current buffer and cursor obey the editor indent contract on the main thread.
     unsafe {
         let b = *host::current_buf();
         let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
         let ts = buf_ref.read(reovim_state::typed_refs::buf::TABSTOP_VALUE);
         let et = buf_ref.read(reovim_state::typed_refs::buf::EXPANDTAB) != 0;
         let vts = load(b, retired::B_P_VTS_ARRAY);
-        let src_bytes = core::ffi::CStr::from_ptr(src.cast()).to_bytes();
         let indent = build_copied_indent(size, src_bytes, et, |col| {
             crate::render::reovim_tabstop_padding(col, ts, vts)
         });
@@ -1204,7 +1202,7 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
         true
     }
 }
-export!(reovim_copy_indent,copy_indent,(size:i32,src:*mut u8) -> bool);
+export!(reovim_copy_indent,(size:i32,src:*mut u8) -> bool => copy_indent(size, core::ffi::CStr::from_ptr(src.cast()).to_bytes()));
 fn ins_try_si(c: i32) {
     // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` smartindent state is live.
     unsafe {

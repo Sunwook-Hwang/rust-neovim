@@ -233,15 +233,15 @@ fn cursor_off(ctx: &Context, nul: bool) -> i32 {
         compute_cursor_off(ctx.left_width, ctx.right_width, nul, normal)
     }
 }
-unsafe fn indent(ctx: *mut Context, sbr: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid `ctx` and NUL-terminated showbreak `sbr`.
-    unsafe {
-        if (*ctx).indent_width == i32::MIN {
-            let w = (*ctx).window;
+fn indent(ctx: &mut Context, sbr: &core::ffi::CStr) -> i32 {
+    if ctx.indent_width == i32::MIN {
+        // SAFETY: `ctx.window`/`ctx.line` are initialized by `init` and `sbr` is NUL-terminated.
+        unsafe {
+            let w = ctx.window;
             let mut width = 0;
-            if *sbr != 0 {
+            if !sbr.to_bytes().is_empty() {
                 width = crate::unicode::reovim_string_cells(
-                    sbr,
+                    sbr.as_ptr().cast(),
                     0,
                     false,
                     &width_options(),
@@ -251,12 +251,12 @@ unsafe fn indent(ctx: *mut Context, sbr: *mut u8) -> i32 {
                 ) as i32;
             }
             if WindowRef::from_raw_unchecked(w).read(win::BREAKINDENT) != 0 {
-                width += self::retired::get_breakindent_win(w, (*ctx).line);
+                width += self::retired::get_breakindent_win(w, ctx.line);
             }
-            (*ctx).indent_width = width;
+            ctx.indent_width = width;
         }
-        (*ctx).indent_width
     }
+    ctx.indent_width
 }
 unsafe fn regular(ctx: *mut Context, cur: *const u8, vcol: i32, ch: i32) -> CharSize {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -382,7 +382,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                     if wcol >= width2 && width2 > 0 {
                         wcol %= width2;
                     }
-                    prev_head = indent(ctx, sbr);
+                    prev_head = indent(&mut *ctx, core::ffi::CStr::from_ptr(sbr.cast()));
                     if wcol < prev_head {
                         prev_head -= wcol;
                         wcol += prev_head;
@@ -396,7 +396,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                     wcol += prev_off;
                 }
                 if wcol + size > view {
-                    let mid = indent(ctx, sbr);
+                    let mid = indent(&mut *ctx, core::ffi::CStr::from_ptr(sbr.cast()));
                     if mid > 0 {
                         let remain = view - wcol;
                         let width = (width2 - mid).max(1);
@@ -547,11 +547,11 @@ pub(crate) unsafe fn size_decoded(
         }
     }
 }
-unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i32) -> i32 {
-    // SAFETY: Caller passes a valid initialized `Context` on the editor thread.
+fn linesize(ctx: &mut Context, fast_type: bool, mut column: i32, limit: i32) -> i32 {
+    // SAFETY: `ctx` was initialized by `init` with live `window` and NUL-terminated `line`.
     unsafe {
         if fast_type {
-            let win = WindowRef::from_raw_unchecked((*ctx).window);
+            let win = WindowRef::from_raw_unchecked(ctx.window);
             let wrap = win.read(win::WRAP) != 0 && win.read(win::VIEW_WIDTH) != 0;
             let (width1, width2) = if wrap {
                 let (off, off2) = crate::cursor::viewport::col_offsets(win);
@@ -564,7 +564,7 @@ unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i
             let wopts = width_options();
             let b = BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast());
             let options = crate::render::LineOptions {
-                use_tabstop: (*ctx).tabstop,
+                use_tabstop: ctx.tabstop,
                 wrap,
                 emoji: wopts.emoji,
                 width1,
@@ -574,7 +574,7 @@ unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i
                 chartab: crate::value::expression::text::host::chartab(),
             };
             return crate::render::reovim_linesize_unicode(
-                (*ctx).line,
+                ctx.line,
                 column,
                 limit,
                 &options,
@@ -584,7 +584,7 @@ unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i
                 crate::value::mbyte::arabic_shaping(),
             );
         }
-        let text = (*ctx).line;
+        let text = ctx.line;
         let mut ci = crate::render::char_info(text);
         let mut total = i64::from(column);
         while ci.ptr.offset_from(text) < limit as isize && *ci.ptr != 0 {
@@ -599,28 +599,27 @@ unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i
                 column = total as i32;
             }
         }
-        if !fast_type && limit == i32::MAX && (*ctx).virtual_row >= 0 && *ci.ptr == 0 {
+        if !fast_type && limit == i32::MAX && ctx.virtual_row >= 0 && *ci.ptr == 0 {
             let head = regular(ctx, ci.ptr, column, ci.chr.value).head;
-            total += i64::from((*ctx).left_width + (*ctx).right_width + head);
+            total += i64::from(ctx.left_width + ctx.right_width + head);
             column = total.min(i64::from(i32::MAX)) as i32;
         }
         column
     }
 }
 #[inline(never)]
-unsafe fn tabsize(win: WindowRef, n: i32, text: *mut u8, column: i32) -> i32 {
-    // SAFETY: `win` is a live `WindowRef`; caller passes a valid NUL-terminated line `text`.
+fn tabsize(win: WindowRef, n: i32, text: &core::ffi::CStr, column: i32) -> i32 {
+    // SAFETY: `win` is a live `WindowRef` and `text` is a NUL-terminated line.
     unsafe {
         let mut ctx = crate::input::empty_character_size_context();
-        let ctx = &raw mut ctx;
-        let fast_type = init(ctx, win.as_ptr(), n, text);
-        linesize(ctx, fast_type, column, i32::MAX)
+        let fast_type = init(&mut ctx, win.as_ptr(), n, text.as_ptr().cast_mut().cast());
+        linesize(&mut ctx, fast_type, column, i32::MAX)
     }
 }
 fn tabsize_eol(win: WindowRef, n: i32) -> i32 {
-    // SAFETY: `win` is a live `WindowRef`; buffer line `n` is valid.
+    // SAFETY: `win` is a live `WindowRef`; buffer line `n` is valid and NUL-terminated.
     unsafe {
-        tabsize(win, n, line(win, n), 0)
+        tabsize(win, n, core::ffi::CStr::from_ptr(line(win, n).cast()), 0)
             + i32::from(win.read(win::LIST) != 0 && load::<i32>(win.as_ptr(), W_P_LCS_EOL) != 0)
     }
 }
@@ -1013,12 +1012,12 @@ fn nofold_limited(win: WindowRef, n: i32, limit_lines: Option<i32>) -> i32 {
                 skipped as i64
             } else {
                 (*ctx).line = text.add(skipped);
-                let total = linesize(ctx, true, skipped as i32, i32::MAX);
+                let total = linesize(&mut *ctx, true, skipped as i32, i32::MAX);
                 (*ctx).line = text;
                 i64::from(total)
             }
         } else {
-            i64::from(linesize(ctx, false, 0, i32::MAX))
+            i64::from(linesize(&mut *ctx, false, 0, i32::MAX))
         };
         if win.read(win::LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0 {
             col += 1;
@@ -1070,10 +1069,10 @@ export!(reovim_charsize_regular,(ctx:*mut Context,p:*const u8,col:i32,ch:i32)->C
 export!(reovim_charsize_fast,(ctx:*mut Context,p:*const u8,col:i32,ch:i32)->CharSize,{fast((*ctx).window,p,(*ctx).tabstop,col,ch)});
 export!(reovim_charsize_nowrap,(b:*mut c_void,p:*const u8,use_tab:bool,col:i32,ch:i32)->i32,{if ch==9&&use_tab {tab(BufferRef::from_raw_unchecked(b),col)} else if ch<0 {4} else {cells(p)}});
 export!(reovim_win_chartabsize,(w:*mut c_void,p:*const u8,col:i32)->i32,{chartabsize(WindowRef::from_raw_unchecked(w),p,col)});
-export!(reovim_linesize_regular,(ctx:*mut Context,col:i32,limit:i32)->i32,{linesize(ctx,false,col,limit)});
-export!(reovim_linesize_fast_full,(ctx:*mut Context,col:i32,limit:i32)->i32,{linesize(ctx,true,col,limit)});
-export!(reovim_linetabsize_col,(col:i32,text:*mut u8)->i32,{tabsize(WindowRef::from_raw_unchecked(*current_win()),0,text,col)});
-export!(reovim_linetabsize,(w:*mut c_void,n:i32)->i32,{let win=WindowRef::from_raw_unchecked(w);tabsize(win,n,line(win,n),0)});
+export!(reovim_linesize_regular,(ctx:*mut Context,col:i32,limit:i32)->i32,{linesize(&mut *ctx,false,col,limit)});
+export!(reovim_linesize_fast_full,(ctx:*mut Context,col:i32,limit:i32)->i32,{linesize(&mut *ctx,true,col,limit)});
+export!(reovim_linetabsize_col,(col:i32,text:*mut u8)->i32,{tabsize(WindowRef::from_raw_unchecked(*current_win()),0,core::ffi::CStr::from_ptr(text.cast()),col)});
+export!(reovim_linetabsize,(w:*mut c_void,n:i32)->i32,{let win=WindowRef::from_raw_unchecked(w);tabsize(win,n,core::ffi::CStr::from_ptr(line(win,n).cast()),0)});
 export!(reovim_linetabsize_eol,(w:*mut c_void,n:i32)->i32,{tabsize_eol(WindowRef::from_raw_unchecked(w),n)});
 export!(reovim_getvcol,(w:*mut c_void,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),{vcol(WindowRef::from_raw_unchecked(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut())});
 export!(reovim_getvvcol,(w:*mut c_void,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),{vvcol(WindowRef::from_raw_unchecked(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut())});

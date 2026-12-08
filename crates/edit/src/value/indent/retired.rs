@@ -384,13 +384,13 @@ entry!(safe "get_indent",entry_get_indent,()->i32,options::get_indent());
 entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
 entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
     options::get_indent_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),line));
-entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::indent_size_no_ts(p));
+entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reovim_indent_size_no_ts(p));
 entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::indent_size_ts(p,ts,vts));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
 entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
-entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::briopt_check(briopt,w));
+entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::reovim_briopt_check(briopt,w));
 entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->i32,
-    super::get_breakindent_win(w,line));
+    super::reovim_get_breakindent_win(w,line));
 entry!(safe "inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
 scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::op_reindent,(op,how));
 entry!(safe "preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
@@ -398,7 +398,7 @@ entry!(safe "may_do_si",entry_may_do_si,()->bool,options::may_do_si());
 entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::change_indent,(kind,amount,round,changed));
-entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::copy_indent(size,src));
+entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::reovim_copy_indent(size,src));
 scratch!("ex_retab",entry_ex_retab,(eap:*mut c_void)->(),super::ex_retab,(eap));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent,());
