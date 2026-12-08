@@ -45,13 +45,12 @@ macro_rules! parser {
     };
 }
 #[inline]
-unsafe fn is_lua_partial(_e: &EvaluatorFrame, value: *const Value) -> bool {
-    // SAFETY: the partial identity is read only after its tagged union member is active.
-    unsafe {
-        (*value).kind == PARTIAL
-            && (*value).data.pointer.cast::<Partial>()
-                == super::vars::reovim_vars_get_partial(101_i32)
-    }
+fn is_lua_partial_ref(
+    tv: reovim_features::safe_facade::TypvalRef<'_>,
+    lua_partial: *const Partial,
+) -> bool {
+    tv.as_partial_ptr()
+        .is_some_and(|p| core::ptr::eq(p.cast::<Partial>(), lua_partial))
 }
 parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
     unsafe {
@@ -668,7 +667,12 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                 if item.is_null() && verbose {
                     dict_key_error(e, keylen, key);
                 }
-                if item.is_null() || is_lua_partial(e, ptr::addr_of!((*item).value)) {
+                if item.is_null()
+                    || is_lua_partial_ref(
+                        reovim_features::safe_facade::TypvalRef::from_ref(&(*item).value),
+                        super::vars::reovim_vars_get_partial(101_i32),
+                    )
+                {
                     return 0;
                 }
                 let mut tmp = core::mem::MaybeUninit::uninit();
@@ -687,7 +691,10 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
         let mut result = 1;
         let mut dict = ptr::null_mut();
         let mut lua_name = ptr::null();
-        if is_lua_partial(e, ret) {
+        if is_lua_partial_ref(
+            reovim_features::safe_facade::TypvalRef::from_ref(&*ret),
+            super::vars::reovim_vars_get_partial(101_i32),
+        ) {
             if !evaluate {
                 clear_value(ret);
             }

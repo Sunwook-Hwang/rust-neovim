@@ -13,11 +13,12 @@ macro_rules! lvalue {
     };
 }
 use crate::allocation::xmemdupz;
-unsafe fn lua_value(tv: *const Value) -> bool {
-    unsafe {
-        (*tv).kind == PARTIAL
-            && (*tv).data.pointer.cast::<Partial>() == super::vars::reovim_vars_get_partial(101_i32)
-    }
+use reovim_features::safe_facade::TypvalRef;
+
+#[inline]
+fn is_lua_partial_ref(tv: TypvalRef<'_>, lua_partial: *const Partial) -> bool {
+    tv.as_partial_ptr()
+        .is_some_and(|p| core::ptr::eq(p.cast::<Partial>(), lua_partial))
 }
 lvalue!(get_lval_dict_item,reovim_lvalue_dict_item,(lp:*mut LValue,name:*mut u8,key:*mut u8,length:i32,end:*mut *mut u8,first:*mut Value,flags:i32,unlet:bool,result:*mut Value)->i32,{
     unsafe {
@@ -31,7 +32,17 @@ lvalue!(get_lval_dict_item,reovim_lvalue_dict_item,(lp:*mut LValue,name:*mut u8,
             if length!=-1{*key.add(length as usize)=saved;}
 if wrong{return 0;}
         }
-        if !(*lp).dict_item.is_null() && lua_value(ptr::addr_of!((*(*lp).dict_item).value)) && length==-1 && result.is_null(){hosts::reovim_lvalue_diagnostic(12,c"v:['lua']".as_ptr().cast(),0);return 0;}
+        if !(*lp).dict_item.is_null()
+            && is_lua_partial_ref(
+                TypvalRef::from_ref(&(*(*lp).dict_item).value),
+                super::vars::reovim_vars_get_partial(101_i32),
+            )
+            && length == -1
+            && result.is_null()
+        {
+            hosts::reovim_lvalue_diagnostic(12, c"v:['lua']".as_ptr().cast(), 0);
+            return 0;
+        }
         if (*lp).dict_item.is_null(){
             if (*lp).dict==hosts::get_vimvar_dict() || ptr::addr_of_mut!((*(*lp).dict).table)==userfunc::reovim_user_get_funccal_args_ht(){hosts::reovim_lvalue_diagnostic(0,name,0);return 0;}
             if matches!(*p,b'['|b'.') || unlet{if flags&2==0{hosts::reovim_lvalue_diagnostic(1,key,0);}return 0;}

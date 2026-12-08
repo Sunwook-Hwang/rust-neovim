@@ -21,22 +21,14 @@ macro_rules! system {
   pub unsafe extern "C" fn $symbol(_host:*const SystemHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn string(tv: *const Value, buf: *mut u8, checked: bool) -> *const u8 {
-    unsafe {
-        let text = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
-        if !checked && text.is_null() {
-            crate::value::host::empty()
-        } else {
-            text
-        }
-    }
-}
 use crate::allocation::xmemdupz;
+use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
 system!(save_tv_as_string,reovim_system_save_string,(tv:*mut Value,length:*mut isize,endnl:bool,crlf:bool)->*mut u8,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{
   *length=0;if (*tv).kind==UNKNOWN{return ptr::null_mut();}
   let mut buf=[0u8;65];
-  if !matches!((*tv).kind,LIST|NUMBER){let text=string(tv,buf.as_mut_ptr(),true);if text.is_null(){*length= -1;return ptr::null_mut();}*length=garray::string_len(text) as isize;return xmemdupz(text.cast(),*length as usize);}
+  if !matches!((*tv).kind,LIST|NUMBER){let Some(text)=TypvalRef::from_ref(&*tv).to_cstr_ptr(&mut buf) else {*length= -1;return ptr::null_mut();};*length=garray::string_len(text) as isize;return xmemdupz(text.cast(),*length as usize);}
   if (*tv).kind==NUMBER{
    let b=hosts::buflist_findnr((*tv).data.number as i32);if b.is_null(){hosts::reovim_system_missing_buffer((*tv).data.number);*length= -1;return ptr::null_mut();}
    let mut line=1;while line<=hosts::reovim_system_lines(b){*length+=garray::string_len(crate::storage::memline::native::ml_get_buf(b,line)) as isize+1;line+=1;}
@@ -54,24 +46,31 @@ system!(save_tv_as_string,reovim_system_save_string,(tv:*mut Value,length:*mut i
    }
    *out=0;*length=out.offset_from(result);return result;
   }
-  let list=(*tv).data.list;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};
-  while !item.is_null(){*length+=garray::string_len(string(ptr::addr_of!((*item).value),buf.as_mut_ptr(),false)) as isize+if crlf{2}else{1};item=(*item).next;}
+  let list=(*tv).data.list;
+  if let Some(lref)=ListRef::from_ptr(list){
+   for item_tv in lref.iter(){*length+=garray::string_len(item_tv.to_cstr_or_empty(&mut buf)) as isize+if crlf{2}else{1};}
+  }
   if *length==0{return ptr::null_mut();}
   let extra=if endnl{if crlf{2}else{1}}else{0};let result=crate::allocation::xmalloc(*length as usize+extra).cast::<u8>();let mut out=result;let mut item=(*list).first;
-  while !item.is_null(){let mut text=string(ptr::addr_of!((*item).value),buf.as_mut_ptr(),false);while *text!=0{*out=if *text==b'\n'{0}else{*text};out=out.add(1);text=text.add(1);}if endnl || !(*item).next.is_null(){if crlf{*out=b'\r';out=out.add(1);}*out=b'\n';out=out.add(1);}item=(*item).next;}
+  while !item.is_null(){let mut text=TypvalRef::from_ref(&(*item).value).to_cstr_or_empty(&mut buf);while *text!=0{*out=if *text==b'\n'{0}else{*text};out=out.add(1);text=text.add(1);}if endnl || !(*item).next.is_null(){if crlf{*out=b'\r';out=out.add(1);}*out=b'\n';out=out.add(1);}item=(*item).next;}
   *out=0;*length=out.offset_from(result);result
  }
 });
 system!(tv_to_argv,reovim_system_argv,(tv:*mut Value,command:*mut *const u8,executable:*mut bool)->*mut *mut u8,{
+ // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{
-  let mut buf=[0u8;65];if (*tv).kind==STRING{let text=string(tv,buf.as_mut_ptr(),false);if !command.is_null(){*command=text;}return hosts::shell_build_argv(text,ptr::null());}
+  let mut buf=[0u8;65];if (*tv).kind==STRING{let text=TypvalRef::from_ref(&*tv).to_cstr_or_empty(&mut buf);if !command.is_null(){*command=text;}return hosts::shell_build_argv(text,ptr::null());}
   if (*tv).kind!=LIST{hosts::reovim_system_diagnostic(0,c"expected String or List".as_ptr().cast());return ptr::null_mut();}
-  let list=(*tv).data.list;let count=if list.is_null(){0}else{(*list).len};if count==0{hosts::reovim_system_diagnostic(1,ptr::null());return ptr::null_mut();}
-  let first=string(ptr::addr_of!((*(*list).first).value),buf.as_mut_ptr(),true);let mut resolved=ptr::null_mut();
-  if first.is_null() || !crate::filesystem::executable::reovim_os_can_exe(first,&mut resolved,true){if !first.is_null() && !executable.is_null(){hosts::reovim_system_diagnostic(2,first);*executable=false;}return ptr::null_mut();}
+  let list=(*tv).data.list;let count=ListRef::from_ptr(list).map_or(0,|l| l.len());if count==0{hosts::reovim_system_diagnostic(1,ptr::null());return ptr::null_mut();}
+  let first=TypvalRef::from_ref(&(*(*list).first).value).to_cstr_ptr(&mut buf);let mut resolved=ptr::null_mut();
+  let Some(first_ptr)=first else {return ptr::null_mut();};
+  if !crate::filesystem::executable::reovim_os_can_exe(first_ptr,&mut resolved,true){if !executable.is_null(){hosts::reovim_system_diagnostic(2,first_ptr);*executable=false;}return ptr::null_mut();}
   if !command.is_null(){*command=resolved;}
-  let argv=crate::allocation::xcalloc(count as usize+1,core::mem::size_of::<*mut u8>()).cast::<*mut u8>();let mut item=(*list).first;let mut i=0;
-  while !item.is_null(){let text=string(ptr::addr_of!((*item).value),buf.as_mut_ptr(),true);if text.is_null(){hosts::shell_free_argv(argv);crate::allocation::xfree(resolved.cast());return ptr::null_mut();}*argv.add(i)=xmemdupz(text.cast(),garray::string_len(text));i+=1;item=(*item).next;}
+  let argv=crate::allocation::xcalloc(count as usize+1,core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
+  for (i, item_tv) in ListRef::from_ref(&*list).iter().enumerate(){
+   let Some(text)=item_tv.to_cstr_ptr(&mut buf) else {hosts::shell_free_argv(argv);crate::allocation::xfree(resolved.cast());return ptr::null_mut();};
+   *argv.add(i)=xmemdupz(text.cast(),garray::string_len(text));
+  }
   crate::allocation::xfree((*argv).cast());*argv=resolved;argv
  }
 });
@@ -97,7 +96,8 @@ system!(f_systemlist,reovim_f_systemlist,(args:*mut Value,ret:*mut Value)->(),{u
 system!(common_job_callbacks,reovim_system_job_callbacks,(options:*mut Dict,stdout:*mut CallbackReader,stderr:*mut CallbackReader,exit:*mut Callback)->bool,{
  unsafe{
   if crate::value::reovim_tv_dict_get_callback(options,c"on_stdout".as_ptr().cast(),9,ptr::addr_of_mut!((*stdout).callback)) && crate::value::reovim_tv_dict_get_callback(options,c"on_stderr".as_ptr().cast(),9,ptr::addr_of_mut!((*stderr).callback)) && crate::value::reovim_tv_dict_get_callback(options,c"on_exit".as_ptr().cast(),7,exit){
-   (*stdout).buffered=crate::value::reovim_tv_dict_get_number_def(options,c"stdout_buffered".as_ptr().cast(),0)!=0;(*stderr).buffered=crate::value::reovim_tv_dict_get_number_def(options,c"stderr_buffered".as_ptr().cast(),0)!=0;
+   let dref=DictRef::from_ref(&*options);
+   (*stdout).buffered=dref.get_number_def(c"stdout_buffered",0)!=0;(*stderr).buffered=dref.get_number_def(c"stderr_buffered",0)!=0;
    if (*stdout).buffered && (*stdout).callback.kind==0{(*stdout).dict=options;}
 if (*stderr).buffered && (*stderr).callback.kind==0{(*stderr).dict=options;}(*options).refs+=1;true
   }else{hosts::reovim_channel_reader_free_native(stdout);hosts::reovim_channel_reader_free_native(stderr);crate::value::expression::reovim_callback_free(exit);false}

@@ -44,14 +44,16 @@ pub(super) unsafe fn error(command: *mut c_void, kind: i32) {
         *field::<*const u8>(command, 3) = retired::reovim_ex_command_text(kind);
     }
 }
-unsafe fn skip(stack: *const ConditionalStack) -> bool {
-    // SAFETY: `stack` is a valid `cstack_T*` and global exception state is initialized.
-    unsafe {
-        *exc::errors() != 0
-            || *exc::interrupted()
-            || *exc::thrown()
-            || ((*stack).index > 0 && (*stack).flags[(*stack).index as usize - 1] & 2 == 0)
-    }
+fn should_skip_cond(
+    stack: &ConditionalStack,
+    errors: i32,
+    interrupted: bool,
+    thrown: bool,
+) -> bool {
+    errors != 0
+        || interrupted
+        || thrown
+        || (stack.index > 0 && stack.flags[stack.index as usize - 1] & 2 == 0)
 }
 macro_rules! command {
     ($name:ident,$e:ident,$body:block) => {
@@ -90,7 +92,7 @@ command!(reovim_ex_if, e, {
     } else {
         (*s).index += 1;
         (*s).flags[(*s).index as usize] = 0;
-        let skipped = skip(s);
+        let skipped = should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown());
         let mut failed = false;
         let result = l4e::reovim_upcall_l4e_x_eval_to_bool(
             ptr::null(),
@@ -123,7 +125,7 @@ command!(reovim_ex_endif, e, {
 });
 command!(reovim_ex_else, e, {
     let s = stack(e);
-    let mut skipped = skip(s);
+    let mut skipped = should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown());
     if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
         if id(e) == retired::reovim_ex_command_ids[0] {
             error(e, 2);
@@ -193,7 +195,7 @@ command!(reovim_ex_while, e, {
         } else {
             16
         };
-        let skipped = skip(s);
+        let skipped = should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown());
         let mut failed = false;
         let result;
         if id(e) == retired::reovim_ex_command_ids[2] {
@@ -353,7 +355,7 @@ command!(reovim_ex_try, e, {
         (*s).try_level += 1;
         (*s).flags[(*s).index as usize] = 256;
         (*s).pending[(*s).index as usize] = 0;
-        if !skip(s) {
+        if !should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown()) {
             (*s).flags[(*s).index as usize] |= 3;
             if *exc::silent() != 0 {
                 let element = reovim_xmalloc(size_of::<SilentState>()).cast::<SilentState>();

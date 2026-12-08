@@ -59,28 +59,16 @@ pub fn single_literal_nonalpha_ascii_bytes(pat: &[u8]) -> Option<u8> {
     }
 }
 
-unsafe fn single_literal_nonalpha_ascii(pat: *const u8) -> Option<u8> {
-    if pat.is_null() {
-        return None;
-    }
-    // SAFETY: Caller supplies a valid NUL-terminated pattern string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(pat.cast()).to_bytes() };
-    single_literal_nonalpha_ascii_bytes(bytes)
-}
-unsafe fn skip_is_trivially_false(skip: *const Value) -> bool {
-    // SAFETY: Caller supplies null or a live `Value` whose union matches `kind`.
-    unsafe {
-        if skip.is_null() {
-            return true;
-        }
-        match (*skip).kind {
-            NUMBER => (*skip).data.number == 0,
-            STRING => {
-                let s = (*skip).data.string;
-                s.is_null() || *s == 0 || (*s == b'0' && *s.add(1) == 0)
-            }
-            _ => false,
-        }
+use reovim_features::safe_facade::{TypvalKind, TypvalRef};
+
+fn skip_is_trivially_false(skip: Option<TypvalRef<'_>>) -> bool {
+    let Some(tv) = skip else {
+        return true;
+    };
+    match tv.kind() {
+        TypvalKind::Number => tv.as_number() == Some(0),
+        TypvalKind::String => matches!(tv.as_str_bytes(), Some(b"" | b"0")),
+        _ => false,
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -99,7 +87,8 @@ unsafe fn fast_search_pair_ascii(
     unsafe {
         let mut returned = 0i32;
         let mut nesting = 1i32;
-        let eval_skip = !skip_is_trivially_false(skip) && reovim_eval_expr_valid_arg(skip);
+        let eval_skip = !skip_is_trivially_false(skip.as_ref().map(TypvalRef::from_ref))
+            && reovim_eval_expr_valid_arg(skip);
         let saved_cursor = *cursor();
         let total_lines = retired::hosts::reovim_system_lines(*BUFFER);
         let mut scanned_bytes = 0usize;
@@ -416,8 +405,20 @@ pub unsafe extern "C" fn reovim_search_pair(
             && flags & (START | REPEAT | COUNT) == 0
             && *WRAPSCAN == 0
             && let (Some(s_byte), Some(e_byte)) = (
-                single_literal_nonalpha_ascii(start),
-                single_literal_nonalpha_ascii(end),
+                (!start.is_null())
+                    .then(|| {
+                        single_literal_nonalpha_ascii_bytes(
+                            core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
+                        )
+                    })
+                    .flatten(),
+                (!end.is_null())
+                    .then(|| {
+                        single_literal_nonalpha_ascii_bytes(
+                            core::ffi::CStr::from_ptr(end.cast()).to_bytes(),
+                        )
+                    })
+                    .flatten(),
             )
             && s_byte != e_byte
             && let Some(fast_res) =
@@ -683,3 +684,63 @@ pub unsafe extern "C" fn reovim_f_searchpairpos(args: *mut Value, result: *mut V
 
 #[path = "search_builtins_funcs_retired.rs"]
 pub mod search_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{NUMBER, Payload, STRING, TypvalRef, Value, skip_is_trivially_false};
+    use core::ptr;
+
+    #[test]
+    fn skip_is_trivially_false_checks_none_zero_and_empty_strings() {
+        assert!(skip_is_trivially_false(None));
+        let zero_num = Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload { number: 0 },
+        };
+        let nonzero_num = Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload { number: 1 },
+        };
+        assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
+            &zero_num
+        ))));
+        assert!(!skip_is_trivially_false(Some(TypvalRef::from_ref(
+            &nonzero_num
+        ))));
+
+        let s_zero = b"0\0";
+        let s_one = b"1\0";
+        let str_null = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: ptr::null_mut(),
+            },
+        };
+        let str_zero = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: s_zero.as_ptr().cast_mut(),
+            },
+        };
+        let str_one = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: s_one.as_ptr().cast_mut(),
+            },
+        };
+        assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
+            &str_null
+        ))));
+        assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
+            &str_zero
+        ))));
+        assert!(!skip_is_trivially_false(Some(TypvalRef::from_ref(
+            &str_one
+        ))));
+    }
+}

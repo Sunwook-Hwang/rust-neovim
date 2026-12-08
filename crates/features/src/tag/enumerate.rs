@@ -11,7 +11,24 @@ unsafe extern "C" fn found_cb(
     all: bool,
     _cookie: *mut c_void,
 ) -> bool {
-    unsafe { found(count, names, all) }
+    // SAFETY: Caller passes `count` valid NUL-terminated strings in `names`.
+    unsafe {
+        let array = super::retired::tag_fnames.get();
+        for i in 0..count {
+            let copy = crate::allocation::reovim_xstrdup(*names.add(i as usize));
+            if crate::paths::native::backslash_filenames() {
+                super::files::adjust_slashes(copy);
+            }
+            super::retired::simplify_filename(copy);
+            crate::garray::reovim_ga_grow(array, 1);
+            *(*array).data.cast::<*mut u8>().add((*array).len as usize) = copy;
+            (*array).len += 1;
+            if !all {
+                break;
+            }
+        }
+        count > 0
+    }
 }
 /// Unescapes `\;` in-place up to the first unescaped `;` or NUL byte,
 /// NUL-terminates the prefix, and returns the offset of the next segment
@@ -36,30 +53,6 @@ fn split_stopdir_in_place(buf: &mut [u8]) -> Option<usize> {
         Some(src + 1)
     } else {
         None
-    }
-}
-unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
-    unsafe {
-        let array = super::retired::tag_fnames.get();
-        let mut i = 0;
-        while i < count {
-            let src = *names.add(i as usize);
-            let len = crate::text::length(src) + 1;
-            let copy = crate::regex::alloc(len).cast::<u8>();
-            ptr::copy_nonoverlapping(src, copy, len);
-            if crate::paths::native::backslash_filenames() {
-                super::files::adjust_slashes(copy);
-            }
-            super::retired::simplify_filename(copy);
-            crate::garray::reovim_ga_grow(array, 1);
-            *(*array).data.cast::<*mut u8>().add((*array).len as usize) = copy;
-            (*array).len += 1;
-            if !all {
-                break;
-            }
-            i += 1;
-        }
-        count > 0
     }
 }
 #[inline]

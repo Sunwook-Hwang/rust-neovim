@@ -173,6 +173,19 @@ impl<'a> TypvalRef<'a> {
         None
     }
 
+    /// Returns the non-null `*mut c_void` (`partial_T*`) when `kind == PARTIAL`.
+    #[inline]
+    pub fn as_partial_ptr(&self) -> Option<*mut core::ffi::c_void> {
+        if self.0.kind == PARTIAL {
+            // SAFETY: `kind == PARTIAL` guarantees the `pointer` union field is active.
+            let p = unsafe { self.0.data.pointer };
+            if !p.is_null() {
+                return Some(p);
+            }
+        }
+        None
+    }
+
     /// Coerces the value to a number using `tv_get_number_chk`, returning `None` on error.
     #[inline]
     pub fn get_number_checked(&self) -> Option<i64> {
@@ -559,6 +572,7 @@ mod tests {
         assert_eq!(tm.as_ref().kind(), TypvalKind::Number);
         assert_eq!(tm.as_ref().lock(), 0);
         assert_eq!(tm.as_ref().as_number(), Some(-7));
+        assert_eq!(tm.as_ref().as_partial_ptr(), None);
     }
 
     #[test]
