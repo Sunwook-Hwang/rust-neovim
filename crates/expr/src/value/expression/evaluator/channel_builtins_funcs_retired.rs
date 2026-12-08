@@ -12,7 +12,8 @@ pub(crate) const PROC_STATUS: usize = 28;
 pub(crate) const PROC_STOPPED_TIME: usize = 40;
 
 /// `proc_is_stopped()` (event/proc.h): the process exited or was asked to stop.
-pub unsafe extern "C" fn reovim_jobwait_stopped(proc: *mut c_void) -> bool {
+pub(super) unsafe fn jobwait_stopped(proc: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `Proc*` pointer on the main thread.
     unsafe {
         let proc = proc.cast::<u8>();
         let exited = proc.add(PROC_STATUS).cast::<i32>().read() >= 0;
@@ -20,11 +21,13 @@ pub unsafe extern "C" fn reovim_jobwait_stopped(proc: *mut c_void) -> bool {
     }
 }
 /// `multiqueue_new(loop_on_put, &main_loop)`.
-pub unsafe extern "C" fn reovim_jobwait_queue() -> *mut c_void {
+pub(super) fn jobwait_queue() -> *mut c_void {
+    // SAFETY: `main_loop` is initialized and `loop_on_put` is a valid queue callback.
     unsafe { multiqueue_new(loop_on_put, main_loop.get().cast()) }
 }
 /// `emsg(_(e_invarg))`.
-pub unsafe extern "C" fn reovim_jobwait_invalid() {
+pub(super) fn jobwait_invalid() {
+    // SAFETY: `e_invarg` is a static NUL-terminated error format string.
     unsafe {
         crate::message::emsg((&raw const e_invarg).cast());
     }

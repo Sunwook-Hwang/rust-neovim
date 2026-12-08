@@ -45,6 +45,19 @@ pub mod wait_builtin;
 struct EvaluatorFrame {
     expression: ExpressionFrame,
 }
+impl EvaluatorFrame {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            expression: ExpressionFrame {
+                variables: [
+                    std::cell::Cell::new(ptr::null_mut()),
+                    std::cell::Cell::new(ptr::null_mut()),
+                ],
+            },
+        }
+    }
+}
 macro_rules! evaluation {
     ($name:ident, $export:ident, ($host:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
         #[allow(clippy::too_many_arguments, non_snake_case, unused_variables)]
@@ -53,15 +66,9 @@ macro_rules! evaluation {
         /// Borrowed tables and arguments satisfy the original C function contract.
         #[allow(non_snake_case)]
         pub unsafe extern "C-unwind" fn $export($($arg: $ty),*) -> $ret {
+            let frame = EvaluatorFrame::new();
             // SAFETY: tables are immutable and disjoint from all mutable argument values.
-            unsafe {
-                let frame = EvaluatorFrame {
-                    expression: ExpressionFrame {
-                        variables: [std::cell::Cell::new(ptr::null_mut()), std::cell::Cell::new(ptr::null_mut())],
-                    },
-                };
-                $name(&frame, $($arg),*)
-            }
+            unsafe { $name(&frame, $($arg),*) }
         }
     };
 }

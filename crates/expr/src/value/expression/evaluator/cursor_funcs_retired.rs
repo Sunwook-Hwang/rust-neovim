@@ -6,12 +6,16 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `setmark_pos(name, position.cast(), number, NULL.cast())`.
-pub unsafe extern "C" fn reovim_cursor_set_mark(
-    name: i32,
-    position: *mut Position,
-    number: i32,
-) -> i32 {
-    unsafe { setmark_pos(name, position.cast(), number, ptr::null_mut()) }
+pub(crate) fn set_mark(name: i32, position: &mut Position, number: i32) -> i32 {
+    // SAFETY: `position` is a valid mutable `Position` and `setmark_pos` accepts a null `fnum` override.
+    unsafe {
+        setmark_pos(
+            name,
+            ptr::from_mut(position).cast(),
+            number,
+            ptr::null_mut(),
+        )
+    }
 }
 
 funcs_retired::builtin_wrappers!(@nohost;
