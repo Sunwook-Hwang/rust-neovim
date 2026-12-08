@@ -7,7 +7,6 @@ use crate::startup::globals_retired;
 use crate::value::expression::evaluator::EvalArg;
 use crate::value::expression::evaluator::FuncExec;
 use crate::value::expression::evaluator::parser::ScriptContext;
-use reovim_base::SyncCell;
 
 #[inline]
 const fn reovim_gc_host() -> *const gc::GcHost {
@@ -101,17 +100,13 @@ thread_local! {
             no_wait: globals_retired::no_wait_return.get().cast(),
         })
     };
+    static FUNCARGS: core::cell::UnsafeCell<GArray> =
+        const { core::cell::UnsafeCell::new(crate::value::expression::empty_byte_garray(0)) };
+    static CURRENT_FUNCCAL: core::cell::UnsafeCell<*mut Call> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static FUNCCAL_STACK: core::cell::UnsafeCell<*mut SavedCall> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
 }
-
-static funcargs: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 0,
-    data: ptr::null_mut(),
-});
-static current_funccal: SyncCell<*mut Call> = SyncCell::new(ptr::null_mut());
-static funccal_stack: SyncCell<*mut SavedCall> = SyncCell::new(ptr::null_mut());
 
 pub(crate) unsafe extern "C" fn reovim_user_testing() -> bool {
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
@@ -218,21 +213,12 @@ pub(super) use crate::upcalls::reovim_lua_typval_callable as typval_exec_lua_cal
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_report_make_pending as report_make_pending;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort as update_force_abort;
 
-#[repr(C)]
-pub struct RetiredUserTable {
-    arguments: *mut GArray,
-}
-
 /// `funcargs` (formerly reached through the removed `parser::UserHost`).
 pub(crate) fn function_arguments() -> *mut GArray {
-    funcargs.get()
+    FUNCARGS.with(core::cell::UnsafeCell::get)
 }
 
-unsafe impl Sync for RetiredUserTable {}
 unsafe impl Sync for UserRuntime {}
-pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
-    arguments: funcargs.get(),
-};
 
 pub mod def_host_fns {
     use super::*;
@@ -260,7 +246,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn current() -> *mut *mut Call {
-        current_funccal.get()
+        CURRENT_FUNCCAL.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub fn previous() -> *mut *mut Call {
@@ -268,7 +254,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn stack() -> *mut *mut SavedCall {
-        funccal_stack.get()
+        FUNCCAL_STACK.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub fn made_copy() -> *mut i32 {
@@ -280,7 +266,7 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn funcargs() -> *mut GArray {
-        super::funcargs.get()
+        FUNCARGS.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub fn gc() -> *const gc::GcHost {

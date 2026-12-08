@@ -8,7 +8,6 @@ use crate::decoration::{ApiArray, ApiString};
 use crate::startup::globals_retired;
 use crate::value::expression::evaluator::LValue;
 use crate::value::expression::evaluator::{Builtin, MpackParser, RandomState};
-use reovim_base::SyncCell;
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
@@ -143,20 +142,18 @@ thread_local! {
             item: ptr::null_mut(),
         })
     };
+    static VARNAMEBUF: core::cell::UnsafeCell<*mut u8> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static VARNAMEBUFLEN: core::cell::UnsafeCell<usize> = const { core::cell::UnsafeCell::new(0) };
+    static REDIR_LVAL: core::cell::UnsafeCell<*mut LValue> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static REDIR_ENDP: core::cell::UnsafeCell<*mut u8> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static REDIR_VARNAME: core::cell::UnsafeCell<*mut u8> =
+        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static REDIR_GA: core::cell::UnsafeCell<GArray> =
+        const { core::cell::UnsafeCell::new(crate::value::expression::empty_byte_garray(0)) };
 }
-
-static varnamebuf: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static varnamebuflen: SyncCell<usize> = SyncCell::new(0);
-static redir_lval: SyncCell<*mut LValue> = SyncCell::new(ptr::null_mut());
-static redir_endp: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static redir_varname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static redir_ga: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 0,
-    data: ptr::null_mut(),
-});
 
 pub(super) const VIMVAR_COUNT: usize = 107;
 thread_local! {
@@ -488,17 +485,6 @@ pub(super) unsafe extern "C" fn reovim_vars_completion_pattern(xp: *const c_void
     unsafe { *xp.cast::<*const u8>() }
 }
 
-#[repr(C)]
-pub struct RetiredVariableTable {
-    indices: *const i32,
-    redir_name: *mut *mut u8,
-    redir_value: *mut *mut LValue,
-    redir_end: *mut *mut u8,
-    redir_array: *mut GArray,
-    prefix_buffer: *mut *mut u8,
-    prefix_capacity: *mut usize,
-}
-
 pub mod var_host_fns {
     use super::*;
 
@@ -508,31 +494,29 @@ pub mod var_host_fns {
     }
     #[inline(always)]
     pub(crate) fn redir_name() -> *mut *mut u8 {
-        redir_varname.get()
+        REDIR_VARNAME.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn redir_value() -> *mut *mut LValue {
-        redir_lval.get()
+        REDIR_LVAL.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn redir_end() -> *mut *mut u8 {
-        redir_endp.get()
+        REDIR_ENDP.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn redir_array() -> *mut GArray {
-        redir_ga.get()
+        REDIR_GA.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn prefix_buffer() -> *mut *mut u8 {
-        varnamebuf.get()
+        VARNAMEBUF.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn prefix_capacity() -> *mut usize {
-        varnamebuflen.get()
+        VARNAMEBUFLEN.with(core::cell::UnsafeCell::get)
     }
 }
-
-unsafe impl Sync for RetiredVariableTable {}
 
 pub mod eval_host_fns {
     use super::*;
@@ -743,16 +727,6 @@ pub mod eval_host_fns {
     }
 }
 
-pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
-    indices: (&raw const reovim_variable_indices).cast(),
-    redir_name: redir_varname.get(),
-    redir_value: redir_lval.get(),
-    redir_end: redir_endp.get(),
-    redir_array: redir_ga.get(),
-    prefix_buffer: varnamebuf.get(),
-    prefix_capacity: varnamebuflen.get(),
-};
-
 pub mod var_runtime_host {
     use super::*;
 
@@ -798,11 +772,11 @@ pub mod var_runtime_host {
     }
     #[inline(always)]
     pub(crate) fn prefix_buffer() -> *mut *mut u8 {
-        varnamebuf.get()
+        VARNAMEBUF.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn prefix_capacity() -> *mut usize {
-        varnamebuflen.get()
+        VARNAMEBUFLEN.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn script_context() -> *mut parser::ScriptContext {

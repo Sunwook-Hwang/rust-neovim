@@ -513,7 +513,7 @@ pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -
             }
         }
         crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast());
-        let timers = hosts::timers.get().cast::<crate::maps::Map>();
+        let timers = hosts::timers_ptr().cast::<crate::maps::Map>();
         let timer_count = (*timers).set.hash.keys as usize;
         if timer_count > 0 {
             let slice =

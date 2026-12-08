@@ -2,7 +2,6 @@
 use super::*;
 pub use crate::value::expr_types::Event;
 use crate::viml_vec::{self as viml, Vector};
-use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
 struct Walker<const FORMAT: i32> {
     specials: bool,
@@ -651,9 +650,13 @@ unsafe fn walk<const FORMAT: i32>(
     root: *mut Value,
     label: *const u8,
 ) -> i32 {
+    // SAFETY: `stack_buf` is 8-byte aligned and sized for `Stack`; `viml::initialize`/`destroy` manage its lifecycle.
     unsafe {
-        let mut storage = MaybeUninit::<Stack>::uninit();
-        let stack = storage.as_mut_ptr();
+        const STACK_WORDS: usize =
+            core::mem::size_of::<Stack>().div_ceil(core::mem::size_of::<usize>());
+        const _: () = assert!(core::mem::align_of::<Stack>() <= core::mem::align_of::<usize>());
+        let mut storage = [0usize; STACK_WORDS];
+        let stack = storage.as_mut_ptr().cast::<Stack>();
         viml::initialize(stack);
         let walker = Walker::<FORMAT> {
             specials,

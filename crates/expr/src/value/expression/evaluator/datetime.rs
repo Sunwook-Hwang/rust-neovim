@@ -34,19 +34,23 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
             ));
             return;
         }
-        let mut conv = core::mem::MaybeUninit::<Conversion>::uninit();
-        ptr::addr_of_mut!((*conv.as_mut_ptr()).kind).write(0);
+        const CONV_WORDS: usize =
+            core::mem::size_of::<Conversion>().div_ceil(core::mem::size_of::<usize>());
+        const _: () =
+            assert!(core::mem::align_of::<Conversion>() <= core::mem::align_of::<usize>());
+        let mut conv_buf = [0usize; CONV_WORDS];
+        let conv = conv_buf.as_mut_ptr().cast::<Conversion>();
         let enc = mbyte::reovim_enc_locale();
         setup(
-            conv.as_mut_ptr(),
+            conv,
             *crate::startup::globals_retired::p_enc
                 .get()
                 .cast_const()
                 .cast::<*mut u8>(),
             enc,
         );
-        if (*conv.as_ptr()).kind != 0 {
-            format = convert(conv.as_ptr(), format);
+        if (*conv).kind != 0 {
+            format = convert(conv, format);
         }
         let mut output = [0u8; 256];
         if format.is_null()
@@ -59,23 +63,23 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
         {
             output[0] = 0;
         }
-        if (*conv.as_ptr()).kind != 0 {
+        if (*conv).kind != 0 {
             crate::allocation::xfree(format.cast());
         }
         setup(
-            conv.as_mut_ptr(),
+            conv,
             enc,
             *crate::startup::globals_retired::p_enc
                 .get()
                 .cast_const()
                 .cast::<*mut u8>(),
         );
-        (*ret).data.string = if (*conv.as_ptr()).kind != 0 {
-            convert(conv.as_ptr(), output.as_mut_ptr())
+        (*ret).data.string = if (*conv).kind != 0 {
+            convert(conv, output.as_mut_ptr())
         } else {
             duplicate(output.as_ptr())
         };
-        setup(conv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
+        setup(conv, ptr::null_mut(), ptr::null_mut());
         crate::allocation::xfree(enc.cast());
     }
 }
@@ -89,18 +93,23 @@ pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm
         let mut textbuf = [0u8; 65];
         let mut fmt = tv_string_or_empty(args, fmtbuf.as_mut_ptr()).cast_mut();
         let text = tv_string_or_empty(args.add(1), textbuf.as_mut_ptr()).cast_mut();
-        let mut conv = core::mem::MaybeUninit::<Conversion>::zeroed();
+        const CONV_WORDS: usize =
+            core::mem::size_of::<Conversion>().div_ceil(core::mem::size_of::<usize>());
+        const _: () =
+            assert!(core::mem::align_of::<Conversion>() <= core::mem::align_of::<usize>());
+        let mut conv_buf = [0usize; CONV_WORDS];
+        let conv = conv_buf.as_mut_ptr().cast::<Conversion>();
         let enc = mbyte::reovim_enc_locale();
         setup(
-            conv.as_mut_ptr(),
+            conv,
             *crate::startup::globals_retired::p_enc
                 .get()
                 .cast_const()
                 .cast::<*mut u8>(),
             enc,
         );
-        if (*conv.as_ptr()).kind != 0 {
-            fmt = convert(conv.as_ptr(), fmt);
+        if (*conv).kind != 0 {
+            fmt = convert(conv, fmt);
         }
         if fmt.is_null() || datetime_funcs_retired::reovim_datetime_parse(text, fmt, tm).is_null() {
             (*ret).data.number = 0;
@@ -108,10 +117,10 @@ pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm
             let epoch = datetime_funcs_retired::reovim_datetime_epoch(tm);
             (*ret).data.number = if epoch == -1 { 0 } else { epoch };
         }
-        if (*conv.as_ptr()).kind != 0 {
+        if (*conv).kind != 0 {
             crate::allocation::xfree(fmt.cast());
         }
-        setup(conv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
+        setup(conv, ptr::null_mut(), ptr::null_mut());
         crate::allocation::xfree(enc.cast());
     }
 }

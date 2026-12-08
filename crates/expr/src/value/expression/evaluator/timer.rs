@@ -74,7 +74,7 @@ impl TimerRecord {
 }
 
 fn timer_map() -> *mut crate::maps::Map {
-    hosts::timers.get().cast()
+    hosts::timers_ptr().cast()
 }
 
 unsafe fn timer_decref(t: *mut TimerRecord) {

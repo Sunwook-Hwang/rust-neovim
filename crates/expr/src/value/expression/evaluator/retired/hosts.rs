@@ -11,7 +11,6 @@
 use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
 use core::ptr;
-use reovim_base::SyncCell;
 
 type P = *const c_void;
 
@@ -180,9 +179,9 @@ pub static reovim_eval_native_layout: [usize; 9] = [
 ];
 
 // File-scope state of the retired file.
-/// `static int echo_hl_id = 0;`
-pub(crate) static echo_hl_id: SyncCell<i32> = SyncCell::new(0);
 thread_local! {
+    /// `static int echo_hl_id = 0;`
+    static ECHO_HL_ID: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
     /// `static uint64_t last_timer_id = 1;`
     static LAST_TIMER_ID: core::cell::Cell<u64> = const { core::cell::Cell::new(1) };
     /// `static int reovim_parser_recurse;`
@@ -192,6 +191,24 @@ thread_local! {
     /// `static pos_T reovim_position_result;`
     static POSITION_RESULT: core::cell::UnsafeCell<[i32; 3]> =
         const { core::cell::UnsafeCell::new([0; 3]) };
+    /// `static PMap(uint64_t) timers = MAP_INIT;` (48 zero bytes, 8-byte aligned)
+    static TIMERS: core::cell::UnsafeCell<[u64; 6]> =
+        const { core::cell::UnsafeCell::new([0; 6]) };
+}
+
+#[inline]
+pub(crate) fn echo_hl_id_get() -> i32 {
+    ECHO_HL_ID.get()
+}
+
+#[inline]
+pub(crate) fn echo_hl_id_set(val: i32) {
+    ECHO_HL_ID.set(val);
+}
+
+#[inline]
+pub(crate) fn timers_ptr() -> *mut [u64; 6] {
+    TIMERS.with(core::cell::UnsafeCell::get)
 }
 
 #[inline]
@@ -225,9 +242,6 @@ pub(crate) fn parser_copy_recurse_set(val: i32) {
 pub(crate) fn position_result_ptr() -> *mut [i32; 3] {
     POSITION_RESULT.with(core::cell::UnsafeCell::get)
 }
-
-/// `static PMap(uint64_t) timers = MAP_INIT;` (48 zero bytes, 8-byte aligned)
-pub(crate) static timers: SyncCell<[u64; 6]> = SyncCell::new([0; 6]);
 
 unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
     unsafe { base.byte_add(offset).cast::<T>().read() }
@@ -396,12 +410,6 @@ pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
 }
 
 pub static reovim_parser_host: u8 = 0;
-
-pub static reovim_continuation_host: Shared<[P; 3]> = Shared([
-    &raw const reovim_parser_host as P,
-    &raw const crate::value::expression::evaluator::vars::retired::reovim_variable_host as P,
-    core::ptr::null(),
-]);
 
 // --- reovim_lvalue_host -----------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const u8, length: i32) {

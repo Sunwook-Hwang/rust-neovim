@@ -22,8 +22,8 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
    if reovim_eval1(&mut arg,&mut ret,&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invexpr(),previous);}*super::eval_host::need_clear_eos()=false;break;}*super::eval_host::need_clear_eos()=false;
    if (*command).skip==0{
     if start{start=false;hosts::msg_ext_set_append((*command).index==COMMANDS[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==COMMANDS[0]{if !reovim_base::editor_globals::msg_didout(){hosts::msg_sb_eol();}hosts::msg_start();}}
-    else if (*command).index==COMMANDS[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),*hosts::echo_hl_id.get(),false);}
-    let text=parser::reovim_encode_tv2echo(&mut ret,ptr::null_mut());crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(text.cast(),*hosts::echo_hl_id.get(),true,false,&mut clear);crate::allocation::xfree(text.cast());
+    else if (*command).index==COMMANDS[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),hosts::echo_hl_id_get(),false);}
+    let text=parser::reovim_encode_tv2echo(&mut ret,ptr::null_mut());crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(text.cast(),hosts::echo_hl_id_get(),true,false,&mut clear);crate::allocation::xfree(text.cast());
    }
    crate::value::typval_retired::entry_tv_clear(&mut ret);arg=crate::text::reovim_text_skipwhite(arg);
   }
@@ -48,16 +48,16 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
    crate::value::typval_retired::entry_tv_clear(&mut ret);arg=crate::text::reovim_text_skipwhite(arg);
   }
   if result!=0 && !array.data.is_null(){
-   if (*command).index==COMMANDS[3]{hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());hosts::msg(array.data,*hosts::echo_hl_id.get());}
+   if (*command).index==COMMANDS[3]{hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());hosts::msg(array.data,hosts::echo_hl_id_get());}
    else if (*command).index==COMMANDS[4]{let saved=*hosts::did_emsg_ptr();hosts::reovim_message_error(array.data);if !*crate::startup::globals_retired::force_abort.get().cast_const().cast::<bool>(){*hosts::did_emsg_ptr()=saved;}}
    else if (*command).index==COMMANDS[2]{hosts::reovim_message_execute_line(array.data,command.cast());}
   }
   crate::garray::reovim_ga_clear(&mut array);if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(-1);}(*command).next=super::eval_host::next_command(arg);
  }
 });
-// SAFETY: command is the live ExCommand passed by the ex dispatcher, and echo_hl_id is a host global touched only on the main thread.
-message!(ex_echohl,reovim_message_highlight,(command:*mut ExCommand)->(),{unsafe{*hosts::echo_hl_id.get()=crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id((*command).arg)}});
-message!(get_echo_hl_id,reovim_message_highlight_id,()->i32,{unsafe{*hosts::echo_hl_id.get()}});
+// SAFETY: command is the live ExCommand passed by the ex dispatcher, and echo_hl_id is a thread-local touched only on the main thread.
+message!(ex_echohl,reovim_message_highlight,(command:*mut ExCommand)->(),{unsafe{hosts::echo_hl_id_set(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id((*command).arg))}});
+message!(get_echo_hl_id,reovim_message_highlight_id,()->i32,{hosts::echo_hl_id_get()});
 message!(last_set_msg,reovim_message_last_set,(context:parser::ScriptContext)->(),{
  unsafe{
   if context.id==0{return;}let mut free=false;let text=hosts::get_scriptname(context,&mut free);reovim_base::editor_globals::set_msg_ext_skip_verbose(true);hosts::verbose_enter();
