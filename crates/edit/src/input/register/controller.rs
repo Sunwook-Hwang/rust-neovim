@@ -205,6 +205,34 @@ pub unsafe extern "C" fn reovim_format_reg_type(
     }
 }
 
+/// Pure Safe Rust check for promoting an exclusive multi-line charwise yank starting and ending at
+/// column 0 into a linewise yank (matching `op_yank_reg` in `register.c`).
+fn should_promote_yank_to_linewise(
+    motion: i32,
+    start_col: i32,
+    end_col: i32,
+    inclusive: bool,
+    visual: bool,
+    sel_is_old: bool,
+    line_count: usize,
+) -> bool {
+    motion == 0
+        && start_col == 0
+        && !inclusive
+        && (!visual || sel_is_old)
+        && end_col == 0
+        && line_count > 1
+}
+
+/// Pure Safe Rust NUL-terminated concatenation of `prefix` and `suffix` into `out`
+/// (which must have length `>= prefix.len() + suffix.len() + 1`).
+fn concat_cstr_bytes_into(out: &mut [u8], prefix: &[u8], suffix: &[u8]) {
+    let p_len = prefix.len();
+    out[..p_len].copy_from_slice(prefix);
+    out[p_len..p_len + suffix.len()].copy_from_slice(suffix);
+    out[p_len + suffix.len()] = 0;
+}
+
 /// # Safety
 /// Operator/register state and current buffer/window obey Native yank ownership.
 pub unsafe extern "C" fn reovim_op_yank_reg(
@@ -224,18 +252,20 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
         let mut motion = (*o).motion;
         let mut line_count = (*o).line_count as usize;
         let mut last = (*o).end.line;
-        if (*o).motion == 0
-            && (*o).start.col == 0
-            && !(*o).inclusive
-            && (!(*o).visual
-                || **crate::startup::globals_retired::p_sel
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>()
-                    == b'o')
-            && (*o).end.col == 0
-            && line_count > 1
-        {
+        let sel_is_old = **crate::startup::globals_retired::p_sel
+            .get()
+            .cast_const()
+            .cast::<*mut u8>()
+            == b'o';
+        if should_promote_yank_to_linewise(
+            (*o).motion,
+            (*o).start.col,
+            (*o).end.col,
+            (*o).inclusive,
+            (*o).visual,
+            sel_is_old,
+            line_count,
+        ) {
             motion = 1;
             last -= 1;
             line_count -= 1;
@@ -308,15 +338,16 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
                 index -= 1;
                 let old = *new_lines.add(index);
                 let first = *(*reg).lines;
-                let output = crate::input::allocate(old.size + first.size + 1).cast::<u8>();
-                let prefix = CStr::from_ptr(old.data.cast()).to_bytes_with_nul();
-                ptr::copy_nonoverlapping(prefix.as_ptr(), output, prefix.len());
-                let suffix = CStr::from_ptr(first.data.cast()).to_bytes_with_nul();
-                ptr::copy_nonoverlapping(suffix.as_ptr(), output.add(old.size), suffix.len());
+                let total_len = old.size + first.size;
+                let output = crate::input::allocate(total_len + 1).cast::<u8>();
+                let prefix = CStr::from_ptr(old.data.cast()).to_bytes();
+                let suffix = CStr::from_ptr(first.data.cast()).to_bytes();
+                let out_slice = core::slice::from_raw_parts_mut(output, total_len + 1);
+                concat_cstr_bytes_into(out_slice, prefix, suffix);
                 crate::input::free(old.data.cast());
                 *new_lines.add(index) = ApiString {
                     data: output,
-                    size: old.size + first.size,
+                    size: total_len,
                 };
                 index += 1;
                 crate::input::free(first.data.cast());
@@ -379,16 +410,12 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
     reg: *mut YankRegister,
 ) {
     unsafe {
-        if *crate::input::register::retired::reovim_yank_recursive
-            .get()
-            .cast::<bool>()
-            || !has_event()
-        {
+        if !has_event() {
             return;
         }
-        *crate::input::register::retired::reovim_yank_recursive
-            .get()
-            .cast::<bool>() = true;
+        let Some(_yank_guard) = super::YankPostGuard::try_enter() else {
+            return;
+        };
         let mut saved = MaybeUninit::<value::expression::evaluator::parser::SavedEvent>::uninit();
         let dict = value::expression::evaluator::parser::reovim_get_v_event(saved.as_mut_ptr());
         let list = value::reovim_tv_list_alloc((*reg).count as isize);
@@ -423,9 +450,6 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
             .get()
             .cast::<i32>() -= 1;
         value::expression::evaluator::parser::reovim_restore_v_event(dict, saved.as_mut_ptr());
-        *crate::input::register::retired::reovim_yank_recursive
-            .get()
-            .cast::<bool>() = false;
     }
 }
 
@@ -641,5 +665,28 @@ mod tests {
         emit_reg_display_line(wide, &mut wide_room, |_| 2, |_| 3, |c| wide_emitted.push(c));
         assert_eq!(wide_emitted, vec!["가".as_bytes()]);
         assert_eq!(wide_room, -1);
+    }
+
+    #[test]
+    fn yank_linewise_promotion_and_cstr_concat() {
+        assert!(super::should_promote_yank_to_linewise(
+            0, 0, 0, false, false, false, 2
+        ));
+        assert!(super::should_promote_yank_to_linewise(
+            0, 0, 0, false, true, true, 3
+        ));
+        assert!(!super::should_promote_yank_to_linewise(
+            0, 0, 0, false, true, false, 3
+        ));
+        assert!(!super::should_promote_yank_to_linewise(
+            0, 0, 0, true, false, false, 3
+        ));
+        assert!(!super::should_promote_yank_to_linewise(
+            0, 0, 0, false, false, false, 1
+        ));
+
+        let mut out = [0xAAu8; 8];
+        super::concat_cstr_bytes_into(&mut out, b"foo", b"bar");
+        assert_eq!(&out[..7], b"foobar\0");
     }
 }

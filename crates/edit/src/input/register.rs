@@ -5,9 +5,80 @@ pub mod retired;
 use crate::decoration::ApiString;
 pub use crate::value::abi_types::{BlockDefinition, YankRegister};
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     ptr,
 };
+
+const MAX_EXPR_EVAL_DEPTH: i32 = 10;
+
+/// Safe Rust runtime state for register execution, macro recording, expression recursion, and
+/// `TextYankPost` re-entrancy — replacing 4 `SyncCell` globals in `register/retired.rs`.
+struct RegisterRuntimeState {
+    last_executed: Cell<i32>,
+    recording_name: Cell<i32>,
+    expr_depth: Cell<i32>,
+    yank_post_active: Cell<bool>,
+}
+
+impl RegisterRuntimeState {
+    const fn new() -> Self {
+        Self {
+            last_executed: Cell::new(0),
+            recording_name: Cell::new(0),
+            expr_depth: Cell::new(0),
+            yank_post_active: Cell::new(false),
+        }
+    }
+}
+
+std::thread_local! {
+    static REG_STATE: RegisterRuntimeState = const { RegisterRuntimeState::new() };
+}
+
+/// Unwind-safe RAII depth guard for `=` expression register evaluation (max depth 10).
+struct ExprDepthGuard;
+
+impl ExprDepthGuard {
+    fn try_enter() -> Option<Self> {
+        REG_STATE.with(|s| {
+            let depth = s.expr_depth.get();
+            if depth >= MAX_EXPR_EVAL_DEPTH {
+                None
+            } else {
+                s.expr_depth.set(depth + 1);
+                Some(Self)
+            }
+        })
+    }
+}
+
+impl Drop for ExprDepthGuard {
+    fn drop(&mut self) {
+        REG_STATE.with(|s| s.expr_depth.set(s.expr_depth.get() - 1));
+    }
+}
+
+/// Unwind-safe RAII re-entrancy guard for `TextYankPost` autocommand dispatch.
+pub(super) struct YankPostGuard;
+
+impl YankPostGuard {
+    pub(super) fn try_enter() -> Option<Self> {
+        REG_STATE.with(|s| {
+            if s.yank_post_active.replace(true) {
+                None
+            } else {
+                Some(Self)
+            }
+        })
+    }
+}
+
+impl Drop for YankPostGuard {
+    fn drop(&mut self) {
+        REG_STATE.with(|s| s.yank_post_active.set(false));
+    }
+}
 pub(crate) const ALTERNATE_NUMBER_OFFSET: usize = 768;
 pub(crate) const BUFFER_NUMBER_OFFSET: usize = 0;
 pub(crate) const FILENAME_OFFSET: usize = 176;
@@ -32,10 +103,6 @@ pub mod reg_hf {
         retired::expr_line.get()
     }
     #[inline(always)]
-    pub(crate) fn expression_depth() -> *mut i32 {
-        retired::reovim_register_expression_depth.get()
-    }
-    #[inline(always)]
     pub(crate) fn clipboard() -> *const c_void {
         (&raw const crate::input::clipboard::reovim_clipboard_host).cast()
     }
@@ -45,10 +112,6 @@ pub mod reg_hf {
             .get()
             .cast_const()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn last_executed() -> *mut i32 {
-        retired::execreg_lastc.get()
     }
     #[inline(always)]
     pub(crate) fn last_command() -> *const *mut u8 {
@@ -73,10 +136,6 @@ pub mod reg_hf {
     #[inline(always)]
     pub(crate) fn recorded() -> *mut i32 {
         crate::startup::globals_retired::reg_recorded.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn recording_name() -> *mut i32 {
-        retired::reovim_recording_name.get()
     }
     #[inline(always)]
     pub(crate) fn command_height() -> *const i64 {
@@ -421,8 +480,8 @@ export!(reovim_get_expr_register,()->i32,h,{
 export!(reovim_get_expr_line,()->*mut u8,h,{
     let expression= *reg_hf::expression();if expression.is_null() {return ptr::null_mut();}
     let copy=duplicate(expression,CStr::from_ptr(expression.cast()).count_bytes());
-    if *reg_hf::expression_depth()>=10 {return copy;}
-    *reg_hf::expression_depth()+=1;let result=host::evaluate(copy,true,false);*reg_hf::expression_depth()-=1;
+    let Some(_guard)=ExprDepthGuard::try_enter() else {return copy;};
+    let result=host::evaluate(copy,true,false);
     crate::input::free(copy.cast());result
 });
 export!(reovim_get_expr_line_src,()->*mut u8,h,{
@@ -843,10 +902,12 @@ export!(reovim_execreg_line_continuation,(lines:*mut ApiString,index:*mut usize)
 
 export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h,{
     let name=if name==64 {
-        if *reg_hf::last_executed()==0 {host::execution_error(0);return 0;}*reg_hf::last_executed()
+        let last = REG_STATE.with(|s| s.last_executed.get());
+        if last==0 {host::execution_error(0);return 0;}
+        last
     } else {name};
     if matches!(name,37|35) || !reovim_valid_yank_reg(name,false) {host::invalid_register(name);return 0;}
-    *reg_hf::last_executed()=name;
+    REG_STATE.with(|s| s.last_executed.set(name));
     if name==95 {return 1;}
     if name==58 {
         if (*reg_hf::last_command()).is_null() {host::execution_error(1);return 0;}
@@ -890,7 +951,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
 export!(reovim_do_record,(character:i32)->i32,h,{
     if reovim_base::editor_globals::reg_recording()==0 {
         if !matches!(character,48..=57|65..=90|97..=122|34) {return 0;}
-        reovim_base::editor_globals::set_reg_recording(character);host::show_mode();*reg_hf::recording_name()=character;
+        reovim_base::editor_globals::set_reg_recording(character);host::show_mode();REG_STATE.with(|s| s.recording_name.set(character));
         host::recording_event(true);return 1;
     }
     use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
@@ -901,14 +962,15 @@ export!(reovim_do_record,(character:i32)->i32,h,{
         crate::text_unicode::reovim_text_unescape_keys(text,128,254,88);
         crate::value::reovim_tv_dict_add_str_len(event,c"regcontents".as_ptr().cast(),11,text,-1);
     }
-    let register_name=[*reg_hf::recording_name() as u8,0];
+    let rec_name = REG_STATE.with(|s| s.recording_name.get());
+    let register_name=[rec_name as u8,0];
     crate::value::reovim_tv_dict_add_str_len(event,c"regname".as_ptr().cast(),7,register_name.as_ptr(),-1);
     crate::value::reovim_tv_dict_set_keys_readonly(event);
     host::recording_event(false);reovim_restore_v_event(event,&mut saved);
     *reg_hf::recorded()= reovim_base::editor_globals::reg_recording();reovim_base::editor_globals::set_reg_recording(0);
     if *reg_hf::command_height()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
     if text.is_null() {return 0;}
-    let previous= *reg_hf::previous();let result=reovim_stuff_yank(*reg_hf::recording_name(),text);
+    let previous= *reg_hf::previous();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),text);
     *reg_hf::previous()=previous;result
 });
 
@@ -1146,5 +1208,22 @@ mod tests {
         let len2 = copy_yank_block_line(&mut out2, b"ab \t", 2, 3, true);
         assert_eq!(len2, 4);
         assert_eq!(&out2[..=len2], b"  ab\0");
+    }
+
+    #[test]
+    fn expr_depth_and_yank_post_guards_enforce_limits_and_drop_cleanly() {
+        let mut guards = Vec::new();
+        for _ in 0..MAX_EXPR_EVAL_DEPTH {
+            guards.push(ExprDepthGuard::try_enter().expect("within depth limit"));
+        }
+        assert!(ExprDepthGuard::try_enter().is_none());
+        guards.pop();
+        assert!(ExprDepthGuard::try_enter().is_some());
+        drop(guards);
+
+        let yp = YankPostGuard::try_enter().expect("first yank post succeeds");
+        assert!(YankPostGuard::try_enter().is_none());
+        drop(yp);
+        assert!(YankPostGuard::try_enter().is_some());
     }
 }
