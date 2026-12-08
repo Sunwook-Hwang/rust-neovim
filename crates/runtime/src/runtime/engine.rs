@@ -15,7 +15,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, offset_of},
+    mem::offset_of,
     ptr,
 };
 
@@ -381,8 +381,11 @@ pub(crate) unsafe fn reovim_do_source_ext(
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&mut wait);
         }
-        let mut call = MaybeUninit::<SavedCall>::uninit();
-        save_funccal(call.as_mut_ptr().cast());
+        let mut call = SavedCall {
+            top: ptr::null_mut(),
+            next: ptr::null_mut(),
+        };
+        save_funccal(ptr::addr_of_mut!(call).cast());
         let saved_context = *crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>();
@@ -541,6 +544,16 @@ pub(crate) unsafe fn reovim_do_source_ext(
     }
 }
 
+/// `source_getter` as the `Getter` callback it is.
+unsafe fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
+    // SAFETY: reovim-command hands out the address of its `Getter`-typed source line reader.
+    unsafe {
+        core::mem::transmute::<*const core::ffi::c_void, crate::upcalls_l4_eval::Getter>(
+            reovim_command::command::commandline::source_getter(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::alternate_rc_tail;
@@ -563,15 +576,5 @@ mod tests {
 
         let mut empty = [];
         assert!(!alternate_rc_tail(&mut empty));
-    }
-}
-
-/// `source_getter` as the `Getter` callback it is.
-unsafe fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
-    // SAFETY: reovim-command hands out the address of its `Getter`-typed source line reader.
-    unsafe {
-        core::mem::transmute::<*const core::ffi::c_void, crate::upcalls_l4_eval::Getter>(
-            reovim_command::command::commandline::source_getter(),
-        )
     }
 }

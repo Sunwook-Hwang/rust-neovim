@@ -121,8 +121,10 @@ pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value)
         }
         let mut id = -1i64;
         let mut pat = ptr::null_mut();
-        let mut matches: Match = core::mem::zeroed();
-        matches.ic = *crate::startup::globals_retired::p_ic.get().cast::<i32>() != 0;
+        let mut matches = Match {
+            ic: *crate::startup::globals_retired::p_ic.get().cast::<i32>() != 0,
+            ..Match::default()
+        };
         if (*args).kind == 5 {
             let dict = (*args).data.dict;
             let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);

@@ -6,8 +6,8 @@ use crate::{
     maps::{self, Map},
     script::api_object::{ApiError, ApiObject},
     value::{
-        self, Dict, Value,
-        abi_types::{AutoCommandSave, BufferReference, SavedEvent},
+        self, Dict, Payload, Value,
+        abi_types::{AutoCommandSave, BufferReference},
         mbyte::Position,
     },
 };
@@ -408,23 +408,27 @@ unsafe fn deferred(argv: *mut *mut c_void) {
         };
         let buf = super::retired::find_buffer_by_handle((*ev).buffer as i32, &mut error);
         if !buf.is_null() {
-            let mut saved_event = MaybeUninit::<SavedEvent>::uninit();
+            let mut saved_event = crate::empty_saved_event();
             let event: *mut crate::value::Dict =
-                super::retired::get_v_event(saved_event.as_mut_ptr().cast()).cast();
+                super::retired::get_v_event(ptr::addr_of_mut!(saved_event).cast()).cast();
             let data = (*ev).data;
             if !data.is_null() && (*data).kind == 6 {
                 let mut i = 0;
                 while i < (*data).data.dict.size {
                     let item = *(*data).data.dict.items.add(i);
-                    let mut tv = MaybeUninit::<Value>::uninit();
-                    super::retired::object_to_vim(item.value, tv.as_mut_ptr(), &mut error);
+                    let mut tv = Value {
+                        kind: 0,
+                        lock: 0,
+                        data: Payload { number: 0 },
+                    };
+                    super::retired::object_to_vim(item.value, &mut tv, &mut error);
                     if error.kind != 0 {
                         super::retired::api_clear_error(&mut error);
                         i += 1;
                         continue;
                     }
-                    value::reovim_tv_dict_add_tv(event, item.key.data, item.key.size, tv.as_ptr());
-                    super::retired::tv_clear(tv.as_mut_ptr());
+                    value::reovim_tv_dict_add_tv(event, item.key.data, item.key.size, &tv);
+                    super::retired::tv_clear(&mut tv);
                     i += 1;
                 }
             }
@@ -442,7 +446,7 @@ unsafe fn deferred(argv: *mut *mut c_void) {
                 (*ev).data,
             );
             restore(save.as_mut_ptr());
-            super::retired::restore_v_event(event.cast(), saved_event.as_mut_ptr().cast());
+            super::retired::restore_v_event(event.cast(), ptr::addr_of_mut!(saved_event).cast());
         }
         reovim_base::array_host::free((*ev).filename.cast());
         reovim_base::array_host::free((*ev).io.cast());

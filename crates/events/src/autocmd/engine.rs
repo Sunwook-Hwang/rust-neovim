@@ -252,9 +252,9 @@ pub(super) unsafe fn apply(
             super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
             let stack_length = (*crate::autocmd::registration::STACK).len;
             let saved_script = *crate::autocmd::execution::SCRIPT;
-            let mut wait = MaybeUninit::<u64>::uninit();
+            let mut wait = 0u64;
             if reovim_base::editor_globals::do_profiling() == 1 {
-                super::retired::prof_child_enter(wait.as_mut_ptr());
+                super::retired::prof_child_enter(&mut wait);
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
             super::retired::save_funccal(call.as_mut_ptr().cast());
@@ -352,7 +352,7 @@ pub(super) unsafe fn apply(
             *crate::autocmd::execution::SCRIPT = saved_script;
             super::retired::restore_funccal();
             if reovim_base::editor_globals::do_profiling() == 1 {
-                super::retired::prof_child_exit(wait.as_mut_ptr());
+                super::retired::prof_child_exit(&mut wait);
             }
             *KEY_TYPED = key;
             reovim_base::array_host::free(pack.cast());

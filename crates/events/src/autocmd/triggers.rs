@@ -6,7 +6,6 @@ use crate::{
 };
 use core::{
     ffi::c_void,
-    mem::MaybeUninit,
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
@@ -129,15 +128,15 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_ui_recursive) else {
         return;
     };
-    let mut saved = MaybeUninit::<SavedEvent>::uninit();
+    let mut saved = crate::empty_saved_event();
     let dict: *mut crate::value::Dict =
-        super::retired::get_v_event(saved.as_mut_ptr().cast()).cast();
+        super::retired::get_v_event(ptr::addr_of_mut!(saved).cast()).cast();
     debug_assert!(chanid < i64::MAX as u64);
 
     value::reovim_tv_dict_add_nr(dict, c"chan".as_ptr().cast(), 4, chanid as i64);
     value::reovim_tv_dict_set_keys_readonly(dict);
     apply(EVENTS[if attached { 2 } else { 3 }], current());
-    super::retired::restore_v_event(dict.cast(), saved.as_mut_ptr().cast());
+    super::retired::restore_v_event(dict.cast(), ptr::addr_of_mut!(saved).cast());
 });
 export!(reovim_autocmd_focus,(gained:bool)->(),{
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_focus_recursive)

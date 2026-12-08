@@ -24,10 +24,7 @@ use crate::{
         reovim_upcall_l6g_terminal_receive as reovim_terminal_receive,
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
     },
-    value::{
-        self, Callback, Dict, List, Payload, Value,
-        abi_types::{CallbackReader as Reader, SavedEvent},
-    },
+    value::{self, Callback, Dict, List, Payload, Value, abi_types::CallbackReader as Reader},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -909,8 +906,8 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
     unsafe {
         let ch = *argv;
         let event = *argv.add(1) as isize as i32;
-        let mut saved = mem::MaybeUninit::<SavedEvent>::uninit();
-        let v = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
+        let mut saved = crate::empty_saved_event();
+        let v = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(&mut saved);
         let mut arena = arena();
         let info = info(read(ch, ID), &mut arena);
         let mut tv = value();
@@ -925,7 +922,7 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
             true,
             *channel_hf::curbuf(),
         );
-        crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(v, saved.as_mut_ptr());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(v, &mut saved);
         reovim_arena_mem_free(reovim_arena_finish(&mut arena));
         decref(ch);
     }
@@ -1115,8 +1112,8 @@ pub(crate) unsafe fn job_start(
     // SAFETY: Caller obeys the Neovim `channel_job_start` C ABI and transfers ownership of `out`/`err`/`on_exit`.
     unsafe {
         let ch = alloc(0);
-        ptr::copy_nonoverlapping(ptr::addr_of!(out), reader(ch, DATA_READER), 1);
-        ptr::copy_nonoverlapping(ptr::addr_of!(err), reader(ch, ERR_READER), 1);
+        *reader(ch, DATA_READER) = out;
+        *reader(ch, ERR_READER) = err;
         write(ch, EXIT_CALLBACK, on_exit);
         let p = ch.byte_add(PROCESS);
         if pty {
@@ -1284,7 +1281,7 @@ pub(crate) unsafe fn connect(
             if rpc_mode {
                 rpc::start(ch);
             } else {
-                ptr::copy_nonoverlapping(out, reader(ch, DATA_READER), 1);
+                *reader(ch, DATA_READER) = ptr::read(out);
                 reader_start(reader(ch, DATA_READER), c"data".as_ptr().cast());
                 rstream::reovim_event_rstream_rstream_start(socket, Some(data), ch);
             }
@@ -1396,7 +1393,7 @@ pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const 
         if rpc_mode {
             rpc::start(ch);
         } else {
-            ptr::copy_nonoverlapping(ptr::addr_of!(out), reader(ch, DATA_READER), 1);
+            *reader(ch, DATA_READER) = out;
             reader_start(reader(ch, DATA_READER), c"stdin".as_ptr().cast());
             rstream::reovim_event_rstream_rstream_start(ch.byte_add(STDIO_IN), Some(data), ch);
         }
@@ -1473,5 +1470,28 @@ mod tests {
         assert_eq!(find(9002), ptr::null_mut());
         remove(9001);
         remove(9003);
+    }
+
+    #[test]
+    fn empty_saved_event_zero_initializes_table() {
+        let se = crate::empty_saved_event();
+        assert!(!se.saved);
+        assert_eq!(
+            (
+                se.table.mask,
+                se.table.used,
+                se.table.filled,
+                se.table.changed,
+                se.table.locked
+            ),
+            (0, 0, 0, 0, 0)
+        );
+        assert!(se.table.array.is_null());
+        assert!(
+            se.table
+                .smallarray
+                .iter()
+                .all(|it| it.hash == 0 && it.key.is_null())
+        );
     }
 }

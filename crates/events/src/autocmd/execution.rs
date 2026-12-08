@@ -10,7 +10,7 @@ use crate::{
     value::abi_types::{Command, Pattern},
     value::{Callback, Payload, Value, abi_types::ScriptContext},
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 unsafe fn borrowed(text: *const u8) -> ApiString {
     unsafe {
         ApiString {
@@ -367,16 +367,26 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
     unsafe {
         let mut cb = ac.callback;
         if (3..=5).contains(&cb.kind) {
-            let mut pairs = [MaybeUninit::<ApiPair>::uninit(); 7];
+            const EMPTY_PAIR: ApiPair = ApiPair {
+                key: ApiString {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+                value: ApiObject {
+                    kind: 0,
+                    data: ApiData { integer: 0 },
+                },
+            };
+            let mut pairs = [EMPTY_PAIR; 7];
             let mut size = 0;
             let mut put = |key: &'static core::ffi::CStr, value: ApiObject| {
-                pairs[size].write(ApiPair {
+                pairs[size] = ApiPair {
                     key: ApiString {
                         data: key.as_ptr().cast_mut().cast(),
                         size: key.to_bytes().len(),
                     },
                     value,
-                });
+                };
                 size += 1;
             };
             put(c"id", integer(ac.id));
@@ -409,7 +419,7 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                     dict: ApiDict {
                         size,
                         capacity: 7,
-                        items: pairs.as_mut_ptr().cast(),
+                        items: pairs.as_mut_ptr(),
                     },
                 },
             };
